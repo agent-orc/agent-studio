@@ -1,0 +1,6 @@
+@if (label(); as live) {
+  <button type="button" class="studio-topbar__deploy" data-testid="studio-live-deploy"
+          appTooltip="Open Delivery" (click)="deliveryOpened.emit()">
+    <app-status-indicator tone="success" [label]="live" [compact]="true" />
+  </button>
+}

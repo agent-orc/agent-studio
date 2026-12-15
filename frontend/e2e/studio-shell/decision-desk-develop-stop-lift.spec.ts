@@ -64,7 +64,7 @@ test('the Owner lifts an environment-fault stop after a reason and a second fact
 
   await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 120_000 });
   await page.getByTestId('studio-attention-trigger').press('Enter', { timeout: 120_000 });
-  await expect(page.getByRole('heading', { name: 'Decision Desk' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Needs decision' })).toBeVisible();
   await page.getByTestId('decision-queue-row').filter({ hasText: item.title }).click();
   await expect(page.getByTestId('decision-question')).toHaveText(item.title);
 

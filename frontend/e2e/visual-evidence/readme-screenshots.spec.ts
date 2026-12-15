@@ -81,7 +81,7 @@ async function selectDemoApp(page: Page): Promise<void> {
   const trigger = page.getByTestId('studio-project-picker-trigger');
   await expect(trigger).toBeVisible({ timeout: 15_000 });
   await trigger.click();
-  await page.getByTestId('studio-project-picker-panel').getByText(DEMO_APP, { exact: true }).click();
+  await page.getByTestId('studio-project-picker-panel').getByTestId(`studio-project-picker-item-${DEMO_APP}`).click();
 }
 
 test('readme screenshots - board and task detail states', async ({ page }) => {

@@ -16,7 +16,7 @@ test('DEMO-9 Result image loads inline and opens in the lightbox', async ({ page
   const picker = page.getByTestId('studio-project-picker-trigger');
   await expect(picker).toBeVisible();
   await picker.click();
-  await page.getByTestId('studio-project-picker-panel').getByText('Demo App', { exact: true }).click();
+  await page.getByTestId('studio-project-picker-panel').getByTestId('studio-project-picker-item-Demo App').click();
   const card = page.locator(CARD).filter({ hasText: 'DEMO-9' }).first();
   await expect(card).toBeVisible();
   await card.click();

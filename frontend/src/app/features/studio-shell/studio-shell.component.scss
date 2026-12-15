@@ -85,17 +85,22 @@
   }
 
   &__workspace {
-    overflow: hidden;
-    max-width: 190px;
-    padding: 0 var(--studio-spacing-2);
+    flex: none;
+    field-sizing: content;
+    height: var(--studio-shell-control-h);
+    max-inline-size: 100%;
+    padding-inline: var(--studio-spacing-2);
+    border: 1px solid var(--studio-border);
+    border-radius: var(--studio-shell-radius-sm);
+    background: var(--studio-bg-elevated);
     color: var(--studio-fg-strong);
+    font-family: inherit;
     font-size: var(--studio-shell-nav-size);
-    font-weight: 600;
-    white-space: nowrap;
-    text-overflow: ellipsis;
+    cursor: pointer;
   }
 
   &__sep {
+    flex: none;
     color: var(--studio-fg-faint);
   }
 
@@ -183,7 +188,11 @@
     display: none;
   }
 
-  :is(button, a):focus-visible {
+  app-live-deploy-control:empty {
+    display: none;
+  }
+
+  :is(button, a, select):focus-visible {
     outline: 2px solid var(--studio-accent);
     outline-offset: 2px;
   }
@@ -429,6 +438,10 @@
 
   .studio-pill--picker { min-width: 0; }
   .studio-pill__label { overflow: hidden; text-overflow: ellipsis; }
+  .studio-pill__code {
+    flex: none;
+    color: var(--studio-fg-dim);
+  }
 }
 
 // Auto-pickup toggle next to the project picker.
@@ -1136,16 +1149,55 @@ app-workspace-deployment-dashboard { flex: 1; min-height: 0; }
 // drawer opened from the header menu button; the orchestrator rail covers
 // the view instead of squeezing it.
 // -------------------------------------------------------------------------
-@media (max-width: 1150px) {
+@media (width >= 768px) {
   .studio-topbar {
-    &__search-label,
-    &__kbd { display: none; }
+    container: studio-header / inline-size;
+    flex-wrap: wrap;
+    height: auto;
+    min-height: var(--studio-topbar-h);
+    padding-block: var(--studio-spacing-1);
+
+    &__scope {
+      flex: 1 1 min-content;
+      min-width: min-content;
+      max-width: 100%;
+    }
+
+    &__actions {
+      flex: 0 1 auto;
+      flex-wrap: wrap;
+      margin-inline-start: auto;
+    }
+
+    .studio-titlebar__picker {
+      // The project label yields before the workspace name or project code.
+      .studio-pill__label {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 1;
+        min-width: var(--studio-spacing-6);
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+
+      .studio-pill__glyph { flex: none; }
+    }
+  }
+}
+
+@container studio-header (width < 1360px) {
+  .studio-topbar {
+    &__search-label { display: none; }
 
     .studio &__search {
       min-width: 0;
       padding-inline: var(--studio-spacing-2);
     }
   }
+}
+
+@container studio-header (width < 1000px) {
+  .studio-topbar__kbd { display: none; }
 }
 
 @media (max-width: 820px) {
@@ -1181,8 +1233,6 @@ app-workspace-deployment-dashboard { flex: 1; min-height: 0; }
     padding: 0 10px;
 
     .studio &__menu { display: inline-flex; }
-    &__workspace,
-    &__sep { display: none; }
   }
 
   .studio-board-view {
@@ -1214,6 +1264,8 @@ app-workspace-deployment-dashboard { flex: 1; min-height: 0; }
   }
 
   .studio-topbar {
+    .studio-pill__code { display: none; }
+
     .studio &__menu,
     .studio &__more {
       flex: 0 0 auto;
@@ -1259,6 +1311,7 @@ app-workspace-deployment-dashboard { flex: 1; min-height: 0; }
     .studio &__search {
       flex-basis: 100%;
       justify-content: flex-start;
+      min-width: 0;
     }
 
     .studio &__theme {

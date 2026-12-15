@@ -18,7 +18,7 @@ const QUOTA_POLL_MS = 60_000;
 /** The parts of the studio shell the header cockpit drives. */
 export interface StudioHeaderHost {
   readonly registryWorkspaces: Signal<readonly RegistryWorkspaceListItem[]>;
-  readonly activeWorkspaceName: Signal<string | null>;
+  readonly activeWorkspaceId: Signal<string | null>;
   readonly activeProjectName: Signal<string | null>;
   readonly knownProjectNames: Signal<readonly string[]>;
 }
@@ -38,8 +38,7 @@ export class StudioHeaderCockpit {
   /** Workspace whose quota the board shows: the selected one, else the default (all-projects view). */
   private readonly quotaWorkspaceId = computed<string | null>(() => {
     const workspaces = this.host.registryWorkspaces();
-    const name = this.host.activeWorkspaceName();
-    return (workspaces.find(ws => ws.displayName === name) ?? workspaces.find(ws => ws.isDefault) ?? workspaces[0])?.id ?? null;
+    return this.host.activeWorkspaceId() ?? (workspaces.find(ws => ws.isDefault) ?? workspaces[0])?.id ?? null;
   });
   readonly detailFocus = signal<UsageDetailFocus | null>(null);
   readonly detailNow = signal(Date.now());
@@ -57,8 +56,7 @@ export class StudioHeaderCockpit {
       destroyRef.onDestroy(() => clearVisibleInterval(quotaPoll));
     }
     effect(() => {
-      const name = host.activeWorkspaceName();
-      const workspaceId = host.registryWorkspaces().find(ws => ws.displayName === name)?.id ?? null;
+      const workspaceId = host.activeWorkspaceId();
       if (workspaceId === this.currentWorkspaceId) return;
       this.currentWorkspaceId = workspaceId;
       this.usage.setWorkspace(workspaceId);

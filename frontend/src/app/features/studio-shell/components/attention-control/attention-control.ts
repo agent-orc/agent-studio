@@ -50,8 +50,8 @@ export class AttentionControlComponent {
   private readonly projects = inject(ProjectLookupService);
   private returnFocus: HTMLElement | null = null;
   private cancelHandoff: (() => void) | null = null;
-  readonly deskActive = input(false);
-  readonly deskOpened = output<void>();
+  readonly decisionsActive = input(false);
+  readonly decisionsOpened = output<void>();
   private releaseModal: (() => void) | null = null;
 
   readonly overlapPending = signal<string | null>(null);
@@ -98,10 +98,9 @@ export class AttentionControlComponent {
     });
   }
 
-  openDesk(): void {
+  openDecisions(): void {
     this.attention.refresh();
-    this.tabs.open({ kind: 'decision-desk' });
-    this.deskOpened.emit();
+    this.decisionsOpened.emit();
   }
 
   toggle(): void {

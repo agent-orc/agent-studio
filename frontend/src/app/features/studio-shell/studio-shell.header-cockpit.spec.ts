@@ -19,7 +19,7 @@ describe('StudioHeaderCockpit workspace quota', () => {
   const load = vi.fn();
   const reset = vi.fn();
   let workspaces: ReturnType<typeof signal<readonly RegistryWorkspaceListItem[]>>;
-  let activeWorkspaceName: ReturnType<typeof signal<string | null>>;
+  let activeWorkspaceId: ReturnType<typeof signal<string | null>>;
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -34,10 +34,10 @@ describe('StudioHeaderCockpit workspace quota', () => {
       ],
     });
     workspaces = signal<readonly RegistryWorkspaceListItem[]>([]);
-    activeWorkspaceName = signal<string | null>(null);
+    activeWorkspaceId = signal<string | null>(null);
     runInInjectionContext(TestBed.inject(EnvironmentInjector), () => {
       const host: StudioHeaderHost = {
-        registryWorkspaces: workspaces, activeWorkspaceName,
+        registryWorkspaces: workspaces, activeWorkspaceId,
         activeProjectName: signal(null), knownProjectNames: signal([]),
       };
       return new StudioHeaderCockpit(host);
@@ -59,12 +59,12 @@ describe('StudioHeaderCockpit workspace quota', () => {
     expect(load).toHaveBeenCalledExactlyOnceWith('ws-a');
   });
 
-  it('follows the selected workspace and ignores registry reloads of the same workspace', () => {
+  it('follows the active project workspace and ignores registry reloads of the same workspace', () => {
     workspaces.set([workspace('ws-a', 'Workspace A', true, ['p-alpha']), workspace('ws-b', 'Workspace B', false, ['p-beta'])]);
     TestBed.tick();
     load.mockClear();
 
-    activeWorkspaceName.set('Workspace B');
+    activeWorkspaceId.set('ws-b');
     TestBed.tick();
     expect(load).toHaveBeenCalledExactlyOnceWith('ws-b');
 
@@ -75,7 +75,7 @@ describe('StudioHeaderCockpit workspace quota', () => {
     TestBed.tick();
     expect(load).toHaveBeenCalledTimes(1);
 
-    activeWorkspaceName.set(null);
+    activeWorkspaceId.set(null);
     TestBed.tick();
     expect(load).toHaveBeenLastCalledWith('ws-a');
   });

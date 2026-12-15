@@ -25,7 +25,7 @@ async function openDemo(page: Page, id: string): Promise<void> {
   await picker.click();
   const panel = page.getByTestId('studio-project-picker-panel');
   for (const project of seed.projects) await expect(panel.getByText(project.name, { exact: true })).toBeVisible();
-  await panel.getByText('Demo App', { exact: true }).click();
+  await panel.getByTestId('studio-project-picker-item-Demo App').click();
   await expect(page.locator(card).filter({ hasText: 'DEMO-9' }).first()).toBeVisible();
   if (id === 'timeline' || id === 'attention-lease') {
     const target = page.locator(card).filter({ hasText: 'DEMO-9' }).first();

@@ -43,9 +43,9 @@ async function openBoard(page: Page): Promise<void> {
   if (await picker.isVisible()) {
     await picker.click();
     const panel = page.getByTestId('studio-project-picker-panel');
-    await expect(panel.getByText('Demo App', { exact: true })).toBeVisible();
+    await expect(panel.getByTestId('studio-project-picker-item-Demo App')).toBeVisible();
     await expect(panel.getByText('Demo Platform', { exact: true })).toBeVisible();
-    await panel.getByText('Demo App', { exact: true }).click();
+    await panel.getByTestId('studio-project-picker-item-Demo App').click();
   }
   await showLane(page, 'Escalated');
   await expect(page.locator(CARD).filter({ hasText: 'DEMO-9' }).first()).toBeVisible();

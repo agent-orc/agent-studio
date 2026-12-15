@@ -8,11 +8,14 @@ import {
   Component,
   ElementRef,
   HostListener,
+  Injector,
   ViewEncapsulation,
+  afterNextRender,
   computed,
   effect,
   inject,
   input,
+  linkedSignal,
   output,
   signal,
   Type,
@@ -99,6 +102,7 @@ import { OrchestratorPanelStateService } from '../orchestrator';
 import type { WorkspaceSettingsSection } from '../../core/workspace/workspace-overlays.service';
 import type { MagazineChild } from '../magazine/magazine-view/magazine-view';
 import { normalizeStorage } from './studio-shell.utils';
+import { LiveDeployControlComponent } from './components/live-deploy-control/live-deploy-control';
 /**
  * Top-level Studio shell from prototype Increment 3 (AGT-5019): sidebar with
  * the groups Work, Context, Run and Administration, header, view bar and the
@@ -112,7 +116,7 @@ import { normalizeStorage } from './studio-shell.utils';
 @Component({
   selector: 'app-studio-shell',
   standalone: true,
-  imports: [NgComponentOutlet, NgTemplateOutlet, OfflineBannerComponent, StudioNavIconComponent, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, ExplorerWorkspaceTreeComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionDeskComponent, DecisionsAreaComponent, WorkOverviewComponent, WorkProjectsComponent, ProgressStoryComponent, RunAreaComponent, DecisionRecordViewComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent],
+  imports: [NgComponentOutlet, NgTemplateOutlet, OfflineBannerComponent, StudioNavIconComponent, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, ExplorerWorkspaceTreeComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionDeskComponent, DecisionsAreaComponent, WorkOverviewComponent, WorkProjectsComponent, ProgressStoryComponent, RunAreaComponent, DecisionRecordViewComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent, LiveDeployControlComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   templateUrl: './studio-shell.component.html',
@@ -160,11 +164,9 @@ export class StudioShellComponent {
   private readonly projectLookup = inject(ProjectLookupService);
   private readonly operatorAttention = inject(OperatorAttentionService);
   private readonly milestoneDigest = inject(MilestoneDigestStore);
+  private readonly injector = inject(Injector);
   readonly attentionControl = viewChild<AttentionControlComponent>('attentionControl');
-  readonly decisionDesk = viewChild<DecisionDeskComponent>('decisionDesk');
   private readonly decisionsArea = viewChild<DecisionsAreaComponent>('decisionsArea');
-  /** The desk on screen: the old Decision Desk, or the one a Decisions tab embeds. */
-  readonly activeDesk = computed(() => this.decisionDesk() ?? this.decisionsArea()?.desk() ?? null);
   protected readonly allProjectsBoardName = ALL_PROJECTS_BOARD_NAME;
   private readonly themeService = inject(ThemeService);
   readonly orchestratorFeed = inject(OrchestratorFeedStore);
@@ -346,13 +348,8 @@ export class StudioShellComponent {
     return this.projectRows().find(r => r.name === name)?.totalJobs ?? 0;
   });
 
-  activeProjectPickerLabel(): string {
-    return this.activeProjectName() ?? 'All projects';
-  }
-
-  readonly totalProjectJobs = computed<number>(() =>
-    this.projectRows().reduce((sum, r) => sum + r.totalJobs, 0)
-  );
+  readonly unselectedProjectLabel = computed(() => this.pickerWorkspaceId() ? 'Choose project' : 'All projects');
+  readonly activeProjectPickerLabel = computed(() => this.activeProjectName() ?? this.unselectedProjectLabel());
 
   autoModeFor(name: string): string {
     return projectRunnerMode(name, this.pickupModes(), this.jobService.runnerStatus().projects);
@@ -415,7 +412,7 @@ export class StudioShellComponent {
   readonly registryProjectBusyId = signal<string | null>(null);
 
   /**
-   * Load the registry workspaces on boot (header breadcrumb, quota, scoped
+   * Load the registry workspaces on boot (header picker, quota, scoped
    * project ids) and re-pull whenever the project directory opens, so a
    * mutation from another browser tab is reflected without a full reload.
    * Registry *management* lives in the consolidated settings view (AGT-2035),
@@ -492,26 +489,44 @@ export class StudioShellComponent {
   readonly grouped = this.jobService.grouped;
   readonly globalSearchTasks = computed(() => flattenGrouped(this.grouped()));
 
-  /**
-   * Concrete workspace shown in the titlebar breadcrumb. The breadcrumb no
-   * longer exposes the generic create-workspace affordance or the active tab
-   * kind; the project picker beside it carries the current project and runner
-   * status.
-   */
-  readonly activeWorkspaceName = computed<string | null>(() => {
-    const projectName = this.currentProjectName();
-    if (!projectName) return null;
-    const storage = this.projectStorageByName().get(projectName);
-    const normalizedStorage = storage ? normalizeStorage(storage) : null;
-    for (const ws of this.registryWorkspaces()) {
-      const matched = ws.projects.some(p =>
-        p.displayName === projectName ||
-        (!!normalizedStorage && normalizeStorage(p.storageLocation) === normalizedStorage)
-      );
-      if (matched) return ws.displayName;
+  private readonly pickerProjectRegistry = computed(() => {
+    const byName = new Map<string, RegistryProjectSummary>();
+    const byStorage = new Map<string, RegistryProjectSummary>();
+    for (const { projects } of this.registryWorkspaces()) {
+      for (const project of projects) {
+        byName.set(project.displayName, project);
+        byStorage.set(normalizeStorage(project.storageLocation), project);
+      }
     }
-    return null;
+    return { byName, byStorage };
   });
+
+  private pickerRegistryProject(name: string | null): RegistryProjectSummary | undefined {
+    if (!name) return undefined;
+    const { byName, byStorage } = this.pickerProjectRegistry();
+    const path = this.projectStorageByName().get(name);
+    return byName.get(name) ?? (path ? byStorage.get(normalizeStorage(path)) : undefined);
+  }
+
+  private readonly activePickerProject = computed(() => this.pickerRegistryProject(this.activeProjectName()));
+  readonly activeWorkspaceId = computed(() => this.activePickerProject()?.workspaceId ?? null);
+  readonly activePickerProjectCode = computed(() => this.activePickerProject()?.shortCode);
+  readonly pickerWorkspaceId = linkedSignal({
+    source: () => ({ project: this.activeProjectName(), workspaceId: this.activeWorkspaceId(),
+      workspaces: this.registryWorkspaces() }),
+    computation: ({ project, workspaceId, workspaces }, previous): string => {
+      if (project) return workspaceId ?? '';
+      const selected = previous?.value ?? '';
+      return workspaces.some(workspace => workspace.id === selected) ? selected : '';
+    },
+  });
+
+  selectPickerWorkspace(id: string): void {
+    this.closeHeaderMore();
+    this.closePickerMenu();
+    if (this.activeProjectName() && this.activeWorkspaceId() !== id) this.pickProject(null);
+    this.pickerWorkspaceId.set(id);
+  }
 
   /** Picker and Explorer rows include known projects with no open tasks,
    * exclude task archive lane counts, and omit archived registry projects. */
@@ -539,13 +554,6 @@ export class StudioShellComponent {
       }
     }
     return map;
-  });
-
-  /** Project name driving the currently open Board tab (or null when none). */
-  readonly activeBoardProject = computed<string | null>(() => {
-    const tab = this.activeTab();
-    if (tab?.kind === 'board') return tab.projectName === '__all__' ? null : tab.projectName;
-    return null;
   });
 
   /**
@@ -764,14 +772,28 @@ export class StudioShellComponent {
     });
   }
 
-  readonly projectPickerItems = computed<readonly MenuItem[]>(() => buildProjectPickerItems({
-    rows: this.projectRows(),
-    totalProjectJobs: this.totalProjectJobs(),
-    allProjectsActive: this.activeBoardProject() === null && this.activeTab()?.kind === 'board',
-    activeTabKind: this.activeTab()?.kind,
-  }));
+  readonly projectPickerItems = computed<readonly MenuItem[]>(() => {
+    const workspaceId = this.pickerWorkspaceId();
+    const rows = this.projectRows();
+    return buildProjectPickerItems({
+      rows: rows.flatMap(row => {
+        const project = this.pickerRegistryProject(row.name);
+        if (workspaceId && project?.workspaceId !== workspaceId) return [];
+        return [{ ...row, shortCode: project?.shortCode }];
+      }),
+      totalProjectJobs: rows.reduce((sum, row) => sum + row.totalJobs, 0),
+      allProjectsActive: !workspaceId && this.activeTab()?.kind === 'board' && !this.activeProjectName(),
+      workspaceScoped: !!workspaceId,
+      activeTabKind: this.activeTab()?.kind,
+    });
+  });
   onProjectPickerItemClick(ev: MenuItemClickEvent): void {
-    this.pickProject(ev.id === '__all__' ? null : ev.id);
+    if (ev.id === ALL_PROJECTS_BOARD_NAME) {
+      this.pickProject(null);
+      this.pickerWorkspaceId.set('');
+    } else {
+      this.pickProject(ev.id);
+    }
   }
 
   // ---- Increment 3 sidebar navigation (AGT-5019) ----------------------
@@ -782,6 +804,10 @@ export class StudioShellComponent {
     const tab = this.activeTab();
     return resolveStudioNav(tab, this.workspaceOverlays.section(),
       tab?.kind === 'hub' ? resolveProjectSection(tab.section).rail : null);
+  });
+  readonly headerDecisionsActive = computed(() => {
+    const tab = this.activeTab();
+    return tab?.kind === 'decision-desk' && tab.view === 'needs';
   });
   readonly activeNavItem = computed(() => studioNavItem(this.navLocation().item));
   readonly areaViews = computed<readonly PaneTabDef[]>(() => this.activeNavItem().operatorOnly && !this.headerCockpit.shellAccess.operator()
@@ -857,6 +883,14 @@ export class StudioShellComponent {
   openHeaderSearch(): void {
     this.closeHeaderMore();
     this.globalSearchOpen.set(true);
+  }
+
+  openHeaderDecisions(): void {
+    this.headerMoreOpen.set(false);
+    this.onNavItem('decisions');
+    afterNextRender(() => {
+      if (this.headerDecisionsActive()) this.decisionsArea()?.desk()?.focusSelection();
+    }, { injector: this.injector });
   }
 
   @HostListener('document:keydown.escape')

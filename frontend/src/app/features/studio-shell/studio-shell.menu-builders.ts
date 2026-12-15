@@ -7,6 +7,7 @@ import type { MenuItem } from '@studio/ui/components/menu/index';
 
 export interface ProjectPickerRow {
   name: string;
+  shortCode?: string;
   initial: string;
   color: string;
   totalJobs: number;
@@ -17,6 +18,7 @@ export interface ProjectPickerInputs {
   rows: readonly ProjectPickerRow[];
   totalProjectJobs: number;
   allProjectsActive: boolean;
+  workspaceScoped: boolean;
   activeTabKind: string | undefined;
 }
 
@@ -25,7 +27,7 @@ export function buildProjectPickerItems(input: ProjectPickerInputs): readonly Me
     {
       kind: 'row',
       id: '__all__',
-      label: 'All projects',
+      label: input.workspaceScoped ? 'All projects across workspaces' : 'All projects',
       leadingGlyph: { background: 'var(--studio-bg-hover)', initial: '◫' },
       trailingBadge: String(input.totalProjectJobs),
       active: input.allProjectsActive,
@@ -35,7 +37,7 @@ export function buildProjectPickerItems(input: ProjectPickerInputs): readonly Me
     items.push({
       kind: 'row',
       id: p.name,
-      label: p.name,
+      label: p.shortCode ? `${p.name} (${p.shortCode})` : p.name,
       leadingGlyph: { background: p.color, initial: p.initial },
       trailingBadge: String(p.totalJobs),
       active: p.isActive && input.activeTabKind !== 'welcome',

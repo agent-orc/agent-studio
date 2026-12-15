@@ -205,6 +205,7 @@ test('native apply failure is shown from owning history without upgrading the op
   await expect(page.getByText(/Required decider.*release.owner/i)).toBeVisible();
   await preview(page, 'Require proof', REASON);
   await confirm(page);
+  await page.getByTestId('studio-view-tab-log').click();
   await expect(page.getByText('Apply failed', { exact: true })).toBeVisible();
   await expect(page.getByText('REL-18 moved while the decision was being applied.')).toBeVisible();
   await expect(page.getByText('require-proof', { exact: true })).toBeVisible();
@@ -269,6 +270,7 @@ test('five-option Dossier keeps multi-select IDs through prepare and confirms on
   expect(prepares).toBe(1);
   expect(confirms).toBe(0);
   await confirm(page);
+  await page.getByTestId('studio-view-tab-log').click();
   await expect(page.getByText('Choice recorded', { exact: true })).toBeVisible();
   for (const id of selected) await expect(page.getByText(id, { exact: true })).toBeVisible();
   await expect(page.getByText(REASON, { exact: true })).toBeVisible();

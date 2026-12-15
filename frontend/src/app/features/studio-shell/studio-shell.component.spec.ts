@@ -60,7 +60,7 @@ describe('StudioShellComponent (smoke)', () => {
   });
 });
 
-describe('StudioShellComponent titlebar breadcrumb', () => {
+describe('StudioShellComponent header scope', () => {
   it('keeps the current project section when the picker changes project', () => {
     TestBed.configureTestingModule({
       imports: [StudioShellComponent],
@@ -200,10 +200,13 @@ describe('StudioShellComponent titlebar breadcrumb', () => {
 
     component.openBoard('Agent Task Processor');
 
-    expect(component.activeWorkspaceName()).toBe('Product Lab');
+    expect(component.pickerWorkspaceId()).toBe('ws-product');
+    expect(component.projectPickerItems()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'Agent Task Processor', label: 'Agent Task Processor (PROJ-ATP)' }),
+    ]));
   });
 
-  it('renders only concrete workspace plus project in the titlebar breadcrumb area', () => {
+  it('renders the active workspace as a select and keeps the project display label', () => {
     TestBed.configureTestingModule({
       imports: [StudioShellComponent],
       providers: [
@@ -239,13 +242,12 @@ describe('StudioShellComponent titlebar breadcrumb', () => {
 
     const root: HTMLElement = fixture.nativeElement;
     const titlebar = root.querySelector<HTMLElement>('[data-testid="studio-titlebar"]');
-    const workspaceEl = root.querySelector<HTMLElement>('[data-testid="studio-titlebar-active-workspace"]');
+    const workspaceEl = root.querySelector<HTMLSelectElement>('[data-testid="studio-titlebar-active-workspace"]');
     const picker = root.querySelector<HTMLElement>('[data-testid="studio-project-picker-trigger"]');
 
-    expect(workspaceEl?.textContent?.trim()).toBe('Product Lab');
+    expect(workspaceEl?.value).toBe('ws-product');
     expect(picker?.textContent).toContain('Agent Task Processor');
     expect(titlebar?.textContent).not.toContain('Agent Software Studio');
-    expect(titlebar?.textContent).not.toContain('Workspace');
     expect(titlebar?.textContent).not.toContain('Board');
     expect(root.querySelector('[data-testid="studio-titlebar-workspace"]')).toBeNull();
     expect(root.querySelector('[data-testid="studio-titlebar-active-tab"]')).toBeNull();

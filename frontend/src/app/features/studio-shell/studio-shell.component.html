@@ -42,14 +42,25 @@
     </ng-template>
     <ng-template #account><app-account-control /></ng-template>
     <ng-template #elevation><app-elevation-control /></ng-template>
+    <ng-template #workspaceSelect>
+      @if (!productWithoutProject() && registryWorkspaces().length) {
+        <select class="studio-topbar__workspace" data-testid="studio-titlebar-active-workspace"
+                aria-label="Workspace" (change)="selectPickerWorkspace($any($event.target).value)">
+          <option value="" [selected]="!pickerWorkspaceId()">All workspaces</option>
+          @for (workspace of registryWorkspaces(); track workspace.id) {
+            <option [value]="workspace.id" [selected]="pickerWorkspaceId() === workspace.id">{{ workspace.displayName }}</option>
+          }
+        </select>
+      }
+    </ng-template>
     <header class="studio-topbar" data-testid="studio-titlebar">
       <div class="studio-topbar__scope">
         <button #navMenuButton type="button" class="studio-topbar__iconbtn studio-topbar__menu" data-testid="studio-nav-menu"
                 aria-label="Open Agent Studio navigation" (click)="openMobileNav()">
           <span class="studio-topbar__brand"><app-studio-nav-icon name="brand" /></span>
         </button>
-        @if (activeWorkspaceName(); as workspaceName) {
-          <span class="studio-topbar__workspace" data-testid="studio-titlebar-active-workspace">{{ workspaceName }}</span>
+        @if (!compactHeader() && !productWithoutProject() && registryWorkspaces().length) {
+          <ng-container *ngTemplateOutlet="workspaceSelect" />
           <span class="studio-topbar__sep" aria-hidden="true">/</span>
         }
         @if (!productWithoutProject()) {
@@ -59,13 +70,17 @@
                     class="studio-pill studio-pill--picker studio-pill--active"
                     [style.--studio-pill-color]="activeProjectColor()"
                     data-testid="studio-project-picker-trigger"
-                    [cacTooltip]="activeProjectPickerLabel() + ' — click to switch project'"
+                    [cacTooltip]="activeProjectPickerLabel() + ' · Switch project'"
+                    aria-haspopup="menu" [attr.aria-expanded]="pickerOpen()"
                     (click)="togglePickerMenu($event)">
               @if (activeProjectName(); as name) {
                 <span class="studio-pill__glyph"
                       [style.background]="activeProjectColor()"
                       aria-hidden="true">{{ activeProjectInitial() }}</span>
                 <span class="studio-pill__label">{{ name }}</span>
+                @if (activePickerProjectCode(); as code) {
+                  <span class="studio-pill__code">({{ code }})</span>
+                }
                 @if (archivedProjectNames().has(name)) {
                   <app-status-indicator tone="neutral" label="Archived" [compact]="true" />
                 }
@@ -74,7 +89,7 @@
                 <span class="studio-pill__glyph studio-pill__glyph--all" aria-hidden="true">
                   <app-studio-icon name="grid" [size]="11"></app-studio-icon>
                 </span>
-                <span class="studio-pill__label">All projects</span>
+                <span class="studio-pill__label">{{ unselectedProjectLabel() }}</span>
               }
               <span class="studio-pill__caret" aria-hidden="true">▾</span>
             </button>
@@ -111,6 +126,7 @@
         <div class="studio-topbar__tools" id="studio-topbar-tools"
              [class.studio-topbar__tools--open]="headerMoreOpen()">
           @if (compactHeader()) {
+            <ng-container *ngTemplateOutlet="workspaceSelect" />
             <ng-container *ngTemplateOutlet="autoToggle" />
             <ng-container *ngTemplateOutlet="elevation" />
           }
@@ -123,6 +139,7 @@
           </button>
           @if (deployIdentityAvailable) { <app-update-version-badge /> }
           @if (headerCockpit.shellAccess.operator()) {
+            <app-live-deploy-control (deliveryOpened)="headerMoreOpen.set(false); onNavItem('delivery')" />
             <button type="button" class="studio-topbar__deploy" data-testid="studio-deploy-state"
                     cacTooltip="Open Delivery" (click)="headerMoreOpen.set(false); onNavItem('delivery')">
               <app-develop-state-indicator [project]="activeProjectName()" />
@@ -144,8 +161,8 @@
           @if (compactHeader()) { <ng-container *ngTemplateOutlet="account" /> }
         </div>
         @if (headerCockpit.shellAccess.operator()) {
-          @defer (on immediate) { <app-attention-control #attentionControl [deskActive]="activeTab()?.kind === 'decision-desk'"
-                                                         (deskOpened)="headerMoreOpen.set(false); activeDesk()?.focusSelection()" /> }
+          @defer (on immediate) { <app-attention-control #attentionControl [decisionsActive]="headerDecisionsActive()"
+                                                         (decisionsOpened)="openHeaderDecisions()" /> }
         }
         @if (!compactHeader()) { <ng-container *ngTemplateOutlet="account" /> }
       </div>
@@ -292,7 +309,7 @@
           }
         } @else if (tab.kind === 'decision-desk') {
           @defer (on immediate) {
-            <app-decision-desk #decisionDesk [allowed]="headerCockpit.shellAccess.operator()"
+            <app-decision-desk [allowed]="headerCockpit.shellAccess.operator()"
                                (openShortcuts)="attentionControl()?.toggle()"
                                (openOwner)="attentionControl()?.act($event.item, $event.spec, $event.task)"
                                (openLinkedTask)="attentionControl()?.followDecisionTask($event.task, $event.event)"

@@ -548,7 +548,7 @@ test.describe('Operator attention list', () => {
       await expect(page.getByTestId('attention-group-escalation')).toHaveCount(0);
       await expect(page.getByTestId('attention-row')).toHaveCount(1);
       await page.keyboard.press('Escape');
-      await page.getByRole('button', { name: 'Answered', exact: true }).click();
+      await page.getByTestId('studio-view-tab-log').click();
       await expect(page.getByText('No recorded answers available.')).toBeVisible();
     } finally {
       for (const card of cards) await moveJob(card.id, watch.path, '7-archive');
@@ -819,11 +819,11 @@ test.describe('Decision Desk', () => {
     await gotoStudio(page);
     await expect(page.getByTestId('studio-attention-count')).toHaveText('3');
     await page.getByTestId('studio-attention-trigger').press('Enter');
-    await expect(page).toHaveURL(/#\/decision-desk/);
+    await expect(page).toHaveURL(/#\/decisions$/);
     const question = page.getByTestId('decision-question');
     await expect(question).toHaveText(larger.title + '?');
     await expect(question).toBeFocused();
-    await expect(page.getByTestId('decision-open-count')).toHaveText('Open 3');
+    await expect(page.getByTestId('studio-attention-count')).toHaveText('3');
     await expect(page.getByTestId('decision-queue-row').first()).toContainText(larger.title);
     await expect(page.getByTestId('decision-notices-toggle')).toHaveAttribute('aria-expanded', 'false');
     expect(questions).toEqual([larger.id]);
@@ -868,7 +868,7 @@ test.describe('Decision Desk', () => {
     await expect(question).toHaveText('What proof should the release checklist require?');
     const choices = page.getByTestId('decision-options');
     await expect(choices.getByRole('listitem')).toHaveCount(5);
-    await expect(page.getByTestId('decision-open-count')).toHaveText('Open 3');
+    await expect(page.getByTestId('studio-attention-count')).toHaveText('3');
     await page.setViewportSize({ width: 390, height: 844 });
     const picker = page.getByTestId('decision-mobile-selector');
     await expect(picker).toHaveValue('dossier|Release control|release-guide');
@@ -895,7 +895,7 @@ test.describe('Decision Desk', () => {
     await page.getByRole('button', { name: 'Refresh', exact: true }).press('Enter');
     await expect(question).toHaveText(older.title + '?');
     await expect(question).toBeFocused();
-    await expect(page.getByTestId('decision-open-count')).toHaveText('Open 2');
+    await expect(page.getByTestId('studio-attention-count')).toHaveText('2');
 
     detailStatus = 503;
     await page.getByRole('button', { name: 'Refresh', exact: true }).press('Enter');
@@ -912,7 +912,7 @@ test.describe('Decision Desk', () => {
     await expect(picker).toBeFocused();
 
     detailStatus = 200;
-    await page.getByRole('button', { name: 'Answered', exact: true }).click();
+    await page.getByTestId('studio-view-tab-log').click();
     await expect(page.getByText('No recorded answers available.')).toBeVisible();
     recorded = true;
     await page.getByRole('button', { name: 'Refresh', exact: true }).click();
@@ -994,7 +994,7 @@ test.describe('Decision Desk', () => {
     await refresh.press('Enter');
     await expect(question).toHaveText(deadline.question);
     await expect(picker).toBeHidden();
-    await expect(page.getByTestId('decision-open-count')).toHaveText('Open 1');
+    await expect(page.getByTestId('studio-attention-count')).toHaveText('1');
 
     open = [rollback, deadline];
     revision++;
@@ -1042,7 +1042,7 @@ test.describe('Decision Desk', () => {
     await page.route('**/api/workbenches', route => route.fulfill({ json: { items: [] } }));
     await gotoStudio(page);
     await page.getByTestId('studio-attention-trigger').press('Enter');
-    const heading = page.getByRole('heading', { name: 'Decision Desk' });
+    const heading = page.getByRole('heading', { name: 'Needs decision' });
     await expect(heading).toBeFocused();
     await expect(page.getByText('Loading decisions…')).toBeVisible();
     releaseMembership();
