@@ -179,14 +179,18 @@ def build_review(config, host, commit, agent_sha, built_at, archive):
     image = registry_repository(config, host["reviewImageRepository"])
     built_at = review_built_at(built_at)
     release_id = review_release_id(commit, built_at)
-    recipe = review_dockerfile(base, commit, "", release_id, built_at)
+    git_show = ["git", "--no-replace-objects", "-C", config["repository"], "show"]
+    agy_pin = run([*git_show, f"{commit}:deploy/agy/agy-release.json"])
+    agy_installer = run([*git_show, f"{commit}:deploy/agy/install-image-cli.sh"])
+    recipe = review_dockerfile(base, commit, "", release_id, built_at, agy_pin, agy_installer)
     plan = hashlib.sha256(f"{agent_sha}\n{recipe}".encode()).hexdigest()
     with tempfile.TemporaryDirectory(prefix="networked-review-") as scratch:
         source = Path(scratch) / "source"
         source.mkdir()
         release = install_archive(archive, agent_sha, str(Path(scratch) / "releases"), commit)
         release.rename(source / "publish")
-        (source / "Dockerfile").write_text(review_dockerfile(base, commit, plan, release_id, built_at))
+        (source / "Dockerfile").write_text(
+            review_dockerfile(base, commit, plan, release_id, built_at, agy_pin, agy_installer))
         published = publish_image(config, image, f"{commit}-{plan[:12]}", source, "Dockerfile", scratch, [])
     return {"commit": commit, "agentHostSha256": agent_sha, "planDigest": plan,
             "imageRef": f"{image}@{published}", "releaseId": release_id, "builtAt": built_at}

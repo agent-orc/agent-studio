@@ -720,6 +720,7 @@ Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH
 | <code>AGENT_STUDIO_CLAUDE_AUTH_GENERATION</code> | <code>unset</code> | Default | Default | Default | Default | [ProviderCredentialMonitor.cs](../../runner/ProviderCredentialMonitor.cs) |
 | <code>AGENT_STUDIO_CLEAN_CONTEXT_ROOT</code> | <code>unset</code> | Default | Default | Default | Default | [TaskCleanContextStore.cs](../../cli-hosting/TaskCleanContextStore.cs) |
 | <code>AGENT_STUDIO_NODE_EXE</code> | <code>unset</code> | Default | Default | Default | Default | [WindowsProviderBridge.cs](../../cli-hosting/WindowsProviderBridge.cs) |
+| <code>AGY_CLI_DISABLE_AUTO_UPDATE</code> | unset | <code>true</code> | <code>true</code> | <code>true</code> | Default | Deployment files above |
 | <code>ANTHROPIC_API_KEY</code> | <code>unset</code> | Default | Default | Default | Default | [ProviderCredentialMonitor.cs](../../runner/ProviderCredentialMonitor.cs) |
 | <code>CLAUDE_CODE_OAUTH_TOKEN</code> | <code>unset</code> | Default | Default | Default | Default | [DeviceLoginExecutor.cs](../../runner/DeviceLoginExecutor.cs), [ProviderAuthEnvironment.cs](../../runner/ProviderAuthEnvironment.cs), [ProviderCredentialMonitor.cs](../../runner/ProviderCredentialMonitor.cs) |
 | <code>CLAUDE_CONFIG_DIR</code> | <code>Path.Combine(home, ".claude")</code> / <code>unset</code> | Default | Default | Default | Default | [HostQuotaPoller.cs](../../runner/HostQuotaPoller.cs), [ProviderCredentialMonitor.cs](../../runner/ProviderCredentialMonitor.cs) |
