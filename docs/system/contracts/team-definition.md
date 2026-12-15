@@ -209,6 +209,22 @@ again. An effect that touches another store should also be idempotent for the
 decision ID. A Shadow decision applies no effect. Its steps are advisory and
 leave the record's status and choice unchanged.
 
+### Chat proposal intake
+
+The coordinator takes the member, team, operation, validated typed proposal,
+chat context and run ID. The same grant lookup supplies the prompt's reachable
+operations. A missing member grant refuses chat intake, while an explicit
+`owner-only` grant opens an Owner decision. A workspace member outside the
+project team uses its workspace team. Upward routing uses the reports-to lead,
+then the escalation path. When there is no lead, it opens an Owner decision.
+
+For each accepted intake the coordinator creates one open record keyed to the
+turn's run and proposal. The proposal step pins the resolved right and
+relations and contributes the run's stored version set. The stored chat
+proposal includes its context, proposal ID, kind, arguments, mode and lead
+handle when present. Human choices append to that record through the
+[chat action and decision routes](../../concepts/orchestrator-chat.md#team-member-proposal-decisions-agt-5100).
+
 ## Team editor API
 
 In **Team**, the Owner can open the workspace team or a project team. Desktop

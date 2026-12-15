@@ -55,7 +55,7 @@ internal sealed record TeamDecisionResult(string Status, string? Outcome, string
 /// version it started with (E33). Each step is written under a fixed operation key, so a
 /// replay reuses recorded verdicts and applies nothing twice.
 /// </summary>
-public sealed class TeamDecisionCoordinator
+public sealed partial class TeamDecisionCoordinator : ITeamChatDecisionCoordinator
 {
     private readonly StudioDecisionStore records;
     private readonly TeamDefinitionReader teams;

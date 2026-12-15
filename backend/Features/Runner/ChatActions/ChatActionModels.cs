@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using AgentStudio.Security;
 
 namespace AgentStudio.Runner;
 
@@ -15,7 +17,7 @@ namespace AgentStudio.Runner;
 /// <item><c>document.move</c>: <c>POST /api/projects/{project}/dossiers/{id}/move</c></item>
 /// </list>
 /// The <c>document.*</c> kinds run through <see cref="AgentStudio.Docs.DossierAuthoringService"/>, the
-/// service behind <c>studio-op doc</c>; the backend owns every commit. <c>goal.set</c> is not on the list yet.
+/// service behind <c>studio-op doc</c>; the backend owns every commit.
 /// </summary>
 public static class ChatActionKinds
 {
@@ -26,6 +28,21 @@ public static class ChatActionKinds
     public const string DocumentCreate = "document.create";
     public const string DocumentPublish = "document.publish";
     public const string DocumentMove = "document.move";
+
+    internal const string GoalSet = "goal.set";
+
+    // Member proposals use the team decision coordinator. Studio chat keeps its existing kinds.
+    internal static readonly IReadOnlyDictionary<string, string> MemberOperations = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        [CardCreate] = OperatorOperationIds.TeamMemberProposalDraft,
+        [CardContinue] = OperatorOperationIds.CardSteer,
+        [CardMove] = OperatorOperationIds.CardRequeue,
+        [DossierDocument] = OperatorOperationIds.DossierSet,
+        [DocumentCreate] = OperatorOperationIds.DossierCreate,
+        [DocumentPublish] = OperatorOperationIds.DossierPublish,
+        [DocumentMove] = OperatorOperationIds.DossierMove,
+        [GoalSet] = OperatorOperationIds.GoalChange,
+    };
 
     public static readonly IReadOnlyList<string> All =
         [CardCreate, CardMove, CardContinue, DossierDocument, DocumentCreate, DocumentPublish, DocumentMove];
@@ -95,6 +112,8 @@ public sealed record ChatActionProposal
     /// <summary>Repository path of the touched document's page, for the inline Draft (CH-8).</summary>
     public string? ResultPath { get; init; }
     public string? Error { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DecisionId { get; init; }
     public DateTime? UndoneAt { get; init; }
     public string? UndoneBy { get; init; }
 }

@@ -351,7 +351,7 @@ public sealed partial class TaskServerStore
                 "SELECT member_turn_json FROM orchestrator_context_turns WHERE turn_id = $turn;",
                 ct, transaction, ("$turn", canonicalTurn.TurnId)) as string;
             if (!string.Equals(existingSha, payloadSha, StringComparison.Ordinal) ||
-                member != MemberTurnFields.FromJson(existingMemberJson))
+                !MemberTurnFields.Matches(member, MemberTurnFields.FromJson(existingMemberJson)))
                 throw new TaskServerConflictException(
                     "orchestrator-turn-conflict",
                     $"Turn '{canonicalTurn.TurnId}' already exists with different content.");
@@ -685,6 +685,7 @@ public sealed partial class TaskServerStore
             RecipientReason = member?.RecipientReason,
             RunId = member?.RunId,
             Handover = member?.Handover,
+            Decisions = member?.Decisions,
         };
     }
 
@@ -695,14 +696,20 @@ public sealed partial class TaskServerStore
         string? MemberRole,
         string? RecipientReason,
         string? RunId,
-        OrchestratorChatHandoverDto? Handover)
+        OrchestratorChatHandoverDto? Handover,
+        IReadOnlyList<OrchestratorChatDecisionDto>? Decisions)
     {
         internal static MemberTurnFields? FromTurn(OrchestratorContextTurnDto turn) =>
             turn is { MemberInstanceId: null, MemberHandle: null, MemberName: null, MemberRole: null,
-                RecipientReason: null, RunId: null, Handover: null }
+                RecipientReason: null, RunId: null, Handover: null, Decisions: null }
                 ? null
                 : new(turn.MemberInstanceId, turn.MemberHandle, turn.MemberName, turn.MemberRole,
-                    turn.RecipientReason, turn.RunId, turn.Handover);
+                    turn.RecipientReason, turn.RunId, turn.Handover, turn.Decisions);
+
+        internal static bool Matches(MemberTurnFields? left, MemberTurnFields? right) =>
+            left is null || right is null ? left == right :
+                left with { Decisions = null } == right with { Decisions = null }
+                && (left.Decisions ?? []).SequenceEqual(right.Decisions ?? []);
 
         internal static MemberTurnFields? FromJson(string? json) =>
             json is null ? null : JsonSerializer.Deserialize<MemberTurnFields>(json, JsonSerializerOptions.Web);
@@ -750,6 +757,7 @@ public sealed partial class TaskServerStore
                 RecipientReason = null,
                 RunId = null,
                 Handover = null,
+                Decisions = null,
             };
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
             JsonSerializer.Serialize(payload)))).ToLowerInvariant();

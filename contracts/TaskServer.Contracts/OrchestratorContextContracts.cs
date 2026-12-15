@@ -149,6 +149,8 @@ public sealed record OrchestratorChatHandoverDto(
     string Reason,
     string Summary);
 
+public sealed record OrchestratorChatDecisionDto(string Id, string Mode, string? LeadHandle, string? Question);
+
 public sealed record OrchestratorContextTurnDto(
     string TurnId,
     DateTime CreatedAt,
@@ -176,6 +178,8 @@ public sealed record OrchestratorContextTurnDto(
     public string? RunId { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public OrchestratorChatHandoverDto? Handover { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<OrchestratorChatDecisionDto>? Decisions { get; init; }
 }
 
 public sealed record OrchestratorContextTranscriptResponse(

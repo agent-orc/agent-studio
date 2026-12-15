@@ -35,7 +35,13 @@ public static class ChatActionParser
 
     private static readonly Regex ExtraBlankLines = new(@"\n{3,}", RegexOptions.CultureInvariant);
 
-    public static ParsedChatReply Parse(string? reply)
+    private static readonly Regex UnclosedBlock = new(
+        @"^[ 	]*```[ 	]*studio-action(?:[ 	]*?$|[ 	]*?
+).*\z",
+        RegexOptions.Multiline | RegexOptions.Singleline | RegexOptions.CultureInvariant,
+        TimeSpan.FromSeconds(1));
+
+    public static ParsedChatReply Parse(string? reply, bool memberTurn = false)
     {
         if (string.IsNullOrEmpty(reply) || !reply.Contains("studio-action", StringComparison.Ordinal))
             return new(reply ?? "", []);
@@ -47,11 +53,12 @@ public static class ChatActionParser
                 : ParseBody(match.Groups["body"].Value));
             return "";
         });
-        return actions.Count == 0 ? new(reply, []) : new(Tidy(text), actions);
+        if (memberTurn) text = UnclosedBlock.Replace(text, "");
+        return text == reply ? new(reply, []) : new(Tidy(text), actions);
     }
 
     /// <summary>The displayed text of a reply, for streamed text events.</summary>
-    public static string StripForDisplay(string? reply) => Parse(reply).Text;
+    public static string StripForDisplay(string? reply, bool memberTurn = false) => Parse(reply, memberTurn).Text;
 
     private static ParsedChatAction ParseBody(string body)
     {

@@ -102,6 +102,9 @@ public sealed record StudioDecisionStep(string Kind, DateTime AtUtc, string Stat
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public StudioRevertProposal? RevertProposal { get; init; }
 
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public StudioChatProposal? ChatProposal { get; init; }
+
     // The department's expectation and verdict describe a change; they never change its status (AGT-4980).
     internal bool IsAdvisory => Kind is "brief-check-shadow" or "brief-check-shadow-unavailable"
         or StudioChangeWatch.ExpectedEffectKind or StudioChangeWatch.VerdictKind
@@ -132,6 +135,9 @@ public sealed record StudioTeamDecisionStep(string Flow, string Role, string Dec
 public sealed record StudioTeamDecisionPlan(string MemberId, string Right, string? SecondOpinionGiver,
     string? DisputeDecider, string? ReportsTo, IReadOnlyList<string> EscalationPath, IReadOnlyList<string> Outcomes,
     string? WorkspaceTeamVersion = null, string? Note = null);
+
+public sealed record StudioChatProposal(string ContextKey, string ProposalId, string Kind, JsonElement Args,
+    string Mode, string? LeadHandle);
 
 public sealed record StudioTeamChange(string WorkspaceId, string? ProjectId, string Action,
     JsonElement? Before, JsonElement? After, decimal WeeklyCostChangeUsd, string? MemberId = null,

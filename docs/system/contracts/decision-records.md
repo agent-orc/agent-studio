@@ -256,6 +256,14 @@ The Decision Desk links to that page from its queue, receipts and journal.
   A revert proposal of the Organisation department is refused with 400
   `revert-proposal-route`; its addressee answers it through
   `POST /api/decision-records/{id}/revert` ([change watch](change-watch.md)).
+- Owner-only team-member chat proposals use
+  `POST /api/decision-records/{id}/resolve-chat-proposal` with `choice` from
+  the open record's options. The handler requires record read access,
+  `workspace.administer` and an active human Owner session. It records
+  the choice once and returns the current record on a retry of the same
+  choice. The
+  [chat proposal contract](../../concepts/orchestrator-chat.md#team-member-proposal-decisions-agt-5100)
+  defines the chat projection and refusal responses.
 - The override and its lesson recipients commit in a single transaction in
   the installation decision database. Each distinct deciding team member
   receives one Lesson note per override. Shadow verdicts do not get a lesson.

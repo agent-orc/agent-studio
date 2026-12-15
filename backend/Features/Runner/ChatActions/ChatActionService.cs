@@ -1,5 +1,6 @@
 using System.Text.Json;
 using AgentStudio.Docs;
+using AgentStudio.DecisionRecords;
 using AgentStudio.Operator;
 using AgentStudio.Orchestrator;
 using AgentStudio.Registry;
@@ -27,7 +28,8 @@ public sealed class ChatActionService(
     ProjectRegistry projects,
     ProjectDocsService docs,
     ILogger<ChatActionService> logger,
-    TimeProvider? clock = null)
+    TimeProvider? clock = null,
+    StudioDecisionStore? decisions = null)
 {
     /// <summary>An approval that never finished (backend stopped mid-way) is closed as failed after this.</summary>
     internal static readonly TimeSpan StaleApproval = TimeSpan.FromMinutes(10);
@@ -55,18 +57,7 @@ public sealed class ChatActionService(
         var now = Now;
         var proposals = actions.Select((action, index) =>
         {
-            var proposal = new ChatActionProposal
-            {
-                Id = $"{turnId}-{index + 1}",
-                ContextKey = contextKey,
-                Project = projectName,
-                TurnId = turnId,
-                Origin = ChatActionOrigins.Model,
-                Kind = action.Kind ?? "",
-                Args = action.Args.ValueKind == JsonValueKind.Object ? action.Args : EmptyArgs(),
-                Rationale = action.Rationale,
-                CreatedAt = now,
-            };
+            var proposal = NewProposal(projectName, contextKey, turnId, action, index) with { CreatedAt = now };
             if (action.Error is { } parseError)
                 return proposal with { Status = ChatActionStatuses.Failed, Error = parseError, FinishedAt = now };
             var check = Validate(proposal, watchPath);
@@ -80,6 +71,53 @@ public sealed class ChatActionService(
                 "[chat-actions] proposal {ProposalId} kind={Kind} status={Status} context={ContextKey} turn={TurnId}",
                 proposal.Id, proposal.Kind, proposal.Status, contextKey, turnId);
         return proposals;
+    }
+
+    internal ChatActionProposal NewProposal(string project, string context, string turn, ParsedChatAction action, int index) =>
+        new()
+        {
+            Id = $"{turn}-{index + 1}",
+            ContextKey = context,
+            Project = project,
+            TurnId = turn,
+            Kind = action.Kind ?? "",
+            Args = action.Args.ValueKind == JsonValueKind.Object ? action.Args : EmptyArgs(),
+            Rationale = action.Rationale,
+            CreatedAt = Now,
+        };
+
+    internal void StoreMemberApprovals(string watchPath, string contextKey, IReadOnlyList<ChatActionProposal> approvals)
+    {
+        if (approvals.Count > 0) store.Add(watchPath, contextKey, approvals);
+    }
+
+    internal ActionCheck ValidateMemberProposal(ChatActionProposal proposal, string watchPath)
+    {
+        if (proposal.Kind == ChatActionKinds.CardCreate && Lane(proposal.Args, TaskStates.Backlog) != TaskStates.Backlog)
+            return new("A team member can propose a Backlog card.", "", true, false);
+        if (proposal.Kind == ChatActionKinds.DocumentMove && FindDocument(proposal, out _) is { } document &&
+            DocumentColumn(document) == DossierKinds.DraftColumn &&
+            DossierKinds.Column(document.Kind, String(proposal.Args, "to")?.Trim(), String(proposal.Args, "to")?.Trim() ?? "") != DossierKinds.DraftColumn)
+            return new("Use document.publish to publish a Draft.", "", true, false);
+        if (proposal.Kind == ChatActionKinds.GoalSet)
+        {
+            var key = String(proposal.Args, "goal")?.Trim();
+            if (string.IsNullOrEmpty(key) || !proposal.Args.TryGetProperty("changes", out var changes)
+                || changes.ValueKind != JsonValueKind.Object || !changes.EnumerateObject().Any())
+                return new("goal.set needs a goal key and proposed fields.", "", true, false);
+            return new(null, $"Changes goal {key} in {proposal.Project}.", true, false);
+        }
+        return Validate(proposal, watchPath);
+    }
+
+    private bool RecordChoice(ChatActionProposal proposal, string actor, string choice, DateTime now)
+    {
+        if (proposal.DecisionId is not { } id) return true;
+        if (decisions?.Read(id) is not { } record || record.Timeline[0].ChatProposal is not { Mode: "alone" } link
+            || link.ProposalId != proposal.Id || link.ContextKey != proposal.ContextKey) return false;
+
+        decisions.ResolveOpen(id, StudioDecisionWriter.Step("chat-proposal-" + choice, now, choice, null, actor));
+        return decisions.Read(id)?.Choice == choice;
     }
 
     /// <summary>Attach each turn's proposals for the transcript read.</summary>
@@ -115,7 +153,8 @@ public sealed class ChatActionService(
         var now = Now;
         var (current, won) = store.Update(watchPath, contextKey, id, proposal => proposal.Status switch
         {
-            ChatActionStatuses.Proposed => proposal with { Status = ChatActionStatuses.Approved, DecidedAt = now, DecidedBy = actor },
+            ChatActionStatuses.Proposed when RecordChoice(proposal, actor, "approve", now) =>
+                proposal with { Status = ChatActionStatuses.Approved, DecidedAt = now, DecidedBy = actor },
             ChatActionStatuses.Approved when proposal.DecidedAt is { } decided && now - decided > StaleApproval =>
                 proposal with
                 {
@@ -135,7 +174,10 @@ public sealed class ChatActionService(
     {
         var actor = OperatorEndpoints.Actor(context);
         var now = Now;
+        if (store.Find(watchPath, contextKey, id) is { DecisionId: not null } member && RefuseNonPerson(context) is { } refusal)
+            return refusal with { Proposal = member };
         var (current, won) = store.Update(watchPath, contextKey, id, proposal => proposal.Status == ChatActionStatuses.Proposed
+            && RecordChoice(proposal, actor, "reject", now)
             ? proposal with { Status = ChatActionStatuses.Rejected, DecidedAt = now, DecidedBy = actor, FinishedAt = now }
             : null);
         if (current is null) return new(StatusCodes.Status404NotFound, null, "proposal-not-found", "Unknown chat proposal.");
@@ -301,7 +343,7 @@ public sealed class ChatActionService(
         CancellationToken ct)
     {
         // The state may have changed since the proposal was written; check again.
-        var check = Validate(approved, watchPath);
+        var check = approved.DecisionId is null ? Validate(approved, watchPath) : ValidateMemberProposal(approved, watchPath);
         IResult result;
         ExecutedTarget? target = null;
         if (check.Error is { } error)

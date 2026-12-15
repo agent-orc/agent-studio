@@ -1,3 +1,6 @@
+using AgentStudio.DecisionRecords;
+using AgentStudio.TeamMembers;
+
 namespace AgentStudio.Runner;
 
 internal static class RunnerRegistration
@@ -39,6 +42,10 @@ internal static class RunnerRegistration
             new OrchestratorChatTurnGate(services.GetRequiredService<IConfiguration>()));
         registrations.AddSingleton<ChatActionStore>();
         registrations.AddSingleton<ChatActionService>();
+        registrations.AddSingleton<ITeamChatDecisionCoordinator>(sp => sp.GetRequiredService<TeamDecisionCoordinator>());
+        registrations.AddSingleton(sp => new ChatMemberProposals(sp.GetRequiredService<ITeamChatDecisionCoordinator>(),
+            sp.GetRequiredService<ChatActionService>(), sp.GetRequiredService<StudioDecisionStore>(),
+            sp.GetRequiredService<PeoplePartnerReviews>()));
         registrations.AddSingleton<ChatRecipientResolver>();
         registrations.AddSingleton<ChatMemberGrounds>();
         registrations.AddSingleton<CodexAppServerChatRuntime>();

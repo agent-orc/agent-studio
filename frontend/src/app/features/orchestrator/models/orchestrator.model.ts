@@ -209,6 +209,16 @@ export interface OrchestratorChatTurn {
   attachments?: OrchestratorChatAttachment[] | null;
   /** Typed action proposals of this reply (CH-7), attached by the backend on read. */
   proposals?: ChatActionProposal[] | null;
+  decisions?: ChatDecision[] | null;
+}
+
+export interface ChatDecision {
+  id: string;
+  mode: 'upward-only' | 'owner-only' | 'people-partner';
+  leadHandle?: string | null;
+  question?: string | null;
+  choice?: string | null;
+  options?: { id: string; label: string }[] | null;
 }
 
 /**
@@ -248,6 +258,7 @@ export interface ChatActionProposal {
   error?: string | null;
   undoneAt?: string | null;
   undoneBy?: string | null;
+  decisionId?: string | null;
 }
 
 /** Answer of the chat action routes (CH-7). */

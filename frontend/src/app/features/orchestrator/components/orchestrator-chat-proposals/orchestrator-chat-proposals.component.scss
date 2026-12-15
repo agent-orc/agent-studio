@@ -67,3 +67,8 @@
   flex-wrap: wrap;
   gap: var(--studio-spacing-2);
 }
+
+.proposal__decision-link {
+  color: var(--studio-link-ink);
+  overflow-wrap: anywhere;
+}

@@ -1,4 +1,5 @@
 using AgentStudio.Orchestrator;
+using AgentStudio.DecisionRecords;
 
 namespace AgentStudio.Runner;
 
@@ -420,7 +421,7 @@ public static class RunnerEndpoints
         // session, scoped to one project tab. The Task Server centrally owns
         // the managed context, transcript, receipts, summary, and lifecycle.
         runnerGroup.MapGet("/{projectName}/orchestrator-chat",
-            async (string projectName, TaskScannerService scanner, OrchestratorChatService chatService, CancellationToken ct) =>
+            async (string projectName, HttpContext ctx, TaskScannerService scanner, OrchestratorChatService chatService, CancellationToken ct) =>
             {
                 var entry = scanner.GetWatchPaths().FirstOrDefault(e => e.Name == projectName);
                 if (entry == null) return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
@@ -429,7 +430,7 @@ public static class RunnerEndpoints
                 var executionContext = executionReadiness.Ready
                     ? chatService.ResolveExecutionContext(projectName, entry.Path)
                     : null;
-                return Results.Ok(new { project = projectName, turns, executionContext, executionReadiness });
+                return Results.Ok(new { project = projectName, turns = PresentTurns(chatService, ctx, turns), executionContext, executionReadiness });
             });
 
         runnerGroup.MapPost("/{projectName}/orchestrator-chat",
@@ -447,9 +448,9 @@ public static class RunnerEndpoints
                 var clientId = ctx.Items["ClientId"] as string;
                 try
                 {
-                    var reply = await chatService.SendAsync(projectName, entry.Path, req, clientId, ct);
+                    var reply = await chatService.SendAsync(projectName, entry.Path, req, clientId, null, null, ct, ChatSender(ctx));
                     var executionContext = chatService.ResolveExecutionContext(projectName, entry.Path);
-                    return Results.Ok(new { project = projectName, reply, executionContext });
+                    return Results.Ok(new { project = projectName, reply = chatService.PresentForViewer(reply, IsChatOwner(ctx)), executionContext });
                 }
                 catch (OrchestratorContextEnvelopeException exception)
                 {
@@ -468,8 +469,22 @@ public static class RunnerEndpoints
         // routes are strictly more specific than `{projectName}`, so routing
         // prefers them without ambiguity (same pattern as the orchestrator
         // session-turn endpoints).
+        static ChatSessionSender ChatSender(HttpContext context) => new(context.Items["ClientId"] as string,
+            (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] as HumanPrincipal)?.User.Id);
+
+        static bool IsChatOwner(HttpContext context) =>
+            StudioDecisionContext.Owner(context, context.RequestServices.GetRequiredService<AccessSecurityStore>()) is not null;
+
+        static IReadOnlyList<OrchestratorChatTurn> PresentTurns(OrchestratorChatService chat, HttpContext context,
+            IReadOnlyList<OrchestratorChatTurn> turns)
+        {
+            var owner = IsChatOwner(context);
+            return turns.Select(turn => chat.PresentForViewer(turn, owner)).ToArray();
+        }
+
         static async Task<IResult> ReadContextChat(
             string rawContextKey,
+            HttpContext ctx,
             TaskScannerService scanner,
             OrchestratorChatService chatService,
             CancellationToken ct)
@@ -483,7 +498,7 @@ public static class RunnerEndpoints
             var executionContext = executionReadiness.Ready
                 ? chatService.ResolveExecutionContext(key.ProjectId!, entry.Path, key)
                 : null;
-            return Results.Ok(new { contextKey = key.Value, project = key.ProjectId, turns, executionContext, executionReadiness });
+            return Results.Ok(new { contextKey = key.Value, project = key.ProjectId, turns = PresentTurns(chatService, ctx, turns), executionContext, executionReadiness });
         }
 
         static async Task<IResult> SendContextChat(
@@ -503,9 +518,9 @@ public static class RunnerEndpoints
             var clientId = ctx.Items["ClientId"] as string;
             try
             {
-                var reply = await chatService.SendAsync(key.ProjectId!, entry.Path, req, clientId, key, ct);
+                var reply = await chatService.SendAsync(key.ProjectId!, entry.Path, req, clientId, key, null, ct, ChatSender(ctx));
                 var executionContext = chatService.ResolveExecutionContext(key.ProjectId!, entry.Path, key);
-                return Results.Ok(new { contextKey = key.Value, project = key.ProjectId, reply, executionContext });
+                return Results.Ok(new { contextKey = key.Value, project = key.ProjectId, reply = chatService.PresentForViewer(reply, IsChatOwner(ctx)), executionContext });
             }
             catch (OrchestratorContextEnvelopeException exception)
             {
@@ -514,14 +529,14 @@ public static class RunnerEndpoints
         }
 
         runnerGroup.MapGet("/project:{projectId}/orchestrator-chat",
-            (string projectId, TaskScannerService scanner, OrchestratorChatService chatService, CancellationToken ct) =>
-                ReadContextChat($"project:{projectId}", scanner, chatService, ct));
+            (string projectId, HttpContext ctx, TaskScannerService scanner, OrchestratorChatService chatService, CancellationToken ct) =>
+                ReadContextChat($"project:{projectId}", ctx, scanner, chatService, ct));
         runnerGroup.MapGet("/workbench:{projectId}/{workbenchKey}/orchestrator-chat",
-            (string projectId, string workbenchKey, TaskScannerService scanner, OrchestratorChatService chatService, CancellationToken ct) =>
-                ReadContextChat($"workbench:{projectId}/{workbenchKey}", scanner, chatService, ct));
+            (string projectId, string workbenchKey, HttpContext ctx, TaskScannerService scanner, OrchestratorChatService chatService, CancellationToken ct) =>
+                ReadContextChat($"workbench:{projectId}/{workbenchKey}", ctx, scanner, chatService, ct));
         runnerGroup.MapGet("/task:{projectId}/{taskKey}/orchestrator-chat",
-            (string projectId, string taskKey, TaskScannerService scanner, OrchestratorChatService chatService, CancellationToken ct) =>
-                ReadContextChat($"task:{projectId}/{taskKey}", scanner, chatService, ct));
+            (string projectId, string taskKey, HttpContext ctx, TaskScannerService scanner, OrchestratorChatService chatService, CancellationToken ct) =>
+                ReadContextChat($"task:{projectId}/{taskKey}", ctx, scanner, chatService, ct));
 
         runnerGroup.MapPost("/project:{projectId}/orchestrator-chat",
             (string projectId, SendOrchestratorChatRequest req, HttpContext ctx, TaskScannerService scanner, OrchestratorChatService chatService, CancellationToken ct) =>
@@ -557,8 +572,7 @@ public static class RunnerEndpoints
             try
             {
                 var clientId = ctx.Items["ClientId"] as string;
-                var sender = new ChatSessionSender(clientId,
-                    (ctx.Items[AccessSecurityMiddleware.HumanPrincipalItem] as HumanPrincipal)?.User.Id);
+                var sender = ChatSender(ctx);
                 var accepted = turns.Start(key.ProjectId!, entry.Path, req, clientId, key, sender);
                 return Results.Accepted(value: new { contextKey = accepted.ContextKey, turnId = accepted.TurnId, status = accepted.Status });
             }
