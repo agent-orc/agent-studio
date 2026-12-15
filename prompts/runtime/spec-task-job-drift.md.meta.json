@@ -1,7 +1,7 @@
 {
   "owner": "product-manager",
-  "lastReviewedAt": "2026-08-09T13:10:19.0991788+00:00",
-  "reviewedBy": "prompt-admin",
+  "lastReviewedAt": "2026-12-15T00:18:16.3481775+00:00",
+  "reviewedBy": "runtime-prompt-audit",
   "status": "current",
   "findings": []
 }
