@@ -459,7 +459,7 @@ public sealed class TaskServerOrchestratorChatPersistence(
                     metadata.QueuedAt, metadata.StartedAt, metadata.FinishedAt,
                     metadata.InputTokens, metadata.CachedInputTokens, metadata.OutputTokens,
                     metadata.ReasoningTokens, metadata.Cost, metadata.Currency,
-                    metadata.PriceCatalogueVersion)
+                    metadata.PriceCatalogueVersion) { Status = metadata.Status }
                 : null);
     }
 
@@ -529,6 +529,7 @@ public sealed class TaskServerOrchestratorChatPersistence(
                     Cost = metadata.Cost,
                     Currency = metadata.Currency,
                     PriceCatalogueVersion = metadata.PriceCatalogueVersion,
+                    Status = metadata.Status,
                     Capabilities = new ChatTurnMetadataCapabilities(
                         metadata.InputTokens.HasValue, metadata.Cost.HasValue,
                         metadata.ReasoningTokens.HasValue,

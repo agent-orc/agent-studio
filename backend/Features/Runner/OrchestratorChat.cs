@@ -280,6 +280,9 @@ public class OrchestratorChat
     /// attachments directory.
     /// </summary>
     public (string? Path, string? ContentType) ResolveAttachment(string watchPath, string fileName)
+        => ResolveAttachmentPath(watchPath, fileName);
+
+    internal static (string? Path, string? ContentType) ResolveAttachmentPath(string watchPath, string fileName)
     {
         if (string.IsNullOrWhiteSpace(watchPath) || string.IsNullOrWhiteSpace(fileName)) return (null, null);
         if (fileName.Contains("..") || fileName.Contains('/') || fileName.Contains('\\')) return (null, null);
@@ -380,7 +383,10 @@ public sealed record OrchestratorContextReceipt(
 
 internal sealed record OrchestratorChatPromptComposition(
     string Prompt,
-    OrchestratorContextReceipt ContextReceipt);
+    OrchestratorContextReceipt ContextReceipt,
+    string Preamble,
+    string Grounds,
+    string Continuity);
 
 /// <summary>
 /// Reference to a file attachment that was part of the user's message.
@@ -482,6 +488,7 @@ public class OrchestratorChatService
     private readonly ITokenPricing _pricing;
     private readonly OrchestratorChat _chat;
     private readonly OrchestratorRunner _runner;
+    private readonly CodexAppServerChatRuntime? _chatSessions;
     private readonly GlobalOrchestratorBootstrap _bootstrap;
     private readonly TaskScannerService _scanner;
     private readonly ILogger<OrchestratorChatService> _logger;
@@ -543,13 +550,15 @@ public class OrchestratorChatService
         V1ReviewExecutorRegistry? remoteHosts = null,
         AgentStudio.Operator.OperatorCoordinationStore? operatorLog = null,
         OrchestratorChatTurnGate? turnGate = null,
-        ChatActionService? actions = null)
+        ChatActionService? actions = null,
+        CodexAppServerChatRuntime? chatSessions = null)
     {
         _pricing = pricing;
         _actions = actions;
         _turnGate = turnGate ?? new OrchestratorChatTurnGate(config);
         _chat = chat;
         _runner = runner;
+        _chatSessions = chatSessions;
         _bootstrap = bootstrap;
         _scanner = scanner;
         _logger = logger;
@@ -663,7 +672,9 @@ public class OrchestratorChatService
         string? clientId,
         OrchestratorContextKey? context,
         OrchestratorChatTurnStream? stream,
-        CancellationToken ct)
+        CancellationToken ct,
+        ChatSessionSender? sender = null,
+        ChatSessionMember? member = null)
     {
         var userTurn = new OrchestratorChatTurn
         {
@@ -832,7 +843,12 @@ public class OrchestratorChatService
                             requestedModel, thinkingLevel, fullPrompt, workingDirectory,
                             projectName, watchPath, ct,
                             plan => _quotaAdmissionRecorder?.EmitProjectAdmissionDecision(
-                                watchPath, projectName, plan, "remote-project-chat"));
+                                watchPath, projectName, plan, "remote-project-chat"),
+                            new ChatRuntimeTurn(CliTypes.Codex, requestedModel, thinkingLevel, workingDirectory,
+                                projectName, watchPath, contextReceipt.ContextKey, fullPrompt,
+                                promptComposition.Preamble, promptComposition.Grounds, promptComposition.Continuity,
+                                req.Text.TrimEnd(), req.Attachments, stream, member),
+                            _chatSessions, sender);
                     }
                 }
             }
@@ -886,12 +902,12 @@ public class OrchestratorChatService
                 return failure;
             }
 
-            if (!result.Success && stream?.StopRequested == true)
+            if (!result.Success && stream is not null && (stream.StopRequested || stream.RuntimeInterrupted))
             {
                 localOutcome = await StoreStoppedReplyAsync(projectName, watchPath, context, stream,
                     result.Model, remoteResult?.ThinkingLevel ?? thinkingLevel,
                     remoteResult?.QueuedAt ?? fallbackQueuedAt ?? queuedAt,
-                    remoteResult?.StartedAt ?? startedAt, contextReceipt).ConfigureAwait(false);
+                    remoteResult?.StartedAt ?? startedAt, contextReceipt, result.ProviderThreadId).ConfigureAwait(false);
                 return localOutcome;
             }
 
@@ -1017,7 +1033,8 @@ public class OrchestratorChatService
         string? thinkingLevel,
         DateTime queuedAt,
         DateTime startedAt,
-        OrchestratorContextReceipt contextReceipt)
+        OrchestratorContextReceipt contextReceipt,
+        string? providerThreadId = null)
     {
         var finishedAt = DateTime.UtcNow;
         // A stopped turn proposes nothing; its action blocks are only hidden.
@@ -1027,8 +1044,9 @@ public class OrchestratorChatService
             Role = OrchestratorChatRoles.Orchestrator,
             Text = partial,
             Model = model,
-            Metadata = ChatTurnMetadata.Create(_pricing, model, thinkingLevel, null,
-                Environment.MachineName, queuedAt, startedAt, finishedAt, null, CliTypes.Codex),
+            Metadata = ChatTurnMetadata.Create(_pricing, model, thinkingLevel, providerThreadId,
+                Environment.MachineName, queuedAt, startedAt, finishedAt, null, CliTypes.Codex)
+                with { Status = OrchestratorChatTurnStatus.Stopped },
             ErrorMessage = partial.Length == 0 ? StoppedBeforeAnswerMessage : null,
             QueuedAt = queuedAt,
             StartedAt = startedAt,
@@ -1045,7 +1063,8 @@ public class OrchestratorChatService
         OrchestratorRunner runner, IModelSelectionService? selection,
         string requestedModel, string? thinkingLevel, string prompt,
         string workingDirectory, string projectName, string watchPath,
-        CancellationToken ct, Action<QuotaAdmissionPlan>? recordDecision = null)
+        CancellationToken ct, Action<QuotaAdmissionPlan>? recordDecision = null,
+        ChatRuntimeTurn? chatTurn = null, CodexAppServerChatRuntime? sessions = null, ChatSessionSender? sender = null)
     {
         var plan = selection?.Select(ModelSelectionCall.FromAdmission(
             new QuotaAdmissionRequest(CliTypes.Codex, requestedModel, thinkingLevel,
@@ -1064,11 +1083,14 @@ public class OrchestratorChatService
         using var selectedAttribution = ModelInvocationPublisher.Current is { } invocation
             ? ModelInvocationPublisher.Attribute(invocation with { SelectionId = plan?.SelectionEventId })
             : null;
-        var outcome = await RunLocalPlannedRouteAsync(runner,
-            plan?.CliType ?? CliTypes.Codex,
-            plan?.Model ?? requestedModel,
-            plan?.ThinkingLevel ?? thinkingLevel,
-            prompt, workingDirectory, projectName, watchPath, ct);
+        var cli = plan?.CliType ?? CliTypes.Codex;
+        var model = plan?.Model ?? requestedModel;
+        var effort = plan?.ThinkingLevel ?? thinkingLevel;
+        var turn = chatTurn ?? new ChatRuntimeTurn(cli, model, effort, workingDirectory,
+            projectName, watchPath, "", prompt, "", "", "", "");
+        var oneShot = new OneShotChatTurnRuntime(runner);
+        var runtime = sessions?.Select(oneShot, cli, model, sender, turn.Stream) ?? oneShot;
+        var outcome = await runtime.RunAsync(turn with { CliType = cli, Model = model, ThinkingLevel = effort }, ct);
         return outcome with
         {
             CliType = plan?.CliType ?? CliTypes.Codex,
@@ -1083,9 +1105,8 @@ public class OrchestratorChatService
         OrchestratorRunner runner, string cliType, string model, string? thinkingLevel,
         string prompt, string workingDirectory, string projectName, string watchPath,
         CancellationToken ct)
-        => string.Equals(cliType, CliTypes.Codex, StringComparison.OrdinalIgnoreCase)
-            ? runner.DecideCodexAsync(prompt, model, thinkingLevel, workingDirectory, ct, projectName, watchPath)
-            : runner.DecideWithCliAsync(cliType, prompt, model, thinkingLevel, workingDirectory, ct);
+        => new OneShotChatTurnRuntime(runner).RunAsync(new ChatRuntimeTurn(cliType, model, thinkingLevel,
+            workingDirectory, projectName, watchPath, "", prompt, "", "", "", ""), ct);
 
     /// <summary>
     /// Writes the turn's usage into the project token ledger (AGT-2986). The
@@ -1296,12 +1317,16 @@ public class OrchestratorChatService
 
         var sb = new StringBuilder();
         AppendScopedPreamble(sb, projectName, envelope);
-        AppendContextLedger(sb, receipt);
+        var preamble = sb.ToString();
+        var grounds = new StringBuilder();
         AppendResolvedBlocks(
-            sb,
+            grounds,
             "AUTOMATIC EVIDENCE",
             allocated.Where(item => !item.IsExplicit && item.Kind != "recent-conversation"));
-        AppendResolvedBlocks(sb, "EXPLICIT ATTACHMENTS", allocated.Where(item => item.IsExplicit));
+        AppendResolvedBlocks(grounds, "EXPLICIT ATTACHMENTS", allocated.Where(item => item.IsExplicit));
+        var groundText = grounds.ToString();
+        AppendContextLedger(sb, receipt);
+        sb.Append(groundText);
 
         var history = allocated.FirstOrDefault(item => item.Kind == "recent-conversation");
         if (history is not null && history.IncludedContent.Length > 0)
@@ -1321,7 +1346,8 @@ public class OrchestratorChatService
             receipt.TaskKey,
             string.Join(',', receipt.IncludedBlocks),
             estimatedTokens);
-        return new OrchestratorChatPromptComposition(sb.ToString(), receipt);
+        return new OrchestratorChatPromptComposition(sb.ToString(), receipt,
+            preamble, groundText, history?.IncludedContent ?? "");
     }
 
     private async Task ResolveAutomaticContextAsync(

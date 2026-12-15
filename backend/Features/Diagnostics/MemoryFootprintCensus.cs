@@ -17,7 +17,10 @@ public sealed record MemoryFootprintReport(
     int OwnersScanned,
     bool SingletonsAvailable,
     TimeSpan Duration,
-    IReadOnlyList<MemoryFootprintEntry> Largest);
+    IReadOnlyList<MemoryFootprintEntry> Largest)
+{
+    public AgentStudio.Runner.ChatSessionDiagnostics? ChatSessions { get; init; }
+}
 
 /// <summary>
 /// AGT-4651: attributes long-lived memory to its owner without a heap dump.

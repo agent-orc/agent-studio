@@ -19,7 +19,6 @@ public static class OrchestratorChatTurnEventTypes
 {
     public const string StepStarted = "step.started";
     public const string StepCompleted = "step.completed";
-    /// <summary>Reserved for CLIs that stream partial text. Codex exec emits whole messages only.</summary>
     public const string TextDelta = "text.delta";
     public const string TextCompleted = "text.completed";
     public const string TurnFinished = "turn.finished";
@@ -75,6 +74,8 @@ public sealed class OrchestratorChatTurnStream
     private readonly object _gate = new();
     private readonly List<OrchestratorChatTurnEvent> _events = [];
     private readonly List<string> _messages = [];
+    private readonly Dictionary<string, System.Text.StringBuilder> _drafts = new(StringComparer.Ordinal);
+    private bool _hasDeltas;
     private readonly CancellationTokenSource _cancellation = new();
     private readonly TaskCompletionSource _finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Action<OrchestratorChatTurnEvent>? _publish;
@@ -100,6 +101,9 @@ public sealed class OrchestratorChatTurnStream
     internal CancellationToken Token => _cancellation.Token;
     internal Task Finished => _finished.Task;
     internal bool StopRequested { get; private set; }
+    internal bool RuntimeInterrupted { get; private set; }
+
+    internal void MarkRuntimeInterrupted() => RuntimeInterrupted = true;
 
     /// <summary>True once the chat service stored the partial answer of a stopped turn.</summary>
     internal bool StoppedReplyStored { get; private set; }
@@ -107,7 +111,11 @@ public sealed class OrchestratorChatTurnStream
     /// <summary>Agent messages seen so far, joined the way the one-shot result joins them.</summary>
     internal string PartialText
     {
-        get { lock (_gate) return string.Join("\n", _messages); }
+        get
+        {
+            lock (_gate)
+                return string.Join("\n", _messages.Concat(_drafts.Values.Select(draft => draft.ToString())));
+        }
     }
 
     internal static IDisposable Attach(OrchestratorChatTurnStream stream)
@@ -142,16 +150,34 @@ public sealed class OrchestratorChatTurnStream
             SilentCatch.Note(exception, "OrchestratorChatTurnStream: non-protocol stdout line");
             return;
         }
-        if (item is null) return;
+        if (item is not null) ObserveCodexItem(item);
+    }
 
+    internal void ObserveCodexDelta(string itemId, string text)
+    {
+        lock (_gate)
+        {
+            _hasDeltas = true;
+            if (!_drafts.TryGetValue(itemId, out var draft))
+                _drafts[itemId] = draft = new System.Text.StringBuilder();
+            draft.Append(text);
+        }
+        Append(OrchestratorChatTurnEventTypes.TextDelta, "Answer", itemId, CodexItemKinds.AgentMessage, null, text);
+    }
+
+    internal void ObserveCodexItem(CodexItem item)
+    {
         if (item.Kind == CodexItemKinds.AgentMessage)
         {
-            if (item.Phase != "completed" || string.IsNullOrWhiteSpace(item.Text)) return;
-            lock (_gate) _messages.Add(item.Text);
-            // CH-7: studio-action blocks become proposals on the stored reply,
-            // never streamed text.
+            if (item.Phase != "completed") return;
+            lock (_gate)
+            {
+                if (item.Id is { } id) _drafts.Remove(id);
+                if (!string.IsNullOrWhiteSpace(item.Text)) _messages.Add(item.Text);
+            }
+            // CH-7: studio-action blocks become proposals on the stored reply.
             var shown = ChatActionParser.StripForDisplay(item.Text);
-            if (shown.Length > 0)
+            if (!string.IsNullOrWhiteSpace(shown))
                 Append(OrchestratorChatTurnEventTypes.TextCompleted, "Answer", item.Id, item.Kind, null, shown);
             return;
         }
@@ -232,10 +258,11 @@ public sealed class OrchestratorChatTurnStream
         lock (_gate)
         {
             if (Status != OrchestratorChatTurnStatus.Running) return;
-            if (_events.Count >= MaxEvents)
+            var keep = _events.Count < MaxEvents;
+            if (!keep)
             {
                 _dropped++;
-                return;
+                if (!_hasDeltas) return;
             }
             var item = new OrchestratorChatTurnEvent(type, ContextKey, TurnId, ++_seq, DateTime.UtcNow, label)
             {
@@ -244,7 +271,7 @@ public sealed class OrchestratorChatTurnStream
                 Status = status,
                 Text = text,
             };
-            _events.Add(item);
+            if (keep) _events.Add(item);
             // Publishing only enqueues, so the hub receives events in seq order
             // without blocking the CLI's stdout reader.
             _publish?.Invoke(item);
@@ -254,7 +281,7 @@ public sealed class OrchestratorChatTurnStream
 
 /// <summary>
 /// Runs Studio chat turns asynchronously (CH-1, decision CH-D1 option A): the
-/// same <see cref="OrchestratorChatService.SendAsync(string, string, SendOrchestratorChatRequest, string?, OrchestratorContextKey?, OrchestratorChatTurnStream?, CancellationToken)"/>
+/// same <see cref="OrchestratorChatService.SendAsync(string, string, SendOrchestratorChatRequest, string?, OrchestratorContextKey?, OrchestratorChatTurnStream?, CancellationToken, ChatSessionSender?, ChatSessionMember?)"/>
 /// path as the synchronous route, with the Codex one-shot's JSON lines
 /// published as step and text events over the orchestrator context hub, a
 /// bounded in-memory event log for replay, and a stop control. Turn state
@@ -297,7 +324,9 @@ public sealed class OrchestratorChatTurnService : IDisposable
         string watchPath,
         SendOrchestratorChatRequest request,
         string? clientId,
-        OrchestratorContextKey context)
+        OrchestratorContextKey context,
+        ChatSessionSender? sender = null,
+        ChatSessionMember? member = null)
     {
         _chat.ValidateSend(projectName, request, context, DateTime.UtcNow);
         var stream = new OrchestratorChatTurnStream(context.Value, Guid.NewGuid().ToString("N"), projectName,
@@ -308,7 +337,7 @@ public sealed class OrchestratorChatTurnService : IDisposable
             _order.Enqueue(stream.TurnId);
             EvictFinishedLocked();
         }
-        _ = Task.Run(() => RunAsync(stream, projectName, watchPath, request, clientId, context));
+        _ = Task.Run(() => RunAsync(stream, projectName, watchPath, request, clientId, context, sender, member));
         return new OrchestratorChatTurnAccepted(context.Value, stream.TurnId, stream.Status);
     }
 
@@ -347,11 +376,13 @@ public sealed class OrchestratorChatTurnService : IDisposable
         string watchPath,
         SendOrchestratorChatRequest request,
         string? clientId,
-        OrchestratorContextKey context)
+        OrchestratorContextKey context,
+        ChatSessionSender? sender,
+        ChatSessionMember? member)
     {
         try
         {
-            var reply = await _chat.SendAsync(projectName, watchPath, request, clientId, context, stream, stream.Token)
+            var reply = await _chat.SendAsync(projectName, watchPath, request, clientId, context, stream, stream.Token, sender, member)
                 .ConfigureAwait(false);
             if (stream.StoppedReplyStored)
                 stream.Finish(OrchestratorChatTurnStatus.Stopped, reply.Id, null);

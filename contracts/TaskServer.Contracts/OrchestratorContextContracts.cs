@@ -131,7 +131,11 @@ public sealed record OrchestratorChatMetadataDto(
     long? ReasoningTokens,
     decimal? Cost,
     string? Currency,
-    string? PriceCatalogueVersion);
+    string? PriceCatalogueVersion)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Status { get; init; }
+}
 
 public sealed record OrchestratorContextAttachmentDto(
     string Alt,
