@@ -270,5 +270,13 @@
       }
     }
   ],
-  "key": "AGT-W3501"
+  "key": "AGT-W3501",
+  "tags": [
+    "decision",
+    "operations",
+    "websites",
+    "architecture",
+    "evidence"
+  ],
+  "taggingStatus": "tagged"
 }
