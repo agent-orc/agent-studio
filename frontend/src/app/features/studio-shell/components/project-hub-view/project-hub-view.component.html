@@ -48,6 +48,14 @@
         (openWorkbench)="openWorkbench($event)" />
     }
   </div>
+} @else if (activeRail() === 'cycle-time') {
+  <div class="project-area" data-testid="project-shell-panel-cycle-time" data-rail-key="cycle-time">
+    @defer (on immediate) {
+      <app-project-cycle-time-panel
+        [projectName]="projectName()"
+        (openTask)="openTask.emit($event)" />
+    }
+  </div>
 } @else {
 <app-project-shell class="hub-shell"
   [projectName]="projectName()"
@@ -152,13 +160,6 @@
     @if (activeRail() === 'token-usage') {
       <app-project-token-usage-panel [projectName]="projectName()" />
       <app-token-analysis-view [fixedProject]="projectName()" />
-    }
-  }
-  @defer (when activeRail() === 'cycle-time') {
-    @if (activeRail() === 'cycle-time') {
-      <app-project-cycle-time-panel
-        [projectName]="projectName()"
-        (openTask)="openTask.emit($event)" />
     }
   }
   @defer (when activeRail() === 'agent-activity') {

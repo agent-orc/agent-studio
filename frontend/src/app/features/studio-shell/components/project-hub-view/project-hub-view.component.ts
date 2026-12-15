@@ -63,7 +63,6 @@ const RAILS_WITH_CUSTOM_PANEL: ReadonlySet<ProjectRailKey> = new Set<ProjectRail
   'test-quality',
   'quality-studio',
   'token-usage',
-  'cycle-time',
   'agent-activity',
   'steering',
   'wiki',

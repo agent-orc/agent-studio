@@ -1,19 +1,18 @@
 <section class="cyc" data-testid="project-cycle-time-panel">
   <header class="cyc__head">
     <div class="cyc__intro">
-      <h2 class="cyc__title">Throughput &amp; cycle time</h2>
+      <h2 class="cyc__title">Task journeys</h2>
       <p class="cyc__subtitle">
-        Machine runtime and resource waits for completed cards, with human and dependency time shown separately.
+        Stage durations and wait times for completed cards in {{ projectName() }}.
       </p>
     </div>
     <div class="cyc__controls">
       <app-segmented-control [options]="segmentedWindows" [value]="window()" ariaLabel="Time window" (valueChange)="selectWindow($event)" />
       <button type="button"
-              class="cyc__reload"
+              class="studio-button studio-button--ghost"
               data-testid="cycle-time-reload"
               [disabled]="loading()"
               (click)="reload()">
-        <span aria-hidden="true">{{ loading() ? '⏳' : '↻' }}</span>
         <span>Reload</span>
       </button>
     </div>
@@ -23,12 +22,18 @@
     <div class="cyc__error" role="alert" data-testid="cycle-time-error">{{ err }}</div>
   }
 
+  @if (loading()) {
+    <p class="cyc__summary" role="status">Loading task journeys…</p>
+  }
+
   @if (data(); as d) {
+    <app-task-journeys [data]="d" />
+    <h3 class="cyc__throughput-title">Throughput &amp; cycle time</h3>
     <p class="cyc__summary" data-testid="cycle-time-summary">
       <strong>{{ d.coverage.tasksInWindow }}</strong>
       {{ d.coverage.tasksInWindow === 1 ? 'task' : 'tasks' }} completed
       <span class="cyc__sep" aria-hidden="true">·</span>
-      {{ windowLabel(window()) }}
+      {{ windowLabel(d.window) }}
       <span class="cyc__sep" aria-hidden="true">·</span>
       {{ d.coverage.tasksTerminal }} completed or archived overall
       @if (d.coverage.excludedInFlight > 0) {
@@ -46,37 +51,13 @@
     </p>
 
     <app-flow-overview [data]="d" />
-    <app-cycle-time-run-time [projectName]="projectName()" [window]="window()" (openTask)="openTask.emit($event)" />
+    <app-cycle-time-run-time [projectName]="projectName()" [window]="d.window" (openTask)="openTask.emit($event)" />
     @if (!hasRows()) {
       <p class="cyc__empty" data-testid="cycle-time-empty">No task completed in this window.</p>
     } @else {
       <button type="button" class="cyc__reload" data-testid="cycle-time-lane-toggle"
               [attr.aria-expanded]="laneStages()" (click)="laneStages.set(!laneStages())">Lane stages</button>
       @if (laneStages()) {
-      <section class="cyc__section" aria-labelledby="cyc-composition-title">
-        <h3 id="cyc-composition-title" class="cyc__section-title">Median stage composition</h3>
-        <div class="cyc__bar" data-testid="cycle-time-bar" role="img"
-             aria-label="Stacked bar of the median duration per stage, in lane order">
-          @for (s of segments(); track s.stage) {
-            <div class="cyc__segment"
-                 [class]="'cyc__segment cyc__segment--' + s.stage"
-                 [class.cyc__segment--highlighted]="s.highlighted"
-                 [style.flex-basis.%]="s.percent"
-                 [attr.data-stage]="s.stage"
-                 [cacTooltip]="segmentTooltip(s)"></div>
-          }
-        </div>
-        <ul class="cyc__legend" data-testid="cycle-time-legend">
-          @for (s of segments(); track s.stage) {
-            <li class="cyc__legend-item" [class.cyc__legend-item--highlighted]="s.highlighted">
-              <span class="cyc__swatch" [class]="'cyc__swatch cyc__swatch--' + s.stage" aria-hidden="true"></span>
-              <span class="cyc__legend-label">{{ s.label }}</span>
-              <span class="cyc__legend-value">{{ duration(s.seconds) }}</span>
-            </li>
-          }
-        </ul>
-      </section>
-
       <section class="cyc__section" aria-labelledby="cyc-stages-title">
         <h3 id="cyc-stages-title" class="cyc__section-title">Stages</h3>
         <div class="cyc__table-wrap">

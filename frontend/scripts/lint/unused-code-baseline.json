@@ -327,7 +327,6 @@
     "src/app/features/project-cycle-time/index.ts#TaskCycleTimeRow",
     "src/app/features/project-cycle-time/index.ts#TaskLaneTransition",
     "src/app/features/project-cycle-time/index.ts#TransitionDirection",
-    "src/app/features/project-cycle-time/models/project-cycle-time.model.ts#CYCLE_TIME_STAGE_KEYS",
     "src/app/features/project-cycle-time/models/project-cycle-time.model.ts#CycleTimeAggregateKind",
     "src/app/features/project-cycle-time/models/project-cycle-time.model.ts#CycleTimeLaneDwell",
     "src/app/features/project-cycle-time/models/project-cycle-time.model.ts#CycleTimeOutcomeCount",
