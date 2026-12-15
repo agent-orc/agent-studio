@@ -1,0 +1,343 @@
+{
+  "schemaVersion": 1,
+  "id": "quota-aware-distribution",
+  "title": "Quota-aware distribution of cards across providers",
+  "summary": "Owner brief of 15 December 2026: the team should steer provider switching by quota and distribute cards by fit, with fixed rules but not only fixed rules. On that day an operator moved nine UI and chat cards and review steps to Claude by hand (Claude weekly 95 % used, reset in 2 hours; Codex 12 %). Inventory at develop 647a46f1b8: admission decides at 13 claim and launch sites and never plans for a reset; the card route defaults to a hard pin; no card fit and no team member with routing grants exist. Proposal: pure distribution rules in the decision library with guard rails and a default plan, a Quota steward team member choosing within the allowed moves, time-boxed run-scoped card moves, review step moves, order and holds, one decision record per round with undo. Eight open decisions and ten slices; QD-1 needs no decision.",
+  "entrypoint": "index.html",
+  "status": "decision-pending",
+  "kind": "plan",
+  "phase": "decision-ready",
+  "pattern": "concept",
+  "updatedAt": "2026-12-15T10:20:00Z",
+  "sourceTaskKeys": [
+    "AGT-5114"
+  ],
+  "relatedTaskKeys": [
+    "AGT-4746",
+    "AGT-4729",
+    "AGT-3951",
+    "AGT-3459",
+    "AGT-3974",
+    "AGT-5100",
+    "AGT-4709",
+    "AGT-5068",
+    "AGT-4692",
+    "AGT-4932",
+    "AGT-4945",
+    "AGT-4373",
+    "AGT-4402",
+    "AGT-4295"
+  ],
+  "openDecisions": [
+    {
+      "id": "QD-D1",
+      "decisionId": "qd-who-decides",
+      "title": "Who decides a distribution round",
+      "question": "Who chooses which waiting cards and review steps move, and when?",
+      "options": {
+        "A": "Fixed rules only",
+        "B": "A team member with LLM judgment only",
+        "C": "Both: rules as guard rails and default plan, a team member chooses within them"
+      },
+      "recommended": "C",
+      "recommendation": "C. Both: rules as guard rails and default plan, a team member chooses within them",
+      "rationale": "Rules compute what must be exact (headroom, reset times, margins, guard rails) and are testable in the decision library. Which of 30 waiting cards suits Claude needs reading the card, which a rule does poorly and an LLM does well. In C the member can only pick from rule-allowed moves, and the rule plan applies when the member is silent, so a model fault can never widen the action set.",
+      "status": "open"
+    },
+    {
+      "id": "QD-D2",
+      "decisionId": "qd-actions",
+      "title": "Which actions the team may take",
+      "question": "Which actions may a distribution round apply on its own?",
+      "options": {
+        "A": "Run-scoped card moves only",
+        "B": "Card moves, review step moves, Ready order and holds, all time-boxed to the reset",
+        "C": "B plus workspace settings (provider preference, consumer policies, caps beyond the tail allowance)"
+      },
+      "recommended": "B",
+      "recommendation": "B. Card moves, review step moves, Ready order and holds, all time-boxed to the reset",
+      "rationale": "B covers every manual step of 15 December (card moves, review steps) and adds the two levers the operator lacked (order before reset, hold near a limit). Every action expires at the reset and has an undo. C lets the team change settings the Owner set and is not needed for the case.",
+      "status": "open"
+    },
+    {
+      "id": "QD-D3",
+      "decisionId": "qd-tier-limits",
+      "title": "Which model tiers the team may switch to",
+      "question": "Which target routes may a move use without Owner approval?",
+      "options": {
+        "A": "Same tier and thinking level only, through published Token Economy equivalents",
+        "B": "A, plus one tier up for cards at high thinking",
+        "C": "Any route within the existing cost guard (2.0 times price)"
+      },
+      "recommended": "A",
+      "recommendation": "A. Same tier and thinking level only, through published Token Economy equivalents",
+      "rationale": "Same-tier equivalents are what admission fallback already uses (model-routing-policy.md, Quota and provider handling), so a move never spends correctness margin or money the Owner did not approve. A tier increase goes to the Owner as a decision record.",
+      "status": "open"
+    },
+    {
+      "id": "QD-D4",
+      "decisionId": "qd-margins",
+      "title": "Margins, reset tail and cost cap",
+      "question": "How close to a limit does the team stop, and may it use the last points before a reset?",
+      "options": {
+        "A": "Keep today's caps (95 %, coding at 85 %); no tail use",
+        "B": "Tail allowance: in the last 6 h of a weekly window, cap 98 % for that window only, restored at reset; stop moving work onto a window projected at 90 % or more; metered accounts need an Owner cost cap, default 0",
+        "C": "Owner sets a points budget per window and the team spends it freely"
+      },
+      "recommended": "B",
+      "recommendation": "B. Tail allowance: in the last 6 h of a weekly window, cap 98 % for that window only, restored at reset; stop moving work onto a window projected at 90 % or more; metered accounts need an Owner cost cap, default 0",
+      "rationale": "With A the last 15 points of the 15 December Claude window were unreachable for coding, which is what the Owner asked to use. With 2 hours left, hitting the cap costs at most 2 hours of Claude stall, while the 5-hour window and the 98 % ceiling still guard the session. Metered accounts (agy under ADC) cost money per token, so they get no automatic spend.",
+      "status": "open"
+    },
+    {
+      "id": "QD-D5",
+      "decisionId": "qd-card-fit",
+      "title": "Card fit and where it lives",
+      "question": "How does the team decide which card suits which provider, and where is that knowledge kept?",
+      "options": {
+        "A": "Hard-coded rules in the policy code",
+        "B": "A versioned fit table in backend/Policies, seeded with today's practice, changed through Owner decisions backed by measured outcomes",
+        "C": "Learned from outcomes only, no table",
+        "D": "Left to the team member's judgment each round"
+      },
+      "recommended": "B",
+      "recommendation": "B. A versioned fit table in backend/Policies, seeded with today's practice, changed through Owner decisions backed by measured outcomes",
+      "rationale": "B makes the operator's practice explicit and reviewable on day one, lets the member and the rules read the same table, and changes it only with evidence. C has no data yet (no card has been moved by fit), and D gives a different answer each round with nothing to audit.",
+      "status": "open"
+    },
+    {
+      "id": "QD-D6",
+      "decisionId": "qd-audit",
+      "title": "Visibility, audit and undo",
+      "question": "Where does the Owner see each switch and its reason, and how is it undone?",
+      "options": {
+        "A": "Selection ledger only, as for today's operator switch",
+        "B": "One decision record per round, a card timeline event per move, a Distribution view in Operations with undo per move and per round, and automatic expiry at the reset",
+        "C": "B, and the Owner approves every move before it applies"
+      },
+      "recommended": "B",
+      "recommendation": "B. One decision record per round, a card timeline event per move, a Distribution view in Operations with undo per move and per round, and automatic expiry at the reset",
+      "rationale": "B shows every move where the Owner already looks for decisions and cards, keeps the reason and the readings together, and needs no clean-up because moves expire. C brings back the manual step the Owner wants removed; the mode switch still allows shadow mode for review.",
+      "status": "open"
+    },
+    {
+      "id": "QD-D7",
+      "decisionId": "qd-role",
+      "title": "Which team member role carries it",
+      "question": "Which team member makes the judgment within the rules?",
+      "options": {
+        "A": "A new Quota steward in the Operations aspect with scoped distribution grants",
+        "B": "Extend the Cost controller",
+        "C": "Extend the Dispatcher with a pure strategy and no LLM"
+      },
+      "recommended": "A",
+      "recommendation": "A. A new Quota steward in the Operations aspect with scoped distribution grants",
+      "rationale": "The Cost controller's charter forbids changing routes and its role is to report cost, so extending it mixes the auditor with the actor. A Dispatcher strategy has no judgment on card text. A new role gets narrow grants that name only distribution operations.",
+      "status": "open"
+    },
+    {
+      "id": "QD-D8",
+      "decisionId": "qd-rollout",
+      "title": "Rollout",
+      "question": "How does distribution go live?",
+      "options": {
+        "A": "Live in team mode at once, the Owner can switch it off",
+        "B": "Shadow for one full weekly window, then rules mode, then team mode after the Owner compares member and rule plans",
+        "C": "Rules mode only, no team member"
+      },
+      "recommended": "B",
+      "recommendation": "B. Shadow for one full weekly window, then rules mode, then team mode after the Owner compares member and rule plans",
+      "rationale": "Shadow rounds cost no quota and give a recorded comparison with what the operator did by hand in the same window. Rules mode then removes the manual work with deterministic behaviour before the member's choices take over. C leaves card fit to the seed table forever.",
+      "status": "open"
+    }
+  ],
+  "implementationTasks": [
+    {
+      "id": "QD-1",
+      "title": "Quota outlook per provider window",
+      "summary": "Adds a pure quota outlook that turns each provider window reading into headroom before reset, projected use at reset, unused points at reset and a measured points-per-card draw, and serves it read-only at GET /api/cli/quota/outlook. Every later distribution slice reads it, and it changes no admission outcome, setting or route, so it needs no open decision. The distribution rules that act on it follow in QD-3.",
+      "dependsOn": [],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "QD-1 · Quota outlook per provider window",
+        "criteria": [
+          "`scripts/agent-check.sh test QuotaOutlook` passes, including the 15 December fixture: Claude weekly reports `headroomPoints` 0 and `hoursToReset` 2; Codex weekly reports `headroomPoints` 83.",
+          "A stale and a suspicious fixture report `evidence` `stale` and `suspicious` and no `projectedAtResetPct`.",
+          "An endpoint test shows `GET /api/cli/quota/outlook` returns the outlook and starts no quota probe.",
+          "Existing `ModelSelectionPlanner` and `SelectionQuotaMath` tests pass unchanged; `git diff --stat` shows no change to admission code paths."
+        ]
+      },
+      "promptMarkdown": "## Goal\n\nA pure `QuotaOutlook` computation and a read-only endpoint `GET /api/cli/quota/outlook` that report, per provider, account and window, how many points are left before the reset and how many are expected to go unused.\n\n## Why\n\nSource: Dossier `docs/quota-aware-distribution/index.html` (concept card AGT-5114, develop `647a46f1b8`). On 15 December 2026 at 10:00Z the Claude weekly window stood at 95 % used with its reset at 12:00Z, and the Codex weekly window at 12 % used with its reset on 21 December. An operator moved nine UI and chat cards to Claude one by one with `studio-op route` and moved review steps with `studio-op routing set-step`. The Owner asked the same day that the team make these calls: use the last percent of a window before its reset, spare a provider near its limit, distribute cards by fit, with fixed rules but not only fixed rules. Today admission reads quota only at claim time (`contracts/TaskServer.Contracts/ModelSelection/ModelSelectionPlanner.cs`, `SelectionQuotaMath.cs`); nothing reports the points a window will lose at its reset, and `QuotaForecastPolicy`'s \"resets before full\" status is shown in reports only (`backend/Features/Cli/Quota/QuotaHistoryReport.cs:53`).\n\nWorking decisions from the Dossier: none; this slice needs no open decision.\n\n## Do\n\n1. Add `contracts/TaskServer.Contracts/ModelSelection/QuotaOutlook.cs`: a pure function from the cached `QuotaSnapshot` list (`QuotaSnapshotContracts.cs`), the caps (`CliQuotaCapsService`, default `QuotaCapDefaults.CapPct = 95`), the short-step reserve (`ShortStepReservePoints`, default 10) and an injected clock to one `QuotaOutlookWindow` per provider, subscription key and window label.\n2. Each window reports: `usedPct`, `resetAt`, `hoursToReset`, `capPct`, `codingCapPct` (cap minus reserve), `headroomPoints` (cap minus used, never below 0), `projectedAtResetPct` from `SelectionQuotaMath.Project`, `unusedAtResetPoints` (cap minus projected, never below 0), `projectionWarning` and `evidence` (`fresh`, `stale`, `suspicious`, `missing`). A suspicious or stale reading reports `evidence` and no projection.\n3. Add `medianPointsPerCard` per provider and window label: the median points one finished coding run moved the window over the last 14 days, from `backend/Features/Cli/Quota/QuotaHistoryStore.cs` and the run records; null with fewer than 10 runs.\n4. Add `GET /api/cli/quota/outlook` next to `GET /api/cli/quota` in `backend/Features/Cli/CliEndpoints.cs` (around line 281) with the same permission and the same redaction for scoped callers. It reads cached readings only and starts no probe.\n5. Add fixture tests with the 15 December case: Claude weekly 95 % at 10:00Z, reset 12:00Z; Codex weekly 12 %, reset 21 December 2026; plus a stale reading, a suspicious reading and a window without a reset time.\n6. Follow the standard rules for waiting for builds and tests and the self-check before delivery. Use each Dossier recommendation named below as the working decision unless a recorded Owner decision selects another option, and record in `results/status.md` which option you implemented.\n\n## Not in this card\n\nStates, thresholds and actions (QD-3). Gemini windows: the antigravity probe returns no windows (`backend/Features/Cli/Quota/AntigravityQuotaProbe.cs`); AGT-5068 covers agy quota, and the outlook picks it up once readings exist. No UI.\n\n## Acceptance\n\n- `scripts/agent-check.sh test QuotaOutlook` passes, including the 15 December fixture: Claude weekly reports `headroomPoints` 0 and `hoursToReset` 2; Codex weekly reports `headroomPoints` 83.\n- A stale and a suspicious fixture report `evidence` `stale` and `suspicious` and no `projectedAtResetPct`.\n- An endpoint test shows `GET /api/cli/quota/outlook` returns the outlook and starts no quota probe.\n- Existing `ModelSelectionPlanner` and `SelectionQuotaMath` tests pass unchanged; `git diff --stat` shows no change to admission code paths.\n"
+    },
+    {
+      "id": "QD-2",
+      "title": "Provider fit classifier and seed fit table",
+      "summary": "Adds a versioned provider fit table and a pure classifier that labels each waiting card as Claude-preferred, Codex-preferred or either, with the rule that decided it. It writes down the operator's 15 December practice (UI, design and chat on Claude; backend, runner and infrastructure on Codex) so the team can apply it. It changes no route and only adds a read-only view. Outcome learning on top of the table follows in QD-10.",
+      "dependsOn": [],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "QD-2 · Provider fit classifier and seed fit table",
+        "criteria": [
+          "`scripts/agent-check.sh test ProviderFitPolicy` passes with cases for a frontend card, a backend card, a card touching both, a card without scope and an invalid table.",
+          "`scripts/agent-check.sh guards` passes, including `TransitionDecisionBoundaryTests`.",
+          "`GET /api/projects/{project}/distribution/fit` returns fit, rule ids and revision for every Ready card in an endpoint test.",
+          "No card route, step route or setting is written by any code path added in this slice (test asserts no `route_changed` event)."
+        ]
+      },
+      "promptMarkdown": "## Goal\n\nA repository policy file `backend/Policies/provider-fit.v1.json` and a pure classifier that gives every waiting card a provider fit (`claude`, `codex` or `either`) with the matching rule and its evidence.\n\n## Why\n\nSource: Dossier `docs/quota-aware-distribution/index.html` (concept card AGT-5114, develop `647a46f1b8`). On 15 December 2026 at 10:00Z the Claude weekly window stood at 95 % used with its reset at 12:00Z, and the Codex weekly window at 12 % used with its reset on 21 December. An operator moved nine UI and chat cards to Claude one by one with `studio-op route` and moved review steps with `studio-op routing set-step`. The Owner asked the same day that the team make these calls: use the last percent of a window before its reset, spare a provider near its limit, distribute cards by fit, with fixed rules but not only fixed rules. No per-provider fit exists today: `TaskKind` means task or decision, the routing policy picks tiers, not providers (`backend/Policies/model-routing-policy.v1.json`, `ModelRoutingPolicyRegistry.cs:73-81`), and the operator's choice of nine UI and chat cards was made by hand. Dossier decision QD-D5, recommended option B: a versioned fit table seeded with today's practice, applied by rules, and changed only through recorded proposals.\n\nWorking decisions from the Dossier: QD-D5 option B (A versioned fit table in backend/Policies, seeded with today's practice, changed through Owner decisions backed by measured outcomes).\n\n## Do\n\n1. Add `backend/Policies/provider-fit.v1.json` with `schemaVersion`, `revision` and ordered rules. Each rule has an `id`, a match (module prefixes from the dispatch module map in `orchestration-decisions/DispatchPlanPolicy.cs`, declared scope path globs, task type, title words) and a `fit` of `claude`, `codex` or `either`.\n2. Seed rules: `frontend/**`, design and Dossier page work, and chat features -> `claude`; `backend/**`, `runner/**`, `task-server/**`, `contracts/**`, `orchestration-decisions/**`, `deploy/**`, `scripts/**` and build files -> `codex`; everything else -> `either`. A card that matches both a `claude` and a `codex` rule is `either` with both rule ids.\n3. Add the pure classifier `orchestration-decisions/ProviderFitPolicy.cs`. Input: card key, declared scope (`DispatchReadyCard.DeclaredScope`), forecast modules (`DispatchForecast`), task type and title. Output: fit, matched rule ids, table revision. No file, clock or HTTP access in the library.\n4. Load the table in the backend at start, validate it (unique rule ids, known fit values) and refuse an invalid table with a named error in the log, falling back to `either` for every card.\n5. Add read-only `GET /api/projects/{project}/distribution/fit` that lists Ready and Backlog cards with fit, rule ids and table revision.\n6. Follow the standard rules for waiting for builds and tests and the self-check before delivery. Use each Dossier recommendation named below as the working decision unless a recorded Owner decision selects another option, and record in `results/status.md` which option you implemented.\n\n## Not in this card\n\nActing on fit (QD-3). Learning from outcomes and proposing table changes (QD-10). Owner editing in the UI: in this slice the table changes through ordinary cards that edit the file.\n\n## Acceptance\n\n- `scripts/agent-check.sh test ProviderFitPolicy` passes with cases for a frontend card, a backend card, a card touching both, a card without scope and an invalid table.\n- `scripts/agent-check.sh guards` passes, including `TransitionDecisionBoundaryTests`.\n- `GET /api/projects/{project}/distribution/fit` returns fit, rule ids and revision for every Ready card in an endpoint test.\n- No card route, step route or setting is written by any code path added in this slice (test asserts no `route_changed` event).\n"
+    },
+    {
+      "id": "QD-3",
+      "title": "Distribution rules in the decision library",
+      "summary": "Adds the pure distribution policy that turns the quota outlook, card fit and card state into window states and the set of allowed moves, each with a reason code, plus a rule-only default plan. It encodes the guard rails (no claimed attempt, no hard pin, no Owner route, no tier increase) and the margins of decision QD-D4. It applies nothing; the appliers follow in QD-4 to QD-6.",
+      "dependsOn": [
+        "QD-1",
+        "QD-2"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "QD-3 · Distribution rules in the decision library",
+        "criteria": [
+          "`scripts/agent-check.sh test QuotaDistributionPolicy` passes with the 15 December fixture: Claude weekly is `use-before-reset` with an `allowance` action to 98 % until 12:00Z; Codex weekly is `normal`; Claude-fit Ready cards of the fixture are allowed `card-move` targets up to the move limit, and a hard-pinned Claude-fit card is refused with `hard-pin`. With `hoursToReset` 7 the same readings give `blocked`.",
+          "Tests show each refusal code at least once, including a hard-pinned card, a card whose latest `route_changed` actor is the Owner, a claimed card and a move that would raise the tier.",
+          "`scripts/agent-check.sh guards` passes, including `TransitionDecisionBoundaryTests` and `MonolithDecisionBoundaryTests`.",
+          "The library reads no file, clock or HTTP (boundary test)."
+        ]
+      },
+      "promptMarkdown": "## Goal\n\nA pure `QuotaDistributionPolicy` in `orchestration-decisions/` that, from typed facts, returns window states, allowed moves with reasons, refused candidates with reasons and a rule-only default plan.\n\n## Why\n\nSource: Dossier `docs/quota-aware-distribution/index.html` (concept card AGT-5114, develop `647a46f1b8`). On 15 December 2026 at 10:00Z the Claude weekly window stood at 95 % used with its reset at 12:00Z, and the Codex weekly window at 12 % used with its reset on 21 December. An operator moved nine UI and chat cards to Claude one by one with `studio-op route` and moved review steps with `studio-op routing set-step`. The Owner asked the same day that the team make these calls: use the last percent of a window before its reset, spare a provider near its limit, distribute cards by fit, with fixed rules but not only fixed rules. Orchestration transition rules live only in `orchestration-decisions/` (AGENTS.md, `docs/system/contracts/orchestration-decisions.md`), and no rule there weighs quota headroom before a reset today; provider preference lives outside the library in `backend/Features/Cli/Selection/ProviderPreference.cs`. Guard rails that hold in every slice: never change a claimed or running attempt; never change a hard pin; never change a card whose latest `route_changed` timeline event was written by the Owner; never move work to a higher tier or thinking level without an Owner decision; never write a card's stored route.\n\nWorking decisions from the Dossier: QD-D2 option B (Card moves, review step moves, Ready order and holds, all time-boxed to the reset); QD-D3 option A (Same tier and thinking level only, through published Token Economy equivalents); QD-D4 option B (Tail allowance: in the last 6 h of a weekly window, cap 98 % for that window only, restored at reset; stop moving work onto a window projected at 90 % or more; metered accounts need an Owner cost cap, default 0).\n\n## Do\n\n1. Add `orchestration-decisions/QuotaDistributionContracts.cs` with `DistributionFacts`: outlook windows (QD-1), waiting cards (key, lane, claimed flag, stored route, `pinMode`, actor of the latest `route_changed` event, fit from QD-2, published equivalent on each provider, any fresh host accepting it), review steps per project (pipeline type, step id, route, `pinMode`), active moves, limits and the clock value.\n2. Add `orchestration-decisions/QuotaDistributionPolicy.cs`. Effective ceiling: for a weekly window with `hoursToReset` <= 6 the tail ceiling of 98 % (decision QD-D4), otherwise the coding cap. Window states: `use-before-reset` when the window is weekly, `hoursToReset` <= 6, the ceiling minus `projectedAtResetPct` is at least 3 points and the provider's 5-hour window is below its cap; `near-limit` when `projectedAtResetPct` >= 90 with more than 6 hours left, or used is within 5 points of the coding cap; `blocked` at or above the cap; `unknown` for stale, suspicious or missing evidence; otherwise `normal`.\n3. Allowed actions: `allowance` (the tail ceiling for one weekly window until its reset, applied by QD-5), `card-move` (a waiting card to the published equivalent on another provider, same tier and same thinking level), `step-move` (a review step to the same capability class on another provider), `order` (a card's rank within its priority class) and `hold` (a card waits until a named reset, at most 24 hours). Moves onto a `use-before-reset` window are limited to (ceiling minus projected use) divided by `medianPointsPerCard` cards, rounded down (one card when the median is null); moves away from a `near-limit` window prefer `either` and opposite-fit cards.\n4. Refusal reason codes: `claimed`, `hard-pin`, `owner-route`, `tier-increase`, `no-equivalent`, `no-host`, `target-not-open`, `target-unknown`, `cost-guard` (target price more than 2.0 times the source price, as `CostGuardFactor`), `single-provider` (fewer than two providers with fresh readings, the Codex-only installation of AGT-4729), `metered-cap` (a metered account without an Owner cost cap).\n5. The rule-only default plan takes allowed moves in this order: fit match first, then oldest Ready entry, within the move limit. Register the policy with the decision-library boundary tests.\n6. Follow the standard rules for waiting for builds and tests and the self-check before delivery. Use each Dossier recommendation named below as the working decision unless a recorded Owner decision selects another option, and record in `results/status.md` which option you implemented.\n\n## Not in this card\n\nApplying any move (QD-4 to QD-6). Team member judgment (QD-8). Gemini readings (AGT-5068).\n\n## Acceptance\n\n- `scripts/agent-check.sh test QuotaDistributionPolicy` passes with the 15 December fixture: Claude weekly is `use-before-reset` with an `allowance` action to 98 % until 12:00Z; Codex weekly is `normal`; Claude-fit Ready cards of the fixture are allowed `card-move` targets up to the move limit, and a hard-pinned Claude-fit card is refused with `hard-pin`. With `hoursToReset` 7 the same readings give `blocked`.\n- Tests show each refusal code at least once, including a hard-pinned card, a card whose latest `route_changed` actor is the Owner, a claimed card and a move that would raise the tier.\n- `scripts/agent-check.sh guards` passes, including `TransitionDecisionBoundaryTests` and `MonolithDecisionBoundaryTests`.\n- The library reads no file, clock or HTTP (boundary test).\n"
+    },
+    {
+      "id": "QD-4",
+      "title": "Run-scoped card moves with expiry and undo",
+      "summary": "Lets the Studio apply a card move as a run-scoped preference that expires at the window reset, the same way the operator's provider preference works, instead of writing a hard pin into the card. Each move has a reason, a decision record reference and a one-step undo, and appears on the card timeline. Claimed attempts, hard pins and Owner routes stay untouched. Review step moves follow in QD-5.",
+      "dependsOn": [
+        "QD-3"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "QD-4 · Run-scoped card moves with expiry and undo",
+        "criteria": [
+          "`scripts/agent-check.sh test CardMove` passes: a move switches a fresh coding selection, is ignored for a continuation, a hard pin and an Owner-routed card, and ends at `until`.",
+          "A test shows the card's `task.json` route fields are unchanged after apply, expiry and undo.",
+          "A test shows apply refuses a move that `QuotaDistributionPolicy` refuses, with the reason code in the response.",
+          "The selection ledger contains a `team-distribution` event with the move id for every switched selection (test)."
+        ]
+      },
+      "promptMarkdown": "## Goal\n\nA per-card move store and its application inside central model selection, so a waiting card runs its next fresh coding attempt on the moved provider until the move expires or is undone, with the stored route unchanged.\n\n## Why\n\nSource: Dossier `docs/quota-aware-distribution/index.html` (concept card AGT-5114, develop `647a46f1b8`). On 15 December 2026 at 10:00Z the Claude weekly window stood at 95 % used with its reset at 12:00Z, and the Codex weekly window at 12 % used with its reset on 21 December. An operator moved nine UI and chat cards to Claude one by one with `studio-op route` and moved review steps with `studio-op routing set-step`. The Owner asked the same day that the team make these calls: use the last percent of a window before its reset, spare a provider near its limit, distribute cards by fit, with fixed rules but not only fixed rules. The operator's tool `studio-op route` calls `PUT /api/tasks/{id}/route`, whose request defaults to `pinMode` `hard` (`backend/Shared/Models/TaskRequests.cs:834-840`, `tools/studio-op/src/routing.mjs`), so a hand move leaves hard pins that outlive the reset. The provider preference of AGT-4746 (`backend/Features/Cli/Selection/ProviderPreference.cs`) already switches a fresh coding selection without rewriting the route, but it applies to all cards of a provider, not to chosen cards. Guard rails that hold in every slice: never change a claimed or running attempt; never change a hard pin; never change a card whose latest `route_changed` timeline event was written by the Owner; never move work to a higher tier or thinking level without an Owner decision; never write a card's stored route.\n\nWorking decisions from the Dossier: QD-D2 option B (Card moves, review step moves, Ready order and holds, all time-boxed to the reset); QD-D6 option B (One decision record per round, a card timeline event per move, a Distribution view in Operations with undo per move and per round, and automatic expiry at the reset).\n\n## Do\n\n1. Add a backend-only store under `.runtime/quota-distribution/` for `CardMove` entries: id, card key, project, target CLI, model and thinking level, `until`, `endsAtUsedPct`, round id, decision record id, reason, set by, set at. The store is read only by the backend selection service, so no host reads a new field.\n2. In `backend/Features/Cli/Selection/ModelSelectionService.cs`, next to the provider preference step (around lines 333-346), apply an active move for a `coding` selection that is not a continuation and not a hard pin: plan with the move as the operator switch for this call and keep the plan when it lands on the target. Record rule `team-distribution` in the selection ledger with the move id. When the planner finds no usable route, keep the normal decision and record the refusal.\n3. Re-check the guard rails at application time with `QuotaDistributionPolicy` (QD-3): a card that became claimed, hard-pinned or Owner-routed since the move was made ignores it and the move ends with that reason.\n4. Add `POST /api/quota-distribution/moves` (apply a list of allowed moves, permission `workspace.operate`, operator operation `routing.distribution.apply`, tier T1), `GET /api/quota-distribution/active`, `POST /api/quota-distribution/moves/{id}/undo` and `POST /api/quota-distribution/rounds/{id}/undo`. Applying refuses any move that `QuotaDistributionPolicy` does not allow at that moment.\n5. Append a card timeline event `distribution_move` on apply, end and undo with from, to, reason and decision record id.\n6. Follow the standard rules for waiting for builds and tests and the self-check before delivery. Use each Dossier recommendation named below as the working decision unless a recorded Owner decision selects another option, and record in `results/status.md` which option you implemented.\n\n## Not in this card\n\nReview step moves and the reset-tail allowance (QD-5). Order and holds (QD-6). Scheduling rounds and decision records (QD-7). UI (QD-9).\n\n## Acceptance\n\n- `scripts/agent-check.sh test CardMove` passes: a move switches a fresh coding selection, is ignored for a continuation, a hard pin and an Owner-routed card, and ends at `until`.\n- A test shows the card's `task.json` route fields are unchanged after apply, expiry and undo.\n- A test shows apply refuses a move that `QuotaDistributionPolicy` refuses, with the reason code in the response.\n- The selection ledger contains a `team-distribution` event with the move id for every switched selection (test).\n"
+    },
+    {
+      "id": "QD-5",
+      "title": "Review step moves and reset-tail allowance with automatic restore",
+      "summary": "Lets the team move review steps to the other provider and use the last points of a weekly window in its final hours, both as time-boxed changes that restore themselves at the reset. It reuses the existing step-route writer with its undo and the existing time-boxed quota change instead of new settings paths. Without the allowance, default admission stops Claude coding at 85 % and the last 15 points of the 15 December window could not be used.",
+      "dependsOn": [
+        "QD-4"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "QD-5 · Review step moves and reset-tail allowance with automatic restore",
+        "criteria": [
+          "`scripts/agent-check.sh test StepMove` passes: apply, automatic restore at `until`, restore after backend restart, and `409 target-changed` ending as `superseded`.",
+          "`scripts/agent-check.sh test ResetTailAllowance` passes with the 15 December fixture: a 98 % weekly cap from 10:00Z that ends at 12:00Z, the 5-hour cap unchanged, a second allowance refused.",
+          "After restore, `GET /api/projects/{project}/step-routes` shows the original step route (test).",
+          "No step with `pinMode` `hard` is changed (test)."
+        ]
+      },
+      "promptMarkdown": "## Goal\n\nTime-boxed review step moves and a time-boxed weekly cap allowance for the reset tail, each applied through existing writers and restored automatically at the reset.\n\n## Why\n\nSource: Dossier `docs/quota-aware-distribution/index.html` (concept card AGT-5114, develop `647a46f1b8`). On 15 December 2026 at 10:00Z the Claude weekly window stood at 95 % used with its reset at 12:00Z, and the Codex weekly window at 12 % used with its reset on 21 December. An operator moved nine UI and chat cards to Claude one by one with `studio-op route` and moved review steps with `studio-op routing set-step`. The Owner asked the same day that the team make these calls: use the last percent of a window before its reset, spare a provider near its limit, distribute cards by fit, with fixed rules but not only fixed rules. Review step routes change today through `POST /api/projects/{project}/step-routes` with undo (`backend/Features/Projects/Settings/StepRouteEndpoints.cs`, `ProjectSettingsService.StepRoutes.cs`), but nothing restores them at a reset; the operator undoes them by hand, newest first (`.agents/skills/operator/SKILL.md`, runbook 8). The default cap is 95 % (`QuotaDecisionContracts.cs:32`) and coding keeps a 10-point reserve, so coding stops at 85 %. Dossier decision QD-D4, recommended option B: in the last 6 hours of a weekly window the cap may rise to 98 % for that window only, restored at the reset.\n\nWorking decisions from the Dossier: QD-D2 option B (Card moves, review step moves, Ready order and holds, all time-boxed to the reset); QD-D4 option B (Tail allowance: in the last 6 h of a weekly window, cap 98 % for that window only, restored at reset; stop moving work onto a window projected at 90 % or more; metered accounts need an Owner cost cap, default 0).\n\n## Do\n\n1. Add `step-move` application to the QD-4 store: call the existing step-route writer with `reason` naming the round and decision record, keep the returned change id, and call its undo at `until`. A `409 target-changed` on undo ends the move as `superseded` and records it; it never forces the write.\n2. Add the reset-tail allowance: when `QuotaDistributionPolicy` reports a weekly window with `hoursToReset` <= 6 and the round applies it, write a time-boxed cap change through `backend/Features/Operator/Admission/QuotaChangeAdapter.cs` (kind `cap`) to 98 % for that provider, account and window, ending at the window's `resetAt`. The 5-hour window keeps its cap.\n3. Allow at most one active tail allowance per provider window; refuse a second with reason `allowance-active`.\n4. Restore both kinds at expiry from a backend timer that reads the store, and on backend start for moves whose `until` has passed.\n5. Record `distribution_step_move` and `distribution_allowance` operator feed events on apply, restore and failure.\n6. Follow the standard rules for waiting for builds and tests and the self-check before delivery. Use each Dossier recommendation named below as the working decision unless a recorded Owner decision selects another option, and record in `results/status.md` which option you implemented.\n\n## Not in this card\n\nChanging step routes that carry a hard pin. Raising a 5-hour cap. Order and holds (QD-6). UI (QD-9).\n\n## Acceptance\n\n- `scripts/agent-check.sh test StepMove` passes: apply, automatic restore at `until`, restore after backend restart, and `409 target-changed` ending as `superseded`.\n- `scripts/agent-check.sh test ResetTailAllowance` passes with the 15 December fixture: a 98 % weekly cap from 10:00Z that ends at 12:00Z, the 5-hour cap unchanged, a second allowance refused.\n- After restore, `GET /api/projects/{project}/step-routes` shows the original step route (test).\n- No step with `pinMode` `hard` is changed (test).\n"
+    },
+    {
+      "id": "QD-6",
+      "title": "Quota terms in the dispatch plan: order and holds",
+      "summary": "Adds quota terms to the existing dispatch plan, so Ready cards that fit a window about to reset start first within their priority class, and cards bound to a near-limit provider can be held until its reset. Holds keep the dispatcher's existing limits: at most 24 hours, one renewal, at most 25 % of Ready. Owner order pins, urgent cards and priority classes keep their place. Rounds that use these terms follow in QD-7.",
+      "dependsOn": [
+        "QD-3"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "QD-6 · Quota terms in the dispatch plan: order and holds",
+        "criteria": [
+          "`scripts/agent-check.sh test DispatchPlanPolicy` passes with new cases: a hinted unpinned card starts before an older unhinted card; an Owner order pin and an urgent card still start first; a `quota-near-limit` hold expires and is renewed once.",
+          "`scripts/agent-check.sh guards` passes.",
+          "With no applied round, the dispatch order equals today's order for the existing fixtures (test)."
+        ]
+      },
+      "promptMarkdown": "## Goal\n\nThe dispatch plan reads the distribution policy's order hints and holds, so the pick-gate starts window-fitting cards first and holds cards that would land on a near-limit provider.\n\n## Why\n\nSource: Dossier `docs/quota-aware-distribution/index.html` (concept card AGT-5114, develop `647a46f1b8`). On 15 December 2026 at 10:00Z the Claude weekly window stood at 95 % used with its reset at 12:00Z, and the Codex weekly window at 12 % used with its reset on 21 December. An operator moved nine UI and chat cards to Claude one by one with `studio-op route` and moved review steps with `studio-op routing set-step`. The Owner asked the same day that the team make these calls: use the last percent of a window before its reset, spare a provider near its limit, distribute cards by fit, with fixed rules but not only fixed rules. The Ready order today is priority class, Owner order pins, urgent, then lane entry (`orchestration-decisions/DispatchPlanPolicy.cs:83-96`), with no quota term; a quota-held card keeps its place and the claim scan moves on, up to 128 cards (`backend/Features/Tasks/RemoteClaimScan.cs:12`, AGT-4692). The dispatch plan already supports holds with reason codes (`DispatchPlanPolicy.cs`, `DispatchHold`).\n\nWorking decisions from the Dossier: QD-D2 option B (Card moves, review step moves, Ready order and holds, all time-boxed to the reset); QD-D4 option B (Tail allowance: in the last 6 h of a weekly window, cap 98 % for that window only, restored at reset; stop moving work onto a window projected at 90 % or more; metered accounts need an Owner cost cap, default 0).\n\n## Do\n\n1. Add optional `QuotaOrderHints` and `QuotaHolds` to `DispatchFacts` (`orchestration-decisions/DispatchPlanContracts.cs`), produced by `QuotaDistributionPolicy` (QD-3).\n2. In `DispatchPlanPolicy.CompareOrder`, after priority class, Owner order pins and urgent, sort unpinned cards with a quota hint before cards without one, then by lane entry as today.\n3. Add hold reason code `quota-near-limit` with `WaitsFor` naming the provider window reset; it uses the existing hold duration, renewal and 25 % share cap.\n4. Feed the hints and holds from the latest applied distribution round in the monolith adapter that builds `DispatchFacts` (`backend/Features/Runner/MonolithTransitionAdapter.cs`, `backend/Features/Tasks/LaneSortApplier.cs`).\n5. Follow the standard rules for waiting for builds and tests and the self-check before delivery. Use each Dossier recommendation named below as the working decision unless a recorded Owner decision selects another option, and record in `results/status.md` which option you implemented.\n\n## Not in this card\n\nChanging priority classes, Owner order pins or slot counts. Card and step moves (QD-4, QD-5).\n\n## Acceptance\n\n- `scripts/agent-check.sh test DispatchPlanPolicy` passes with new cases: a hinted unpinned card starts before an older unhinted card; an Owner order pin and an urgent card still start first; a `quota-near-limit` hold expires and is renewed once.\n- `scripts/agent-check.sh guards` passes.\n- With no applied round, the dispatch order equals today's order for the existing fixtures (test).\n"
+    },
+    {
+      "id": "QD-7",
+      "title": "Distribution rounds, decision records and the mode switch",
+      "summary": "Runs distribution rounds every 15 minutes and on quota events, evaluates the rules, and records each round as one decision record with every move, its reason and the readings it used. A workspace switch with the values off, shadow, rules and team decides whether rounds only record or also apply; it starts at off. Every applied round can be undone as a whole or move by move. The team member that chooses within the rules follows in QD-8.",
+      "dependsOn": [
+        "QD-4",
+        "QD-5",
+        "QD-6"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "QD-7 · Distribution rounds, decision records and the mode switch",
+        "criteria": [
+          "`scripts/agent-check.sh test DistributionRound` passes: `off` records nothing, `shadow` records without applying, `rules` applies the default plan, `single-provider` skips.",
+          "A replay test with the 15 December fixture in `rules` mode yields one round with the tail allowance, moves for the fitting Ready cards up to the move limit and review step moves, all ending at 12:00Z.",
+          "Round undo restores every move and appends an `owner-override` step (test).",
+          "The setting defaults to `off` on an existing workspace (test)."
+        ]
+      },
+      "promptMarkdown": "## Goal\n\nA distribution round service with a workspace mode switch (`off`, `shadow`, `rules`, `team`), one decision record per round and new quota events that trigger rounds.\n\n## Why\n\nSource: Dossier `docs/quota-aware-distribution/index.html` (concept card AGT-5114, develop `647a46f1b8`). On 15 December 2026 at 10:00Z the Claude weekly window stood at 95 % used with its reset at 12:00Z, and the Codex weekly window at 12 % used with its reset on 21 December. An operator moved nine UI and chat cards to Claude one by one with `studio-op route` and moved review steps with `studio-op routing set-step`. The Owner asked the same day that the team make these calls: use the last percent of a window before its reset, spare a provider near its limit, distribute cards by fit, with fixed rules but not only fixed rules. A provider preference change today creates no decision record; it is logged to the operator log only. Decision records exist with an append-only timeline and an Owner override (`docs/system/contracts/decision-records.md`, `backend/Features/DecisionRecords/StudioDecisionEndpoints.cs`). The operator events know `quota.exhausted` and `quota.fallback-active` (`backend/Features/Operator/Decisions/OperatorDecisionContracts.cs:26-27`) but no event for a window that resets with points left.\n\nWorking decisions from the Dossier: QD-D1 option C (Both: rules as guard rails and default plan, a team member chooses within them); QD-D6 option B (One decision record per round, a card timeline event per move, a Distribution view in Operations with undo per move and per round, and automatic expiry at the reset); QD-D8 option B (Shadow for one full weekly window, then rules mode, then team mode after the Owner compares member and rule plans).\n\n## Do\n\n1. Add the workspace setting `quotaDistribution.mode` with values `off` (default), `shadow`, `rules` and `team`, written through the existing workspace policy path with `workspace.settings.write`. It is read only by the backend.\n2. Add a round service that runs every 15 minutes and on the new operator events `quota.reset-headroom` and `quota.near-limit`, emitted from QD-1 outlook state changes with at most one event per provider window per hour. It builds `DistributionFacts`, evaluates `QuotaDistributionPolicy` and, in `rules` mode, applies the default plan through the QD-4 to QD-6 appliers.\n3. Record each round as a decision record: readings used, window states, allowed moves, chosen moves, refused candidates with reason codes, mode and rule revision. `shadow` records with applied `false`. Link the record id from every move.\n4. Undo a round through `POST /api/quota-distribution/rounds/{id}/undo`, appending an `owner-override` step to the record when the Owner undoes it.\n5. Skip a round with reason `single-provider` when fewer than two providers have fresh readings, as on a Codex-only installation (AGT-4729).\n6. Follow the standard rules for waiting for builds and tests and the self-check before delivery. Use each Dossier recommendation named below as the working decision unless a recorded Owner decision selects another option, and record in `results/status.md` which option you implemented.\n\n## Not in this card\n\nTeam member judgment (QD-8). UI (QD-9). Changing the default mode; the Owner switches it.\n\n## Acceptance\n\n- `scripts/agent-check.sh test DistributionRound` passes: `off` records nothing, `shadow` records without applying, `rules` applies the default plan, `single-provider` skips.\n- A replay test with the 15 December fixture in `rules` mode yields one round with the tail allowance, moves for the fitting Ready cards up to the move limit and review step moves, all ending at 12:00Z.\n- Round undo restores every move and appends an `owner-override` step (test).\n- The setting defaults to `off` on an existing workspace (test).\n"
+    },
+    {
+      "id": "QD-8",
+      "title": "Quota steward team member chooses within the allowed moves",
+      "summary": "Adds a Quota steward team member in the Operations aspect that, in team mode, picks which allowed moves a round applies and writes the reason in plain words. The member can only choose from the moves the rules allow; its typed proposal goes through the team decision coordinator, and anything outside its grant goes to the Owner. It starts in shadow next to the rule-only plan. The Operations view follows in QD-9.",
+      "dependsOn": [
+        "QD-7"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "QD-8 · Quota steward team member chooses within the allowed moves",
+        "criteria": [
+          "`scripts/agent-check.sh test QuotaSteward` passes: a proposal with an id outside the allowed set is rejected; a valid proposal is applied; a missing proposal applies the rule-only plan after 10 minutes with `member-timeout`.",
+          "The descriptor validates against `docs/app/schemas/team-member.schema.json` (test or validation command).",
+          "A round decision record in `team` mode contains both the rule-only plan and the member's chosen moves with reasons (test)."
+        ]
+      },
+      "promptMarkdown": "## Goal\n\nA Quota steward team member with a descriptor, grants and a typed proposal kind `distribution.plan`, whose LLM call selects and orders moves from the rule-allowed set and whose proposal is applied through the team decision coordinator.\n\n## Why\n\nSource: Dossier `docs/quota-aware-distribution/index.html` (concept card AGT-5114, develop `647a46f1b8`). On 15 December 2026 at 10:00Z the Claude weekly window stood at 95 % used with its reset at 12:00Z, and the Codex weekly window at 12 % used with its reset on 21 December. An operator moved nine UI and chat cards to Claude one by one with `studio-op route` and moved review steps with `studio-op routing set-step`. The Owner asked the same day that the team make these calls: use the last percent of a window before its reset, spare a provider near its limit, distribute cards by fit, with fixed rules but not only fixed rules. No team member can steer routes today: the Cost controller's charter says \"Never change a quota, a budget or a model route yourself\" and it runs at autonomy A0 (`backend/Policies/team-members/cost-controller.team-member.json`), and the Fleet operator is A0, observe only. Typed proposals go through `backend/Features/TeamMembers/TeamDecisionCoordinator.cs` (AGT-5100), with kinds listed in `backend/Features/Runner/ChatActions/ChatActionModels.cs:35-45` and no routing kind. Dossier decisions QD-D1 option C and QD-D7 option A.\n\nWorking decisions from the Dossier: QD-D1 option C (Both: rules as guard rails and default plan, a team member chooses within them); QD-D7 option A (A new Quota steward in the Operations aspect with scoped distribution grants).\n\n## Do\n\n1. Add `backend/Policies/team-members/quota-steward.team-member.json` (aspect `operations`, autonomy A1, triggers `quota.reset-headroom` and `quota.near-limit`, cadence one report per day) and `quota-steward.grants.v1.json` with operations `routing.distribution.apply` (T1, condition: only moves allowed by the current round, same tier, no metered spend) and `routing.distribution.escalate` (T2 to the Owner). Charter: use windows before their reset and spare providers near their limit within the rules; never touch claimed attempts, hard pins or Owner routes; explain every move in one sentence.\n2. Add the proposal kind `distribution.plan` to the team decision coordinator: arguments are round id and an ordered list of allowed move ids, each with a one-sentence reason. The coordinator rejects any move id that is not in the round's allowed set.\n3. In `team` mode the round waits up to 10 minutes for the member's proposal and then applies the rule-only default plan with reason `member-timeout`. The member input contains the outlook, window states, allowed moves with card titles, fit and rule ids, and stays within the member lease limit of 12,000 input tokens (`runner/TeamMemberLeaseRunner.cs`).\n4. Record the member's choice and reasons in the round's decision record next to the rule-only plan, so both can be compared.\n5. Follow the standard rules for waiting for builds and tests and the self-check before delivery. Use each Dossier recommendation named below as the working decision unless a recorded Owner decision selects another option, and record in `results/status.md` which option you implemented.\n\n## Not in this card\n\nMoves outside the allowed set, tier increases and cap changes beyond QD-5: these go to the Owner as decisions. UI (QD-9).\n\n## Acceptance\n\n- `scripts/agent-check.sh test QuotaSteward` passes: a proposal with an id outside the allowed set is rejected; a valid proposal is applied; a missing proposal applies the rule-only plan after 10 minutes with `member-timeout`.\n- The descriptor validates against `docs/app/schemas/team-member.schema.json` (test or validation command).\n- A round decision record in `team` mode contains both the rule-only plan and the member's chosen moves with reasons (test).\n"
+    },
+    {
+      "id": "QD-9",
+      "title": "Distribution view in Operations with undo",
+      "summary": "Adds a Distribution view to Operations that shows each provider window with its state, the active moves with their reasons and expiry, the last rounds and the mode switch, with undo per move and per round. The card timeline names a move and links its decision record. The Owner can see and reverse every switch in one place without a script. Outcome learning follows in QD-10.",
+      "dependsOn": [
+        "QD-7"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "QD-9 · Distribution view in Operations with undo",
+        "criteria": [
+          "`scripts/agent-check.sh frontend-specs` passes for the new view and the timeline event renderer.",
+          "`scripts/agent-check.sh frontend-lint` passes.",
+          "`scripts/agent-check.sh frontend-e2e` passes for a spec that undoes one move and sees it disappear from active moves.",
+          "Light and dark screenshots of the view at 1440 and 390 CSS pixels are in `results/`."
+        ]
+      },
+      "promptMarkdown": "## Goal\n\nAn Operations view `Distribution` and card timeline labels that show every active and past move with its reason, decision record and undo.\n\n## Why\n\nSource: Dossier `docs/quota-aware-distribution/index.html` (concept card AGT-5114, develop `647a46f1b8`). On 15 December 2026 at 10:00Z the Claude weekly window stood at 95 % used with its reset at 12:00Z, and the Codex weekly window at 12 % used with its reset on 21 December. An operator moved nine UI and chat cards to Claude one by one with `studio-op route` and moved review steps with `studio-op routing set-step`. The Owner asked the same day that the team make these calls: use the last percent of a window before its reset, spare a provider near its limit, distribute cards by fit, with fixed rules but not only fixed rules. Today an operator switch shows in the model selection view inside the CLI admin panel (`frontend/src/app/features/cli/components/model-selection-view/`), a route change shows as `route_changed` on the card timeline, and step route changes are listed only through the API or `studio-op routing changes`.\n\nWorking decisions from the Dossier: QD-D6 option B (One decision record per round, a card timeline event per move, a Distribution view in Operations with undo per move and per round, and automatic expiry at the reset).\n\n## Do\n\n1. Add the view under the Operations navigation (`frontend/src/app/features/studio-shell/studio-nav.model.ts`) reading `GET /api/cli/quota/outlook`, `GET /api/quota-distribution/active` and the round decision records.\n2. Show per provider window: used, cap, reset time, hours left, state and points expected unused at reset. Show active moves in a table with card, from, to, reason, decision record link, expiry and an Undo action; show rounds with mode, counts and Undo round.\n3. Show the mode switch (`off`, `shadow`, `rules`, `team`) for users with `workspace.settings.write`; others see the mode read-only.\n4. Render `distribution_move` timeline events in `frontend/src/app/features/task-timeline/` with a link to the decision record.\n5. Follow the Studio design rules and the admin flat-surface contract; capture the view in light and dark with the presentation capture spec.\n6. Follow the standard rules for waiting for builds and tests and the self-check before delivery. Use each Dossier recommendation named below as the working decision unless a recorded Owner decision selects another option, and record in `results/status.md` which option you implemented.\n\n## Not in this card\n\nEditing the fit table in the UI (a later card to be created after QD-10). Header usage cockpit changes.\n\n## Acceptance\n\n- `scripts/agent-check.sh frontend-specs` passes for the new view and the timeline event renderer.\n- `scripts/agent-check.sh frontend-lint` passes.\n- `scripts/agent-check.sh frontend-e2e` passes for a spec that undoes one move and sees it disappear from active moves.\n- Light and dark screenshots of the view at 1440 and 390 CSS pixels are in `results/`.\n"
+    },
+    {
+      "id": "QD-10",
+      "title": "Fit outcomes and table change proposals",
+      "summary": "Measures, per fit rule and provider, how moved and unmoved cards fared: first-round acceptance, review rounds and points drawn per card. Once a month, or when a rule has at least 20 cards per provider, it proposes a fit table change as a decision record for the Owner, never as an automatic edit. This makes the fit table learn from outcomes without letting the team rewrite its own rules.",
+      "dependsOn": [
+        "QD-2",
+        "QD-7"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "QD-10 · Fit outcomes and table change proposals",
+        "criteria": [
+          "`scripts/agent-check.sh test FitOutcomes` passes with fixtures above and below the 20-card and 15-point thresholds.",
+          "An endpoint test returns counts and rates per rule and provider.",
+          "A test shows a proposal creates a decision record and changes no file."
+        ]
+      },
+      "promptMarkdown": "## Goal\n\nA monthly fit outcome report per fit rule and provider, and Owner decision records that propose changes to `backend/Policies/provider-fit.v1.json` when the evidence is sufficient.\n\n## Why\n\nSource: Dossier `docs/quota-aware-distribution/index.html` (concept card AGT-5114, develop `647a46f1b8`). On 15 December 2026 at 10:00Z the Claude weekly window stood at 95 % used with its reset at 12:00Z, and the Codex weekly window at 12 % used with its reset on 21 December. An operator moved nine UI and chat cards to Claude one by one with `studio-op route` and moved review steps with `studio-op routing set-step`. The Owner asked the same day that the team make these calls: use the last percent of a window before its reset, spare a provider near its limit, distribute cards by fit, with fixed rules but not only fixed rules. Dossier decision QD-D5, recommended option B: the fit table starts from today's practice and changes only through recorded proposals backed by outcomes.\n\nWorking decisions from the Dossier: QD-D5 option B (A versioned fit table in backend/Policies, seeded with today's practice, changed through Owner decisions backed by measured outcomes).\n\n## Do\n\n1. Join round decision records, `distribution_move` events and run outcomes (first-round acceptance, number of review rounds, `medianPointsPerCard` from QD-1) per fit rule id, provider and month.\n2. Add `GET /api/quota-distribution/fit-outcomes?from=&to=` with counts and rates per rule and provider.\n3. When a rule has at least 20 finished cards on each provider and first-round acceptance differs by at least 15 percentage points, open an Owner decision record that proposes the change with the numbers. Approval creates a card to be created that edits the table file; nothing edits the file directly.\n4. Follow the standard rules for waiting for builds and tests and the self-check before delivery. Use each Dossier recommendation named below as the working decision unless a recorded Owner decision selects another option, and record in `results/status.md` which option you implemented.\n\n## Not in this card\n\nAutomatic table edits. Price per card (the Token Economy cost slider is a separate project).\n\n## Acceptance\n\n- `scripts/agent-check.sh test FitOutcomes` passes with fixtures above and below the 20-card and 15-point thresholds.\n- An endpoint test returns counts and rates per rule and provider.\n- A test shows a proposal creates a decision record and changes no file.\n"
+    }
+  ]
+}
