@@ -28,7 +28,6 @@ sed \
   -e "s#^readonly npm_binary=.*#readonly npm_binary=\"$fake_npm\"#" \
   -e "s#^readonly -a cli_launcher_dirs=.*#readonly -a cli_launcher_dirs=(\"$fixture_root/bin\")#" \
   -e 's/install -d -o root -g root -m 0755/install -d -m 0755/' \
-  -e 's/^  chown -R root:root "$staging_root"/  :/' \
   "$helper_path" >"$patched_helper"
 
 cat >"$fake_npm" <<EOF
@@ -57,6 +56,7 @@ grep -Fq "cli_launcher_dirs=(\"$fixture_root/bin\")" "$patched_helper" \
 
 # shellcheck source=/dev/null
 source "$patched_helper"
+chown() { :; }
 assert_review_restart_is_safe() { :; }
 probe_staged_cli() {
   local prefix="$1"
@@ -89,6 +89,7 @@ set -e
 [[ "$probe_status" -ne 0 ]] || { echo 'failing model probe unexpectedly activated' >&2; exit 1; }
 [[ "$(readlink -f "$cli_current_link")" == "$activated" ]]
 [[ ! -e "$cli_releases_root/codex-0.155.0--claude-2.1.270" ]]
+! compgen -G "$cli_releases_root/.staging.*" >/dev/null
 
 rm -f "$fail_probe"
 touch "$fail_activation"

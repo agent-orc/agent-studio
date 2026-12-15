@@ -739,16 +739,17 @@ public sealed partial class TaskServerStore
             {
                 while (await driftReader.ReadAsync(ct))
                 {
-                    var key = CapabilityProtocol.CliExecution(driftReader.GetString(0));
+                    var cli = driftReader.GetString(0);
+                    var key = cli == "agy" ? CapabilityProtocol.HostAgyInstallation : CapabilityProtocol.CliExecution(cli);
                     var index = capabilities.FindIndex(item => item.Key == key);
                     if (index < 0) continue;
                     var capability = capabilities[index];
-                    var target = driftReader.GetString(0) == "codex"
-                        ? _options.CodexCliTargetVersion : _options.ClaudeCliTargetVersion;
+                    var target = InstalledCliProjection.TargetVersion(
+                        cli, _options.CodexCliTargetVersion, _options.ClaudeCliTargetVersion, _options.AgyCliTargetVersion);
                     if (driftReader.GetString(2) != target
                         || !InstalledCliVersionPolicy.IsBelow(capability.Version, target)) continue;
                     var reason = $"{runner.Name} ({runner.HostId}): {driftReader.GetString(0)} {capability.Version} " +
-                        $"has stayed below target {target} for more than one hour. Run on this host: {CliUpgradeCommand}.";
+                        $"has stayed below target {target} for more than one hour. Run on this host: {CliUpgradeCommand(cli)}.";
                     capabilities.Add(capability with
                     {
                         Key = $"host-upgrade:cli:{driftReader.GetString(0)}",
@@ -833,7 +834,8 @@ public sealed partial class TaskServerStore
                 InstalledClis: InstalledCliProjection.FromCapabilities(
                     capabilities,
                     _options.CodexCliTargetVersion,
-                    _options.ClaudeCliTargetVersion),
+                    _options.ClaudeCliTargetVersion,
+                    _options.AgyCliTargetVersion),
                 CliUpdate: await ReadHostCliUpdateAsync(connection, null, runner.HostId, ct),
                 Release: runner.Release,
                 ActiveGateCount: activeGateCount,

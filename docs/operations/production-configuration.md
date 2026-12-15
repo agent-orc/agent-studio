@@ -728,7 +728,7 @@ Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH
 | <code>COVERAGE_RUN_REPOSITORY_URL</code> | <code>""</code> | Default | Default | Default | Default | [CoverageRunCommand.cs](../../runner/CoverageRunCommand.cs) |
 | <code>COVERAGE_RUN_STATE_DIRS</code> | <code>""</code> / <code>Env("RUNNER_STATE_DIR")</code> | Default | Default | Default | Default | [CoverageRunCommand.cs](../../runner/CoverageRunCommand.cs), [PostMergeHostScheduler.cs](../../runner/PostMergeHostScheduler.cs) |
 | <code>GIT_CONFIG_GLOBAL</code> | <code>unset</code> | Default | Default | <code>/var/lib/agent-host/integration-state/gitconfig</code> | Default | [RunnerGitSetupAgent.cs](../../runner/RunnerGitSetupAgent.cs) |
-| <code>HOME</code> | <code>unset</code> | <code>/home/runner</code> | <code>/home/runner</code> | <code>/home/runner</code> | Default | [HostSourceObjectCache.cs](../../runner/HostSourceObjectCache.cs) |
+| <code>HOME</code> | <code>unset</code> | <code>/home/runner</code> | <code>/home/runner</code> | <code>/home/runner</code> | Default | [HostSourceObjectCache.cs](../../runner/HostSourceObjectCache.cs), [RunnerCapabilityProbe.cs](../../runner/RunnerCapabilityProbe.cs) |
 | <code>LANG</code> | <code>"C.UTF-8"</code> | Default | Default | Default | Default | [ReviewRepositoryReadProbe.cs](../../runner/ReviewRepositoryReadProbe.cs) |
 | <code>LC_ALL</code> | <code>"C.UTF-8"</code> | Default | Default | Default | Default | [ReviewRepositoryReadProbe.cs](../../runner/ReviewRepositoryReadProbe.cs) |
 | <code>OPENAI_API_KEY</code> | <code>unset</code> | Default | Default | Default | Default | [ProviderCredentialMonitor.cs](../../runner/ProviderCredentialMonitor.cs) |
@@ -870,6 +870,7 @@ Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH
 | <code>STUDIO_AUTH_TOKEN</code> | <code>unset</code> | Default | Default | Default | [TaskServerBootstrapOptions.cs](../../task-server/TaskServerBootstrapOptions.cs) |
 | <code>STUDIO_AUTH_TOKEN_FILE</code> | <code>unset</code> | <code>/run/agent-studio-secrets/studio/studio_token</code> | <code>/run/secrets/studio_token</code> | <code>@STUDIO_AUTH_TOKEN_FILE@</code> | [TaskServerBootstrapOptions.cs](../../task-server/TaskServerBootstrapOptions.cs) |
 | <code>TASK_SERVER_PROFILE</code> | <code>"standard"</code> / <code>unset</code> | Default | Default | Default | [Program.cs](../../task-server/Program.cs), [PublicDemoExecutionLock.cs](../../task-server/PublicDemoExecutionLock.cs) |
+| <code>TaskServer:AgyCliTargetVersion</code> | <code>1.5.30</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs), [appsettings.json](../../task-server/appsettings.json) |
 | <code>TaskServer:AttemptCredentialCanaryEnabled</code> | <code>false</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
 | <code>TaskServer:AttemptCredentialWrappingKeyFile</code> | <code>unset</code> | <code>/run/agent-studio-secrets/attempt_wrap_key</code> | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
 | <code>TaskServer:AuthMode</code> | <code>none</code> | Default | Default | Default | [TaskServerBootstrapOptions.cs](../../task-server/TaskServerBootstrapOptions.cs), [appsettings.json](../../task-server/appsettings.json) |

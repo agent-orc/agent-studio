@@ -504,6 +504,7 @@ class HostAdapterTests(unittest.TestCase):
             def source_fixture(repo, commit, target):
                 import shutil
                 shutil.copytree(ROOT.parent / "agent-host", target / "deploy/agent-host")
+                shutil.copytree(ROOT.parent / "agy", target / "deploy/agy")
                 (target / "scripts").mkdir()
                 shutil.copy2(ROOT.parents[1] / "scripts/upgrade-agent-runner-deploy.sh", target / "scripts/upgrade-agent-runner-deploy.sh")
 
@@ -528,6 +529,8 @@ class HostAdapterTests(unittest.TestCase):
                 self.assertEqual(stream.extractfile("agent-host").read(), b"release contents")
                 self.assertIn("update-clis", stream.extractfile("deploy/agent-host/agent-runner-deploy").read().decode())
                 self.assertIn("visudo", stream.extractfile("scripts/upgrade-agent-runner-deploy.sh").read().decode())
+                self.assertEqual(stream.extractfile("deploy/agy/agy-release.json").read(),
+                                 (ROOT.parent / "agy/agy-release.json").read_bytes())
 
             release.write_bytes(b"changed after completion")
             with self.assertRaisesRegex(adapter.AdapterError, "no matching checksum"):

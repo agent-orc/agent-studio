@@ -39,6 +39,8 @@ readonly cli_root="/opt/agent-cli"
 readonly cli_releases_root="$cli_root/releases"
 readonly cli_current_link="$cli_root/current"
 readonly npm_binary="/usr/bin/npm"
+readonly agy_pin="/etc/agent-host/agy-release.json"
+readonly agy_installer="/usr/local/libexec/agent-runner-install-agy"
 # Adopt every installed launcher, including npm's Debian /usr/bin layout.
 # Refuse regular files rather than overwriting an operator-owned wrapper.
 readonly -a cli_launcher_dirs=(/usr/local/bin /usr/bin)
@@ -48,6 +50,9 @@ cli_launchers() {
     path="$dir/$name"
     if [[ -e "$path" || -L "$path" ]]; then
       [[ -L "$path" ]] || die "CLI launcher must be a symbolic link: $path"
+      printf '%s\n' "$path"
+      found=1
+    elif [[ "$name" == agy && "$dir" == "${cli_launcher_dirs[0]}" ]]; then
       printf '%s\n' "$path"
       found=1
     fi
@@ -565,98 +570,190 @@ probe_staged_cli() {
       "$prefix/node_modules/.bin/$binary" "$@" >/dev/null
 }
 
-# Install only the two product-owned agent CLI packages. npm writes into an
-# immutable staging prefix; version, login, and model probes all run before the
-# one symlink flip, so a failed install or probe leaves the previous release in
-# place. The semantic-version arguments are independently constrained here and
-# by the exact sudoers command shipped with each product release.
-update_clis() {
-  local codex_version="$1"
-  local claude_version="$2"
+pinned_agy_version() {
+  [[ -f "$agy_pin" && ! -L "$agy_pin" ]] || die "agy release pin is missing: $agy_pin"
+  /usr/bin/python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$agy_pin"
+}
+
+probe_agy_version() {
+  local executable="$1" version="$2" runtime_user="$3"
+  local home observed runtime_uid
+  runtime_uid="$(id -u "$runtime_user")"
+  home="$(getent passwd "$runtime_user" | cut -d: -f6)"
+  [[ -n "$home" && "$runtime_uid" != 0 ]] \
+    || die "agy version probe requires a non-root runtime user with a home directory"
+  observed="$(timeout --signal=TERM --kill-after=2s "${smoke_timeout_seconds}s" \
+    runuser -u "$runtime_user" -- env -i HOME="$home" PATH="$PATH" \
+      AGY_CLI_DISABLE_AUTO_UPDATE=true "$executable" --version)" \
+    || die "agy --version failed for $runtime_user"
+  [[ "$observed" == "$version" ]] || die "expected agy --version to report $version, got: $observed"
+}
+
+# Run in a subshell so staging cleanup is also scoped when called from update-clis.
+prepare_agy_release() (
+  local version="$1" runtime_user="$2"
+  local release_root="$cli_releases_root/agy-$version"
+  validate_cli_version "$version"
+  [[ "$version" == "$(pinned_agy_version)" ]] || die "agy target must match the installed release pin"
+
+  if [[ -e "$release_root" || -L "$release_root" ]]; then
+    [[ -d "$release_root" && ! -L "$release_root" && -x "$release_root/agy" && ! -L "$release_root/agy" ]] \
+      || die "existing agy release is incomplete: $release_root"
+    probe_agy_version "$release_root/agy" "$version" "$runtime_user"
+    return
+  fi
+  install -d -o root -g root -m 0755 "$cli_root" "$cli_releases_root"
+  staging_root="$(mktemp -d "$cli_releases_root/.staging.agy-$version.XXXXXX")"
+  trap 'rm -rf --one-file-system -- "$staging_root"' EXIT
+  env -i PATH="$PATH" AGY_CLI_VERSION="$version" AGY_CLI_DISABLE_AUTO_UPDATE=true \
+    /bin/sh "$agy_installer" "$agy_pin" "$staging_root" --stage-only
+  chmod 0755 "$staging_root"
+  probe_agy_version "$staging_root/agy" "$version" "$runtime_user"
+  mv -T -- "$staging_root" "$release_root"
+)
+
+# Root-only onboarding entry point. The managed launcher is the local path.
+install_onboarded_agy() {
+  local runtime_user="$1" version selected path
+  selected="$(cli_launchers agy)" || return 2
+  version="$(pinned_agy_version)"
+  prepare_agy_release "$version" "$runtime_user"
+  while IFS= read -r path; do
+    ln -sfnT -- "$cli_releases_root/agy-$version/agy" "$path"
+  done <<<"$selected"
+  printf 'agent-runner-deploy: installed agy %s\n' "$version"
+}
+
+# Stage and probe all requested CLIs before changing any launcher. The optional
+# agy release has its own immutable prefix so npm targets can be reused.
+update_clis() (
+  local codex_version="$1" claude_version="$2" agy_version=""
   validate_cli_version "$codex_version"
   validate_cli_version "$claude_version"
+  if (($# == 3)); then
+    [[ "$3" == agy=* ]] || die "optional CLI target must use agy=<version>"
+    agy_version="${3#agy=}"
+    validate_cli_version "$agy_version"
+    [[ "$agy_version" == "$(pinned_agy_version)" ]] || die "agy target must match the installed release pin"
+  fi
   [[ -x "$npm_binary" ]] || die "npm is not executable: $npm_binary"
 
   local release_id="codex-$codex_version--claude-$claude_version"
   local release_root="$cli_releases_root/$release_id"
-  local staging_root="$cli_releases_root/.staging.$release_id.$$"
-  local previous_target=""
-  local previous_review_main_pid="0"
-  local path name
-  local -a launchers=() previous_links=() names=()
-  local selected
-  for name in codex claude; do
+  local probe_root="$release_root" previous_target="" previous_review_main_pid="0"
+  # The EXIT trap can run after function locals have left scope.
+  staging_root="" published_npm="" rollback_file="" activating=0
+  local path name selected index
+  local -a launchers=() previous_links=() launcher_targets=() cli_names=(codex claude)
+  [[ -z "$agy_version" ]] || cli_names+=(agy)
+  for name in "${cli_names[@]}"; do
     selected="$(cli_launchers "$name")" || return 2
     while IFS= read -r path; do
       launchers+=("$path")
-      previous_links+=("$(readlink -- "$path")")
-      names+=("$name")
+      if [[ -L "$path" ]]; then
+        previous_links+=("$(readlink -- "$path")")
+      else
+        previous_links+=("")
+      fi
+      if [[ "$name" == agy ]]; then
+        launcher_targets+=("$cli_releases_root/agy-$agy_version/agy")
+      else
+        launcher_targets+=("$cli_current_link/node_modules/.bin/$name")
+      fi
     done <<<"$selected"
   done
-  [[ ! -e "$release_root" ]] || die "CLI release already exists: $release_root"
-  install -d -o root -g root -m 0755 "$cli_root" "$cli_releases_root"
-  install -d -o root -g root -m 0755 "$staging_root"
-  trap '[[ -z "${staging_root:-}" ]] || rm -rf --one-file-system -- "$staging_root"' EXIT
-
-  "$npm_binary" install --prefix "$staging_root" --ignore-scripts=false --no-save -- \
-    "@openai/codex@$codex_version" \
-    "@anthropic-ai/claude-code@$claude_version"
-  chown -R root:root "$staging_root"
-  find "$staging_root" -type d -exec chmod a+rx {} +
-  [[ -x "$staging_root/node_modules/.bin/codex" ]] || die "staged codex launcher is missing"
-  [[ -x "$staging_root/node_modules/.bin/claude" ]] || die "staged claude launcher is missing"
-
-  probe_staged_cli "$staging_root" codex --version
-  probe_staged_cli "$staging_root" claude --version
-  probe_staged_cli "$staging_root" codex login status
-  probe_staged_cli "$staging_root" claude auth status
-  probe_staged_cli "$staging_root" codex debug models
-  probe_staged_cli "$staging_root" claude models
-  assert_review_restart_is_safe "$(installed_agent_host_binary)"
-  previous_review_main_pid="$(unit_main_pid "$review_unit")" \
-    || die "could not query the review unit MainPID before CLI activation"
-
   if [[ -L "$cli_current_link" ]]; then
     previous_target="$(readlink -- "$cli_current_link")"
   elif [[ -e "$cli_current_link" ]]; then
     die "managed CLI current path must be a symbolic link"
   fi
+
+  trap '
+    if ((activating)); then
+      if bash "$rollback_file"; then
+        [[ -z "$published_npm" ]] || rm -rf --one-file-system -- "$published_npm"
+        systemctl restart agent-runner.service || true
+        best_effort_replace_unit "$review_unit"
+      else
+        printf "agent-runner-deploy: CLI rollback failed; retry bash %s\n" "$rollback_file" >&2
+      fi
+    fi
+    [[ -z "$staging_root" ]] || rm -rf --one-file-system -- "$staging_root"
+  ' EXIT
+  if [[ -e "$release_root" || -L "$release_root" ]]; then
+    [[ -n "$agy_version" && -d "$release_root" && ! -L "$release_root" ]] \
+      || die "CLI release already exists: $release_root"
+  else
+    install -d -o root -g root -m 0755 "$cli_root" "$cli_releases_root"
+    staging_root="$(mktemp -d "$cli_releases_root/.staging.$release_id.XXXXXX")"
+    probe_root="$staging_root"
+    "$npm_binary" install --prefix "$staging_root" --ignore-scripts=false --no-save -- \
+      "@openai/codex@$codex_version" \
+      "@anthropic-ai/claude-code@$claude_version"
+    chown -R root:root "$staging_root"
+    find "$staging_root" -type d -exec chmod a+rx {} +
+  fi
+  [[ -x "$probe_root/node_modules/.bin/codex" ]] || die "staged codex launcher is missing"
+  [[ -x "$probe_root/node_modules/.bin/claude" ]] || die "staged claude launcher is missing"
+
+  probe_staged_cli "$probe_root" codex --version
+  probe_staged_cli "$probe_root" claude --version
+  probe_staged_cli "$probe_root" codex login status
+  probe_staged_cli "$probe_root" claude auth status
+  probe_staged_cli "$probe_root" codex debug models
+  probe_staged_cli "$probe_root" claude models
+  if [[ -n "$agy_version" ]]; then
+    prepare_agy_release "$agy_version" "$service_user"
+    systemctl daemon-reload
+  fi
+  assert_review_restart_is_safe "$(installed_agent_host_binary)"
+  previous_review_main_pid="$(unit_main_pid "$review_unit")" \
+    || die "could not query the review unit MainPID before CLI activation"
+
   # Root-only rollback record includes the emergency /opt/agent-cli launcher.
-  local rollback_file="$cli_root/rollback-$(date -u +%Y%m%dT%H%M%SZ)-$$.sh"
-  ( umask 077
-    printf '#!/usr/bin/env bash\nset -euo pipefail\n' >"$rollback_file"
-    for name in "${!launchers[@]}"; do
-      printf 'ln -sfnT -- %q %q\n' "${previous_links[$name]}" "${launchers[$name]}" >>"$rollback_file"
+  rollback_file="$(mktemp "$cli_root/rollback-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX.sh")"
+  {
+    printf '#!/usr/bin/env bash\nset -euo pipefail\n'
+    for index in "${!launchers[@]}"; do
+      if [[ -n "${previous_links[$index]}" ]]; then
+        printf 'ln -sfnT -- %q %q\n' "${previous_links[$index]}" "${launchers[$index]}"
+      else
+        printf 'rm -f -- %q\n' "${launchers[$index]}"
+      fi
     done
     if [[ -n "$previous_target" ]]; then
-      printf 'ln -sfnT -- %q %q\n' "$previous_target" "$cli_current_link" >>"$rollback_file"
+      printf 'ln -sfnT -- %q %q\n' "$previous_target" "$cli_current_link"
     else
-      printf 'rm -f -- %q\n' "$cli_current_link" >>"$rollback_file"
+      printf 'rm -f -- %q\n' "$cli_current_link"
     fi
-  )
-  mv -- "$staging_root" "$release_root"
-  trap - EXIT
-  ln -sfnT "$release_root" "$cli_current_link"
-  for name in "${!launchers[@]}"; do
-    ln -sfnT "$cli_current_link/node_modules/.bin/${names[$name]}" "${launchers[$name]}"
+  } >"$rollback_file"
+  if [[ -n "$staging_root" ]]; then
+    mv -T -- "$staging_root" "$release_root"
+    published_npm="$release_root"
+  fi
+  activating=1
+  ln -sfnT -- "$release_root" "$cli_current_link"
+  for index in "${!launchers[@]}"; do
+    ln -sfnT -- "${launcher_targets[$index]}" "${launchers[$index]}"
   done
 
-  if ! systemctl restart agent-runner.service \
-      || ! restart_unit_and_wait_for_new_main_pid \
-          "$review_unit" "$previous_review_main_pid" >/dev/null; then
-    bash "$rollback_file"
-    rm -rf --one-file-system -- "$release_root"
-    systemctl restart agent-runner.service || true
-    best_effort_replace_unit "$review_unit"
-    die "CLI activation failed; the previous CLI release was restored"
+  # Coding reports the update after its restart. Replace Review first so a
+  # Review restart failure can roll back before Coding sees the new versions.
+  if ! restart_unit_and_wait_for_new_main_pid "$review_unit" "$previous_review_main_pid" >/dev/null \
+      || ! systemctl restart agent-runner.service; then
+    die "CLI activation failed; rolling back launcher changes"
   fi
+  trap - EXIT
 
   logger -p authpriv.notice -t agent-runner-deploy \
-    "action=update-clis codex=$codex_version claude=$claude_version previous=${previous_target:-none} result=activated" || true
+    "action=update-clis codex=$codex_version claude=$claude_version agy=${agy_version:-unchanged} previous=${previous_target:-none} result=activated" || true
   printf 'agent-runner-deploy: rollback launchers with bash %s after draining both roles\n' "$rollback_file"
   printf 'agent-runner-deploy: updated codex to %s and claude to %s\n' \
     "$codex_version" "$claude_version"
-}
+  if [[ -n "$agy_version" ]]; then
+    printf 'agent-runner-deploy: updated agy to %s\n' "$agy_version"
+  fi
+)
 
 # RefuseManualStop blocks systemctl stop/restart for Review. The sanctioned
 # helper signals only the active daemon MainPID, waits for its successful exit,
@@ -1370,8 +1467,12 @@ main() {
     1:verify-completions)
       verify_completions
       ;;
-    3:update-clis)
-      update_clis "$2" "$3"
+    3:update-clis|4:update-clis)
+      shift
+      update_clis "$@"
+      ;;
+    2:--install-agy)
+      install_onboarded_agy "$2"
       ;;
     2:restart-review)
       [[ "$2" == "--force" ]] || die "unknown Review restart flag: $2"
@@ -1387,7 +1488,7 @@ main() {
       configure_role "$2" "$3" "$4"
       ;;
     *)
-      die "usage: agent-runner-deploy [--force|--restart-review-drain] | drain | restart-review [--force] | chown-results (task key on stdin) | verify-completions | update-clis <codex-version> <claude-version> | config <coding|review> RUNNER_MAX_PARALLELISM <1-6> [--force]"
+      die "usage: agent-runner-deploy [--force|--restart-review-drain] | drain | restart-review [--force] | chown-results (task key on stdin) | verify-completions | update-clis <codex-version> <claude-version> [agy=<version>] | --install-agy <runtime-user> | config <coding|review> RUNNER_MAX_PARALLELISM <1-6> [--force]"
       ;;
   esac
 }

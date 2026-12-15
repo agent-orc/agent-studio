@@ -83,6 +83,7 @@ public sealed partial class TaskServerStore
                 PRIMARY KEY(host_id, model_id)
             );
             """, ct);
+        await AddColumnIfMissingAsync(connection, "studio_host_cli_updates", "agy_target_version", "TEXT", ct);
     }
 
     // ---------------------------------------------------------------
