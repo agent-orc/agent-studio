@@ -54,6 +54,14 @@
     "src/app/features/usage-cockpit/components/usage-detail-panel/usage-detail-panel.html"
   ],
   "documented": {
+    "src/app/features/studio-shell/studio-shell.component.html": {
+      "kind": "popup-trigger",
+      "reason": "The top bar More button opens a controls popover below the header."
+    },
+    "src/app/features/shell/components/status-bar/status-bar.html": {
+      "kind": "popup-trigger",
+      "reason": "The phone summary and desktop stale count open a details popover above the footer."
+    },
     "src/app/features/structure/live/live-structure-jump/live-structure-jump.component.html": {
       "kind": "popup-trigger",
       "reason": "Jump field of the live structure view: a combobox whose list of matching nodes opens as an anchored overlay under the field; nothing expands in place."

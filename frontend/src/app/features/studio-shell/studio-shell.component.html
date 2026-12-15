@@ -27,14 +27,26 @@
 
   <div class="studio-main" data-testid="studio-body">
     <!-- ============ Header ============ -->
-    <!-- Slot order: menu (phone), workspace / project scope, elevation,
-         search, deploy state, task defaults, theme, Needs you, account
-         (docs/quality/frontend/style-guide/header.md). -->
+    <ng-template #autoToggle>
+      @if (headerCockpit.shellAccess.operator() && activeProjectName(); as name) {
+        <button type="button" class="studio-auto-toggle studio-auto-toggle--inline"
+                [class.studio-auto-toggle--on]="autoModeFor(name) !== 'manual' && autoModeFor(name) !== 'paused'"
+                data-testid="studio-titlebar-auto-toggle"
+                [attr.aria-label]="autoModeLabelFor(name) + ', ' + autoToggleTooltip(name)"
+                [cacTooltip]="autoToggleTooltip(name)"
+                (click)="toggleAuto.emit(name)">
+          <span class="studio-auto-toggle__dot" aria-hidden="true"></span>
+          <span class="studio-auto-toggle__label">{{ autoModeLabelFor(name) }}</span>
+        </button>
+      }
+    </ng-template>
+    <ng-template #account><app-account-control /></ng-template>
+    <ng-template #elevation><app-elevation-control /></ng-template>
     <header class="studio-topbar" data-testid="studio-titlebar">
       <div class="studio-topbar__scope">
         <button #navMenuButton type="button" class="studio-topbar__iconbtn studio-topbar__menu" data-testid="studio-nav-menu"
-                aria-label="Open menu" (click)="openMobileNav()">
-          <app-studio-icon name="list" [size]="15" />
+                aria-label="Open Agent Studio navigation" (click)="openMobileNav()">
+          <span class="studio-topbar__brand"><app-studio-nav-icon name="brand" /></span>
         </button>
         @if (activeWorkspaceName(); as workspaceName) {
           <span class="studio-topbar__workspace" data-testid="studio-titlebar-active-workspace">{{ workspaceName }}</span>
@@ -67,17 +79,7 @@
               <span class="studio-pill__caret" aria-hidden="true">▾</span>
             </button>
 
-            @if (headerCockpit.shellAccess.operator() && activeProjectName(); as name) {
-              <button type="button" class="studio-auto-toggle studio-auto-toggle--inline"
-                      [class.studio-auto-toggle--on]="autoModeFor(name) !== 'manual' && autoModeFor(name) !== 'paused'"
-                      data-testid="studio-titlebar-auto-toggle"
-                      [attr.aria-label]="autoModeLabelFor(name) + ', ' + autoToggleTooltip(name)"
-                      [cacTooltip]="autoToggleTooltip(name)"
-                      (click)="toggleAuto.emit(name)">
-                <span class="studio-auto-toggle__dot" aria-hidden="true"></span>
-                <span class="studio-auto-toggle__label">{{ autoModeLabelFor(name) }}</span>
-              </button>
-            }
+            @if (!compactHeader()) { <ng-container *ngTemplateOutlet="autoToggle" /> }
 
             <app-menu
               [items]="projectPickerItems()"
@@ -91,43 +93,64 @@
               (closeRequest)="closePickerMenu()" />
           </div>
         }
-        <app-elevation-control />
+        @if (!compactHeader()) { <ng-container *ngTemplateOutlet="elevation" /> }
       </div>
 
       <div class="studio-topbar__actions" data-testid="studio-titlebar-actions">
-        <button type="button" class="studio-topbar__search" data-testid="studio-global-search-trigger"
-                aria-label="Search cards and records"
-                cacTooltip="Search tasks, dossiers, wiki pages, commits, files (Ctrl+K)" (click)="globalSearchOpen.set(true)">
-          <app-studio-icon name="search" [size]="13"></app-studio-icon>
-          <span class="studio-topbar__search-label">Search cards and records</span>
-          <span class="studio-topbar__kbd">Ctrl K</span>
-        </button>
-        @if (deployIdentityAvailable) { <app-update-version-badge /> }
-        @if (headerCockpit.shellAccess.operator()) {
-          <button type="button" class="studio-topbar__deploy" data-testid="studio-deploy-state"
-                  cacTooltip="Open Delivery" (click)="onNavItem('delivery')">
-            <app-develop-state-indicator [project]="activeProjectName()" />
+        @if (compactHeader()) {
+          <button #moreButton type="button" class="studio-topbar__iconbtn studio-topbar__iconbtn--bordered studio-topbar__more" data-testid="studio-topbar-more"
+                  aria-label="More Studio controls" aria-controls="studio-topbar-tools"
+                  [attr.aria-expanded]="headerMoreOpen()" (click)="headerMoreOpen.update(open => !open)">
+            <app-studio-icon name="more" [size]="15" />
           </button>
-          @defer (on immediate) {
-            <app-task-defaults-control (cliChange)="defaultCliChange.emit($event)"
-                                       (modelChange)="defaultModelChange.emit($event)" />
-          }
         }
-        <button type="button"
-                class="studio-topbar__iconbtn studio-topbar__iconbtn--bordered"
-                data-testid="studio-titlebar-theme"
-                [attr.aria-label]="theme() === 'light' ? 'Switch to dark theme' : 'Switch to light theme'"
-                [cacTooltip]="theme() === 'light' ? 'Switch to dark theme' : 'Switch to light theme'"
-                (click)="toggleTheme()">
-          <app-studio-icon [name]="theme() === 'light' ? 'moon' : 'sun'" [size]="15"></app-studio-icon>
-        </button>
+        @if (compactHeader() && headerMoreOpen()) {
+          <button type="button" class="studio-topbar__dismiss" tabindex="-1" aria-label="Close more controls"
+                  (click)="closeHeaderMore()"></button>
+        }
+        <div class="studio-topbar__tools" id="studio-topbar-tools"
+             [class.studio-topbar__tools--open]="headerMoreOpen()">
+          @if (compactHeader()) {
+            <ng-container *ngTemplateOutlet="autoToggle" />
+            <ng-container *ngTemplateOutlet="elevation" />
+          }
+          <button type="button" class="studio-topbar__search" data-testid="studio-global-search-trigger"
+                  aria-label="Search cards and records"
+                  cacTooltip="Search tasks, dossiers, wiki pages, commits, files (Ctrl+K)" (click)="openHeaderSearch()">
+            <app-studio-icon name="search" [size]="13"></app-studio-icon>
+            <span class="studio-topbar__search-label">Search cards and records</span>
+            <span class="studio-topbar__kbd">Ctrl K</span>
+          </button>
+          @if (deployIdentityAvailable) { <app-update-version-badge /> }
+          @if (headerCockpit.shellAccess.operator()) {
+            <button type="button" class="studio-topbar__deploy" data-testid="studio-deploy-state"
+                    cacTooltip="Open Delivery" (click)="headerMoreOpen.set(false); onNavItem('delivery')">
+              <app-develop-state-indicator [project]="activeProjectName()" />
+            </button>
+            @defer (on immediate) {
+              <app-task-defaults-control (cliChange)="defaultCliChange.emit($event)"
+                                         (modelChange)="defaultModelChange.emit($event)" />
+            }
+          }
+          <button type="button"
+                  class="studio-topbar__iconbtn studio-topbar__iconbtn--bordered studio-topbar__theme"
+                  data-testid="studio-titlebar-theme"
+                  [attr.aria-label]="theme() === 'light' ? 'Switch to dark theme' : 'Switch to light theme'"
+                  [cacTooltip]="theme() === 'light' ? 'Switch to dark theme' : 'Switch to light theme'"
+                  (click)="toggleTheme()">
+            <app-studio-icon [name]="theme() === 'light' ? 'moon' : 'sun'" [size]="15"></app-studio-icon>
+            @if (compactHeader()) { <span>{{ theme() === 'light' ? 'Dark theme' : 'Light theme' }}</span> }
+          </button>
+          @if (compactHeader()) { <ng-container *ngTemplateOutlet="account" /> }
+        </div>
         @if (headerCockpit.shellAccess.operator()) {
           @defer (on immediate) { <app-attention-control #attentionControl [deskActive]="activeTab()?.kind === 'decision-desk'"
-                                                         (deskOpened)="activeDesk()?.focusSelection()" /> }
+                                                         (deskOpened)="headerMoreOpen.set(false); activeDesk()?.focusSelection()" /> }
         }
-        <app-account-control />
+        @if (!compactHeader()) { <ng-container *ngTemplateOutlet="account" /> }
       </div>
     </header>
+    @if (!goalsViewActive()) { <app-offline-banner /> }
     @if (headerCockpit.shellAccess.operator()) { <app-workspace-quota-banner /> }
 
     <!-- ============ View bar ============ -->
