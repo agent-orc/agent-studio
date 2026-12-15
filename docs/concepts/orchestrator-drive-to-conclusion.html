@@ -4557,6 +4557,13 @@
           <td>Triage found no named build error in the Angular output and used the gate's toolchain fallback.</td>
           <td>Triage uses the first frontend compiler error as a failing item, including the overshoot for a budget error. The router records <code>build-gate-failed</code> and uses the existing fix-round route.</td>
         </tr>
+        <tr id="case-agt-5109-integration-retry-disconnect">
+          <td>2026-12-15</td>
+          <td><code>AGT-5050</code><br><span class="small">integration-retry-disconnect (fix <code>AGT-5109</code>)</span></td>
+          <td>After a KORI outage, the operator retried eight integrations. Cloudflare returned 524 after about 125 seconds. AGT-5050 ended with <code>integration_failed</code> and &quot;Publication failed (cancelled); Push cancelled.&quot; The delivery stayed unintegrated.</td>
+          <td>The retry route awaited the replay and passed the request cancellation token into merge and publication. A test paused the gate and cancelled that token, reproducing the cancelled push.</td>
+          <td>The route returns 202 with a replay ID. Studio owns the work through publication, and the card timeline records the result. The regression test ends with the delivery present on origin after request cancellation.</td>
+        </tr>
       </tbody>
     </table>
 

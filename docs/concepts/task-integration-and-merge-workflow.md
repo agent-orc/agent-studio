@@ -350,7 +350,10 @@ The one contention allowance and slow-test evidence are documented in
   replay with the same semantics: same delivery SHA, reused passed review, no new
   review round. It ignores the remaining backoff and restarts the delivery's
   bounded ladder subject to the host's quarantine and replay budget. An operator
-  replay is outside the automatic ladder and reports `rung: 0`.
+  replay is outside the automatic ladder and reports `rung: 0`. The
+  [Operator API](../system/contracts/operator-api.md#retry-integration) returns
+  `202` with the replay ID after admission. The card timeline records the
+  result after Studio finishes the replay in the background.
   It overrides the ladder's *timing* only: eligibility is decided by the same
   `GateEnvironmentRetryPolicy` evaluation the sweep runs, so a card the policy
   ignores is refused with `409` carrying the policy's reason slug in `code`
