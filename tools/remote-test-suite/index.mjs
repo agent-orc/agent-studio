@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { createServer } from 'node:net';
+import { findFreePorts } from '../../scripts/find-free-port.mjs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -114,7 +114,7 @@ const catalog = validateFaultCatalog(
   await readJson(path.join(suiteRoot, 'fault-catalog.json')));
 const selectedFaults = resolveFaultSelection(catalog, manifest.faults ?? []);
 const baseRoot = path.resolve(args.root ?? path.join(repoRoot, '.tmp', 'remote-test-suite'));
-const port = args.port ?? await availablePort();
+const port = args.port ?? (await findFreePorts())[0];
 const serverUrl = args.serverUrl ?? `http://127.0.0.1:${port}`;
 const plan = resourcePlan({
   baseRoot,
@@ -251,18 +251,6 @@ function parseArgs(values) {
   if (result.port) result.port = Number(result.port);
   if (result.cleanup && result.keep) throw new Error('--cleanup and --keep are mutually exclusive.');
   return result;
-}
-
-async function availablePort() {
-  return await new Promise((resolve, reject) => {
-    const server = createServer();
-    server.unref();
-    server.on('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address();
-      server.close(() => resolve(address.port));
-    });
-  });
 }
 
 async function readAuthToken(file) {

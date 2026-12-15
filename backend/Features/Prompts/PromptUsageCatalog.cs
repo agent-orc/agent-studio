@@ -261,6 +261,10 @@ internal static class PromptUsageCatalog
         {
             new PromptUsageRef("HiringTrials", "RenderPrompt", "Asks a hiring candidate for one sample status report as the optional trial task."),
         },
+        [AgentStudio.TeamMembers.ChangeComparisonService.JudgeTemplate] = new[]
+        {
+            new PromptUsageRef("ChangeComparisonService", "CompareAsync", "Scores the two results of a change comparison without identifying their versions."),
+        },
         ["task-spawner-relevance.md"] = new[]
         {
             new PromptUsageRef("TaskSpawnerPostStepRunner", "BuildPrompt", "Decides whether a completed change should spawn a related task."),

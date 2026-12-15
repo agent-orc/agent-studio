@@ -43,12 +43,24 @@ describe('GoalsViewComponent', () => {
   const testIds = (host: HTMLElement, root: string, selector: string) =>
     [...host.querySelectorAll(`[data-testid="${root}"] ${selector}`)].map(node => node.getAttribute('data-testid'));
 
+  function showBoard(host: HTMLElement): void {
+    host.querySelector<HTMLButtonElement>('#goals-panel-tab-board')!.click();
+  }
+
+  function flushLinks(http: HttpTestingController): void {
+    for (const request of http.match(req => req.url.endsWith('/focus-graph'))) {
+      request.flush({ focus: request.request.params.get('focus'), nodes: [], edges: [] });
+    }
+  }
+
   beforeEach(() => open.mockReset());
 
   it('renders Guardrails by rank beside Outcomes with markers and documents', async () => {
     const { fixture, http, host } = setup('PROJ-002');
     http.expectOne('/api/projects/PROJ-002/goals').flush(list);
+    showBoard(host);
     await fixture.whenStable();
+    flushLinks(http);
     expect(testIds(host, 'goals-lane-guardrails', 'article')).toEqual(['goal-AGT-G1', 'goal-AGT-G2', 'goal-AGT-G3']);
     expect(testIds(host, 'goals-lane-outcomes', 'article')).toEqual(['goal-AGT-G4']);
     expect(host.querySelector('[data-testid="goals-guardrail-count"]')?.textContent?.trim()).toBe('3');
@@ -73,6 +85,8 @@ describe('GoalsViewComponent', () => {
     const { fixture, http, host } = setup('Other Project');
     http.expectOne('/api/projects/Other%20Project/goals').flush({ ...list, projectName: 'Other Project', invalid: [], items: [] });
     await fixture.whenStable();
+    showBoard(host);
+    await fixture.whenStable();
     expect(host.querySelector('[data-testid="goals-project"]')?.textContent).toContain('Other Project');
     expect(host.querySelector('[data-testid="goals-lane-guardrails"]')?.textContent).toContain('no Guardrails yet');
     expect(host.querySelector('[data-testid="goals-lane-outcomes"]')?.textContent).toContain('no Outcomes yet');
@@ -86,7 +100,9 @@ describe('GoalsViewComponent', () => {
     expect(host.querySelector('[data-testid="goals-error"]')?.textContent).toContain('Goals could not be loaded.');
     (host.querySelector('[data-testid="goals-reload"]') as HTMLButtonElement).click();
     http.expectOne('/api/projects/PROJ-002/goals').flush(list);
+    showBoard(host);
     await fixture.whenStable();
+    flushLinks(http);
     expect(host.querySelector('[data-testid="goals-error"]')).toBeNull();
     expect(host.querySelectorAll('app-goal-card')).toHaveLength(4);
     http.verify();
@@ -97,6 +113,7 @@ describe('GoalsViewComponent', () => {
     const draft = goal('AGT-G5', { state: 'draft', owner: '@quality-agt', ownerName: 'Quality · AGT' });
     http.expectOne('/api/projects/PROJ-002/goals').flush({ ...list, items: [draft], count: 1 });
     await fixture.whenStable();
+    flushLinks(http);
     const card = host.querySelector('[data-testid="goal-AGT-G5"]')!;
     expect(card.querySelector('[data-testid="goal-owner"]')?.textContent).toBe('Quality · AGT');
     const review = [...card.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Review draft');
@@ -124,6 +141,7 @@ describe('GoalsViewComponent', () => {
     await fixture.whenStable();
     expect(card.querySelector('[data-testid="goal-state-AGT-G5"]')?.textContent).toContain('Rejected');
     expect(card.querySelector('form')).toBeNull();
+    flushLinks(http);
     http.verify();
   });
 });

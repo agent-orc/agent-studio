@@ -37,8 +37,8 @@ capture backend/OrchestratorApi.csproj "$work/backend-inputs.json"
 capture backend.Tests/OrchestratorApi.Tests.csproj "$work/backend.Tests-inputs.json"
 capture runner.Tests/AgentRunner.Tests.csproj "$work/runner.Tests-inputs.json"
 
-dotnet build "$here/DependencyMap.csproj" -c Release -nologo -v:q --artifacts-path "$work/artifacts"
-dotnet "$work/artifacts/bin/DependencyMap/release/DependencyMap.dll" \
+dotnet build "$repo/tools/dependency-map/src/DependencyMap.csproj" -c Release -nologo -v:q --artifacts-path "$work/artifacts"
+dotnet "$work/artifacts/bin/DependencyMap/release/DependencyMap.dll" measure-production \
     --inputs "$work/backend-inputs.json" --project-dir "$repo/backend" --repo "$repo" \
     --out "$work/map" --generators \
     --consumers "backend.Tests=$work/backend.Tests-inputs.json,runner.Tests=$work/runner.Tests-inputs.json"

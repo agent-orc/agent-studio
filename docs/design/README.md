@@ -74,7 +74,7 @@ Product and approver sessions see Overview, Taskboard, Projects, Chat, Documents
 
 AGT-5022 serves the component catalogue from the Studio: `npm run build` and the container image build it with base href `/catalogue/` next to the app, and Style system links to it. Appearance (theme, token set, sidebar) is a tab of Workspace settings.
 
-The header carries, in order: the phone menu button, the workspace name and project picker (with the auto-pickup toggle), the elevation control, global search (Ctrl K), the deploy state (the Studio deploy identity chip and the develop state), the new-task defaults, the theme switch, Needs you and the account control. The footer is the subscription usage of `<app-status-bar>` with the weekly quota.
+The header carries, in order: the phone menu button, the workspace name and project picker (with the auto-pickup toggle), the elevation control, global search (Ctrl K), the deploy state (the Studio deploy identity chip and the develop state), the new-task defaults, the theme switch, Needs you and the account control. The connection warning follows the top bar in the main column. Below 768 px the top bar keeps the brand mark, project picker and Needs you visible and groups the secondary controls under More. The footer shows subscription usage on desktop and a tappable one-line summary on phones. Expired subscriptions with readings older than seven days appear under the stale count. See [Studio header zones](../quality/frontend/style-guide/header.md) for the disclosure and reset rules.
 
 ## Work area
 

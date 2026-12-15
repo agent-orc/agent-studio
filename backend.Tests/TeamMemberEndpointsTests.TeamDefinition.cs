@@ -14,6 +14,37 @@ namespace AgentStudio.Tests;
 public sealed partial class TeamMemberEndpointsTests
 {
     [Fact]
+    public async Task Team_resolution_finds_the_published_owner_of_design_rule_paths()
+    {
+        using var factory = BuildFactory();
+        using var owner = await OwnerClientAsync(factory);
+        var workspace = factory.Services.GetRequiredService<WorkspaceRegistry>().EnsureDefaultWorkspace(_clock);
+        var project = RegisterAlpha(factory);
+        var scope = new TeamScope(workspace.Id, project.Id);
+        var join = $"/api/workspaces/{workspace.Id}/team-members/instances";
+        var design = await CreateNoteTeamMember(owner, join, new("design-lead", new(TeamMemberPlaces.Project, project.Id)));
+        var reader = factory.Services.GetRequiredService<TeamDefinitionReader>();
+        var data = factory.Services.GetRequiredService<StudioDataRepository>();
+        var right = new TeamDecisionRight(OperatorOperationIds.DesignRuleChange, TeamDecisionRight.Alone, design.Handle!, scope);
+        var team = new TeamDefinition(1, [design.InstanceId!], [], [right]);
+        var version = Publish(null, team);
+        const string rulesPath = "docs/quality/design/studio-design-rules.md";
+
+        Assert.Equal(design.InstanceId, reader.ResolvePathOwner(scope, rulesPath));
+        Assert.Equal(design.InstanceId, reader.ResolvePathOwner(scope, "docs/quality/design/references/example.md"));
+        Assert.Null(reader.ResolvePathOwner(scope, "docs/quality/design-other/notes.md"));
+        Assert.Equal("invalid-repository-path", Assert.Throws<SecurityOperationException>(
+            () => reader.ResolvePathOwner(scope, "docs/quality/design/../notes.md")).Code);
+
+        Publish(version, team with { Rights = [right with { DecisionKind = OperatorOperationIds.DesignReviewUi }] });
+        Assert.Null(reader.ResolvePathOwner(scope, rulesPath));
+
+        string Publish(string? parent, TeamDefinition definition) =>
+            data.Write(parent, new Dictionary<string, string?> { [scope.Path] = JsonSerializer.Serialize(definition, TeamDefinition.Json) },
+                StudioDataAuthor.Studio, "Test design rights");
+    }
+
+    [Fact]
     [Trait("Category", "MachineBound")]
     public async Task Team_resolution_reads_hand_commits_and_follows_the_workspace_escalation()
     {
