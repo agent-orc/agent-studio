@@ -1264,9 +1264,8 @@ occur. It is not a claim about tunnel transfer time.
   operator kill switch does not revoke those capabilities; the destination
   policy and local process permission still apply to each asset request.
 - `frontend/src/app/features/project-detail/components/workbench-viewer/` is the
-  isolated Dossier host. The workspace-wide `#/workbenches` overview and
-  project-scoped `#/projects/<project>/workbenches` overview share one ordered
-  projection: decision-pending items sort by open gate count, active items sort
+  isolated Dossier host. The List view of the workspace `#/workbenches` and
+  project `#/projects/<project>/workbenches` routes uses one ordered projection: decision-pending items sort by open gate count, active items sort
   by latest movement, and discarded and completed history remain separate.
   The compact toolbar keeps search, Created, Review, Area, searchable Tag,
   sort, direction and Reset together. Search filters the visible key, title,
@@ -1434,8 +1433,17 @@ occur. It is not a claim about tunnel transfer time.
   the configurable `Workbenches:ReviewDueDays` threshold (90 by default), or
   when all related cards entered Completed after the recorded review.
 
-  Documents offers List and Board in both the workspace and project overview.
-  `GET /api/workbenches` (optionally scoped by `project`) adds ordered
+  Documents opens Board by default on both overview routes and reads the
+  workspace catalogue from `GET /api/workbenches` without `project`. The
+  Documents sidebar item opens the workspace route even from a selected project.
+  `?view=list` opens List, which passes `project` only on a project route.
+  Existing `?dossier=…` links still open List when no explicit view or
+  `board` parameter is set. Existing `?board=…` filters still open Board.
+  `?view=wiki` lists folders from the accessible projects' Wiki trees and
+  links to their existing project Wiki routes. View and filter query values
+  can coexist. This uses the existing catalogue and Wiki endpoints.
+
+  `GET /api/workbenches` returns ordered
   `columns` entries with `id` and `label`, ordered `kinds` with `id`,
   `label`, and `states`, and `unsetKindStates` for documents without a kind.
   Both state lists use the detail route's `state`, `label`, `column`, and
@@ -1444,10 +1452,12 @@ occur. It is not a claim about tunnel transfer time.
   `decided` still the default for older descriptors. Board cards use the
   catalogue's stored column and count existing card references
   (`documentation.totalCount - documentation.missingCount`), with
-  `documentation.terminalCount` as completed. Archived starts collapsed.
-  Rows by kind mark unused cells, and a single kind filter uses that kind's state
-  labels on column headers. Chip counts apply search, Only check, and the other
-  chip groups. Choices within a group are alternatives.
+  `documentation.terminalCount` as completed. Archived opens expanded and can
+  be collapsed. Rows by kind mark unused cells, and a single kind filter uses
+  that kind's state labels on column headers. Type chip counts apply search,
+  Decisions, Only check and the other chip groups. Choices within a group are
+  alternatives. The board saves the Decisions filter as `decisions=1`
+  inside the packed `board` query.
 
   Drops and the card's state button use the viewer's reason form and existing
   `POST /api/projects/{projectName}/workbenches/{id}/state`. The form sends the

@@ -23,6 +23,7 @@ export class WorkbenchTabHostComponent {
   readonly mode = input.required<'overview' | 'viewer'>();
   readonly projectName = input<string | null>(null);
   readonly projectId = input<string | null>(null);
+  readonly projectNames = input<readonly string[]>([]);
   readonly objectFocus = input<string>();
   readonly workbenchId = input<string | null>(null);
   readonly openWorkbench = output<WorkbenchOverviewItem>();

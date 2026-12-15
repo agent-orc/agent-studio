@@ -27,7 +27,12 @@
     }
   }
 
-  &__view-switch { align-self: flex-start; }
+  &__view-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--studio-spacing-2);
+  }
   &__heading {
     display: flex;
     align-items: flex-start;

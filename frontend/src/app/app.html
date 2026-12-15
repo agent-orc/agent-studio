@@ -301,6 +301,7 @@
                   @defer (on immediate) {
                   <app-workbench-tab-host
                     mode="overview"
+                    [projectNames]="projectNames()"
                     [projectName]="tab.projectName"
                     [projectId]="tab.projectName ? projectHubUrls.projectIdForName(tab.projectName) : null"
                     (openWorkbench)="onWorkbenchOverviewOpen($event)" />

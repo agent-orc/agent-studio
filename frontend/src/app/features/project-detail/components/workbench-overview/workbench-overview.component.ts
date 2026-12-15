@@ -34,11 +34,13 @@ import type { WorkbenchKindOption } from './workbench-overview-view-state.servic
 import type { ProductStateValue } from '@studio/ui';
 import { ProductStateService } from '../../../../services/product-state.service';
 import { DocumentBoardComponent } from '../document-board/document-board.component';
-import { DocumentBoardViewStateService } from '../document-board/document-board-view-state.service';
+import { DocumentsWikiComponent } from '../documents-wiki/documents-wiki.component';
+import { DocumentBoardViewStateService, type DocumentOverviewView } from '../document-board/document-board-view-state.service';
 
-const VIEW_OPTIONS: readonly SegmentedOption<'list' | 'board'>[] = [
-  { value: 'list', label: 'List' },
+const VIEW_OPTIONS: readonly SegmentedOption<DocumentOverviewView>[] = [
   { value: 'board', label: 'Board' },
+  { value: 'list', label: 'List' },
+  { value: 'wiki', label: 'Wiki' },
 ];
 
 @Component({
@@ -53,6 +55,7 @@ const VIEW_OPTIONS: readonly SegmentedOption<'list' | 'board'>[] = [
     TagFiltersComponent,
     DocumentDecisionsComponent,
     DocumentBoardComponent,
+    DocumentsWikiComponent,
     SegmentedControlComponent,
   ],
   providers: [WorkbenchOverviewViewStateService, DocumentBoardViewStateService],
@@ -63,6 +66,7 @@ const VIEW_OPTIONS: readonly SegmentedOption<'list' | 'board'>[] = [
 export class WorkbenchOverviewComponent {
   readonly projectName = input<string | null>(null);
   readonly projectId = input<string | null>(null);
+  readonly projectNames = input<readonly string[]>([]);
   readonly openWorkbench = output<WorkbenchOverviewItem>();
 
   private readonly docs = inject(ProjectDocsService);
@@ -78,13 +82,15 @@ export class WorkbenchOverviewComponent {
   private refreshHandle: ReturnType<typeof setTimeout> | null = null;
   private requestGeneration = 0;
 
+  readonly listVisible = computed(() => this.boardView.activeView() === 'list');
+  readonly catalogueProject = computed(() => this.listVisible() ? this.projectName() : null);
   readonly showWaiting = signal(false);
   readonly waitingVisible = computed(() => !this.projectName() && this.showWaiting());
   readonly assumedCount = computed(() => (this.overview()?.items ?? [])
     .reduce((count, item) => count + (item.workbench.assumedDecisionCount ?? 0), 0));
 
   refreshDecisions(): void {
-    this.load(this.projectName(), false);
+    this.load(this.catalogueProject(), false);
   }
 
   readonly overview = signal<WorkbenchOverview | null>(null);
@@ -132,7 +138,9 @@ export class WorkbenchOverviewComponent {
   readonly currentCount = computed(() =>
     this.decisionPending().length + this.current().length + this.drafts().length);
   readonly historyCount = computed(() => this.discarded().length + this.documented().length);
-  readonly sectionScope = computed(() => this.projectId()?.trim() || this.projectName()?.trim() || 'all-projects');
+  readonly sectionScope = computed(() => this.catalogueProject()
+    ? this.projectId()?.trim() || this.catalogueProject()!
+    : 'all-projects');
 
   constructor() {
     effect(() => {
@@ -140,8 +148,14 @@ export class WorkbenchOverviewComponent {
       untracked(() => {
         this.boardView.hydrate();
         this.viewState.setScope(projectName);
+      });
+    });
+
+    effect(() => {
+      const project = this.catalogueProject();
+      untracked(() => {
         this.expandedExcerptKeys.set(new Set());
-        this.load(projectName, true);
+        this.load(project, true);
       });
     });
 
@@ -164,7 +178,7 @@ export class WorkbenchOverviewComponent {
     effect(() => {
       const event = this.hub.workbenchEvent();
       if (!event) return;
-      const scope = this.projectName();
+      const scope = this.catalogueProject();
       if (event.projectName && scope && event.projectName !== scope) return;
       untracked(() => this.scheduleRefresh());
     });
@@ -231,7 +245,7 @@ export class WorkbenchOverviewComponent {
     if (this.refreshHandle) return;
     this.refreshHandle = setTimeout(() => {
       this.refreshHandle = null;
-      this.load(this.projectName(), false);
+      this.load(this.catalogueProject(), false);
     }, 80);
   }
   private load(projectName: string | null, clear: boolean): void {

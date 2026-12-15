@@ -1025,7 +1025,8 @@ export class App implements OnInit, OnDestroy {
       if (!tab) return;
       // Project Hub routes are owned by ProjectHubUrlService because their
       // canonical identity is the immutable registry id, not a display slug.
-      if (tab.kind === 'hub') return;
+      if (tab.kind === 'hub'
+        || (tab.kind === 'workbenches' && tab.projectName && this.projectHubUrls.projectIdForName(tab.projectName))) return;
       let publicTaskReference: string | null = null;
       if (tab.kind === 'task') {
         const selected = this.selectedJob();
