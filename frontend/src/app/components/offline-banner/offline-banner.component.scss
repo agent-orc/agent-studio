@@ -41,3 +41,10 @@
 @media (max-width: 720px) {
   .offline-banner { top: var(--studio-header-phone-h); }
 }
+
+.offline-banner--inline {
+  position: static;
+  flex-wrap: wrap;
+  box-shadow: none;
+  animation: none;
+}

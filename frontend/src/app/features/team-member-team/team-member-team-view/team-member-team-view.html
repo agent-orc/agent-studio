@@ -13,7 +13,7 @@
 <ng-template #verification>
   @if (showVerification()) { <app-owner-step-up [disabled]="!!busy()" (verified)="verificationCompleted()" /> }
 </ng-template>
-  <header class="team-header">
+  <header class="team-header" [class.team-header--goals]="goalsProject()">
     <div>
       @if (teamMemberId()) { <button type="button" class="team-link" (click)="open(null)">← Team</button> }
       <h1>{{ pageTitle() }}</h1>

@@ -73,6 +73,17 @@ export function sortOutcomes(goals: readonly GoalView[]): GoalView[] {
   return goals.filter(goal => goal.type === 'outcome').sort((a, b) => compareGoalKeys(a.key, b.key));
 }
 
+/** Keep the existing rank or key order within each lifecycle state. */
+export function groupGoalStates(goals: readonly GoalView[]): [GoalView['state'], GoalView[]][] {
+  const groups = new Map<GoalView['state'], GoalView[]>();
+  for (const goal of goals) {
+    const group = groups.get(goal.state);
+    if (group) group.push(goal);
+    else groups.set(goal.state, [goal]);
+  }
+  return [...groups];
+}
+
 function compareGoalKeys(a: string, b: string): number {
   return goalNumber(a) - goalNumber(b) || a.localeCompare(b);
 }

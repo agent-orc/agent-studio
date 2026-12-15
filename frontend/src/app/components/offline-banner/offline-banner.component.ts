@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, input } from '@angular/core';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { ConnectionStatusService } from '../../services/connection-status.service';
 
@@ -22,5 +22,6 @@ import { ConnectionStatusService } from '../../services/connection-status.servic
   styleUrl: './offline-banner.component.scss',
 })
 export class OfflineBannerComponent {
+  readonly inline = input(false);
   readonly conn = inject(ConnectionStatusService);
 }

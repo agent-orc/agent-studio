@@ -96,8 +96,9 @@ Dossier when present. A missing parent ends the chain at the last known
 object.
 
 Lineage and Related appear on Document, embedded Decision, Planned card,
-Card, and focused Goal views. Team member views show project-scoped Related
-groups. Empty groups stay hidden. The group links open the graph centred
+and Card views. The Goals table and inspector use the same neighbourhood
+endpoint to show linked decisions, task cards and reports. Team member views
+show project-scoped Related groups. Empty groups stay hidden. The group links open the graph centred
 on the page object with that relation selected. Embedded item links use
 `#/projects/{project}/workbenches/{id}/items/{encoded-focus}`. A report
 link opens the team member's Reports section using

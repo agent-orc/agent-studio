@@ -254,6 +254,10 @@ export class App implements OnInit, OnDestroy {
   private readonly _magazineOwnerNotifications = inject(MagazineOwnerNotificationService);
   private readonly _updateBridge = inject(UpdateNotificationBridge);
   readonly studioTabState = inject(StudioTabStateService);
+  readonly goalsViewActive = computed(() => {
+    const tab = this.studioTabState.activeTab();
+    return tab?.kind === 'team' && tab.teamMemberId?.startsWith('goals:');
+  });
   readonly pageContext = inject(PageContextService);
   /** The tab inside the open task's pane, for its route and lazy resources. */
   readonly routeDetailTab = signal<TaskDetailSubTab | null>(null);

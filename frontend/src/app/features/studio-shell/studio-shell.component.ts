@@ -1,4 +1,4 @@
-import { FocusGraphComponent } from '../focus-graph/focus-graph.component';
+import { FocusGraphComponent } from '../focus-graph';
 import { UpdateVersionBadgeComponent } from '../update';
 import { UpdateClientService } from '../../services/update.service';
 import {
