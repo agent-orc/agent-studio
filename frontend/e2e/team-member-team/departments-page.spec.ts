@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { DepartmentRow } from '../../src/app/features/team-member-team/departments-view/departments-view';
 import type { DepartmentStatus, TeamMemberFigure } from '../../src/app/features/team-member-team/team-member-team-view/team-member-team.model';
 import { setTheme } from '../helpers/theme';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const resultDir = process.env.JOB_RESULTS_DIR ?? 'test-results/team-member-team';
 const date = '2026-12-10T09:00:00Z';
@@ -71,6 +72,7 @@ async function mockStudio(page: Page, requests: URL[]): Promise<void> {
       return json([{ id: workspaceId, displayName: 'Product engineering', isDefault: true, color: null, sortOrder: 0, createdAt: date, projects }]);
     }
     if (path === '/api/v1/projects') return json(projects);
+    if (path.endsWith('/milestones')) return json({ milestones: [], summary: { unreadCount: 0 } });
     if (path === '/api/usage/cockpit') return json({ workspaceId, clis: [], cost: null });
     if (path === '/api/cli/usage') return json({ at: date, sessions: [] });
     if (path === '/api/magazine/owner-notifications') return json({ notices: [] });
@@ -99,6 +101,7 @@ async function mockStudio(page: Page, requests: URL[]): Promise<void> {
       escalated: [], completed: [], archive: [], gitStateAt: null, stale: false });
     return json([]);
   });
+  await stubMockedStudioSession(page, { auth: false, projects: false });
 }
 
 for (const [device, viewport] of [
@@ -110,8 +113,7 @@ for (const [device, viewport] of [
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
     await mockStudio(page, requests);
-    await page.goto('/#/workspace/team', { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: 'Departments', exact: true }).click();
+    await page.goto('/#/workspace/team/departments', { waitUntil: 'domcontentloaded' });
     await expect(page).toHaveURL(/#\/workspace\/team\/departments$/);
     const overview = page.getByTestId('departments-view');
     await expect(overview.getByRole('heading', { level: 2 })).toHaveText(['Studio', 'Runner fleet']);
@@ -134,7 +136,7 @@ for (const [device, viewport] of [
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
       await expect(page.locator('html')).toHaveAttribute('data-studio-theme', theme);
-      await page.getByRole('heading', { name: 'Departments', level: 1 }).scrollIntoViewIfNeeded();
+      await page.getByTestId('team-member-page').getByRole('heading', { name: 'Departments', level: 1, exact: true }).scrollIntoViewIfNeeded();
       await page.screenshot({ path: join(resultDir, `departments-${device}-${theme}.png`) });
       if (device === 'phone') {
         const height = Math.ceil((await overview.boundingBox())!.height) + 230;

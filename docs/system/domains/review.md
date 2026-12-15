@@ -2991,3 +2991,37 @@ The settled report and the card's Result view identify both reviewers. An
 additional reviewer's block appears as a concern. Its findings and execution
 errors are informational. Only the primary aspect verdict feeds grading,
 delivery admission, and automatic fix rounds.
+
+## Design team decisions
+
+Studio opens a `design.review.ui` team decision when the primary
+`visual-review` verdict reports `concerns` and its summary cites a known
+soft rule. The record includes the original verdict text, the cited rule
+statements, the delivered screenshots and the matching Increment 3 reference
+images. A passing verdict creates no decision. The `design.rule.change`
+decision covers the delivery diff for files under `docs/quality/design/`,
+including nested files. Hard rules continue to block through lint.
+
+The delivery's project team supplies the holder for each kind. An absent
+holder leaves an open `owner-only` decision. In active mode, `accept` or
+`waive` resolves the visual aspect as passed. A waiver requires a cited
+rule ID and a reason. `changes-required` leaves the delivery blocked, as
+does an unresolved active owner decision. The acceptance check reads the
+decision for the current delivered commit. A later delivery receives its
+own decision if the trigger still applies.
+
+The host setting `DesignReviewDecisions:Mode` defaults to `Rollout`. Both
+kinds start in Shadow for 14 days from the first Studio host startup with
+this feature, then switch to Active. The deployment timestamp is stored
+in the installation's Decision Record database and survives restarts.
+Set the mode to `Shadow` to keep new decisions advisory or to `Active`
+to enforce new decisions immediately. Each existing decision keeps the
+mode recorded when it started. Shadow records are available for concern
+rate measurement and leave aspect verdicts and acceptance unchanged.
+
+The routes run in Studio's local aspect review and its monolith Review
+Plane report handler. The standalone Task Server's independent review
+settlement does not have the installation team decision coordinator.
+
+See [Design decision rights](../contracts/team-definition.md#design-decision-rights)
+and [Design decision records](../contracts/decision-records.md#design-decision-records).

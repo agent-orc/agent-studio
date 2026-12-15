@@ -71,6 +71,10 @@ public sealed record StudioDecisionStep(string Kind, DateTime AtUtc, string Stat
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? RequiredChange { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DesignDecisionGrounds? DesignGrounds { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? RuleId { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public StudioTeamChange? TeamChange { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public StudioTeamHireApproval? TeamHireApproval { get; init; }
@@ -157,6 +161,11 @@ public sealed record StudioMemberProposal(string WorkspaceId, string? ProjectId,
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<StudioDecisionSource>? LargestSources { get; init; }
 }
+
+public sealed record DesignDecisionGrounds(
+    string DecisionKind, string ResultSha, bool Shadow, string? Verdict,
+    IReadOnlyList<DesignReviewReferences.SoftRule> Rules, IReadOnlyList<string> Screenshots,
+    IReadOnlyList<DesignReviewReferences.ReferenceImage> References, string? Diff);
 
 public sealed record StudioBriefHoldEvidence(string Revision, IReadOnlyList<string> FindingKeys);
 

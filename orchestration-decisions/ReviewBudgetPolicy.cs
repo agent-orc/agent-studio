@@ -45,7 +45,11 @@ public static class ReviewBudgetPolicy
         var card = CardRoundBudgetPolicy.DecideForReview(facts.CardBudget, blocked, concern);
         var contentBlock = blocked.Any(aspect => aspect.Equals("requirement-fit", StringComparison.OrdinalIgnoreCase)
             || aspect.Equals("concept-fit", StringComparison.OrdinalIgnoreCase));
-        if (contentBlock && facts.CardBudget.Exhausted) card = CardRoundBudgetAction.Escalate;
+        var designBlocks = findings.Where(item => ReviewGradingPolicy.IsBlockingToken(item.Status)
+                && item.Classification == ReviewOutcomeKinds.DesignChangesRequired)
+            .Select(item => item.Aspect).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if ((contentBlock || designBlocks.Count > 0) && facts.CardBudget.Exhausted)
+            card = CardRoundBudgetAction.Escalate;
         if (!facts.AcceptedReplay && concern && round.RoundNumber >= round.MaximumRounds)
             round = round with
             {
@@ -64,11 +68,11 @@ public static class ReviewBudgetPolicy
                 SpentBy = "card-round-budget",
                 Exhaustion = (facts.CardBudget.Used, facts.CardBudget.Allowed, "automatic card rounds"),
             };
-        // A budget can transfer quality work, never an unmet requirement.
-        round = round with { DegradedAspects = round.DegradedAspects.Where(aspect =>
-            !blocked.Contains(aspect, StringComparer.OrdinalIgnoreCase)
-            || !aspect.Equals("requirement-fit", StringComparison.OrdinalIgnoreCase)
-            && !aspect.Equals("concept-fit", StringComparison.OrdinalIgnoreCase)).ToArray() };
+        // Content requirements and active Design decisions retain their blocking authority.
+        round = round with { DegradedAspects = round.DegradedAspects.Where(aspect => !designBlocks.Contains(aspect)
+            && (!blocked.Contains(aspect, StringComparer.OrdinalIgnoreCase)
+                || !aspect.Equals("requirement-fit", StringComparison.OrdinalIgnoreCase)
+                && !aspect.Equals("concept-fit", StringComparison.OrdinalIgnoreCase))).ToArray() };
         var degrade = !repeatedDeepBlock && !facts.AcceptedReplay
             && ((facts.Outcome == ReviewOutcomeKinds.ProductFailure && round.Degrade)
             || (concern && (card == CardRoundBudgetAction.DegradeToFollowUp || round.Degrade)));
@@ -88,7 +92,7 @@ public static class ReviewBudgetPolicy
         return new(followUp, round, card, blocked, degrade,
             !facts.AcceptedReplay && facts.Outcome == ReviewOutcomeKinds.ProductFailure
             && (card == CardRoundBudgetAction.Escalate || repeatedDeepBlock
-                || contentBlock && round.RoundNumber >= round.MaximumRounds));
+                || (contentBlock || designBlocks.Count > 0) && round.RoundNumber >= round.MaximumRounds));
     }
 
     private static ReviewContentAdmission ContentAdmission(ReviewFollowUpFinding finding,

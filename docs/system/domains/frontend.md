@@ -98,10 +98,12 @@ their `vsCodeLayout` flag) with the shell of prototype Increment 3
 
 `StudioTabStateService` keeps the 20 most recently used views for Back-on-close;
 there is no tab strip. The retired sidebar panels became pages or panels: the
-Explorer tree is the Projects page (`#/projects`), the chat session list the
-Chat sessions page (`#/chats`, also the target of the retired
-`#/chat-history`), the Filters panel the board's Filters toolbar button (`/`
-opens it), and the Agents / CLI panel the CLI management of Workspace settings; its per-project CLI permission modes now sit in the project hub's Settings section.
+Explorer tree is the Projects page (`#/projects`). Chat opens the workspace at
+`#/chat`. Overview's Chat sessions page (`#/chats`) remains the destination
+for older `#/chat-history` links. The board's Filters toolbar button and
+the `/` shortcut open the Filters panel. The former Agents / CLI panel is
+CLI management in Workspace Settings. Per-project CLI permission modes
+are in the project hub's Settings section.
 The legacy header's Dev tools menu is the System tools menu in the Workspace
 settings view bar. `docs/design/README.md` ("Shell mapping") lists what each
 sidebar item opens.
@@ -1839,15 +1841,16 @@ header chip, and Result header agree on word and resolved colour, both themes).
   upload, and no host-owned context picker row above `<cac-chat>`; context
   chips and the add affordance belong to the library (`contextAttachments`,
   coding-agent-chat 0.4.1) and the source picker is popover-only.
-- The left sidebar Chats panel (`<app-chat-sessions-panel>`, AGT-3032) is the
-  only list of orchestrator chat sessions; the side-sheet list and the Chat
-  History tab are retired and `#/chat-history` redirects to the panel. It
-  projects the central Task Server context store through
-  `OrchestratorChatSessionsStore` (shared with the side sheet), lists only
-  sessions with persisted turns, groups them into Active, Recent, and a
-  collapsed Archived group, and opens a row in Orchestrator Chat. It owns no
-  second transcript or summary state and refreshes from TaskHub hints plus a
-  bounded poll.
+- The sidebar Chat item opens `#/chat`. The workspace shows the active and
+  archived groups from `OrchestratorChatSessionsStore` and embeds the existing
+  orchestrator conversation for the selected context. It lists project, card,
+  and Dossier sessions and excludes unused onboarding seeds. The Drafts tab
+  has an empty state while saved chat drafts have no session API.
+- Overview's Chat sessions page (`#/chats`) retains the Active, Recent, and
+  collapsed Archived groups, archive and restore actions, and the ability
+  to open a session in the project chat dock. `#/chat-history` redirects to
+  `#/chats`. Both surfaces use the Task Server session inventory and refresh
+  from TaskHub hints and a bounded poll.
 - Project Overview remains operator-first. Do not add watch paths, repository
   paths, working directories, CLI health, clean-context controls, or session
   administration back to the Overview; those facts belong to Project Settings.

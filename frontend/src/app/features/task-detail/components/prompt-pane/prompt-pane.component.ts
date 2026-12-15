@@ -62,6 +62,8 @@ export class PromptPaneComponent {
   readonly job = input<TaskInfo | null>(null);
   /** The tabs of the pane this instance renders, first tab first. */
   readonly tabIds = input<readonly PromptPaneTabId[]>(['overview']);
+  readonly sectionHeading = input<string | null>(null);
+  readonly panelId = input('pane-prompt-panel');
   readonly ariaLabel = input('Task pane tabs');
   readonly enrichmentReport = input<PromptEnrichmentReport | null>(null);
   readonly refinements = input<readonly TaskRefinementEntry[]>([]);
@@ -117,7 +119,10 @@ export class PromptPaneComponent {
   private lastJobKey: string | null = null;
   private resetTabOnJobSwitch = effect(() => {
     const key = this.job()?.taskKey ?? null;
-    const nextTab = nextPromptPaneTabForJobSwitch(this.activeTab(), this.lastJobKey, key, this.tabIds()[0]);
+    const tabs = this.tabIds();
+    const routed = this.routeTab();
+    const initialTab = routed && tabs.includes(routed) ? routed : tabs[0];
+    const nextTab = nextPromptPaneTabForJobSwitch(this.activeTab(), this.lastJobKey, key, initialTab);
     if (nextTab !== this.activeTab()) {
       this.activeTab.set(nextTab);
     }
@@ -125,7 +130,9 @@ export class PromptPaneComponent {
   });
 
   /** The host loads each tab's resources (history, review evidence) from this. */
-  private readonly announceTab = effect(() => this.activeTabChange.emit(this.activeTab()));
+  private readonly announceTab = effect(() => {
+    if (!this.sectionHeading()) this.activeTabChange.emit(this.activeTab());
+  });
 
   private rememberVisitedTabs = effect(() => {
     const key = this.job()?.taskKey;
@@ -141,7 +148,9 @@ export class PromptPaneComponent {
   }
 
   setTab(tab: PromptPaneTabId): void {
-    if (this.tabIds().includes(tab)) this.activeTab.set(tab);
+    if (!this.tabIds().includes(tab)) return;
+    this.activeTab.set(tab);
+    if (this.sectionHeading()) this.activeTabChange.emit(tab);
   }
 
   /**

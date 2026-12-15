@@ -4,10 +4,28 @@ Status: implemented (local build, 2026-10-13). Owner surface:
 `backend/Features/Projects/CycleTime/`, frontend feature
 `frontend/src/app/features/project-cycle-time/`.
 
-The Throughput & cycle time rail shows daily delivery counts, the machine cycle
-of each completed card, resource waits, runtime by step, tokens, cost, and the
-older additive lane stages. It is a read model over existing evidence and adds
-no writer, route, or scheduling decision.
+Insights opens Task journeys at `#/projects/<project>/cycle-time`. The shell
+project picker scopes the report. The window selects completed cards and the
+Path control filters them by recorded coding runs and lane changes. One-pass
+requires one coding run and a recorded lane history without a backward move
+or escalation. Loops includes repeated coding runs or backward moves.
+Escalated includes cards with a recorded visit to the escalated lane. A
+selected change date splits the completed-card cohort at midnight UTC for
+filtering or comparison.
+
+The metric control selects lead time, active episode time, resource plus
+human and dependency wait, or active time as a share of the episode. Flow
+metrics use cards with the corresponding evidence. The journey profile shows
+duration distributions for the additive stages that occurred. Its ribbon
+sums the stage medians. Each box spans P25 to P75, with a median line and
+P10/P90 whiskers, using the same duration axis across stages. Wait share is
+available for dedicated wait and execution stages. Mixed stages have no
+attributed wait share. Linear and log scales change the axis only.
+
+The Throughput & cycle time section below shows daily delivery counts,
+machine cycle, resource waits, runtime by step, tokens, cost and lane
+details. The view reads existing evidence and adds no writer, route, or
+scheduling decision.
 
 The evidence it reads is the task timeline ledger. For where that ledger sits
 among the platform's other signal streams, and for the still-open question of a

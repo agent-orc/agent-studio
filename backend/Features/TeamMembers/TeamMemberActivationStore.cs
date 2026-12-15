@@ -338,7 +338,9 @@ public sealed partial class TeamMemberActivationStore
                 descriptor = hiring.Apply(descriptor);
                 digest = TeamMemberDescriptorDigest.Compute(descriptor);
             }
-            var activation = BuildActivation(state, request, ownerId, source, descriptor, digest, existing, steering, place, identity);
+            var startsActive = hiring is null && descriptor.Id == "deployment-hosting" && descriptor.StartsActive == true;
+            var activation = BuildActivation(state, request, ownerId, source, descriptor, digest, existing, steering, place, identity,
+                startsActive: startsActive);
             if (hiring is not null)
                 activation = activation with { Hiring = hiring, ShadowUntil = hiring.IsShadow
                     ? DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Utc) : activation.ShadowUntil };
@@ -363,7 +365,7 @@ public sealed partial class TeamMemberActivationStore
     private TeamMemberActivationV1 BuildActivation(TeamMemberWorkspaceStateV1 state,
         TeamMemberActivateRequest request, string ownerId, string source, TeamMemberDescriptorV1 descriptor, string digest,
         TeamMemberActivationV1? existing, SteeringBinding? steering, TeamMemberPlace place, TeamMemberRenameRequest? identity,
-        bool preview = false, IReadOnlySet<string>? reservedHandles = null)
+        bool preview = false, IReadOnlySet<string>? reservedHandles = null, bool startsActive = false)
     {
         var project = place.Kind == TeamMemberPlaces.Project ? _findProject(place.Id) : null;
         if (!preview) ValidatePlacement(state, descriptor, place, existing?.InstanceId);
@@ -391,12 +393,15 @@ public sealed partial class TeamMemberActivationStore
                 .Select(value => value.ActivationRevision).DefaultIfEmpty().Max();
         var revision = lastRevision + 1;
         var operations = TeamMemberAutonomy.Grantable(descriptor, attributes.Autonomy);
-        return new TeamMemberActivationV1(recordKey, source, TeamMemberStates.Shadow, revision, descriptor.Revision, digest,
+        var activationState = startsActive ? TeamMemberStates.Active : TeamMemberStates.Shadow;
+        var shadowUntil = startsActive ? now.AddTicks(-1)
+            : descriptor.Id == CardStewardRole.Id ? DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Utc)
+            : now + (descriptor.Id == "operations-warden" ? TimeSpan.FromDays(14)
+                : TeamMemberDescriptorValidator.ReportPeriod(descriptor.Cadence));
+        return new TeamMemberActivationV1(recordKey, source, activationState, revision, descriptor.Revision, digest,
             descriptor, settings, attributes, allowance, scope, operations, now, ownerId,
-            descriptor.Id == CardStewardRole.Id ? DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Utc)
-                : now + (descriptor.Id == "operations-warden" ? TimeSpan.FromDays(14)
-                    : TeamMemberDescriptorValidator.ReportPeriod(descriptor.Cadence)), null, null,
-            [.. (existing?.History ?? []), new TeamMemberActivationEventV1(now, ownerId, "activate", TeamMemberStates.Shadow,
+            shadowUntil, null, null,
+            [.. (existing?.History ?? []), new TeamMemberActivationEventV1(now, ownerId, "activate", activationState,
                 revision, descriptor.Revision, digest, Reason(request.Reason))])
         {
             InstanceId = instanceId, Place = place, Name = name, DisplayName = name, Handle = handle,

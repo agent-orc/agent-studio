@@ -1,7 +1,8 @@
+import { DatePipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
-import { catchError, forkJoin, map, of, timer } from 'rxjs';
+import { toObservable, toSignal } from '@angular/core/rxjs-interop';
+import { catchError, forkJoin, map, of, switchMap, timer } from 'rxjs';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { ModelLevelIndicatorComponent } from '../../../components/model-level-indicator/model-level-indicator.component';
 import { TaskState, type RegistryWorkspaceListItem, type TaskInfo } from '../../../models/task.model';
@@ -13,24 +14,41 @@ import { changeActorText, changeKindLabel, changeTime, type ChangeRecordEntry } 
 import {
   RECENT_COMPLETED_DAYS, completedPerDay, laneAge, oldestInLane, openTasksIn, projectWorkTable, sum, sumSentence, summarizeOpenWork,
 } from '../../../models/work-lanes';
-import { departmentTally, type DepartmentStatusRow } from '../models/department-tally';
+import { DEPARTMENT_STATUS, departmentTally, type DepartmentStatusRow, type OverviewDepartment } from '../models/department-tally';
 import { taskReference } from '../models/task-reference';
 import { WorkSumBarComponent } from '../work-sum-bar/work-sum-bar';
 import { WorkProjectTableComponent } from '../work-project-table/work-project-table';
 import { WorkCapacityComponent } from '../work-capacity/work-capacity';
+import { WorkDepartmentReportsComponent } from '../work-department-reports/work-department-reports';
+
+const RECENT_CHANGE_DAYS = 30;
+// Open measurements can run past 60 days. Read the maximum window the list API supports.
+const CHANGE_LOOKBACK_DAYS = 3650;
+const CHANGE_LIST_LIMIT = 500;
+const DAY_MS = 86_400_000;
+
+/** Installation fields from the deploy matrix used by the Overview. */
+interface OverviewDeployMatrix {
+  readonly projects: readonly { readonly installation?: {
+    readonly version: string | null;
+    readonly commit: string | null;
+    readonly sinceUtc: string | null;
+    readonly timeBasis: string | null;
+  } | null }[];
+}
 
 /**
  * Increment 3 Overview across all projects (AGT-5020): what needs the owner,
  * the open cards as one sum bar by lane, what runs now, completed per day,
  * recent changes, capacity and the projects table with a total row.
  *
- * Every figure is read from an existing API. The prototype tile "Changes in
- * their effect window" has no data source (change records carry no effect
- * window yet), so it is left out.
+ * The owner can also see measured changes, department health and the current
+ * installation release.
  */
 @Component({
   selector: 'app-work-overview',
-  imports: [ModelLevelIndicatorComponent, StatusIndicatorComponent, WorkCapacityComponent, WorkProjectTableComponent, WorkSumBarComponent],
+  imports: [DatePipe, ModelLevelIndicatorComponent, StatusIndicatorComponent, WorkCapacityComponent,
+    WorkDepartmentReportsComponent, WorkProjectTableComponent, WorkSumBarComponent],
   templateUrl: './work-overview.html',
   styleUrl: './work-overview.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -77,13 +95,30 @@ export class WorkOverviewComponent {
 
   protected readonly changes = signal<readonly ChangeRecordEntry[] | null>(null);
   protected readonly changesFailed = signal(false);
-  protected readonly recentChanges = computed(() => (this.changes() ?? []).slice(0, 4));
+  protected readonly recentChanges = computed(() => {
+    const cutoff = this.now() - RECENT_CHANGE_DAYS * DAY_MS;
+    return (this.changes() ?? []).filter(entry => Date.parse(entry.atUtc) >= cutoff).slice(0, 4);
+  });
+  protected readonly changesInWindow = computed(() => this.changes()?.filter(({ effect }) =>
+    effect?.state === 'measuring' || effect?.state === 'still-measuring').length ?? null);
+  protected readonly changeReadCapped = computed(() => (this.changes()?.length ?? 0) >= CHANGE_LIST_LIMIT);
+  protected readonly recentChangeDays = RECENT_CHANGE_DAYS;
   protected readonly actor = changeActorText;
   protected readonly kindLabel = changeKindLabel;
   protected readonly changeDate = changeTime;
 
-  private readonly departmentRows = signal<readonly DepartmentStatusRow[] | null>(null);
-  protected readonly departments = computed(() => departmentTally(this.departmentRows()));
+  protected readonly departmentReports = signal<{ rows: OverviewDepartment[]; unavailable: string[] } | null>(null);
+  protected readonly departments = computed(() => {
+    const reports = this.departmentReports();
+    return departmentTally(reports && (reports.rows.length > 0 || !reports.unavailable.length) ? reports.rows : null);
+  });
+  protected readonly departmentStatus = DEPARTMENT_STATUS;
+  protected readonly liveRelease = toSignal(toObservable(this.operator).pipe(
+    switchMap(operator => operator ? this.http.get<OverviewDeployMatrix>('/api/deploy/matrix').pipe(
+      map(matrix => matrix.projects.find(row => row.installation)?.installation),
+      catchError(() => of(null)),
+    ) : of(null)),
+  ));
 
   protected readonly laneName = laneName;
   protected readonly laneTone = laneTone;
@@ -92,7 +127,9 @@ export class WorkOverviewComponent {
 
   constructor() {
     effect(onCleanup => {
-      const request = this.http.get<ChangeRecordEntry[]>('/api/decision-records/changes', { params: { days: 30 } }).subscribe({
+      const request = this.http.get<ChangeRecordEntry[]>('/api/decision-records/changes', {
+        params: { days: this.operator() ? CHANGE_LOOKBACK_DAYS : RECENT_CHANGE_DAYS },
+      }).subscribe({
         next: entries => { this.changes.set(Array.isArray(entries) ? entries : []); this.changesFailed.set(false); },
         error: () => this.changesFailed.set(true),
       });
@@ -100,12 +137,19 @@ export class WorkOverviewComponent {
     });
     effect(onCleanup => {
       const workspaces = this.workspaces();
-      if (!this.operator() || workspaces.length === 0) { this.departmentRows.set(null); return; }
+      this.departmentReports.set(null);
+      if (!this.operator() || !workspaces.length) return;
       const request = forkJoin(workspaces.map(workspace => this.http
         .get<DepartmentStatusRow[]>(`/api/workspaces/${encodeURIComponent(workspace.id)}/team-members/departments`)
-        .pipe(catchError(() => of(null))))).subscribe(results => {
-        const rows = results.filter((rows): rows is DepartmentStatusRow[] => Array.isArray(rows));
-        this.departmentRows.set(rows.length ? rows.flat() : null);
+        .pipe(map(rows => ({ workspace, rows: Array.isArray(rows) ? rows : null })),
+          catchError(() => of({ workspace, rows: null }))))).subscribe(results => {
+        const rows = results.flatMap(({ workspace, rows }) => (rows ?? []).map(row => ({
+          ...row,
+          key: workspace.id + ':' + row.instanceId,
+          projectName: workspace.projects.find(project => project.id === row.projectId)?.displayName ?? row.projectId,
+        })));
+        const unavailable = results.filter(result => result.rows === null).map(result => result.workspace.displayName);
+        this.departmentReports.set({ rows, unavailable });
       });
       onCleanup(() => request.unsubscribe());
     });

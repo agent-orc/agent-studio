@@ -172,6 +172,12 @@ public sealed partial class TaskIntegrationStatusService
     public Dictionary<string, TaskIntegrationStatus> BuildLookup(IReadOnlyCollection<TaskInfo> jobs)
         => BuildLookupCore(jobs, deliveredOnly: true);
 
+    // Admission on the retry route uses local evidence. The worker refreshes
+    // remote refs when it revalidates the replay.
+    internal TaskIntegrationStatus? ReadForRetryAdmission(TaskInfo job)
+        => BuildLookupCore([job], deliveredOnly: true, allowRefRefresh: false, deferRemoteBaseCheck: true)
+            .GetValueOrDefault(job.TaskKey);
+
     internal Dictionary<string, TaskIntegrationStatus> BuildProjectionLookup(IReadOnlyCollection<TaskInfo> jobs)
         => BuildLookupCore(jobs, deliveredOnly: true, memoizeVerification: true);
 
@@ -273,7 +279,8 @@ public sealed partial class TaskIntegrationStatusService
 
     private Dictionary<string, TaskIntegrationStatus> BuildLookupCore(
         IReadOnlyCollection<TaskInfo> jobs, bool deliveredOnly, bool memoizeVerification = false,
-        bool allowRefRefresh = true)
+        bool allowRefRefresh = true,
+        bool deferRemoteBaseCheck = false)
     {
         Interlocked.Increment(ref _lookupCount);
         var result = new Dictionary<string, TaskIntegrationStatus>(StringComparer.Ordinal);
@@ -384,7 +391,7 @@ public sealed partial class TaskIntegrationStatusService
                     Volatile.Write(ref memo.Status, cached);
             }
 
-            var status = WithServerCheckoutReplay(job, cached.Result, allowRefRefresh);
+            var status = WithServerCheckoutReplay(job, cached.Result, allowRefRefresh, deferRemoteBaseCheck);
             result[job.TaskKey] = memoizeVerification && job.State == TaskStates.HumanReview
                 ? memo is null || !ReferenceEquals(status, cached.Result)
                     ? WithAcceptanceReason(job, status, verificationEvidence)
@@ -516,9 +523,10 @@ public sealed partial class TaskIntegrationStatusService
     /// integration base can also be resolved. Runs only on the Git-derived
     /// lookup; cache-only card reads stay free of Git processes.
     /// </summary>
-    private TaskIntegrationStatus WithServerCheckoutReplay(TaskInfo job, TaskIntegrationStatus status, bool allowRefRefresh)
+    private TaskIntegrationStatus WithServerCheckoutReplay(
+        TaskInfo job, TaskIntegrationStatus status, bool allowRefRefresh, bool deferRemoteBaseCheck)
         => status.Failure is { Code: AcceptedIntegrationFailureCodes.ServerCheckoutMissing, ReplayAvailable: false } failure
-           && HasServerCheckoutAndIntegrationBase(job, status.IntegrationBranch, allowRefRefresh)
+           && HasServerCheckoutAndIntegrationBase(job, status.IntegrationBranch, allowRefRefresh, deferRemoteBaseCheck)
             ? status with { Failure = failure with { ReplayAvailable = true } }
             : status;
 
@@ -527,7 +535,8 @@ public sealed partial class TaskIntegrationStatusService
     /// a Git checkout and its selected base ref. A local developer branch is
     /// not a substitute for a missing origin tracking ref.
     /// </summary>
-    private bool HasServerCheckoutAndIntegrationBase(TaskInfo job, string branch, bool allowRefRefresh)
+    private bool HasServerCheckoutAndIntegrationBase(
+        TaskInfo job, string branch, bool allowRefRefresh, bool deferRemoteBaseCheck)
     {
         if (!_git.HasConfiguredRepository(job.WatchPath)) return false;
         var root = _git.ResolveRepoRootForWatchPath(job.WatchPath);
@@ -536,9 +545,12 @@ public sealed partial class TaskIntegrationStatusService
                 && !File.Exists(Path.Combine(root, ".git"))) return false;
         if (string.IsNullOrWhiteSpace(branch)) return false;
         var baseRef = _git.IntegrationBaseRef(root, branch);
-        if (allowRefRefresh && baseRef.StartsWith("refs/remotes/origin/", StringComparison.Ordinal)
-            && _git.GetBranchTip(root, baseRef) is null)
-            _git.ObservePublishedIntegrationTip(root, branch, timeProvider: _clock);
+        if (baseRef.StartsWith("refs/remotes/origin/", StringComparison.Ordinal))
+        {
+            if (deferRemoteBaseCheck) return true;
+            if (allowRefRefresh && _git.GetBranchTip(root, baseRef) is null)
+                _git.ObservePublishedIntegrationTip(root, branch, timeProvider: _clock);
+        }
         return _git.GetBranchTip(root, baseRef) is not null;
     }
 

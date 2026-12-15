@@ -11,6 +11,9 @@ public static class TeamMemberReportTemplates
         {
             ["people-v1"] = new("people-v1", ["team-coverage", "reporting-gaps"], ["coverage-gap"]),
             [DepartmentReport.Template] = new(DepartmentReport.Template, [], []),
+            ["deployment-hosting-v1"] = new("deployment-hosting-v1",
+                ["deploy-duration", "rollbacks", "health-sample", "preview-health"],
+                ["deploy-record", "environment-health", "preview-health"]),
             ["guardian-v1"] = new("guardian-v1", ["false-blames", "unusable-minutes", "escapes", "isolation-minutes", "repair-cost", "held-wait", "shadow-disagreements"], ["incident-log", "post-merge-receipt", "integration-refusal", "repair-receipt"]),
             ["steering-v1"] = new("steering-v1", ["build-gates", "coverage"], SteeringPolicy.Role.Value.Evidence),
             ["dispatcher-v1"] = new("dispatcher-v1", ["cards", "conflicts", "attribution", "holds", "chains", "recuts", "forecast-accuracy", "parallelism", "own-cost"], ["dispatch-decision", "dispatch-wave", "dispatch-conflict"]),

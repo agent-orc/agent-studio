@@ -161,10 +161,14 @@ export class ProtocolPaneComponent implements OnDestroy {
   readonly isRunning = input(false);
   readonly isActiveJob = input<boolean>(false);
 
+  readonly pageSection = input(false);
   readonly activeInspectorTab = input.required<InspectorTab>();
   readonly reviewAttemptFocus = input<string | null>(null);
   readonly followupPrompt = input<string>('');
   readonly canSendChat = input(false);
+  readonly sending = input(false);
+  readonly pauseBeforeSend = input(false);
+  readonly savedFollowUp = input(false);
   readonly chatSendLabel = input<string>('Send');
   readonly chatError = input<string | null>(null);
   readonly queuedFollowUp = input<boolean>(false);

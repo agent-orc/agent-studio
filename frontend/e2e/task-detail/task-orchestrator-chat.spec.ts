@@ -243,7 +243,7 @@ test('Task detail uses the Orchestrator side sheet for task context without a Ch
       decodeURIComponent(new URL(request.url()).pathname),
     ),
   );
-  await page.getByTestId('studio-nav-chat').click();
+  await page.getByTestId('orch-side-sheet-toggle').click();
   const openedRequest = await transcriptRequest;
   expect(decodeURIComponent(openedRequest.url())).toContain(CONTEXT_KEY);
 
@@ -336,7 +336,7 @@ test('Chat proposals: continue waits for Approve, a Backlog draft runs on one cl
   await dismissDevErrorDialog(page);
   await expect(page.getByTestId('activity-chat-compose')).toBeVisible();
   await dismissDevErrorDialog(page);
-  await page.getByTestId('studio-nav-chat').click();
+  await page.getByTestId('orch-side-sheet-toggle').click();
 
   const sheet = page.getByTestId('orch-side-sheet');
   const proposals = sheet.getByTestId('orch-chat-proposals');
@@ -456,7 +456,7 @@ test('Chat documents: a Draft opens inline, Undo removes it, Publish and Move wa
   await page.goto(`/?job=${TASK_ID}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
   await expect(page.getByTestId('inspector-tab-activity')).toBeVisible({ timeout: 15_000 });
   await dismissDevErrorDialog(page);
-  await page.getByTestId('studio-nav-chat').click();
+  await page.getByTestId('orch-side-sheet-toggle').click();
   const sheet = page.getByTestId('orch-side-sheet');
   const click = (testId: string) => sheet.getByTestId(testId).click();
 

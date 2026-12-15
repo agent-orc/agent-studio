@@ -79,6 +79,7 @@ describe('Increment 3 shell mapping (AGT-5019)', () => {
     ['no view', null, 'overview', null, { item: 'overview', view: 'overview' }],
     ['welcome', { kind: 'welcome' }, 'overview', null, { item: 'overview', view: 'overview' }],
     ['project directory', { kind: 'welcome', page: 'projects' }, 'overview', null, { item: 'projects', view: 'projects' }],
+    ['chat', { kind: 'welcome', page: 'chat' }, 'overview', null, { item: 'chat', view: 'chat' }],
     ['chat sessions', { kind: 'welcome', page: 'chats' }, 'overview', null, { item: 'overview', view: 'chats' }],
     ['progress and story', { kind: 'welcome', page: 'progress', projectName: 'A' }, 'overview', null, { item: 'progress', view: 'progress' }],
     ['feed', { kind: 'feed' }, 'overview', null, { item: 'overview', view: 'feed' }],

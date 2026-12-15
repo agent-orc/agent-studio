@@ -21,6 +21,32 @@ internal sealed class TeamDefinitionReader(StudioDataRepository data, TeamMember
         if (!team.Members.Contains(memberId, StringComparer.Ordinal))
             throw new SecurityOperationException(404, "team-definition-member-not-found", "This team member is missing from the team definition.");
 
+        return Resolve(scope, memberId, decisionKind, sha, team, workspaceTeam);
+    }
+
+    internal TeamResolution? ResolveDecisionHolder(TeamScope scope, string decisionKind)
+    {
+        try
+        {
+            var (sha, team, workspaceTeam) = ReadTeam(scope, refreshRemote: false);
+            var checks = Check(team, TeamDefinitionValidator.Members(activations, scope.WorkspaceId), workspaceTeam);
+            var holders = team.Rights.Where(right => right.DecisionKind == decisionKind)
+                .Select(right => checks.Holders.GetValueOrDefault(right.Holder))
+                .OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
+            if (holders.Length == 1) return Resolve(scope, holders[0], decisionKind, sha, team, workspaceTeam);
+            var owner = TeamDecisionRight.Owner;
+            return new(owner, data.FileVersion(scope.Path, sha), sha, null, null, [new(owner, null)], null, null,
+                new(decisionKind, TeamDecisionRight.OwnerOnly, owner, scope), checks.Issues);
+        }
+        catch (SecurityOperationException ex) when (ex.Code == "team-definition-not-found")
+        {
+            return null;
+        }
+    }
+
+    private TeamResolution Resolve(TeamScope scope, string memberId, string decisionKind,
+        string sha, TeamDefinition team, TeamDefinition? workspaceTeam)
+    {
         var workspace = scope.Workspace;
         var members = TeamDefinitionValidator.Members(activations, scope.WorkspaceId);
         var checks = Check(team, members, workspaceTeam);

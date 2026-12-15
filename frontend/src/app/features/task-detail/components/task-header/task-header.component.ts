@@ -61,6 +61,8 @@ export class TaskHeaderComponent {
   readonly toolbar = input<TaskToolbar | null>(null);
   readonly mutationsBlocked = input(false);
   readonly defaultThinkingLevel = input<string | null>(null);
+  readonly runDuration = input<string | null>(null);
+  readonly pipelineAttempt = input<number | null>(null);
   readonly runControl = input<TaskRunControl | null>(null);
 
   readonly back = output<void>();

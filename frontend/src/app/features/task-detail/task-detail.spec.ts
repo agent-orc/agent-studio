@@ -128,32 +128,30 @@ describe('TaskDetailComponent remote stop path', () => {
 describe('TaskDetailComponent Activity send flow', () => {
   function continueHarness(response = of({ status: 'queued' as const })) {
     const continueJob = vi.fn(() => response);
-    return {
-      component: {
-        followupPrompt: signal('  Keep the regression focused.  '),
-        errorMsg: signal<string | null>(null),
-        chatError: signal<string | null>(null),
-        continuing: signal(false),
-        queuedFollowUp: signal(false),
-        detail: () => ({ info: { id: 'AGT-2188', watchPath: '/workspace' } }),
-        jobService: { continueJob },
-        cliPoll: {
-          appendOptimisticUserMessage: vi.fn(),
-          beginContinuation: vi.fn(),
-        },
-        sessionEventsPoll: { refresh: vi.fn() },
-        showError: vi.fn(() => 'The message could not be sent.'),
-      },
-      continueJob,
+    const stub = {
+      sendSequence: 0,
+      mutationsBlocked: signal(false),
+      isRunning: signal(false),
+      followupPrompt: signal('  Keep the regression focused.  '),
+      errorMsg: signal<string | null>(null),
+      chatError: signal<string | null>(null),
+      continuing: signal(false),
+      queuedFollowUp: signal(false),
+      savedFollowUp: signal(false),
+      detail: () => ({ info: { id: 'AGT-2188', watchPath: '/workspace' } }),
+      jobService: { continueJob },
+      cliPoll: { appendOptimisticUserMessage: vi.fn(), beginContinuation: vi.fn() },
+      sessionEventsPoll: { refresh: vi.fn() },
+      showError: vi.fn(() => 'The message could not be sent.'),
     };
+    Object.setPrototypeOf(stub, TaskDetailComponent.prototype);
+    return { stub, component: stub as unknown as TaskDetailComponent, continueJob };
   }
 
   it('sends canonical Continue without overriding task or project configuration', () => {
-    const { component, continueJob } = continueHarness();
+    const { component, stub, continueJob } = continueHarness();
 
-    TaskDetailComponent.prototype.continueJob.call(
-      component as unknown as TaskDetailComponent,
-    );
+    component.sendChatMessage();
 
     expect(continueJob).toHaveBeenCalledWith(
       'AGT-2188',
@@ -164,7 +162,7 @@ describe('TaskDetailComponent Activity send flow', () => {
       undefined,
       'continue',
     );
-    expect(component.cliPoll.appendOptimisticUserMessage)
+    expect(stub.cliPoll.appendOptimisticUserMessage)
       .toHaveBeenCalledWith('Keep the regression focused.');
     expect(component.followupPrompt()).toBe('');
     expect(component.queuedFollowUp()).toBe(true);
@@ -174,21 +172,23 @@ describe('TaskDetailComponent Activity send flow', () => {
     const stopped = new Subject<void>();
     const continueJob = vi.fn();
     const stopJob = vi.fn(() => stopped.asObservable());
-    const component = {
+    const isRunning = signal(true);
+    const component = Object.assign(Object.create(TaskDetailComponent.prototype), {
+      sendSequence: 0,
+      mutationsBlocked: signal(false),
+      cliPoll: { stop: () => isRunning.set(false) },
       followupPrompt: signal('Send after pause'),
       continuing: signal(false),
-      isRunning: signal(true),
+      isRunning,
       errorMsg: signal<string | null>(null),
       chatError: signal<string | null>(null),
       detail: () => ({ info: { id: 'AGT-2188', watchPath: '/workspace' } }),
       jobService: { stopJob },
       continueJob,
       showError: vi.fn(() => 'The message could not be sent.'),
-    };
+    });
 
-    TaskDetailComponent.prototype.sendChatMessage.call(
-      component as unknown as TaskDetailComponent,
-    );
+    component.sendChatMessage();
 
     expect(stopJob).toHaveBeenCalledWith('AGT-2188', '/workspace', 'followup');
     expect(continueJob).not.toHaveBeenCalled();
@@ -203,15 +203,14 @@ describe('TaskDetailComponent Activity send flow', () => {
 
   it('keeps the draft retryable when the Continue request fails', () => {
     const failure = { status: 503, statusText: 'Unavailable' };
-    const { component } = continueHarness(throwError(() => failure));
+    const { component, stub } = continueHarness(throwError(() => failure));
 
-    TaskDetailComponent.prototype.continueJob.call(
-      component as unknown as TaskDetailComponent,
-    );
+    component.sendChatMessage();
 
     expect(component.continuing()).toBe(false);
-    expect(component.followupPrompt()).toBe('Keep the regression focused.');
-    expect(component.showError).toHaveBeenCalledWith(failure);
+    expect(component.followupPrompt()).toBe('  Keep the regression focused.  ');
+    expect(stub.showError).toHaveBeenCalledWith(failure);
+    expect(stub.cliPoll.appendOptimisticUserMessage).not.toHaveBeenCalled();
     expect(component.chatError()).toBe('The message could not be sent.');
   });
 });

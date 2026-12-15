@@ -46,6 +46,18 @@ export class AgentRoleCatalogueComponent {
     return counts;
   });
 
+  private readonly memberCounts = computed(() => {
+    const counts = new Map<string, number>();
+    for (const entry of this.entries()) {
+      if (!entry.activation || entry.activation.state === 'retired') continue;
+      const role = entry.activation.roleId ?? entry.id;
+      counts.set(role, (counts.get(role) ?? 0) + 1);
+    }
+    return counts;
+  });
+
+  memberCount(roleId: string): number { return this.memberCounts().get(roleId) ?? 0; }
+
   projectOptions(role: TeamMemberEntry): readonly RegistryProjectSummary[] {
     if (role.id === 'steering' || !role.descriptor.places?.includes('project')) return [];
     return this.projects().filter(project => !project.archived

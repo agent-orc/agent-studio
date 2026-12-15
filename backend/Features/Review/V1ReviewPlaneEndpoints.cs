@@ -1006,6 +1006,75 @@ public static class V1ReviewPlaneEndpoints
                 }
             }
 
+            if (!acceptedReplay && reviewTask is { State: TaskStates.AutoReview }
+                && request.Outcome is "Pass" or "ProductFailure"
+                && (request.Workspace.ReviewedPaths?.Any(DesignReviewDecisions.IsRulePath) == true
+                    || request.Verdicts.Any(verdict => AspectRunnerService.CitesDesignConcern(
+                        verdict.Aspect, verdict.Status, verdict.Summary)))
+                && !request.Workspace.DirtyBefore && !request.Workspace.DirtyAfter
+                && string.Equals(request.Workspace.ActualHead, currentReview.Subject.ExpectedResultSha, StringComparison.OrdinalIgnoreCase)
+                && context.RequestServices.GetService<AspectRunnerService>() is { DesignDecisions: not null } aspects)
+            {
+                var sha = currentReview.Subject.ExpectedResultSha;
+                string? CurrentRevision()
+                {
+                    var projection = authority.GetTaskProjection(currentReview.TaskKey);
+                    return projection.CurrentRunAttempt?.AttemptId == currentReview.SourceRunAttemptId
+                        && projection.CurrentReviewAttempt is { } live && live.AttemptId == attemptId
+                        && live.Lease is { } lease && lease.Fence == authoritativeLease.Fence
+                        && lease.AuthorityEpoch == authoritativeLease.AuthorityEpoch
+                        && lease.ExpiresAt > time.GetUtcNow().UtcDateTime
+                        && FindTask(scanner, currentReview.TaskKey) is { State: TaskStates.AutoReview }
+                            ? sha : null;
+                }
+
+                var git = context.RequestServices.GetRequiredService<GitService>();
+                var repository = git.ResolveRepoRoot(reviewTask);
+                if (repository is not null && currentReview.Subject.ResultRef is { } resultRef
+                    && request.Workspace.ReviewedPaths?.Any(DesignReviewDecisions.IsRulePath) == true
+                    && !git.HasCommitObject(repository, sha))
+                {
+                    var branch = resultRef.StartsWith("refs/heads/", StringComparison.Ordinal) ? resultRef[11..] : resultRef;
+                    if (git.FetchFencedDeliveryForInspection(repository, branch, sha, ct) is { } fetchError)
+                        logger.LogWarning("Design decision could not read delivery {ResultSha}: {Error}", sha, fetchError);
+                }
+                var ruleChange = await aspects.DecideRuleChangesAsync(reviewTask, sha, repository,
+                    authority.GetRun(currentReview.SourceRunAttemptId)?.ResultEnvelope?.BaseSha ?? request.Workspace.MergeBaseSha,
+                    request.Workspace.ReviewedPaths, git, CurrentRevision, ct);
+                var verdicts = new List<Contract.ReviewVerdictDto>(request.Verdicts.Count);
+                var changesRequired = ruleChange is { Choice: DesignReviewDecisions.ChangesRequired }
+                    && DesignReviewDecisions.Blocks(ruleChange);
+                if (changesRequired)
+                    verdicts.Add(new Contract.ReviewVerdictDto(DesignReviewDecisions.RuleChange, "block", Contract.ReviewOutcomeKinds.DesignChangesRequired,
+                        $"Design decision {ruleChange!.Id} requires changes.", DesignReviewDecisions.DirectoryPath, ruleChange.Reasons));
+                foreach (var verdict in request.Verdicts)
+                {
+                    if (!AspectRunnerService.CitesDesignConcern(verdict.Aspect, verdict.Status, verdict.Summary))
+                    {
+                        verdicts.Add(verdict);
+                        continue;
+                    }
+                    var resolved = await aspects.DecideVisualConcernsAsync(reviewTask, sha, repository,
+                        new AspectVerdict(verdict.Aspect, AspectStatus.Concerns, verdict.Summary,
+                            verdict.Missing ?? "", null) { EvidenceChecked = verdict.EvidenceChecked },
+                        CurrentRevision, ct);
+                    changesRequired |= resolved.Status == AspectStatus.Block;
+                    verdicts.Add(resolved.Status == AspectStatus.Concerns ? verdict : verdict with
+                    {
+                        Status = AspectVerdictParsing.StatusToken(resolved.Status),
+                        Missing = resolved.Missing,
+                        FindingClaims = resolved.Status == AspectStatus.Block ? null : verdict.FindingClaims,
+                        Classification = resolved.Status == AspectStatus.Block ? Contract.ReviewOutcomeKinds.DesignChangesRequired : verdict.Classification,
+                    });
+                }
+                if (CurrentRevision() is null)
+                    return Results.Conflict(new Contract.ApiError("review-subject-mismatch",
+                        "The design decision belongs to a superseded review attempt."));
+                request = request with { Verdicts = verdicts };
+                if (changesRequired)
+                    request = request with { Outcome = "ProductFailure", FailureClassification = Contract.ReviewOutcomeKinds.DesignChangesRequired };
+            }
+
             var reviewOccurrenceKey = $"review-report:{attemptId}:{request.IdempotencyKey}";
             var priorReviewOccurrence = orchestration.GetByIdempotencyKey(reviewOccurrenceKey);
             var pendingReviewOccurrence = priorReviewOccurrence is not null

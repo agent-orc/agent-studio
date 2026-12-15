@@ -1,3 +1,5 @@
+import type { VersionHistory as History, VersionHistoryEntry as HistoryEntry } from '../../models/version-history';
+export { versionHistoryUrl } from '../../models/version-history';
 import type { ChangePreview } from '../change-impact/change-impact.model';
 
 type Influence = 'read' | 'cited' | 'decisive';
@@ -483,23 +485,8 @@ export interface ChangeComparison {
 
 export interface ChangeComparisonView { plan: ComparisonPlan; result: ChangeComparison | null }
 
-export interface VersionHistoryEntry {
-  version: string | null;
-  number: number | null;
-  atUtc: string | null;
-  change: DecisionChangeEntry | null;
-}
-
-export interface VersionHistory {
-  kind: string;
-  id: string;
-  current: string | null;
-  entries: VersionHistoryEntry[];
-}
-
-export function versionHistoryUrl(kind: string, id: string): string {
-  return `/api/versions/history/${encodeURIComponent(kind)}/${id.split('/').map(encodeURIComponent).join('/')}`;
-}
+export type VersionHistoryEntry = HistoryEntry<DecisionChangeEntry>;
+export type VersionHistory = History<DecisionChangeEntry>;
 
 const changeActorLabels: Record<string, string> = {
   'owner': 'Owner', 'team-member': 'Team member', 'operator': 'Operator', 'engine': 'Studio engine',

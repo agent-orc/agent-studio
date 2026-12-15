@@ -2214,6 +2214,14 @@ public partial class GitService : IApiBudgetedCache
             .ToArray();
     }
 
+    internal string? DiffDirectoryAgainstMergeBase(string repoRoot, string targetRef, string sourceRef, string directory)
+    {
+        if (!Directory.Exists(repoRoot) || !IsLikelyBranchName(targetRef) || !IsLikelyBranchName(sourceRef)) return null;
+        var (output, _, code) = RunGitArgs(repoRoot, "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
+            $"{targetRef}...{sourceRef}", "--", directory);
+        return code == 0 ? output : null;
+    }
+
     /// <summary>Exact added and removed text lines for a delivery against its merge base.</summary>
     public int? ChangedLinesAgainstMergeBase(string repoRoot, string targetRef, string sourceRef)
     {

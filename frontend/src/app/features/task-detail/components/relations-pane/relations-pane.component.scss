@@ -6,3 +6,24 @@
 .td-relations__head { display: flex; flex-direction: column; gap: var(--studio-spacing-1); }
 .td-relations__title { @include work.panel-title; }
 .td-relations__sub { @include work.panel-sub; }
+
+.td-relations__pins {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-2);
+  margin: var(--studio-spacing-0);
+  padding: var(--studio-spacing-0);
+  list-style: none;
+  min-width: 0;
+
+  li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--studio-spacing-1);
+    padding: var(--studio-spacing-1) var(--studio-spacing-2);
+    background: var(--studio-surface-muted);
+    border-radius: var(--studio-radius-sm);
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+  }
+}

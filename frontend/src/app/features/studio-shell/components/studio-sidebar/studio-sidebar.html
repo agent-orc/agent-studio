@@ -21,6 +21,7 @@
         <div class="studio-nav__group-label" [id]="'studio-nav-group-' + group.id">{{ group.label }}</div>
         @for (item of group.items; track item.id) {
           @let count = counts()[item.id];
+          @let isActive = activeItem() === item.id;
           @if (item.href; as href) {
             <!-- AGT-5022: Style system is the component catalogue, a separate page beside the Studio. -->
             <a class="studio-nav__item" [href]="href" target="_blank" rel="noopener"
@@ -34,9 +35,8 @@
             </a>
           } @else {
           <button type="button" class="studio-nav__item"
-                  [class.studio-nav__item--active]="item.id === 'chat' ? chatOpen() : activeItem() === item.id"
-                  [attr.aria-current]="item.id !== 'chat' && activeItem() === item.id ? 'page' : null"
-                  [attr.aria-pressed]="item.id === 'chat' ? chatOpen() : null"
+                  [class.studio-nav__item--active]="isActive"
+                  [attr.aria-current]="isActive ? 'page' : null"
                   [attr.aria-label]="collapsed() ? item.label + (count ? ' ' + count.value : '') : null"
                   [attr.data-testid]="'studio-nav-' + item.id"
                   [attr.data-nav-item]="item.id"
