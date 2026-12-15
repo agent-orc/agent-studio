@@ -1,5 +1,5 @@
-<aside class="prompt-catalogue" id="prompt-admin-list" [class.prompt-catalogue--compact]="compact()"
-       data-testid="prompt-admin-list" [class.prompt-catalogue--compact]="compact()" aria-label="Prompt templates">
+<aside class="prompt-catalogue" id="prompt-admin-list"
+       data-testid="prompt-admin-list" aria-label="Prompt templates">
   <div class="prompt-catalogue__summary" data-testid="prompt-admin-inheritance-summary">
     <span><strong>{{ overrideCount() }}</strong> overridden</span>
     <span class="prompt-catalogue__inherited">{{ inheritedCount() }} inherited</span>
@@ -69,10 +69,10 @@
             @if (hasTelemetry()) {
               <time [attr.datetime]="item.lastChangedAt ?? null"
                     [cacTooltip]="item.lastChangedSha ? 'Commit ' + item.lastChangedSha : 'No git revision available'">
-                {{ item.lastChangedAt ? (item.lastChangedAt | date:'dd.MM.yyyy') : compact() ? '' : 'not recorded' }}
+                {{ item.lastChangedAt ? (item.lastChangedAt | date:'dd.MM.yyyy') : 'not recorded' }}
               </time>
               <time [attr.datetime]="item.lastReviewedAt ?? null">
-                {{ item.lastReviewedAt ? (item.lastReviewedAt | date:'dd.MM.yyyy') : compact() ? '' : 'not reviewed' }}
+                {{ item.lastReviewedAt ? (item.lastReviewedAt | date:'dd.MM.yyyy') : 'not reviewed' }}
               </time>
             }
           </span>

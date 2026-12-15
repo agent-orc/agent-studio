@@ -1,4 +1,7 @@
+using AgentStudio.DecisionRecords;
+using AgentStudio.Shared;
 using AgentStudio.TeamMembers;
+using Microsoft.Data.Sqlite;
 
 namespace AgentStudio.Instructions;
 
@@ -20,6 +23,7 @@ public sealed class InstructionCatalogService
     private readonly InstructionOwnerMap _owners;
     private readonly InstructionHistoryService _history;
     private readonly InstructionProductStates? _productStates;
+    private readonly StudioDecisionStore? _versions;
     private readonly string _repositoryRoot;
 
     public InstructionCatalogService(
@@ -30,7 +34,8 @@ public sealed class InstructionCatalogService
         InstructionOwnerMap owners,
         InstructionHistoryService history,
         IConfiguration configuration,
-        InstructionProductStates? productStates = null)
+        InstructionProductStates? productStates = null,
+        StudioDecisionStore? versions = null)
     {
         _prompts = prompts;
         _reviews = reviews;
@@ -39,6 +44,7 @@ public sealed class InstructionCatalogService
         _owners = owners;
         _history = history;
         _productStates = productStates;
+        _versions = versions;
         _repositoryRoot = InstructionRepository.Root(configuration);
     }
 
@@ -152,6 +158,7 @@ public sealed class InstructionCatalogService
     {
         var names = _prompts.EnumerateTemplateNames();
         var snapshot = _reviews.GetSnapshot(names, readGitRevisions: false);
+        var kept = KeptPromptNumbers();
         var owners = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         foreach (var name in names)
         {
@@ -174,6 +181,7 @@ public sealed class InstructionCatalogService
                     Path = path,
                     Owner = owner,
                     OwnerSource = owner is null ? null : InstructionOwnerSources.PromptCompanion,
+                    Version = PromptVersion(kept, name, _prompts.TryReadDefault(name)),
                     LastChange = history?.For(path).FirstOrDefault(),
                     ReviewStatus = review?.Status,
                     LastReviewedAt = review is null || review.LastReviewedAt == default ? null : review.LastReviewedAt,
@@ -199,6 +207,7 @@ public sealed class InstructionCatalogService
                 Path = Path.Combine(_prompts.OverrideDirectory, name),
                 Owner = overrideOwner.TeamMember,
                 OwnerSource = overrideOwner.Source,
+                Version = PromptVersion(kept, name, _prompts.TryReadOverride(name)),
                 IsOverride = true,
                 OverrideScope = InstructionOverrideScopes.Global,
                 OverrideOf = hasDefault ? InstructionIds.Prompt(name) : null,
@@ -222,6 +231,7 @@ public sealed class InstructionCatalogService
                 Group = meta.Group,
                 Owner = owner,
                 OwnerSource = owner is null ? null : InstructionOwnerSources.Inherited,
+                Version = PromptVersion(null, projectOverride.PromptName, content),
                 IsOverride = true,
                 OverrideScope = InstructionOverrideScopes.Project,
                 OverrideProject = projectOverride.ProjectName,
@@ -272,6 +282,7 @@ public sealed class InstructionCatalogService
             Path = path,
             Owner = owner.TeamMember,
             OwnerSource = owner.Source,
+            Version = FileVersion(history, path, full),
             LastChange = history?.For(path).FirstOrDefault(),
         }, () => ReadText(full)));
     }
@@ -297,6 +308,7 @@ public sealed class InstructionCatalogService
                 Owner = owner.TeamMember,
                 OwnerSource = owner.Source,
                 Revision = descriptor.Revision,
+                Version = new InstructionVersion(descriptor.Revision, descriptor.Revision, InstructionVersionSources.Revision),
                 LastChange = history?.For(path).FirstOrDefault(),
             }, () => charter));
         }
@@ -325,6 +337,48 @@ public sealed class InstructionCatalogService
             }
         }
     }
+
+    /// <summary>
+    /// The numbers the Studio database keeps for each runtime prompt version (AGT-4976). The
+    /// fact producer keeps every effective prompt, so the numbers exist without a Git checkout.
+    /// </summary>
+    private IReadOnlyDictionary<(string Id, string Version), int> KeptPromptNumbers()
+    {
+        if (_versions is null) return new Dictionary<(string Id, string Version), int>();
+        try
+        {
+            return _versions.KeptVersionNumbers(StudioVersionKinds.Prompt);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException
+            or SqliteException)
+        {
+            SilentCatch.Warn(ex, "The Instructions catalogue could not read the kept prompt versions.");
+            return new Dictionary<(string Id, string Version), int>();
+        }
+    }
+
+    /// <summary>A prompt version: its kept number when the Studio keeps this content, else the content digest.</summary>
+    private static InstructionVersion? PromptVersion(IReadOnlyDictionary<(string Id, string Version), int>? kept,
+        string name, string? content)
+    {
+        if (content is null) return null;
+        var digest = RuntimePromptService.ContentSha(content);
+        return kept is not null && kept.TryGetValue((name, digest), out var number)
+            ? new InstructionVersion("v" + number, "sha256:" + digest, InstructionVersionSources.Kept)
+            : Digest(digest);
+    }
+
+    /// <summary>A repository file version: its commit count from the published history, else the content digest.</summary>
+    private static InstructionVersion? FileVersion(InstructionHistorySnapshot? history, string path, string fullPath)
+    {
+        var commits = history?.For(path) ?? [];
+        if (commits.Count > 0)
+            return new InstructionVersion("v" + commits.Count, commits[0].Sha, InstructionVersionSources.Git);
+        return ReadText(fullPath) is { } content ? Digest(RuntimePromptService.ContentSha(content)) : null;
+    }
+
+    private static InstructionVersion Digest(string digest) =>
+        new(digest[..7], "sha256:" + digest, InstructionVersionSources.Digest);
 
     private string FullPath(string relative) =>
         Path.Combine(_repositoryRoot, relative.Replace('/', Path.DirectorySeparatorChar));
@@ -386,6 +440,26 @@ internal static class InstructionHeading
     private static string Unquote(string value) => value.Trim().Trim('"', '\'');
 }
 
+/// <summary>Where an <see cref="InstructionVersion"/> comes from.</summary>
+public static class InstructionVersionSources
+{
+    /// <summary>The number the Studio database keeps for this prompt content.</summary>
+    public const string Kept = "kept";
+    /// <summary>The commit count of the file in the published Git history.</summary>
+    public const string Git = "git";
+    /// <summary>The descriptor revision of a team member charter.</summary>
+    public const string Revision = "revision";
+    /// <summary>The first characters of the SHA-256 content digest, without a kept number or Git history.</summary>
+    public const string Digest = "digest";
+}
+
+/// <summary>
+/// The version of one instruction (AGT-5118): <paramref name="Label"/> is shown in the
+/// Version column, <paramref name="Id"/> is the full version (content digest, commit or
+/// revision) and <paramref name="Source"/> one of <see cref="InstructionVersionSources"/>.
+/// </summary>
+public sealed record InstructionVersion(string Label, string Id, string Source);
+
 public sealed class InstructionItem
 {
     public string Id { get; init; } = "";
@@ -405,6 +479,8 @@ public sealed class InstructionItem
     public string? OwnerSource { get; init; }
     /// <summary>Descriptor revision of a team member charter.</summary>
     public string? Revision { get; init; }
+    /// <summary>The version the Version column shows (AGT-5118); null when the content cannot be read.</summary>
+    public InstructionVersion? Version { get; init; }
     /// <summary>Latest commit that changed <see cref="Path"/>; null when history is pending, unavailable, or the file is not in Git.</summary>
     public InstructionCommit? LastChange { get; init; }
     public string? ReviewStatus { get; init; }

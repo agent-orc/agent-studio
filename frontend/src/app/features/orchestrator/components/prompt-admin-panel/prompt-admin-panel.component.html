@@ -6,29 +6,35 @@
   }
 
   <div class="prompts__layout" [class.prompts__layout--instructions]="workspaceInstructions()">
-    <app-prompt-catalogue-nav
-      [items]="catalog()?.items ?? []"
-      [selectedName]="selectedName()"
-      [compact]="workspaceInstructions()"
-      [projectName]="projectName()"
-      (homeRequest)="goHome()"
-      (selectPrompt)="select($event)" />
+    <!-- AGT-5118: the workspace Instructions view is one full-width catalogue; the prompt tree stays on the project Prompts page. -->
+    @if (!workspaceInstructions()) {
+      <app-prompt-catalogue-nav
+        [items]="catalog()?.items ?? []"
+        [selectedName]="selectedName()"
+        [projectName]="projectName()"
+        (homeRequest)="goHome()"
+        (selectPrompt)="select($event)" />
 
-    <div class="prompts__splitter"
-         role="separator"
-         tabindex="0"
-         aria-controls="prompt-admin-list"
-         aria-orientation="vertical"
-         aria-label="Resize prompt navigation"
-         aria-valuemin="448"
-         aria-valuemax="704"
-         [attr.aria-valuenow]="workspaceInstructions() ? 448 : 608"
-         data-testid="prompt-admin-splitter"
-         appPromptNavSplitter>
-      <span aria-hidden="true"></span>
-    </div>
+      <div class="prompts__splitter"
+           role="separator"
+           tabindex="0"
+           aria-controls="prompt-admin-list"
+           aria-orientation="vertical"
+           aria-label="Resize prompt navigation"
+           aria-valuemin="448"
+           aria-valuemax="704"
+           aria-valuenow="608"
+           data-testid="prompt-admin-splitter"
+           appPromptNavSplitter>
+        <span aria-hidden="true"></span>
+      </div>
+    }
 
     <main #detailScroll class="prompts__detail" data-testid="prompt-admin-detail">
+      @if (workspaceInstructions() && (detail() || instructionDetail())) {
+        <button type="button" class="prompts__btn prompts__btn--ghost prompts__back"
+                data-testid="prompt-admin-back" (click)="goHome()">Back to Instructions</button>
+      }
       @if (actionError()) {
         <div class="prompts__banner prompts__banner--err" data-testid="prompt-admin-action-error">
           {{ actionError() }}

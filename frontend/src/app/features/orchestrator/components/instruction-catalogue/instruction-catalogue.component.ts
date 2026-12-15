@@ -25,6 +25,7 @@ import {
   instructionsInProject,
   InstructionItem,
   InstructionType,
+  InstructionVersionSource,
 } from '../../../../services/instruction-catalog.service';
 import {
   INSTRUCTION_STATE_FILTERS,
@@ -45,6 +46,12 @@ const KIND_TABS: readonly { id: TypeFilter; label: string }[] = [
   { id: 'skill', label: 'Skills' },
   { id: 'agent-doc', label: 'Agent docs' },
 ];
+const VERSION_SOURCE_LABELS: Readonly<Record<InstructionVersionSource, string>> = {
+  kept: 'Kept prompt version',
+  git: 'Commit',
+  revision: 'Charter revision',
+  digest: 'Content digest',
+};
 const PENDING_RETRY_MS = 3_000;
 const PENDING_RETRIES = 5;
 
@@ -149,9 +156,13 @@ export class InstructionCatalogueComponent implements OnInit {
     }
   });
 
+  /**
+   * The workspace view needs no Git history for its columns (AGT-5118): versions come
+   * from kept numbers or content digests, so it shows no history notice.
+   */
   readonly historyNote = computed(() => {
     const history = this.catalog()?.history;
-    if (!history || history.state === 'ready') return null;
+    if (this.workspaceInstructions() || !history || history.state === 'ready') return null;
     return history.state === 'pending'
       ? 'Reading the Git history of the instructions…'
       : `No Git history: ${history.reason ?? 'unavailable'}`;
@@ -167,7 +178,20 @@ export class InstructionCatalogueComponent implements OnInit {
   }
 
   versionLabel(item: InstructionItem): string | null {
-    return item.revision || item.lastChange?.sha.slice(0, 7) || null;
+    return item.version?.label || item.revision || item.lastChange?.sha.slice(0, 7) || null;
+  }
+
+  /** The full version, its source and the last change, for the version chip's title. */
+  versionTitle(item: InstructionItem): string {
+    const version = item.version;
+    const parts = version ? [`${VERSION_SOURCE_LABELS[version.source]} ${version.id}`] : [];
+    const change = item.lastChange;
+    if (change) {
+      parts.push(`Last change ${change.committedAt.slice(0, 10)}, ${change.release ? 'in ' + change.release : 'not in a release yet'}`);
+    } else if (item.isOverride && item.overrideUpdatedAt) {
+      parts.push(`Edited here ${item.overrideUpdatedAt.slice(0, 10)}`);
+    }
+    return parts.join('\n');
   }
 
   renderCount(item: InstructionItem): number | undefined {

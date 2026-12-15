@@ -21,6 +21,16 @@ export interface InstructionCommit {
   release: string | null;
 }
 
+/** Where a version comes from: kept prompt number, Git commit count, charter revision or content digest (AGT-5118). */
+export type InstructionVersionSource = 'kept' | 'git' | 'revision' | 'digest';
+
+/** The version the Version column shows; `id` is the full digest, commit or revision. */
+interface InstructionVersion {
+  label: string;
+  id: string;
+  source: InstructionVersionSource;
+}
+
 /** Where the product states of the catalogue come from (AGT-4817); null without a Studio source project. */
 export interface InstructionProductStateStatus {
   project: string;
@@ -40,6 +50,8 @@ export interface InstructionItem {
   ownerTitle: string | null;
   ownerSource: InstructionOwnerSource | null;
   revision: string | null;
+  /** Optional during rolling frontend/backend upgrades. */
+  version?: InstructionVersion | null;
   lastChange: InstructionCommit | null;
   reviewStatus: string | null;
   lastReviewedAt: string | null;

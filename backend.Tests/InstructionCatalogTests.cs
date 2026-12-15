@@ -1,10 +1,13 @@
 using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
+using AgentStudio.DecisionRecords;
 using AgentStudio.Drift;
 using AgentStudio.Instructions;
 using AgentStudio.TeamMembers;
 using AgentStudio.Pipeline;
+using AgentStudio.Prompts;
+using AgentStudio.Registry;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
@@ -76,6 +79,44 @@ public sealed class InstructionCatalogTests
 
         Assert.All(catalog.Items, item => Assert.Null(item.ProductState));
         Assert.Contains(catalog.Owners, owner => owner.Id == "quality-lead");
+    }
+
+    [Fact]
+    public void Versions_come_from_kept_prompt_numbers_charter_revisions_or_content_digests_without_git()
+    {
+        using var home = new InstructionTestHome();
+        const string kept = "code-review-step.md";
+        const string unkept = "commit-message.md";
+        home.WriteDefault(kept, "Review the diff.", owner: "quality-lead");
+        home.WriteDefault(unkept, "Write the message.", owner: "quality-lead");
+        home.WriteRepoFile(".agents/skills/demo/SKILL.md", "# Demo\n");
+        var store = home.CreateVersionStore();
+        var at = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        store.KeepVersion(StudioVersionKinds.Prompt, kept, RuntimePromptService.ContentSha("Review the first diff."), at, "Review the first diff.");
+        store.KeepVersion(StudioVersionKinds.Prompt, kept, RuntimePromptService.ContentSha("Review the diff."), at.AddDays(1), "Review the diff.");
+        home.CreateAdmin().SaveOverride(unkept, "Local message.");
+
+        var catalog = home.CreateCatalog(versions: store).GetCatalog();
+        var byId = catalog.Items.ToDictionary(item => item.Id);
+
+        Assert.Equal(new InstructionVersion("v2", "sha256:" + RuntimePromptService.ContentSha("Review the diff."),
+            InstructionVersionSources.Kept), byId["prompt:" + kept].Version);
+        Assert.Equal(Digest("Write the message."), byId["prompt:" + unkept].Version);
+        Assert.Equal(Digest("Local message."), byId[InstructionIds.GlobalOverride(unkept)].Version);
+        Assert.Equal(Digest("# Demo\n"), byId["skill:.agents/skills/demo/SKILL.md"].Version);
+        Assert.Equal(Digest("# Agents\n"), byId["agent-doc:AGENTS.md"].Version);
+        var charter = byId["charter:quality-lead"];
+        Assert.Equal(new InstructionVersion(charter.Revision!, charter.Revision!, InstructionVersionSources.Revision), charter.Version);
+        Assert.All(catalog.Items, item => Assert.False(string.IsNullOrWhiteSpace(item.Version?.Label)));
+
+        // Without the Studio database every prompt still has its content digest.
+        Assert.Equal(Digest("Review the diff."), home.CreateCatalog().GetCatalog().Items.Single(item => item.Id == "prompt:" + kept).Version);
+
+        static InstructionVersion Digest(string content)
+        {
+            var digest = RuntimePromptService.ContentSha(content);
+            return new InstructionVersion(digest[..7], "sha256:" + digest, InstructionVersionSources.Digest);
+        }
     }
 
     [Fact]
@@ -411,6 +452,9 @@ public sealed class InstructionCatalogTests
         Assert.Equal(JsonValueKind.Object, skill.ValueKind);
         Assert.Equal(sha, skill.GetProperty("lastChange").GetProperty("sha").GetString());
         Assert.Equal("v2.0.0", skill.GetProperty("lastChange").GetProperty("release").GetString());
+        var version = skill.GetProperty("version");
+        Assert.Equal(("v1", sha, InstructionVersionSources.Git),
+            (version.GetProperty("label").GetString(), version.GetProperty("id").GetString(), version.GetProperty("source").GetString()));
 
         using var detail = await client.GetAsync("/api/admin/instructions/detail?id=" +
             Uri.EscapeDataString("skill:.agents/skills/demo/SKILL.md"));
@@ -505,8 +549,14 @@ public sealed class InstructionCatalogTests
                 NullLogger<PromptAdminService>.Instance);
         }
 
+        public StudioDecisionStore CreateVersionStore()
+        {
+            var config = Configuration();
+            return new StudioDecisionStore(config, new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance));
+        }
+
         public InstructionCatalogService CreateCatalog(ProjectSettingsService? settings = null,
-            InstructionProductStates? productStates = null)
+            InstructionProductStates? productStates = null, StudioDecisionStore? versions = null)
         {
             var prompts = Prompts();
             var reviews = Reviews(prompts, settings ?? CreateProjectSettings());
@@ -514,7 +564,7 @@ public sealed class InstructionCatalogTests
                 new PromptAdminService(prompts, reviews, NullLogger<PromptAdminService>.Instance),
                 new TeamMemberCatalogue(), new InstructionOwnerMap(OwnerMapJson),
                 new InstructionHistoryService(RepoRoot, NullLogger<InstructionHistoryService>.Instance, new FakeTimeProvider()),
-                Configuration(), productStates);
+                Configuration(), productStates, versions);
         }
 
         public WebApplicationFactory<Program> CreateFactory()

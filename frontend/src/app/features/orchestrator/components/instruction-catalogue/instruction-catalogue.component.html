@@ -92,9 +92,10 @@
               @if (workspaceInstructions()) {
                 <th scope="col" class="instructions__number" title="Recorded renders per prompt template across versions and origins">7d renders</th>
                 <th scope="col">State</th>
+              } @else {
+                <th scope="col">Last change</th>
+                <th scope="col">Review</th>
               }
-              <th scope="col">Last change</th>
-              @if (!workspaceInstructions()) { <th scope="col">Review</th> }
               @if (showsProductState()) { <th scope="col">Product state</th> }
             </tr>
           </thead>
@@ -113,7 +114,7 @@
                 @if (workspaceInstructions()) {
                   <td data-testid="instruction-version">
                     @if (versionLabel(item); as version) {
-                      <code class="instructions__version" [title]="item.revision || item.lastChange?.sha || ''">{{ version }}</code>
+                      <code class="instructions__version" [title]="versionTitle(item)">{{ version }}</code>
                     }
                   </td>
                 }
@@ -127,25 +128,25 @@
                   <td class="instructions__number" data-testid="instruction-renders">
                     {{ renderCount(item) | number }}
                   </td>
-                  <td data-testid="instruction-state">
+                  <td class="instructions__fit" data-testid="instruction-state">
                     @if (reviewState(item); as review) {
                       <sui-status-indicator [tone]="review.tone" [label]="review.label" [compact]="true" />
                       @if (item.reviewFindingCount) { <small>{{ item.reviewFindingCount }} findings</small> }
                     }
                   </td>
                 }
-                <td class="instructions__change">
-                  @if (item.lastChange; as change) {
-                    <span class="instructions__date">{{ change.committedAt | date:'dd.MM.yyyy' }}</span>
-                    <small>{{ change.release ? 'in ' + change.release : 'not in a release yet' }}</small>
-                  } @else if (item.isOverride && item.overrideUpdatedAt) {
-                    <span class="instructions__date">{{ item.overrideUpdatedAt | date:'dd.MM.yyyy' }}</span>
-                    <small>edited here</small>
-                  } @else {
-                    <small>-</small>
-                  }
-                </td>
                 @if (!workspaceInstructions()) {
+                  <td class="instructions__change">
+                    @if (item.lastChange; as change) {
+                      <span class="instructions__date">{{ change.committedAt | date:'dd.MM.yyyy' }}</span>
+                      <small>{{ change.release ? 'in ' + change.release : 'not in a release yet' }}</small>
+                    } @else if (item.isOverride && item.overrideUpdatedAt) {
+                      <span class="instructions__date">{{ item.overrideUpdatedAt | date:'dd.MM.yyyy' }}</span>
+                      <small>edited here</small>
+                    } @else {
+                      <small>-</small>
+                    }
+                  </td>
                   <td>
                     @if (item.reviewStatus) {
                       <span>{{ item.reviewStatus }}</span>
@@ -156,7 +157,7 @@
                   </td>
                 }
                 @if (showsProductState()) {
-                  <td [attr.data-testid]="'instruction-product-state-' + item.id">
+                  <td class="instructions__fit" [attr.data-testid]="'instruction-product-state-' + item.id">
                     @if (item.productState; as state) {
                       <sui-product-state-badge [value]="state" [compact]="true" testId="instruction-row-product-state" />
                     } @else {
@@ -166,7 +167,7 @@
                 }
               </tr>
             } @empty {
-              <tr><td [attr.colspan]="(workspaceInstructions() ? 7 : 5) + (showsProductState() ? 1 : 0)" class="instructions__empty">No instruction matches these filters.</td></tr>
+              <tr><td [attr.colspan]="(workspaceInstructions() ? 6 : 5) + (showsProductState() ? 1 : 0)" class="instructions__empty">No instruction matches these filters.</td></tr>
             }
           </tbody>
         </table>
