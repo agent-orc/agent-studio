@@ -206,6 +206,12 @@ describe('Studio route contract', () => {
     expect(parseStudioRoute('#/constructor')).toBeNull();
   });
 
+  it('round-trips the Chat route', () => {
+    const tab = { kind: 'welcome', page: 'chat' } as const;
+    expect(parseStudioRoute('#/chat')).toEqual(tab);
+    expect(studioRouteForTab(tab)).toBe('/chat');
+  });
+
   it('builds one hash-path pattern for tabs', () => {
     const cases: [StudioTab, string | null, string][] = [
       [{ kind: 'board', projectName: '__all__' }, null, '/board'],

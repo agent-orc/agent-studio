@@ -41,7 +41,7 @@ async function openDemo(page: Page, id: string): Promise<void> {
     }
   }
   if (id === 'operator-log-chat') {
-    await page.getByTestId('studio-nav-chat').click();
+    await page.getByTestId('orch-side-sheet-toggle').click();
     const sheet = page.getByTestId('orch-side-sheet');
     await expect(sheet).toBeVisible();
     await expect(sheet).toContainText('What did the operator do overnight?');

@@ -492,6 +492,7 @@
       "files": [
         "src/app/components/chip/*.scss",
         "src/app/features/project-detail/components/document-state-menu/*.scss",
+        "src/app/features/orchestrator/components/chat-view/*.scss",
         "src/app/components/data-grid/*.scss",
         "src/app/components/detail-layout/*.scss",
         "src/app/components/inline-confirm/*.scss",

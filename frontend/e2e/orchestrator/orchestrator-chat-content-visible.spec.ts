@@ -114,7 +114,7 @@ async function stubOrchestratorChat(page: Page): Promise<void> {
 
 async function openOrchestratorChat(page: Page) {
   await page.goto('/', { waitUntil: 'domcontentloaded' });
-  const toggle = page.getByTestId('studio-nav-chat');
+  const toggle = page.getByTestId('orch-side-sheet-toggle');
   await expect(toggle).toBeVisible({ timeout: 15_000 });
   await toggle.click();
 

@@ -220,6 +220,7 @@ export function resolveStudioNav(tab: StudioTab | null, settingsSection: string,
   if (!tab) return { item: 'overview', view: 'overview' };
   switch (tab.kind) {
     case 'welcome':
+      if (tab.page === 'chat') return { item: 'chat', view: 'chat' };
       if (tab.page === 'projects') return { item: 'projects', view: 'projects' };
       if (tab.page === 'progress') return { item: 'progress', view: 'progress' };
       if (tab.page === 'development' || tab.page === 'delivery' || tab.page === 'operations')

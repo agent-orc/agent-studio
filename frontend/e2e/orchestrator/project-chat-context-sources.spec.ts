@@ -103,7 +103,7 @@ async function installContextFixtures(page: Page) {
 
 async function openChat(page: Page) {
   await page.goto('/', { waitUntil: 'domcontentloaded' });
-  await page.getByTestId('studio-nav-chat').click();
+  await page.getByTestId('orch-side-sheet-toggle').click();
   await expect(page.getByTestId('chat-input')).toBeVisible();
 }
 
@@ -168,7 +168,7 @@ test('project chat attaches known sources, inspects the persisted receipt, and k
   await page.screenshot({ path: resolve(RESULTS, 'project-chat-context-inspector--mocked-dark.png'), fullPage: false });
 
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.getByTestId('studio-nav-chat').click();
+  await page.getByTestId('orch-side-sheet-toggle').click();
   await expect(page.getByTestId('orch-context-inspect-toggle')).toBeVisible();
   await page.getByTestId('orch-open-chats-panel').click();
   await expect(page.getByTestId('chat-sessions-panel')).toBeVisible();

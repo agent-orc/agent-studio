@@ -119,8 +119,8 @@ describe('StudioShellComponent Increment 3 sidebar (AGT-5019)', () => {
     expect(root.querySelector('[data-testid="studio-projects"]')).not.toBeNull();
 
     click(root, 'studio-nav-chat');
-    expect(chatToggles).toBe(1);
-    expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'projects' });
+    expect(chatToggles).toBe(0);
+    expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'chat' });
   });
 
   it('links Style system to the component catalogue in a new tab (AGT-5022)', async () => {
