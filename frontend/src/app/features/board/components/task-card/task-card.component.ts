@@ -21,7 +21,6 @@ import { LaneCollapseService } from '../../state/lane-collapse.service';
 import { focusVisibleLaneStates } from '../board-lane-layout.util';
 import { ClientService } from '../../../../services/client.service';
 import { CodeReviewActivityStore } from '../../../../services/code-review-activity.store';
-import { cliTypeIcon } from '../../../../services/format.util';
 import { projectIdentity } from '../../../../services/project-identity.util';
 import { TagRegistryStore } from '../../../../services/tag-registry.store';
 import { TagProposalsComponent } from '../../../../components/tag-proposals/tag-proposals.component';
@@ -36,6 +35,7 @@ import {
   buildCommitChainTooltip,
   buildCommitChainView,
   buildCommitEmptyBadge,
+  buildCompactReason,
   buildCooldownRetryBanner,
   currentIntegrationStatus,
   buildEffectiveModelChip,
@@ -423,11 +423,6 @@ export class TaskCardComponent implements OnInit, OnDestroy {
   readonly tokenBubble = computed(() => buildTokenBubble(this.job().tokenSummary));
   readonly usageInspector = computed(() => this.tokenBubble() ? cardUsageTarget(this.job()) : null); // AGT-5028 hover inspector
 
-  readonly agentIcon = computed(() => {
-    const t = this.job().cliType;
-    return t ? cliTypeIcon(t) : '🤖';
-  });
-
   readonly effectiveModelChip = computed(() => buildEffectiveModelChip(this.job(), this.clients.resolve(this.job().ownerClientId)));
 
   readonly identity = computed(() => projectIdentity(this.job().projectName));
@@ -444,6 +439,9 @@ export class TaskCardComponent implements OnInit, OnDestroy {
     ? modelCliVersionWaitReason(this.job(), this.providerAuthStatus.capabilitySnapshots())
       ?? providerAuthWaitReason(this.job(), this.providerAuthStatus.statuses(), this.providerAuthStatus.links())
     : null);
+
+  protected readonly compactReason = computed(() =>
+    buildCompactReason(this.job(), this.stalledState(), this.isRunning()));
 
   readonly relativeActivity = computed(() => {
     const dateStr = this.job().lastActivity;

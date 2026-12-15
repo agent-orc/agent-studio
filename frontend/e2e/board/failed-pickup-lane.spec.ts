@@ -223,7 +223,7 @@ test.describe('Board card move menu (AGT-3588)', () => {
     await card.dispatchEvent('contextmenu', { button: 2, clientX: 400, clientY: 300 });
     return page.getByRole('menu', { name: 'Task actions' });
   };
-  const noOrchestratorLanes = /In Progress|Post Processing|Failed pickup|Code not complete/;
+  const noOrchestratorLanes = /In Progress|Auto review|Failed pickup|Code not complete/;
 
   test('Product menu shows only permitted moves in each lane', async ({ page }) => {
     await installBoardMocks(page, 0, 1);

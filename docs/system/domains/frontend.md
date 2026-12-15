@@ -989,10 +989,12 @@ occur. It is not a claim about tunnel transfer time.
 ## Key Code
 
 - `frontend/src/app/features/board/`: kanban lanes, task cards, project tabs,
-  filters, and task creation. Post Processing cards project the live
-  auto-review status snapshot into a compact current-step or elapsed-wait
-  indicator; the lane header reconciles those visible cards as active versus
-  waiting, with machine-lock gate queueing remaining a distinct waiting state.
+  filters, and task creation. The Taskboard view bar filters by card key,
+  title or model using the existing board query and opens the create dialog
+  through New card. Lane cards show the key, project, age, title, model and a
+  current reason when available. Auto review uses a current-step or
+  elapsed-wait indicator. The lane header reconciles active and waiting cards,
+  with machine-lock gate queueing remaining a distinct waiting state.
   The status bar counts only queued or stalled review attempts as review
   attention; passed reviews waiting for delivery integration have a separate
   count. The create dialog treats a model as pinned only after a user choice

@@ -1,5 +1,13 @@
+@use '../../../../../styles/mixins' as m;
+
 // The component is a pass-through wrapper: its children have to remain direct
 // flex items of the view bar's action strip, exactly as the inlined markup was.
 // The strip's button chrome is shared with the rest of the view bar and stays
 // in `studio-shell.component.scss` (AGT-2819).
 :host { display: contents; }
+
+.studio-board-search {
+  @include m.form-control('sm');
+  inline-size: clamp(11rem, 17vw, 15rem);
+  max-inline-size: 100%;
+}

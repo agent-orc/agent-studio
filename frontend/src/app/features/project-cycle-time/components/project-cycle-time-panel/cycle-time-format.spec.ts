@@ -47,7 +47,7 @@ describe('cycle-time formatting', () => {
   });
 
   it('labels lanes and bands matrix counts on a square-root scale', () => {
-    expect(laneLabel('4-auto-review')).toBe('Post Processing');
+    expect(laneLabel('4-auto-review')).toBe('Auto review');
     expect(laneLabel('5e-escalated')).toBe('Escalated');
     expect(laneLabel('')).toBe('unknown');
     // AGT-2715: an unknown lane degrades to a readable name rather than

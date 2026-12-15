@@ -464,12 +464,6 @@ export class App implements OnInit, OnDestroy {
   readonly filterLoadFailed = this.boardFilters.filterLoadFailed;
   readonly retryFilterMatches = () => this.boardFilters.retryFilterMatches();
 
-  /**
-   * Card density was abolished (AGT-2035): job cards always render full. This
-   * stays as a constant `false` so the remaining `[compact]` bindings resolve
-   * to full rendering without threading the removed preference everywhere.
-   */
-  readonly effectiveCompactCards = computed<boolean>(() => false);
   readonly showE2ECleanup = signal(false);
   readonly showTagManager = signal(false);
   readonly devToolsMenuOpen = signal(false);

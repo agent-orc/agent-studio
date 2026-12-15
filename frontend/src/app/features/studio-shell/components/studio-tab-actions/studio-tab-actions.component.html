@@ -15,6 +15,10 @@
 }
 @if (boardActionsVisible()) {
   <div class="studio-board-actions" data-testid="studio-board-actions">
+    <input type="search" class="studio-board-search" data-testid="board-search-input"
+           aria-label="Filter key, title or model" placeholder="Filter key, title or model"
+           autocomplete="off" spellcheck="false" [value]="boardQuery()"
+           (input)="boardQueryChange.emit($any($event.target).value)" />
     <button type="button"
             class="studio-tab-action studio-tab-action--toggle"
             [class.studio-tab-action--active]="filtersOpen()"
@@ -42,7 +46,7 @@
     <button type="button"
             class="studio-tab-action studio-tab-action--primary"
             data-testid="studio-board-add-task" [disabled]="mutationsBlocked()"
-            (click)="addTask.emit()">＋ Add task</button>
+            (click)="addTask.emit()">＋ New card</button>
     <app-credential-alerts [compact]="true" />
   </div>
 }

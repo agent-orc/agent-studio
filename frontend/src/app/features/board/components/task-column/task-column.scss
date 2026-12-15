@@ -37,6 +37,13 @@
          named container also drives header compaction from actual lane width. */
       contain: inline-size layout paint;
     }
+    .column--compact {
+      --studio-card-list-gap: var(--studio-spacing-1);
+      padding-block: var(--studio-spacing-2);
+
+      .column__header { padding-bottom: var(--studio-spacing-2); }
+    }
+
     /* Drag-over signal: outline ring only. We deliberately do NOT tint the
        column background because a transient overlay that snaps off on drop
        reads as a "flash" together with the drop-zone glow underneath the
@@ -56,11 +63,10 @@
       font-size: var(--studio-lane-header-secondary-size);
       line-height: 1;
       min-width: 0;
-      overflow: hidden;
+      flex-wrap: wrap;
     }
     // One flex centerline keeps the avatar, type, metrics, and controls aligned.
-    // The name owns flexible width; narrow containers compact or remove
-    // optional decoration before the title reaches its ellipsis.
+    // Keep lane names intact. Controls can flow to a second line.
     .column__icon {
       font-size: var(--studio-font-size-xl);
       line-height: 1;
@@ -71,14 +77,10 @@
     .column__title {
       margin: var(--studio-spacing-0);
       font-size: var(--studio-lane-header-primary-size);
-      line-height: 1;
+      line-height: 1.2;
       font-weight: 600;
       color: var(--studio-fg);
-      flex: 1 1 auto;
-      min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+      flex: 1 0 auto;
     }
     // One count treatment for the lane total and the
     // collapsed rail (HUC-S6); the numbers come from --studio-count-* tokens.
@@ -293,7 +295,6 @@
     }
     @container lane (max-width: 260px) {
       .column__header { gap: var(--studio-spacing-1); }
-      .column__title { min-width: 72px; }
       .column__count {
         height: 18px;
         min-width: 18px;

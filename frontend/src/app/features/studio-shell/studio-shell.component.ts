@@ -836,11 +836,12 @@ export class StudioShellComponent {
   });
   readonly viewTitle = computed(() => {
     const tab = this.activeTab();
+    if (tab?.kind === 'board') return 'Taskboard';
     return tab ? truncateTabTitle(this.tabTitle(tab), 72) : 'Overview';
   });
   readonly viewPrefix = computed(() => {
     const tab = this.activeTab();
-    return tab ? this.tabPrefix(tab) : null;
+    return tab && tab.kind !== 'board' ? this.tabPrefix(tab) : null;
   });
 
   private readonly moreButton = viewChild<ElementRef<HTMLButtonElement>>('moreButton');
