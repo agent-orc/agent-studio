@@ -16,6 +16,12 @@ export interface LaneMoveRefusal {
   sentence: string;
   /** What the operator can do next. */
   nextAction: string;
+  /**
+   * AGT-5128: an Archive refusal of a started card whose delivery is not
+   * integrated. A person holding `project.cards.override` may archive it
+   * anyway with a written reason (backend `DeliveryLanePolicy`).
+   */
+  archiveAnyway?: true;
 }
 
 /** Targets the backend `DeliveryLanePolicy` guards. */
@@ -59,6 +65,27 @@ export function isIntegrationRequired(job: TaskInfo): boolean {
   return !NO_BRANCH_TASK_TYPES.has((job.taskType ?? '').toLowerCase());
 }
 
+const UNSTARTED_LANES: ReadonlySet<string> = new Set([
+  TaskState.Backlog,
+  TaskState.Preparation,
+  TaskState.Ready,
+  '2-ready-intake',
+]);
+
+/**
+ * Whether the card has started, from the evidence the board payload carries.
+ * Mirrors the subset of backend `TaskStateMachine.GetDeletionProtectionEvidence`
+ * visible here: the server deletes only unstarted drafts, so only those keep
+ * the delete hint.
+ */
+function cardHasStarted(job: TaskInfo): boolean {
+  return !UNSTARTED_LANES.has(job.state) || !!job.commit || (job.commits?.length ?? 0) > 0
+    || !!job.execution || !!job.completionClaim || !!job.lastUsage || !!job.sessionName;
+}
+
+const ARCHIVE_ANYWAY = 'archive it anyway with a written reason';
+const COMMITS_STAY = 'The delivered commits stay on their branch.';
+
 function integrationBranch(job: TaskInfo): string {
   return job.integration?.integrationBranch || 'develop';
 }
@@ -69,17 +96,22 @@ function integrationRefusal(
   status: IntegrationStatusValue | null,
 ): LaneMoveRefusal {
   const branch = integrationBranch(job);
+  // AGT-5128: the server deletes only unstarted cards, so a started card is
+  // offered the archive override instead of a delete it would refuse.
+  const archiveAnyway = targetState === TaskState.Archive && cardHasStarted(job);
+  const withOverride = (sentence: string, nextAction: string): LaneMoveRefusal =>
+    ({ sentence, nextAction, archiveAnyway: true });
   if (status === 'conflict-skipped') {
-    return {
-      sentence: `Integrating this card's work into ${branch} failed.`,
-      nextAction: 'Open the card and resolve the integration failure, then try again.',
-    };
+    const sentence = `Integrating this card's work into ${branch} failed.`;
+    return archiveAnyway
+      ? withOverride(sentence, `Open the card and resolve the integration failure, or ${ARCHIVE_ANYWAY}. ${COMMITS_STAY}`)
+      : { sentence, nextAction: 'Open the card and resolve the integration failure, then try again.' };
   }
   if (status === 'no-branch') {
-    return {
-      sentence: 'The code this card was expected to deliver cannot be found.',
-      nextAction: 'Open the card to recover its delivery, or delete the card if no code was needed.',
-    };
+    const sentence = 'The code this card was expected to deliver cannot be found.';
+    return archiveAnyway
+      ? withOverride(sentence, `Open the card to recover its delivery, or ${ARCHIVE_ANYWAY}.`)
+      : { sentence, nextAction: 'Open the card to recover its delivery, or delete the card if no code was needed.' };
   }
   if (status === 'merged-locally') {
     return {
@@ -87,7 +119,16 @@ function integrationRefusal(
       nextAction: `Publish ${branch}, then try again.`,
     };
   }
+  const pendingSentence = `This card's work is not in ${branch} yet.`;
+  const pendingAnyway = `Integrate its work first, or ${ARCHIVE_ANYWAY}. ${COMMITS_STAY}`;
   if (status === null) {
+    // A started card outside the delivered lanes carries no verdict; with
+    // delivery commits it reads as the pending refusal the server returns.
+    if (archiveAnyway) {
+      return deliveryCommits(job) > 0
+        ? withOverride(pendingSentence, pendingAnyway)
+        : withOverride('This card has not delivered its work yet.', `Run it first, or ${ARCHIVE_ANYWAY}.`);
+    }
     return {
       sentence: 'This card has not delivered its work yet.',
       nextAction: targetState === TaskState.Archive
@@ -95,8 +136,9 @@ function integrationRefusal(
         : `It can move to ${laneName(targetState)} after its run delivers.`,
     };
   }
+  if (archiveAnyway) return withOverride(pendingSentence, pendingAnyway);
   return {
-    sentence: `This card's work is not in ${branch} yet.`,
+    sentence: pendingSentence,
     nextAction: targetState === TaskState.Archive
       ? 'Integrate its work first, or delete the card if the work is no longer wanted.'
       : `Wait for integration to finish, then move it to ${laneName(targetState)}.`,

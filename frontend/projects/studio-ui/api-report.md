@@ -379,12 +379,14 @@ export declare class EmptyStateComponent {
 ## components/error-dialog/error-dialog.component.d.ts
 
 ```ts
-import { ErrorDialogState } from '../../models/error-dialog.model';
+import { ErrorDialogRefusalOverride, ErrorDialogState } from '../../models/error-dialog.model';
 /**
  * Error overlay used by the global ErrorDialogService. The parent
  * watches `errorDialog.activeError()` and renders this component when
  * an error is present. An expected refusal (AGT-3624) renders its plain
  * sentence and next action, with the raw payload behind Technical details.
+ * A refusal with an override (AGT-5128) offers it in place behind a
+ * one-line written reason; the caller's request answers in plain words.
  */
 export declare class ErrorDialogComponent {
     readonly error: import("@angular/core").InputSignal<ErrorDialogState>;
@@ -395,7 +397,19 @@ export declare class ErrorDialogComponent {
     readonly openCliConfig: import("@angular/core").OutputEmitterRef<void>;
     /** Technical details of a refusal start collapsed. */
     readonly technicalOpen: import("@angular/core").WritableSignal<boolean>;
+    /** AGT-5128: the override of the shown refusal; its form state resets with it. */
+    readonly override: import("@angular/core").Signal<ErrorDialogRefusalOverride | null>;
+    readonly overrideOpen: import("@angular/core").WritableSignal<boolean>;
+    readonly overrideReason: import("@angular/core").WritableSignal<string>;
+    readonly overrideBusy: import("@angular/core").WritableSignal<boolean>;
+    readonly overrideError: import("@angular/core").WritableSignal<string | null>;
+    readonly overrideReasonUsable: import("@angular/core").Signal<boolean>;
+    private readonly injector;
     constructor();
+    openOverride(): void;
+    /** Sends the override once per click; a short reason or a request in flight sends nothing. */
+    submitOverride(event?: Event): Promise<void>;
+    private send;
 }
 ```
 
@@ -1645,6 +1659,28 @@ export interface ErrorDialogRefusal {
     sentence: string;
     /** What the operator can do next. */
     nextAction: string;
+    /** AGT-5128: an override the dialog offers in place, with a written reason. */
+    override?: ErrorDialogRefusalOverride | null;
+}
+/**
+ * AGT-5128: an action that resolves the refusal with a written reason, such
+ * as archiving a card whose delivery is not integrated. The caller owns the
+ * request; the dialog owns the reason field and its feedback.
+ */
+export interface ErrorDialogRefusalOverride {
+    /** Button that opens the reason field, e.g. "Archive anyway". */
+    actionLabel: string;
+    /** Label of the one-line reason field. */
+    reasonPrompt: string;
+    /** Button that sends the override. */
+    submitLabel: string;
+    /** The server's minimum reason length; a shorter trimmed reason sends nothing. */
+    minReasonLength: number;
+    /**
+     * Sends the override with the trimmed reason. Resolves null on success,
+     * which closes the dialog, or one plain sentence explaining the refusal.
+     */
+    submit: (reason: string) => Promise<string | null>;
 }
 export interface ErrorDialogOptions {
     title?: string;
