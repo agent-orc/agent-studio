@@ -1019,7 +1019,6 @@
     "src/app/models/project-docs.model.ts#SecurityFileEntry",
     "src/app/models/project-docs.model.ts#WikiAgentReadRecent",
     "src/app/models/project-docs.model.ts#WikiClassificationStatus",
-    "src/app/models/project-docs.model.ts#WikiCommitInfo",
     "src/app/models/project-docs.model.ts#WikiDocMetadata",
     "src/app/models/project-docs.model.ts#WikiFileEntry",
     "src/app/models/project-docs.model.ts#WikiFolderChildKind",
