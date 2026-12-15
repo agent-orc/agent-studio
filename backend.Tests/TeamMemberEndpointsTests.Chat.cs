@@ -110,6 +110,120 @@ public sealed partial class TeamMemberEndpointsTests
         Assert.Contains("You are the Orchestrator", runner.Prompt);
     }
 
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Member_chat_notes_share_the_run_limit_and_point_to_the_durable_sender_turn()
+    {
+        var runner = new MemberChatRunner();
+        var hub = new OrchestratorChatTurnStreamingTests.CapturingClientProxy();
+        using var factory = BuildFactory(configureServices: services =>
+        {
+            var artifact = new ReleaseArtifactIdentity("fixture", "1", "fixture", "fixture-commit", "fixture");
+            services.AddSingleton(new BuildIdentity(1, "Studio", "fixture", "1", "fixture-commit", false,
+                null, "fixture", artifact, artifact));
+            services.AddSingleton<IHubContext<TaskHub>>(new OrchestratorChatTurnStreamingTests.FakeHubContext(hub));
+            services.AddSingleton(sp =>
+            {
+                var config = new ConfigurationBuilder().AddInMemoryCollection(
+                    new Dictionary<string, string?> { ["TaskRepository"] = _workspace }).Build();
+                return new OrchestratorChatService(TokenTestServices.Pricing(), sp.GetRequiredService<OrchestratorChat>(), runner,
+                    sp.GetRequiredService<GlobalOrchestratorSessionStore>(), sp.GetRequiredService<GlobalOrchestratorBootstrap>(),
+                    sp.GetRequiredService<TaskScannerService>(), config, NullLogger<OrchestratorChatService>.Instance,
+                    recipients: sp.GetRequiredService<ChatRecipientResolver>(),
+                    memberGrounds: sp.GetRequiredService<ChatMemberGrounds>());
+            });
+        });
+        var services = factory.Services;
+        var project = RegisterAlpha(factory);
+        using var owner = await OwnerClientAsync(factory);
+        var member = await CreateNoteTeamMember(owner, $"/api/workspaces/{project.WorkspaceId}/team-members/instances",
+            new("quality-lead", new(TeamMemberPlaces.Project, project.Id)));
+        _clock.SetUtcNow(member.ShadowUntil.AddDays(1));
+        using var current = await OwnerClientAsync(factory);
+        var team = new TeamScope(project.WorkspaceId, project.Id);
+        var data = services.GetRequiredService<StudioDataRepository>();
+        data.Read(team.Path);
+        WriteDataByHand(data.Root, team.Path,
+            JsonSerializer.Serialize(new TeamDefinition(1, [member.InstanceId!], [], []), TeamDefinition.Json));
+
+        const string turnRoute = "/api/runner/project:alpha/orchestrator-chat";
+        const string preference = "Keep verification summaries short.";
+        var area = member.Scope.Areas[0];
+        var changes = new TeamMemberNoteChange[]
+        {
+            new("add", Kind: "owner-preference", Source: "chat:project:forged/turn", Areas: [], Text: preference),
+            new("add", Kind: "observation", Areas: [area], Text: "The release checklist includes rollback."),
+            new("add", Kind: "lesson", Areas: [area], Text: "Run the focused checks before requesting review."),
+            new("add", Kind: "lesson", Areas: [area], Text: "The fourth change exceeds the run limit."),
+        };
+        runner.Reply = Answer(changes);
+        var firstResponse = await ReadOk(current.PostAsJsonAsync(turnRoute, new { text = $"{member.Handle}, I prefer short verification summaries." }));
+        var first = firstResponse.GetProperty("reply").Deserialize<OrchestratorChatTurn>(JsonSerializerOptions.Web)!;
+        Assert.Equal("I reviewed the checklist.", first.Text);
+        Assert.Contains("record it as kind owner-preference", runner.Prompt);
+        Assert.Contains("studio-notes", runner.Prompt);
+        Assert.Equal(3, first.Noted!.NoteIds.Count);
+
+        var notes = services.GetRequiredService<TeamMemberNotesService>();
+        var scheduling = services.GetRequiredService<TeamMemberSchedulingService>();
+        var rows = notes.Read(member);
+        Assert.Equal(3, rows.Count);
+        Assert.Equal(first.Noted.NoteIds.Order(), rows.Select(row => row.Note.Id).Order());
+        Assert.Equal("owner-preference", Assert.Single(rows, row => row.Note.Text == preference).Note.Kind);
+        var source = $"chat:{first.ContextReceipt!.ContextKey}/{first.ContextReceipt.UserTurnId}";
+        Assert.All(rows, row => Assert.Equal(source, row.Note.Source));
+        var logged = scheduling.NoteEventEntries(project.WorkspaceId, member.InstanceId!, "notes:run:" + first.RunId);
+        Assert.Equal("4 refused: run limit", logged.Last());
+
+        var grounds = services.GetRequiredService<ChatMemberGrounds>();
+        var context = new ChatRecipientContext(project, OrchestratorContextKey.ProjectKind, [], []);
+        var replay = grounds.AcceptNotes(context, member, first, true, changes);
+        Assert.Equal(first.Noted.NoteIds, replay!.NoteIds);
+        var installation = member with { Place = new(TeamMemberPlaces.Installation, "installation") };
+        Assert.Null(grounds.AcceptNotes(context, installation, first with { RunId = first.RunId + ":installation" }, true, changes));
+        Assert.False(grounds.CanWriteNotes(installation));
+
+        runner.Reply = Answer([
+            changes[1] with { Areas = ["outside-the-member-scope"] },
+            .. changes.Skip(1).Select(change => change with { Text = "Follow-up: " + change.Text }),
+        ]);
+        using var started = await current.PostAsJsonAsync(turnRoute + "/turns", new { text = $"More evidence, {member.Handle}." });
+        Assert.Equal(HttpStatusCode.Accepted, started.StatusCode);
+        var accepted = (await started.Content.ReadFromJsonAsync<OrchestratorChatTurnAccepted>())!;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        OrchestratorChatTurnEvent finished;
+        while (true)
+        {
+            var events = hub.Sends.Where(send => send.Method == "orchestratorChatTurnEvent")
+                .SelectMany(send => send.Args.OfType<OrchestratorChatTurnEvent>())
+                .Where(evt => evt.TurnId == accepted.TurnId).ToArray();
+            Assert.DoesNotContain("studio-notes", JsonSerializer.Serialize(events));
+            Assert.DoesNotContain("outside-the-member-scope", JsonSerializer.Serialize(events));
+            if (events.SingleOrDefault(evt => evt.Type == "turn.finished") is { } terminal)
+            {
+                finished = terminal;
+                break;
+            }
+            Assert.DoesNotContain(events, evt => evt.Type == "turn.failed");
+            await Task.Delay(20, deadline.Token);
+        }
+        var turns = (await current.GetFromJsonAsync<JsonElement>(turnRoute)).GetProperty("turns")
+            .Deserialize<OrchestratorChatTurn[]>(JsonSerializerOptions.Web)!;
+        var citingTurn = Assert.Single(turns, turn => $"chat:{first.ContextReceipt.ContextKey}/{turn.Id}" == source);
+        Assert.Equal(OrchestratorChatRoles.User, citingTurn.Role);
+        Assert.Contains("I prefer short verification summaries.", citingTurn.Text);
+        Assert.Equal(first.Noted.NoteIds, Assert.Single(turns, turn => turn.Id == first.Id).Noted!.NoteIds);
+        var second = Assert.Single(turns, turn => turn.Id == finished.ReplyTurnId);
+        Assert.NotEqual(first.RunId, second.RunId);
+        Assert.Equal(3, second.Noted!.NoteIds.Count);
+        Assert.Equal(6, notes.Read(member).Count);
+        Assert.Equal("1 refused: invalid fields, scope or source",
+            scheduling.NoteEventEntries(project.WorkspaceId, member.InstanceId!, "notes:run:" + second.RunId).First());
+
+        static string Answer(IReadOnlyList<TeamMemberNoteChange> changes) =>
+            $"I reviewed the checklist.\n\n```studio-notes\n{JsonSerializer.Serialize(new { noteChanges = changes }, JsonSerializerOptions.Web)}\n```";
+    }
+
     [Theory]
     [Trait("Category", "MachineBound")]
     [InlineData(TeamDecisionRight.Alone)]
@@ -297,7 +411,7 @@ public sealed partial class TeamMemberEndpointsTests
     private sealed class MemberChatRunner() : OrchestratorRunner(NullLogger<OrchestratorRunner>.Instance)
     {
         public string Prompt { get; private set; } = "";
-        public string Reply { get; init; } = "Here is my answer.";
+        public string Reply { get; set; } = "Here is my answer.";
         public ModelInvocationContext? Invocation { get; private set; }
 
         public override Task<OrchestratorDecisionResult> DecideCodexAsync(string prompt, string model,

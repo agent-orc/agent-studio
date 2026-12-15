@@ -7,6 +7,12 @@ for (const theme of ['light', 'dark'] as const) {
   for (const width of [1440, 390]) {
     test(`presents member decisions at ${width}px in ${theme}`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
+      const errors: string[] = [];
+      page.on('pageerror', error => errors.push(error.message));
+      page.on('console', message => {
+        if (message.type() === 'error') errors.push(message.text());
+      });
+      const noteIds = ['N-16276378078942885043', 'N-17703065203224111599', 'N-18445116157034440271'];
       let choice: string | null = null;
       await page.route('**/api/decision-records/DEC-DF-3/resolve-chat-proposal', async route => {
         choice = route.request().postDataJSON().choice;
@@ -16,6 +22,7 @@ for (const theme of ['light', 'dark'] as const) {
         turns: [{
           id: 'reply-1', ts: '2026-12-15T10:00:00Z', role: 'orchestrator',
           text: 'I reviewed the release checklist.',
+          noted: { workspaceId: 'ws-demo', instanceId: 'member-quality', noteIds },
           decisions: [
             { id: 'DEC-DF-1', mode: 'upward-only', leadHandle: '@release-lead' },
             { id: 'DEC-DF-2', mode: 'owner-only' },
@@ -31,6 +38,17 @@ for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
       await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
       await page.getByTestId('orch-side-sheet-toggle').click();
+      const conversation = page.getByTestId('orchestrator-conversation');
+      const receipt = conversation.getByText('Noted', { exact: true });
+      await expect(receipt).toBeVisible();
+      for (const id of noteIds) {
+        const code = conversation.getByText(id, { exact: true });
+        await expect(code).toBeVisible();
+        expect(await code.evaluate(element => element.getClientRects().length)).toBe(1);
+      }
+      const openNotes = conversation.getByRole('link', { name: 'Open notes' });
+      await expect(openNotes).toHaveAttribute('href', '#/workspace/team/member-quality?workspace=ws-demo&section=notes');
+      expect(await conversation.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
       const decisions = page.getByRole('region', { name: 'Team decisions' });
       await expect(decisions).toBeVisible();
       const raised = decisions.getByTestId('orch-chat-decision-DEC-DF-1');
@@ -48,6 +66,11 @@ for (const theme of ['light', 'dark'] as const) {
       await expect.poll(() => choice).toBe('reject');
       await expect(decisions.getByTestId('orch-chat-decision-DEC-DF-3')).toContainText('Rejected');
       await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
+      expect(errors).toEqual([]);
+
+      const [notesTab] = await Promise.all([page.waitForEvent('popup'), openNotes.click()]);
+      await expect(notesTab).toHaveURL(/#\/workspace\/team\/member-quality\?workspace=ws-demo&section=notes/);
+      await notesTab.close();
     });
   }
 }

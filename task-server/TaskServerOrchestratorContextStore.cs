@@ -686,6 +686,7 @@ public sealed partial class TaskServerStore
             RunId = member?.RunId,
             Handover = member?.Handover,
             Decisions = member?.Decisions,
+            Noted = member?.Noted,
         };
     }
 
@@ -697,19 +698,24 @@ public sealed partial class TaskServerStore
         string? RecipientReason,
         string? RunId,
         OrchestratorChatHandoverDto? Handover,
-        IReadOnlyList<OrchestratorChatDecisionDto>? Decisions)
+        IReadOnlyList<OrchestratorChatDecisionDto>? Decisions,
+        OrchestratorChatNotesReceiptDto? Noted)
     {
         internal static MemberTurnFields? FromTurn(OrchestratorContextTurnDto turn) =>
             turn is { MemberInstanceId: null, MemberHandle: null, MemberName: null, MemberRole: null,
-                RecipientReason: null, RunId: null, Handover: null, Decisions: null }
+                RecipientReason: null, RunId: null, Handover: null, Decisions: null, Noted: null }
                 ? null
                 : new(turn.MemberInstanceId, turn.MemberHandle, turn.MemberName, turn.MemberRole,
-                    turn.RecipientReason, turn.RunId, turn.Handover, turn.Decisions);
+                    turn.RecipientReason, turn.RunId, turn.Handover, turn.Decisions, turn.Noted);
 
         internal static bool Matches(MemberTurnFields? left, MemberTurnFields? right) =>
             left is null || right is null ? left == right :
-                left with { Decisions = null } == right with { Decisions = null }
-                && (left.Decisions ?? []).SequenceEqual(right.Decisions ?? []);
+                left with { Decisions = null, Noted = null } == right with { Decisions = null, Noted = null }
+                && (left.Decisions ?? []).SequenceEqual(right.Decisions ?? [])
+                && (left.Noted is { } receipt && right.Noted is { } other
+                    ? receipt.WorkspaceId == other.WorkspaceId && receipt.InstanceId == other.InstanceId &&
+                        receipt.NoteIds.SequenceEqual(other.NoteIds)
+                    : left.Noted == right.Noted);
 
         internal static MemberTurnFields? FromJson(string? json) =>
             json is null ? null : JsonSerializer.Deserialize<MemberTurnFields>(json, JsonSerializerOptions.Web);
@@ -723,6 +729,10 @@ public sealed partial class TaskServerStore
             throw new ArgumentException("Turn id must contain only letters, digits, '-' or '_'.");
         if (turn.Role is not ("user" or "orchestrator"))
             throw new ArgumentException("Turn role must be 'user' or 'orchestrator'.");
+        if (turn.Noted is { } receipt && (receipt.NoteIds is not { Count: > 0 } ||
+            receipt.NoteIds.Any(string.IsNullOrWhiteSpace) || string.IsNullOrWhiteSpace(receipt.InstanceId) ||
+            string.IsNullOrWhiteSpace(receipt.WorkspaceId)))
+            throw new ArgumentException("A notes receipt requires a workspace, team member and accepted note IDs.");
         if (turn.Body.Length > 1_000_000)
             throw new ArgumentException("Turn body exceeds the 1,000,000 character limit.");
         if (turn.Attachments?.Any(item => string.IsNullOrWhiteSpace(item.RelativePath)
@@ -758,6 +768,7 @@ public sealed partial class TaskServerStore
                 RunId = null,
                 Handover = null,
                 Decisions = null,
+                Noted = null,
             };
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
             JsonSerializer.Serialize(payload)))).ToLowerInvariant();

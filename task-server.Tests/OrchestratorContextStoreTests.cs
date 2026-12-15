@@ -248,8 +248,12 @@ public sealed class OrchestratorContextStoreTests
             RecipientReason = "handle",
             RunId = $"team-member:{workspace.WorkspaceId}:chat:project:Agent Studio:http_user",
             Decisions = [new("DEC-AGT-1", "upward-only", "@lead", null)],
+            Noted = new(workspace.WorkspaceId, "member-1", ["N-17", "N-20"]),
         };
         var turnsPath = "/api/v1/orchestrator-contexts/projects/Agent%20Studio/turns";
+        using var invalidReceipt = await client.PostAsJsonAsync(turnsPath,
+            new AppendOrchestratorContextTurnRequest(memberReply with { Noted = memberReply.Noted! with { NoteIds = [] } }));
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, invalidReceipt.StatusCode);
         using var replyResponse = await client.PostAsJsonAsync(turnsPath, new AppendOrchestratorContextTurnRequest(memberReply));
         replyResponse.EnsureSuccessStatusCode();
         Assert.Equal(memberReply.RunId, (await replyResponse.Content.ReadFromJsonAsync<OrchestratorContextTurnDto>())!.RunId);
@@ -259,11 +263,19 @@ public sealed class OrchestratorContextStoreTests
             new AppendOrchestratorContextTurnRequest(memberReply with { Decisions = [new("DEC-AGT-2", "upward-only", "@lead", null)] }));
         Assert.Equal(System.Net.HttpStatusCode.Conflict, conflict.StatusCode);
 
+        using var receiptConflict = await client.PostAsJsonAsync(turnsPath,
+            new AppendOrchestratorContextTurnRequest(memberReply with { Noted = memberReply.Noted! with { NoteIds = ["N-31"] } }));
+        Assert.Equal(System.Net.HttpStatusCode.Conflict, receiptConflict.StatusCode);
+
         var transcript = await client.GetFromJsonAsync<OrchestratorContextTranscriptResponse>(turnsPath);
         Assert.Equal(2, transcript!.Turns.Count);
         Assert.Null(transcript.Turns[0].MemberInstanceId);
         var saved = Assert.Single(transcript.Turns, turn => turn.Receipt is not null);
-        Assert.Equal(memberReply with { Receipt = null, Decisions = null }, saved with { Receipt = null, Decisions = null });
+        Assert.Equal(memberReply with { Receipt = null, Decisions = null, Noted = null },
+            saved with { Receipt = null, Decisions = null, Noted = null });
+        Assert.Equal(memberReply.Noted!.WorkspaceId, saved.Noted!.WorkspaceId);
+        Assert.Equal(memberReply.Noted.InstanceId, saved.Noted.InstanceId);
+        Assert.Equal(memberReply.Noted.NoteIds, saved.Noted.NoteIds);
         Assert.Equal(memberReply.Decisions!.ToArray(), saved.Decisions!.ToArray());
         Assert.Equal(user.TurnId, saved.Receipt!.UserTurnId);
         Assert.Equal(memberReply.Receipt!.Sources.ToArray(), saved.Receipt.Sources.ToArray());

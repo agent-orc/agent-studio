@@ -519,6 +519,7 @@ export class StudioTabStateService {
         return { kind: 'team', teamMemberId: tab.teamMemberId,
           ...(tab.workspaceId ? { workspaceId: tab.workspaceId } : {}),
           ...(tab.teamMemberId && tab.reportId ? { reportId: tab.reportId } : {}),
+          ...(tab.teamMemberId && tab.memberSection === 'notes' ? { memberSection: tab.memberSection } : {}),
           ...(tab.teamMemberId?.startsWith('goals:') && tab.goalKey ? { goalKey: tab.goalKey } : {}),
           ...(tab.workspaceId && tab.teamMemberId === 'magazine' && tab.issueId ? { issueId: tab.issueId } : {}) };
       case 'structure':

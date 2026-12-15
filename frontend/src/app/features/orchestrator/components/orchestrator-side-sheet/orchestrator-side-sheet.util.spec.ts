@@ -121,6 +121,13 @@ describe('orchestrator-side-sheet.util', () => {
       )).toBe(false);
     });
 
+    it('refreshes a reply when its notes receipt arrives and retains equal snapshots', () => {
+      const noted = { workspaceId: 'ws-one', instanceId: 'member-1', noteIds: ['N-17', 'N-20'] };
+      const withReceipt = { ...turn, noted };
+      expect(sameOrchestratorChatTurns([turn], [withReceipt])).toBe(false);
+      expect(sameOrchestratorChatTurns([withReceipt], [{ ...turn, noted: { ...noted, noteIds: [...noted.noteIds] } }])).toBe(true);
+    });
+
     it('propagates real turn and nested metadata changes', () => {
       expect(sameOrchestratorChatTurns([turn], [{ ...turn, text: 'changed' }])).toBe(false);
       expect(sameOrchestratorChatTurns([turn], [{

@@ -815,6 +815,20 @@ Every other proposal is an approval block that states the effect written by
 the Studio (not the model), the rationale, and Approve and Reject. The block
 is Studio-owned until `coding-agent-chat` ships its approval block (CH-5).
 
+### Team-member chat notes (AGT-5104)
+
+Option A from the Owner's 15 December 2026 decision gives each member turn
+one [note submission](../system/contracts/team-member-notes.md#run-and-batch-contract)
+in its answer. Studio removes the `studio-notes` trailer from displayed
+text, including partial answers. A successful turn with accepted writes
+carries an optional `noted` receipt in its send response and saved transcript
+turn. It contains `workspaceId`, `instanceId` and at least one entry in
+`noteIds`. The Task Server rejects an incomplete receipt with HTTP 400. The
+chat shows those IDs below the answer and opens that member's Memory tab at
+`#/workspace/team/<instanceId>?workspace=<workspaceId>&section=notes`.
+Existing replies without a receipt render as before. Note submissions use
+the current turn, so idle closure requires no further model call.
+
 ### Team-member proposal decisions (AGT-5100)
 
 Option A from the Owner's 15 December 2026 decision applies to scoped project,

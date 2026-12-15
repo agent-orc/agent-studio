@@ -1869,9 +1869,14 @@ test('owner can edit, draft a rule from, and delete a Team member note', async (
     return route.fulfill({ json: { id: 'evidence-summary', taskKey: 'WEB-38' } });
   });
 
-  await page.getByRole('button', { name: 'Quality · Website' }).click();
-  await openTab(page, 'Memory');
+  const notesLink = '#/workspace/team/prs_proj-003?workspace=ws-demo&section=notes';
+  await page.goto('/' + notesLink);
   const memory = page.getByRole('region', { name: 'Team member notes' });
+  await expect(memory.getByText('Owner preference')).toBeVisible();
+  await openTab(page, 'Feed');
+  await expect(memory).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/workspace\/team\/prs_proj-003\?workspace=ws-demo$/);
+  await page.evaluate(link => { window.location.hash = link; }, notesLink);
   await expect(memory.getByText('Owner preference')).toBeVisible();
   await expect(memory.getByText(row.note.text)).toBeVisible();
   await expect(memory.getByText('6', { exact: true })).toBeVisible();

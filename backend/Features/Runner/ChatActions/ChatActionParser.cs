@@ -58,7 +58,7 @@ public static class ChatActionParser
     }
 
     /// <summary>The displayed text of a reply, for streamed text events.</summary>
-    public static string StripForDisplay(string? reply, bool memberTurn = false) => Parse(reply, memberTurn).Text;
+    public static string StripForDisplay(string? reply, bool memberTurn = false) => Parse(ChatMemberNotes.StripForDisplay(reply, memberTurn), memberTurn).Text;
 
     private static ParsedChatAction ParseBody(string body)
     {

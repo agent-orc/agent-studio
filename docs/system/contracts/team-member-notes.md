@@ -27,11 +27,20 @@ expires: never
 The owner prefers links to the original verification results.
 ```
 
-Kind is `owner-preference`, `observation` or `lesson`. Source names a card key, a decision ID, a team member log range or `owner`. Dates are ISO calendar dates. An expiry date is the first UTC day on which the note is excluded. `never` has no expiry. Owners may edit the file directly in Git. The Memory tab reads the Studio’s latest validated snapshot. Runs check the locally observed Git tip against the same validation rules. Both views include accepted pending changes. After an identity change the next batch moves the prior file to the current handle.
+Kind is `owner-preference`, `observation` or `lesson`. Source names a card key, a decision ID, a team member log range, `owner` or a chat source of the form `chat:<contextKey>/<turnId>`. Dates are ISO calendar dates. An expiry date is the first UTC day on which the note is excluded. `never` has no expiry. Owners may edit the file directly in Git. The Memory tab reads the Studio’s latest validated snapshot. Runs check the locally observed Git tip against the same validation rules. Both views include accepted pending changes. After an identity change the next batch moves the prior file to the current handle.
 
 ## Run and batch contract
 
 A runner may add a note, change it or set its expiry to the current UTC day. The optional `noteChanges` array in its usual occurrence response takes `action` (`add`, `change` or `expire`). Change and expire require the note's `id` and the `revision` from the run's grounds. Add and change take `kind`, `source`, `expires` (ISO date or null), `areas` and `text`. For a new source, use an exact grounds source reference or decision ID. Studio stores the card key, the decision ID or a log range such as `log:12-12` that identifies the run-start evidence. Area IDs must match the run's allowed areas. An owner preference may apply across areas. Each run accepts up to three valid changes and records additional submissions as refusals in its team member log. When the run's grounds include a note, its use is recorded as `note:<project-id>:<note-id>` in the run-start event.
+
+In a project team member chat, one optional trailing fenced `studio-notes`
+block holds an object with the same `noteChanges` array. The chat turn uses
+its own run key and shares the same limit, revision checks and area checks.
+Studio supplies the source. Split it at the last slash to find the context
+key and the ID of the operator message already saved in that transcript.
+A stated durable preference from the authenticated Owner uses
+`owner-preference` and counts toward the same limit. Workspace and
+installation team members cannot write project notes from chat.
 
 Grounds include the team member's unexpired notes for the run's allowed areas. They order notes by latest use, then creation date and ID. Notes consume at most 20 percent of the grounds budget, including their serialized envelope. The run receipt keeps the note digest and the log keeps note IDs. The note text stays in Git. Charter policy applies to all Agent roles. Propose a team rule through a card and keep it in project rule data.
 

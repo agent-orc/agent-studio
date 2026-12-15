@@ -123,9 +123,9 @@
       </p>
     }
     <nav class="team-tabs" aria-label="Team member sections" data-testid="team-member-tabs">
-      <app-segmented-control [options]="tabOptions()" [value]="tab()" ariaLabel="Team member sections" (valueChange)="tab.set($event)" />
+      <app-segmented-control [options]="sections.options()" [value]="sections.selected()" ariaLabel="Team member sections" (valueChange)="selectSection($event)" />
     </nav>
-    @switch (tab()) {
+    @switch (sections.selected()) {
       @case ('notes') {
         @if (noteEndpoint(); as endpoint) { <app-team-member-memory [endpoint]="endpoint" section="notes" [preferenceId]="workspaceId() + ':' + (current()?.activation?.instanceId ?? '')" [copyProjects]="copyProjects()" [copyBusy]="!!busy()" [verification]="verification" (copyRequested)="copyTeamMember($event)" /> }
       }

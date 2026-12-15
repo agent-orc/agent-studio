@@ -470,7 +470,7 @@ public static class RunnerEndpoints
         // prefers them without ambiguity (same pattern as the orchestrator
         // session-turn endpoints).
         static ChatSessionSender ChatSender(HttpContext context) => new(context.Items["ClientId"] as string,
-            (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] as HumanPrincipal)?.User.Id);
+            (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] as HumanPrincipal)?.User.Id, IsChatOwner(context));
 
         static bool IsChatOwner(HttpContext context) =>
             StudioDecisionContext.Owner(context, context.RequestServices.GetRequiredService<AccessSecurityStore>()) is not null;
