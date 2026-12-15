@@ -78,7 +78,11 @@
   ],
   "tags": [
     "delivery-chain",
-    "decision"
+    "decision",
+    "dossiers-and-documentation",
+    "operations",
+    "migration",
+    "architecture"
   ],
   "taggingStatus": "tagged"
 }
