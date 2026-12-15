@@ -102,10 +102,14 @@ export async function sampleColours(
   });
 }
 
-/** Switch the real shell theme through the header theme button (shown at every width). */
+/** Switch the real shell theme through the header, opening More on phones. */
 export async function setThemeThroughControl(page: Page, theme: Theme): Promise<void> {
   if (await page.locator('html').getAttribute('data-studio-theme') !== theme) {
+    const more = page.getByTestId('studio-topbar-more');
+    const openedMore = await more.isVisible() && await more.getAttribute('aria-expanded') === 'false';
+    if (openedMore) await more.click();
     await page.getByTestId('studio-titlebar-theme').click();
+    if (openedMore) await more.click();
   }
   await expect(page.locator('html')).toHaveAttribute('data-studio-theme', theme);
 }

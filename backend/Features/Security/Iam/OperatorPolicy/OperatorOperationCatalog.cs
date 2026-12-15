@@ -126,6 +126,8 @@ public static class OperatorOperationIds
     public const string TeamMemberImportanceAdjust = "team-member.importance.adjust";
     public const string TeamMemberBudgetRebalance = "team-member.budget.rebalance";
     public const string TeamMemberPause = "team-member.pause";
+    public const string DesignRuleChange = "design.rule.change";
+    public const string DesignReviewUi = "design.review.ui";
 
     public static readonly IReadOnlyList<string> TeamMemberPublish =
         [TeamMemberItemPublish, TeamMemberReportPublish, TeamMemberProposalDraft, TeamMemberDecisionRequest];
@@ -139,7 +141,15 @@ public static class OperatorOperationIds
 }
 
 /// <summary>One catalogued operation: exactly one tier and the kind of scope it acts on.</summary>
-public sealed record OperatorOperation(string Id, OperatorTier Tier, string ScopeKind, string Title);
+public sealed record OperatorOperation(string Id, OperatorTier Tier, string ScopeKind, string Title)
+{
+    internal TeamDecisionOperation? TeamDecision { get; init; }
+}
+
+internal sealed record TeamDecisionOperation(IReadOnlyList<string> Paths, string? Trigger,
+    IReadOnlyList<TeamDecisionOutcome> Outcomes);
+
+internal sealed record TeamDecisionOutcome(string Id, bool RequiresRuleIdAndReason = false);
 
 /// <summary>
 /// How a route's request body refines its operation. The rule names the
@@ -199,7 +209,8 @@ public static class OperatorOperationCatalog
 
     /// <summary>Scoped team member operations with no generic operator route.</summary>
     internal static IReadOnlyList<string> ScopedTeamMemberOperations { get; } =
-        [.. SteeringPolicy.Operations, OperatorOperationIds.CardObject, OperatorOperationIds.GoalDraft];
+        [.. SteeringPolicy.Operations, OperatorOperationIds.CardObject, OperatorOperationIds.GoalDraft,
+            OperatorOperationIds.DesignRuleChange, OperatorOperationIds.DesignReviewUi];
 
     public static readonly IReadOnlyList<OperatorOperation> Operations =
     [
@@ -230,6 +241,17 @@ public static class OperatorOperationCatalog
             "Prefer one provider for new and waiting cards, or end it"),
         new(OperatorOperationIds.GoalDraft, OperatorTier.T1, OperatorScopeKinds.Project,
             "Propose a Draft goal in a team member occurrence"),
+        new(OperatorOperationIds.DesignRuleChange, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Decide on changes to Studio design rules")
+        {
+            TeamDecision = new(["docs/quality/design/**"], null, [new("accept"), new("changes-required")]),
+        },
+        new(OperatorOperationIds.DesignReviewUi, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Decide on visual review concerns")
+        {
+            TeamDecision = new([], "visual-review verdict `concerns` citing a DR id",
+                [new("accept"), new("changes-required"), new("waive", RequiresRuleIdAndReason: true)]),
+        },
         new(OperatorOperationIds.GoalChange, OperatorTier.T1, OperatorScopeKinds.Project,
             "Move a goal or set the goals a Dossier links"),
         new(OperatorOperationIds.AttentionDismiss, OperatorTier.T1, OperatorScopeKinds.Workspace, "Dismiss open operator attention items"),

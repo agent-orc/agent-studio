@@ -1,69 +1,175 @@
-<section class="goals" data-testid="goals-page" aria-labelledby="goals-heading">
-  <header class="goals__head">
-    <div>
-      <p class="studio-label">Project</p>
-      <h2 id="goals-heading" data-testid="goals-project">{{ projectName() }}</h2>
-      <p class="goals__desc">Guardrails hold a level the project must keep. Outcomes name a result it works towards. Rank 1 wins when two Guardrails conflict.</p>
-    </div>
-  </header>
+<app-offline-banner />
+<section class="goals" data-testid="goals-page" aria-label="Project goals">
+  <sui-pane-tabs [tabs]="viewTabs()" [activeTabId]="activeTab()" panelId="goals-panel"
+    ariaLabel="Goals views" (tabChange)="changeTab($event)" />
+  <div id="goals-panel" role="tabpanel" [attr.aria-labelledby]="'goals-panel-tab-' + activeTab()">
+    <header class="goals__head">
+      @if (projectName(); as name) {
+        <h2 data-testid="goals-project">{{ name }}</h2>
+      }
+      @if (activeTab() !== 'canvas') {
+        <p class="goals__desc">Guardrails hold a level the project must keep. Outcomes name a result it works towards. Rank 1 wins when two Guardrails conflict.</p>
+      }
+    </header>
 
-  @if (loading() && !list()) {
-    <app-loading-surface kind="list" label="Loading goals…" />
-  } @else if (error()) {
-    <p class="goals__error" role="alert" data-testid="goals-error">{{ error() }}
-      <button type="button" (click)="load()" data-testid="goals-reload">Reload goals</button></p>
-  } @else if (list()) {
-    @if (invalid().length) {
-      <section class="goals__notice" aria-label="Unreadable goal files" data-testid="goals-invalid">
-        <p>{{ invalid().length === 1 ? 'One goal file could not be read.' : invalid().length + ' goal files could not be read.' }}</p>
-        <ul>@for (file of invalid(); track file.path) { <li><code>{{ file.path }}</code> {{ file.error }}</li> }</ul>
-      </section>
-    }
-    @if (focusedGoal(); as goal) {
-      <app-related-layout [project]="projectName()" [focus]="'goal:' + goal.key" [revision]="goal">
-        <app-goal-card [goal]="goal" (openDocument)="openDocument($event)" (showInGraph)="showInGraph($event)">
-          @if (isOwner() && goal.state === 'draft') {
-            <ng-container *ngTemplateOutlet="draftReview; context: { $implicit: goal }" />
-          }
-        </app-goal-card>
-        @if (project()?.id; as projectKey) {
-          <app-version-history class="goals__versions" kind="goal" [objectId]="projectKey + ':' + goal.key"
-            [refresh]="goal.revision" heading="Goal history" />
+    @if (loading() && !list()) {
+      <app-loading-surface kind="list" label="Loading goals…" />
+    } @else if (error()) {
+      <div class="goals__error" role="alert" data-testid="goals-error">
+        {{ error() }}
+        <button type="button" class="studio-button studio-button--secondary" (click)="load()" data-testid="goals-reload">Reload goals</button>
+      </div>
+    } @else if (list()) {
+      @if (invalid().length) {
+        <section class="goals__notice" aria-label="Unreadable goal files" data-testid="goals-invalid">
+          <p>{{ invalid().length === 1 ? 'One goal file could not be read.' : invalid().length + ' goal files could not be read.' }}</p>
+          <ul>@for (file of invalid(); track file.path) { <li><code>{{ file.path }}</code> {{ file.error }}</li> }</ul>
+        </section>
+      }
+      @switch (activeTab()) {
+        @case ('canvas') {
+          <app-focus-graph [projectName]="projectId()" [options]="canvasOptions()" [embedded]="true"
+            (optionsChange)="canvasOptions.set($event)" />
         }
-      </app-related-layout>
-    } @else {
-    <div class="goals__lanes">
-      <section class="goals__lane" aria-labelledby="goals-guardrails" data-testid="goals-lane-guardrails">
-        <header class="goals__lane-head">
-          <h2 id="goals-guardrails">Guardrails <span class="goals__count" data-testid="goals-guardrail-count">{{ guardrails().length }}</span></h2>
-          <p>Ordered by rank.</p>
-        </header>
-        @for (goal of guardrails(); track goal.key) {
-          <app-goal-card [goal]="goal" [showOpenGoal]="true" (openGoal)="openGoal($event)" (openDocument)="openDocument($event)" (showInGraph)="showInGraph($event)">
-            @if (isOwner() && goal.state === 'draft') {
-              <ng-container *ngTemplateOutlet="draftReview; context: { $implicit: goal }" />
+        @case ('board') {
+          <div class="goals__lanes" aria-label="Goal board" role="region">
+            @for (lane of lanes(); track lane.id) {
+              <section class="goals__lane" [attr.aria-labelledby]="'goals-' + lane.id" [attr.data-testid]="'goals-lane-' + lane.id">
+                <header class="goals__lane-head">
+                  <h2 [id]="'goals-' + lane.id">{{ lane.label }}
+                    <span class="goals__count" [attr.data-testid]="'goals-' + (lane.id === 'guardrails' ? 'guardrail' : 'outcome') + '-count'">{{ lane.goals.length }}</span>
+                  </h2>
+                  <p>{{ lane.order }}</p>
+                </header>
+                @for (state of lane.states; track state[0]) {
+                  <h3 class="goals__state-heading">{{ goalStateLabel(state[0]) }} <span class="goals__count">{{ state[1].length }}</span></h3>
+                  @for (goal of state[1]; track goal.key) {
+                    <app-goal-card [goal]="goal" [showOpenGoal]="true" (openGoal)="openGoal($event)" (openDocument)="openDocument($event)" (showInGraph)="showInGraph($event)">
+                      @if (links().get(goal.key); as related) {
+                        <div goalRelations class="goals__meta goals__board-links">
+                          {{ related.decisions.length }}@if (related.partial) {+} {{ related.decisions.length === 1 ? 'decision' : 'decisions' }}
+                          · {{ related.cards.length }}@if (related.partial) {+} {{ related.cards.length === 1 ? 'card' : 'cards' }}
+                        </div>
+                      }
+                      @if (isOwner() && goal.state === 'draft') {
+                        <ng-container *ngTemplateOutlet="draftReview; context: { $implicit: goal }" />
+                      }
+                    </app-goal-card>
+                  }
+                } @empty {
+                  <p class="goals__empty">This project has no {{ lane.label }} yet.</p>
+                }
+              </section>
             }
-          </app-goal-card>
-        } @empty { <p class="goals__empty">This project has no Guardrails yet.</p> }
-      </section>
-      <section class="goals__lane" aria-labelledby="goals-outcomes" data-testid="goals-lane-outcomes">
-        <header class="goals__lane-head">
-          <h2 id="goals-outcomes">Outcomes <span class="goals__count" data-testid="goals-outcome-count">{{ outcomes().length }}</span></h2>
-          <p>Ordered by key.</p>
-        </header>
-        @for (goal of outcomes(); track goal.key) {
-          <app-goal-card [goal]="goal" [showOpenGoal]="true" (openGoal)="openGoal($event)" (openDocument)="openDocument($event)" (showInGraph)="showInGraph($event)">
-            @if (isOwner() && goal.state === 'draft') {
-              <ng-container *ngTemplateOutlet="draftReview; context: { $implicit: goal }" />
-            }
-          </app-goal-card>
-        } @empty { <p class="goals__empty">This project has no Outcomes yet.</p> }
-      </section>
-    </div>
+          </div>
+        }
+        @case ('lineage') {
+          @if (selectedGoal(); as selected) {
+            <div class="goals__lineage">
+              <div class="goals__table-scroll">
+                <table aria-label="Goals">
+                  <thead>
+                    <tr>
+                      <th scope="col">Goal</th>
+                      <th scope="col">Team owner</th>
+                      <th scope="col" class="goals__number">Decisions</th>
+                      <th scope="col" class="goals__number">Cards</th>
+                      <th scope="col">Measured trend</th>
+                      <th scope="col">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (goal of goals(); track goal.key) {
+                      @let related = links().get(goal.key);
+                      <tr [class.goals__row--selected]="selected.key === goal.key">
+                        <th scope="row">
+                          <button type="button" class="goals__select" [attr.aria-current]="selected.key === goal.key ? 'true' : null"
+                            aria-controls="goal-detail" (click)="selectGoal(goal.key)">
+                            <span class="goals__meta"><span class="goals__key">{{ goal.key }}</span> · {{ goal.type === 'guardrail' ? 'Guardrail' : 'Outcome' }}</span>
+                            <span>{{ goal.title }}</span>
+                          </button>
+                        </th>
+                        <td>{{ goal.ownerName || teamMemberLabel(goal.owner) }}</td>
+                        <td class="goals__number"><ng-container *ngTemplateOutlet="count; context: { $implicit: related?.decisions?.length, partial: related?.partial }" /></td>
+                        <td class="goals__number"><ng-container *ngTemplateOutlet="count; context: { $implicit: related?.cards?.length, partial: related?.partial }" /></td>
+                        <td class="goals__meta">
+                          @if (goal.lastReport; as report) { {{ goalStateLabel(report.trend) }} } @else { No report }
+                        </td>
+                        <td>
+                          @if (goal.state === 'active' && goal.health; as health) {
+                            <sui-status-indicator [tone]="healthTone(health)" [label]="healthLabel(health)" [compact]="true" />
+                          } @else {
+                            <sui-status-indicator [tone]="goalStateTone(goal)" [label]="goalStateLabel(goal.state)" [compact]="true" />
+                          }
+                        </td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+
+              <aside id="goal-detail" class="goals__detail" aria-label="Goal details">
+                <app-goal-card [goal]="selected" [inspector]="true" (openDocument)="openDocument($event)">
+                  <div goalRelations class="goals__relations">
+                    @let related = links().get(selected.key);
+                    @if (related) {
+                      <ng-container *ngTemplateOutlet="relations; context: { $implicit: related.decisions, label: 'Decisions using this goal as a criterion' }" />
+                      <ng-container *ngTemplateOutlet="relations; context: { $implicit: related.cards, label: 'Linked task cards' }" />
+                      <ng-container *ngTemplateOutlet="relations; context: { $implicit: related.reports, label: 'Reports and briefings' }" />
+                      @if (related.partial) { <p class="goals__meta">More links may be available on the System Canvas.</p> }
+                    } @else if (related === null) {
+                      <p role="status">Goal links could not be loaded.</p>
+                      <button type="button" class="studio-button studio-button--secondary" (click)="retryLinks()">Reload links</button>
+                    } @else {
+                      <p role="status" class="goals__meta">Loading goal links…</p>
+                    }
+                    <div><button type="button" class="studio-button studio-button--primary" (click)="traceGoal(selected.key)">Trace on System Canvas</button></div>
+                  </div>
+                  @if (isOwner() && selected.state === 'draft') {
+                    <ng-container *ngTemplateOutlet="draftReview; context: { $implicit: selected }" />
+                  }
+                </app-goal-card>
+                @if (goalKey() === selected.key && project()?.id; as projectKey) {
+                  <app-version-history kind="goal" [objectId]="projectKey + ':' + selected.key" [refresh]="selected.revision" heading="Goal history" />
+                }
+              </aside>
+            </div>
+          } @else {
+            <p class="goals__empty">This project has no goals yet.</p>
+          }
+        }
+      }
     }
-  }
+  </div>
 </section>
 
+<ng-template #count let-value let-partial="partial">
+  @if (value !== null && value !== undefined) {
+    {{ value }}@if (partial) { <span aria-label="or more">+</span> }
+  } @else {
+    <span class="goals__meta" aria-label="Count unavailable">—</span>
+  }
+</ng-template>
+
+<ng-template #relations let-nodes let-label="label">
+  <section class="goals__relation" [attr.aria-label]="label">
+    <h3 class="studio-label">{{ label }} <span class="goals__count">{{ nodes.length }}</span></h3>
+    <ul>
+      @for (node of nodes; track node.id) {
+        <li>
+          @if (graph.target(projectId(), node); as target) {
+            <a [href]="graph.href(target, node)" (click)="graph.open(target, $event)">
+              @if (node.key && node.key !== node.title) { <span class="goals__key">{{ node.key }}</span> }
+              {{ node.title }}
+            </a>
+          } @else { {{ node.title }} }
+        </li>
+      } @empty {
+        <li class="goals__meta">None found</li>
+      }
+    </ul>
+  </section>
+</ng-template>
 
 <ng-template #draftReview let-goal>
   @if (reviewing() === goal.key) {

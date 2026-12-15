@@ -23,6 +23,8 @@ internal sealed class TeamDefinitionEditor(StudioDataRepository data, TeamMember
 {
     private static readonly TeamDefinition EmptyTeam = new(1, [], [], []);
     private static readonly TeamEditorOperation[] Operations = OperatorOperationCatalog.Operations
+        // AGT-5056 adds Design rights to the editor.
+        .Where(operation => operation.Id is not (OperatorOperationIds.DesignRuleChange or OperatorOperationIds.DesignReviewUi))
         .Select(operation => new TeamEditorOperation(operation.Id, operation.Title, !TeamDefinitionValidator.CanDelegate(operation.Id)))
         .Concat([
             new("dispatch.shadow.record", "Record a Shadow dispatch", false),

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "design-lead",
-  "revision": "2026.12.6",
+  "revision": "2026.12.7",
   "places": ["workspace", "project"],
   "title": "Design lead",
   "aspect": "design",
@@ -38,7 +38,9 @@
     "team-member.report.publish",
     "goal.draft",
     "team-member.proposal.draft",
-    "team-member.decision.request"
+    "team-member.decision.request",
+    "design.rule.change",
+    "design.review.ui"
   ],
   "model": {
     "thinking": "medium"
