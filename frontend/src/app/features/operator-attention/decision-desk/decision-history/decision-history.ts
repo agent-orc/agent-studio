@@ -1,11 +1,11 @@
 import { DatePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, TemplateRef, computed, effect, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, TemplateRef, computed, effect, inject, input, output } from '@angular/core';
 import { magazineHref } from '../../../../core/navigation/studio-route';
 import { DecisionActionService, receiptEffect, reopenDecisionReceipt } from '../decision-action.service';
 import { DecisionReceiptComponent } from '../decision-receipt/decision-receipt';
 import type { DecisionLink } from '../decision-detail';
 import { deliveryActionLabels } from '../decision-detail';
-import { DecisionHistory, type DecisionJournalEntry, type JournalDecision } from './decision-journal';
+import type { DecisionJournalEntry, JournalDecision } from './decision-journal';
 
 @Component({
   selector: 'app-decision-history',
@@ -15,16 +15,13 @@ import { DecisionHistory, type DecisionJournalEntry, type JournalDecision } from
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class DecisionHistoryComponent {
-  /** Changing this value reads the journal again. */
-  readonly reload = input(0);
   /** The receipt opened from a link stays visible even when the journal already lists it. */
   readonly opened = input<string | null>(null);
   readonly linkTemplate = input.required<TemplateRef<{ $implicit: DecisionLink; label?: string }>>();
   /** True once the journal read finished with no entries and no recent receipt to show. */
   readonly emptyChange = output<boolean>();
-  readonly entries = signal<readonly DecisionJournalEntry[] | null>(null);
-  readonly error = signal(false);
-  private readonly journal = inject(DecisionHistory);
+  readonly entries = input<readonly DecisionJournalEntry[] | null>(null);
+  readonly error = input(false);
   private readonly actions = inject(DecisionActionService);
   /** Only receipts with a recorded outcome count as answers; journal rows replace their receipts. */
   /** A receipt opened from a link that has no recorded outcome is named, not shown as an answer. */
@@ -40,22 +37,7 @@ export class DecisionHistoryComponent {
   readonly reopenReceipt = reopenDecisionReceipt;
 
   constructor() {
-    effect(onCleanup => {
-      this.reload();
-      this.publish(null, false);
-      const subscription = this.journal.read().subscribe({
-        next: entries => this.publish(entries.sort((a, b) =>
-          Date.parse(b.timeUtc) - Date.parse(a.timeUtc) || b.cursor - a.cursor), false),
-        error: () => this.publish(null, true),
-      });
-      onCleanup(() => subscription.unsubscribe());
-    });
     effect(() => this.emptyChange.emit(this.entries()?.length === 0 && !this.error() && !this.recentAnswers().length));
-  }
-
-  private publish(entries: readonly DecisionJournalEntry[] | null, error: boolean): void {
-    this.entries.set(entries);
-    this.error.set(error);
   }
 
   journalChoice(decision: JournalDecision): string {

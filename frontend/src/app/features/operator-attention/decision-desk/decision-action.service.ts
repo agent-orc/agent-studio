@@ -142,5 +142,5 @@ export function staleDecision(value: unknown): boolean {
 
 export function reopenDecisionReceipt(project: string, receipt: string): string {
   const params = new URLSearchParams({ decisionProject: project, decisionReceipt: receipt });
-  return '?' + params.toString() + '#/decision-desk';
+  return '?' + params.toString() + '#/decisions/log';
 }

@@ -1978,9 +1978,16 @@ export class App implements OnInit, OnDestroy {
       case 'decision-record':
         this.studioTabState.open(route);
         break;
-      case 'decision-desk':
-        this.studioTabState.open(route.view ? { kind: 'decision-desk', view: route.view } : { kind: 'decision-desk' });
+      case 'decision-desk': {
+        const params = new URLSearchParams(location.search);
+        // Old receipt URLs used the desk route and selected Answered from the query.
+        if (!route.view && params.get('decisionReceipt') && params.get('decisionProject')) {
+          this.studioTabState.open({ kind: 'decision-desk', view: 'log' });
+        } else {
+          this.studioTabState.open(route);
+        }
         break;
+      }
       case 'magazine': {
         const canonical = studioRouteForTab(route);
         if (canonical) replaceStudioRoute(canonical);

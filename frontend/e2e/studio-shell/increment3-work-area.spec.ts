@@ -168,10 +168,10 @@ test('Decisions has one hash route per tab and the old routes still open their c
   await open(page, '#/decisions/changes', 'decisions-area');
   await expect(page.getByTestId('decision-changes')).toBeVisible();
 
-  // The old routes keep their content: the full Decision Desk and a decision record.
+  // The old routes keep their content: the shared Decisions queue and a decision record.
   await open(page, '#/decision-desk', 'studio-view-title');
-  await expect(viewHeading(page, 'Decision Desk')).toBeVisible();
-  await expect(page.getByTestId('decisions-area')).toHaveCount(0);
+  await expect(viewHeading(page, 'Needs decision')).toBeVisible();
+  await expect(page.getByTestId('decisions-area')).toHaveAttribute('data-view', 'needs');
   await expect(page.getByTestId('studio-nav-decisions')).toHaveAttribute('aria-current', 'page');
   await open(page, '#/decisions/DEC-AGT-1', 'studio-view-title');
   await expect(page.getByTestId('studio-view-title')).toContainText('DEC-AGT-1');

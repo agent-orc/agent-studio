@@ -308,21 +308,14 @@
         }
       }
       @if (activeTab(); as tab) {
-        @if (tab.kind === 'decision-desk' && tab.view) {
+        @if (tab.kind === 'decision-desk') {
           @defer (on immediate) {
-            <app-decisions-area #decisionsArea [view]="tab.view" [allowed]="headerCockpit.shellAccess.operator()"
+            <app-decisions-area #decisionsArea [view]="tab.view ?? 'needs'" [allowed]="headerCockpit.shellAccess.operator()"
+                                (showLog)="onAreaView('log')"
                                 (openShortcuts)="attentionControl()?.toggle()"
                                 (openOwner)="attentionControl()?.act($event.item, $event.spec, $event.task)"
                                 (openLinkedTask)="attentionControl()?.followDecisionTask($event.task, $event.event)"
                                 (openStandingGrants)="attentionControl()?.openStandingGrants()" />
-          }
-        } @else if (tab.kind === 'decision-desk') {
-          @defer (on immediate) {
-            <app-decision-desk #decisionDesk [allowed]="headerCockpit.shellAccess.operator()"
-                               (openShortcuts)="attentionControl()?.toggle()"
-                               (openOwner)="attentionControl()?.act($event.item, $event.spec, $event.task)"
-                               (openLinkedTask)="attentionControl()?.followDecisionTask($event.task, $event.event)"
-                               (openStandingGrants)="attentionControl()?.openStandingGrants()" />
           }
         }
       }

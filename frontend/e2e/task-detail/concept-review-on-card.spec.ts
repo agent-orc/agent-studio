@@ -164,7 +164,8 @@ async function captureDesk(page: Page, concept: Planted, theme: Theme,
   } else {
     const row = page.getByTestId('decision-queue-row').filter({ hasText: concept.title });
     await expect(row).toBeVisible({ timeout: 60_000 });
-    await expect(row).toContainText('Concept review');
+    await expect(page.getByRole('region', { name: 'Human review', exact: true })
+      .getByRole('heading', { name: /Concept review/ })).toBeVisible();
     await row.click();
   }
   await expect(page.getByText(new RegExp(`Concept review\\s*·\\s*${concept.key}`)).first()).toBeVisible({ timeout: 30_000 });

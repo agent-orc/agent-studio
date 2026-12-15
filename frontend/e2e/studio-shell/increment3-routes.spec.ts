@@ -21,7 +21,7 @@ interface RouteCase {
 const PROJECT = 'PROJ-001';
 const ROUTES: readonly RouteCase[] = [
   { hash: '#/board', item: 'taskboard', title: /Board/ },
-  { hash: '#/decision-desk', item: 'decisions', title: /Decision Desk/ },
+  { hash: '#/decision-desk', item: 'decisions', title: /Decisions/ },
   // AGT-5020: the Work area views and the Decisions tabs.
   { hash: '#/overview', item: 'overview', title: /Overview/ },
   { hash: '#/projects', item: 'projects', title: /Projects/ },

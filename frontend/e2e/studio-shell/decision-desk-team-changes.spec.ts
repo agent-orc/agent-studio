@@ -53,6 +53,7 @@ test('a team change is pinned until the owner opens it and can be undone from it
 
   await openDesk(page, '/#/decision-desk');
   await expect(pinnedList).toHaveCount(0);
-  await page.getByText('Team changes', { exact: true }).click();
+  await page.getByTestId('studio-view-tab-log').click();
+  await page.getByRole('button', { name: 'Team changes', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Team changes', exact: true }).getByRole('link', { name: 'Hire Quinn' })).toBeVisible();
 });

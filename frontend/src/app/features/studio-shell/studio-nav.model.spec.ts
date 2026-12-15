@@ -28,7 +28,7 @@ describe('Increment 3 shell mapping (AGT-5019)', () => {
 
   it('gives Decisions one view tab per Increment 3 tab (AGT-5020)', () => {
     expect(studioNavItem('decisions').views.map(view => [view.id, view.label])).toEqual([
-      ['needs', 'Needs decision'], ['log', 'Log'], ['changes', 'Changes'], ['activity', 'Activity'],
+      ['needs', 'Needs decision'], ['log', 'Decision log'], ['changes', 'Changes'], ['activity', 'Activity'],
     ]);
   });
 
