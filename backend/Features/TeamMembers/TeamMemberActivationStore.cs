@@ -421,9 +421,9 @@ public sealed partial class TeamMemberActivationStore
         });
 
     public TeamMemberActivationV1 ChangeAttributes(string workspaceId, string teamMemberId,
-        TeamMemberAttributeChangeRequest request, HumanPrincipal owner)
+        TeamMemberAttributeChangeRequest request, HumanPrincipal owner, int? expectedRevision = null)
         => ChangeAttributes(workspaceId, teamMemberId, request, owner.User.Id,
-            () => _security.ConsumeTeamMemberActivationStepUp(owner), patch: false);
+            () => _security.ConsumeTeamMemberActivationStepUp(owner), patch: false, expectedRevision);
 
     internal TeamMemberActivationV1 ApplyApprovedChange(string workspaceId, string teamMemberId,
         TeamMemberOperatorChangeRequest request, string ownerId)
@@ -449,7 +449,7 @@ public sealed partial class TeamMemberActivationStore
             attributes.Thoroughness, attributes.SignalThreshold }.Count(value => value is not null) == 1;
 
     private TeamMemberActivationV1 ChangeAttributes(string workspaceId, string teamMemberId,
-        TeamMemberAttributeChangeRequest request, string ownerId, Action? stepUp, bool patch)
+        TeamMemberAttributeChangeRequest request, string ownerId, Action? stepUp, bool patch, int? expectedRevision = null)
     {
         _security.RequireTeamMemberOwner(ownerId);
         lock (_gate)
@@ -459,6 +459,8 @@ public sealed partial class TeamMemberActivationStore
             RequireNormalLifecycle(current);
             if (current.Steering is not null) throw SteeringReactivationRequired();
             if (current.State is TeamMemberStates.Inactive or TeamMemberStates.Retired) throw NotActive();
+            if (expectedRevision is not null && current.ActivationRevision != expectedRevision)
+                throw new SecurityOperationException(409, "team-member-settings-changed", "The member settings changed. Propose the change again.");
             if (request.Attributes is null || request.ResetModelCategory && request.Attributes.ModelCategory is not null)
                 throw new SecurityOperationException(400, "invalid-team-member-attributes",
                     "Provide attributes and either set or reset the model category.");

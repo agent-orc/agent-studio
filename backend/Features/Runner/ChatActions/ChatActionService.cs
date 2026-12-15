@@ -6,6 +6,7 @@ using AgentStudio.Orchestrator;
 using AgentStudio.Registry;
 using AgentStudio.Security;
 using AgentStudio.Tasks;
+using AgentStudio.TeamMembers;
 using static AgentStudio.Tasks.TaskEndpointHelpers;
 
 namespace AgentStudio.Runner;
@@ -29,7 +30,8 @@ public sealed class ChatActionService(
     ProjectDocsService docs,
     ILogger<ChatActionService> logger,
     TimeProvider? clock = null,
-    StudioDecisionStore? decisions = null)
+    StudioDecisionStore? decisions = null,
+    IServiceProvider? services = null)
 {
     /// <summary>An approval that never finished (backend stopped mid-way) is closed as failed after this.</summary>
     internal static readonly TimeSpan StaleApproval = TimeSpan.FromMinutes(10);
@@ -99,21 +101,28 @@ public sealed class ChatActionService(
             DocumentColumn(document) == DossierKinds.DraftColumn &&
             DossierKinds.Column(document.Kind, String(proposal.Args, "to")?.Trim(), String(proposal.Args, "to")?.Trim() ?? "") != DossierKinds.DraftColumn)
             return new("Use document.publish to publish a Draft.", "", true, false);
-        if (proposal.Kind == ChatActionKinds.GoalSet)
-        {
-            var key = String(proposal.Args, "goal")?.Trim();
-            if (string.IsNullOrEmpty(key) || !proposal.Args.TryGetProperty("changes", out var changes)
-                || changes.ValueKind != JsonValueKind.Object || !changes.EnumerateObject().Any())
-                return new("goal.set needs a goal key and proposed fields.", "", true, false);
-            return new(null, $"Changes goal {key} in {proposal.Project}.", true, false);
-        }
         return Validate(proposal, watchPath);
+    }
+
+    internal ChatActionProposal? PrepareMemberChange(ChatActionProposal proposal, string member)
+    {
+        try
+        {
+            return services?.GetRequiredService<ChatConfigurationChanges>().Prepare(proposal with { ProposedByMember = member });
+        }
+        catch (Exception error) when (error is JsonException or SecurityOperationException or IOException)
+        {
+            logger.LogDebug(error, "Could not prepare chat change {Proposal}.", proposal.Id);
+            return null;
+        }
     }
 
     private bool RecordChoice(ChatActionProposal proposal, string actor, string choice, DateTime now)
     {
         if (proposal.DecisionId is not { } id) return true;
-        if (decisions?.Read(id) is not { } record || record.Timeline[0].ChatProposal is not { Mode: "alone" } link
+        if (decisions?.Read(id) is not { } record || record.Timeline[0].ChatProposal is not { } link
+            || (link.Mode != TeamDecisionRight.Alone
+                && !(link.Mode == TeamDecisionRight.OwnerOnly && ChatActionKinds.IsConfigurationChange(proposal.Kind)))
             || link.ProposalId != proposal.Id || link.ContextKey != proposal.ContextKey) return false;
 
         decisions.ResolveOpen(id, StudioDecisionWriter.Step("chat-proposal-" + choice, now, choice, null, actor));
@@ -129,7 +138,15 @@ public sealed class ChatActionService(
             .GroupBy(item => item.TurnId, StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => (IReadOnlyList<ChatActionProposal>)group.ToArray(), StringComparer.Ordinal);
         if (proposals.Count == 0) return turns;
-        return turns.Select(turn => proposals.TryGetValue(turn.Id, out var own) ? turn with { Proposals = own } : turn).ToArray();
+        var attached = turns.Select(turn => proposals.TryGetValue(turn.Id, out var own) ? turn with { Proposals = own } : turn);
+        var directives = proposals.Values.SelectMany(items => items)
+            .Where(item => item.ComposerCommand is not null)
+            .SelectMany(item => new OrchestratorChatTurn[]
+            {
+                new() { Id = item.TurnId + "-user", Ts = item.CreatedAt, Text = item.ComposerCommand! },
+                new() { Id = item.TurnId, Ts = item.CreatedAt, Role = OrchestratorChatRoles.Orchestrator, Proposals = [item] },
+            }).ToArray();
+        return directives.Length == 0 ? attached.ToArray() : attached.Concat(directives).OrderBy(turn => turn.Ts).ToArray();
     }
 
     public ChatActionProposal? Find(string watchPath, string contextKey, string id) => store.Find(watchPath, contextKey, id);
@@ -144,16 +161,40 @@ public sealed class ChatActionService(
     {
         var existing = store.Find(watchPath, contextKey, id);
         if (existing is null) return new(StatusCodes.Status404NotFound, null, "proposal-not-found", "Unknown chat proposal.");
-        if (RefuseNonPerson(context) is { } personRefusal) return personRefusal with { Proposal = existing };
+        var configurationChange = ChatActionKinds.IsConfigurationChange(existing.Kind);
+        var refusalProposal = configurationChange ? null : existing;
+        if (RefuseNonPerson(context) is { } personRefusal) return personRefusal with { Proposal = refusalProposal };
         if (!Allowed(context, watchPath, projectName, existing.Kind))
-            return new(StatusCodes.Status403Forbidden, existing, "project-scope-denied",
+            return new(StatusCodes.Status403Forbidden, refusalProposal, "project-scope-denied",
                 "This account may not run this action in the project.");
+
+        if (configurationChange)
+        {
+            try
+            {
+                var security = context.RequestServices.GetRequiredService<AccessSecurityStore>();
+                ChatConfigurationChanges.RequireEditor(context, projectName, security);
+                if (existing.Status == ChatActionStatuses.Proposed)
+                {
+                    if (ChatConfigurationChanges.ExpectedPreview(existing) is not { } expected)
+                        return new(409, existing, "chat-preview-required", "Propose this change again to load an impact preview.");
+                    if (decisions?.ShownChatPreview(expected, StudioDecisionContext.ChangeActor(context).Identity, Now) is not { } shown)
+                        return new(409, existing, "chat-preview-required", "Load a current impact preview before approving.");
+                    if (shown.Blocked)
+                        return new(422, existing, "change-blocked", string.Join(" ", shown.Violations.Select(limit => limit.Message)));
+                }
+            }
+            catch (SecurityOperationException error)
+            {
+                return new(error.Status, null, error.Code, error.Message);
+            }
+        }
 
         var actor = OperatorEndpoints.Actor(context);
         var now = Now;
         var (current, won) = store.Update(watchPath, contextKey, id, proposal => proposal.Status switch
         {
-            ChatActionStatuses.Proposed when RecordChoice(proposal, actor, "approve", now) =>
+            ChatActionStatuses.Proposed when ChatActionKinds.IsConfigurationChange(proposal.Kind) || RecordChoice(proposal, actor, "approve", now) =>
                 proposal with { Status = ChatActionStatuses.Approved, DecidedAt = now, DecidedBy = actor },
             ChatActionStatuses.Approved when proposal.DecidedAt is { } decided && now - decided > StaleApproval =>
                 proposal with
@@ -174,7 +215,16 @@ public sealed class ChatActionService(
     {
         var actor = OperatorEndpoints.Actor(context);
         var now = Now;
-        if (store.Find(watchPath, contextKey, id) is { DecisionId: not null } member && RefuseNonPerson(context) is { } refusal)
+        var found = store.Find(watchPath, contextKey, id);
+        if (found is not null && ChatActionKinds.IsConfigurationChange(found.Kind))
+        {
+            try
+            {
+                ChatConfigurationChanges.RequireEditor(context, found.Project, context.RequestServices.GetRequiredService<AccessSecurityStore>());
+            }
+            catch (SecurityOperationException error) { return new(error.Status, null, error.Code, error.Message); }
+        }
+        else if (found is { DecisionId: not null } member && RefuseNonPerson(context) is { } refusal)
             return refusal with { Proposal = member };
         var (current, won) = store.Update(watchPath, contextKey, id, proposal => proposal.Status == ChatActionStatuses.Proposed
             && RecordChoice(proposal, actor, "reject", now)
@@ -201,6 +251,8 @@ public sealed class ChatActionService(
     {
         var current = store.Find(watchPath, contextKey, id);
         if (current is null) return new(StatusCodes.Status404NotFound, null, "proposal-not-found", "Unknown chat proposal.");
+        if (ChatActionKinds.IsConfigurationChange(current.Kind))
+            return new(409, null, "not-undoable", "Use the editor to review a new change.");
         if (current.UndoneAt is not null) return new(StatusCodes.Status200OK, current);
         if (!current.Undoable || current.Status != ChatActionStatuses.Executed || string.IsNullOrWhiteSpace(current.ResultId))
             return new(StatusCodes.Status409Conflict, current, "undo-unavailable", "Only an executed draft action can be undone.");
@@ -251,6 +303,8 @@ public sealed class ChatActionService(
         HttpContext context, string projectName, string watchPath, string contextKey,
         ChatDirectiveActionRequest request, CancellationToken ct)
     {
+        if (request.Kind == ChatActionKinds.TeamEdit)
+            return ProposeRightChange(context, projectName, watchPath, contextKey, request);
         if (request.Kind == ChatActionKinds.DocumentPublish)
             return ProposeForPerson(context, projectName, watchPath, contextKey, request);
         if (request.Kind != ChatActionKinds.CardCreate)
@@ -338,13 +392,42 @@ public sealed class ChatActionService(
         return new(StatusCodes.Status200OK, proposal);
     }
 
+    private ChatActionOutcome ProposeRightChange(HttpContext context, string project, string watchPath, string contextKey,
+        ChatDirectiveActionRequest request)
+    {
+        try
+        {
+            ChatConfigurationChanges.RequireEditor(context, project, context.RequestServices.GetRequiredService<AccessSecurityStore>());
+            var command = String(request.Args, "command")?.Trim() ?? "";
+            var parts = command.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (command.Length > 300 || parts is not ["/grant", _, _, ..] and not ["/revoke", _, _]
+                || parts.Length > 4 || !parts[1].StartsWith('@'))
+                return new(400, null, "invalid-right-directive", "Use /grant @handle <operation> [mode] or /revoke @handle <operation>.");
+            var args = JsonSerializer.SerializeToElement(new
+            {
+                action = parts[0][1..], handle = parts[1], operation = parts[2], mode = parts.Length == 4 ? parts[3] : null,
+            }, JsonOptions);
+            var turn = "team-edit-" + Guid.NewGuid().ToString("N");
+            var proposal = NewProposal(project, contextKey, turn, new(ChatActionKinds.TeamEdit, args, "", null), 0)
+                with { Origin = ChatActionOrigins.Directive, ComposerCommand = command };
+            proposal = context.RequestServices.GetRequiredService<ChatConfigurationChanges>().Prepare(proposal, directive: true);
+            store.Add(watchPath, contextKey, [proposal]);
+            return new(200, proposal);
+        }
+        catch (SecurityOperationException error) { return new(error.Status, null, error.Code, error.Message); }
+        catch (IOException) { return new(503, null, "studio-data-unavailable", "The team could not be loaded from Studio data."); }
+    }
+
     private async Task<ChatActionOutcome> ExecuteAsync(
         HttpContext context, string projectName, string watchPath, ChatActionProposal approved, string actor,
         CancellationToken ct)
     {
         // The state may have changed since the proposal was written; check again.
-        var check = approved.DecisionId is null ? Validate(approved, watchPath) : ValidateMemberProposal(approved, watchPath);
+        var check = ChatActionKinds.IsConfigurationChange(approved.Kind)
+            ? new ActionCheck(null, approved.Effect, true, false)
+            : approved.DecisionId is null ? Validate(approved, watchPath) : ValidateMemberProposal(approved, watchPath);
         IResult result;
+        string? failureCode = null;
         ExecutedTarget? target = null;
         if (check.Error is { } error)
         {
@@ -355,6 +438,11 @@ public sealed class ChatActionService(
             try
             {
                 (result, target) = await DispatchAsync(context, projectName, watchPath, approved, ct).ConfigureAwait(false);
+            }
+            catch (SecurityOperationException refusal)
+            {
+                failureCode = refusal.Code;
+                result = Results.Json(new { error = refusal.Code, message = refusal.Message }, statusCode: refusal.Status);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
@@ -367,6 +455,16 @@ public sealed class ChatActionService(
         var status = (result as IStatusCodeHttpResult)?.StatusCode ?? StatusCodes.Status200OK;
         var succeeded = status is >= 200 and < 300;
         var now = Now;
+        // The editor refused before writing. Leave the proposal available after verification.
+        if (failureCode == "step-up-required")
+        {
+            var (pending, _) = store.Update(watchPath, approved.ContextKey, approved.Id, proposal =>
+                proposal.Status == ChatActionStatuses.Approved
+                    ? proposal with { Status = ChatActionStatuses.Proposed, DecidedAt = null, DecidedBy = null } : null);
+            return new(status, pending, failureCode, ErrorText(result, status));
+        }
+        if (succeeded && ChatActionKinds.IsConfigurationChange(approved.Kind))
+            RecordChoice(approved, actor, "approve", now);
         var (settled, _) = store.Update(watchPath, approved.ContextKey, approved.Id, proposal =>
             proposal.Status != ChatActionStatuses.Approved
                 ? null
@@ -388,7 +486,7 @@ public sealed class ChatActionService(
                 + $"proposal {settled.Id}: {settled.Effect}", ct).ConfigureAwait(false);
             return new(StatusCodes.Status200OK, settled);
         }
-        return new(status is >= 400 ? status : StatusCodes.Status409Conflict, settled, "action-failed", settled.Error);
+        return new(status is >= 400 ? status : StatusCodes.Status409Conflict, settled, failureCode ?? "action-failed", settled.Error);
     }
 
     private sealed record ExecutedTarget(string? Key, string? Id, string? Path = null);
@@ -399,6 +497,12 @@ public sealed class ChatActionService(
         var services = context.RequestServices;
         var record = projects.FindByStorageLocation(watchPath);
         var args = proposal.Args;
+        if (ChatActionKinds.IsConfigurationChange(proposal.Kind))
+        {
+            var reason = $"Approved in chat turn {proposal.TurnId}"
+                + (proposal.ProposedByMember is { } member ? $", proposed by {member}." : ".");
+            return (services.GetRequiredService<ChatConfigurationChanges>().Save(context, proposal, reason, Now), null);
+        }
         switch (proposal.Kind)
         {
             case ChatActionKinds.CardCreate:
@@ -632,6 +736,8 @@ public sealed class ChatActionService(
     /// <summary>The permission of the board route each kind runs through.</summary>
     internal static string PermissionFor(string kind) => kind switch
     {
+        ChatActionKinds.GoalSet or ChatActionKinds.MemberModelSet or ChatActionKinds.AgentRuleSet or ChatActionKinds.TeamEdit
+            => IamPermissions.WorkspaceAdminister,
         ChatActionKinds.CardContinue => IamPermissions.ProjectRunsOperate,
         ChatActionKinds.DossierDocument => IamPermissions.ProjectDocsWrite,
         ChatActionKinds.DocumentCreate or ChatActionKinds.DocumentPublish or ChatActionKinds.DocumentMove

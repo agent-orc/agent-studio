@@ -30,6 +30,11 @@ public static class ChatActionKinds
     public const string DocumentMove = "document.move";
 
     internal const string GoalSet = "goal.set";
+    internal const string MemberModelSet = "member.model.set";
+    internal const string AgentRuleSet = "agent-rule.set";
+    internal const string TeamEdit = "team.edit";
+
+    internal static bool IsConfigurationChange(string kind) => kind is GoalSet or MemberModelSet or AgentRuleSet or TeamEdit;
 
     // Member proposals use the team decision coordinator. Studio chat keeps its existing kinds.
     internal static readonly IReadOnlyDictionary<string, string> MemberOperations = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -42,6 +47,9 @@ public static class ChatActionKinds
         [DocumentPublish] = OperatorOperationIds.DossierPublish,
         [DocumentMove] = OperatorOperationIds.DossierMove,
         [GoalSet] = OperatorOperationIds.GoalChange,
+        [MemberModelSet] = OperatorOperationIds.TeamMemberChangeRequest,
+        [AgentRuleSet] = OperatorOperationIds.CatalogueChange,
+        [TeamEdit] = TeamMembers.TeamAuthority.Edit,
     };
 
     public static readonly IReadOnlyList<string> All =
@@ -114,6 +122,14 @@ public sealed record ChatActionProposal
     public string? Error { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? DecisionId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? ImpactPreview { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ChangeBaseVersion { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProposedByMember { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ComposerCommand { get; init; }
     public DateTime? UndoneAt { get; init; }
     public string? UndoneBy { get; init; }
 }

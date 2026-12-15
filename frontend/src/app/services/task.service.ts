@@ -3387,10 +3387,11 @@ export class TaskService {
    * Approve executes the action as the calling person through the board's
    * own route; a repeated approval returns the stored outcome.
    */
-  decideChatActionProposal(contextKey: string, proposalId: string, decision: 'approve' | 'reject' | 'undo') {
+  decideChatActionProposal(contextKey: string, proposalId: string, decision: 'approve' | 'reject' | 'undo',
+    headers: Record<string, string> = {}) {
     return this.http.post<import('../features/orchestrator').ChatActionResponse>(
       `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/proposals/${encodeURIComponent(proposalId)}/${decision}`,
-      {},
+      {}, { headers },
     );
   }
 
@@ -3401,7 +3402,7 @@ export class TaskService {
    */
   runChatDirectiveAction(
     contextKey: string,
-    body: { kind: 'card.create'; args: Record<string, unknown>; rationale?: string | null },
+    body: { kind: 'card.create' | 'team.edit'; args: Record<string, unknown>; rationale?: string | null },
   ) {
     return this.http.post<import('../features/orchestrator').ChatActionResponse>(
       `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/actions`,

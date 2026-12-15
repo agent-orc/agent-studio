@@ -36,20 +36,26 @@ public sealed class ChatMemberProposals
             if (action.Error is not null || action.Kind is null ||
                 !ChatActionKinds.MemberOperations.TryGetValue(action.Kind, out var operation)) continue;
 
-            var proposal = actions.NewProposal(project, contextKey, reply.Id, action, index);
-            var check = actions.ValidateMemberProposal(proposal, watchPath);
+            var raw = actions.NewProposal(project, contextKey, reply.Id, action, index);
+            var watched = ChatActionKinds.IsConfigurationChange(raw.Kind);
+            var proposal = watched ? actions.PrepareMemberChange(raw, ChatRecipient.FromMember(member).Handle) : raw;
+            var check = watched ? null : actions.ValidateMemberProposal(raw, watchPath);
+            var valid = proposal is not null && check?.Error is null;
+            var effect = check?.Effect ?? proposal?.Effect ?? "";
             var decision = coordinator.Propose(new(Scope(context), member, operation,
-                new(proposal.Id, proposal.Kind, proposal.Args, proposal.Rationale, check.Effect), contextKey, cardKey, runId,
-                check.Error is null));
-            if (check.Error is not null || decision is null) continue;
+                new(raw.Id, raw.Kind, raw.Args, raw.Rationale, effect), contextKey, cardKey, runId, valid));
+            if (!valid || decision is null || proposal is null) continue;
             switch (decision.Mode)
             {
                 case TeamDecisionRight.Alone:
+                case TeamDecisionRight.OwnerOnly when watched:
                     approvals.Add(proposal with
                     {
-                        DecisionId = decision.DecisionId, Effect = check.Effect,
-                        RequiresApproval = true, Undoable = check.Undoable,
+                        DecisionId = decision.DecisionId, Effect = effect,
+                        RequiresApproval = true, Undoable = check?.Undoable ?? false,
                     });
+                    if (decision.Mode == TeamDecisionRight.OwnerOnly)
+                        references.Add(new(decision.DecisionId, decision.Mode, decision.LeadHandle));
                     break;
                 case TeamDecisionRight.UpwardOnly:
                 case TeamDecisionRight.OwnerOnly:
@@ -77,19 +83,28 @@ public sealed class ChatMemberProposals
         };
     }
 
-    internal OrchestratorChatTurn Present(OrchestratorChatTurn turn, bool owner) =>
-        turn.Decisions is null ? turn : turn with
+    internal OrchestratorChatTurn Present(OrchestratorChatTurn turn, bool owner)
+    {
+        if (turn.Decisions is null) return turn;
+        var ownerChanges = (turn.Proposals ?? []).Where(proposal => proposal.ImpactPreview is not null)
+            .Select(proposal => proposal.DecisionId).ToHashSet(StringComparer.Ordinal);
+        return turn with
         {
-            Decisions = turn.Decisions.Select(reference =>
-                reference.Mode == TeamDecisionRight.OwnerOnly && decisions.Read(reference.Id) is { } record
-                    ? reference with
-                    {
-                        Question = owner ? record.Question : null,
-                        Choice = record.Choice,
-                        Options = owner && record.Status == StudioDecisionStatuses.Open ? record.Options : null,
-                    }
-                    : reference).ToArray(),
+            Proposals = owner ? turn.Proposals : turn.Proposals?.Where(proposal =>
+                !ownerChanges.Contains(proposal.DecisionId) || !turn.Decisions.Any(reference =>
+                    reference.Id == proposal.DecisionId && reference.Mode == TeamDecisionRight.OwnerOnly)).ToArray(),
+            Decisions = turn.Decisions.Where(reference => !owner || !ownerChanges.Contains(reference.Id))
+                .Select(reference =>
+                    reference.Mode == TeamDecisionRight.OwnerOnly && decisions.Read(reference.Id) is { } record
+                        ? reference with
+                        {
+                            Question = owner ? record.Question : null,
+                            Choice = record.Choice,
+                            Options = owner && record.Status == StudioDecisionStatuses.Open ? record.Options : null,
+                        }
+                        : reference).ToArray(),
         };
+    }
 
     private static TeamScope Scope(ChatRecipientContext context) => new(context.Project.WorkspaceId, context.Project.Id);
 }

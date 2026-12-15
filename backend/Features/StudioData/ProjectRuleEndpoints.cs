@@ -28,9 +28,15 @@ public static class ProjectRuleEndpoints
                 var owner = AccessSecurityEndpoints.RequireHuman(context, security);
                 var project = projects.FindByIdOrDisplayName(projectName)
                     ?? throw new SecurityOperationException(404, "not-found", $"Unknown project '{projectName}'");
-                try { return Results.Ok(data.WriteRule(project, id, body, owner.User, time.GetUtcNow().UtcDateTime, versions)); }
-                catch (IOException ex) { throw new SecurityOperationException(409, "project-rule-write-failed", ex.Message); }
+                return Write(project, id, body, data, owner.User, time.GetUtcNow().UtcDateTime, versions);
             }))
             .RequireStudioRole(StudioRoles.Owner);
+    }
+
+    internal static IResult Write(ProjectRecord project, string id, SetProjectRuleRequest body, StudioProjectData data,
+        StudioUser owner, DateTime at, StudioDecisionStore? versions, string? reason = null)
+    {
+        try { return Results.Ok(data.WriteRule(project, id, body, owner, at, versions, reason)); }
+        catch (IOException ex) { throw new SecurityOperationException(409, "project-rule-write-failed", ex.Message); }
     }
 }

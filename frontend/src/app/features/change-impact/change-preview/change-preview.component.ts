@@ -20,7 +20,10 @@ export class ChangePreviewComponent {
   private readonly http = inject(HttpClient);
   readonly request = input.required<ChangePreviewRequest>();
   readonly confirmLabel = input('Save');
+  readonly cancelLabel = input('Cancel');
+  readonly embedded = input(false);
   readonly busy = input(false);
+  readonly confirmDisabled = input(false);
   readonly confirmed = output<string>();
   readonly cancelled = output<void>();
   protected readonly preview = signal<ChangePreview | null>(null);
@@ -44,7 +47,7 @@ export class ChangePreviewComponent {
   protected retry(): void { this.attempt.update(value => value + 1); }
 
   protected confirm(preview: ChangePreview): void {
-    if (!preview.blocked && !this.busy()) this.confirmed.emit(preview.id);
+    if (!preview.blocked && !this.busy() && !this.confirmDisabled()) this.confirmed.emit(preview.id);
   }
 }
 

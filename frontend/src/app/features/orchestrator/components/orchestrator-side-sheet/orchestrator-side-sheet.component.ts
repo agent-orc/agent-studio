@@ -979,9 +979,14 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
     const text = event.text.trim();
     if (!text) return;
 
-    // The bug directive uses the active project and appends to this chat's events.
-    if (text === '/bug' || text.startsWith('/bug ') || text.startsWith('/bug\n')) {
-      this.handleBugDirective(text, proj, contextKey);
+    if (/^\/(bug|grant|revoke)(?:\s|$)/.test(text)) {
+      const { handleComposerDirective } = await import('./orchestrator-side-sheet.lazy');
+      handleComposerDirective(text, proj, contextKey, this.watchPaths(), this.jobService, this.timeline,
+        this.bugEventTargets, this.chatActivity, error => {
+          if (this.contextKey() !== contextKey) return;
+          if (error) this.errorMsg.set(error);
+          else this.refreshChat(true, true);
+        });
       return;
     }
 
@@ -1058,28 +1063,6 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
     const settle = () => this.timeline.updateTurns(turn.contextKey, local => settleLocalTurns(turn, local));
     if (this.contextKey() === turn.contextKey) this.refreshChat(true, false, settle);
     else settle();
-  }
-
-  /**
-   * Slice E: file `/bug <description>` as a `0-backlog` card with `taskType=bug`
-   * through the chat action route (CH-7), so it goes through triage. Hashtags
-   * at the start of a description line become workspace tag ids.
-   */
-  private handleBugDirective(text: string, project: string, contextKey: string): void {
-    void import('./orchestrator-side-sheet.lazy').then(({ handleBugDirective }) => {
-      handleBugDirective({
-        text,
-        project, contextKey,
-        watchPaths: this.watchPaths(),
-        jobService: this.jobService,
-        appendUser: (id, ts, body) => this.timeline.updateTurns(contextKey, current => [
-          ...current, { id, ts, role: 'user', text: body }
-        ]),
-        appendEvent: item => this.timeline.appendEvent(contextKey, item),
-        addTarget: (eventId, jobId, watchPath) =>
-          this.bugEventTargets.set(eventId, { jobId, watchPath }),
-      });
-    });
   }
 
   /**

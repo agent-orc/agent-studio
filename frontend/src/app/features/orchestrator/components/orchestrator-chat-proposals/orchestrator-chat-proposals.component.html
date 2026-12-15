@@ -36,7 +36,21 @@
             (addToContext)="attachDocument($event)" />
         }
 
-        @if (proposal.status === 'proposed' || canUndo(proposal) || canOpen(proposal)) {
+        @if (proposal.status === 'proposed' && proposal.impactPreview) {
+          @if (proposal.kind === 'goal.set') {
+            <pre class="proposal__change">{{ proposal.args['changes'] | json }}</pre>
+          } @else if (proposal.kind === 'agent-rule.set') {
+            <pre class="proposal__change">{{ proposal.args['markdown'] }}</pre>
+          } @else if (proposal.kind === 'team.edit' && proposal.origin === 'model') {
+            <pre class="proposal__change">{{ proposal.args['definition'] | json }}</pre>
+          }
+          @if (verifying() === proposal.id) {
+            <app-owner-step-up (verified)="verified(proposal.id)" />
+          }
+          <app-change-preview [request]="proposal.impactPreview!" confirmLabel="Approve" cancelLabel="Reject"
+            [embedded]="true" [busy]="busy() !== null" [confirmDisabled]="verifying() === proposal.id"
+            (confirmed)="decide(proposal, 'approve', $event)" (cancelled)="decide(proposal, 'reject')" />
+        } @else if (proposal.status === 'proposed' || canUndo(proposal) || canOpen(proposal)) {
           <div class="proposal__actions" role="group" [attr.aria-label]="title(proposal) + ' actions'">
             @if (proposal.status === 'proposed') {
               <button type="button" class="btn btn--primary"

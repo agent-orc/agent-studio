@@ -825,7 +825,9 @@ arguments, context and run ID. The names are `card.create` in Backlog →
 `team-member.proposal.draft`, `card.continue` → `card.steer`, `card.move` →
 `card.requeue`, `dossier.document` → `dossier.set`, `document.create` →
 `dossier.create`, `document.publish` → `dossier.publish`, `document.move` →
-`dossier.move` and `goal.set` → `goal.change`. A draft publish uses
+`dossier.move`, `goal.set` → `goal.change`, `member.model.set` →
+`team-member.change-request`, `agent-rule.set` → `catalogue.change`, and
+`team.edit` → `team.edit`. A draft publish uses
 `document.publish`, including when the proposed effect is a lifecycle move.
 Goal proposals use `args.goal` for the key and `args.changes` for the fields.
 
@@ -842,7 +844,9 @@ through `POST /api/decision-records/{id}/resolve-chat-proposal` with
 choice and returns the decision record. Repeating the same choice succeeds,
 a different settled choice returns 409, an invalid choice returns 400, an
 unavailable record returns 404, and the handler requires an Owner session
-and workspace administration. The goal save path follows in AGT-5101.
+and workspace administration. Configuration changes use the confirmation
+described below. The decision-record route replies with `409 chat-preview-required`
+for those changes.
 
 A People partner reply can carry `people-partner` references to the open
 monthly review records from the selected team. Their existing Team workflow
@@ -854,6 +858,44 @@ carry the same payload. Owner options are only sent with the Owner's HTTP
 reply or transcript. Member answer text is streamed as completed messages
 after stripping proposal blocks. Older turns have no decision references and
 Studio turns keep the CH-7 behavior.
+
+### Approving configuration changes in Studio chat (AGT-5101)
+
+Owner option A uses the [ordinary save paths](../system/contracts/studio-data-repository.md)
+with the existing impact preview and change records. Member arguments name a
+goal key and proposed fields (`goal`, `changes`), a member and model category
+(`member`, `modelCategory`), an existing project rule and full text (`rule`,
+`markdown`), or a full project team `definition`. The chat context supplies
+the project. The coordinator decides which proposals reach the approval
+flow. For a configuration change routed to the Owner, the approval is shown
+on the authenticated Owner's transcript and synchronous reply. Other
+viewers and shared events carry the waiting reference.
+
+An approval proposal's optional `impactPreview` is the body the chat sends to
+`POST /api/changes/preview`, including `chatProposalId`. The chat shows the
+consequences before rendering Approve and disables it for a fixed limit.
+Approve sends the returned `id` in `X-Change-Preview` to the existing proposal
+approve route. A different, missing or expired preview returns
+`409 chat-preview-required`. The preview must match the proposal and approving
+person. A fixed limit returns `422 change-blocked` with the validator's message.
+The same save handlers used by the goal and rule editors, member attributes
+and Team page retain their validation and concurrency checks. The change
+record names the signed-in person and the chat turn, plus the proposing member
+when applicable. Model changes retain the member attributes editor's
+second-factor check. Goal and rule edits publish to the installation data
+repository.
+
+`/grant @handle <operation> [mode]` and `/revoke @handle <operation>` prepare a
+project team edit without calling a model. The composer posts
+`{ kind: "team.edit", args: { command } }` to the existing chat actions route,
+which returns a proposed edit and attaches it to the transcript. With no
+mode, an ordinary operation goes to the Owner, and `team.hire` and `team.edit`
+use `alone`, subject to the team-top check. Current and previous handles are
+accepted for members of the project team. Grant replaces that member's
+existing right for the operation and revoke removes it. Malformed commands
+return 400. Preparing or confirming a rights edit requires a human Owner
+session with team editor permission and a valid CSRF token, otherwise the
+request returns 403. The Team page validator controls publication.
 
 ### Document Drafts (CH-8)
 
