@@ -310,3 +310,22 @@ An open `team-hire-approval` step includes `teamHireApproval` with the team, sho
 An open `people-partner-proposal` step includes `memberProposal` with the member, its team, the proposal kind and change and who decides it (`addressedTo`). The team editor's `/proposals/{id}/accept` and `/decline` routes settle it ([People partner review](people-partner-review.md#proposals)); a retirement closes the member's open proposals with `choice: "withdrawn"`.
 
 The Owner sends `choice: "undo"` with the current `expectedSteps` and a reason to the existing override endpoint. Undo retires a hire, restores a retirement with its instance identity and notes, or restores the previous team version. Undoing a retirement also restores the team files its handover rewrote (`before.handover`) where they are unchanged since; moved goals and copied notes stay with their new holders. A later team version or incompatible member lifecycle change returns 409. Retrying the same override returns the existing override record.
+
+### Design decision records
+
+The initial `design-review-grounds` step includes `designGrounds` with
+`decisionKind`, `resultSha` and `shadow`. A `design.review.ui` record
+supplies `verdict`, `rules` (ID and statement), `screenshots` (paths
+relative to the card's results directory), and `references` (matching
+repository images and the screenshots each covers). A `design.rule.change`
+record supplies the repository-relative design-directory patch as `diff`.
+Older records omit this optional object.
+
+A waiver records `ruleId` and the reason on the deciding step and outcome.
+The Owner can answer an open active design decision after its team outcome
+has referred it to the owner using `POST /api/decision-records/{id}/override`.
+Use the current timeline count as `expectedSteps` and send `choice` and
+`reason` as for a settled decision. For `waive`, also send `ruleId` from
+the record's cited rules. An invalid rule yields HTTP 400
+`invalid-design-waiver`. A successful reply returns the updated Decision
+Record. Acceptance reads that record for the same delivery.

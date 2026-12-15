@@ -3,7 +3,7 @@ using AgentStudio.TeamMembers;
 
 namespace AgentStudio.DecisionRecords;
 
-internal sealed record DecisionOverrideRequest(int ExpectedSteps, string? Choice, string? Reason);
+internal sealed record DecisionOverrideRequest(int ExpectedSteps, string? Choice, string? Reason, string? RuleId = null);
 
 public sealed partial class StudioDecisionStore
 {
@@ -20,7 +20,7 @@ public sealed partial class StudioDecisionStore
         if (existing.ExecuteScalar() is string body)
         {
             var saved = System.Text.Json.JsonSerializer.Deserialize<StudioDecisionStep>(body, Json)!;
-            return saved.Choice == step.Choice && saved.Reasons == step.Reasons
+            return saved.Choice == step.Choice && saved.Reasons == step.Reasons && saved.RuleId == step.RuleId
                 && saved.Deciders[0].Identity == step.Deciders[0].Identity;
         }
 
