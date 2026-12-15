@@ -35,6 +35,9 @@
     "environment-health": [
       "features/environment-health/index.ts"
     ],
+    "focus-graph": [
+      "features/focus-graph/index.ts"
+    ],
     "flow-health": [
       "features/flow-health/index.ts"
     ],

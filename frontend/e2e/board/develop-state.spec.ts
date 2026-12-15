@@ -38,11 +38,14 @@ for (const state of states) {
         expect(colors.actual).toBe(colors.expected);
         expect(colors.background).not.toBe('rgba(0, 0, 0, 0)');
         if (state.count) {
-          await indicator.focus();
-          await expect(page.getByRole('tooltip')).toContainText('FixtureTests.Concurrent · held · ends 2026-11-27');
-          await expect(page.getByRole('tooltip')).toContainText('ReviewTests.Mixed · report-only');
-          await page.keyboard.press('Escape');
-          await page.keyboard.press('Tab');
+          const more = page.getByTestId('studio-topbar-more');
+          if (width === 390) await more.click();
+          await expect(indicator).toBeVisible();
+          await indicator.hover();
+          const developTooltip = page.getByRole('tooltip').filter({ hasText: 'last green develop SHA' });
+          await expect(developTooltip).toContainText('FixtureTests.Concurrent · held · ends 2026-11-27');
+          await expect(developTooltip).toContainText('ReviewTests.Mixed · report-only');
+          if (width === 390) await more.click();
         }
         await expect(page.locator('html')).toHaveAttribute('data-studio-theme', theme);
         const collisions = await page.getByTestId('studio-titlebar').evaluate(element => {

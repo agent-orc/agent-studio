@@ -17,9 +17,11 @@ when a previous GitHub Release exists; the first release records
 out revision and runs the same probes. Nightly Docker images are built locally
 and the installer runs in offline mode.
 
-The native probe is `setup-e2e-probe.sh` with `SETUP_E2E_RELEASE_DIR`. It serves
-the candidate release on loopback and runs its `install.sh`, then uses real
-candidate binaries, a fake `systemctl`, a fake Codex CLI, and a join
+The native and Docker probe hosts need Node.js for the shared loopback port
+allocator. The native probe is `setup-e2e-probe.sh` with
+`SETUP_E2E_RELEASE_DIR`. It serves the candidate release on loopback and runs
+its `install.sh`, then uses real candidate binaries, a fake `systemctl`, a fake
+Codex CLI, and a join
 token held in a private temporary file. Its default remote is a temporary bare
 repository served by `git daemon` on loopback. The daemon and repository are
 removed afterward. The probe checks Git read and startup push capability,

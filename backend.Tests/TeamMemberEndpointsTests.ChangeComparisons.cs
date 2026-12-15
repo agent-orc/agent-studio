@@ -110,6 +110,10 @@ public sealed partial class TeamMemberEndpointsTests
         Assert.All(calls, call => Assert.Equal(("claude", "claude-sonnet-4-5", "medium"), (call.Cli, call.Model, call.ThinkingLevel)));
         // The judge's input leaves the compared text out, so it cannot tell which version a result used.
         Assert.Contains(ChangeComparisonCases.LeftOut, calls[2].Prompt, StringComparison.Ordinal);
+        Assert.Contains("Step: team member run", calls[2].Prompt, StringComparison.Ordinal);
+        Assert.Contains("Result of the old instructions", calls[2].Prompt, StringComparison.Ordinal);
+        Assert.Contains("Result of the new instructions", calls[2].Prompt, StringComparison.Ordinal);
+        Assert.Contains("RESULT B>>>", calls[2].Prompt, StringComparison.Ordinal);
         Assert.DoesNotContain(oldText.TrimEnd('\n'), calls[2].Prompt, StringComparison.Ordinal);
         Assert.DoesNotContain(newText.TrimEnd('\n'), calls[2].Prompt, StringComparison.Ordinal);
 
