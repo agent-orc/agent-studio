@@ -8,7 +8,7 @@ import { TaskState, type TaskInfo } from '../../../../models/task.model';
 import { laneName, laneTone } from '../../../../models/lane-presentation';
 import { laneAge, openTasksIn } from '../../../../models/work-lanes';
 import { cliTypeLabel } from '../../../../services/format.util';
-import { TaskService } from '../../../../services/task.service';
+import { WorkspaceScopeService } from '../../../../services/workspace-scope.service';
 import { taskReference } from '../../../work-area';
 import {
   completedOnDay, completedSince, deployNumber, formatUtc, liveDeploy, readyOldestFirst, recentlyCompleted, shortSha, studioInstallation,
@@ -46,13 +46,15 @@ const DEVELOP_LABEL: Record<string, string> = { green: 'Green', running: 'Verify
 export class RunDevelopmentComponent {
   readonly view = input.required<'overview' | 'completed'>();
 
-  private readonly tasks = inject(TaskService);
+  /** AGT-5115: cards and develop states of the header's workspace; production is the Studio installation. */
+  private readonly scope = inject(WorkspaceScopeService);
   private readonly clock = toSignal(timer(0, 60_000).pipe(map(() => Date.now())), { initialValue: Date.now() });
 
   private readonly http = inject(HttpClient);
   protected readonly matrix = runRead(this.http.get<RunMatrix>('/api/deploy/matrix'));
   protected readonly developStates = runRead(this.http.get<DevelopStateRow[]>('/api/develop-states'));
-  protected readonly developRows = computed(() => readValue(this.developStates()) ?? []);
+  protected readonly developRows = computed(() => (readValue(this.developStates()) ?? [])
+    .filter(row => this.scope.includes(row.project)));
   protected readonly production = computed(() => studioInstallation(readValue(this.matrix())));
   protected readonly deployRecords = runRead(recentDeployRecords(this.http));
   protected readonly currentDeploy = computed(() =>
@@ -63,14 +65,14 @@ export class RunDevelopmentComponent {
   protected readonly decisionStep = computed(() => this.currentDeploy()?.steps?.find(
     step => step.name.toLowerCase() === 'decision'));
 
-  protected readonly inProgress = computed(() => this.tasks.grouped().progress ?? []);
-  protected readonly autoReview = computed(() => this.tasks.grouped().autoReview ?? []);
-  protected readonly running = computed(() => openTasksIn(this.tasks.grouped(), [TaskState.Progress, TaskState.AutoReview]));
-  protected readonly ready = computed(() => readyOldestFirst(this.tasks.grouped()));
+  protected readonly inProgress = computed(() => this.scope.grouped().progress ?? []);
+  protected readonly autoReview = computed(() => this.scope.grouped().autoReview ?? []);
+  protected readonly running = computed(() => openTasksIn(this.scope.grouped(), [TaskState.Progress, TaskState.AutoReview]));
+  protected readonly ready = computed(() => readyOldestFirst(this.scope.grouped()));
   protected readonly nextReady = computed(() => this.ready().slice(0, 8));
-  protected readonly completed = computed(() => this.tasks.grouped().completed ?? []);
-  protected readonly completedToday = computed(() => completedOnDay(this.tasks.grouped(), this.clock()));
-  protected readonly recent = computed(() => recentlyCompleted(this.tasks.grouped()));
+  protected readonly completed = computed(() => this.scope.grouped().completed ?? []);
+  protected readonly completedToday = computed(() => completedOnDay(this.scope.grouped(), this.clock()));
+  protected readonly recent = computed(() => recentlyCompleted(this.scope.grouped()));
   protected readonly sinceProduction = computed(() =>
     completedSince(this.completed(), this.production()?.installation.sinceUtc ?? null));
 

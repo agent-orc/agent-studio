@@ -21,6 +21,8 @@ function normalizeStorage(path: string): string {
 export class ProjectLookupService {
   private readonly workspaces = signal<readonly RegistryWorkspaceListItem[]>([]);
 
+  /** The active registry workspaces with their projects, as the shell last loaded them. */
+  readonly workspaceList = this.workspaces.asReadonly();
   readonly allProjects = computed(() => this.workspaces().flatMap(ws => ws.projects));
   /** True once any registry response arrived, so an empty list means "no projects", not "not loaded". */
   readonly loaded = signal(false);

@@ -8,7 +8,7 @@ import { ModelLevelIndicatorComponent } from '../../../components/model-level-in
 import { TaskState, type RegistryWorkspaceListItem, type TaskInfo } from '../../../models/task.model';
 import { laneName, laneTone } from '../../../models/lane-presentation';
 import { ProjectLookupService } from '../../../services/project-lookup.service';
-import { TaskService } from '../../../services/task.service';
+import { WorkspaceScopeService } from '../../../services/workspace-scope.service';
 import { ShellAccessService } from '../../../services/shell-access.service';
 import { changeActorText, changeKindLabel, changeTime, type ChangeRecordEntry } from '../../../models/change-record';
 import {
@@ -38,7 +38,7 @@ interface OverviewDeployMatrix {
 }
 
 /**
- * Increment 3 Overview across all projects (AGT-5020): what needs the owner,
+ * Increment 3 Overview of the header's workspace (AGT-5020, AGT-5115): what needs the owner,
  * the open cards as one sum bar by lane, what runs now, completed per day,
  * recent changes, capacity and the projects table with a total row.
  *
@@ -59,8 +59,14 @@ export class WorkOverviewComponent {
   readonly openProject = output<string>();
   readonly openBoard = output<void>();
 
-  private readonly tasks = inject(TaskService);
+  /** The header's workspace scope (AGT-5115): cards, projects and department reports of that workspace. */
+  private readonly scope = inject(WorkspaceScopeService);
   private readonly lookup = inject(ProjectLookupService);
+  protected readonly scopeName = computed(() => this.scope.workspace()?.displayName ?? 'All workspaces');
+  protected readonly scopedWorkspaces = computed(() => {
+    const id = this.scope.workspaceId();
+    return id ? this.workspaces().filter(workspace => workspace.id === id) : this.workspaces();
+  });
   private readonly http = inject(HttpClient);
   protected readonly operator = inject(ShellAccessService).operator;
   /** The needs-you tiles open Decisions; a session without it opens the Taskboard, where the cards are. */
@@ -70,23 +76,24 @@ export class WorkOverviewComponent {
   private readonly clock = toSignal(timer(0, 60_000).pipe(map(() => Date.now())), { initialValue: Date.now() });
   protected readonly now = computed(() => this.clock());
 
-  protected readonly summary = computed(() => summarizeOpenWork(this.tasks.grouped()));
-  protected readonly escalated = computed(() => this.tasks.grouped().escalated ?? []);
-  protected readonly humanReview = computed(() => this.tasks.grouped().humanReview ?? []);
+  protected readonly summary = computed(() => summarizeOpenWork(this.scope.grouped()));
+  protected readonly escalated = computed(() => this.scope.grouped().escalated ?? []);
+  protected readonly humanReview = computed(() => this.scope.grouped().humanReview ?? []);
   protected readonly oldestEscalated = computed(() => oldestInLane(this.escalated()));
   protected readonly oldestHumanReview = computed(() => oldestInLane(this.humanReview()));
-  protected readonly running = computed(() => openTasksIn(this.tasks.grouped(), [TaskState.Progress, TaskState.AutoReview])
+  protected readonly running = computed(() => openTasksIn(this.scope.grouped(), [TaskState.Progress, TaskState.AutoReview])
     .slice().sort((a, b) => Date.parse(a.enteredLaneAt ?? '') - Date.parse(b.enteredLaneAt ?? '')));
   protected readonly runningLanes = computed(() => this.summary().lanes
     .filter(lane => lane.state === TaskState.Progress || lane.state === TaskState.AutoReview));
   protected readonly groupSum = computed(() => sumSentence(this.summary().groups.map(group => ({ label: group.label, value: group.total }))));
   protected readonly runningSum = computed(() => sumSentence(this.runningLanes().map(lane => ({ label: lane.name, value: lane.count }))));
-  protected readonly days = computed(() => completedPerDay(this.tasks.grouped(), this.now()));
+  protected readonly days = computed(() => completedPerDay(this.scope.grouped(), this.now()));
   protected readonly daysTotal = computed(() => sum(this.days().map(day => day.count)));
   protected readonly dayMax = computed(() => Math.max(1, ...this.days().map(day => day.count)));
   protected readonly table = computed(() => projectWorkTable(
-    this.tasks.grouped(),
-    this.lookup.allProjects().filter(project => !project.archived).map(project => project.displayName),
+    this.scope.grouped(),
+    this.lookup.allProjects().filter(project => !project.archived && this.scope.includes(project.displayName))
+      .map(project => project.displayName),
     this.now(),
   ));
   protected readonly projectsWithCards = computed(() => this.table().rows
@@ -136,7 +143,7 @@ export class WorkOverviewComponent {
       onCleanup(() => request.unsubscribe());
     });
     effect(onCleanup => {
-      const workspaces = this.workspaces();
+      const workspaces = this.scopedWorkspaces();
       this.departmentReports.set(null);
       if (!this.operator() || !workspaces.length) return;
       const request = forkJoin(workspaces.map(workspace => this.http

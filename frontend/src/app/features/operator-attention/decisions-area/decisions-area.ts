@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, viewChild } from '@angular/core';
 import type { DecisionsView } from '../../../core/navigation/studio-tab';
-import { TaskService } from '../../../services/task.service';
+import { WorkspaceScopeService } from '../../../services/workspace-scope.service';
 import { OperatorAttentionService } from '../services/operator-attention.service';
 import type { DecisionTaskLink } from '../decision-desk/decision-detail';
 import { DecisionDeskComponent } from '../decision-desk/decision-desk';
@@ -29,14 +29,16 @@ export class DecisionsAreaComponent {
   readonly showLog = output<void>();
   readonly desk = viewChild(DecisionDeskComponent);
 
-  private readonly tasks = inject(TaskService);
+  /** AGT-5115: decisions of the header's workspace; facts without a project concern every workspace and stay. */
+  private readonly scope = inject(WorkspaceScopeService);
   private readonly attention = inject(OperatorAttentionService);
   private readonly reads = inject(DecisionListReads);
-  protected readonly queue = computed(() => decisionQueue(this.allowed() ? this.attention.decisions() : []));
-  protected readonly panels = computed(() => this.allowed() ? decisionWaitingGroups(this.queue(), this.tasks.grouped()) : []);
+  protected readonly queue = computed(() => decisionQueue(this.allowed()
+    ? this.attention.decisions().filter(item => this.scope.includes(item.project)) : []));
+  protected readonly panels = computed(() => this.allowed() ? decisionWaitingGroups(this.queue(), this.scope.grouped()) : []);
   readonly tabCounts = computed<Partial<Record<DecisionsView, number>>>(() => ({
     needs: this.panels().reduce((sum, panel) => sum + panel.count, 0),
-    log: this.reads.log.hasValue() ? this.reads.log.value().length : undefined,
+    log: this.reads.logEntries()?.length,
     changes: this.reads.changes.hasValue() ? this.reads.changes.value().length : undefined,
   }));
 

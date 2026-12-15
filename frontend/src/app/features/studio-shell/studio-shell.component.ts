@@ -15,7 +15,6 @@ import {
   effect,
   inject,
   input,
-  linkedSignal,
   output,
   signal,
   type TemplateRef,
@@ -50,6 +49,7 @@ import { UiPreferencesService } from '../../core/workspace/ui-preferences.servic
 import { WorkspaceManagerService } from '../../core/workspace/workspace-manager.service';
 import { WorkspaceOverlaysService } from '../../core/workspace/workspace-overlays.service';
 import { ProjectLookupService } from '../../services/project-lookup.service';
+import { WorkspaceScopeService } from '../../services/workspace-scope.service';
 import { ThemeService } from './services/theme.service';
 import { ExplorerWorkspaceTreeComponent } from './components/explorer-workspace-tree/explorer-workspace-tree.component';
 import {
@@ -309,7 +309,7 @@ export class StudioShellComponent {
 
   pickWorkspace(workspaceId: string): void {
     this.workspacePickerOpen.set(false);
-    this.workspaceScopeId.set(workspaceId);
+    this.workspaceScope.select(workspaceId);
     if (workspaceId && this.activeProjectName() && this.projectWorkspaceId() !== workspaceId) {
       this.pickProject(null);
     }
@@ -530,16 +530,22 @@ export class StudioShellComponent {
     const project = this.pickerProject();
     return project ? projectPickerLabel(project) : this.activeProjectName() ?? 'All projects';
   });
-  readonly workspaceScopeId = linkedSignal({
-    source: () => ({ workspaces: this.registryWorkspaces(), project: this.activeProjectName(), workspaceId: this.projectWorkspaceId() }),
-    computation: ({ workspaces, project, workspaceId }, previous): string => {
-      if (project) return workspaces.find(workspace => workspace.id === workspaceId)?.id ?? '';
-      const selected = previous?.value;
-      if (selected === '' && previous?.source.workspaces.length) return selected;
-      const retained = workspaces.find(workspace => workspace.id === selected);
-      if (retained) return retained.id;
-      return workspaces.find(workspace => workspace.isDefault)?.id ?? workspaces[0]?.id ?? '';
-    },
+  private readonly workspaceScope = inject(WorkspaceScopeService);
+  /** A project URL shows its own workspace; other pages show the chosen scope (AGT-5115). */
+  readonly workspaceScopeId = computed<string>(() => {
+    if (this.activeProjectName()) {
+      const workspaceId = this.projectWorkspaceId();
+      return this.registryWorkspaces().find(workspace => workspace.id === workspaceId)?.id ?? '';
+    }
+    return this.workspaceScope.workspaceId();
+  });
+  /** Opening a project of another workspace makes that workspace the scope of the views. */
+  private readonly followProjectWorkspace = effect(() => {
+    const workspaceId = this.projectWorkspaceId();
+    if (workspaceId && this.registryWorkspaces().some(workspace => workspace.id === workspaceId)
+      && untracked(() => this.workspaceScope.workspaceId()) !== workspaceId) {
+      untracked(() => this.workspaceScope.select(workspaceId));
+    }
   });
   readonly activeWorkspaceName = computed(() =>
     this.registryWorkspaces().find(workspace => workspace.id === this.workspaceScopeId())?.displayName ?? 'All workspaces'
@@ -808,9 +814,10 @@ export class StudioShellComponent {
   readonly projectPickerItems = computed<readonly MenuItem[]>(() => {
     const projects = this.pickerProjects();
     const scope = this.compactHeader() ? '' : this.workspaceScopeId();
+    const rows = scope ? projects.filter(project => project.workspaceId === scope) : projects;
     return buildProjectPickerItems({
-      rows: scope ? projects.filter(project => project.workspaceId === scope) : projects,
-      totalProjectJobs: projects.reduce((sum, project) => sum + project.totalJobs, 0),
+      rows,
+      totalProjectJobs: rows.reduce((sum, project) => sum + project.totalJobs, 0),
       allProjectsActive: this.activeBoardProject() === null && this.activeTab()?.kind === 'board',
       activeTabKind: this.activeTab()?.kind,
       activeProjectId: this.pickerProject()?.projectId ?? null,
@@ -867,7 +874,8 @@ export class StudioShellComponent {
   readonly navCounts = computed<Partial<Record<StudioNavItemId, StudioNavCount>>>(() => {
     const counts: Partial<Record<StudioNavItemId, StudioNavCount>> = {};
     if (!this.productWithoutProject()) {
-      counts.taskboard = { value: summarizeOpenWork(this.grouped(), this.activeProjectName()).total, acute: false };
+      const project = this.activeProjectName();
+      counts.taskboard = { value: summarizeOpenWork(project ? this.grouped() : this.workspaceScope.grouped(), project).total, acute: false };
       const catalogues = {
         documents: this.catalogueCounts.documents(),
         goals: this.catalogueCounts.goals(),
@@ -879,7 +887,8 @@ export class StudioShellComponent {
       }
     }
     if (!this.headerCockpit.shellAccess.operator()) return counts;
-    const count = this.operatorAttention.count();
+    // AGT-5115: the Decision desk lists the header workspace's decisions, so its count does too.
+    const count = this.operatorAttention.decisions().filter(item => this.workspaceScope.includes(item.project)).length;
     if (count > 0) counts.decisions = { value: count, acute: true };
     const unread = this.milestoneDigest.unreadCount();
     if (unread > 0) counts.progress = { value: unread, acute: false };

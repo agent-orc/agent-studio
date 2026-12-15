@@ -1,7 +1,7 @@
-<section class="work-overview" data-testid="work-overview" aria-label="Overview across all projects">
+<section class="work-overview" data-testid="work-overview" [attr.aria-label]="'Overview of ' + scopeName()">
   <header class="work-overview__head">
     <p class="work-overview__meta" data-testid="work-overview-meta">
-      {{ projectsWithCards() }} projects with cards · {{ summary().total }} open cards
+      <span data-testid="work-overview-scope">{{ scopeName() }}</span> · {{ projectsWithCards() }} projects with cards · {{ summary().total }} open cards
     </p>
     <div class="work-overview__actions">
       <button type="button" class="work-btn" data-testid="work-overview-open-board" (click)="openBoard.emit()">Open taskboard</button>
@@ -95,7 +95,7 @@
 
   <div class="work-grid" [class.work-grid--reports]="operator()">
     @if (operator()) {
-      <app-work-department-reports [reports]="departmentReports()" [loading]="workspaces().length > 0 && !departmentReports()" />
+      <app-work-department-reports [reports]="departmentReports()" [scope]="scopeName()" [loading]="scopedWorkspaces().length > 0 && !departmentReports()" />
     }
     <div class="work-overview__aside" [class.work-overview__aside--inline]="!operator()">
       <section class="work-panel" data-testid="work-overview-running">
