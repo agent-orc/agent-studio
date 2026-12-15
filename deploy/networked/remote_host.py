@@ -543,7 +543,10 @@ def review_release_id(commit, built_at):
     return f"{stamp}-review-{commit[:12]}"
 
 
-def review_dockerfile(base, commit, plan, release_id, built_at):
+def review_dockerfile(base, commit, plan, release_id, built_at, agy_pin, agy_installer):
+    version = json.loads(agy_pin)["version"]
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        fail("review image needs a valid agy release version")
     # Without these the copied agent host reported only its assembly version,
     # "0.9.5+sha.unknown", and Execution Hosts called an old build current (AGT-3689).
     return (f"FROM {base}\n"
@@ -552,6 +555,13 @@ def review_dockerfile(base, commit, plan, release_id, built_at):
             f"@anthropic-ai/claude-code@{CLAUDE_CLI_VERSION} "
             f'&& test "$(codex --version)" = "codex-cli {CODEX_CLI_VERSION}" '
             f'&& test "$(claude --version)" = "{CLAUDE_CLI_VERSION} (Claude Code)"\n'
+            f"ARG AGY_CLI_VERSION={version}\n"
+            "ENV AGY_CLI_DISABLE_AUTO_UPDATE=true\n"
+            # Embed the installer and pin so both are covered by the plan digest.
+            f"COPY <<'AGY_RELEASE_PIN' /tmp/agy-install/agy-release.json\n{agy_pin.rstrip()}\nAGY_RELEASE_PIN\n"
+            f"COPY <<'AGY_INSTALLER' /tmp/agy-install/install-image-cli.sh\n{agy_installer.rstrip()}\nAGY_INSTALLER\n"
+            "RUN sh /tmp/agy-install/install-image-cli.sh /tmp/agy-install/agy-release.json /usr/local/bin "
+            "&& rm -rf /tmp/agy-install\n"
             "USER agent\n"
             "COPY publish/ /opt/agent-host/\n"
             f"ENV RUNNER_RELEASE_ID={release_id} RUNNER_RELEASE_COMMIT={commit} "
