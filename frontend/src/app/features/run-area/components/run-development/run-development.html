@@ -16,7 +16,7 @@
           }
           @default {
             @if (production(); as live) {
-              <span class="run-kpi__value run-kpi__value--mono">{{ live.installation.version || sha(live.installation.commit) || 'Unknown version' }}</span>
+              <span class="run-kpi__value run-kpi__value--mono">{{ productionNumber() ? 'Deploy ' + productionNumber() : live.installation.version || sha(live.installation.commit) || 'Unknown version' }}</span>
               <span class="run-kpi__sub">
                 <span class="run-mono">{{ sha(live.installation.commit) }}</span>
                 @if (live.installation.sinceUtc) { since {{ utc(live.installation.sinceUtc) }} }
@@ -45,36 +45,43 @@
       </div>
     </div>
 
-    <section class="run-panel run-panel--flush" data-testid="run-development-develop">
-      <header class="run-panel__head">
-        <h3 class="run-panel__title">Develop per project</h3>
-        <p class="run-panel__sub">Post-merge verification of the integration branch</p>
-      </header>
-      @switch (developStates().state) {
-        @case ('loading') { <p class="run-empty" role="status">Loading develop states…</p> }
-        @case ('failed') { <p class="run-empty" role="alert">Develop states could not be read (GET /api/develop-states).</p> }
-        @default {
-          <div class="run-table-wrap">
-            <table class="run-table">
-              <thead><tr><th scope="col">Project</th><th scope="col">Develop</th><th scope="col">Last green</th><th scope="col" class="run-num">Quarantined tests</th><th scope="col">Line stop</th></tr></thead>
-              <tbody>
-                @for (row of developRows(); track row.project) {
-                  <tr data-testid="run-develop-row">
-                    <td class="run-strong">{{ row.project }}</td>
-                    <td><app-status-indicator [tone]="developTone(row.developState)" [label]="developLabel(row.developState)" [compact]="true" /></td>
-                    <td class="run-mono">{{ sha(row.lastGreenSha) || '—' }}</td>
-                    <td class="run-num">{{ row.quarantinedCount ?? 0 }}</td>
-                    <td class="run-dim">{{ row.lineStop || 'None' }}</td>
-                  </tr>
-                } @empty {
-                  <tr><td colspan="5" class="run-dim">No project reports a develop state.</td></tr>
-                }
-              </tbody>
-            </table>
-          </div>
-        }
-      }
-    </section>
+    @if (production(); as live) {
+      <section class="run-panel" data-testid="run-development-after-deploy">
+        <header class="run-panel__head">
+          <h3 class="run-panel__title">Develop after {{ productionNumber() ? 'Deploy ' + productionNumber() : 'deploy' }}</h3>
+          <a class="run-link" href="#/delivery/flow">Deploy flow →</a>
+        </header>
+        <dl class="run-meta">
+          @if (verificationStep(); as verification) {
+            <dt>Verification</dt>
+            <dd>
+              <app-status-indicator [tone]="stepTone(verification.outcome)" [label]="stepLabel(verification.outcome)" />
+              @if (verification.note) { {{ verification.note }} }
+              @if (verification.endedAtUtc) { <span class="run-dim">{{ utc(verification.endedAtUtc) }}</span> }
+            </dd>
+          }
+          @if (decisionStep(); as decision) {
+            <dt>Decision</dt>
+            <dd>
+              <app-status-indicator [tone]="stepTone(decision.outcome)" [label]="stepLabel(decision.outcome)" />
+              @if (decision.note) { {{ decision.note }} }
+              @if (decision.endedAtUtc) { <span class="run-dim">{{ utc(decision.endedAtUtc) }}</span> }
+            </dd>
+          }
+          @if (live.installation.tip; as tip) {
+            <dt>Develop tip</dt>
+            <dd>
+              <span class="run-mono">{{ sha(tip) }}</span>
+              <app-status-indicator [tone]="developTone(live.installation.verification?.state)"
+                                    [label]="developLabel(live.installation.verification?.state)" />
+              @if (live.installation.verification?.atUtc; as at) { <span class="run-dim">{{ utc(at) }}</span> }
+            </dd>
+          }
+          <dt>Production</dt>
+          <dd><span class="run-mono">{{ sha(live.installation.commit) || live.installation.version }}</span> · {{ utc(live.installation.sinceUtc) || 'Switch time unavailable' }}</dd>
+        </dl>
+      </section>
+    }
 
     <section class="run-panel run-panel--flush" data-testid="run-development-running">
       <header class="run-panel__head">
@@ -84,14 +91,15 @@
       @if (running().length) {
         <div class="run-table-wrap">
           <table class="run-table">
-            <thead><tr><th scope="col">Card</th><th scope="col">Title</th><th scope="col">Lane</th><th scope="col">Model</th><th scope="col" class="run-num">Since</th></tr></thead>
+            <thead><tr><th scope="col">Card</th><th scope="col">Title</th><th scope="col">Lane</th><th scope="col">Model</th><th scope="col">CLI</th><th scope="col" class="run-num">Since</th></tr></thead>
             <tbody>
-              @for (task of running(); track trackTask(task)) {
+              @for (task of running(); track task.taskKey) {
                 <tr data-testid="run-running-row">
                   <td><a class="run-key" [href]="'#/tasks/' + reference(task)">{{ reference(task) }}</a></td>
-                  <td>{{ task.title || task.id }}<div class="run-dim">{{ task.projectName }}</div></td>
+                  <td>{{ task.title || task.id }}<div class="run-dim run-nowrap">{{ task.projectName }}</div></td>
                   <td class="run-nowrap"><span class="run-lane-dot" [attr.data-lane-tone]="laneTone(task.state)" aria-hidden="true"></span> {{ laneName(task.state) }}</td>
                   <td><app-model-level-indicator [model]="task.model" [cliType]="task.cliType" [thinkingLevel]="task.thinkingLevel ?? null" /></td>
+                  <td class="run-mono run-dim">{{ task.cliType ? cliLabel(task.cliType) : 'Unknown' }}</td>
                   <td class="run-num run-dim">{{ age(task) }}</td>
                 </tr>
               }
@@ -117,11 +125,11 @@
           <table class="run-table">
             <thead><tr><th scope="col">Card</th><th scope="col">Title</th><th scope="col">Project</th><th scope="col">Model</th><th scope="col" class="run-num">Waiting</th></tr></thead>
             <tbody>
-              @for (task of nextReady(); track trackTask(task)) {
+              @for (task of nextReady(); track task.taskKey) {
                 <tr data-testid="run-ready-row">
                   <td><a class="run-key" [href]="'#/tasks/' + reference(task)">{{ reference(task) }}</a></td>
                   <td>{{ task.title || task.id }}</td>
-                  <td class="run-dim">{{ task.projectName }}</td>
+                  <td class="run-dim run-nowrap">{{ task.projectName }}</td>
                   <td><app-model-level-indicator [model]="task.model" [cliType]="task.cliType" [thinkingLevel]="task.thinkingLevel ?? null" /></td>
                   <td class="run-num run-dim">{{ age(task) }}</td>
                 </tr>
@@ -134,7 +142,36 @@
       }
     </section>
 
-    <app-run-missing [items]="missing" />
+    <section class="run-panel run-panel--flush" data-testid="run-development-develop">
+      <header class="run-panel__head">
+        <h3 class="run-panel__title">Develop per project</h3>
+        <p class="run-panel__sub">Post-merge verification of the integration branch</p>
+      </header>
+      @switch (developStates().state) {
+        @case ('loading') { <p class="run-empty" role="status">Loading develop states…</p> }
+        @case ('failed') { <p class="run-empty" role="alert">Develop states could not be read (GET /api/develop-states).</p> }
+        @default {
+          <div class="run-table-wrap">
+            <table class="run-table">
+              <thead><tr><th scope="col">Project</th><th scope="col">Develop</th><th scope="col">Last green</th><th scope="col" class="run-num">Quarantined tests</th><th scope="col">Line stop</th></tr></thead>
+              <tbody>
+                @for (row of developRows(); track row.project) {
+                  <tr data-testid="run-develop-row">
+                    <td class="run-strong run-nowrap">{{ row.project }}</td>
+                    <td><app-status-indicator [tone]="developTone(row.developState)" [label]="developLabel(row.developState)" [compact]="true" /></td>
+                    <td class="run-mono">{{ sha(row.lastGreenSha) || '—' }}</td>
+                    <td class="run-num">{{ row.quarantinedCount ?? 0 }}</td>
+                    <td class="run-dim">{{ row.lineStop || 'None' }}</td>
+                  </tr>
+                } @empty {
+                  <tr><td colspan="5" class="run-dim">No project reports a develop state.</td></tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+      }
+    </section>
   } @else {
     <section class="run-panel run-panel--flush" data-testid="run-development-completed">
       <header class="run-panel__head">
@@ -149,11 +186,11 @@
           <table class="run-table">
             <thead><tr><th scope="col">Card</th><th scope="col">Title</th><th scope="col">Project</th><th scope="col">Model</th><th scope="col" class="run-num">Completed</th></tr></thead>
             <tbody>
-              @for (task of recent(); track trackTask(task)) {
+              @for (task of recent(); track task.taskKey) {
                 <tr data-testid="run-completed-row">
                   <td><a class="run-key" [href]="'#/tasks/' + reference(task)">{{ reference(task) }}</a></td>
                   <td>{{ task.title || task.id }}</td>
-                  <td class="run-dim">{{ task.projectName }}</td>
+                  <td class="run-dim run-nowrap">{{ task.projectName }}</td>
                   <td><app-model-level-indicator [model]="task.model" [cliType]="task.cliType" [thinkingLevel]="task.thinkingLevel ?? null" /></td>
                   <td class="run-num run-dim">{{ utc(task.enteredLaneAt) }}</td>
                 </tr>

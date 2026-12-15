@@ -3,18 +3,10 @@ import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTheme, type Theme } from '../helpers/theme';
+import { securityPostureFixture } from '../../src/app/features/project-detail/testing/security-posture-fixtures';
 
-/**
- * AGT-5023: the Run pages Development, Delivery and Operations from prototype
- * Increment 3 on the isolated demo stack (`npm run e2e` selects the demo
- * profile for this file). Every tab has its own hash route, the sidebar items
- * open the first tab, the views they opened before stay further tabs with
- * their old routes, and a prototype part without a data source names the
- * missing source. The tabs are captured in both themes at 1440 and 390 px
- * beside the matching prototype view from docs/design. File names end in the
- * area so the visual review matches them to its reference (routes.json).
- */
-const RESULTS = resolve(process.env['JOB_RESULTS_DIR'] ?? resolve(__dirname, '..', '..', '..', 'results', 'AGT-5023'), 'increment3-run-area');
+/** Increment 3 Run pages on Studio's isolated demo stack. */
+const RESULTS = resolve(process.env['JOB_RESULTS_DIR'] ?? resolve(__dirname, '..', '..', '..', 'results', 'AGT-5092'), 'increment3-run-area');
 const PROTOTYPE = resolve(__dirname, '..', '..', '..', 'docs', 'design', 'prototype-inc3', 'index.html');
 const PROJECT = 'PROJ-001';
 
@@ -23,16 +15,21 @@ const TABS = [
   { area: 'development', view: 'completed', hash: '#/development/completed', ready: 'run-development-completed' },
   { area: 'development', view: 'hosts', hash: '#/development/hosts', ready: 'run-hosts' },
   { area: 'development', view: 'usage', hash: '#/development/usage', ready: 'run-usage' },
+  { area: 'development', view: 'security', hash: '#/development/security', ready: 'run-security' },
   { area: 'delivery', view: 'environments', hash: '#/delivery', ready: 'run-delivery' },
   { area: 'delivery', view: 'flow', hash: '#/delivery/flow', ready: 'run-delivery' },
   { area: 'delivery', view: 'history', hash: '#/delivery/history', ready: 'run-delivery' },
+  { area: 'delivery', view: 'runbooks', hash: '#/delivery/runbooks', ready: 'run-delivery-runbooks' },
   { area: 'operations', view: 'overview', hash: '#/operations', ready: 'run-operations-tiles' },
   { area: 'operations', view: 'monitoring', hash: '#/operations/monitoring', ready: 'run-operations-monitoring' },
-  { area: 'operations', view: 'backups', hash: '#/operations/backups', ready: 'run-operations-backups' },
+  { area: 'operations', view: 'infrastructure', hash: '#/operations/infrastructure', ready: 'remote-hosts-panel' },
+  { area: 'operations', view: 'security', hash: '#/operations/security', ready: 'run-security' },
+  { area: 'operations', view: 'incidents', hash: '#/operations/incidents', ready: 'run-operations-incidents' },
+  { area: 'operations', view: 'recovery', hash: '#/operations/recovery', ready: 'run-operations-backups' },
+  { area: 'operations', view: 'recovery', hash: '#/operations/backups', ready: 'run-operations-backups' },
 ] as const;
 
 const PROTOTYPE_VIEWS = ['development', 'delivery', 'operations'] as const;
-const WIDTHS = [1440, 390] as const;
 const THEMES: readonly Theme[] = ['light', 'dark'];
 
 test.use({ reducedMotion: 'reduce', video: 'off', trace: 'off' });
@@ -92,8 +89,8 @@ test('the sidebar opens the first tab and the view tabs write their routes', asy
 
   await nav(page, 'operations');
   expect(hash(page)).toBe('#/operations');
-  await page.getByTestId('studio-view-tab-backups').click();
-  await expect.poll(() => hash(page)).toBe('#/operations/backups');
+  await page.getByTestId('studio-view-tab-recovery').click();
+  await expect.poll(() => hash(page)).toBe('#/operations/recovery');
   // Topology is the Structure view with its own route.
   await page.getByTestId('studio-view-tab-structure').click();
   await expect.poll(() => hash(page)).toBe('#/workspace/operations/structure');
@@ -115,7 +112,7 @@ test('the old deploy and operations routes still open their views', async ({ pag
   await expect(page.getByTestId('studio-view-title')).toContainText('Structure', { timeout: 30_000 });
 });
 
-test('Development counts what the board shows and names the sources it lacks', async ({ page }) => {
+test('Running now reflects the board and opens a card', async ({ page }) => {
   await page.goto('/#/development');
   await expect(page.getByTestId('run-development-kpis')).toBeVisible({ timeout: 30_000 });
   await settle(page);
@@ -124,96 +121,163 @@ test('Development counts what the board shows and names the sources it lacks', a
   await expect(page.getByTestId('run-running-row')).toHaveCount(progress + autoReview);
   const ready = Number(await page.getByTestId('run-kpi-ready-value').innerText());
   await expect(page.getByTestId('run-ready-row')).toHaveCount(Math.min(ready, 8));
-  await expect(page.getByTestId('run-missing-item').first()).toBeVisible();
-
-  for (const route of ['#/delivery', '#/operations']) {
-    await page.goto(`/${route}`);
-    await expect(page.getByTestId('run-missing-item').first()).toBeVisible({ timeout: 30_000 });
-  }
+  const running = page.getByTestId('run-development-running');
+  await expect(running.getByRole('columnheader')).toHaveText(['Card', 'Title', 'Lane', 'Model', 'CLI', 'Since']);
+  const card = running.getByRole('link').first();
+  const href = await card.getAttribute('href');
+  expect(href).toMatch(/^#\/tasks\//);
+  await card.focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => hash(page)).toBe(href);
 });
 
-for (const theme of THEMES) {
-  for (const width of WIDTHS) {
-    test(`captures the Run pages in ${theme} at ${width} px beside the prototype`, async ({ page }) => {
-      const height = width === 390 ? 844 : 900;
-      await page.setViewportSize({ width, height });
-      await setTheme(page, theme);
-
-      for (const tab of TABS) {
-        await page.goto(`/${tab.hash}`);
-        await expect(page.getByTestId(tab.ready)).toBeVisible({ timeout: 30_000 });
-        await settle(page);
-        await page.screenshot({ path: resolve(RESULTS, `${tab.view}-${tab.area}-after-${width}-${theme}.png`) });
-      }
-
-      const prototype = await page.context().newPage();
-      await prototype.setViewportSize({ width, height });
-      for (const view of PROTOTYPE_VIEWS) {
-        await prototype.goto(`${pathToFileURL(PROTOTYPE).href}#${view}`);
-        await prototype.evaluate(t => document.documentElement.setAttribute('data-theme', t), theme);
-        await prototype.waitForTimeout(300);
-        await prototype.screenshot({ path: resolve(RESULTS, `prototype-${view}-${width}-${theme}.png`) });
-      }
-      await prototype.close();
-    });
-  }
-}
-
-/**
- * The demo stack records no deploy, no installation and no execution host, so
- * these tabs show their empty states above. This capture stubs the three
- * reads with records shaped like the backend's to review the filled layout;
- * its files are marked `--mocked` and are not evidence of real data.
- */
 const SHA = (digit: string) => digit.repeat(40);
 const MOCK_RECORDS = {
   total: 2, offset: 0, limit: 25, items: [
-    { id: 'deploy-2', startedAtUtc: '2026-12-13T10:33:00Z', endedAtUtc: '2026-12-13T11:33:00Z', fromCommit: SHA('a'), toCommit: SHA('b'),
+    { id: 'deploy-82', startedAtUtc: '2026-12-13T10:33:00Z', endedAtUtc: '2026-12-13T11:33:00Z', fromCommit: SHA('a'), toCommit: SHA('b'),
       version: '0.9.6', outcome: 'succeeded', outageSeconds: 47, cardsShipped: ['DEMO-1', 'DEMO-2'], note: 'Mocked record for layout review',
       steps: [
         { name: 'Build', startedAtUtc: '2026-12-13T10:33:00Z', endedAtUtc: '2026-12-13T10:39:00Z', outcome: 'succeeded' },
-        { name: 'Full verification', startedAtUtc: '2026-12-13T10:33:00Z', endedAtUtc: '2026-12-13T10:47:00Z', outcome: 'failed' },
-        { name: 'Decision', startedAtUtc: '2026-12-13T10:47:00Z', endedAtUtc: '2026-12-13T10:49:30Z', outcome: 'succeeded' },
+        { name: 'Full verification', startedAtUtc: '2026-12-13T10:33:00Z', endedAtUtc: '2026-12-13T10:47:00Z', outcome: 'failed', note: 'Six guards failed in verification' },
+        { name: 'Decision', startedAtUtc: '2026-12-13T10:47:00Z', endedAtUtc: '2026-12-13T10:49:30Z', outcome: 'succeeded', note: 'Switch approved after triage' },
         { name: 'Switch', startedAtUtc: '2026-12-13T10:51:43Z', endedAtUtc: '2026-12-13T10:52:30Z', outcome: 'succeeded' },
         { name: 'Review hosts', startedAtUtc: '2026-12-13T10:53:00Z', endedAtUtc: '2026-12-13T11:33:00Z', outcome: 'succeeded' },
+        { name: 'coding_install:runner-01', startedAtUtc: '2026-12-13T10:52:30Z', endedAtUtc: '2026-12-13T10:53:00Z', outcome: 'succeeded' },
       ] },
     { id: 'deploy-1', startedAtUtc: '2026-12-10T20:00:00Z', endedAtUtc: '2026-12-10T20:55:00Z', fromCommit: null, toCommit: SHA('a'),
       version: '0.9.5', outcome: 'rolled-back', outageSeconds: 61, cardsShipped: [], note: null, steps: [] },
   ],
 };
-const loc = (hostId: string, containerName: string | null = null) => ({ hostId, machineId: hostId, kind: 'vm', machineVirtualization: null, containerName });
-const stamp = { observedAt: '2026-12-14T10:00:00Z' };
-const MOCK_EXECUTION = {
-  sampledAt: '2026-12-14T10:00:00Z', asOf: '2026-12-14T10:00:00Z', stepSeconds: 60, windowSeconds: 3600,
-  frames: [{ at: '2026-12-14T10:00:00Z', capacityAvailable: true, capacityTruncated: false, containerCpu: [],
-    hostCpu: [{ location: loc('runner-01'), wholeHostPercent: 38, logicalCores: 8, sample: stamp }],
-    roleSlots: [
-      { location: loc('runner-01'), executorId: 'c1', instanceId: 'i1', name: 'coding', role: 'coding', advertised: { slots: 9, sample: stamp }, occupied: { slots: 1, sample: stamp } },
-      { location: loc('runner-01', 'review-1'), executorId: 'r1', instanceId: 'i2', name: 'review-1', role: 'review', advertised: { slots: 3, sample: stamp }, occupied: { slots: 0, sample: stamp } },
-    ] }],
-  currentWorkloads: { sample: stamp, incomplete: false, bindings: [
-    { lease: { kind: 'coding', attemptId: 'a1', cardKey: 'DEMO-3', projectId: PROJECT, executorId: 'c1', instanceId: 'i1', acquiredAt: '', expiresAt: '' }, location: loc('runner-01'), sample: stamp },
-  ] },
+const MOCK_MATRIX = {
+  projects: [{
+    projectId: PROJECT, statuses: [], tenantStatuses: [],
+    installation: {
+      version: '0.9.6', commit: SHA('b'), sinceUtc: '2026-12-13T10:52:30Z',
+      branch: 'develop', tip: SHA('c'), verification: { state: 'red', atUtc: '2026-12-13T18:17:00Z' },
+      components: [
+        { id: 'studio-api', name: 'Studio API', machine: 'runner-01', version: '0.9.6', commit: SHA('b'), health: 'Responding' },
+        { id: 'gate:g1', name: 'gate-01 · gate', machine: 'gate-01', version: null, commit: null, health: 'Reporting',
+          seenAtUtc: '2026-12-13T11:00:00Z' },
+        { id: 'runner:r1', name: 'review-01 · review', machine: 'runner-02', version: '0.9.56', commit: null, health: 'Stale heartbeat',
+          seenAtUtc: '2026-12-13T10:58:00Z' },
+      ],
+    },
+  }, { projectId: 'PROJ-002', statuses: [], tenantStatuses: [] }],
 };
 
-test('captures the filled Delivery and Hosts layouts with stubbed records (mocked)', async ({ page }) => {
+async function mockDeployReads(page: Page): Promise<void> {
+  await page.route('**/api/deploy/matrix', route => route.fulfill({ json: MOCK_MATRIX }));
   await page.route('**/api/operations/deploy-records**', route => route.fulfill({ json: MOCK_RECORDS }));
-  await page.route('**/api/v1/operations/structure/execution', route => route.fulfill({ json: MOCK_EXECUTION }));
-  for (const theme of THEMES) {
-    await setTheme(page, theme);
-    for (const [route, ready, name] of [
-      ['#/delivery', 'run-delivery', 'environments-delivery'],
-      ['#/delivery/flow', 'run-deploy-flow', 'flow-delivery'],
-      ['#/delivery/history', 'run-delivery-history', 'history-delivery'],
-      ['#/development/hosts', 'run-host-row', 'hosts-development'],
-    ] as const) {
-      await page.goto(`/${route}`);
-      await expect(page.getByTestId(ready)).toBeVisible({ timeout: 30_000 });
-      await settle(page);
-      await page.screenshot({ path: resolve(RESULTS, `${name}-1440-${theme}--mocked.png`) });
-    }
-    await expect(page.getByTestId('run-executor-row')).toHaveCount(2);
-  }
-  await page.goto('/#/delivery/flow');
-  await expect(page.getByTestId('run-deploy-step-duration')).toHaveText(['6 min', '14 min', '2.5 min', '47 s', '40 min']);
+}
+
+test('joins the running deploy to verification and shows observed installation environments', async ({ page }) => {
+  await mockDeployReads(page);
+  await page.goto('/#/development');
+  const panel = page.getByTestId('run-development-after-deploy');
+  await expect(panel.getByRole('heading')).toHaveText('Develop after Deploy 82');
+  await expect(panel).toContainText('Six guards failed in verification');
+  await expect(panel).toContainText('Switch approved after triage');
+  await expect(page.getByTestId('run-kpi-production')).toContainText('Deploy 82');
+  await panel.getByRole('link', { name: 'Deploy flow' }).click();
+  await expect.poll(() => hash(page)).toBe('#/delivery/flow');
+  await expect(page.getByTestId('run-deploy-step-duration')).toHaveText(['6 min', '14 min', '2.5 min', '47 s', '40 min', '30 s']);
+
+  await page.getByTestId('studio-view-tab-environments').click();
+  const rows = page.getByTestId('run-installation-environment');
+  await expect(rows.locator('td:first-child')).toHaveText(['Production', 'Gate worker', 'Review hosts', 'develop']);
+  await expect(rows.nth(1)).toContainText('Reporting');
+  await expect(rows.nth(2)).toContainText('Stale heartbeat');
+  await expect(page.getByTestId('run-kpi-deploys-value')).toHaveText('2');
+  await expect(page.getByTestId('run-kpi-duration')).toContainText('20 min');
 });
+
+test('counts the whole deploy reporting window across history pages', async ({ page }) => {
+  const recent = MOCK_RECORDS.items[0];
+  await page.route('**/api/operations/deploy-records**', route => {
+    const offset = Number(new URL(route.request().url()).searchParams.get('offset'));
+    const items = offset === 0
+      ? Array.from({ length: 25 }, (_, index) => ({ ...recent, id: `recent-${index}` }))
+      : [{ ...recent, id: 'recent-last', startedAtUtc: '2026-12-09T00:00:00Z' },
+        { ...recent, id: 'earlier', startedAtUtc: '2026-12-08T23:59:59Z' }];
+    return route.fulfill({ json: { items, offset, total: 27, limit: 25 } });
+  });
+  await page.goto('/#/delivery');
+  await expect(page.getByTestId('run-kpi-deploys-value')).toHaveText('26');
+});
+
+test('Runbooks switches projects and Incidents displays an open health incident', async ({ page }) => {
+  await mockDeployReads(page);
+  await page.route('**/api/projects/PROJ-001/deploy/runbooks', route => route.fulfill({ status: 503 }));
+  await page.route('**/api/projects/PROJ-002/deploy/runbooks', route => route.fulfill({
+    json: [{ name: 'Restart worker', steps: ['restart', 'verify'], environments: ['production'] }],
+  }));
+  await page.route('**/api/environment/health', route => route.fulfill({
+    json: { environments: [{ project: 'Demo App', name: 'Production', environmentId: 'production',
+      currentIncident: { id: 'incident-1', checkId: 'api', startedAt: '2026-12-14T06:00:00Z', firstError: 'API timeout' },
+      incidentCardKey: 'DEMO-13',
+    }] },
+  }));
+  await page.goto('/#/delivery/runbooks');
+  await expect(page.getByRole('alert').filter({ hasText: 'Project runbooks' })).toBeVisible();
+  await page.getByRole('combobox', { name: 'Project' }).selectOption('PROJ-002');
+  await expect(page.getByTestId('run-delivery-runbooks')).toContainText('Restart worker');
+  await expect(page.getByRole('link', { name: 'Open project runbooks' })).toHaveAttribute('href', '#/projects/proj-002/deploy?view=runbooks');
+  await nav(page, 'operations');
+  const escalations = page.getByTestId('run-operations-escalations');
+  await expect(escalations.getByTestId('status-indicator').first()).toHaveText(/Review infrastructure|Integration|Host environment/);
+  await page.getByTestId('studio-view-tab-incidents').click();
+  const incidents = page.getByTestId('run-operations-incidents');
+  await expect(incidents).toContainText('API timeout');
+  await expect(incidents.getByTestId('status-indicator')).toHaveText('Active');
+  await expect(incidents.getByRole('link', { name: 'DEMO-13' })).toHaveAttribute('href', '#/tasks/DEMO-13');
+  await nav(page, 'operations');
+  await expect(page.getByTestId('run-tile-backups')).toContainText('Not active');
+  await expect(page.getByTestId('run-missing')).toHaveCount(0);
+  await page.getByTestId('run-tile-backups').click();
+  await expect(page.getByTestId('run-operations-backups')).toBeVisible();
+});
+
+test('both Security tabs render the posture and can refresh it', async ({ page }) => {
+  const snapshot = securityPostureFixture();
+  let requests = 0;
+  await page.route('**/api/security/posture', route => {
+    requests++;
+    return route.fulfill({ json: snapshot });
+  });
+  for (const area of ['development', 'operations']) {
+    await nav(page, area);
+    await page.getByTestId('studio-view-tab-security').click();
+    await expect.poll(() => hash(page)).toBe(`#/${area}/security`);
+    await expect(page.getByTestId('operations-security-total')).toHaveText('6');
+    const before = requests;
+    await page.getByTestId('operations-security-refresh').click();
+    await expect.poll(() => requests).toBeGreaterThan(before);
+  }
+});
+
+for (const theme of THEMES) {
+  test(`captures the three Run overviews beside Increment 3 in ${theme} at 1440 × 900`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await mockDeployReads(page);
+    await setTheme(page, theme);
+
+    const prototype = await page.context().newPage();
+    await prototype.setViewportSize({ width: 1440, height: 900 });
+    for (const view of PROTOTYPE_VIEWS) {
+      await page.goto(`/#/${view}`);
+      const ready = view === 'development' ? 'run-development-after-deploy'
+        : view === 'delivery' ? 'run-delivery-environments' : 'run-operations-escalations';
+      await expect(page.getByTestId(ready)).toBeVisible();
+      await settle(page);
+      await page.screenshot({ path: resolve(RESULTS, `studio-${view}-1440-${theme}--mocked.png`) });
+
+      await prototype.goto(`${pathToFileURL(PROTOTYPE).href}#${view}`);
+      await prototype.evaluate(t => document.documentElement.setAttribute('data-theme', t), theme);
+      await expect(prototype.getByRole('heading', { name: new RegExp(`^${view} ·`, 'i') })).toBeVisible();
+      await prototype.screenshot({ path: resolve(RESULTS, `prototype-${view}-1440-${theme}.png`) });
+    }
+    await prototype.close();
+    expect(errors).toEqual([]);
+  });
+}

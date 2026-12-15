@@ -296,7 +296,8 @@
       }
       @if (runPage(); as run) {
         @defer (on immediate) { <app-run-area [tab]="run" [allowed]="headerCockpit.shellAccess.operator()"
-                                         [usage]="headerCockpit.usage.snapshot()" [usageFailed]="headerCockpit.usage.readFailed()" /> }
+                                         [usage]="headerCockpit.usage.snapshot()" [usageFailed]="headerCockpit.usage.readFailed()"
+                                         [securityContent]="runSecurityContent()" [infrastructureContent]="runInfrastructureContent()" /> }
       }
       @if (progressVisible()) {
         @defer (on immediate) { <app-progress-story [allowed]="headerCockpit.shellAccess.operator()" /> }

@@ -15,6 +15,19 @@
       dialogs) keep working unchanged.
     -->
       <div class="app-shell" data-testid="app-shell">
+      <ng-template #runSecurity>
+        @defer (on immediate) {
+          <app-operations-security #security (openTask)="onOpenJobDetailFromSheet($event)" />
+          @if (security.hidden()) {
+            <p role="status">Security posture is unavailable for this session.</p>
+          }
+        }
+      </ng-template>
+      <ng-template #runInfrastructure>
+        @defer (on immediate) {
+          <app-remote-hosts-panel [workspaces]="watchPaths()" (openTask)="onOpenJobDetailFromSheet($event)" />
+        }
+      </ng-template>
       <app-studio-shell #studioShell data-testid="studio-shell-root"
                         [knownProjectNames]="projectNames()"
                         [openTaskProjectName]="selectedJob()?.info?.projectName ?? detailPreview()?.projectName ?? null"
@@ -22,6 +35,8 @@
                         [pickupModes]="jobService.projectPickupModes()"
                         [projectWatchPaths]="watchPaths()"
                         (projectDeleted)="loadWatchPaths()"
+                        [runSecurityContent]="runSecurity"
+                        [runInfrastructureContent]="runInfrastructure"
                         (chatToggle)="toggleOrchestratorChat()"
                         (defaultCliChange)="onDefaultCliChange($event)"
                         (defaultModelChange)="onDefaultModelChange($event)"

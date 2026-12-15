@@ -13,6 +13,7 @@ import {
   input,
   output,
   signal,
+  type TemplateRef,
   Type,
   untracked,
   viewChild,
@@ -126,6 +127,8 @@ export class StudioShellComponent {
    * it keep their job-derived behaviour.
    */
   readonly knownProjectNames = input<readonly string[]>([]);
+  readonly runSecurityContent = input<TemplateRef<unknown> | null>(null);
+  readonly runInfrastructureContent = input<TemplateRef<unknown> | null>(null);
   readonly openTaskProjectName = input<string | null>(null);
   /**
    * AGT-5021: the open task renders its own header (key, title, way back).

@@ -123,6 +123,7 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
         view('completed', 'Completed', { kind: 'run', tab: { kind: 'welcome', page: 'development', view: 'completed' } }),
         view('hosts', 'Hosts & slots', { kind: 'run', tab: { kind: 'welcome', page: 'development', view: 'hosts' } }),
         view('usage', 'Usage', { kind: 'run', tab: { kind: 'welcome', page: 'development', view: 'usage' } }),
+        view('security', 'Security', { kind: 'run', tab: { kind: 'welcome', page: 'development', view: 'security' } }),
         view('integration', 'Integration', { kind: 'hub', section: 'integration' }),
         view('git', 'Git', { kind: 'hub', section: 'git' }),
         view('urls', 'Project URLs', { kind: 'hub', section: 'project-urls' })),
@@ -130,14 +131,18 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
         view('environments', 'Environments', { kind: 'run', tab: { kind: 'welcome', page: 'delivery', view: 'environments' } }),
         view('flow', 'Deploy flow', { kind: 'run', tab: { kind: 'welcome', page: 'delivery', view: 'flow' } }),
         view('history', 'Deploy history', { kind: 'run', tab: { kind: 'welcome', page: 'delivery', view: 'history' } }),
+        view('runbooks', 'Runbooks', { kind: 'run', tab: { kind: 'welcome', page: 'delivery', view: 'runbooks' } }),
         view('releases', 'Releases', { kind: 'hub', section: 'releases' }),
         view('deployments', 'Deployment matrix', { kind: 'deployment-dashboard' }),
         view('deploy', 'Project deploy', { kind: 'hub', section: 'deploy' })),
       operatorItem('operations', 'Operations',
         view('overview', 'Overview', { kind: 'run', tab: { kind: 'welcome', page: 'operations', view: 'overview' } }),
         view('structure', 'Topology', { kind: 'structure' }),
+        view('infrastructure', 'Infrastructure', { kind: 'run', tab: { kind: 'welcome', page: 'operations', view: 'infrastructure' } }),
         view('monitoring', 'Monitoring', { kind: 'run', tab: { kind: 'welcome', page: 'operations', view: 'monitoring' } }),
-        view('backups', 'Backups', { kind: 'run', tab: { kind: 'welcome', page: 'operations', view: 'backups' } }),
+        view('security', 'Security', { kind: 'run', tab: { kind: 'welcome', page: 'operations', view: 'security' } }),
+        view('incidents', 'Incidents', { kind: 'run', tab: { kind: 'welcome', page: 'operations', view: 'incidents' } }),
+        view('recovery', 'Recovery', { kind: 'run', tab: { kind: 'welcome', page: 'operations', view: 'recovery' } }),
         view('hosts', 'Remote hosts', { kind: 'settings', section: 'remote-hosts' }),
         view('project-operations', 'Project operations', { kind: 'hub', section: 'operations' }),
         view('environment', 'Environment', { kind: 'environment' })),
@@ -218,7 +223,7 @@ export function resolveStudioNav(tab: StudioTab | null, settingsSection: string,
       if (tab.page === 'projects') return { item: 'projects', view: 'projects' };
       if (tab.page === 'progress') return { item: 'progress', view: 'progress' };
       if (tab.page === 'development' || tab.page === 'delivery' || tab.page === 'operations')
-        return { item: tab.page, view: tab.view };
+        return { item: tab.page, view: tab.view === 'backups' ? 'recovery' : tab.view };
       return { item: 'overview', view: tab.page === 'chats' ? 'chats' : 'overview' };
     case 'feed': return { item: 'overview', view: 'feed' };
     case 'magazine': return { item: 'overview', view: 'magazine' };
