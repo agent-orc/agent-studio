@@ -23,8 +23,6 @@ internal sealed class TeamDefinitionEditor(StudioDataRepository data, TeamMember
 {
     private static readonly TeamDefinition EmptyTeam = new(1, [], [], []);
     private static readonly TeamEditorOperation[] Operations = OperatorOperationCatalog.Operations
-        // AGT-5056 adds Design rights to the editor.
-        .Where(operation => operation.Id is not (OperatorOperationIds.DesignRuleChange or OperatorOperationIds.DesignReviewUi))
         .Select(operation => new TeamEditorOperation(operation.Id, operation.Title, !TeamDefinitionValidator.CanDelegate(operation.Id)))
         .Concat([
             new("dispatch.shadow.record", "Record a Shadow dispatch", false),
@@ -168,6 +166,10 @@ internal sealed class TeamDefinitionEditor(StudioDataRepository data, TeamMember
             .Concat(planned ?? []).ToDictionary(member => member.InstanceId!, StringComparer.Ordinal);
         var workspace = scope.ProjectId is null ? definition : Definition(snapshot, scope.Workspace);
         issues.AddRange(TeamDefinitionValidator.CheckMembers(definition, members, workspace).Issues);
+        if (!definition.Rights.Any(right => right.DecisionKind is OperatorOperationIds.DesignRuleChange or OperatorOperationIds.DesignReviewUi))
+            foreach (var id in definition.Members.Distinct(StringComparer.Ordinal))
+                if (members.GetValueOrDefault(id)?.RoleId == "design-lead")
+                    issues.Add(new("warning", "design-rights-missing", $"Add design decision rights for {id}.", id));
         if (scope.ProjectId is not null) return issues;
 
         foreach (var (path, content) in snapshot.Files)

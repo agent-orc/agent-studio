@@ -236,6 +236,18 @@ second-factor check. Activation creates the instance before a team version
 is published. Removing a member from the draft clears their local relations
 and rights. The underlying instance retains its activation state.
 
+To grant Design ownership, open **Team**, edit the workspace or project team,
+and select **Check**. The check returns a `design-rights-missing` warning
+with the Design lead's instance ID in `memberIds` when the team has a
+`design-lead` member and neither design decision kind appears in its rights.
+Select **Add design rights** on the warning to add both rights as `alone`
+for that member in the draft. The action requires the member's adopted role
+revision to include both operations and their autonomy to be A1 or higher.
+The draft also gains a `second-opinion-for` relation from the team's Quality
+lead when available. The editor keeps an existing matching relation and skips
+a Quality lead who already decides disputes for the same Design lead.
+Select **Check** again, then **Publish** and confirm the version.
+
 Each editor path starts with `/api/projects/{projectName}/team` or
 `/api/workspaces/{workspaceId}/team`, with the same scope lookup as resolution.
 The editor uses a human Owner session with `workspace.administer`. Browser requests use the Studio's same-origin and CSRF checks. Loading explicitly
@@ -324,6 +336,9 @@ The shape contains `members`, `relations` and
 `rights`. Members use template-local `id` slots with `roleId`, `role`,
 activation `settings` and `ownerPreferences`. Relations use slot IDs. Rights
 use a slot or the literal `owner` as `holder`, plus `decisionKind` and `right`.
+An Owner template can carry `design.rule.change` and `design.review.ui` for
+a Design lead slot. Placement resolves the slot to the new member's handle
+and validates the rights against the member's role and effective autonomy.
 The copy keeps preference text, areas and dates. It excludes operational notes,
 source citations, activation history and decisions. Implicit project bindings
 are recreated at the destination. An explicitly project-filtered workspace

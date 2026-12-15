@@ -94,7 +94,7 @@
       }
     </div>
   }
-  @if (result(); as checkResult) {
+  @if (result()) {
     <section class="check-result" aria-label="Draft check">
       <p role="status">
         @if (errors() || warnings()) {
@@ -104,10 +104,21 @@
           No errors or warnings
         }
       </p>
-      @if (checkResult.issues.length) {
+      @if (issueRows().length) {
         <ul>
-          @for (issue of checkResult.issues; track $index) {
-            <li><app-status-indicator [tone]="issue.severity === 'error' ? 'danger' : 'warning'" [label]="issue.severity" />{{ issueMessage(issue) }}</li>
+          @for (row of issueRows(); track row.key) {
+            @let issue = row.issue;
+            <li>
+              <app-status-indicator [tone]="issue.severity === 'error' ? 'danger' : 'warning'" [label]="issue.severity" />{{ issueMessage(issue) }}
+              @if (issue.code === 'design-rights-missing') {
+                @if (canAddDesignRights(issue)) {
+                  <button type="button" class="btn" data-testid="add-design-rights" [disabled]="!!busy() || adding() || !!connection()"
+                    (click)="addDesignRights(issue)">Add design rights</button>
+                } @else {
+                  <span>The Design lead needs a role revision that supports both rights and autonomy A1 or higher.</span>
+                }
+              }
+            </li>
           }
         </ul>
       }
