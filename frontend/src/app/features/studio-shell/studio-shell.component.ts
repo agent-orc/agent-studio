@@ -1,6 +1,6 @@
 import { toSignal } from '@angular/core/rxjs-interop';
 import { BreakpointObserver } from '@angular/cdk/layout';
-import { FocusGraphComponent } from '../focus-graph/focus-graph.component';
+import { FocusGraphComponent } from '../focus-graph';
 import { UpdateVersionBadgeComponent } from '../update';
 import { UpdateClientService } from '../../services/update.service';
 import {
@@ -190,6 +190,10 @@ export class StudioShellComponent {
     return [];
   }
   readonly activeTab = this.tabState.activeTab;
+  readonly goalsViewActive = computed(() => {
+    const tab = this.activeTab();
+    return tab?.kind === 'team' && /^goals:.+/.test(tab.teamMemberId ?? '');
+  });
   readonly structureComponent = signal<Type<unknown> | null>(null);
   readonly magazineComponent = signal<Type<unknown> | null>(null);
   readonly teamComponent = signal<Type<unknown> | null>(null);

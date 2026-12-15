@@ -150,7 +150,7 @@
         @if (!compactHeader()) { <ng-container *ngTemplateOutlet="account" /> }
       </div>
     </header>
-    <app-offline-banner />
+    @if (!goalsViewActive()) { <app-offline-banner /> }
     @if (headerCockpit.shellAccess.operator()) { <app-workspace-quota-banner /> }
 
     <!-- ============ View bar ============ -->
