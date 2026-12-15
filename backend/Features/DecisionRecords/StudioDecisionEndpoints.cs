@@ -2,6 +2,7 @@ using AgentStudio.Magazine;
 using AgentStudio.Registry;
 using AgentStudio.TeamMembers;
 using AgentStudio.Security;
+using AgentStudio.Review;
 
 namespace AgentStudio.DecisionRecords;
 
@@ -132,9 +133,18 @@ internal static class StudioDecisionEndpoints
             return Results.BadRequest(new { error = "invalid-decision-override",
                 message = "Choose a valid outcome and write a reason of up to 1,600 characters." });
 
+        var design = record.Timeline[0].DesignGrounds;
+        var ownerDesignDecision = design is { Shadow: false }
+            && record.Timeline.Last() is { TeamDecision.Role: TeamDecisionCoordinator.Outcome, Choice: null };
         if (record.Timeline.Count == request.ExpectedSteps
-            && (record.Status == StudioDecisionStatuses.Open || record.Choice == choice))
+            && (record.Status == StudioDecisionStatuses.Open && !ownerDesignDecision || record.Choice == choice))
             return Results.Conflict(new { error = "decision-override-unavailable", message = "A settled decision needs a different outcome." });
+
+        var ruleId = request.RuleId?.Trim();
+        if (design is not null && choice == DesignReviewDecisions.Waive
+            && !DesignReviewDecisions.ValidWaiver(design, ruleId, reason))
+            return Results.BadRequest(new { error = "invalid-design-waiver",
+                message = "Choose a rule cited in the decision grounds and write a waiver reason." });
 
         var workspace = record.Project is { } project ? projects.FindById(project)?.WorkspaceId : null;
         // The Organisation department's expectation and verdict on a change are no verdict to learn from (AGT-4980).
@@ -149,7 +159,8 @@ internal static class StudioDecisionEndpoints
         var now = clock.GetUtcNow().UtcDateTime;
         var step = new StudioDecisionStep("owner-override", now, StudioDecisionStatuses.Overridden, choice, reason,
             [new("owner", "human:" + owner.User.Id, choice, now)],
-            OverrideReference: $"override:{request.ExpectedSteps}");
+            OverrideReference: $"override:{request.ExpectedSteps}")
+        { RuleId = design is not null && choice == DesignReviewDecisions.Waive ? ruleId : null };
         if (record.Timeline[0].TeamChange is not { } teamChange)
             return Response(store.Override(record, request.ExpectedSteps, step, recipients));
         if (choice != "undo")

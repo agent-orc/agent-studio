@@ -31,7 +31,7 @@ namespace AgentStudio.Review;
 /// and attempt authority stay with the orchestrator and task state machine.
 /// </para>
 /// </summary>
-public sealed class AspectRunnerService
+public sealed partial class AspectRunnerService
 {
     private static readonly AtomicJsonFileWriter CheckpointWriter = new();
     private readonly RuntimePromptService _prompts;
@@ -69,7 +69,8 @@ public sealed class AspectRunnerService
         CliOneShotRegistry? oneShotRegistry = null,
         PipelineExecutionLog? pipelineLog = null,
         FileGenerationIndex? fileGenerationIndex = null,
-        IConfiguration? configuration = null)
+        IConfiguration? configuration = null,
+        DesignReviewDecisions? designDecisions = null)
     {
         _prompts = prompts;
         _logger = logger;
@@ -78,6 +79,7 @@ public sealed class AspectRunnerService
         _pipelineLog = pipelineLog;
         _fileGenerationIndex = fileGenerationIndex;
         _configuration = configuration;
+        DesignDecisions = designDecisions;
         CliRunner = DefaultRunCliAsync;
 
         // Wire production CLI invocation to the OneShot service so prompts

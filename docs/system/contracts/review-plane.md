@@ -432,6 +432,19 @@ file journal, `RemoteDeliverySettlementStore`, evidence worker, or integration
 and Human Review lane continuation. This monolith repair does not establish
 those projections for standalone deployments.
 
+### Design decision classification
+
+On the monolith Review Plane, a current delivery can acquire a
+`ProductFailure` report with classification `DesignChangesRequired` after
+the installation team decides `changes-required`. The host attaches the
+classification to the affected blocking verdict and retains it across
+the lifetime review budget. A rule change adds a `design.rule.change`
+verdict. A visual waiver or acceptance sets the visual verdict to
+`pass`. The runner's submitted payload remains the identity used to
+check replays. The [rollout mode](../domains/review.md#design-team-decisions)
+controls when the host applies these outcomes.
+
+
 ### Repeated invalid diagnosis for the same result (AGT-4825)
 
 When the Review Plane grades a report as `ReviewInfra / DiagnosisEvidenceInvalid`,
