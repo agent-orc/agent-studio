@@ -81,7 +81,7 @@ The header carries, in order: the phone menu button, the workspace name and proj
 AGT-5020 built the Increment 3 Work views from existing APIs only: the board feed (`/api/v1/studio/board`), the registry, change records (`/api/decision-records/changes`), the decision desk (`/api/operator/attention` and its journal), capacity (`/api/usage/cockpit`, `/api/operator/capacity`) and the department reports (`/api/workspaces/<id>/team-members/departments`). The lane sums live in `frontend/src/app/models/work-lanes.ts`; every total is the sum of the parts it names (R3).
 
 - Open work is Plan (Backlog, Preparation, Ready), Run (In Progress, Post Processing, and Code not complete while it holds cards) and Decide (Escalated, Human review). Accepted and Archive sit in the Taskboard's Done group and stay out of every open total.
-- Left out for lack of a data source: the Overview tile "Changes in their effect window" and the effect window and verdict of a change record. Change records carry no effect window yet.
+- The Overview counts measured changes whose windows are still open in the change-record list. The Departments tile and report table use the same department rows from readable workspaces. **All reports** opens the [Departments overview](../system/domains/tasks.md#departments-overview). The open-cards panel shows the observed installation release from the deploy matrix when available.
 - The Taskboard keeps Backlog expanded and Ready first in Plan. Existing drag and reorder specs start from an expanded board, so the prototype's collapsed Backlog stays a per-browser choice, one click on the lane head.
 - Focusing Decide on the wide board still shows Done beside it, so focus and card-menu move targets are as before the split.
 
