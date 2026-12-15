@@ -244,11 +244,15 @@ value, matching the previous effective configuration. The automated switch
 requires a gate SSH host and absolute worker path. The engine Compose file reads the digest
 pinned `ORCHESTRATOR_ENGINE_IMAGE_REF`. The review Compose file must read
 `REVIEW_IMAGE_REF` for every service named in `reviewServices`. Its pinned
-`reviewBaseImage` must contain the runner runtime, Node/npm, the review tools,
-and an `agent` runtime user. The repository-owned `review_dockerfile()` in
-`deploy/networked/remote_host.py` installs Codex 0.177.4 and Claude 2.1.332 as
-root, verifies the versions, then returns to `agent`. These pins participate in
-the build-plan digest; an old base cannot silently retain old CLIs. The adapter
+`reviewBaseImage` must be Linux x64 and contain the runner runtime, Node/npm,
+curl with CA certificates, tar, core utilities including `sha512sum`, the
+review tools, and an `agent` runtime user. The repository-owned
+`review_dockerfile()` in `deploy/networked/remote_host.py` installs Codex
+0.177.4, Claude 2.1.332 and the [pinned agy release](../../../deploy/agy/agy-release.json)
+as root, verifies their versions, then returns to `agent`. The adapter reads
+the agy pin and installer from the candidate commit. The generated recipe
+includes both in the build-plan digest. The installer verifies the archive's
+SHA-512 before extraction, and the image disables agy self-updates. The adapter
 extracts the checked agent-host archive on the controller, sends the review
 build context to central BuildKit, records a
 plan digest from the base image, release SHA, commit, and release identity, and

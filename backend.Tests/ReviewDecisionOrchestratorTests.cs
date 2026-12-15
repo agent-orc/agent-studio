@@ -280,7 +280,8 @@ public partial class ReviewDecisionOrchestratorTests : IDisposable
         AutoReviewStatusSnapshot? statusSnapshot = null,
         bool withTaskMutations = false,
         PipelineExecutionLog? pipelineLog = null,
-        string? repository = null, StudioDecisionStore? decisionRecords = null)
+        string? repository = null, StudioDecisionStore? decisionRecords = null,
+        DesignReviewDecisions? designDecisions = null)
     {
         var dict = new Dictionary<string, string?>
         {
@@ -318,7 +319,7 @@ public partial class ReviewDecisionOrchestratorTests : IDisposable
         var chatLog = new OrchestratorChatLog(NullLogger<OrchestratorChatLog>.Instance);
         var prompts = new RuntimePromptService(config, NullLogger<RuntimePromptService>.Instance);
         var aspectRunner = new AspectRunnerService(prompts, NullLogger<AspectRunnerService>.Instance,
-            pipelineLog: pipelineLog);
+            pipelineLog: pipelineLog, designDecisions: designDecisions);
         aspectRunner.CliRunner = (aspectId, _, _, _, _, _) => Task.FromResult(aspectStub(aspectId));
         // No real wall-clock wait on the AGT-2021 environmental retry path.
         aspectRunner.VerdictRetryBackoff = _ => TimeSpan.Zero;

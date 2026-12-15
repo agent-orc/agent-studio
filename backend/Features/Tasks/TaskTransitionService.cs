@@ -1833,6 +1833,17 @@ public sealed class TaskTransitionService
         TransitionAdmission Refuse(string stage, MoveJobOutcome outcome)
             => new(info, acceptanceLineage, contentEvidence, contentDecision, null, null, stage, outcome);
 
+        if (targetState is TaskStates.HumanReview or TaskStates.Completed
+            && targetState != fromState && _services?.GetService<DesignReviewDecisions>() is { } design)
+        {
+            var delivery = _attemptAuthority?.GetTaskProjection(TaskIdentity.AuthorityKey(info)).CurrentRunAttempt?.ResultSha
+                ?? ReviewSubjectStore.Read(info.FolderPath)?.ResultSha
+                ?? info.CompletionClaim?.ResultSha ?? info.Commits.LastOrDefault()?.Sha ?? info.Commit?.Sha;
+            if (delivery is not null && design.Refusal(info, delivery) is { } designRefusal)
+                return Refuse(CompletionAdmissionStages.Decision,
+                    new MoveJobOutcome(MoveJobStatus.IntegrationFailed, designRefusal, info.FolderPath));
+        }
+
         // AGT-3076: the content verdict lives in the same authority store as
         // the lost RunAttempt, so the content gaps would only be symptoms.
         // Name the cause instead.

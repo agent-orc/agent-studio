@@ -66,7 +66,7 @@ async function captureCreateJob(
 async function openProjectChat(page: Page): Promise<void> {
   await page.goto('/');
   await page.waitForLoadState('domcontentloaded');
-  const toggle = page.getByTestId('studio-nav-chat');
+  const toggle = page.getByTestId('orch-side-sheet-toggle');
   await expect(toggle).toBeVisible({ timeout: 10_000 });
   await toggle.click();
   const sheet = page.getByTestId('orch-side-sheet');

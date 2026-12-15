@@ -138,7 +138,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Monolith hosted services: decide / apply-recover inventory, the per-transition switch that selects who decides, AI Operator deciders and the monolith decision guard (AGT-3060) | [architecture/monolith-hosted-services.md](../system/architecture/monolith-hosted-services.md) |
 | Backend test host startup: hosted-service opt-in, suite-owned local state, sibling-count probes, repair sweeps, and timeline measurements | [operations/testing/test-host-startup.md](../operations/testing/test-host-startup.md) |
 | Backend test projects: the split of backend.Tests into area projects, its mapping tool and move script, the layout guard, and where new tests go (AGT-4750) | [operations/testing/backend-test-projects.md](../operations/testing/backend-test-projects.md) |
-| Review | [domains/review.md](../system/domains/review.md) |
+| Review, including the Design team decision rollout | [domains/review.md](../system/domains/review.md) |
 | Quality Studio pipeline analysis policy | [pipeline domain](../system/domains/pipeline.md#quality-studio-analysis-steps) · [JSON schema](../app/schemas/quality-analysis-policy.schema.json) |
 | Runtime asset readers, capability requirements, fixture matrix and rollback | [contracts/runtime-assets.md](../system/contracts/runtime-assets.md) |
 | Runtime prompt registry, review companions, call telemetry, and costs | [contracts/runtime-prompts.md](../system/contracts/runtime-prompts.md) |
@@ -167,6 +167,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Tasks | [domains/tasks.md](../system/domains/tasks.md) |
 | Decision cards: lifecycle, fields, decider, apply step, reminders, API, and migration | [operations/decision-cards.md](../operations/decision-cards.md) |
 | Goals: Outcomes and Guardrails, Team member instance ownership, Draft proposals and Owner decisions, rank, thresholds, Dossier links, API and `studio-op goal` (AGT-4768, AGT-4910) | [operations/goals.md](../operations/goals.md); goal files in [goals/](../goals/) |
+| Studio board lane totals, paging, and delivery card lookups (AGT-5078) | [Studio board contract](../system/contracts/studio-board.md) |
 | Large-board benchmark and opt-in completed summaries (AGT-4068), conditional board reads: ETag/304 on `/api/tasks/grouped` and `/api/tasks/`, what the validator has to cover, and the client-derived run-activity backoff (AGT-2703); board reads serve a pinned published snapshot during writes (AGT-3088) | [domains/tasks.md#conditional-board-reads-agt-2703](../system/domains/tasks.md#conditional-board-reads-agt-2703) |
 | Frontend | [domains/frontend.md](../system/domains/frontend.md) |
 | Stable view URL contract | [contracts/stable-view-urls.md](../system/contracts/stable-view-urls.md) |

@@ -214,7 +214,7 @@ async function stubJobDetail(page: Page) {
 }
 
 async function openSideSheet(page: Page) {
-  const toggle = page.getByTestId('studio-nav-chat');
+  const toggle = page.getByTestId('orch-side-sheet-toggle');
   await expect(toggle).toBeVisible({ timeout: 10_000 });
   await toggle.click();
   const sheet = page.getByTestId('orch-side-sheet');

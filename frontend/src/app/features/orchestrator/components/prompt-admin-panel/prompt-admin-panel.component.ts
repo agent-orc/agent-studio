@@ -80,6 +80,7 @@ import {
 export class PromptAdminPanelComponent implements OnInit {
   private readonly api = inject(PromptAdminService);
   private readonly instructions = inject(InstructionCatalogService);
+  readonly workspaceInstructions = input(false);
   /** Project scope for the shared catalogue; null renders every origin. */
   readonly projectName = input<string | null>(null);
   private readonly detailScroll = viewChild<ElementRef<HTMLElement>>('detailScroll');

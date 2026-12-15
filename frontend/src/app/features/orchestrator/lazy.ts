@@ -11,3 +11,4 @@ export { OrchestratorLogicPanelComponent } from './components/orchestrator-logic
 export { TransitionRolloutPanelComponent } from './components/transition-rollout-panel/transition-rollout-panel.component';
 export { DecisionRulesPanelComponent } from './components/decision-rules-panel/decision-rules-panel.component';
 export { PromptAdminPanelComponent } from './components/prompt-admin-panel/prompt-admin-panel.component';
+export { ChatViewComponent } from './components/chat-view/chat-view.component';

@@ -2852,6 +2852,50 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             RecordLocalCarriedAspects(current.FolderPath, scopedReview);
         }
 
+        if (_aspectRunner.DesignDecisions is not null && _git is not null && aspectSubject.Sha is { } designSha)
+        {
+            string? CurrentRevision() => FindLiveGateTask(current.Id, entry) is { State: TaskStates.AutoReview } live
+                && ResolveBuildTestGateSubject(live, entry.Path) == aspectSubject ? designSha : null;
+
+            var repository = _git.ResolveRepoRoot(current);
+            var integrationRef = TaskIntegrationBranch.Resolve(
+                current, _projectSettings?.Get(entry.Name)?.IntegrationBranch ?? "develop");
+            var baseRef = repository is null ? null : _git.ResolveIntegrationBranch(repository, integrationRef);
+            var ruleChange = await _aspectRunner.DecideRuleChangesAsync(
+                current, designSha, repository, baseRef, changedPaths, _git, CurrentRevision, ct);
+            var verdicts = new List<AspectVerdict>(report.Verdicts.Count);
+            foreach (var verdict in report.Verdicts)
+                verdicts.Add(await _aspectRunner.DecideVisualConcernsAsync(
+                    current, designSha, repository, verdict, CurrentRevision, ct));
+            if (CurrentRevision() is null) return;
+
+            var designBlock = verdicts.Any(verdict => verdict.Aspect == "visual-review" && verdict.Status == AspectStatus.Block)
+                && report.Verdicts.Any(verdict => verdict.Aspect == "visual-review" && verdict.Status == AspectStatus.Concerns);
+            if (ruleChange is { Choice: DesignReviewDecisions.ChangesRequired } && DesignReviewDecisions.Blocks(ruleChange))
+            {
+                verdicts.Add(new AspectVerdict(DesignReviewDecisions.RuleChange, AspectStatus.Block,
+                    $"Design decision {ruleChange.Id} requires changes.", ruleChange.Reasons ?? "", null)
+                {
+                    EvidenceChecked = DesignReviewDecisions.DirectoryPath,
+                    Missing = ruleChange.Reasons,
+                });
+                designBlock = true;
+            }
+            report = AspectRunReport.From(verdicts);
+            if (designBlock && !report.HasInfraFailure)
+            {
+                var loopBreak = MonolithTransitionAdapter.ReissueLoopBreakerEvaluate(
+                    CountReissuesInCurrentChain(ReviewDecisionLog.ReadAll(workspace, entry.Name), current.Id),
+                    ConfiguredMaxReissues(entry.Name), emptyFollowupDiff: false, stateAcceptable: false);
+                if (loopBreak.Action == ReissueLoopBreaker.LoopBreakAction.Escalate)
+                    EscalateOnLoopBreak(workspace, entry, current, report, loopBreak, repeatedBlock: null);
+                else
+                    await ReissueOnBlockAsync(workspace, entry, pending, current, report, repeatedBlock: null, ct);
+                return;
+            }
+            if (_aspectRunner.DesignDecisions.Refusal(current, designSha) is not null) return;
+        }
+
         if (ReviewConcernRoundStore.Read(current.FolderPath) is { StillOpen: true } usedConcernRound)
         {
             var stillOpenAspects = report.Verdicts

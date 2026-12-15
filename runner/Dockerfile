@@ -17,6 +17,8 @@ ARG VERSION=0.0.0-dev
 ARG SHA=unknown
 ARG CODEX_CLI_VERSION=0.177.4
 ARG CLAUDE_CLI_VERSION=2.1.332
+# An empty build argument uses the version in the checked-in release pin.
+ARG AGY_CLI_VERSION
 LABEL org.opencontainers.image.title="agent-host" \
       org.opencontainers.image.version="$VERSION" \
       org.opencontainers.image.revision="$SHA" \
@@ -32,6 +34,10 @@ RUN apt-get update \
  && git config --system safe.directory '*' \
  && groupadd --gid 10001 runner \
  && useradd --uid 10001 --gid runner --create-home --home-dir /home/runner --shell /bin/bash runner
+ENV AGY_CLI_DISABLE_AUTO_UPDATE=true
+COPY deploy/agy/ /tmp/agy-install/
+RUN sh /tmp/agy-install/install-image-cli.sh /tmp/agy-install/agy-release.json /usr/local/bin \
+ && rm -rf /tmp/agy-install
 WORKDIR /opt/agent-host
 COPY --from=build /app ./
 # Variable names follow deploy/release/agent-host/runner.env.template; identity,

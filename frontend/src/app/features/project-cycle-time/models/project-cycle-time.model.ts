@@ -1,5 +1,5 @@
 /**
- * Wire model of `GET /api/projects/{project}/cycle-time?window=7d|30d|all`.
+ * Wire model of `GET /api/projects/{project}/cycle-time?window=1d|7d|30d|all`.
  * Mirrors `backend/Features/Projects/CycleTime/*` records (camelCase on the wire).
  */
 
@@ -257,7 +257,7 @@ export interface ProjectCycleTimeResponse {
   project: string;
   projectId: string | null;
   shortCode: string | null;
-  window: string;
+  window: CycleTimeWindow;
   capturedAt: string;
   since: string | null;
   coverage: ProjectCycleTimeCoverage;

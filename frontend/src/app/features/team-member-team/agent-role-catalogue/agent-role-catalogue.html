@@ -1,11 +1,19 @@
-<section class="team-catalogue"><h2>Agent role catalogue</h2><p>Activation requires Owner verification.</p><ng-container *ngTemplateOutlet="verification()" />
+<section class="team-catalogue"><h2>Agent roles</h2><p>Activation requires Owner verification.</p><ng-container *ngTemplateOutlet="verification()" />
   @for (entry of roles(); track entry.id) {
     @let availableProjects = projectOptions(entry);
     @let selectedProject = selectedProjectId(entry, availableProjects);
     @let workspaceAvailable = (!entry.activation || entry.activation.state === 'inactive') && (entry.descriptor.places?.includes('workspace') ?? true);
     @let steeringAvailable = entry.id === 'steering' && entry.source === 'catalogue' && (!entry.activation || entry.activation.state === 'inactive');
-    @if (workspaceAvailable || steeringAvailable || (owner() && availableProjects.length)) {
-      <div class="team-row"><div><strong>{{ entry.title }}</strong><small>{{ entry.aspect }} · {{ entry.descriptor.charter }}</small></div>
+    <div class="team-row">
+      <div>
+        <strong>{{ entry.title }}</strong>
+        @let members = memberCount(entry.id);
+        <small>Version {{ entry.revision }} · {{ members }} {{ members === 1 ? 'member' : 'members' }}
+          @if (entry.descriptor.places?.length) { · {{ entry.descriptor.places?.join(', ') }} }
+          @if (entry.descriptor.model?.capabilityClass; as tier) { · {{ tier }} }
+        </small>
+        <small>{{ entry.descriptor.charter }}</small>
+      </div>
         <div class="team-actions">
           <button type="button" class="btn btn--ghost" [attr.aria-expanded]="historyRole() === entry.id"
             (click)="toggleHistory(entry.id)"><app-disclosure-marker [open]="historyRole() === entry.id" [size]="10" />Version history</button>
@@ -47,7 +55,6 @@
           }
         </app-steering-activation-preview>
       }
-    }
   }
   <button type="button" (click)="closed.emit()">Close</button>
 </section>

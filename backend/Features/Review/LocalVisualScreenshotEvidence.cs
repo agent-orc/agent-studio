@@ -17,9 +17,9 @@ internal static class LocalVisualScreenshotEvidence
     /// the eight-image limit after screenshots come first, references for them
     /// next, and before screenshots take the slots that remain.
     /// </summary>
-    private sealed record Selection(string[] Delivered, IReadOnlyList<DesignReviewReferences.ReferenceImage> References);
+    internal sealed record Selection(string[] Delivered, IReadOnlyList<DesignReviewReferences.ReferenceImage> References);
 
-    private static Selection Select(string jobFolderPath, string? repositoryPath)
+    internal static Selection Select(string jobFolderPath, string? repositoryPath)
     {
         var results = Path.Combine(jobFolderPath, "results");
         if (!Directory.Exists(results)) return new([], []);
@@ -84,15 +84,17 @@ internal static class LocalVisualScreenshotEvidence
 
     internal static IReadOnlyList<CliOneShotImage> Images(string jobFolderPath, string? repositoryPath = null)
     {
-        var selection = Select(jobFolderPath, repositoryPath);
-        return selection.Delivered
+        return Images(Select(jobFolderPath, repositoryPath), repositoryPath);
+    }
+
+    internal static IReadOnlyList<CliOneShotImage> Images(Selection selection, string? repositoryPath) =>
+        selection.Delivered
             .Concat(selection.References.Select(reference => Path.Combine(repositoryPath!, reference.RelativePath)))
             .Select(path => new CliOneShotImage(Convert.ToBase64String(File.ReadAllBytes(path)),
                 path.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? "image/png"
                 : path.EndsWith(".webp", StringComparison.OrdinalIgnoreCase) ? "image/webp"
                 : "image/jpeg"))
             .ToArray();
-    }
 
     internal static bool HasAfterScreenshot(string jobFolderPath) =>
         Paths(jobFolderPath).Any(path =>

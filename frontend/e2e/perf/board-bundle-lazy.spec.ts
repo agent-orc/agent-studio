@@ -191,10 +191,10 @@ test('create task, chat, and workspace settings mount on first use', async ({ pa
   await expect(page.getByTestId('create-title')).toBeVisible();
   if (output && phase === 'after') await page.screenshot({ path: join(output, 'create-task-first-open.png') });
   await page.getByTestId('create-cancel').click();
-  await page.getByTestId('studio-nav-chat').click();
+  await page.getByTestId('orch-side-sheet-toggle').click();
   await expect(page.locator('app-orchestrator-side-sheet')).toBeVisible();
   if (output && phase === 'after') await page.screenshot({ path: join(output, 'chat-first-open.png') });
-  await page.getByTestId('studio-nav-chat').click();
+  await page.getByTestId('orch-side-sheet-toggle').click();
   await expect(page.locator('app-orchestrator-side-sheet')).not.toBeVisible();
   await page.getByTestId('studio-nav-settings').click();
   await expect(page.getByTestId('workspace-settings-inline')).toBeVisible();

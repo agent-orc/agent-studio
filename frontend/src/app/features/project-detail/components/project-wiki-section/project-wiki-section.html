@@ -1,3 +1,27 @@
+<ng-template #contextSplitter let-label>
+  <div class="pwiki__splitter pwiki__splitter--context"
+       role="separator"
+       aria-controls="project-wiki-context"
+       aria-orientation="vertical"
+       data-testid="project-wiki-context-splitter"
+       [class.pwiki__splitter--active]="resizingPanel() === 'context'"
+       [class.pwiki__splitter--hidden]="contextCollapsed()"
+       [attr.tabindex]="contextCollapsed() ? -1 : 0"
+       [attr.aria-hidden]="contextCollapsed() ? 'true' : null"
+       [attr.aria-label]="label"
+       [attr.aria-valuemin]="contextMinWidth"
+       [attr.aria-valuemax]="contextMaxWidth"
+       [attr.aria-valuenow]="contextWidth()"
+       cacTooltip="Drag to resize the page context panels"
+       (pointerdown)="startPanelResize($event, 'context')"
+       (pointermove)="resizePanel($event)"
+       (pointerup)="finishPanelResize($event)"
+       (pointercancel)="finishPanelResize($event)"
+       (keydown)="onPanelSplitterKeydown($event, 'context')">
+    <span aria-hidden="true"></span>
+  </div>
+</ng-template>
+
 <section class="pwiki" data-testid="project-wiki-section">
   <header class="pwiki__head" data-testid="project-wiki-header">
     @if (tree()) {
@@ -22,20 +46,31 @@
     </div>
     @if (tree()?.source; as source) { <app-wiki-source-badge [source]="source" /> }
     @if (tree()) {
-      <div class="pwiki__top-meta">
-        @if (openedRel(); as rel) {
-          <span>{{ openedTitle() }}</span>
-          <code>{{ rel }}</code>
-        } @else {
-          <span>Root folder</span>
-          <code>{{ tree()!.baseDir }}</code>
+      <nav class="pwiki__top-meta" aria-label="Wiki breadcrumb">
+        <button class="pwiki__crumb" type="button" (click)="openOverview()">{{ rootFolderLabel() }}</button>
+        @if (openedRel() ?? selectedFolderRel(); as path) {
+          <span aria-hidden="true">/</span>
+          <code [appTooltip]="path">{{ path }}</code>
         }
-      </div>
+      </nav>
     }
     @if (busy()) {
       <app-status-indicator tone="running" label="Saving..." [compact]="true" testId="project-wiki-saving" />
     }
-    <span class="pwiki__spacer"></span>
+    @if (tree()?.exists && !tree()?.source?.error && docCount()) {
+      <label class="pwiki__filter-wrap pwiki__toolbar-search">
+        <app-studio-icon name="search" [size]="13"></app-studio-icon>
+        <input class="pwiki__filter"
+               type="search"
+               [ngModel]="searchQuery()"
+               (ngModelChange)="onSearchQueryChange($event)"
+               (keydown.enter)="openTopSearchResult()"
+               (keydown.escape)="clearSearch()"
+               placeholder="Search wiki pages &amp; text…"
+               aria-label="Search wiki"
+               data-testid="project-wiki-search">
+      </label>
+    }
     @if (tree()) {
       <button class="pwiki__new-group pwiki__new-group--accent" type="button"
               data-testid="project-wiki-drift-open"
@@ -50,7 +85,7 @@
               [cacTooltip]="wikiWritable() ? 'Create a Wiki page' : editDisabledReason()"
               data-testid="project-wiki-new-page">
         <app-studio-icon name="plus" [size]="12"></app-studio-icon>
-        <span>Page</span>
+        <span>New page</span>
       </button>
       <button class="pwiki__new-group" type="button"
               (click)="promptNewFolder('')"
@@ -60,6 +95,16 @@
         <app-studio-icon name="folder" [size]="12"></app-studio-icon>
         <span>Category</span>
       </button>
+      @if (openedRel() && !searchActive() && !glossaryOpen()) {
+        <button class="pwiki__new-group" type="button"
+                [disabled]="!canEditDoc() || saveBusy()"
+                [cacTooltip]="editDisabledReason() || 'Edit this Markdown page'"
+                (click)="selectTab('edit')"
+                data-testid="project-wiki-edit">
+          <app-studio-icon name="code" [size]="12"></app-studio-icon>
+          <span>Edit page</span>
+        </button>
+      }
     }
   </header>
 
@@ -92,22 +137,12 @@
          [class.pwiki__body--resizing]="resizingPanel() === 'nav'"
          [style.--pwiki-nav-width]="navWidthStyle()">
       @if (!navCollapsed()) {
-      <nav class="pwiki__tree" id="project-wiki-tree" data-testid="project-wiki-tree" aria-label="Knowledge categories"><app-wiki-tag-controls [projectName]="projectName()" (openGlossaries)="openGlossaries()" />
-        <label class="pwiki__filter-wrap">
-          <app-studio-icon name="search" [size]="13"></app-studio-icon>
-          <input class="pwiki__filter"
-                 type="search"
-                 [ngModel]="searchQuery()"
-                 (ngModelChange)="onSearchQueryChange($event)"
-                 (keydown.enter)="openTopSearchResult()"
-                 (keydown.escape)="clearSearch()"
-                 placeholder="Wiki durchsuchen…"
-                 data-testid="project-wiki-search">
-        </label>
+      <nav class="pwiki__tree" id="project-wiki-tree" data-testid="project-wiki-tree" aria-label="Wiki tree">
         <div class="pwiki__tree-top">
-          <span>Categories</span>
-          <span>{{ docCount() }}</span>
+          <span>{{ rootFolderLabel() }}/ Tree</span>
+          <span>{{ docCount() }} pages</span>
         </div>
+        <app-wiki-tag-controls [projectName]="projectName()" (openGlossaries)="openGlossaries()" />
         <div class="pwiki__root-strip" data-testid="project-wiki-root-path">
           <app-studio-icon name="folder" [size]="13"></app-studio-icon>
           <span>Root folder</span>
@@ -219,43 +254,48 @@
                     <app-studio-icon [name]="pageIcon(row.node)" [size]="13"></app-studio-icon>
                   </span>
                   <span class="pwiki__label-copy">
-                    <span class="pwiki__label-text">{{ row.node.title }}</span><app-wiki-page-stewardship [stewardship]="row.node.stewardship" [productState]="pageStates.stateOf(row.node.relPath)" [compact]="true" [testId]="'project-wiki-stewardship-' + row.node.relPath" /><app-tag-chips [ids]="row.node.tags ?? []" [projectName]="projectName()" /><app-tag-proposals [projectName]="projectName()" subjectKind="wiki" [subjectId]="row.node.relPath ?? ''" [taggingStatus]="row.node.taggingStatus ?? null" />
-                    <span class="pwiki__metric-strip"
-                          [attr.data-testid]="'project-wiki-ratings-' + row.node.relPath">
-                      @for (chip of documentMetricChips(row.node); track chip.key) {
-                        <button class="pwiki__metric"
-                                type="button"
-                                [disabled]="!chip.reportAnchor"
-                                [attr.data-tone]="chip.tone"
-                                [attr.data-kind]="chip.key"
-                                [attr.data-testid]="'project-wiki-metric-' + row.node.relPath + '-' + chip.key"
-                                [attr.aria-label]="chip.label"
-                                [cacTooltip]="chip.tooltip"
-                                (click)="openReportSection($event, row.node, chip.reportAnchor)">
-                          <span class="pwiki__metric-value">
-                            <app-studio-icon [name]="chip.icon" [size]="10"></app-studio-icon>
-                            <span>{{ chip.display }}</span>
-                          </span>
-                        </button>
-                      }
-                    </span>
-                    @if (classificationBadges(row.node.classification).length || row.node.taggingStatus === 'tagged') {
-                      <span class="pwiki__class-strip" [attr.data-testid]="'project-wiki-class-' + row.node.relPath">
-                        @if (row.node.taggingStatus === 'tagged') {
-                          <app-status-indicator tone="neutral" label="Tagged" [compact]="true" detail="Auto-tagged article" [testId]="'project-wiki-tagging-' + row.node.relPath" />
-                        }
-                        @for (badge of classificationBadges(row.node.classification); track badge.key) {
-                          @if (badge.key === 'status') {
-                            <app-status-indicator [tone]="classificationStatusTone(badge.tone)" [label]="badge.label"
-                                                  [compact]="true" [detail]="badge.tooltip" [testId]="'project-wiki-class-' + row.node.relPath + '-' + badge.key" />
-                          } @else {
-                            <span class="pwiki__class-chip" [attr.data-kind]="badge.key" [attr.data-tone]="badge.tone"
-                                  [attr.data-testid]="'project-wiki-class-' + row.node.relPath + '-' + badge.key"
-                                  [cacTooltip]="badge.tooltip">{{ badge.label }}</span>
-                          }
+                    <span class="pwiki__label-text">{{ row.node.title }}</span>
+                    <span class="pwiki__row-details">
+                      <app-wiki-page-stewardship [stewardship]="row.node.stewardship" [productState]="pageStates.stateOf(row.node.relPath)" [compact]="true" [testId]="'project-wiki-stewardship-' + row.node.relPath" />
+                      <app-tag-chips [ids]="row.node.tags ?? []" [projectName]="projectName()" />
+                      <app-tag-proposals [projectName]="projectName()" subjectKind="wiki" [subjectId]="row.node.relPath ?? ''" [taggingStatus]="row.node.taggingStatus ?? null" />
+                      <span class="pwiki__metric-strip"
+                            [attr.data-testid]="'project-wiki-ratings-' + row.node.relPath">
+                        @for (chip of documentMetricChips(row.node); track chip.key) {
+                          <button class="pwiki__metric"
+                                  type="button"
+                                  [disabled]="!chip.reportAnchor"
+                                  [attr.data-tone]="chip.tone"
+                                  [attr.data-kind]="chip.key"
+                                  [attr.data-testid]="'project-wiki-metric-' + row.node.relPath + '-' + chip.key"
+                                  [attr.aria-label]="chip.label"
+                                  [cacTooltip]="chip.tooltip"
+                                  (click)="openReportSection($event, row.node, chip.reportAnchor)">
+                            <span class="pwiki__metric-value">
+                              <app-studio-icon [name]="chip.icon" [size]="10"></app-studio-icon>
+                              <span>{{ chip.display }}</span>
+                            </span>
+                          </button>
                         }
                       </span>
-                    }
+                      @if (classificationBadges(row.node.classification).length || row.node.taggingStatus === 'tagged') {
+                        <span class="pwiki__class-strip" [attr.data-testid]="'project-wiki-class-' + row.node.relPath">
+                          @if (row.node.taggingStatus === 'tagged') {
+                            <app-status-indicator tone="neutral" label="Tagged" [compact]="true" detail="Auto-tagged article" [testId]="'project-wiki-tagging-' + row.node.relPath" />
+                          }
+                          @for (badge of classificationBadges(row.node.classification); track badge.key) {
+                            @if (badge.key === 'status') {
+                              <app-status-indicator [tone]="classificationStatusTone(badge.tone)" [label]="badge.label"
+                                                    [compact]="true" [detail]="badge.tooltip" [testId]="'project-wiki-class-' + row.node.relPath + '-' + badge.key" />
+                            } @else {
+                              <span class="pwiki__class-chip" [attr.data-kind]="badge.key" [attr.data-tone]="badge.tone"
+                                    [attr.data-testid]="'project-wiki-class-' + row.node.relPath + '-' + badge.key"
+                                    [cacTooltip]="badge.tooltip">{{ badge.label }}</span>
+                            }
+                          }
+                        </span>
+                      }
+                    </span>
                   </span>
                 </div>
               }
@@ -330,14 +370,6 @@
                 <span>Source</span>
               </button>
             </div>
-            <button class="pwiki__viewer-action" type="button"
-                    [disabled]="!canEditDoc() || saveBusy()"
-                    [cacTooltip]="editDisabledReason() || 'Edit this Markdown page'"
-                    (click)="selectTab('edit')"
-                    data-testid="project-wiki-edit">
-              <app-studio-icon name="code" [size]="12"></app-studio-icon>
-              <span>Edit</span>
-            </button>
             <button class="pwiki__copy-link" type="button"
                     data-testid="project-wiki-copy-link"
                     cacTooltip="Link zu dieser Seite kopieren"
@@ -372,6 +404,9 @@
                 </div>
                 <app-wiki-page-stewardship [stewardship]="openedNode()?.stewardship" [productState]="pageStates.stateOf(rel)" testId="project-wiki-page-stewardship" />
                 <code class="pwiki__path" data-testid="project-wiki-viewer-path">{{ rel }}</code>
+                @if (pageUpdatedAt(); as updatedAt) {
+                  <span class="pwiki__updated">Updated <time [attr.datetime]="updatedAt">{{ formatTimestamp(updatedAt) }}</time></span>
+                }
                 <app-source-citations kind="document" [sourceKey]="'docs/' + rel" [project]="projectName()" />
                 <app-wiki-page-actions
                   [projectName]="projectName()"
@@ -495,7 +530,7 @@
                   <pre>{{ displayJson() }}</pre>
                 </div>
               } @else {
-                <cac-markdown class="pwiki__viewer-body pwiki__reader-body"
+                <cac-markdown appWikiOutline class="pwiki__viewer-body pwiki__reader-body"
                               data-testid="project-wiki-viewer" [attr.data-dossier-reference-scope]="projectName()"
                               [source]="displayContent()"
                               (click)="onRenderedWikiLink($event)"
@@ -504,27 +539,7 @@
               }
             </article>
 
-            <div class="pwiki__splitter pwiki__splitter--context"
-                 role="separator"
-                 aria-controls="project-wiki-context"
-                 aria-orientation="vertical"
-                 data-testid="project-wiki-context-splitter"
-                 [class.pwiki__splitter--active]="resizingPanel() === 'context'"
-                 [class.pwiki__splitter--hidden]="contextCollapsed()"
-                 [attr.tabindex]="contextCollapsed() ? -1 : 0"
-                 [attr.aria-hidden]="contextCollapsed() ? 'true' : null"
-                 [attr.aria-label]="'Resize page context panels'"
-                 [attr.aria-valuemin]="contextMinWidth"
-                 [attr.aria-valuemax]="contextMaxWidth"
-                 [attr.aria-valuenow]="contextWidth()"
-                 cacTooltip="Drag to resize the page context panels"
-                 (pointerdown)="startPanelResize($event, 'context')"
-                 (pointermove)="resizePanel($event)"
-                 (pointerup)="finishPanelResize($event)"
-                 (pointercancel)="finishPanelResize($event)"
-                 (keydown)="onPanelSplitterKeydown($event, 'context')">
-              <span aria-hidden="true"></span>
-            </div>
+            <ng-container *ngTemplateOutlet="contextSplitter; context: { $implicit: 'Resize page context panels' }" />
             <aside class="pwiki__aside"
                    [class.pwiki__aside--collapsed]="contextCollapsed()"
                    id="project-wiki-context"
@@ -554,30 +569,19 @@
                 }
               </button>
               <div class="pwiki__meta-body" id="project-wiki-meta-body" [hidden]="contextCollapsed()">
+              @if (markdownOutline(); as outline) {
+                @if (outline.items().length) {
+                  <app-page-outline class="pwiki__outline" testId="project-wiki-outline"
+                                    [items]="outline.items()" [resolveTarget]="outline.resolveTarget" />
+                }
+              }
               <app-wiki-meta-section class="pwiki__panel" data-testid="project-wiki-meta-panel"
-                  sectionId="pageInfo" title="Page info"
+                  sectionId="pageInfo" title="Page metadata"
                   toggleTestId="project-wiki-section-toggle-page-info"
                   bodyId="project-wiki-section-page-info">
-                  <dl class="pwiki__info-list">
-                    <div>
-                      <dt>Category</dt>
-                      <dd>{{ openedFolder() }}</dd>
-                    </div>
-                    <div>
-                      <dt>Words</dt>
-                      <dd>{{ wordCount() }}</dd>
-                    </div>
-                    @if (!revisionSha() && lastCommit(); as last) {
-                      <div data-testid="project-wiki-last-modified">
-                        <dt>Last modified</dt>
-                        <dd>
-                          <span data-testid="project-wiki-last-modified-when">{{ formatTimestamp(last.authorDateUtc) }}</span>
-                          <span data-testid="project-wiki-last-modified-author">{{ last.author }}</span>
-                          <span class="pwiki__meta-subject" data-testid="project-wiki-last-modified-subject">{{ last.subject }}</span>
-                        </dd>
-                      </div>
-                    }
-                  </dl>
+                  <app-wiki-page-metadata [path]="rel" [folder]="openedFolder()" [content]="displayContent()"
+                                          [stewardship]="openedNode()?.stewardship"
+                                          [lastCommit]="lastCommit()" [revisionSha]="revisionSha()" />
                   <div class="pwiki__panel-actions">
                     <button class="pwiki__panel-action"
                             type="button"
@@ -744,27 +748,7 @@
                   (openGuide)="openFile($event, 'md')" />
             </article>
 
-            <div class="pwiki__splitter pwiki__splitter--context"
-                 role="separator"
-                 aria-controls="project-wiki-context"
-                 aria-orientation="vertical"
-                 data-testid="project-wiki-context-splitter"
-                 [class.pwiki__splitter--active]="resizingPanel() === 'context'"
-                 [class.pwiki__splitter--hidden]="contextCollapsed()"
-                 [attr.tabindex]="contextCollapsed() ? -1 : 0"
-                 [attr.aria-hidden]="contextCollapsed() ? 'true' : null"
-                 [attr.aria-label]="'Resize root context panels'"
-                 [attr.aria-valuemin]="contextMinWidth"
-                 [attr.aria-valuemax]="contextMaxWidth"
-                 [attr.aria-valuenow]="contextWidth()"
-                 cacTooltip="Drag to resize the root context panels"
-                 (pointerdown)="startPanelResize($event, 'context')"
-                 (pointermove)="resizePanel($event)"
-                 (pointerup)="finishPanelResize($event)"
-                 (pointercancel)="finishPanelResize($event)"
-                 (keydown)="onPanelSplitterKeydown($event, 'context')">
-              <span aria-hidden="true"></span>
-            </div>
+            <ng-container *ngTemplateOutlet="contextSplitter; context: { $implicit: 'Resize root context panels' }" />
             <aside class="pwiki__aside pwiki__aside--landing"
                    [class.pwiki__aside--collapsed]="contextCollapsed()"
                    id="project-wiki-context"

@@ -12,6 +12,9 @@ public static class ReviewOutcomeKinds
     public const string DeliveryMergeConflict = nameof(ReviewTerminalOutcome.DeliveryMergeConflict);
     public const string ReviewInfra = "ReviewInfra";
 
+    /// <summary>A host-owned review finding that an active Design decision requires the delivery to fix.</summary>
+    public const string DesignChangesRequired = "DesignChangesRequired";
+
     /// <summary>The worker found an input missing from the delivery before executing the frozen plan.</summary>
     public static bool IsPlanSkewReport(ReviewReportRequest report, ReviewPlanDto? plan)
         => report is { Outcome: DeliveryPredatesReviewPlan, Commands.Count: 0, Verdicts.Count: 0 }

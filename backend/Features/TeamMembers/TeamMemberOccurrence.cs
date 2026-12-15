@@ -1234,6 +1234,9 @@ public sealed partial class TeamMemberOccurrenceService
             sources.Add(measurements.Source);
         if (historyAllowed)
             sources.AddRange(_history!.Sources(activation, allowed, windowStart, windowEnd));
+        var deploymentHosting = receipt.RoleId == "deployment-hosting";
+        if (deploymentHosting && _history is not null && activation.Operations.Contains(OperatorOperationIds.Observe))
+            sources.AddRange(_history.DeploymentHostingSources(activation, allowed, windowStart, windowEnd));
         foreach (var fact in receipt.FactFloors)
             sources.Add(new(fact.Key, "typed-fact", null, 100,
                 "Verified trigger " + fact.Key + " (importance floor " + fact.Value + ")", true,
@@ -1242,9 +1245,21 @@ public sealed partial class TeamMemberOccurrenceService
         {
             if (project.RepositoryPath is not { } repository) continue;
             if ((activation.RoleId ?? activation.Descriptor.Id) is not
-                ("product-manager" or "documentation-editor" or "improvement-scout" or
+                ("deployment-hosting" or "product-manager" or "documentation-editor" or "improvement-scout" or
                  "security-officer" or "reliability-engineer" or "quality-lead" or "design-lead")) continue;
             var docsRoot = Path.Combine(repository, "docs");
+            if (deploymentHosting)
+            {
+                const string dossier = "deployment-story";
+                const string path = "docs/operations/deployment-story/index.html";
+                if (TeamMemberGroundsPolicy.AllowsArea(activation, "environments.health")
+                    && TeamMemberGroundsPolicy.PathAllowed(activation, path)
+                    && File.Exists(Path.Combine(repository, path)))
+                    sources.Add(new("dossier:" + dossier, "dossier", project.DisplayName, 0,
+                        "Deployment story", false)
+                    { Area = "environments.health", DocumentPath = path });
+                continue;
+            }
             if (!Directory.Exists(docsRoot)) continue;
             string[] folders;
             try { folders = Directory.EnumerateDirectories(docsRoot).Take(80).ToArray(); }

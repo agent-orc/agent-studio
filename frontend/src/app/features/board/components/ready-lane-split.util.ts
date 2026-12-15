@@ -40,18 +40,19 @@ export function splitReadyByPhase(jobs: readonly TaskInfo[]): ReadyLaneSplit {
   const humanReady: TaskInfo[] = [];
   const intake: TaskInfo[] = [];
   for (const j of jobs) {
-    const phase = j.phase ?? READY_PHASES.humanReady;
-    if (
-      phase === READY_PHASES.intakeRunning ||
-      phase === READY_PHASES.intakeBlocked ||
-      phase === READY_PHASES.intakePassed
-    ) {
+    if (isReadyIntake(j.phase)) {
       intake.push(j);
     } else {
       humanReady.push(j);
     }
   }
   return { humanReady, intake };
+}
+
+export function isReadyIntake(phase: string | null | undefined): boolean {
+  return phase === READY_PHASES.intakeRunning
+    || phase === READY_PHASES.intakeBlocked
+    || phase === READY_PHASES.intakePassed;
 }
 
 /**

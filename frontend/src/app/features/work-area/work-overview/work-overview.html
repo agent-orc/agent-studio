@@ -32,13 +32,33 @@
         @if (oldestHumanReview(); as task) { Oldest {{ reference(task) }} · waiting {{ age(task, now()) }} } @else { Nothing waiting }
       </span>
     </a>
+    @if (operator()) {
+      @let inWindow = changesInWindow();
+      <a class="work-tile" href="#/decisions/changes" data-testid="work-tile-changes">
+        <span class="work-tile__top">
+          <span class="work-tile__label">Changes in their window</span>
+          @if (!changesFailed() && inWindow !== null && inWindow > 0) {
+            <app-status-indicator tone="info" label="Watch" [compact]="true" />
+          }
+        </span>
+        @if (changesFailed()) {
+          <span class="work-tile__sub">Changes could not be loaded</span>
+        } @else if (inWindow === null) {
+          <span class="work-tile__sub">Loading changes…</span>
+        } @else {
+          <span class="work-tile__value">{{ inWindow }}</span>
+          <span class="work-tile__sub">{{ changeReadCapped() ? 'In the latest 500 records' : 'Open measurement windows' }}</span>
+        }
+      </a>
+    }
     @if (departments(); as tally) {
       <a class="work-tile" href="#/workspace/team/departments" data-testid="work-tile-departments">
         <span class="work-tile__top">
           <span class="work-tile__label">Departments</span>
-          @if (tally.worst === 'bad') { <app-status-indicator tone="danger" label="Bad" [compact]="true" /> }
-          @else if (tally.worst === 'watch') { <app-status-indicator tone="warning" label="Watch" [compact]="true" /> }
-          @else if (tally.worst === 'good') { <app-status-indicator tone="success" label="Good" [compact]="true" /> }
+          @if (tally.total) {
+            <app-status-indicator [tone]="departmentStatus[tally.worst].tone"
+              [label]="departmentStatus[tally.worst].label" [compact]="true" />
+          }
         </span>
         <span class="work-tile__value">{{ tally.good }}<span class="work-tile__of"> / {{ tally.total }} good</span></span>
         <span class="work-tile__sub">Watch {{ tally.watch }} · Bad {{ tally.bad }} · No report {{ tally.pending }}</span>
@@ -47,68 +67,88 @@
   </div>
 
   <section class="work-panel" data-testid="work-overview-open">
-    <header class="work-panel__head">
+    <header class="work-panel__head work-panel__head--open">
       <div>
         <h2 class="work-panel__title">{{ summary().total }} open cards</h2>
         <p class="work-panel__sub" data-testid="work-overview-open-sum">
           {{ groupSum() }} · completed in {{ recentDays }} days {{ table().totals.completedRecent }}
         </p>
       </div>
+      @if (liveRelease(); as release) {
+        @if (release.version || release.commit) {
+          <div class="work-live" data-testid="work-overview-deploy">
+            <app-status-indicator tone="success" label="Live" [compact]="true" />
+            <span>Deploy @if (release.version) { {{ release.version }}@if (release.commit) { · } }@if (release.commit) {
+              <span class="work-live__sha" [title]="release.commit">{{ release.commit.slice(0, 9) }}</span>
+            }</span>
+            @if (release.sinceUtc && release.timeBasis !== 'build-baseline') {
+              <span>{{ release.timeBasis === 'deploy' ? 'Since' : 'First observed' }}
+                <time [attr.datetime]="release.sinceUtc">{{ release.sinceUtc | date:'MMM d, HH:mm':'UTC' }} UTC</time>
+              </span>
+            }
+          </div>
+        }
+      }
     </header>
     <app-work-sum-bar [summary]="summary()" />
   </section>
 
-  <div class="work-grid">
-    <section class="work-panel" data-testid="work-overview-running">
-      <header class="work-panel__head">
-        <div>
-          <h2 class="work-panel__title">Running now</h2>
-          <p class="work-panel__sub" data-testid="work-overview-running-sum">
-            {{ runningSum() }}
-          </p>
-        </div>
-      </header>
-      @if (running().length) {
-        <ul class="work-rows">
-          @for (task of running(); track trackTask(task)) {
-            <li class="work-row" data-testid="work-overview-running-row">
-              <a class="work-row__key" [href]="'#/tasks/' + reference(task)">{{ reference(task) }}</a>
-              <span class="work-row__main">
-                <span class="work-row__title">{{ task.title || task.id }}</span>
-                <span class="work-row__meta">
-                  <span class="work-lane-dot" [attr.data-lane-tone]="laneTone(task.state)" aria-hidden="true"></span>
-                  {{ laneName(task.state) }} · {{ task.projectName }}
-                  <app-model-level-indicator [model]="task.model" [cliType]="task.cliType" [thinkingLevel]="task.thinkingLevel ?? null" />
-                </span>
-              </span>
-              <span class="work-row__age">{{ age(task, now()) }}</span>
-            </li>
-          }
-        </ul>
-      } @else {
-        <p class="work-panel__empty">Nothing runs right now.</p>
-      }
-    </section>
-
-    <section class="work-panel" data-testid="work-overview-completed">
-      <header class="work-panel__head">
-        <div>
-          <h2 class="work-panel__title">Completed per day</h2>
-          <p class="work-panel__sub" data-testid="work-overview-completed-sum">
-            Cards now in {{ laneName('6-completed') }} by day; sum {{ daysTotal() }}. Archived cards are not counted.
-          </p>
-        </div>
-      </header>
-      <div class="work-days" role="img" [attr.aria-label]="'Completed per day, sum ' + daysTotal()">
-        @for (day of days(); track day.date) {
-          <div class="work-day" data-testid="work-overview-day">
-            <span class="work-day__count" data-testid="work-overview-day-count">{{ day.count }}</span>
-            <span class="work-day__track"><span class="work-day__bar" [style.height.%]="barHeight(day.count)"></span></span>
-            <span class="work-day__date">{{ dayLabel(day.date) }}</span>
+  <div class="work-grid" [class.work-grid--reports]="operator()">
+    @if (operator()) {
+      <app-work-department-reports [reports]="departmentReports()" [loading]="workspaces().length > 0 && !departmentReports()" />
+    }
+    <div class="work-overview__aside" [class.work-overview__aside--inline]="!operator()">
+      <section class="work-panel" data-testid="work-overview-running">
+        <header class="work-panel__head">
+          <div>
+            <h2 class="work-panel__title">Running now</h2>
+            <p class="work-panel__sub" data-testid="work-overview-running-sum">
+              {{ runningSum() }}
+            </p>
           </div>
+        </header>
+        @if (running().length) {
+          <ul class="work-rows">
+            @for (task of running(); track trackTask(task)) {
+              <li class="work-row" data-testid="work-overview-running-row">
+                <a class="work-row__key" [href]="'#/tasks/' + reference(task)">{{ reference(task) }}</a>
+                <span class="work-row__main">
+                  <span class="work-row__title">{{ task.title || task.id }}</span>
+                  <span class="work-row__meta">
+                    <span class="work-lane-dot" [attr.data-lane-tone]="laneTone(task.state)" aria-hidden="true"></span>
+                    {{ laneName(task.state) }} · {{ task.projectName }}
+                    <app-model-level-indicator [model]="task.model" [cliType]="task.cliType" [thinkingLevel]="task.thinkingLevel ?? null" />
+                  </span>
+                </span>
+                <span class="work-row__age">{{ age(task, now()) }}</span>
+              </li>
+            }
+          </ul>
+        } @else {
+          <p class="work-panel__empty">Nothing runs right now.</p>
         }
-      </div>
-    </section>
+      </section>
+
+      <section class="work-panel" data-testid="work-overview-completed">
+        <header class="work-panel__head">
+          <div>
+            <h2 class="work-panel__title">Completed per day</h2>
+            <p class="work-panel__sub" data-testid="work-overview-completed-sum">
+              Cards now in {{ laneName('6-completed') }} by day; sum {{ daysTotal() }}. Archived cards are not counted.
+            </p>
+          </div>
+        </header>
+        <div class="work-days" role="img" [attr.aria-label]="'Completed per day, sum ' + daysTotal()">
+          @for (day of days(); track day.date) {
+            <div class="work-day" data-testid="work-overview-day">
+              <span class="work-day__count" data-testid="work-overview-day-count">{{ day.count }}</span>
+              <span class="work-day__track"><span class="work-day__bar" [style.height.%]="barHeight(day.count)"></span></span>
+              <span class="work-day__date">{{ dayLabel(day.date) }}</span>
+            </div>
+          }
+        </div>
+      </section>
+    </div>
   </div>
 
   <div class="work-grid work-grid--even">
@@ -116,7 +156,7 @@
       <header class="work-panel__head">
         <div>
           <h2 class="work-panel__title">Recent changes</h2>
-          <p class="work-panel__sub">Change records of the last 30 days, newest first</p>
+          <p class="work-panel__sub">Change records of the last {{ recentChangeDays }} days, newest first</p>
         </div>
         @if (operator()) { <a class="work-link" href="#/decisions/changes">All changes →</a> }
       </header>

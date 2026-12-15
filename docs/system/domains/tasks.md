@@ -2556,8 +2556,9 @@ records the Owner's decisions for PT-14.
   backend (`TeamMemberCatalogue`). `revisions.lock.json` beside them records the
   digest of every published revision; `TeamMemberCatalogueTests` validates every
   file against the schema and fails when a file changed without a new
-  revision. The operations warden and the cost controller carry
-  `startsActive: true`; activation still needs the Owner.
+  revision. Operations warden, Cost controller and
+  [Deployment and hosting](../../global-personas/index.html#deployment-hosting)
+  carry `startsActive: true`. The Owner authorizes each activation.
 - **Department reports.** `GET /api/workspaces/{id}/team-members/reports` serves
   workspace readers, including the Owner and the Team overview. The overview
   associates the latest report with each Team member using `instanceId`.
@@ -2594,7 +2595,8 @@ records the Owner's decisions for PT-14.
   `allowance` and `scope` (narrowing only) and `reason`; it needs an active
   Owner and a fresh, single-use step-up (`403 step-up-required` otherwise),
   records `descriptorRevision`, `descriptorDigest` and the operations its
-  autonomy grants, and starts in `shadow` until one report period has passed.
+  autonomy grants. The built-in Deployment and hosting role enters `active`
+  on direct activation. Other roles use their existing shadow periods.
   On Team, verify an authenticator or recovery code, or select Use passkey if
   the signed-in account has one. Activate submits the current session to the
   server. A successful activation consumes verification, and another activation
@@ -2859,11 +2861,22 @@ prefix `opa_persona_`, reservation and research IDs (`persona-assignment-`,
 Readers already accept the `team-member:` actor prefix. Changing an identity
 would split existing records, so the identities stay as they are.
 
+### Team overview
+
+Team at `#/workspace/team` shows the selected workspace's chart and member
+list. Selecting a member opens their details beside either view. Workspace
+readers see the member roster and activation states. The Owner can see the
+saved structure, decision rights, and session figures, and use the existing
+model settings and hiring workflows. Agent roles opens the role catalogue
+within Team. Team catalog opens the existing template catalogue. Workspace
+administration and reports appear below these views.
+
 ### Departments overview
 
-Open **Departments** from Team at `#/workspace/team/departments` to see the
-projects across the workspaces you can read. Each project lists its department
-team members. The row opens the latest department report and its figure history.
+The **Departments** tab on Team lists department team members by project in
+the selected workspace. The direct route `#/workspace/team/departments` lists
+projects across the workspaces you can read. A row opens the latest department
+report and its figure history.
 The view starts with 90 days of history and offers 30 and 365 days. The view
 reads the existing series API once per figure, with inclusive UTC bounds and
 its default raw granularity. Shadow reports can appear as the latest report.

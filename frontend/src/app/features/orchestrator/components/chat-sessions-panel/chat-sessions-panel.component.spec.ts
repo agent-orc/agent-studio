@@ -158,14 +158,15 @@ describe('ChatSessionsPanelComponent', () => {
   it('opens a row in the side sheet and highlights the open session', () => {
     const { host, fixture, store } = mount([context({ contextKey: 'project:Agent Studio' })]);
     const requests: string[] = [];
-    store.requests.subscribe(request => requests.push(`${request.kind}:${request.contextKey}`));
+    store.navigateRequests.subscribe(key => requests.push(key));
 
     host.querySelector<HTMLButtonElement>('[data-testid="chat-session-row-project:Agent Studio"] [data-testid="chat-session-open"]')!.click();
     host.querySelector<HTMLButtonElement>('[data-testid="chat-session-navigate-project:Agent Studio"]')!.click();
     store.openContextKey.set('project:Agent Studio');
     fixture.detectChanges();
 
-    expect(requests).toEqual(['open:project:Agent Studio', 'navigate:project:Agent Studio']);
+    expect(store.consumeOpenRequest()).toBe('project:Agent Studio');
+    expect(requests).toEqual(['project:Agent Studio']);
     const open = host.querySelector('[data-testid="chat-session-row-project:Agent Studio"] [data-testid="chat-session-open"]');
     expect(open?.getAttribute('aria-current')).toBe('true');
   });
@@ -173,8 +174,6 @@ describe('ChatSessionsPanelComponent', () => {
   it('starts a new chat in the current task or a project scope', () => {
     const { host, fixture, store } = mount([], ['Agent Studio', 'Quality Studio']);
     store.navigationContextKey.set('task:Agent Studio/AGT-3032');
-    const requests: string[] = [];
-    store.requests.subscribe(request => requests.push(request.contextKey));
 
     host.querySelector<HTMLButtonElement>('[data-testid="chat-sessions-new"]')!.click();
     fixture.detectChanges();
@@ -184,7 +183,7 @@ describe('ChatSessionsPanelComponent', () => {
     expect(items).toEqual(['task:Agent Studio/AGT-3032', 'project:Agent Studio', 'project:Quality Studio']);
 
     fixture.componentInstance.onNewChat({ id: 'project:Quality Studio', item: { kind: 'row', id: 'project:Quality Studio', label: 'Quality Studio' } });
-    expect(requests).toEqual(['project:Quality Studio']);
+    expect(store.consumeOpenRequest()).toBe('project:Quality Studio');
     expect(host.querySelector('[data-testid="chat-sessions-empty"]')?.textContent).toContain('No chats yet');
   });
 });

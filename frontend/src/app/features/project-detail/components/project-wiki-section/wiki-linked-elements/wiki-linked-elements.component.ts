@@ -92,6 +92,8 @@ export class WikiLinkedElementsComponent implements OnDestroy {
 
   @HostListener('window:message', ['$event'])
   onWindowMessage(event: MessageEvent): void {
+    // The iframe can announce its anchors before this deferred rail has its inputs.
+    if (this.boundDocumentKey === null) return;
     const frame = this.currentDocumentFrame();
     if (!frame || event.source !== frame.contentWindow) return;
     const message = event.data as { type?: unknown; anchors?: unknown; id?: unknown } | null;

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { GroupedJobs, TaskInfo } from '../../../models/task.model';
 import type { RunDeployRecord, RunExecutionSnapshot, RunMatrix } from './run-sources';
 import {
-  completedOnDay, completedSince, environmentRows, formatSeconds, hostSlots, infrastructureEscalations, median, readyOldestFirst,
+  completedOnDay, completedSince, deployNumber, environmentRows, formatSeconds, hostSlots, infrastructureEscalations,
+  infrastructureKind, liveDeploy, median, readyOldestFirst,
   recentlyCompleted, stepDurations, studioInstallation,
 } from './run-figures';
 
@@ -46,6 +47,30 @@ describe('Run page figures (AGT-5023)', () => {
       card('E-4', '5e-escalated', '2026-12-12T01:00:00Z'),
     ] });
     expect(infrastructureEscalations(board).map(task => task.id)).toEqual(['E-3', 'E-1']);
+  });
+
+  it('uses the specific infrastructure cause on a broadly tagged marker', () => {
+    const task = card('E-1', '5e-escalated', '2026-12-14T03:00:00Z', 'environmental');
+    const specific = { ...task, parkedBlocker: { ...task.parkedBlocker!, causeDetail: 'auto-review-stranded' } };
+    expect(infrastructureKind(specific)).toBe('Review infrastructure');
+    expect(infrastructureKind(task)).toBe('Host environment');
+  });
+
+  it('identifies the live attempt without assigning a sequence to opaque record IDs', () => {
+    const commit = 'a'.repeat(40);
+    const sinceUtc = '2026-12-14T10:52:30Z';
+    const record = {
+      id: 'deploy-82', toCommit: commit, startedAtUtc: '2026-12-14T10:33:00Z', endedAtUtc: sinceUtc,
+      outcome: 'succeeded', outageSeconds: 54, version: null, steps: [], cardsShipped: [], note: null,
+    } satisfies RunDeployRecord;
+    const live = liveDeploy({ version: '0.9.6', commit, sinceUtc, components: [] }, [
+      { ...record, id: 'later', startedAtUtc: '2026-12-14T11:00:00Z' },
+      { ...record, id: 'rollback', outcome: 'rolled-back' },
+      record,
+    ]);
+    expect(live).toBe(record);
+    expect(deployNumber(live)).toBe('82');
+    expect(deployNumber({ ...record, id: 'release-uuid' })).toBeNull();
   });
 
   it('measures each deploy step from its own times and leaves an unmeasured step without a duration', () => {

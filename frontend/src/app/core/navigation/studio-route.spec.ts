@@ -71,13 +71,19 @@ describe('Studio route contract', () => {
 
   it('gives every Run page tab its own hash route; the area route names its first tab (AGT-5023)', () => {
     const tabs = [
+      [{ kind: 'welcome', page: 'development', view: 'security' }, '/development/security'],
       [{ kind: 'welcome', page: 'development', view: 'overview' }, '/development'],
       [{ kind: 'welcome', page: 'development', view: 'completed' }, '/development/completed'],
       [{ kind: 'welcome', page: 'development', view: 'hosts' }, '/development/hosts'],
       [{ kind: 'welcome', page: 'development', view: 'usage' }, '/development/usage'],
+      [{ kind: 'welcome', page: 'delivery', view: 'runbooks' }, '/delivery/runbooks'],
       [{ kind: 'welcome', page: 'delivery', view: 'environments' }, '/delivery'],
       [{ kind: 'welcome', page: 'delivery', view: 'flow' }, '/delivery/flow'],
       [{ kind: 'welcome', page: 'delivery', view: 'history' }, '/delivery/history'],
+      [{ kind: 'welcome', page: 'operations', view: 'infrastructure' }, '/operations/infrastructure'],
+      [{ kind: 'welcome', page: 'operations', view: 'security' }, '/operations/security'],
+      [{ kind: 'welcome', page: 'operations', view: 'incidents' }, '/operations/incidents'],
+      [{ kind: 'welcome', page: 'operations', view: 'recovery' }, '/operations/recovery'],
       [{ kind: 'welcome', page: 'operations', view: 'overview' }, '/operations'],
       [{ kind: 'welcome', page: 'operations', view: 'monitoring' }, '/operations/monitoring'],
       [{ kind: 'welcome', page: 'operations', view: 'backups' }, '/operations/backups'],
@@ -198,6 +204,12 @@ describe('Studio route contract', () => {
     expect(parseStudioRoute('#/instructions?project=docs')).toEqual({ kind: 'workspace-settings', section: 'prompts', detail: null });
     expect(parseStudioRoute('#/settings')).toEqual({ kind: 'workspace-settings', section: 'overview', detail: null });
     expect(parseStudioRoute('#/constructor')).toBeNull();
+  });
+
+  it('round-trips the Chat route', () => {
+    const tab = { kind: 'welcome', page: 'chat' } as const;
+    expect(parseStudioRoute('#/chat')).toEqual(tab);
+    expect(studioRouteForTab(tab)).toBe('/chat');
   });
 
   it('builds one hash-path pattern for tabs', () => {

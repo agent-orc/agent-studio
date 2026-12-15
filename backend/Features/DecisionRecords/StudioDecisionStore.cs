@@ -200,6 +200,20 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
         T Read<T>(int column) => JsonSerializer.Deserialize<T>(reader.GetString(column), Json)!;
     }
 
+    internal DateTimeOffset DesignReviewDeployment(DateTimeOffset now)
+    {
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction(deferred: false);
+        using var insert = Command(connection, transaction,
+            "INSERT OR IGNORE INTO design_review_rollout (id, started_at) VALUES (1, $at)",
+            ("$at", now.ToString("O", CultureInfo.InvariantCulture)));
+        insert.ExecuteNonQuery();
+        using var read = Command(connection, transaction, "SELECT started_at FROM design_review_rollout WHERE id = 1");
+        var started = DateTimeOffset.Parse((string)read.ExecuteScalar()!, CultureInfo.InvariantCulture);
+        transaction.Commit();
+        return started;
+    }
+
     private SqliteConnection Open()
     {
         if (_path is null) throw new InvalidOperationException("Decision records require the installation task repository.");
@@ -213,6 +227,9 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
         {
             connection.Open();
             using var schema = Command(connection, null, """
+                CREATE TABLE IF NOT EXISTS design_review_rollout (
+                    id INTEGER PRIMARY KEY CHECK(id = 1), started_at TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS decisions (
                     id TEXT PRIMARY KEY COLLATE NOCASE, scope TEXT NOT NULL, number INTEGER NOT NULL,
                     source TEXT NOT NULL UNIQUE, project TEXT, question TEXT NOT NULL,

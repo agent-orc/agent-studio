@@ -21,18 +21,17 @@ import {
   type TaskCycleTimeRow,
 } from '../../models/project-cycle-time.model';
 import {
-  compositionSegments,
   formatCount,
   formatDuration,
   formatTimestamp,
   formatTokens,
   formatUsd,
   windowLabel,
-  type CompositionSegment,
 } from './cycle-time-format';
 import { CycleTimeTableState, type CycleTimeSortKey } from './cycle-time-table-state';
 import { CycleTimeTransitionsComponent } from '../cycle-time-transitions/cycle-time-transitions.component';
 import { CycleTimeTaskTransitionsComponent } from '../cycle-time-task-transitions/cycle-time-task-transitions.component';
+import { TaskJourneysComponent } from '../task-journeys/task-journeys.component';
 import { FlowOverviewComponent } from '../flow-overview/flow-overview.component';
 import { CycleTimeRunTimeComponent } from '../cycle-time-run-time/cycle-time-run-time.component';
 import { CycleTimeTaskRunTimeComponent } from '../cycle-time-task-run-time/cycle-time-task-run-time.component';
@@ -80,10 +79,9 @@ const FLOW_COLUMNS: readonly DrillDownColumn[] = [
 ];
 
 /**
- * Project rail panel "Cycle time": per-stage duration aggregates for the
- * completed tasks of one project (count, median, p90, max), a stacked median
- * composition bar, the rollups and round counts, and a sortable per-task
- * drill-down. Read-only; the backend owns every number.
+ * Read-only Insights report for completed tasks in one project. The journey
+ * profile derives distributions from task rows; the detail tables also show
+ * the server's aggregate rollups and a sortable per-task drill-down.
  *
  * Flat admin grammar (admin-design-guideline ADM-01..ADM-09): no panels inside
  * the panel, one type hierarchy, tables with hairlines only, semantic tokens.
@@ -92,7 +90,7 @@ const FLOW_COLUMNS: readonly DrillDownColumn[] = [
   selector: 'app-project-cycle-time-panel',
   standalone: true,
   imports: [SegmentedControlComponent, TooltipDirective, CycleTimeTransitionsComponent, CycleTimeTaskTransitionsComponent,
-    FlowOverviewComponent, CycleTimeRunTimeComponent, CycleTimeTaskRunTimeComponent],
+    FlowOverviewComponent, CycleTimeRunTimeComponent, CycleTimeTaskRunTimeComponent, TaskJourneysComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './project-cycle-time-panel.component.html',
   styleUrl: './project-cycle-time-panel.component.scss',
@@ -121,8 +119,6 @@ export class ProjectCycleTimePanelComponent {
     (this.data()?.aggregates ?? []).filter(a => a.kind === 'rollup'));
   readonly countRows = computed<CycleTimeAggregate[]>(() =>
     (this.data()?.aggregates ?? []).filter(a => a.kind === 'count'));
-  readonly segments = computed<CompositionSegment[]>(() =>
-    compositionSegments(this.data()?.aggregates ?? []));
   readonly sortedTasks = computed<TaskCycleTimeRow[]>(() => {
     // Read the sort signals so the memo re-evaluates on header clicks.
     this.table.sortKey();
@@ -185,9 +181,7 @@ export class ProjectCycleTimePanelComponent {
       : [...keys, row.taskKey]);
   }
 
-  windowLabel(window: CycleTimeWindow): string {
-    return windowLabel(window);
-  }
+  readonly windowLabel = windowLabel;
 
   /** Duration or count cell text; an en dash marks "did not occur" / "unknown". */
   value(aggregate: CycleTimeAggregate, field: 'p50' | 'p90' | 'max' | 'mean'): string {
@@ -222,13 +216,6 @@ export class ProjectCycleTimePanelComponent {
     }
   }
 
-  segmentTooltip(segment: CompositionSegment): string {
-    const p90 = formatDuration(segment.p90);
-    return `${segment.label}: median ${formatDuration(segment.seconds)}`
-      + (p90 ? `, p90 ${p90}` : '')
-      + ` (${segment.count} ${segment.count === 1 ? 'task' : 'tasks'})`;
-  }
-
   rowTooltip(row: TaskCycleTimeRow): string {
     const parts = [row.title];
     if (row.integrationStage) parts.push(`integration at ${row.integrationStage}`);
@@ -244,7 +231,7 @@ export class ProjectCycleTimePanelComponent {
     const seq = ++this.requestSeq;
     this.loading.set(true);
     this.error.set(null);
-    this.api.load(name, window).subscribe({
+    this.api.load(name, window, true).subscribe({
       next: response => {
         if (seq !== this.requestSeq) return;
         this.data.set(response);
