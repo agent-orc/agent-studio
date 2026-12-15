@@ -12,9 +12,7 @@
     "anyOf": [
       {
         "paths": [
-          "frontend/src/**/*.scss",
-          "frontend/src/**/*.html",
-          "frontend/src/**/*.component.ts",
+          "frontend/**",
           "docs/quality/design/**"
         ]
       }

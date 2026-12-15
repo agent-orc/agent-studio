@@ -52,5 +52,50 @@ brace expansion, escaped separators and leading negation are unsupported.
 A trigger requires a listed mode and a repository-relative path that matches
 one of the globs in any path selector. An empty selector matches nothing.
 Validation rejects empty `anyOf`, empty `paths` clauses and empty `modes`.
-Validation checks metadata and syntax. Package inventory, runtime selection and
-version-set recording are separate slices.
+Validation checks metadata and syntax. The current Developer catalogue ships
+Angular, .NET and Studio design with the backend. Angular and .NET apply in
+coding mode. Studio design applies in coding and concept modes for
+`frontend/**` and `docs/quality/design/**`. Planning and research receive
+none of these skills.
+
+## Run selection and receipts
+
+Launch preparation combines dispatcher forecast files and files cited in the
+card brief. Match repository-relative paths with normalized separators and
+case-sensitive globs. A missing dispatcher forecast leaves the brief paths
+available for selection. The full selected `SKILL.md` texts follow the platform
+rules and precede the authored task. The first admitted selection is stored in
+`intake/developer-skill-selection-<mode>.json` inside the card folder. Retries
+and review fix rounds in the same mode reuse that selection and its frozen
+content. A card moved to another mode uses that mode's selection.
+
+Each attempt writes `results/skill-selection-<attempt-hash>-r1.json`. The
+attempt hash is the first 24 lowercase hexadecimal characters of SHA-256 over
+the UTF-8 attempt ID. The receipt contains `selectionId`, `taskKey`,
+`attemptId`, `mode`, `roleId`, `roleRevision`, `forecastId`,
+`forecastBaseSha`, `forecastConfidence`, `revision` and `candidates`. The
+forecast ID identifies the dispatcher snapshot. Forecast fields are null when
+the dispatcher has no forecast. Each candidate contains `skillId`,
+`version`, `contentDigest`, `tokenCount` and `reason`. The digest is
+SHA-256 over the delivered UTF-8 text. Reasons are `included`,
+`excluded-trigger`, `excluded-mode`, `not-in-role`, `omitted-budget` and
+`source-missing`. Fields whose source is unavailable may be null. Receipts
+appear in the card's results and do not count as authored deliverables.
+
+Before review, the runner compares changed repository paths with the same
+mode and triggers. A miss adds one turn in the original CLI session with
+the missing skills and an instruction to check the diff. A completed
+extension writes `results/skill-selection-<attempt-hash>-r2.json` with
+`extension` on each added entry. The 6,000 estimated-token allowance
+covers the initial selection and extension together. An omitted required
+skill fails admission or delivery with `skill-context-overflow`. Budget
+refusals still record the candidate as `omitted-budget`. A remote completion
+reports a delivery-check failure as `outcomeDecision.rawFacts.skillDeliveryFailure`.
+The typed outcome blocks delivery even when the provider reported completion.
+Older completion records omit the field and retain their previous outcome.
+
+Studio's `/api/runner/claim` carries the frozen selection and its platform-rule
+preface in the optional `RunSpec.SkillSelection` and `RunSpec.SkillPlatformRules`
+fields. Workers read these alongside mode framing. An absent selection keeps
+the existing prompt and delivery behavior for an older claim. The worker must
+support both fields to perform a delivery extension.

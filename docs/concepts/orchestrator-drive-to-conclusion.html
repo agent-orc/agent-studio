@@ -4597,6 +4597,13 @@
        the card. An accepted stop settles the attempt as <code>Stopped</code>, while a
        released lease cannot accept a new stop.</p>
 
+    <h3>Developer skill extension</h3>
+    <p>Studio checks the delivery diff before releasing the run for review. A missed Developer
+       skill opens one turn on the existing session and lease. An unavailable session, a required
+       skill over budget, or a new missing skill after that turn blocks delivery with a reason.
+       The <a href="../system/contracts/role-skills.md#run-selection-and-receipts">role skills contract</a>
+       defines the receipt and budget.</p>
+
     <h3>Configured spend admission</h3>
     <p>Workspace and project weekly USD or token limits and lifetime card spend limits are checked at new execution admission. A refused local aspect or grade records a Pending step with the named budget reason. The owner can raise or clear a card limit; weekly limits also resume on their documented UTC reset. Already admitted work keeps its current unit. The <a href="../system/domains/tokens.md#spend-and-admission-budgets">token domain contract</a> defines the accounting and settings.</p>
 

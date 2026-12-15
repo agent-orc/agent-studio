@@ -3,6 +3,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using AgentStudio.Pipeline;
+using AgentStudio.Dispatch;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Projects;
 using AgentStudio.Prompts;
 
@@ -12,7 +14,11 @@ public sealed record PromptEnrichmentPreparation(
     string AuthoredPrompt,
     string LaunchPrompt,
     string ContextMarkdown,
-    PromptEnrichmentReport Report);
+    PromptEnrichmentReport Report)
+{
+    internal RunSkillSelection? Skills { get; init; }
+    internal string? SkillPlatformRules { get; init; }
+}
 
 /// <summary>
 /// Deterministic prompt preprocessing boundary shared by local and remote
@@ -22,6 +28,7 @@ public sealed record PromptEnrichmentPreparation(
 public sealed class PromptEnrichmentService
 {
     private readonly ITokenPricing _pricing;
+    private readonly RunSkillSelector _skills;
     public const string ReportFileName = "enrichment-report.json";
     public const string PolicyVersion = "3";
     private const string Tokenizer = "character-estimate-v1";
@@ -51,9 +58,11 @@ public sealed class PromptEnrichmentService
         ProjectStyleGuideService? styleGuides = null,
         PipelineExecutionLog? pipelineLog = null,
         TimeProvider? time = null,
-        AgentStudio.StudioData.StudioProjectData? projectData = null)
+        AgentStudio.StudioData.StudioProjectData? projectData = null,
+        DispatchStore? dispatch = null)
     {
         _projectData = projectData;
+        _skills = new(dispatch);
         _pricing = pricing;
         _logger = logger;
         _projectSettings = projectSettings;
@@ -84,6 +93,7 @@ public sealed class PromptEnrichmentService
         var projectEnabled = enabledOverride
                              ?? (settings is null || PipelineStepConfigResolver.IsEnabled(
                                  PipelineTypeSettings.ForTask(settings, task), step));
+        var skills = launchCli is null ? null : _skills.Prepare(task, authoredPrompt);
         var applyEnrichment = projectEnabled && !rulesOnly;
         var warnings = new List<string>();
 
@@ -120,7 +130,8 @@ public sealed class PromptEnrichmentService
                     agentStudioCatalogueOverride
                     ?? string.Equals(catalogue?.ProjectKey, "PROJ-002", StringComparison.OrdinalIgnoreCase),
                     PipelineTypeSettings.ForTask(settings, task)?.PipelineSteps?
-                        .GetValueOrDefault(PipelineCatalogue.PromptEnrichmentStepId)?.EnrichmentBlockIds);
+                        .GetValueOrDefault(PipelineCatalogue.PromptEnrichmentStepId)?.EnrichmentBlockIds,
+                    roleSkillsEnabled: skills is not null);
                 verifyNotice = VerifyDefinitionNotice(task, repositoryRoot, settings?.BuildProfile);
                 if (verifyNotice is not null) warnings.Add(VerifyDefinitionPolicy.Summary);
             }
@@ -145,11 +156,17 @@ public sealed class PromptEnrichmentService
         var constraints = rules.Constraints
             .Concat(applyEnrichment ? manifest.Constraints : [])
             .ToList();
-        var context = constraints.Count > 0 || (applyEnrichment && verifyNotice is not null)
-            ? RenderLaunchContext(manifest with { Constraints = constraints }, applyEnrichment ? verifyNotice : null)
+        var skillText = skills?.PromptText;
+        var hasSkills = !string.IsNullOrEmpty(skillText);
+        var platformRules = hasSkills ? string.Concat(rules.Constraints.Select(IntakeRunner.RenderConstraintMarkdown)) : null;
+        IReadOnlyList<IntakeConstraintSelection> contextualConstraints = hasSkills
+            ? (applyEnrichment ? manifest.Constraints : [])
+            : constraints;
+        var context = contextualConstraints.Count > 0 || (applyEnrichment && verifyNotice is not null)
+            ? RenderLaunchContext(manifest with { Constraints = contextualConstraints.ToList() }, applyEnrichment ? verifyNotice : null)
             : string.Empty;
-        var launchPrompt = AppendContext(authoredPrompt, context);
-        var status = context.Length > 0
+        var launchPrompt = RunSkillSelection.Preface(platformRules, skillText) + AppendContext(authoredPrompt, context);
+        var status = context.Length > 0 || hasSkills
             ? PromptEnrichmentStatuses.Enriched
             : fallback ? PromptEnrichmentStatuses.FallbackUnenriched : PromptEnrichmentStatuses.Unchanged;
         var report = BuildReport(
@@ -213,7 +230,11 @@ public sealed class PromptEnrichmentService
             string.Join(",", report.DetectedAreas),
             report.AppendedBlocks.Count,
             report.Tokens.Appended);
-        return new PromptEnrichmentPreparation(authoredPrompt, launchPrompt, context, report);
+        return new PromptEnrichmentPreparation(authoredPrompt, launchPrompt, context, report)
+        {
+            Skills = skills,
+            SkillPlatformRules = platformRules,
+        };
     }
 
     /// <summary>

@@ -537,6 +537,7 @@ public partial class GenericCliExecutionService
         CarCallbackBridge bridge,
         StudioCarLogPathProvider carLogPaths)
     {
+        CliExecution? completed = null;
         try
         {
             try { info.SessionLiveness?.Dispose(); }
@@ -611,14 +612,8 @@ public partial class GenericCliExecutionService
             try { info.ProcessReaper?.Terminate(); }
             catch (Exception __ex) { SilentCatch.Note(__ex, "BackendCarExecution: process-reaper terminate"); }
 
-            try { OnFinished?.Invoke(jobKey, finalExecution); }
-            catch (Exception ex) { _logger.LogWarning(ex, "OnFinished subscriber threw for CAR job {JobId}", jobKey); }
-
             if (info.DurableWorker is { } durableWorker)
             {
-                // Keep the result discoverable until the normal post-run path
-                // returns. Recovery can then redeliver under the current fence
-                // or reject it after task authority has advanced.
                 RemoveActiveJob(jobKey);
                 durableWorker.Delete();
             }
@@ -631,6 +626,7 @@ public partial class GenericCliExecutionService
                 exitCode,
                 duration);
             ScheduleEviction(jobKey, info);
+            completed = finalExecution;
         }
         catch (Exception ex)
         {
@@ -642,6 +638,12 @@ public partial class GenericCliExecutionService
             try { driver.Forget(jobKey); }
             catch (Exception ex) { _logger.LogDebug(ex, "CAR Forget failed for {JobId}", jobKey); }
             carLogPaths.DeleteRun(jobKey);
+        }
+        // A subscriber may launch an extension under the same job key.
+        if (completed is not null)
+        {
+            try { OnFinished?.Invoke(jobKey, completed); }
+            catch (Exception ex) { _logger.LogWarning(ex, "OnFinished subscriber threw for CAR job {JobId}", jobKey); }
         }
     }
 
@@ -819,12 +821,12 @@ public partial class GenericCliExecutionService
                 RunId = jobKey,
             });
 
-            try { OnFinished?.Invoke(jobKey, finalExecution); }
-            catch (Exception ex) { _logger.LogWarning(ex, "Recovered OnFinished subscriber threw for {JobId}", jobKey); }
             RemoveActiveJob(jobKey);
             ReleaseOutputResources(jobKey);
             info.DurableWorker?.Delete();
             ScheduleEviction(jobKey, info);
+            try { OnFinished?.Invoke(jobKey, finalExecution); }
+            catch (Exception ex) { _logger.LogWarning(ex, "Recovered OnFinished subscriber threw for {JobId}", jobKey); }
         }
         catch (Exception ex)
         {

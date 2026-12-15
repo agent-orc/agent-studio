@@ -21,7 +21,7 @@ namespace AgentRunner;
 /// and always release the lease. Before removing
 /// a worktree it salvages changes to a generation-scoped ref on origin.
 /// </summary>
-public sealed class RemoteTaskRunner
+public sealed partial class RemoteTaskRunner
 {
     private CodexCaptureRegistration? ModelCallCapture(PersistedRunnerSlot slot,
         bool conflictResolution = false, bool technicalRetry = false)
@@ -1761,6 +1761,8 @@ public sealed class RemoteTaskRunner
         }
 
         var runSpec = slot.RunSpec;
+        var skillPreface = RunSkillSelection.Preface(runSpec?.SkillPlatformRules, runSpec?.SkillSelection?.PromptText);
+        runSpec?.SkillSelection?.WriteReceipt(resultsDir);
         string prompt;
         string? mechanicalPrompt = null;
         FollowUpDeliveryDto? acknowledgedFollowUp = null;
@@ -1773,7 +1775,8 @@ public sealed class RemoteTaskRunner
                 runSpec?.ModeFraming,
                 ResultsDir(taskKey),
                 artifactLimits,
-                runSpec?.TaskSummary);
+                runSpec?.TaskSummary,
+                skillPreface);
             var attachments = await TaskAttachmentMaterializer.MaterializeAsync(
                 _client, taskKey, (runSpec?.FollowUp?.Prompt ?? "") + "\n" + runSpec?.ModeFraming,
                 workspace.RepoPath, artifactLimits.MaxRequestBodyBytes, shutdown);
@@ -1804,7 +1807,7 @@ public sealed class RemoteTaskRunner
                 _options.Hostname, shutdown);
             if (continuation.SessionId is not null)
             {
-                mechanicalPrompt = continuation.DeltaPrompt!;
+                mechanicalPrompt = skillPreface + continuation.DeltaPrompt!;
                 slot = _state.Save(slot with
                 {
                     InputSessionId = continuation.SessionId,
@@ -2380,7 +2383,8 @@ public sealed class RemoteTaskRunner
                             log: _log, modelCallCapture: ModelCallCapture(resumeSlot,
                                 previousSpec?.ModelCallCapture?.ConflictResolution == true, technicalRetry: true),
                             physicalGrant: resumeSlot.PhysicalGrant,
-                            providerFederation: previousSpec?.ProviderFederation);
+                            providerFederation: previousSpec?.ProviderFederation,
+                            requireSessionResume: resumeSlot.SkillExtension is not null);
                         resumeSlot = _state.Save(resumeSlot with
                         {
                             ProcessId = resumed.ProcessId,
@@ -2401,6 +2405,19 @@ public sealed class RemoteTaskRunner
                             operatorStopRequested);
                     }
 
+                    if (!stopped && slot.Finalization?.Teardown is null
+                        && (classified.Outcome.Kind is RunOutcomeKind.Done or RunOutcomeKind.NoOp
+                            || classified.Decision.Outcome == ExecutionOutcomeKind.ProtocolInconclusive
+                            && classified.Decision.RawFacts.ExitCode == 0)
+                        && slot.RunSpec?.SkillSelection is not null)
+                    {
+                        var skillCheck = await CheckSkillDeliveryAsync(slot, workspace, shipper,
+                            classified, waitStop.Token);
+                        if (skillCheck.Resume is { } extensionSlot)
+                            return await AwaitDetachedAsync(extensionSlot, workspace, shipper, outbox,
+                                stopRun, daemonShutdown, sameSessionResumeAttempts, operatorStopRequested);
+                        classified = skillCheck.Result;
+                    }
                     if (result.StatusCommands is { IsValid: true } statusCommands)
                         shipper.Add("system", new StatusCommandRunSummary(slot.AttemptId, statusCommands).ToLogLine());
                     shipper.Add(
