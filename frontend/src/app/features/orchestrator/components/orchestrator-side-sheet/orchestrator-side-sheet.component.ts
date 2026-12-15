@@ -630,9 +630,8 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
       });
     });
 
-    // S5's standard entry is a one-shot shell event, not a derivation from the
-    // current route. This distinction preserves the operator's panel posture
-    // through all ordinary project, task, Dossier, and Wiki navigation.
+    // The standard project entry can open chat once. Ordinary navigation
+    // closes the dock and does not issue another project-entry event.
     effect(() => {
       if (this.embedded()) return;
       const entryRevision = this.projectEntryRevision();

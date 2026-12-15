@@ -1,0 +1,74 @@
+<header class="style-header">
+  <div class="style-title">
+    <h1 data-testid="studio-view-title">Style system</h1>
+    <p>Studio design tokens, status indicators and hard rules</p>
+  </div>
+  <div class="style-actions">
+    <a class="studio-button studio-button--secondary" href="/catalogue/index.html" target="_blank" rel="noopener">
+      Component catalogue
+    </a>
+    <button class="studio-button studio-button--primary" type="button" (click)="previewTheme.emit()">
+      Preview {{ theme() === 'light' ? 'dark' : 'light' }} mode
+    </button>
+  </div>
+</header>
+
+<div class="style-specimens">
+  <section aria-labelledby="style-tokens-title">
+    <h2 id="style-tokens-title">Semantic tokens</h2>
+    <dl class="style-tokens">
+      @for (sample of tokens; track sample.token) {
+        <div>
+          <span class="style-swatch" aria-hidden="true" [style.background-color]="'var(' + sample.token + ')'"></span>
+          <dt>{{ sample.name }}</dt>
+          <dd><code>{{ sample.token }}</code></dd>
+        </div>
+      }
+    </dl>
+  </section>
+
+  <section aria-labelledby="style-indicators-title">
+    <h2 id="style-indicators-title">Badge grammar</h2>
+    <ul class="style-examples">
+      @for (badge of badges; track badge.tone) {
+        <li><sui-status-indicator [tone]="badge.tone" [label]="badge.label" /></li>
+      }
+      <li><sui-status-indicator tone="running" label="Running" /></li>
+    </ul>
+    <h3 class="studio-label">Document types</h3>
+    <ul class="style-examples style-document-types">
+      @for (type of documentTypes; track type) {
+        <li>{{ type }}</li>
+      }
+    </ul>
+    <h3 class="studio-label">Version pins</h3>
+    <ul class="style-examples">
+      <li><sui-status-indicator tone="success" label="v4 · Synced" /></li>
+      <li><sui-status-indicator tone="warning" label="v3 · Drift" /></li>
+    </ul>
+  </section>
+</div>
+
+<section aria-labelledby="style-audit-title">
+  <h2 id="style-audit-title">Hard rules audit (R1–R9)</h2>
+  <table class="style-audit" aria-labelledby="style-audit-title">
+    <thead>
+      <tr>
+        <th scope="col" class="studio-label">Rule</th>
+        <th scope="col" class="studio-label">Standard</th>
+        <th scope="col" class="studio-label">Implementation</th>
+        <th scope="col" class="studio-label">Verification</th>
+      </tr>
+    </thead>
+    <tbody>
+      @for (rule of rules; track rule.id) {
+        <tr>
+          <th scope="row"><code>{{ rule.id }}</code></th>
+          <td>{{ rule.name }}</td>
+          <td>{{ rule.implementation }}</td>
+          <td>{{ rule.check }}</td>
+        </tr>
+      }
+    </tbody>
+  </table>
+</section>

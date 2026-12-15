@@ -12,6 +12,7 @@ import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/in
 import type { RegistryWorkspaceListItem } from '../../../models/task.model';
 import { AuthService } from '../../../services/auth.service';
 import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
+import { ProjectGoalsService } from '../../../services/project-goals.service';
 import { GoalCardComponent } from '../goal-card/goal-card';
 import { VersionHistoryComponent } from '../../decision-records/version-history/version-history.component';
 import { GoalDocument, GoalList, GoalView, goalStateLabel, goalStateTone, groupGoalStates, healthLabel, healthTone, teamMemberLabel, sortGuardrails, sortOutcomes } from './goals.model';
@@ -32,6 +33,7 @@ export class GoalsViewComponent {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   readonly workspaces = input<readonly RegistryWorkspaceListItem[]>([]);
   private readonly http = inject(HttpClient);
+  private readonly projectGoals = inject(ProjectGoalsService);
   private readonly auth = inject(AuthService);
   readonly isOwner = computed(() => this.auth.status()?.user?.role === 'owner');
   readonly reviewing = signal<string | null>(null);
@@ -122,7 +124,7 @@ export class GoalsViewComponent {
   load(project = this.projectId()): void {
     const request = ++this.request;
     this.loading.set(true); this.error.set('');
-    this.http.get<GoalList>(`/api/projects/${encodeURIComponent(project)}/goals`).subscribe({
+    this.projectGoals.list(project).subscribe({
       next: list => { if (request !== this.request) return; this.list.set(list); this.loading.set(false); },
       error: () => {
         if (request !== this.request) return;

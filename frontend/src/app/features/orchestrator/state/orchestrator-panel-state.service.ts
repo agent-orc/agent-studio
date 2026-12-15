@@ -1,21 +1,9 @@
 import { Injectable, signal } from '@angular/core';
 
-/**
- * Persists the orchestrator side-sheet posture across navigation and reloads.
- * Width is a durable layout preference; visibility is session-scoped so a
- * project or task route cannot silently override the operator's current
- * open/closed choice.
- *
- * Why a service rather than a component-local signal: the width is layout-
- * level state — the studio-shell's overall geometry has to know about it
- * (e.g. e2e tests that pin push contracts at specific viewport widths), so
- * we keep it in one DI-shared place instead of reaching into the side
- * sheet component instance.
- */
+/** Shares the contextual dock's transient visibility and saved width with its hosts. */
 @Injectable({ providedIn: 'root' })
 export class OrchestratorPanelStateService {
   private static readonly WIDTH_STORAGE_KEY = 'atp.studio.orchestratorWidth';
-  private static readonly OPEN_STORAGE_KEY = 'atp.studio.orchestratorOpen.v1';
   // Defaults match the previous static `:host(.is-open) { width: min(640px,
   // 96vw) }` cap so existing screenshots / Playwright runs continue to
   // resolve to 640 px at common viewports.
@@ -28,19 +16,13 @@ export class OrchestratorPanelStateService {
   private static readonly MAX_ABS = 1100;
 
   private readonly _width = signal<number>(this.readInitial());
-  private readonly _open = signal<boolean>(this.readInitialOpen());
+  private readonly _open = signal(false);
 
   readonly width = this._width.asReadonly();
   readonly open = this._open.asReadonly();
 
   setOpen(open: boolean): void {
     this._open.set(open);
-    try {
-      sessionStorage.setItem(OrchestratorPanelStateService.OPEN_STORAGE_KEY, open ? '1' : '0');
-    } catch {
-      // Session storage is optional. The live signal still preserves posture
-      // for the lifetime of this application instance.
-    }
   }
 
   setWidth(px: number): void {
@@ -74,14 +56,6 @@ export class OrchestratorPanelStateService {
       return this.clamp(parsed);
     } catch {
       return OrchestratorPanelStateService.DEFAULT;
-    }
-  }
-
-  private readInitialOpen(): boolean {
-    try {
-      return sessionStorage.getItem(OrchestratorPanelStateService.OPEN_STORAGE_KEY) === '1';
-    } catch {
-      return false;
     }
   }
 }

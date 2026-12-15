@@ -1,0 +1,134 @@
+:host {
+  display: block;
+  padding: var(--studio-spacing-4);
+  color: var(--studio-fg-strong);
+}
+
+.style-header,
+.style-actions,
+.style-title,
+.style-examples {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-2);
+}
+
+.style-header {
+  justify-content: space-between;
+  margin-block-end: var(--studio-spacing-5);
+
+  h1 {
+    margin: 0;
+    font-size: var(--studio-compat-type-35);
+    font-weight: 650;
+  }
+
+  p {
+    margin: 0;
+    color: var(--studio-fg-muted);
+    font-size: var(--studio-font-size-sm);
+  }
+}
+
+.style-title {
+  align-items: baseline;
+  column-gap: var(--studio-spacing-3);
+}
+
+.style-actions a {
+  text-decoration: none;
+}
+
+.style-specimens {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 27rem), 1fr));
+  gap: var(--studio-spacing-5);
+  margin-block-end: var(--studio-spacing-5);
+}
+
+h2 {
+  margin: 0 0 var(--studio-spacing-3);
+  padding-block-end: var(--studio-spacing-2);
+  border-bottom: 1px solid var(--studio-border);
+  font-size: var(--studio-font-size-lg);
+}
+
+.style-tokens {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: var(--studio-spacing-3);
+  margin: 0;
+
+  > div {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: var(--studio-spacing-2);
+    align-items: center;
+  }
+
+  dt {
+    font-size: var(--studio-font-size-sm);
+    font-weight: 600;
+  }
+
+  dd {
+    grid-column: 2;
+    margin: 0;
+    color: var(--studio-fg-muted);
+    font-size: var(--studio-shell-count-size);
+    overflow-wrap: anywhere;
+  }
+}
+
+.style-swatch {
+  grid-row: span 2;
+  width: var(--studio-shell-control-h);
+  height: var(--studio-shell-control-h);
+  border: 1px solid var(--studio-border-strong);
+  border-radius: var(--studio-shell-radius-sm);
+}
+
+.style-examples {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.style-document-types {
+  column-gap: var(--studio-spacing-3);
+  font-size: var(--studio-font-size-sm);
+}
+
+h3 {
+  margin: var(--studio-spacing-3) 0 var(--studio-spacing-1);
+}
+
+.style-audit {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--studio-font-size-sm);
+  text-align: start;
+
+  tr {
+    border-bottom: 1px solid var(--studio-border);
+  }
+
+  th,
+  td {
+    padding: var(--studio-spacing-2);
+    text-align: start;
+  }
+
+  thead {
+    background: var(--studio-bg-elevated);
+  }
+
+  thead th:first-child {
+    width: 6ch;
+  }
+
+  tbody td:nth-child(n + 3) {
+    color: var(--studio-fg-muted);
+  }
+}

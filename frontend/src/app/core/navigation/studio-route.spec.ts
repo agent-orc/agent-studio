@@ -33,6 +33,12 @@ describe('Studio route contract', () => {
     history.replaceState(null, '', '/');
   });
 
+  it('round-trips the Style system route', () => {
+    const tab = { kind: 'welcome', page: 'style-system' } as const;
+    expect(studioRouteForTab(tab)).toBe('/style-system');
+    expect(parseStudioRoute('#/style-system')).toEqual(tab);
+  });
+
   it('round-trips the Decision Desk while keeping the board filter segment', () => {
     history.replaceState(null, '', '/#/board&filters=type%3Abug');
     const route = studioRouteForTab({ kind: 'decision-desk' });

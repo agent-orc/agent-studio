@@ -9,7 +9,7 @@ describe('OrchestratorPanelStateService', () => {
     TestBed.resetTestingModule();
   });
 
-  it('restores the open posture and width from browser storage', () => {
+  it('restores width and starts closed after reload', () => {
     const first = TestBed.inject(OrchestratorPanelStateService);
     expect(first.open()).toBe(false);
 
@@ -18,16 +18,12 @@ describe('OrchestratorPanelStateService', () => {
     TestBed.resetTestingModule();
 
     const restored = TestBed.inject(OrchestratorPanelStateService);
-    expect(restored.open()).toBe(true);
+    expect(restored.open()).toBe(false);
     expect(restored.width()).toBe(720);
   });
 
-  it('persists an explicit close for the rest of the browser session', () => {
+  it('ignores stored visibility from the retired persistent dock', () => {
     sessionStorage.setItem('atp.studio.orchestratorOpen.v1', '1');
-    const first = TestBed.inject(OrchestratorPanelStateService);
-    first.setOpen(false);
-    TestBed.resetTestingModule();
-
     expect(TestBed.inject(OrchestratorPanelStateService).open()).toBe(false);
   });
 });
