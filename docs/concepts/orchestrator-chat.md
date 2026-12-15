@@ -153,6 +153,20 @@ literal-prefixed Studio routes are strictly more specific than the
 `{projectName}` compatibility route, so routing still prefers them without
 ambiguity.
 
+Transcript reads return these reserved turn fields when present in storage.
+This applies to the monolith GET above, the Task Server's
+`GET /api/v1/orchestrator-contexts/.../turns`, and the project and context
+chat GET routes under `/api/v1/studio/runner`. Current chat writers do not
+populate them.
+
+- `memberInstanceId`, `memberHandle`, `memberName`, and `memberRole` identify
+  the answering team member. A reply without member fields is a Studio chat reply.
+- `recipientReason` records why the member was selected.
+- `runId` identifies the turn's run. The version store keeps the version set
+  under that id.
+- `handover` is an optional object with `fromInstanceId`, `toInstanceId`,
+  `reason`, and `summary`.
+
 When a remote Task Server is configured, Studio reads existing
 `<watchPath>/.orchestrator/orchestrator-chat.jsonl` project history as an
 idempotent migration source and imports it into the Task Server. The source

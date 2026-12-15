@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace AgentStudio.TaskServer.Contracts;
 
 public static class OrchestratorContextKinds
@@ -137,6 +139,12 @@ public sealed record OrchestratorContextAttachmentDto(
     string Alt,
     string RelativePath);
 
+public sealed record OrchestratorChatHandoverDto(
+    string FromInstanceId,
+    string ToInstanceId,
+    string Reason,
+    string Summary);
+
 public sealed record OrchestratorContextTurnDto(
     string TurnId,
     DateTime CreatedAt,
@@ -148,7 +156,23 @@ public sealed record OrchestratorContextTurnDto(
     string? ErrorDetail = null,
     IReadOnlyList<OrchestratorContextAttachmentDto>? Attachments = null,
     OrchestratorContextReceiptDto? Receipt = null,
-    OrchestratorChatMetadataDto? Metadata = null);
+    OrchestratorChatMetadataDto? Metadata = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? MemberInstanceId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? MemberHandle { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? MemberName { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? MemberRole { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RecipientReason { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RunId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public OrchestratorChatHandoverDto? Handover { get; init; }
+}
 
 public sealed record OrchestratorContextTranscriptResponse(
     OrchestratorContextDto Context,

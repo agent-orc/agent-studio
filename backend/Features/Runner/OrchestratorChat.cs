@@ -1,6 +1,7 @@
 using AgentStudio.TaskServer.Contracts;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using AgentStudio.Git;
 using AgentStudio.Orchestrator;
 using AgentStudio.Projects;
@@ -80,7 +81,17 @@ public class OrchestratorChat
             // in it makes every subsequent read O(N) over the image bytes.
             // The frontend can still render the picture via RelativePath
             // through the existing GET attachments route.
-            var persisted = StripInlineBytes(turn);
+            // Member reply fields are reserved for a later writer.
+            var persisted = StripInlineBytes(turn) with
+            {
+                MemberInstanceId = null,
+                MemberHandle = null,
+                MemberName = null,
+                MemberRole = null,
+                RecipientReason = null,
+                RunId = null,
+                Handover = null,
+            };
             var line = JsonSerializer.Serialize(persisted, WriteOpts) + Environment.NewLine;
             lock (AppendGate)
             {
@@ -339,6 +350,22 @@ public record OrchestratorChatTurn
     public DateTime? StartedAt { get; init; }
     public DateTime? FinishedAt { get; init; }
     public string? ErrorMessage { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? MemberInstanceId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? MemberHandle { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? MemberName { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? MemberRole { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RecipientReason { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RunId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public OrchestratorChatHandoverDto? Handover { get; init; }
+
     /// <summary>
     /// Persisted transparency receipt for the context composed into this
     /// reply's request. Null on user turns and legacy replies.

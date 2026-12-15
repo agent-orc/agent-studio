@@ -254,6 +254,84 @@ public sealed class OrchestratorContextStoreTests
     }
 
     [Fact]
+    public async Task Http_contract_reads_legacy_and_member_replies_from_sqlite()
+    {
+        const string memberFields = """
+            {
+                "memberInstanceId": "member-1",
+                "memberHandle": "@avery",
+                "memberName": "Avery",
+                "memberRole": "Reviewer",
+                "recipientReason": "Review scope",
+                "runId": "run-1",
+                "handover": {
+                    "fromInstanceId": "member-1",
+                    "toInstanceId": "member-2",
+                    "reason": "Needs design input",
+                    "summary": "Reviewed the proposal."
+                }
+            }
+            """;
+        using var temp = new TempDirectory();
+        var store = Store(temp.Path);
+        await store.InitializeAsync();
+        var workspace = await store.CreateWorkspaceAsync(new CreateWorkspaceRequest("Workspace"), "test", default);
+        var project = await store.CreateProjectAsync(
+            new CreateProjectRequest(workspace.WorkspaceId, "Agent Studio", "AGT"), "test", default);
+        var legacy = new OrchestratorContextTurnDto(
+            "studio_reply", new DateTime(2026, 12, 15, 10, 0, 0, DateTimeKind.Utc),
+            "orchestrator", "Studio reply");
+        var member = legacy with { TurnId = "member_reply", Body = "Member reply" };
+        foreach (var turn in new[] { legacy, member })
+            await store.AppendOrchestratorContextTurnAsync(
+                project.ProjectId, null, new AppendOrchestratorContextTurnRequest(turn), "test", default);
+
+        // Recreate the previous schema with both turn rows still in place.
+        await using (var connection = new SqliteConnection($"Data Source={store.DatabasePath};Pooling=False"))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = "ALTER TABLE orchestrator_context_turns DROP COLUMN member_turn_json;";
+            await command.ExecuteNonQueryAsync();
+        }
+        var reopened = Store(temp.Path);
+        await reopened.InitializeAsync();
+
+        // Seed the reserved fields directly. Appending a turn does not set them.
+        await using (var connection = new SqliteConnection($"Data Source={reopened.DatabasePath};Pooling=False"))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE orchestrator_context_turns SET member_turn_json = $fields WHERE turn_id = $id;";
+            command.Parameters.AddWithValue("$fields", memberFields);
+            command.Parameters.AddWithValue("$id", member.TurnId);
+            Assert.Equal(1, await command.ExecuteNonQueryAsync());
+        }
+
+        await using var factory = new TaskServerFactory(temp.Path);
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add(TaskServerProtocol.HeaderName, TaskServerProtocol.Current.ToString());
+        var turnsPath = $"/api/v1/orchestrator-contexts/projects/{project.ProjectId}/turns";
+        using var transcript = await client.GetFromJsonAsync<JsonDocument>(turnsPath);
+        var turns = transcript!.RootElement.GetProperty("turns");
+        Assert.Equal(2, turns.GetArrayLength());
+        var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        Assert.Equal(legacy, turns[0].Deserialize<OrchestratorContextTurnDto>(json));
+        Assert.Equal(member.TurnId, turns[1].GetProperty("turnId").GetString());
+        Assert.Equal(member.Body, turns[1].GetProperty("body").GetString());
+        using var fixture = JsonDocument.Parse(memberFields);
+        foreach (var field in fixture.RootElement.EnumerateObject())
+        {
+            Assert.False(turns[0].TryGetProperty(field.Name, out _), field.Name);
+            Assert.True(JsonElement.DeepEquals(field.Value, turns[1].GetProperty(field.Name)), field.Name);
+        }
+
+        // Resubmitting the stored reply preserves the pre-upgrade append hash.
+        using var retry = await client.PostAsJsonAsync(turnsPath, new { turn = turns[1] });
+        retry.EnsureSuccessStatusCode();
+    }
+
+    [Fact]
     public async Task Workbench_context_is_permanent_isolated_from_the_project_thread_and_never_hidden()
     {
         using var temp = new TempDirectory();
