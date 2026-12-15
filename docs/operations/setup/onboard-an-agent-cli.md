@@ -1,6 +1,6 @@
 # Onboarding a new CLI agent
 
-agent-orchestrator drives four coding-agent CLIs: Claude Code, Codex, GitHub Copilot, and Gemini. Each is a separate install with its own auth, config file, and quirks. This page is the checklist to get one of them running cleanly on a new machine (or to fix one that has started misbehaving).
+Studio drives Claude Code, Codex, and GitHub Copilot. Local Windows installations also support Antigravity via `agentapi`. Each integration has its own setup and sign-in requirements.
 
 For deep operational references (frame model, session capture, watchdog tuning, fixtures) read the matching per-CLI skill in [../cli-skills/](../../system/cli/skills) - this page links to them.
 
@@ -75,7 +75,7 @@ When you bypass that codepath (one-off `codex exec --json "<your prompt>"` from 
 ### Other Codex quirks
 
 - **Trust prompt accepts a bare `Enter`.** Use `<Enter>` alone over a PTY; `1<Enter>` works but leaves a stray `1` in the input box. The `/status` probe relies on this.
-- **`exec resume <uuid>` is positional** before `--json`. `--resume=<uuid>` is Copilot's flag; `-r <uuid>` is Claude/Gemini's. Codex is different.
+- **`exec resume <uuid>` is positional** before `--json`. Copilot uses `--resume=<uuid>` and Claude uses `-r <uuid>`.
 - **Codex token usage.** On `TurnCompleted`, the local `ProjectRunner` can
   publish usage parsed from Codex's `turn.completed` frame when the task is
   active and the bus is available. The `token-usage` message is attributed to
@@ -101,32 +101,12 @@ When you bypass that codepath (one-off `codex exec --json "<your prompt>"` from 
 - **No JSON frame model.** Output is plain text; the parser scrapes the footer for the `Remaining reqs.: ±NN.N%` quota line.
 - **Auth surprises.** If `GITHUB_TOKEN` is unset *and* `gh` is not logged in, Copilot prompts interactively and the runner stalls. Make sure one of the two paths works before queuing a job.
 
-## Gemini
+## Antigravity on local Windows
 
-| | |
-|---|---|
-| Install | `npm install -g @google/gemini-cli` |
-| Expected binary | `gemini` (verified against v0.39.1) |
-| Config override | `GeminiCli:Path` |
-| Auth | `gemini` interactive auth; credentials in `~/.gemini/` |
-| Deep ref | [../cli-skills/cli-gemini.md](../../system/cli/skills/cli-gemini.md) |
-
-**Recommended defaults.** The runner already passes the headless flags it needs: `--skip-trust` (bypass folder-trust modal) and `-y` / `--yolo` (auto-approve tool calls).
-
-**Known quirks**:
-
-- **Stream-json frame shape differs from Claude's.** Same `--output-format stream-json` flag name, different frame catalog. The Studio integration in [`BuiltInCliBehaviors.Antigravity`](../../../backend/Features/Cli/Execution/BuiltInCliBehaviors.cs) delegates frame parsing to CodingAgentRunner's `GeminiEventAdapter`.
-- **Stdout-buffering bug.** Gemini buffers stdout under certain conditions; the Activity Log can appear frozen even when the model is producing. See [`cli-gemini.md`](../../system/cli/skills/cli-gemini.md) for the latest workaround.
-- **Slug map.** Sessions are stored under `~/.gemini/tmp/<project-slug>/chats/...` with the slug map in `~/.gemini/projects.json`. If the slug map gets corrupted, sessions become unresumable; delete the entry and let Gemini regenerate it.
+Studio uses `agentapi` with a signed-in Antigravity IDE session. Put `agentapi` on PATH or set `AntigravityCli:Path` to its executable. Jobs continue to use `cliType=gemini`. See [Supported CLIs §3.3](../../system/cli/supported-clis.md#33-antigravity-agentapi-persisted-as-gemini) for path migration and the launch contract.
 
 ## After install: verify with a hello-world
 
-Each CLI has a Playwright spec that drives one real task end-to-end (marked `@billable` because it consumes real quota). Run the one for the CLI you just installed:
+The [Claude Playwright smoke spec](../../../frontend/e2e/cli/claude-hello-world.spec.ts) drives one real task end-to-end and is marked `@billable` because it consumes real quota.
 
-```sh
-# from the repo root
-npx playwright test --grep "@billable" -g "claude-hello-world"
-# or codex-hello-world / copilot-hello-world / gemini-hello-world
-```
-
-These are cheap (one Haiku-class call, ~10 s) and prove the install end-to-end. If the spec fails, the per-CLI deep ref ([../cli-skills/](../../system/cli/skills)) is the next stop.
+If the spec fails, consult the [Claude CLI skill](../../system/cli/skills/cli-claude.md).

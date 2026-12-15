@@ -1,15 +1,16 @@
-import { DatePipe } from '@angular/common';
+import { DatePipe, TitleCasePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { GoalDocument, GoalView, goalStateLabel, goalStateTone, healthLabel, healthTone, lastStateChange, teamMemberLabel, transitionLabel } from '../goals-view/goals.model';
 
 /** One read-only Goal: identity, state, governance marks, the check or measure, the last change and its Dossiers. */
-@Component({ selector: 'app-goal-card', standalone: true, imports: [DatePipe, StatusIndicatorComponent],
+@Component({ selector: 'app-goal-card', standalone: true, imports: [DatePipe, TitleCasePipe, StatusIndicatorComponent],
   templateUrl: './goal-card.html', styleUrl: './goal-card.scss', changeDetection: ChangeDetectionStrategy.OnPush })
 export class GoalCardComponent {
   readonly goal = input.required<GoalView>();
   readonly openDocument = output<GoalDocument>();
   readonly showOpenGoal = input(false);
+  readonly inspector = input(false);
   readonly openGoal = output<string>();
   readonly showInGraph = output<string>();
   readonly teamMemberLabel = teamMemberLabel;

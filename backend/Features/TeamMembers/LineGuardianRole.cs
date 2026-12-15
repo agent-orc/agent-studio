@@ -5,8 +5,15 @@ namespace AgentStudio.TeamMembers;
 /// <summary>The guardian uses the DS-5 role contract, independent of dispatcher strategies.</summary>
 public static class LineGuardianRole
 {
-    public static JsonElement Descriptor { get; } = Load("role");
+    public static JsonElement Descriptor { get; } = LoadDescriptor();
     public static JsonElement Rights { get; } = Load("grants");
+    private static JsonElement LoadDescriptor()
+    {
+        var descriptor = Load("role");
+        AgentRoleDescriptorJson.Read<AgentRoleDescriptorV1>(descriptor);
+        return descriptor;
+    }
+
     private static JsonElement Load(string name)
     {
         using var stream = typeof(LineGuardianRole).Assembly.GetManifestResourceStream(

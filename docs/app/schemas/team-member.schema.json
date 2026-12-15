@@ -31,6 +31,21 @@
       "type": "string",
       "pattern": "^[0-9]{4}\\.(1[0-2]|[1-9])\\.[1-9][0-9]*$"
     },
+    "skills": {
+      "description": "Skills declared by this role. Omission means no skills. The descriptor validator enforces unique ids and semantic version range syntax.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "id", "version"],
+        "properties": {
+          "kind": { "enum": ["area-best-practice", "task-procedure", "project-knowledge", "role-knowledge"] },
+          "id": { "type": "string", "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*/[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?![\\s\\S])" },
+          "version": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
     "places": {
       "type": "array", "minItems": 1, "uniqueItems": true,
       "items": { "enum": ["installation", "workspace", "project"] },
@@ -67,6 +82,7 @@
           "observe", "team-member.item.publish", "team-member.report.publish", "team-member.proposal.draft", "goal.draft",
           "team-member.decision.request", "team-member.proposal.accept", "team-member.importance.adjust",
           "team-member.budget.rebalance", "team-member.pause", "card.requeue", "card.object",
+          "design.rule.change", "design.review.ui",
           "dispatch.plan.write", "dispatch.hold", "dispatch.release", "dispatch.dependency.add",
           "dispatch.dependency.remove", "dispatch.exclusive.set", "dispatch.recut.propose",
           "dispatch.recut.apply", "dispatch.shadow.record",

@@ -31,7 +31,7 @@ Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH
 | <code>AGENT_STUDIO_NODE_EXE</code> | <code>unset</code> | Default | Default | Default | [WindowsProviderBridge.cs](../../cli-hosting/WindowsProviderBridge.cs) |
 | <code>AgentRules:CorePath</code> | <code>agent-rules/core.md</code> | Default | Default | Default | [BuiltInCliBehaviors.cs](../../backend/Features/Cli/Execution/BuiltInCliBehaviors.cs), [SystemEndpoints.cs](../../backend/Host/SystemEndpoints.cs), [appsettings.json](../../backend/appsettings.json) |
 | <code>AllowedHosts</code> | <code>*</code> | <code>&lt;domain&gt;</code> | Default | Default | [appsettings.json](../../backend/appsettings.json) |
-| <code>AntigravityCli:Path</code> | <code>ctx.Configuration["GeminiCli:Path"] ?? "agentapi"</code> | Default | Default | Default | [BuiltInCliBehaviors.cs](../../backend/Features/Cli/Execution/BuiltInCliBehaviors.cs) |
+| <code>AntigravityCli:Path</code> | <code>"agentapi"</code> | Default | Default | Default | [BuiltInCliBehaviors.cs](../../backend/Features/Cli/Execution/BuiltInCliBehaviors.cs) |
 | <code>ApiLatency:BoardReadMinimumCount</code> | <code>10</code> | Default | Default | Default | [ApiLatencyOptions.cs](../../backend/Features/Diagnostics/ApiLatency/ApiLatencyOptions.cs) |
 | <code>ApiLatency:BoardReadThresholdMs</code> | <code>2000</code> | Default | Default | Default | [ApiLatencyOptions.cs](../../backend/Features/Diagnostics/ApiLatency/ApiLatencyOptions.cs) |
 | <code>ApiLatency:CardMoveMinimumCount</code> | <code>3</code> | Default | Default | Default | [ApiLatencyOptions.cs](../../backend/Features/Diagnostics/ApiLatency/ApiLatencyOptions.cs) |
@@ -209,7 +209,7 @@ Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH
 | <code>GateEnvironmentRetry:BackoffMinutes</code> | section | Default | Default | Default | [GateEnvironmentRetryFacts.cs](../../backend/Features/Gates/GateEnvironmentRetry/GateEnvironmentRetryFacts.cs) |
 | <code>GateEnvironmentRetry:Enabled</code> | <code>true</code> | Default | Default | Default | [GateEnvironmentRetryFacts.cs](../../backend/Features/Gates/GateEnvironmentRetry/GateEnvironmentRetryFacts.cs) |
 | <code>GateEnvironmentRetry:SweepIntervalSeconds</code> | <code>60</code> | Default | Default | Default | [GateEnvironmentRetryFacts.cs](../../backend/Features/Gates/GateEnvironmentRetry/GateEnvironmentRetryFacts.cs) |
-| <code>GeminiCli:Path</code> | <code>"agentapi"</code> | Default | Default | Default | [BuiltInCliBehaviors.cs](../../backend/Features/Cli/Execution/BuiltInCliBehaviors.cs) |
+| <code>GeminiCli:Path</code> | <code>unset</code> | Default | Default | Default | [CliRegistration.cs](../../backend/Features/Cli/CliRegistration.cs) |
 | <code>Git:StudioCommitIdentity:Email</code> | <code>studio@agent-studio.invalid</code> | Default | Default | Default | [StudioCommitIdentity.cs](../../backend/Features/Git/StudioCommitIdentity.cs), [appsettings.json](../../backend/appsettings.json) |
 | <code>Git:StudioCommitIdentity:Name</code> | <code>Agent Studio</code> | Default | Default | Default | [StudioCommitIdentity.cs](../../backend/Features/Git/StudioCommitIdentity.cs), [appsettings.json](../../backend/appsettings.json) |
 | <code>GIT_ALTERNATE_OBJECT_DIRECTORIES</code> | <code>unset</code> | Default | Default | Default | [GitService.PublicationInputs.cs](../../backend/Features/Git/GitService.PublicationInputs.cs) |

@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using AgentStudio.Operator;
 using AgentStudio.Security;
@@ -169,6 +170,84 @@ public sealed class TeamMemberCatalogueTests
         Assert.Contains(errors, error => error.StartsWith("kind", StringComparison.Ordinal));
         Assert.Throws<JsonException>(() => TeamMemberDescriptorJson.Parse(
             File.ReadAllText(Path.Combine(TeamMembersFolder(), "operations-warden.team-member.json")).Replace("\"kind\"", "\"kinds\"")));
+    }
+
+    [Fact]
+    public void Built_in_developer_role_declares_its_skills_and_is_revision_locked()
+    {
+        var role = AgentRoleDescriptorJson.ReadBuiltIn<DeveloperRoleDescriptorV1>("developer");
+        Assert.Equal("developer", role.Id);
+        Assert.Equal("developer", role.Kind);
+        Assert.Equal("Implement one card in its worktree and deliver a verified result.", role.Charter);
+        Assert.Equal(new[]
+        {
+            new RoleSkillDeclaration("area-best-practice", "studio/angular", "^1.0.0"),
+            new RoleSkillDeclaration("area-best-practice", "studio/dotnet", "^1.0.0"),
+            new RoleSkillDeclaration("area-best-practice", "studio/design", "^1.0.0"),
+        }, role.Skills);
+
+        var bytes = File.ReadAllBytes(Path.Combine(TeamMembersFolder(), "developer.role.v1.json"));
+        using var locked = JsonDocument.Parse(File.ReadAllText(Path.Combine(TeamMembersFolder(), "revisions.lock.json")));
+        Assert.Equal("sha256:" + Convert.ToHexStringLower(SHA256.HashData(bytes)),
+            locked.RootElement.GetProperty("policyRevisions").GetProperty("developer.role").GetProperty(role.Revision).GetString());
+    }
+
+    [Fact]
+    public void Design_lead_declares_the_design_skill_and_old_descriptors_may_omit_skills()
+    {
+        var catalogue = new TeamMemberCatalogue();
+        Assert.Equal(new RoleSkillDeclaration("area-best-practice", "studio/design", "^1.0.0"),
+            Assert.Single(catalogue.Find("design-lead")!.Descriptor.Skills!));
+        Assert.Null(catalogue.Find("operations-warden")!.Descriptor.Skills);
+        Assert.False(JsonSerializer.SerializeToElement(WardenFromFile(), TeamMemberDescriptorJson.Options)
+            .TryGetProperty("skills", out _));
+    }
+
+    [Theory]
+    [InlineData("procedure", "studio/design", "^1.0.0", "kind")]
+    [InlineData("task-procedure", "design", "^1.0.0", "id")]
+    [InlineData("task-procedure", "studio/design", "one", "version")]
+    [InlineData("task-procedure", "studio/design", "^01.0.0", "version")]
+    [InlineData("task-procedure", "studio/design", "1.x.2", "version")]
+    [InlineData("task-procedure", "studio/design", "^1.0.0 ||", "version")]
+    public void Role_readers_reject_an_invalid_skill(string kind, string id, string version, string field)
+    {
+        var skills = new[] { new RoleSkillDeclaration(kind, id, version) };
+        AssertRejectedByDescriptorReaders(skills, $"skills[0].{field}");
+    }
+
+    [Fact]
+    public void Role_readers_reject_duplicate_skill_ids_even_with_a_different_kind_or_range()
+    {
+        RoleSkillDeclaration[] skills =
+        [
+            new("area-best-practice", "studio/design", "^1.0.0"),
+            new("role-knowledge", "studio/design", "~2.0.0"),
+        ];
+        AssertRejectedByDescriptorReaders(skills, "skills[1].id duplicates skill id");
+    }
+
+    [Theory]
+    [InlineData("1.2.x")]
+    [InlineData(">= 1.0.0-rc.1 <2.0.0 || ^3")]
+    [InlineData("1.2 - 2.3")]
+    [InlineData("*")]
+    public void Accepts_supported_semantic_version_ranges(string range)
+    {
+        var descriptor = WardenFromFile() with { Skills = [new("role-knowledge", "studio/example", range)] };
+        Assert.Empty(TeamMemberDescriptorValidator.Validate(descriptor));
+    }
+
+    private static void AssertRejectedByDescriptorReaders(RoleSkillDeclaration[] skills, string field)
+    {
+        var teamMember = WardenFromFile() with { Skills = skills };
+        var teamMemberJson = JsonSerializer.Serialize(teamMember, TeamMemberDescriptorJson.Options);
+        var parsed = TeamMemberDescriptorJson.Parse(teamMemberJson);
+        Assert.Contains(TeamMemberDescriptorValidator.Validate(parsed), error => error.StartsWith(field, StringComparison.Ordinal));
+
+        var role = new AgentRoleDescriptorV1(1, "developer") { Skills = skills };
+        var roleJson = JsonSerializer.SerializeToElement(role, TeamMemberDescriptorJson.Options);
+        Assert.Contains(field, Assert.Throws<JsonException>(() => AgentRoleDescriptorJson.Read<AgentRoleDescriptorV1>(roleJson)).Message);
     }
 
     [Fact]

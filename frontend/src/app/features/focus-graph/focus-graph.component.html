@@ -1,5 +1,8 @@
 <section class="graph" aria-labelledby="graph-title" data-testid="focus-graph" tabindex="-1" (keydown.escape)="handleEscape($event)">
   <header class="graph-header">
+    @if (embedded()) {
+      <h2 id="graph-title">System Canvas</h2>
+    } @else {
     <h1 id="graph-title">Graph</h1>
     <label class="field project-field">
       <span>Project</span>
@@ -8,6 +11,7 @@
         @for (project of projects(); track project) { <option [value]="project" [selected]="project === projectName()">{{ project }}</option> }
       </select>
     </label>
+    }
   </header>
 
   @if (projectName()) {
