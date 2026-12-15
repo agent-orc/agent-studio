@@ -218,6 +218,7 @@ AgentStudio.Git.IntegrationWorktreeStartupLockSweep | Singleton | AgentStudio.Gi
 AgentStudio.Git.ManagedRepositoryMutationService | Singleton | AgentStudio.Git.ManagedRepositoryMutationService
 AgentStudio.Git.ProjectGitGraphService | Singleton | AgentStudio.Git.ProjectGitGraphService
 AgentStudio.Git.ProjectIntegrationViewService | Singleton | AgentStudio.Git.ProjectIntegrationViewService
+AgentStudio.Git.ServerCheckoutFollower | Singleton | AgentStudio.Git.ServerCheckoutFollower
 AgentStudio.GitHubApp.CredentialInventoryService | Singleton | AgentStudio.GitHubApp.CredentialInventoryService
 AgentStudio.GitHubApp.CredentialLifecycleMonitor | Singleton | factory -> AgentStudio.GitHubApp.CredentialLifecycleMonitor
 AgentStudio.GitHubApp.GitHubAppHostCredentialReadiness | Singleton | AgentStudio.GitHubApp.GitHubAppHostCredentialReadiness
@@ -349,6 +350,7 @@ AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentS
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Operator.OperatorIntegrationConflictHoldFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Operator.OperatorReviewHostDriftFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Operator.OperatorHostDiskFactSource
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Operator.OperatorServerCheckoutFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Tasks.ArchiveRequestFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource
@@ -1115,6 +1117,7 @@ Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Runner.Int
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Tasks.BriefCheckService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Integration.RuntimeCompatibilityStartupCheck
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Git.GitInventoryRefreshHostedService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Git.ServerCheckoutFollower
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Git.GitStateIndexService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Git.GitMaintenanceService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.QualityStudio.QualityStudioRegistrationReconciler

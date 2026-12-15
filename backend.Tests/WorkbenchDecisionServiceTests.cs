@@ -1,4 +1,6 @@
 using AgentStudio.DecisionRecords;
+using AgentStudio.Operator;
+using AgentStudio.TestSupport;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Diagnostics;
@@ -256,6 +258,171 @@ public sealed class WorkbenchDecisionServiceTests : IDisposable
         Assert.True(recorded.HasValue);
         Assert.Equal(new WorkbenchDecisionRecordedEvent(
             "Project", "routing-policy", "active", "decided"), recorded.Value);
+    }
+
+    [Theory, Trait("Category", "MachineBound")]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task SavedDecisionUsesTheIntegrationLaneAndTheCheckoutFollowsDevelop(bool refuseFirstPush, bool localOnlyParent)
+    {
+        using var remote = new TempWorkspace("dossier-develop");
+        SeedPublicationRepository(remote.Path);
+        var (config, git, settings, log, follower, scanner, registry, leases) = PublicationServices(remote.Path);
+        settings.SetAutoPushStrategy("Project", AutoPushStrategies.Never);
+        var remoteBefore = Git("rev-parse", "HEAD").Trim();
+        if (localOnlyParent)
+        {
+            File.WriteAllText(Path.Combine(_root, "local.txt"), "keep this in the checkout");
+            Git("add", "local.txt");
+            Git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Unpublished edit");
+        }
+        var queue = new WorkspaceArtifactPushQueue(config);
+        var catalogue = new WorkbenchCatalogueService(scanner, registry, git);
+        var decisions = new WorkbenchDecisionService(catalogue, git,
+            repositoryMutations: new ManagedRepositoryMutationService(git, settings, queue, refLeases: leases,
+                configuration: config));
+        var before = Git("rev-parse", "HEAD").Trim();
+        var result = decisions.Confirm("Project", "routing-policy",
+            FeatureConfirm(catalogue.Read("Project", "routing-policy")!.Fingerprint, "AGT-42", null));
+        Assert.True(result.Success, result.Error);
+        var saved = Git("rev-parse", "HEAD").Trim();
+        Assert.NotEqual(before, saved);
+        Assert.Equal(remoteBefore, Git("--git-dir", remote.Path, "rev-parse", "develop").Trim());
+        Assert.Equal(saved, Assert.Single(queue.PendingRequests()).Sha);
+
+        // A restart uses the receipt, even when the channel notification is gone.
+        var restarted = new WorkspaceArtifactPushQueue(config);
+        var runner = new MergeIntoDevelopRunner(git, log, NullLogger<MergeIntoDevelopRunner>.Instance,
+            projectSettings: settings, refMutationLeases: leases);
+        string? publishedDelivery = null;
+        runner.Published += _ => publishedDelivery = Git("--git-dir", remote.Path, "rev-parse",
+            $"refs/heads/{GitService.DossierDeliveryBranch(saved)}").Trim();
+        using var worker = new WorkspaceArtifactPushWorker(restarted, NullLogger<WorkspaceArtifactPushWorker>.Instance,
+            config, git: git, refLeases: leases, integration: runner, settings: settings, checkoutFollower: follower);
+        var recovered = Assert.Single(restarted.PendingRequests());
+        if (refuseFirstPush)
+        {
+            var lockFile = Path.Combine(remote.Path, "refs", "heads", "develop.lock");
+            File.WriteAllText(lockFile, "");
+            try
+            {
+                Assert.False(await worker.ProcessAsync(recovered, CancellationToken.None));
+                Assert.Equal(recovered, Assert.Single(restarted.PendingRequests()));
+                Assert.Equal(remoteBefore, Git("--git-dir", remote.Path, "rev-parse", "develop").Trim());
+                Assert.Equal(saved, Git("rev-parse", "HEAD").Trim());
+                Assert.Equal(saved, Git("--git-dir", remote.Path, "rev-parse",
+                    $"refs/heads/{GitService.DossierDeliveryBranch(saved)}").Trim());
+            }
+            finally { File.Delete(lockFile); }
+        }
+        var pushed = await worker.ProcessAsync(recovered, CancellationToken.None);
+        Assert.True(pushed, log.Read(restarted.IntegrationFolder(recovered))?.Steps
+            .FirstOrDefault(step => step.StepId == PipelineCatalogue.MergeIntoDevelopStepId)?.Reason);
+        Assert.Empty(restarted.PendingRequests());
+        var published = Git("--git-dir", remote.Path, "rev-parse", "develop").Trim();
+        Assert.NotEqual(remoteBefore, published);
+        Assert.NotNull(publishedDelivery);
+        if (localOnlyParent)
+        {
+            Assert.NotEqual(saved, publishedDelivery);
+            Assert.Equal(saved, Git("rev-parse", "HEAD").Trim());
+            Assert.Equal("", Git("--git-dir", remote.Path, "ls-tree", "develop", "--", "local.txt").Trim());
+        }
+        else
+        {
+            Assert.Equal(saved, publishedDelivery);
+            Assert.Equal(published, Git("rev-parse", "HEAD").Trim());
+        }
+        Assert.Equal(published, Git("rev-parse", GitService.IntegrationLaneRef("develop")).Trim());
+        var remoteContent = Git("--git-dir", remote.Path, "show", "develop:docs/workbenches/routing-policy/workbench.json");
+        using var publishedDecision = JsonDocument.Parse(remoteContent);
+        Assert.Equal("workbench-ui-confirm-card",
+            publishedDecision.RootElement.GetProperty("decision").GetProperty("operationId").GetString());
+    }
+
+    [Fact, Trait("Category", "MachineBound")]
+    public async Task CheckoutSweepReportsDivergenceAndMovesOnceTheLocalPatchIsPublished()
+    {
+        using var remote = new TempWorkspace("dossier-checkout");
+        SeedPublicationRepository(remote.Path);
+        var (_, git, _, _, follower, _, _, _) = PublicationServices(remote.Path);
+        var baseline = Git("rev-parse", "HEAD").Trim();
+        File.WriteAllText(Path.Combine(_root, "local.txt"), "local-only");
+        Git("add", "local.txt");
+        Git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Local edit");
+        var local = Git("rev-parse", "HEAD").Trim();
+        var committedAt = new DateTimeOffset(git.GetTipCommitDateUtc(_root, local)!.Value);
+        Assert.Null(git.FollowObservedServerCheckout("Project", _root, "develop", null, true, committedAt.AddHours(1)));
+        Assert.Equal(1, git.FollowObservedServerCheckout("Project", _root, "develop", null, true,
+            committedAt.AddHours(1).AddSeconds(1))?.LocalCommits);
+        Git("switch", "-qc", "publisher", baseline);
+        File.WriteAllText(Path.Combine(_root, "remote.txt"), "published");
+        Git("add", "remote.txt");
+        Git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Remote edit");
+        Git("push", "origin", "publisher:develop");
+        Git("switch", "-q", "develop");
+
+        var ct = CancellationToken.None;
+        await follower.SweepAsync(ct);
+
+        var warning = Assert.Single(follower.Warnings());
+        Assert.Equal(_root, warning.Repository);
+        Assert.Equal(1, warning.LocalCommits);
+        Assert.NotNull(warning.OldestLocalCommit);
+        var fact = Assert.Single(new OperatorServerCheckoutFactSource(follower).Collect(warning.ObservedAt.UtcDateTime));
+        Assert.Equal(OperatorDecisionTypes.ServerCheckoutBehind, fact.Type);
+        Assert.False(Assert.Single(OperatorAttention.Project([fact], OperatorDecisionReader.Everything).Items).IsDecision);
+        Assert.Contains("Local commits: 1.", fact.Reason);
+        Assert.Contains("minutes", fact.Reason);
+        Assert.Equal(local, Git("rev-parse", "HEAD").Trim());
+
+        // Another publisher applies the same patch under a different SHA.
+        Git("switch", "-q", "publisher");
+        Git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "cherry-pick", local);
+        Git("push", "origin", "publisher:develop");
+        Git("switch", "-q", "develop");
+        await follower.SweepAsync(ct);
+
+        Assert.Empty(follower.Warnings());
+        Assert.Equal(Git("--git-dir", remote.Path, "rev-parse", "develop").Trim(), Git("rev-parse", "HEAD").Trim());
+        Assert.Equal("local-only", File.ReadAllText(Path.Combine(_root, "local.txt")));
+        Assert.Equal("published", File.ReadAllText(Path.Combine(_root, "remote.txt")));
+    }
+
+    private void SeedPublicationRepository(string remote)
+    {
+        WriteSchemaTwo("routing-policy");
+        InitRepositoryWithoutIdentity();
+        Git("branch", "-M", "develop");
+        Git("init", "--bare", "--initial-branch=develop", remote);
+        Git("remote", "add", "origin", remote);
+        Git("push", "-u", "origin", "develop");
+    }
+
+    private (IConfiguration Config, GitService Git, ProjectSettingsService Settings, PipelineExecutionLog Log,
+        ServerCheckoutFollower Follower, TaskScannerService Scanner, ProjectRegistry Registry, RefMutationLeaseService Leases)
+        PublicationServices(string stateDirectory)
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Security:Profile"] = "networked",
+            ["TaskRepository"] = Path.Combine(stateDirectory, "workspace"),
+            ["WatchPaths:0:Name"] = "Project",
+            ["WatchPaths:0:RepositoryPath"] = _root,
+            ["WatchPaths:0:Path"] = Path.Combine(stateDirectory, "tasks"),
+            ["WorkspaceArtifacts:PushOutboxPath"] = Path.Combine(stateDirectory, "outbox"),
+        }).Build();
+        var summary = new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config);
+        var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance, summary);
+        var registry = new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance);
+        var git = new GitService(NullLogger<GitService>.Instance, scanner, config);
+        var settings = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, config);
+        var log = new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance);
+        var leases = new RefMutationLeaseService(Path.Combine(stateDirectory, "leases"));
+        var follower = new ServerCheckoutFollower(git, scanner, settings, leases, config,
+            NullLogger<ServerCheckoutFollower>.Instance);
+        return (config, git, settings, log, follower, scanner, registry, leases);
     }
 
     [Fact]

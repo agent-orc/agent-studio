@@ -19,20 +19,24 @@ public static class GitTelemetryAdminEndpoints
     public static void MapGitTelemetryAdminEndpoints(this WebApplication app)
     {
         app.MapGet("/api/admin/git-telemetry", (GitStateIndexService indexer, TaskScannerService scanner,
-                GitFactStore factStore) =>
-            Results.Ok(BuildSnapshot(indexer, TimeProvider.System, scanner, factStore)));
+                GitFactStore factStore, ServerCheckoutFollower checkoutFollower) =>
+            Results.Ok(BuildSnapshot(indexer, TimeProvider.System, scanner, factStore, checkoutFollower)));
         app.MapGet("/api/admin/git-telemetry/maintenance", (GitMaintenanceService maintenance) =>
             Results.Ok(new { repositories = maintenance.Snapshot() }));
     }
 
     internal static GitTelemetrySnapshot BuildSnapshot(GitStateIndexService indexer, TimeProvider timeProvider,
-        TaskScannerService? scanner = null, GitFactStore? factStore = null)
+        TaskScannerService? scanner = null, GitFactStore? factStore = null,
+        ServerCheckoutFollower? checkoutFollower = null)
     {
         var endpoints = GitProcessTelemetry.GetStatsSnapshot(StatsWindow, timeProvider);
         var repositories = indexer.GetRepositoryStatuses(timeProvider);
         var totalSpawnsPerMinute = endpoints.Sum(e => e.SpawnsPerMinute);
 
         var warnings = new List<string>();
+        var now = timeProvider.GetUtcNow();
+        if (checkoutFollower is not null)
+            warnings.AddRange(checkoutFollower.Warnings().Select(warning => warning.Describe(now)));
         var tasksGrouped = endpoints.FirstOrDefault(e => e.Label == "tasks/grouped");
         if (tasksGrouped is { P95Ms: > TasksGroupedP95WarnMs })
         {
@@ -56,7 +60,7 @@ public static class GitTelemetryAdminEndpoints
             warnings.Add($"The Git fact store was corrupt ({storeEvent.Reason}) and was rebuilt; the old file is {storeEvent.MovedTo}.");
 
         return new GitTelemetrySnapshot(
-            timeProvider.GetUtcNow(),
+            now,
             StatsWindow,
             endpoints,
             repositories,

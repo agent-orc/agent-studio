@@ -58,11 +58,12 @@ public partial class GitService
     }
 
     private GitProcessResult RunIntegrationMerge(
-        string root, string before, string source, string[] args, CancellationToken ct)
+        string root, string before, string source, string[] args, CancellationToken ct,
+        IReadOnlyDictionary<string, string?>? environment = null)
     {
         ct.ThrowIfCancellationRequested();
         // Finish the mutation and its recovery under the caller's integration lock.
-        return RunIntegrationGit(root, args, CancellationToken.None, recover: () =>
+        return RunIntegrationGit(root, args, CancellationToken.None, environment: environment, recover: () =>
         {
             var head = ReadHeadShaAt(root);
             if (head is null)

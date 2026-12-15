@@ -86,6 +86,8 @@ public class TaskFolderAccessIsolationTest
 
             ["backend/Features/Magazine/MagazineStore.cs"] =
                 "Expires generated usage report directories under the separate .magazine store.",
+            ["backend/Features/Integration/WorkspaceArtifactPushQueue.cs"] =
+                "Deletes settled integration evidence inside the workspace push outbox, never task folders.",
 
             // Tier 2: current storage authority. TaskStateMachine is the
             // single owner of folder moves and deletes; TaskMutationService
