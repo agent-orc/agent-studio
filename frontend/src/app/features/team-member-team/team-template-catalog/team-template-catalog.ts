@@ -6,8 +6,9 @@ import { LoadingSurfaceComponent, PendingButtonDirective } from '@studio/ui/comp
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { OwnerStepUpComponent } from '../../../components/owner-step-up/owner-step-up';
 import { stepUpErrorCode } from '../../../services/step-up-error';
-import { editorMemberMessage, TEAM_RELATIONS, TEAM_RIGHTS, type RelationKind, type RightMode, type TeamPublication } from '../team-editor.model';
-import { templateLabel, templatePath, versionKey, type TemplateCatalog, type TemplateChange, type TemplateEntry } from '../team-template.model';
+import { editorMemberMessage, TEAM_RELATIONS, TEAM_RIGHTS, type RelationKind, type RightMode } from '../team-editor.model';
+import { TeamTemplateApi } from '../../../services/team-template-api';
+import { templateLabel, templatePath, versionKey, type TemplateCatalog, type TemplateChange, type TemplateEntry } from '../../../models/team-template.model';
 import { templateFigureSummary } from '../team-evaluation.model';
 
 @Component({
@@ -19,6 +20,7 @@ import { templateFigureSummary } from '../team-evaluation.model';
 })
 export class TeamTemplateCatalogComponent {
   private readonly http = inject(HttpClient);
+  private readonly templates = inject(TeamTemplateApi);
   private readonly destroyRef = inject(DestroyRef);
   readonly workspaceId = input.required<string>();
   readonly workspaceName = input.required<string>();
@@ -55,10 +57,10 @@ export class TeamTemplateCatalogComponent {
 
   constructor() {
     effect(onCleanup => {
-      const endpoint = this.endpoint();
+      const workspaceId = this.workspaceId();
       this.reloads();
       this.busy.set('load');
-      const request = this.http.post<TemplateCatalog>(endpoint + "/list", null).subscribe({
+      const request = this.templates.list(workspaceId).subscribe({
         next: result => {
           this.catalog.set(result);
           if (!result.templates.some(entry => versionKey(entry) === this.selectedKey())) {
@@ -103,9 +105,7 @@ export class TeamTemplateCatalogComponent {
     const entry = this.selected();
     const place = this.destinations().find(candidate => (candidate.projectId ?? 'workspace') === this.destination());
     if (!entry || !place || this.busy()) return;
-    this.request('place', this.http.post<TeamPublication>(this.endpoint() + '/place', {
-      template: entry.template, projectId: place.projectId, placementId: this.placementId,
-    }), publication => {
+    this.request('place', this.templates.place(this.workspaceId(), entry.template, place.projectId, this.placementId), publication => {
       this.verification.set(false);
       this.destination.set('');
       this.published.set({ projectId: place.projectId, label: place.name, version: publication.version });

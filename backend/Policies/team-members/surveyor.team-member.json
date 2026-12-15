@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "id": "surveyor",
-  "revision": "2026.12.4",
-  "places": ["workspace"],
+  "revision": "2026.12.5",
+  "places": ["workspace", "project"],
   "title": "Surveyor",
   "aspect": "delivery",
   "kind": "dispatcher",

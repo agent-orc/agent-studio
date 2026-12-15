@@ -540,29 +540,30 @@ public sealed class TeamMemberActivationStoreTests : IDisposable
     [Fact]
     public void A_fork_is_independent_of_later_catalogue_revisions_until_the_owner_adopts_one()
     {
+        var current = new TeamMemberCatalogue();
+        var warden = current.Find(Warden)!.Descriptor;
         var store = Store();
         var fork = store.Fork(Workspace, Warden, new TeamMemberForkRequest("night-warden", "Night warden",
             "Watch backups and credentials overnight. Report gaps with evidence. Never change a setting yourself.",
             Scope: new TeamMemberScopeNarrowingV1(Areas: ["operations.backups", "access.credentials"])), Owner());
-        Assert.Equal(("2026.11.1", "2026.12.4", Warden), (fork.Revisions[0].Revision, fork.Revisions[0].BasedOnRevision, fork.ForkOf));
+        Assert.Equal(("2026.11.1", warden.Revision, Warden), (fork.Revisions[0].Revision, fork.Revisions[0].BasedOnRevision, fork.ForkOf));
         store.Activate(Workspace, "night-warden", new TeamMemberActivateRequest(), SteppedUpOwner());
         store.Activate(Workspace, Warden, new TeamMemberActivateRequest(), SteppedUpOwner());
 
         // The catalogue ships a new warden revision; the workspace state is read back after the restart.
-        var current = new TeamMemberCatalogue();
-        var next = current.Find(Warden)!.Descriptor with
+        var next = warden with
         {
-            Revision = "2026.12.5", Floors = [.. current.Find(Warden)!.Descriptor.Floors, "backup.destination-unset:95"],
+            Revision = "2099.1.1", Floors = [.. warden.Floors, "backup.destination-unset:95"],
         };
         var upgraded = Store(new TeamMemberCatalogue(current.Entries.Select(entry => entry.Descriptor.Id == Warden ? next : entry.Descriptor)));
 
         var forked = Entry(upgraded, "night-warden");
-        Assert.Equal((TeamMemberSources.Fork, "2026.11.1", "2026.12.5"), (forked.Source, forked.Revision, forked.AdoptableRevision));
+        Assert.Equal((TeamMemberSources.Fork, "2026.11.1", next.Revision), (forked.Source, forked.Revision, forked.AdoptableRevision));
         Assert.Equal(fork.Revisions[0].Digest, forked.Digest);
         Assert.Equal(fork.Revisions[0].Digest, forked.Activation!.DescriptorDigest);
         Assert.DoesNotContain("backup.destination-unset:95", forked.Activation.Descriptor.Floors);
         var catalogueActivation = Entry(upgraded, Warden);
-        Assert.Equal(("2026.12.5", "2026.12.4", "2026.12.5"),
+        Assert.Equal((next.Revision, warden.Revision, next.Revision),
             (catalogueActivation.Revision, catalogueActivation.Activation!.DescriptorRevision, catalogueActivation.AdoptableRevision));
 
         // Adopting into a live activation changes what runs, so it needs a fresh step-up.
@@ -578,9 +579,8 @@ public sealed class TeamMemberActivationStoreTests : IDisposable
             (adopted.Activation!.ActivationRevision, adopted.Activation.DescriptorRevision, adopted.Activation.DescriptorDigest));
         Assert.Equal("team-member-current", Refused(() =>
             upgraded.Adopt(Workspace, "night-warden", new TeamMemberChangeRequest(), SteppedUpOwner())).Code);
-        // The catalogue activation still runs 2026.12.4 until the Owner adopts it as well.
-        Assert.Equal("2026.12.4", Entry(upgraded, Warden).Activation!.DescriptorRevision);
-        Assert.Equal("2026.12.5", upgraded.Adopt(Workspace, Warden, new TeamMemberChangeRequest(), SteppedUpOwner()).Activation!.DescriptorRevision);
+        Assert.Equal(warden.Revision, Entry(upgraded, Warden).Activation!.DescriptorRevision);
+        Assert.Equal(next.Revision, upgraded.Adopt(Workspace, Warden, new TeamMemberChangeRequest(), SteppedUpOwner()).Activation!.DescriptorRevision);
         Assert.Equal(["team-member.adopt", "team-member.adopt"], TeamMemberAudit(auditStart).Select(entry => entry.Operation));
     }
 

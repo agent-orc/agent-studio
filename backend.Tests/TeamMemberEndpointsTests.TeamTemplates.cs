@@ -10,6 +10,86 @@ namespace AgentStudio.Tests;
 
 public sealed partial class TeamMemberEndpointsTests
 {
+    [Theory]
+    [InlineData("shipped-software-product", "Software product team",
+        "product-manager developer design-lead review-lead quality-lead deployment-hosting card-steward")]
+    [InlineData("shipped-website", "Website team", "product-manager developer design-lead documentation-editor deployment-hosting")]
+    [InlineData("shipped-operations-hosting", "Operations and hosting team",
+        "deployment-hosting operations-warden reliability-engineer fleet-operator security-officer")]
+    [InlineData("shipped-research-concept", "Research and concept team", "surveyor improvement-scout product-manager documentation-editor")]
+    public async Task Shipped_templates_place_versioned_teams_and_can_be_saved_as_owner_templates(
+        string id, string name, string roleIds)
+    {
+        using var factory = BuildFactory();
+        using var owner = await OwnerClientAsync(factory);
+        var workspace = (await ReadOk(owner.PostAsJsonAsync("/api/workspaces", new { displayName = "Starter test" })))
+            .GetProperty("id").GetString()!;
+        // Allocate PROJ-001 so deployment placement exercises a destination other than PROJ-002.
+        RegisterAlpha(factory);
+        await ReadOk(owner.PostAsJsonAsync("/api/projects", new { workspaceId = workspace, displayName = "Empty project" }));
+        var project = (await ReadOk(owner.PostAsJsonAsync("/api/projects", new { workspaceId = workspace, displayName = "New project" })))
+            .GetProperty("id").GetString()!;
+        var route = $"/api/projects/{project}/team";
+        var catalogRoute = $"/api/workspaces/{workspace}/team-templates";
+        var noChoice = await Post<TeamEditorState>(route + "/load", null);
+        Assert.Null(noChoice.Version);
+        Assert.Empty(noChoice.Definition.Members);
+        Assert.Empty(noChoice.Members);
+
+        var roles = roleIds.Split(' ');
+        var roleCatalog = factory.Services.GetRequiredService<TeamMemberCatalogue>();
+        var expectedTitles = roles.Select(role => Assert.IsType<TeamMemberCatalogueEntry>(roleCatalog.Find(role)).Descriptor.Title);
+        var listing = await Post<TeamTemplateListing>(catalogRoute + "/list", null);
+        Assert.Equal(4, listing.Templates.Count);
+        Assert.All(listing.Templates, entry => Assert.True(entry.Shipped));
+        var starter = Assert.Single(listing.Templates, entry => entry.Template == new TeamTemplateRef(id, 1));
+        Assert.Equal(name, starter.Name);
+        Assert.False(string.IsNullOrWhiteSpace(starter.Purpose));
+        Assert.Equal(expectedTitles, starter.Roles);
+
+        var preview = await Post<TeamTemplatePreview>(route + "/templates/load", starter.Template);
+        Assert.Equal(roles, preview.Members.Select(member => member.RoleId));
+        var request = new TeamTemplatePlacement(starter.Template, project, Guid.NewGuid());
+        using var refused = await owner.PostAsJsonAsync(catalogRoute + "/place", request);
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        Assert.Null((await Post<TeamEditorState>(route + "/load", null)).Version);
+
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        var placed = await Post<TeamEditorPublication>(catalogRoute + "/place", request);
+        Assert.NotNull(placed.Version);
+        Assert.Equal(placed.Version, (await Post<TeamEditorPublication>(catalogRoute + "/place", request)).Version);
+        var active = await Post<TeamEditorState>(route + "/load", null);
+        Assert.Equal(placed.Version, active.Version);
+        Assert.Equal(roles, active.Definition.Members.Select(memberId => active.Members.Single(member => member.Id == memberId).RoleId));
+        Assert.All(factory.Services.GetRequiredService<TeamMemberActivationStore>().Instances(workspace),
+            member => Assert.Equal([project], member.Scope.Projects));
+        var comparison = await Post<TeamTemplateChange[]>(catalogRoute + "/compare",
+            new TeamTemplateCompare(starter.Template, null, new(workspace, project)));
+        Assert.Empty(comparison);
+
+        var copy = await Post<TeamTemplateRef>(route + "/templates/save", new TeamTemplateSave(name, Guid.NewGuid(), active.Definition));
+        Assert.Equal(new TeamTemplateRef(TeamTemplate.IdFor(name), 1), copy);
+        listing = await Post<TeamTemplateListing>(catalogRoute + "/list", null);
+        Assert.True(Assert.Single(listing.Templates, entry => entry.Template == starter.Template).Shipped);
+        var saved = Assert.Single(listing.Templates, entry => entry.Template == copy);
+        Assert.False(saved.Shipped);
+        Assert.Equal(starter.Purpose, saved.Purpose);
+        Assert.Empty(await Post<TeamTemplateChange[]>(catalogRoute + "/compare", new TeamTemplateCompare(starter.Template, copy, null)));
+
+        _clock.Advance(TimeSpan.FromSeconds(30));
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        var workspaceTeam = await Post<TeamEditorPublication>(catalogRoute + "/place", new TeamTemplatePlacement(copy, null, Guid.NewGuid()));
+        Assert.NotNull(workspaceTeam.Version);
+        Assert.Empty(await Post<TeamTemplateChange[]>(catalogRoute + "/compare", new TeamTemplateCompare(copy, null, new(workspace))));
+
+        async Task<T> Post<T>(string path, object? body)
+        {
+            using var response = await owner.PostAsJsonAsync(path, body);
+            Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+            return (await response.Content.ReadFromJsonAsync<T>())!;
+        }
+    }
+
     [Fact]
     [Trait("Category", "MachineBound")]
     public async Task Team_templates_keep_settings_and_preferences_and_place_only_after_owner_verification()

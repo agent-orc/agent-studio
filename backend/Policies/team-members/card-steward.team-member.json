@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "id": "card-steward",
-  "revision": "2026.12.1",
-  "places": ["project"],
+  "revision": "2026.12.2",
+  "places": ["workspace", "project"],
   "maxPerPlace": 1,
   "title": "Card steward",
   "aspect": "delivery",

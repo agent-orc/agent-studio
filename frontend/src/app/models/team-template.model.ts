@@ -1,6 +1,3 @@
-import type { TeamDefinition, TeamEditorMember } from './team-editor.model';
-import type { TeamFigureValue } from './team-evaluation.model';
-
 export interface TemplateVersion {
   id: string;
   version: number;
@@ -12,9 +9,17 @@ interface TemplatePlace {
   version: string | null;
 }
 
+export interface TeamFigureValue {
+  figure: string;
+  value: number | null;
+  basis: number;
+}
+
 export interface TemplateEntry {
   template: TemplateVersion;
   name: string;
+  shipped?: boolean;
+  purpose?: string | null;
   roles: string[];
   runs: TemplatePlace[];
   /** Figures of the current versions of the teams placed from this template version (AGT-4965). */
@@ -24,12 +29,6 @@ export interface TemplateEntry {
 export interface TemplateCatalog {
   templates: TemplateEntry[];
   places: TemplatePlace[];
-}
-
-export interface TemplatePreview {
-  definition: TeamDefinition;
-  members: TeamEditorMember[];
-  planToken: string;
 }
 
 export interface TemplateChange {

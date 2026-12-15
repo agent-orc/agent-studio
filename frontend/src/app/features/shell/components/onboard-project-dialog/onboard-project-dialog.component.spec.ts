@@ -25,6 +25,7 @@ describe('OnboardProjectDialogComponent', () => {
     const hosts = signal<RemoteHost[]>([]);
     const ensureLoaded = vi.fn(() => hosts.set([...hosts()]));
     const getCapability = vi.fn(() => of({ localCodingAdmitted: true }));
+    const post = vi.fn();
     await TestBed.configureTestingModule({
       imports: [OnboardProjectDialogComponent],
       providers: [
@@ -41,7 +42,7 @@ describe('OnboardProjectDialogComponent', () => {
         { provide: NotificationService, useValue: { success: vi.fn(), error: vi.fn() } },
         { provide: CliCatalogStore, useValue: { ensure: () => of(null), modelsFor: () => [] } },
         { provide: RemoteHostsService, useValue: { ensureLoaded, hosts } },
-        { provide: HttpClient, useValue: { get: getCapability } },
+        { provide: HttpClient, useValue: { get: getCapability, post } },
         { provide: ServerCheckoutStore, useValue: serverCheckout },
         { provide: StudioTabStateService, useValue: tabs },
       ],
@@ -57,12 +58,13 @@ describe('OnboardProjectDialogComponent', () => {
     component.executionCapabilityLoaded.set(true);
     component.localCodingAdmitted.set(true);
     component.executionRunner.set('local');
-    return { component, fixture, manager, tabs, hosts, ensureLoaded, getCapability, serverCheckout, submitted: () => submitted };
+    return { component, fixture, manager, tabs, hosts, ensureLoaded, getCapability, post, serverCheckout, submitted: () => submitted };
   }
 
-  it('opens project setup immediately after creation', async () => {
-    const { component, tabs, manager } = await setup();
+  it('opens project setup without placing a team when no template is selected', async () => {
+    const { component, tabs, manager, post } = await setup();
     component.onSubmit();
+    expect(post).not.toHaveBeenCalled();
     expect(manager.refreshAfterProjectCreate).toHaveBeenCalledTimes(1);
     expect(tabs.open).toHaveBeenCalledWith({ kind: 'hub', projectName: 'Fresh Site', section: 'settings' });
   });

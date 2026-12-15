@@ -109,6 +109,12 @@ export interface TeamEditorState {
 export interface TeamCheck { issues: TeamIssue[] }
 export interface TeamPublication extends TeamCheck { version: string }
 
+export interface TemplatePreview {
+  definition: TeamDefinition;
+  members: TeamEditorMember[];
+  planToken: string;
+}
+
 export interface RelationDraft {
   from: string;
   to: string;
