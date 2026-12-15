@@ -9,7 +9,7 @@ import { InstructionCatalogueComponent, UNOWNED } from './instruction-catalogue.
 import { CATALOG, CHANGED_ON_DEVELOP, LIVE_ON_PROD } from './testing/instruction-fixtures';
 import { instructionStateLines } from './instruction-product-state';
 
-async function mount(catalog: InstructionCatalogResponse = CATALOG, projectName: string | null = null) {
+async function mount(catalog: InstructionCatalogResponse = CATALOG, projectName: string | null = null, workspaceInstructions = false) {
   await TestBed.configureTestingModule({
     imports: [InstructionCatalogueComponent],
     providers: [
@@ -19,6 +19,7 @@ async function mount(catalog: InstructionCatalogResponse = CATALOG, projectName:
   }).compileComponents();
   const fixture = TestBed.createComponent(InstructionCatalogueComponent);
   fixture.componentRef.setInput('projectName', projectName);
+  fixture.componentRef.setInput('workspaceInstructions', workspaceInstructions);
   fixture.detectChanges();
   for (let i = 0; i < 4; i++) await Promise.resolve();
   fixture.detectChanges();
@@ -62,6 +63,22 @@ describe('InstructionCatalogueComponent', () => {
     fixture.detectChanges();
     expect(rowIds(host)).toEqual(['prompt-override:project:Beta:aspect-code-quality']);
     expect(host.querySelector('[data-testid="instruction-visible-count"]')?.textContent).toContain('1 of 6');
+  });
+
+  it('shows known revisions and leaves the version and telemetry empty for an unversioned override', async () => {
+    const catalogue: InstructionCatalogResponse = {
+      ...CATALOG,
+      items: CATALOG.items.map(item => item.type === 'charter' ? { ...item, revision: '2026.12.5' } : item),
+    };
+    const fixture = await mount(catalogue, null, true);
+    const host = fixture.nativeElement as HTMLElement;
+    const version = (id: string) => host.querySelector(
+      `[data-testid="instruction-row-${id}"] [data-testid="instruction-version"]`
+    )?.textContent?.trim();
+    expect(version('prompt:code-review-step.md')).toBe('aaaaaaa');
+    expect(version('charter:quality-lead')).toBe('2026.12.5');
+    expect(version('prompt-override:project:Alpha:aspect-code-quality')).toBe('');
+    expect(host.querySelector('[data-testid="instruction-renders"]')?.textContent?.trim()).toBe('');
   });
 
   it('keeps only the scoped project overrides in a project view', async () => {
