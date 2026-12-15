@@ -197,6 +197,20 @@ public sealed partial class StudioDecisionStore
 
     public IReadOnlyList<StudioKeptVersion> KeptVersions(string kind, string id) => KeptVersions(kind, id, null);
 
+    /// <summary>The numbers of every kept version of one kind, by object id and version, read without content in one query.</summary>
+    public IReadOnlyDictionary<(string Id, string Version), int> KeptVersionNumbers(string kind)
+    {
+        var numbers = new Dictionary<(string Id, string Version), int>();
+        if (_versionsPath is null || !File.Exists(_versionsPath)) return numbers;
+        using var connection = OpenVersions();
+        using var query = Command(connection, null, "SELECT id, version, number FROM object_versions WHERE kind = $kind",
+            ("$kind", kind));
+        using var reader = query.ExecuteReader();
+        while (reader.Read())
+            numbers[(reader.GetString(0), reader.GetString(1))] = reader.GetInt32(2);
+        return numbers;
+    }
+
     private IReadOnlyList<StudioKeptVersion> KeptVersions(string kind, string id, string? version)
     {
         if (_versionsPath is null || !File.Exists(_versionsPath)) return [];

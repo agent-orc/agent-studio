@@ -37,7 +37,6 @@ export class PromptCatalogueNavComponent {
   readonly items = input<readonly PromptCatalogItem[]>([]);
   readonly selectedName = input<string | null>(null);
   /** Null means workspace/global scope; a name limits project origins to it. */
-  readonly compact = input(false);
   readonly projectName = input<string | null>(null);
   readonly homeRequest = output<void>();
   readonly selectPrompt = output<string>();

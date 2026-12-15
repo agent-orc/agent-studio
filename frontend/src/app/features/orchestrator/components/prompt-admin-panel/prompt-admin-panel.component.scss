@@ -6,7 +6,10 @@
 
 .prompts__layout { display: grid; grid-template-columns: auto 1px minmax(0, 1fr); gap: 0; flex: 1 1 auto; min-height: 0; overflow: hidden; }
 
-.prompts__layout--instructions { --prompt-admin-nav-width: 28rem; }
+/* AGT-5118: the workspace Instructions view has no prompt tree; the catalogue or the open detail takes the full width. */
+.prompts__layout--instructions { grid-template-columns: minmax(0, 1fr); }
+
+.prompts__back { align-self: flex-start; }
 
 .prompts__detail { min-height: 0; overflow: auto; @include m.thin-scroll; }
 

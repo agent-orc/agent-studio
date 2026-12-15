@@ -235,7 +235,7 @@ async function flush(): Promise<void> {
   for (let i = 0; i < 6; i++) await Promise.resolve();
 }
 
-async function mount() {
+async function mount(workspaceInstructions = false) {
   await TestBed.configureTestingModule({
     imports: [PromptAdminPanelComponent],
     providers: [
@@ -246,6 +246,7 @@ async function mount() {
     ],
   }).compileComponents();
   const fixture = TestBed.createComponent(PromptAdminPanelComponent);
+  fixture.componentRef.setInput('workspaceInstructions', workspaceInstructions);
   fixture.detectChanges();
   await flush();
   fixture.detectChanges();
@@ -344,6 +345,36 @@ describe('PromptAdminPanelComponent', () => {
     expect(host.querySelector('[data-testid="instruction-release-history"] [data-testid="instruction-detail-owner"]')?.textContent)
       .toContain('Reliability engineer');
     expect(host.querySelector('[data-testid="instruction-release-v0.9.5"]')).not.toBeNull();
+  });
+
+  it('shows the workspace Instructions catalogue full width without the prompt tree and returns from a detail', async () => {
+    const fixture = await mount(true);
+    const host = fixture.nativeElement as HTMLElement;
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne('/api/admin/instructions').flush(CATALOG);
+    await flush();
+    fixture.detectChanges();
+
+    expect(host.querySelector('app-prompt-catalogue-nav')).toBeNull();
+    expect(host.querySelector('[data-testid="prompt-admin-splitter"]')).toBeNull();
+    expect(host.querySelector('.prompts__layout')?.classList).toContain('prompts__layout--instructions');
+    expect(host.querySelector('[data-testid="prompt-admin-back"]')).toBeNull();
+
+    await fixture.componentInstance.select(FRESH);
+    http.expectOne(req => req.url === '/api/admin/instructions/detail').flush({}, { status: 404, statusText: 'Not Found' });
+    await flush();
+    fixture.detectChanges();
+    expect(host.querySelector('.prompts__detail-title')?.textContent).toContain('Runner: fresh start');
+    expect(host.querySelector('[data-testid="instruction-catalogue"]')).toBeNull();
+
+    host.querySelector<HTMLButtonElement>('[data-testid="prompt-admin-back"]')!.click();
+    fixture.detectChanges();
+    http.expectOne('/api/admin/instructions').flush(CATALOG);
+    await flush();
+    fixture.detectChanges();
+    expect(host.querySelector('.prompts__detail-title')).toBeNull();
+    expect(host.querySelector('[data-testid="instruction-catalogue"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="prompt-admin-back"]')).toBeNull();
   });
 
   it('starts on the landing and opens a prompt with slots + registered usages', async () => {

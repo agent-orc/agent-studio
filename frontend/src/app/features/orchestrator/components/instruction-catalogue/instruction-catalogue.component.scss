@@ -107,6 +107,11 @@
 }
 .instructions th { color: var(--studio-fg-muted); font-weight: 600; text-align: left; }
 
+/* AGT-5118: a state label keeps its full width ("State unknown"); the identifier column absorbs the rest. */
+.instructions__fit { width: 1%; white-space: nowrap; }
+.instructions__fit sui-status-indicator,
+.instructions__fit sui-product-state-badge { min-width: max-content; }
+
 .instructions th,
 .instructions td {
   border-bottom: 1px solid var(--studio-border);
