@@ -456,5 +456,16 @@
       ]
     }
   ],
-  "key": "AGT-W3497"
+  "key": "AGT-W3497",
+  "tags": [
+    "execution-and-runner",
+    "token-economy",
+    "operations",
+    "dossiers-and-documentation",
+    "decision",
+    "migration",
+    "architecture",
+    "evidence"
+  ],
+  "taggingStatus": "tagged"
 }
