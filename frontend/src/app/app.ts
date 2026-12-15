@@ -124,7 +124,7 @@ import { TaskService } from './services/task.service';
 import { ClientService } from './services/client.service';
 import { NotificationService } from '@studio/ui/services/notification.service';
 import type { TaskDetail, TaskInfo, WatchPathEntry, CliType } from './models/task.model';
-import { CLI_TYPES, TaskState } from './models/task.model';
+import { CLI_TYPES, TaskState, type GroupedJobs } from './models/task.model';
 import { laneName } from './models/lane-presentation';
 import { ErrorDialogService } from './services/error-dialog.service';
 import { ConfirmDialogService } from '@studio/ui/services/confirm-dialog.service';
@@ -453,7 +453,13 @@ export class App implements OnInit, OnDestroy {
    * `flattenGrouped` collapses the `review`/`autoReview` legacy alias so no card
    * is counted twice.
    */
-  readonly dossierBoardTasks = computed(() => flattenGrouped(this.displayGrouped()));
+  readonly dossierBoardTasks = computed(() => this.laneGroups().flatMap(group => group.lanes.flatMap(lane => lane.jobs)));
+  readonly deliveryBoardTasks = computed(() => flattenGrouped(this.displayGrouped()));
+  readonly deliveryBoardReferences = computed(() => this.boardFilters.hasBoardFilter()
+    ? {} : this.jobService.boardWindow().laneReferences ?? {});
+  readonly loadingFilterMatches = this.boardFilters.loadingFilterMatches;
+  readonly filterLoadFailed = this.boardFilters.filterLoadFailed;
+  readonly retryFilterMatches = () => this.boardFilters.retryFilterMatches();
 
   /**
    * Card density was abolished (AGT-2035): job cards always render full. This
@@ -573,9 +579,24 @@ export class App implements OnInit, OnDestroy {
    * board state.
    */
 
+  private readonly localBoardPages = signal<Partial<Record<keyof GroupedJobs, number>>>({});
   readonly laneGroups = computed<BoardLaneGroup[]>(
-    () => buildLaneGroups(this.displayGrouped(), this.boardDrag.active()),
+    () => buildLaneGroups(this.displayGrouped(), this.boardDrag.active(), {
+      window: this.jobService.boardWindow(),
+      localPages: this.localBoardPages(),
+      filtered: this.boardFilters.hasBoardFilter(),
+    }),
   );
+
+  showMoreBoardLane(lane: BoardLaneGroup['lanes'][number]): void {
+    const key = lane.wireLane;
+    if (!key) return;
+    if (lane.localPaging) {
+      this.localBoardPages.update(pages => ({ ...pages, [key]: (pages[key] ?? 0) + 1 }));
+    } else {
+      this.jobService.showMoreBoardLane(key);
+    }
+  }
 
   /**
    * AGT-3590: below tablet width the studio board shows one container at a
@@ -781,6 +802,7 @@ export class App implements OnInit, OnDestroy {
   private detailPrefetchScheduled = false;
 
   constructor() {
+    effect(() => this.boardFilters.boardActive.set(this.studioTabState.activeTab()?.kind === 'board'));
     // The deferred detail view can download after the board has painted. Keep
     // its first-use network work out of the board's critical rendering path.
     afterEveryRender(() => {
@@ -1570,8 +1592,32 @@ export class App implements OnInit, OnDestroy {
   onDeleteFromDetail(info: TaskInfo) {
     this.boardMutations.deleteFromDetail(info);
   }
-  onArchiveAll() {
-    this.boardMutations.archiveAllCompleted(this.filteredGrouped().completed);
+  readonly loadingArchiveSelection = signal(false);
+
+  onArchiveAll(): void {
+    const completed = this.jobService.grouped().completed;
+    const total = this.jobService.boardWindow().laneTotals?.completed ?? completed.length;
+    if (this.loadingFilterMatches() || this.filterLoadFailed()) return;
+    if (completed.length >= total || this.boardFilters.hasBoardFilter()) {
+      this.boardMutations.archiveAllCompleted(this.filteredGrouped().completed);
+      return;
+    }
+    if (this.loadingArchiveSelection() || this.archivingInProgress()) return;
+    this.loadingArchiveSelection.set(true);
+    this.jobService.getFullBoard().subscribe({
+      next: grouped => {
+        this.loadingArchiveSelection.set(false);
+        this.boardMutations.archiveAllCompleted(grouped.completed);
+      },
+      error: error => {
+        this.loadingArchiveSelection.set(false);
+        this.errorDialog.show(error, {
+          title: 'Archive could not start',
+          fallbackMessage: 'Failed to load all completed tasks.',
+          source: 'Archive all',
+        });
+      },
+    });
   }
 
   closeStudioTab(tab: StudioTab): void {

@@ -1,5 +1,5 @@
-import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
-import { GroupedJobs, TaskInfo, taskDependencyKey } from '../../../models/task.model';
+import { DestroyRef, Injectable, computed, effect, inject, signal } from '@angular/core';
+import { GroupedJobsResponse, GroupedJobs, TaskInfo, taskDependencyKey } from '../../../models/task.model';
 import { TaskService } from '../../../services/task.service';
 import { ClientService } from '../../../services/client.service';
 import { TagRegistryStore } from '../../../services/tag-registry.store';
@@ -138,8 +138,48 @@ export class BoardFiltersService {
 
   // ---------- filtered grouped feed ----------
 
+  readonly boardActive = signal(false);
+  readonly hasBoardFilter = computed(() => this.activeProjects().size > 0 || this.hasActiveFiltersOrSearch());
+  private readonly fullBoard = signal<GroupedJobs | null>(null);
+  readonly loadingFilterMatches = signal(false);
+  readonly filterLoadFailed = signal(false);
+  private readonly filterRetry = signal(0);
+
+  private readonly loadFilterMatches = effect(onCleanup => {
+    this.filterRetry();
+    const grouped = this.jobService.grouped();
+    if (!this.boardActive() || !this.hasBoardFilter() || !this.hasHiddenCards(grouped)) {
+      this.fullBoard.set(null);
+      this.loadingFilterMatches.set(false);
+      this.filterLoadFailed.set(false);
+      return;
+    }
+    this.loadingFilterMatches.set(true);
+    this.filterLoadFailed.set(false);
+    const subscription = this.jobService.getFullBoard().subscribe({
+      next: full => {
+        this.fullBoard.set(full);
+        this.loadingFilterMatches.set(false);
+      },
+      error: () => {
+        this.loadingFilterMatches.set(false);
+        this.filterLoadFailed.set(true);
+      },
+    });
+    onCleanup(() => subscription.unsubscribe());
+  });
+
+  retryFilterMatches(): void {
+    this.filterRetry.update(value => value + 1);
+  }
+
+  private hasHiddenCards(grouped: GroupedJobs): boolean {
+    const totals = this.jobService.boardWindow().laneTotals;
+    return (Object.keys(grouped) as (keyof GroupedJobs)[]).some(lane => (totals?.[lane] ?? 0) > grouped[lane].length);
+  }
+
   readonly filteredGrouped = computed(() =>
-    this.filterGrouped(this.jobService.grouped(), this.activeProjects()),
+    this.filterGrouped((this.hasBoardFilter() ? this.fullBoard() : null) ?? this.jobService.grouped(), this.activeProjects()),
   );
 
   /**
@@ -223,6 +263,7 @@ export class BoardFiltersService {
       ready: filterJobs(grouped.ready),
       progress: filterJobs(grouped.progress),
       failedPickup: filterJobs(grouped.failedPickup ?? []),
+      codeNotComplete: filterJobs(grouped.codeNotComplete ?? []),
       autoReview: autoReviewFiltered,
       humanReview: filterJobs(grouped.humanReview ?? []),
       escalated: filterJobs(grouped.escalated ?? []),
@@ -232,39 +273,12 @@ export class BoardFiltersService {
     } as GroupedJobs;
   }
 
-  readonly filteredTaskCount = computed(() => {
-    const g = this.filteredGrouped();
-    return (
-      (g.preparation?.length ?? 0)
-      + (g.orchestratorPrep?.length ?? 0)
-      + (g.backlog?.length ?? 0)
-      + (g.ready?.length ?? 0)
-      + (g.progress?.length ?? 0)
-      + (g.failedPickup?.length ?? 0)
-      + (g.autoReview?.length ?? 0)
-      + (g.humanReview?.length ?? 0)
-      + (g.escalated?.length ?? 0)
-      + (g.completed?.length ?? 0)
-      + (g.archive?.length ?? 0)
-    );
-  });
+  readonly filteredTaskCount = computed(() => this.hasBoardFilter()
+    ? countTasks(this.filteredGrouped()) : this.totalTaskCount());
 
-  readonly totalTaskCount = computed(() => {
-    const g = this.jobService.grouped();
-    return (
-      (g.preparation?.length ?? 0)
-      + (g.orchestratorPrep?.length ?? 0)
-      + (g.backlog?.length ?? 0)
-      + (g.ready?.length ?? 0)
-      + (g.progress?.length ?? 0)
-      + (g.failedPickup?.length ?? 0)
-      + (g.autoReview?.length ?? (g.review?.length ?? 0))
-      + (g.humanReview?.length ?? 0)
-      + (g.escalated?.length ?? 0)
-      + (g.completed?.length ?? 0)
-      + (g.archive?.length ?? 0)
-    );
-  });
+  readonly totalTaskCount = computed(() =>
+    countTasks(this.jobService.grouped(), this.jobService.boardWindow().laneTotals),
+  );
 
   // ---------- pill summary for the strip below the header ----------
 
@@ -820,4 +834,13 @@ function typeFilterLabel(value: string): string {
     case 'chore': return '· Chores';
     default: return value;
   }
+}
+
+
+function countTasks(grouped: GroupedJobs, totals?: GroupedJobsResponse['laneTotals']): number {
+  return (Object.keys(grouped) as (keyof GroupedJobs)[])
+    .filter(lane => lane !== 'review')
+    .reduce((sum, lane) => sum + (totals?.[lane]
+      ?? (lane === 'autoReview' ? grouped.autoReview?.length ?? grouped.review?.length : grouped[lane]?.length)
+      ?? 0), 0);
 }

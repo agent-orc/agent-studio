@@ -3,7 +3,7 @@ import { ModelLevelIndicatorComponent } from '../../../../components/model-level
 import { laneName, laneTone } from '../../../../models/lane-presentation';
 import type { TaskInfo } from '../../../../models/task.model';
 import { laneAge, laneSince } from '../../../../models/work-lanes';
-import { DONE_GROUP_ID, countedLanes, type BoardLaneGroup } from '../board-lane-layout.util';
+import { DONE_GROUP_ID, countedLanes, type BoardLane, type BoardLaneGroup } from '../board-lane-layout.util';
 
 interface ListRow { readonly task: TaskInfo; readonly lane: string; readonly order: number }
 
@@ -23,6 +23,11 @@ export class BoardTaskListComponent {
   readonly groups = input.required<readonly BoardLaneGroup[]>();
   readonly nowMs = input.required<number>();
   readonly jobClick = output<TaskInfo>();
+  readonly loadingMore = input(false);
+  readonly showMore = output<BoardLane>();
+  protected readonly moreLanes = computed(() => this.groups()
+    .filter(group => group.id !== DONE_GROUP_ID).flatMap(countedLanes)
+    .filter(lane => (lane.total ?? 0) > lane.jobs.length));
 
   protected readonly rows = computed<ListRow[]>(() => {
     const lanes = this.groups().filter(group => group.id !== DONE_GROUP_ID).flatMap(countedLanes);
