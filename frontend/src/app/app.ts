@@ -137,7 +137,6 @@ import { ConfirmDialogComponent } from '@studio/ui/components/app-dialog/confirm
 import { NotificationStackComponent } from '@studio/ui/components/app-dialog/notification-stack/notification-stack.component';
 import { MediaLightboxComponent } from '@studio/ui/components/media-lightbox/media-lightbox.component';
 import { MediaLightboxService } from '@studio/ui/services/media-lightbox.service';
-import { OfflineBannerComponent } from './components/offline-banner/offline-banner.component';
 import { RecoverySignInNoticeComponent } from './components/recovery-sign-in-notice/recovery-sign-in-notice.component';
 import { TerminalSignInRouteService } from './features/access';
 import { TerminalSignInConfirmComponent } from './features/access/lazy';
@@ -187,7 +186,6 @@ import { ServerCheckoutBoardNoticeComponent } from './features/server-checkout';
     ConfirmDialogComponent,
     NotificationStackComponent,
     MediaLightboxComponent,
-    OfflineBannerComponent,
     PublicDemoBannerComponent,
     RecoverySignInNoticeComponent,
     TerminalSignInConfirmComponent,
@@ -254,10 +252,6 @@ export class App implements OnInit, OnDestroy {
   private readonly _magazineOwnerNotifications = inject(MagazineOwnerNotificationService);
   private readonly _updateBridge = inject(UpdateNotificationBridge);
   readonly studioTabState = inject(StudioTabStateService);
-  readonly goalsViewActive = computed(() => {
-    const tab = this.studioTabState.activeTab();
-    return tab?.kind === 'team' && tab.teamMemberId?.startsWith('goals:');
-  });
   readonly pageContext = inject(PageContextService);
   /** The tab inside the open task's pane, for its route and lazy resources. */
   readonly routeDetailTab = signal<TaskDetailSubTab | null>(null);

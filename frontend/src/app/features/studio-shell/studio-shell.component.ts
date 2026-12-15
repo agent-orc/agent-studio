@@ -1,3 +1,5 @@
+import { toSignal } from '@angular/core/rxjs-interop';
+import { BreakpointObserver } from '@angular/cdk/layout';
 import { FocusGraphComponent } from '../focus-graph';
 import { UpdateVersionBadgeComponent } from '../update';
 import { UpdateClientService } from '../../services/update.service';
@@ -17,11 +19,11 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
-import { NgComponentOutlet } from '@angular/common';
+import { NgComponentOutlet, NgTemplateOutlet } from '@angular/common';
 import { StudioHeaderCockpit } from './studio-shell.header-cockpit';
 import type { TaskInfo, RegistryWorkspaceListItem, RegistryProjectSummary, WatchPathEntry, RegistryProjectUrl } from '../../models/task.model';
 import type { WorkbenchListItem } from '../../models/project-docs.model';
-import { forkJoin } from 'rxjs';
+import { forkJoin, map } from 'rxjs';
 import { TaskService } from '../../services/task.service';
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
 import { PaneTabsComponent, type PaneTabDef } from '@studio/ui/components/pane-tabs/pane-tabs.component';
@@ -56,6 +58,8 @@ import { TooltipDirective } from 'coding-agent-chat/shared';
 import { buildProjectPickerItems } from './studio-shell.menu-builders';
 import { StudioTabStateService } from '../../core/navigation/studio-tab-state.service';
 import { ProjectHubUrlService } from './services/project-hub-url.service';
+import { StudioNavIconComponent } from './components/studio-nav-icon/studio-nav-icon';
+import { OfflineBannerComponent } from '../../components/offline-banner/offline-banner.component';
 import { StudioPanelStateService } from '../../core/navigation/studio-panel-state.service';
 import { ExplorerWorkbenchStateService } from './services/explorer-workbench-state.service';
 import type { ProjectSidebarRow } from './studio-shell.project-rows';
@@ -108,7 +112,7 @@ import { normalizeStorage } from './studio-shell.utils';
 @Component({
   selector: 'app-studio-shell',
   standalone: true,
-  imports: [NgComponentOutlet, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, ExplorerWorkspaceTreeComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionDeskComponent, DecisionsAreaComponent, WorkOverviewComponent, WorkProjectsComponent, ProgressStoryComponent, RunAreaComponent, DecisionRecordViewComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent],
+  imports: [NgComponentOutlet, NgTemplateOutlet, OfflineBannerComponent, StudioNavIconComponent, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, ExplorerWorkspaceTreeComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionDeskComponent, DecisionsAreaComponent, WorkOverviewComponent, WorkProjectsComponent, ProgressStoryComponent, RunAreaComponent, DecisionRecordViewComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   templateUrl: './studio-shell.component.html',
@@ -186,6 +190,10 @@ export class StudioShellComponent {
     return [];
   }
   readonly activeTab = this.tabState.activeTab;
+  readonly goalsViewActive = computed(() => {
+    const tab = this.activeTab();
+    return tab?.kind === 'team' && /^goals:.+/.test(tab.teamMemberId ?? '');
+  });
   readonly structureComponent = signal<Type<unknown> | null>(null);
   readonly magazineComponent = signal<Type<unknown> | null>(null);
   readonly teamComponent = signal<Type<unknown> | null>(null);
@@ -211,6 +219,12 @@ export class StudioShellComponent {
   }
 
   readonly globalSearchOpen = signal(false);
+  private readonly breakpoints = inject(BreakpointObserver);
+  readonly compactHeader = toSignal(
+    this.breakpoints.observe('(width < 768px)').pipe(map(state => state.matches)),
+    { requireSync: true },
+  );
+  readonly headerMoreOpen = signal(false);
   /**
    * Which project-directory rows are expanded (showing Board / Project
    * Deck / Activity sub-items). Persists across reloads so the user's
@@ -272,6 +286,7 @@ export class StudioShellComponent {
   readonly pickerOpen = signal(false);
 
   togglePickerMenu(ev: Event): void {
+    this.headerMoreOpen.set(false);
     ev.stopPropagation();
     this.pickerOpen.update(v => !v);
   }
@@ -820,11 +835,13 @@ export class StudioShellComponent {
     return tab ? this.tabPrefix(tab) : null;
   });
 
+  private readonly moreButton = viewChild<ElementRef<HTMLButtonElement>>('moreButton');
   private readonly navMenuButton = viewChild<ElementRef<HTMLButtonElement>>('navMenuButton');
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
   /** Phone drawer: opens over the view and takes focus to its first item. */
   openMobileNav(): void {
+    this.headerMoreOpen.set(false);
     this.panelState.setMobileNavOpen(true);
     setTimeout(() => this.host.nativeElement.querySelector<HTMLElement>('.studio-nav__item')?.focus());
   }
@@ -835,8 +852,22 @@ export class StudioShellComponent {
     this.navMenuButton()?.nativeElement.focus();
   }
 
+  closeHeaderMore(): void {
+    if (!this.compactHeader() || !this.headerMoreOpen()) return;
+    this.headerMoreOpen.set(false);
+    this.moreButton()?.nativeElement.focus();
+  }
+
+  openHeaderSearch(): void {
+    this.closeHeaderMore();
+    this.globalSearchOpen.set(true);
+  }
+
   @HostListener('document:keydown.escape')
-  onEscape(): void { this.closeMobileNav(); }
+  onEscape(): void {
+    this.closeMobileNav();
+    this.closeHeaderMore();
+  }
 
   onNavItem(id: StudioNavItemId): void {
     this.panelState.setMobileNavOpen(false);

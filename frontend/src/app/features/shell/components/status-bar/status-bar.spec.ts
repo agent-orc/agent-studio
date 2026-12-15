@@ -328,3 +328,50 @@ describe('StatusBarComponent usage chip name (AGT-3835)', () => {
     expect(entries[1].textContent).toContain('old');
   });
 });
+
+describe('StatusBarComponent expired subscriptions', () => {
+  it('sets aside only subscriptions with readings older than seven days and elapsed resets', async () => {
+    const now = Date.now();
+    const day = 86_400_000;
+    const date = (days: number) => new Date(now + days * day).toISOString();
+    const subscription = (key: string, fetchedAt: string | null, resets: (string | null)[], usedPct: number): UsageCli => ({
+      cliId: 'claude', subscriptionKey: key, primary: false, plan: null, source: null,
+      fetchedAt, ttlSeconds: 600, suspicious: false, suspiciousReason: null, probeFailedAt: date(0),
+      limited: false, limitedReason: null, availability: { status: 'complete', observedAt: fetchedAt, ttlSeconds: 600 },
+      windows: resets.map((resetAtUtc, id) => ({
+        id: String(id), label: 'Weekly', usedPct, resetAtUtc, resetLabel: null, suspiciousReason: null,
+      })),
+    });
+    const snapshot = signal({ runs: [], cost: null, clis: [
+      subscription('expired', date(-8), [date(-3), date(-1)], 99),
+      subscription('recent', date(-6), [date(-1)], 90),
+      subscription('next-reset', date(-8), [date(-1), date(1)], 75),
+      subscription('unknown-reset', date(-8), [null], 30),
+      subscription('unknown-age', null, [date(-1)], 98),
+    ] });
+    await TestBed.configureTestingModule({
+      imports: [StatusBarComponent],
+      providers: [
+        provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
+        { provide: UsageCockpitService, useValue: { snapshot, readFailed: signal(false), connect: () => undefined } },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(StatusBarComponent);
+    fixture.detectChanges();
+
+    const component = fixture.componentInstance;
+    expect(component.staleUsageClis().map(cli => cli.subscriptionKey)).toEqual(['expired']);
+    expect(component.visibleUsageClis().map(cli => cli.subscriptionKey))
+      .toEqual(['recent', 'next-reset', 'unknown-reset', 'unknown-age']);
+    expect(component.lowestRemaining()).toBe(25);
+
+    // A provider can return again under the same subscription identity.
+    snapshot.update(value => ({ ...value, clis: [
+      subscription('expired', date(0), [date(7)], 80),
+      ...value.clis.slice(1),
+    ] }));
+    fixture.detectChanges();
+    expect(component.staleUsageClis()).toEqual([]);
+    expect(component.lowestRemaining()).toBe(20);
+  });
+});

@@ -55,7 +55,6 @@
   display: flex;
   align-items: center;
   min-width: 0;
-  overflow: hidden;
   background: var(--studio-bg-surface);
   border-top: 1px solid var(--studio-border);
   font-size: var(--studio-shell-footer-size);
@@ -66,6 +65,7 @@
 // Header (prototype "Topbar")
 // -------------------------------------------------------------------------
 .studio-topbar {
+  position: relative;
   display: flex;
   flex: 0 0 auto;
   align-items: center;
@@ -106,6 +106,8 @@
     gap: var(--studio-spacing-1);
     min-width: 0;
   }
+
+  &__tools { display: contents; }
 
   .studio &__search {
     display: inline-flex;
@@ -423,6 +425,10 @@
   display: flex;
   align-items: center;
   gap: var(--studio-compat-space-2);
+  min-width: 0;
+
+  .studio-pill--picker { min-width: 0; }
+  .studio-pill__label { overflow: hidden; text-overflow: ellipsis; }
 }
 
 // Auto-pickup toggle next to the project picker.
@@ -1130,6 +1136,18 @@ app-workspace-deployment-dashboard { flex: 1; min-height: 0; }
 // drawer opened from the header menu button; the orchestrator rail covers
 // the view instead of squeezing it.
 // -------------------------------------------------------------------------
+@media (max-width: 1150px) {
+  .studio-topbar {
+    &__search-label,
+    &__kbd { display: none; }
+
+    .studio &__search {
+      min-width: 0;
+      padding-inline: var(--studio-spacing-2);
+    }
+  }
+}
+
 @media (max-width: 820px) {
   .studio,
   .studio--rail {
@@ -1164,14 +1182,7 @@ app-workspace-deployment-dashboard { flex: 1; min-height: 0; }
 
     .studio &__menu { display: inline-flex; }
     &__workspace,
-    &__sep,
-    &__search-label,
-    &__kbd { display: none; }
-
-    .studio &__search {
-      min-width: 0;
-      padding: 0 var(--studio-spacing-2);
-    }
+    &__sep { display: none; }
   }
 
   .studio-board-view {
@@ -1197,17 +1208,76 @@ app-workspace-deployment-dashboard { flex: 1; min-height: 0; }
   }
 }
 
+@media (width < 768px) {
+  .studio {
+    --studio-footer-h: var(--studio-target-coarse-min);
+  }
+
+  .studio-topbar {
+    .studio &__menu,
+    .studio &__more {
+      flex: 0 0 auto;
+      width: var(--studio-target-coarse-min);
+      height: var(--studio-target-coarse-min);
+    }
+
+    &__brand {
+      display: grid;
+      place-items: center;
+      width: var(--studio-shell-icon-btn);
+      height: var(--studio-shell-icon-btn);
+      border-radius: var(--studio-shell-radius-sm);
+      background: var(--studio-fg-strong);
+      color: var(--studio-bg-surface);
+    }
+
+    .studio &__dismiss {
+      position: absolute;
+      inset: 100% 0 auto;
+      z-index: 41;
+      height: 100dvh;
+      cursor: default;
+    }
+
+    &__tools {
+      display: none;
+      position: absolute;
+      z-index: 42;
+      inset: 100% var(--studio-spacing-2) auto;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--studio-spacing-2);
+      padding: var(--studio-spacing-2);
+      border: 1px solid var(--studio-border);
+      border-radius: var(--studio-action-radius-sm);
+      background: var(--studio-bg-surface);
+      box-shadow: var(--studio-shadow-pop);
+    }
+
+    &__tools--open { display: flex; }
+
+    .studio &__search {
+      flex-basis: 100%;
+      justify-content: flex-start;
+    }
+
+    .studio &__theme {
+      width: auto;
+      gap: var(--studio-spacing-1);
+      padding-inline: var(--studio-spacing-2);
+    }
+
+    &__search-label { display: inline; }
+    &__tools app-account-control { min-width: 0; }
+  }
+
+  .studio-topbar .studio-pill--picker {
+    min-height: var(--studio-target-coarse-min);
+    gap: var(--studio-spacing-1);
+  }
+}
+
 @media (max-width: 600px) {
-  // The status bar wraps its entries on a phone; the footer row grows with it.
-  .studio,
-  .studio--rail {
-    grid-template-rows: minmax(0, 1fr) auto;
-  }
-
-  .studio-statusbar {
-    min-height: var(--studio-footer-h);
-  }
-
   .studio > app-orchestrator-side-sheet-host > app-orchestrator-side-sheet.is-open {
     position: fixed;
     z-index: 40;
@@ -1216,5 +1286,4 @@ app-workspace-deployment-dashboard { flex: 1; min-height: 0; }
     max-width: 100%;
   }
 
-  .studio-topbar .studio-pill__label { max-width: 96px; overflow: hidden; text-overflow: ellipsis; }
 }

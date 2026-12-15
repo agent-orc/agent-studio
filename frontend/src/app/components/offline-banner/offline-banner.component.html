@@ -1,9 +1,8 @@
 @if (conn.offline()) {
-  <div class="offline-banner" [class.offline-banner--inline]="inline()" role="alert" aria-live="assertive" data-testid="offline-banner">
+  <div class="offline-banner" role="alert" aria-live="assertive" data-testid="offline-banner">
     <app-status-indicator class="offline-banner__state" tone="danger" label="Backend not reachable." [compact]="true" testId="offline-banner-state" />
     <span class="offline-banner__text">
-      The connection is down - data shown may be stale and actions are blocked until the
-      connection returns. Reconnecting automatically...
+      Data may be stale. Actions are paused while Studio reconnects.
     </span>
   </div>
 }
