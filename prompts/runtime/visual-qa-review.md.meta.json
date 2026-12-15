@@ -1,7 +1,7 @@
 {
   "owner": "design-lead",
-  "lastReviewedAt": "2026-08-12T00:00:00+00:00",
-  "reviewedBy": "AGT-2654",
+  "lastReviewedAt": "2026-12-15T00:18:24.6725061+00:00",
+  "reviewedBy": "runtime-prompt-audit",
   "status": "current",
   "findings": []
 }
