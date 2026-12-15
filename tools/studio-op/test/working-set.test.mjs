@@ -75,14 +75,44 @@ test('a scoped route request previews one card and redeems the same exact approv
   assert.ok(!f.requests.some(req => req.method === 'PUT' && req.route.endsWith('/route')), 'the preview writes no card route');
 });
 
+for (const json of [false, true]) test(`card, deps, move and accept print resolved Studio links in ${json ? 'JSON' : 'text'}`, async t => {
+  const f = await fixture(t);
+  const link = key => `${f.url}/#/tasks/${key}`;
+  const card = await f.run(['card', 'one', '--project', 'Demo'], { json });
+  const deps = await f.run(['deps', 'ready'], { json });
+  const moved = await f.run(['move', 'humanReview', 'one', 'DEMO-2', '--project', 'Demo'], { json });
+  const accepted = await f.run(['accept', 'three', '--project', 'Demo'], { json });
+  for (const output of [card, deps, moved, accepted]) assert.equal(output.code, 0, output.stderr);
+  if (json) {
+    assert.equal(card.data.cards[0].link, link('DEMO-1'));
+    assert.equal(deps.data.edges.find(edge => edge.key === 'DEMO-1').link, link('DEMO-1'));
+    assert.deepEqual(moved.data.items.map(item => item.answer.link), [link('DEMO-1'), link('DEMO-2')]);
+    assert.equal(accepted.data.link, link('DEMO-3'));
+  } else {
+    assert.ok(card.stdout.trimEnd().endsWith(` link=${link('DEMO-1')}`));
+    assert.ok(deps.stdout.split('\n').includes(`DEMO-1 -> DEMO-2 3-progress ${link('DEMO-1')}`));
+    assert.deepEqual(moved.stdout.trimEnd().split('\n'), [`one done ${link('DEMO-1')}`, `DEMO-2 done ${link('DEMO-2')}`]);
+    assert.ok(accepted.stdout.trimEnd().endsWith(`. ${link('DEMO-3')}`));
+  }
+});
+
 test('snap renders lane counts, running CLI, dated escalation first line, accept verdict, slots, pending work and batches', async t => {
   const f = await fixture(t);
   const value = await f.run(['snap']);
   assert.equal(value.data.counts['2-ready'], 2);
   assert.equal(value.data.counts['7-archive'], 12);
   assert.equal(value.data.progress[0].cli, 'claude');
-  assert.deepEqual(value.data.escalated[0], { key: 'DEMO-4', date: '2026-11-25T10:00:00Z', reason: 'Need clarification.' });
-  assert.equal(value.data.acceptedReview[0].key, 'DEMO-3');
+  assert.equal(value.data.progress[0].link, `${f.url}/#/tasks/DEMO-2`);
+  assert.deepEqual(value.data.escalated[0], { key: 'DEMO-4', date: '2026-11-25T10:00:00Z', reason: 'Need clarification.',
+    link: `${f.url}/#/tasks/DEMO-4` });
+  assert.equal(value.data.acceptedReview[0].link, `${f.url}/#/tasks/DEMO-3`);
+  const plain = await f.run(['snap'], { json: false });
+  assert.equal(plain.code, 0, plain.stderr);
+  assert.deepEqual(plain.stdout.split('\n').slice(1, 4), [
+    `running DEMO-2 claude ${f.url}/#/tasks/DEMO-2`,
+    `escalated DEMO-4 2026-11-25T10:00:00Z ${f.url}/#/tasks/DEMO-4 Need clarification.`,
+    `accept DEMO-3 ${f.url}/#/tasks/DEMO-3`,
+  ]);
   assert.deepEqual(value.data.gates[0].slots, { busy: 1, total: 2 });
   assert.equal(value.data.gates[0].pending.length, 1); assert.equal(value.data.batches[0].batchId, 'batch-1');
   assert.deepEqual((await f.run(['quota'])).data.subscriptions[0], { cliType: 'codex', subscriptionKey: 'subscription-1', window: 'weekly', usedPercent: 64, resetAt: '2026-11-28T00:00:00Z', status: 'fresh' });
@@ -96,7 +126,8 @@ test('snap reads 20 gates and 12 escalations within ten seconds with a shared si
   const date = '2026-12-09T22:25:00Z';
   const fullReason = 'The operator needs the complete explanation. '.repeat(4).trimEnd();
   const gates = projectNames.map((project, index) => ({ project, slots: { busy: index, total: 20 }, pending: [] }));
-  const escalated = keys.map(key => ({ key, date, reason: `${key}: ${fullReason}` }));
+  const configuredOrigin = 'https://studio.example.com';
+  const escalated = keys.map(key => ({ key, date, reason: `${key}: ${fullReason}`, link: `${configuredOrigin}/#/tasks/${key}` }));
   const batch = { batchId: 'batch-1', phase: 'review' };
   const routes = new Map([
     ['/api/tasks/grouped', [2500, { '5e-escalated': keys.map(key => ({
@@ -142,7 +173,7 @@ test('snap reads 20 gates and 12 escalations within ten seconds with a shared si
     },
   };
   const start = performance.now();
-  const value = await COMMANDS.snap.run({ client }, [], {});
+  const value = await COMMANDS.snap.run({ client, configuredOrigin }, [], {});
   const elapsed = performance.now() - start;
   t.diagnostic(`snap fixture: ${elapsed.toFixed(0)} ms, peak ${peak} requests`);
 
@@ -155,7 +186,7 @@ test('snap reads 20 gates and 12 escalations within ten seconds with a shared si
     batches: [{ project: projectNames[0], ...batch }] });
   assert.equal(value.text, [
     Object.entries(counts).map(([lane, count]) => `${lane}=${count}`).join(' '),
-    ...escalated.map(card => `escalated ${card.key} ${card.date} ${card.reason}`),
+    ...escalated.map(card => `escalated ${card.key} ${card.date} ${card.link} ${card.reason}`),
     ...gates.map(gate => `gate ${gate.project} slots=${JSON.stringify(gate.slots)} pending=0`),
     `batch ${projectNames[0]} batch-1 review`,
   ].join('\n'));
@@ -246,6 +277,12 @@ test('why links the conflict owner and reads its current lane', async t => {
   assert.equal(value.code, 0, value.stderr);
   assert.ok(value.stdout.includes(`DEMO-6 integration conflict: DEMO-2 (3-progress) ${f.url}/#/tasks/DEMO-2`));
   assert.ok(value.stdout.includes(queue.reason));
+
+  f.cards.delete('DEMO-2');
+  const missing = await f.run(['why', 'DEMO-6']);
+  const conflict = missing.data.reasons.find(reason => reason.class === 'integration conflict');
+  assert.equal(conflict.owner, 'DEMO-2');
+  assert.equal(conflict.link, null);
 });
 
 test('reoffer clears the published rejection with attention and revision, including cards without a rejection', async t => {
@@ -397,9 +434,12 @@ test('top preserves requested order; bulk acceptance and moves report completed 
   assert.deepEqual(readyKeys(f), ['DEMO-2', 'DEMO-1', 'DEMO-5']);
   const moved = await f.run(['move', 'humanReview', 'DEMO-2', 'MISSING', 'DEMO-1']);
   assert.equal(moved.code, 5); assert.equal(moved.data.answer.completed[0].key, 'DEMO-2');
+  assert.equal(moved.data.answer.completed[0].answer.link, `${f.url}/#/tasks/DEMO-2`);
   f.cards.get('DEMO-2').reviewProjection = reviewProjection();
   const accepted = await f.run(['accept', 'DEMO-2', 'DEMO-3']);
   assert.equal(accepted.code, 0); assert.equal(accepted.data.items.length, 2);
+  assert.deepEqual(accepted.data.items.map(item => item.answer.link),
+    [`${f.url}/#/tasks/DEMO-2`, `${f.url}/#/tasks/DEMO-3`]);
 });
 
 test('accept --batch submits the override batch with or without a card key (AGT-4801)', async t => {

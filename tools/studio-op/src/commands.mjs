@@ -12,6 +12,7 @@ import { serveAgent } from './agent.mjs';
 import { watchDecisions } from './watch.mjs';
 import { hostCommands } from './hosts.mjs';
 import { cardCommands } from './card-ops.mjs';
+import { cardLink } from './card-link.mjs';
 
 const enc = encodeURIComponent;
 const MAX_TEXT_BYTES = 256 * 1024;
@@ -345,9 +346,11 @@ export const COMMANDS = {
         throw usage('invalid-option', '--run-intent must be revoke or steer.');
       const reason = archive ? archiveReason(options)
         : options.reason !== undefined ? checkedText(options.reason, 'reason') : undefined;
+      const subject = await readCard(ctx, card, options.project);
+      const link = cardLink(ctx.configuredOrigin, subject.key || subject.id);
       const answer = await cardWrite(ctx, card, options.project, 'POST', '/move',
         { targetState: lane, runIntent: options.runIntent, reason });
-      return { data: { card, lane, answer }, text: `Moved ${card} to ${lane}.` };
+      return { data: { card, lane, answer, link } };
     },
   },
 
@@ -394,6 +397,7 @@ export const COMMANDS = {
       if (options.noWait) throw usage('invalid-option', '--no-wait applies to --batch only.');
       const card = card1(positionals);
       const subject = await readCard(ctx, card, options.project);
+      const link = cardLink(ctx.configuredOrigin, subject.key || subject.id);
       // The dedicated route reads the review artifacts fresh, not the board's cached projection.
       const projection = await ctx.client.request('GET', cardPath(card, '/review-projection'),
         { query: { project: options.project ?? subject.projectName } });
@@ -428,8 +432,9 @@ export const COMMANDS = {
         logError = error.code;
         ctx.output.note(`Accepted, but the operator log entry failed (${error.code}). Append it with studio-op log append.`);
       }
-      return { data: { card, accepted: true, evidence, answer, logEntry, logError },
-        text: `Accepted ${card} as the operator verdict: review ${evidence.attemptId} ${evidence.outcome}, build and tests ${evidence.buildTests}.` };
+      return { data: { card, accepted: true, evidence, answer, logEntry, logError, link },
+        text: `Accepted ${card} as the operator verdict: review ${evidence.attemptId} ${evidence.outcome}, build and tests ${evidence.buildTests}.`
+          + (link ? ` ${link}` : '') };
     },
   },
 
