@@ -7,7 +7,7 @@ import { provideRouter } from '@angular/router';
 import { TaskResourceStatusComponent } from './task-resource-status.component';
 import { LayoutPanesService } from '../../services/layout-panes.service';
 import { TaskSelectionService } from '../../state/task-selection.service';
-import { idleResources } from '../../state/task-resource-states';
+import { idleResources, nextResourceState, type ResourceStates } from '../../state/task-resource-states';
 
 describe('TaskResourceStatusComponent', () => {
   let selection: TaskSelectionService;
@@ -90,5 +90,41 @@ describe('TaskResourceStatusComponent', () => {
     expect(root.textContent).toContain('The review projection is still warming.');
     root.querySelector<HTMLButtonElement>('[data-testid="task-resource-retry-review"]')!.click();
     expect(retry).toHaveBeenCalledWith('review');
+  });
+
+  it('AGT-5127: keeps each answered problem while its resource reloads and clears it on ready', () => {
+    layout.activePane.set('brief');
+    const answered: ResourceStates = { ...idleResources(),
+      overview: { phase: 'error', reason: 'overview request failed' },
+      documents: { phase: 'unavailable', reason: 'document-read-failed' },
+      git: { phase: 'stale', reason: 'git-snapshot-restored' },
+      usage: { phase: 'error', reason: 'usage request failed' },
+      review: { phase: 'stale', reason: 'review-projection-pending' },
+      history: { phase: 'warming', reason: 'task-index-warming' } };
+    const names = Object.keys(answered) as (keyof ResourceStates)[];
+    const reload = (states: ResourceStates) => Object.fromEntries(names.map(name =>
+      [name, nextResourceState(states[name], 'loading', null)])) as ResourceStates;
+    selection.resourceStates.set(answered);
+    const fixture = TestBed.createComponent(TaskResourceStatusComponent);
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    const lines = () => [...root.querySelectorAll('[data-resource]')].map(line => line.textContent);
+    const before = lines();
+    expect(before).toHaveLength(6);
+
+    // Two reloads in a row keep the first answer, not the in-flight state.
+    selection.resourceStates.set(reload(reload(answered)));
+    fixture.detectChanges();
+    expect(lines()).toEqual(before);
+
+    selection.resourceStates.update(states => ({ ...states, review: nextResourceState(states.review, 'ready', null) }));
+    fixture.detectChanges();
+    expect(root.querySelector('[data-resource="review"]')).toBeNull();
+    expect(lines()).toHaveLength(5);
+
+    // A reset to idle (new task or core generation) remembers nothing.
+    selection.resourceStates.set(reload(idleResources()));
+    fixture.detectChanges();
+    expect(root.querySelector('[data-testid="task-resource-status"]')).toBeNull();
   });
 });

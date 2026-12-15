@@ -3,7 +3,7 @@ import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator
 import type { ResourceName } from '../../../../models/task-core.model';
 import { LayoutPanesService } from '../../services/layout-panes.service';
 import { TaskSelectionService } from '../../state/task-selection.service';
-import { resourceReasonLabel } from '../../state/task-resource-states';
+import { resourceReasonLabel, shownResourceState, type ResourceAnswer } from '../../state/task-resource-states';
 import { resourcePhaseTone } from './resource-phase-tone';
 
 const LABELS: Record<ResourceName, { title: string; retry: string }> = {
@@ -36,7 +36,11 @@ export class TaskResourceStatusComponent {
   private readonly layout = inject(LayoutPanesService);
 
   readonly problems = computed(() => {
-    const states = this.selection.resourceStates();
+    // A reload keeps the last answered state, so the banner changes only
+    // when the server answers a different state.
+    const all = this.selection.resourceStates();
+    const states = Object.fromEntries(ORDER.map(name => [name, shownResourceState(all[name])])) as
+      Record<ResourceName, ResourceAnswer>;
     return ORDER.filter(name => ['warming', 'unavailable', 'error', 'stale'].includes(states[name].phase))
       .map(name => ({ name, ...LABELS[name],
         title: states[name].phase === 'warming' ? `${LABELS[name].title.replace(' unavailable', '')} pending` : LABELS[name].title,
