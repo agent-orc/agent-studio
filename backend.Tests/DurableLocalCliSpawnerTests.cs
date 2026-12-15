@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
 using CodingAgentRunner;
 using CodingAgentRunner.Abstractions;
 using CodingAgentRunner.Execution;
@@ -171,6 +172,89 @@ public sealed class DurableLocalCliSpawnerTests : IDisposable
         Assert.Contains(
             service.GetOutput(jobKey),
             line => line.Text.Contains("fake-stdout: " + prompt, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Car_post_run_retains_delivery_files_and_preserves_a_same_key_followup()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TaskRepository"] = _root,
+            ["LocalCliDurability:Enabled"] = "true",
+        }).Build();
+        var service = GenericCliExecutionService.ForClaude(
+            NullLogger<GenericCliExecutionService>.Instance, configuration);
+        var fakeCli = WriteFakeCli();
+        service.SetCliPath(fakeCli);
+        service.CarOptionsCustomizer = options => options with { ClaudePath = fakeCli };
+        var router = new CliRouter(service);
+        var firstEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var launchFollowup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishFollowup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var turnCount = 0;
+        const string jobId = "AGT-post-run";
+        var jobKey = $"{_root}::{jobId}";
+        router.OnPostRun += async (_, key, _) =>
+        {
+            if (Interlocked.Increment(ref turnCount) == 1)
+            {
+                firstEntered.SetResult();
+                await launchFollowup.Task;
+                var (next, error) = await service.StartAsync(jobId, key, "followup", _root);
+                if (next is null) secondEntered.TrySetException(new InvalidOperationException(error));
+            }
+            else
+            {
+                secondEntered.SetResult();
+                await finishFollowup.Task;
+            }
+        };
+        var workers = Path.Combine(_root, ".runtime", "local-cli-workers");
+        var mirrors = Path.Combine(_root, ".runtime", "car-cli-output");
+        var ledger = Path.Combine(_root, ".runtime", "active-jobs-claude.json");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+        string? RecordedWorker()
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(ledger));
+            return Assert.Single(document.RootElement.EnumerateArray()).GetProperty("WorkerDirectory").GetString();
+        }
+
+        try
+        {
+            var (initial, error) = await service.StartAsync(jobId, jobKey, "initial", _root);
+            Assert.Null(error);
+            Assert.NotNull(initial);
+            await firstEntered.Task.WaitAsync(deadline.Token);
+            service.ReapStaleOrphans();
+            var firstWorker = Assert.Single(Directory.GetDirectories(workers));
+            var firstMirror = Assert.Single(Directory.GetDirectories(mirrors));
+            Assert.True(File.Exists(Path.Combine(firstWorker, "result.json")));
+            Assert.Equal(firstWorker, RecordedWorker());
+
+            launchFollowup.SetResult();
+            await secondEntered.Task.WaitAsync(deadline.Token);
+            while (Directory.Exists(firstMirror))
+                await Task.Delay(20, deadline.Token);
+
+            var secondWorker = Assert.Single(Directory.GetDirectories(workers));
+            Assert.NotEqual(firstWorker, secondWorker);
+            Assert.Single(Directory.GetDirectories(mirrors));
+            Assert.True(File.Exists(Path.Combine(secondWorker, "result.json")));
+            Assert.Equal(secondWorker, RecordedWorker());
+
+            finishFollowup.SetResult();
+            while (Directory.GetDirectories(mirrors).Length != 0)
+                await Task.Delay(20, deadline.Token);
+            Assert.Empty(Directory.GetDirectories(workers));
+            Assert.Equal("[]", File.ReadAllText(ledger));
+        }
+        finally
+        {
+            launchFollowup.TrySetCanceled();
+            finishFollowup.TrySetCanceled();
+        }
     }
 
     private ICliDriver BuildDriver(

@@ -579,7 +579,7 @@ public partial class ProjectRunner
         _sessionInspector = sessionInspector;
 
         // Listen across all CLI backends for completion of the active job.
-        _router.OnFinished += (cliType, jobKey, exec) => OnCliFinished(cliType, jobKey, exec);
+        _router.OnPostRun += OnCliFinished;
         // ADR-0013: typed events drive the phase-aware watchdog. Each
         // adapter advances the phase as its native protocol moves; the
         // runner stores per-job phase + last-event timestamp and uses
@@ -6258,15 +6258,16 @@ public partial class ProjectRunner
         return (long)Math.Round(n, MidpointRounding.AwayFromZero);
     }
 
-    private void OnCliFinished(string cliType, string jobKey, CliExecution execution)
+    private Task OnCliFinished(string cliType, string jobKey, CliExecution execution)
     {
         // Find the slot whose run this finish belongs to (by job key), so a
         // second parallel slot's finish is not dropped by a Single-based check.
         var finishedRun = _activeRuns.ByJobKey(GetJobKey, jobKey);
-        if (finishedRun == null) return;
-        if (finishedRun.CliType != null && !string.Equals(cliType, finishedRun.CliType, StringComparison.OrdinalIgnoreCase)) return;
+        if (finishedRun == null) return Task.CompletedTask;
+        if (finishedRun.CliType != null && !string.Equals(cliType, finishedRun.CliType, StringComparison.OrdinalIgnoreCase))
+            return Task.CompletedTask;
 
-        _ = Task.Run(async () =>
+        return Task.Run(async () =>
         {
             await finishedRun.StartHandshake.ConfigureAwait(false);
             await OnCliFinishedAsync(cliType, jobKey, execution, finishedRun.JobId).ConfigureAwait(false);
@@ -7576,6 +7577,7 @@ public partial class ProjectRunner
             _logger.LogError(ex,
                 "Runner finalization crashed for {JobId} on {Cli}: status={Status}, exitCode={ExitCode}, duration={Duration:F1}s; run outcome abandoned (reason={Reason})",
                 jobId, cliType, execution.Status, execution.ExitCode, execution.DurationSeconds ?? 0.0, ex.Message);
+            throw;
         }
         finally
         {
