@@ -1,7 +1,7 @@
 {
   "owner": "reliability-engineer",
-  "lastReviewedAt": "2026-12-15T00:27:02.8911469+00:00",
-  "reviewedBy": "runtime-prompt-audit",
+  "lastReviewedAt": "2026-10-13T00:00:00Z",
+  "reviewedBy": "AGT-3093 coding verification scope",
   "status": "current",
   "findings": []
 }

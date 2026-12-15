@@ -1,7 +1,15 @@
 {
   "owner": "reliability-engineer",
-  "lastReviewedAt": "2026-12-15T00:26:48.8946946+00:00",
-  "reviewedBy": "runtime-prompt-audit",
-  "status": "current",
-  "findings": []
+  "lastReviewedAt": "2026-08-27T00:00:00+00:00",
+  "reviewedBy": "AGT-2687-structural-review",
+  "status": "needs-review",
+  "findings": [
+    {
+      "code": "live-probe-pending",
+      "severity": "warning",
+      "message": "The one-card-per-slice creation guidance needs the next stable-driven billable prompt probe.",
+      "projectName": null,
+      "stepId": null
+    }
+  ]
 }

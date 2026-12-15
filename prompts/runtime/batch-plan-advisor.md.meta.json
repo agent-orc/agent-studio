@@ -1,15 +1,7 @@
 {
   "owner": "packer",
-  "lastReviewedAt": "2026-12-15T00:26:26.3107273+00:00",
-  "reviewedBy": "runtime-prompt-audit",
-  "status": "stale",
-  "findings": [
-    {
-      "code": "unregistered-usage",
-      "severity": "error",
-      "message": "No live consumer is registered in PromptUsageCatalog.",
-      "projectName": null,
-      "stepId": null
-    }
-  ]
+  "lastReviewedAt": "2026-10-11T12:00:00+00:00",
+  "reviewedBy": "agent-runner-01",
+  "status": "current",
+  "findings": []
 }

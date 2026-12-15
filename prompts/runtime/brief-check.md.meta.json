@@ -1,7 +1,7 @@
 {
   "owner": "product-manager",
-  "lastReviewedAt": "2026-12-15T00:26:28.0718884+00:00",
-  "reviewedBy": "runtime-prompt-audit",
+  "lastReviewedAt": "2026-12-08T00:00:00Z",
+  "reviewedBy": "AGT-4727 Brief check before Ready",
   "status": "current",
   "findings": []
 }

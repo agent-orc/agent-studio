@@ -1,7 +1,7 @@
 {
   "owner": "quality-lead",
-  "lastReviewedAt": "2026-12-15T00:27:36.5750855+00:00",
-  "reviewedBy": "runtime-prompt-audit",
+  "lastReviewedAt": "2026-11-02T00:00:00+00:00",
+  "reviewedBy": "prompt-admin",
   "status": "current",
   "findings": []
 }

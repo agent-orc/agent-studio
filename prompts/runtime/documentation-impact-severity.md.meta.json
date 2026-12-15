@@ -1,7 +1,7 @@
 {
-  "owner": null,
-  "lastReviewedAt": "2026-12-15T00:26:46.3342079+00:00",
-  "reviewedBy": "runtime-prompt-audit",
-  "status": "current",
+  "owner": "documentation-editor",
+  "lastReviewedAt": null,
+  "reviewedBy": null,
+  "status": "needs-review",
   "findings": []
 }

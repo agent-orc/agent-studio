@@ -1,7 +1,7 @@
 {
   "owner": "product-manager",
-  "lastReviewedAt": "2026-12-15T00:26:52.8302915+00:00",
-  "reviewedBy": "runtime-prompt-audit",
+  "lastReviewedAt": "2026-12-13T00:00:00Z",
+  "reviewedBy": "AGT-4981 hiring prompt extraction",
   "status": "current",
   "findings": []
 }

@@ -1,7 +1,7 @@
 {
   "owner": "improvement-scout",
-  "lastReviewedAt": "2026-12-15T00:27:24.8843904+00:00",
-  "reviewedBy": "runtime-prompt-audit",
+  "lastReviewedAt": "2026-08-09T13:10:19.0671433+00:00",
+  "reviewedBy": "prompt-admin",
   "status": "stale",
   "findings": [
     {
