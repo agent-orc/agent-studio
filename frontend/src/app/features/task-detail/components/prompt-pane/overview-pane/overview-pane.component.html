@@ -1,4 +1,4 @@
-<div class="overview" data-testid="overview-tab" [attr.data-section]="section()">
+<div class="overview" [class.overview--inline-pipeline]="inlinePipeline() && section() === 'runs'" data-testid="overview-tab" [attr.data-section]="section()">
   @if (section() === 'brief') {
   <app-overview-title-block
     [job]="job()"

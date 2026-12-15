@@ -1,4 +1,4 @@
-  @if (job(); as info) {
+  @if (!briefFirst() && job(); as info) {
     <div class="desc-meta-bar" data-testid="desc-meta-bar">
       <div class="desc-meta" data-testid="desc-meta">
         <span class="desc-meta__id mono">#{{ info.order }}</span>
@@ -34,7 +34,7 @@
     </section>
   }
 
-  <app-files-pane [artifacts]="artifacts()"
+  <app-files-pane [briefFirst]="briefFirst()" [artifacts]="artifacts()"
                 [active]="active()"
                 [promptContent]="markdown()"
                 [jobId]="jobId()"

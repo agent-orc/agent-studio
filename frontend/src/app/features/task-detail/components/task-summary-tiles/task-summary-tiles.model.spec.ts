@@ -33,6 +33,8 @@ describe('task summary tiles (AGT-5021)', () => {
   it('counts passed pipeline steps and leaves skipped steps out of the total', () => {
     const execution = {
       attempt: 2,
+      startedAt: '2026-12-14T12:00:00Z',
+      completedAt: '2026-12-14T12:04:42Z',
       steps: [
         { stepId: 'brief', status: 'passed' },
         { stepId: 'core', status: 'passed' },
@@ -42,9 +44,9 @@ describe('task summary tiles (AGT-5021)', () => {
       ],
     } as unknown as PipelineExecutionRecord;
     const pipeline = tiles({ execution, stepNames: new Map([['core', 'Agent run']]) })[1];
-    expect(pipeline.value).toBe('2 of 4 steps passed');
+    expect(pipeline.value).toBe('2/4 passed · 4m 42s');
     expect(pipeline.detail).toBe('Attempt 2 · 1 need attention');
-    expect(pipeline.steps.map(step => step.tone)).toEqual(['ok', 'ok', 'fail', 'off', 'wait']);
+    expect(pipeline.steps.map(step => step.tone)).toEqual(['success', 'success', 'danger', 'neutral', 'neutral']);
     expect(pipeline.steps[1].title).toBe('Agent run: passed');
   });
 

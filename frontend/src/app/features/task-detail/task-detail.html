@@ -14,6 +14,8 @@
     [mutationsBlocked]="mutationsBlocked()"
     [defaultThinkingLevel]="defaultThinkingLevel()"
     [runControl]="runControl()"
+    [runDuration]="runDuration()"
+    [pipelineAttempt]="pipeline()?.execution ? pipeline()?.execution?.attempt ?? 1 : null"
     (back)="back.emit()"
     (previousTask)="prevInLaneRequested.emit()"
     (nextTask)="nextInLaneRequested.emit()"
@@ -75,24 +77,108 @@
     (openInVsCode)="openInVsCode()" />
 
   <app-task-summary-tiles [info]="detail().info" [outcome]="runOutcomePresentation()" [running]="effectiveRunActive()"
-    [elapsed]="elapsedTime()" [commits]="gitCommitCount()" [pipeline]="pipeline()" (openPane)="selectPane($event)" />
+    [elapsed]="elapsedTime()" [commits]="gitCommitCount()" [pipeline]="pipeline()" (openPane)="selectPane($event)" (openPipeline)="selectPane('runs', 'pipeline')" />
 
-  <app-pane-tabs class="detail__pane-tabs" variant="header" ariaLabel="Task panes" panelId="task-pane-panel"
-    [tabs]="paneTabs()" [activeTabId]="activePane()" (tabChange)="onPaneTab($event)" />
+  @if (phone()) {
+    <app-pane-tabs class="detail__pane-tabs" variant="header" ariaLabel="Task panes" panelId="task-pane-panel"
+      [tabs]="paneTabs()" [activeTabId]="activePane()" (tabChange)="onPaneTab($event)" />
+  }
   }
 
-  <div class="detail__panes" id="task-pane-panel" data-testid="detail-panes" [attr.data-pane]="activePane()"
-       [class.detail__panes--split]="!!promptTabIds().length && !!inspectorTab()"
-       [class.detail__panes--incident]="isHealthIncident()"
-       [attr.role]="isHealthIncident() ? null : 'tabpanel'"
-       [attr.aria-labelledby]="isHealthIncident() ? null : 'task-pane-panel-tab-' + activePane()">
-    @if (isHealthIncident()) {
-      <app-health-incident-card [detail]="detail()" />
-    } @else {
-      @if (promptTabIds().length > 0) {
+  @if (isHealthIncident() || phone()) {
+    <div class="detail__panes" id="task-pane-panel" data-testid="detail-panes" [attr.data-pane]="activePane()"
+         [class.detail__panes--split]="!!promptTabIds().length && !!inspectorTab()"
+         [class.detail__panes--incident]="isHealthIncident()"
+         [attr.role]="isHealthIncident() ? null : 'tabpanel'"
+         [attr.aria-labelledby]="isHealthIncident() ? null : 'task-pane-panel-tab-' + activePane()">
+      @if (isHealthIncident()) {
+        <app-health-incident-card [detail]="detail()" />
+      } @else {
+        @if (promptTabIds().length > 0) {
+          <ng-container *ngTemplateOutlet="promptPane; context: { tabs: promptTabIds(), pane: activePane() }" />
+        }
+        @if (inspectorTab(); as tab) {
+          <ng-container *ngTemplateOutlet="protocolPane; context: { $implicit: tab }" />
+        }
+        @if (activePane() === 'changes') {
+          <app-git-pane [wide]="!phone()" [isRunning]="isRunning()" [isActiveJob]="isActiveJob()" />
+        }
+        @if (activePane() === 'relations') {
+          <app-relations-pane [info]="detail().info" (changed)="fileSaved.emit()" />
+        }
+      }
+    </div>
+
+  } @else {
+    <div class="detail__page" data-testid="detail-panes" [attr.data-pane]="activePane()">
+      <div class="detail__reading">
+        @if (availablePanes().includes('concept')) {
+          <div data-task-section="concept" tabindex="-1">
+            <ng-container *ngTemplateOutlet="promptPane; context: { tabs: conceptTabs, pane: 'concept', heading: 'Concept review' }" />
+          </div>
+        }
+        <div data-task-section="brief" tabindex="-1">
+          <ng-container *ngTemplateOutlet="promptPane; context: { tabs: briefTabs, pane: 'brief', heading: 'Brief & acceptance criteria' }" />
+        </div>
+        <div data-task-section="review" tabindex="-1">
+          <ng-container *ngTemplateOutlet="promptPane; context: { tabs: reviewTabs, pane: 'review', heading: 'Review evidence & visual proof' }" />
+        </div>
+        @if (availablePanes().includes('changes')) {
+          <div data-task-section="changes" tabindex="-1" #changes>
+            @defer (on viewport(changes); when activePane() === 'changes') {
+              <app-git-pane [wide]="false" [isRunning]="isRunning()" [isActiveJob]="isActiveJob()"
+                sectionHeading="Git commits, diffs & delivery gates" />
+            } @placeholder {
+              <section class="pane detail__section">
+                <h2 class="detail__section-title">Git commits, diffs &amp; delivery gates</h2>
+              </section>
+            }
+          </div>
+        }
+        <div data-task-section="result" tabindex="-1" #result>
+          @defer (on viewport(result); when activePane() === 'result') {
+            <ng-container *ngTemplateOutlet="protocolPane; context: { $implicit: 'protocol' }" />
+          } @placeholder {
+            <section class="pane detail__section">
+              <h2 class="detail__section-title">Result</h2>
+            </section>
+          }
+        </div>
+      </div>
+      <aside class="detail__operations" aria-label="Task operations">
+        <div data-task-section="runs" tabindex="-1">
+          <ng-container *ngTemplateOutlet="protocolPane; context: { $implicit: 'activity' }" />
+        </div>
+        <div data-task-section="pipeline" tabindex="-1">
+          <ng-container *ngTemplateOutlet="promptPane; context: { tabs: runTabs, pane: 'runs', heading: 'Pipeline & cost' }" />
+        </div>
+        <div data-task-section="relations" tabindex="-1">
+          <app-relations-pane [info]="detail().info" [versionPins]="versionPins()" (changed)="fileSaved.emit()" />
+        </div>
+      </aside>
+    </div>
+  }
+
+  @if (!isHealthIncident() && showLogOverlay()) {
+    <app-log-overlay
+      [cliOutput]="cliOutput()"
+      [log]="detail().log"
+      [isRunning]="isRunning()"
+      [jobId]="detail().info.id"
+      [watchPath]="detail().info.watchPath"
+      (closeRequest)="showLogOverlay.set(false)" />
+  }
+</div>
+
+</app-related-layout>
+
+
+<ng-template #promptPane let-tabs="tabs" let-pane="pane" let-heading="heading">
         <app-prompt-pane
-          [tabIds]="promptTabIds()"
-          [ariaLabel]="activePane() + ' tabs'"
+          [tabIds]="tabs"
+          [sectionHeading]="heading"
+          [panelId]="heading ? 'task-panel-' + pane : 'pane-prompt-panel'"
+          [ariaLabel]="pane + ' tabs'"
           [markdown]="detail().promptMarkdown || ''"
           [history]="detail().promptHistory || []"
           [titleHistory]="detail().titleHistory || []"
@@ -120,20 +206,25 @@
           (evidenceAcknowledge)="onEvidenceAcknowledge($event)"
           (evidenceCreateFollowup)="onEvidenceCreateFollowup($event)"
           (referencesChanged)="fileSaved.emit()"
-          (activeTabChange)="detailTabChange.emit($event)"
+          (activeTabChange)="onDetailSubTab($event)"
           (retryResource)="jobSelection.retryResource($event)"
           (reviewAttemptRequested)="openReviewAttempt($event)" />
-      }
-      @if (inspectorTab(); as tab) {
+</ng-template>
+
+<ng-template #protocolPane let-tab>
         <app-protocol-pane
           [detail]="detail()"
           [activeInspectorTab]="tab"
+          [pageSection]="!phone()"
           [isRunning]="effectiveRunActive()"
           [isActiveJob]="isActiveJob()"
           [reviewAttemptFocus]="reviewAttemptFocus()"
           [followupPrompt]="followupPrompt()"
           [canSendChat]="canSendChat()"
           [chatSendLabel]="chatSendLabel()"
+          [sending]="continuing()"
+          [pauseBeforeSend]="isRunning()"
+          [savedFollowUp]="savedFollowUp()"
           [chatError]="chatError()"
           [queuedFollowUp]="showQueuedFollowUp()"
           [pendingFollowUp]="showPendingFollowUp()"
@@ -147,25 +238,4 @@
           (regenerateSummary)="regenerateProtocol()"
           (evidenceMutated)="fileSaved.emit()"
           (followupCreatedFromEvidence)="fileSaved.emit()" />
-      }
-      @if (activePane() === 'changes') {
-        <app-git-pane [wide]="!phone()" [isRunning]="isRunning()" [isActiveJob]="isActiveJob()" />
-      }
-      @if (activePane() === 'relations') {
-        <app-relations-pane [info]="detail().info" (changed)="fileSaved.emit()" />
-      }
-    }
-  </div>
-
-  @if (!isHealthIncident() && showLogOverlay()) {
-    <app-log-overlay
-      [cliOutput]="cliOutput()"
-      [log]="detail().log"
-      [isRunning]="isRunning()"
-      [jobId]="detail().info.id"
-      [watchPath]="detail().info.watchPath"
-      (closeRequest)="showLogOverlay.set(false)" />
-  }
-</div>
-
-</app-related-layout>
+</ng-template>

@@ -26,7 +26,10 @@ export class TaskSummaryTilesComponent {
   readonly commits = input(0);
   /** The card's pipeline and its current execution, as the detail polls it. */
   readonly pipeline = input<TaskPipelineResponse | null>(null);
+  readonly openPipeline = output<void>();
   readonly openPane = output<TaskDetailPane>();
+
+  readonly firstStepCount = 5;
 
   readonly tiles = computed(() => {
     const response = this.pipeline();

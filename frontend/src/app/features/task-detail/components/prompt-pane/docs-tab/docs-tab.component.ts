@@ -20,6 +20,7 @@ import { FilesPaneComponent } from '../files-pane/files-pane.component';
 })
 export class DocsTabComponent {
   readonly job = input<TaskInfo | null>(null);
+  readonly briefFirst = input(false);
   readonly markdown = input<string>('');
   readonly history = input<TaskPromptHistoryEntry[]>([]);
   readonly titleHistory = input<TaskTitleHistoryEntry[]>([]);

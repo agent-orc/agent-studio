@@ -6,7 +6,7 @@ import type { PipelineExecutionRecord, PipelineStepStatus } from '../../../task-
 import type { ProtocolVerdict } from '../protocol-pane/protocol-verdict';
 import { protocolVerdictTone } from '../protocol-pane/protocol-verdict-banner/protocol-verdict-tone';
 
-type SummaryStepTone = 'ok' | 'active' | 'fail' | 'wait' | 'off';
+import { formatStepDuration } from '../prompt-pane/overview-pane/overview-pane-formatters';
 
 export interface SummaryTile {
   id: 'now' | 'pipeline' | 'proof' | 'cost';
@@ -16,7 +16,7 @@ export interface SummaryTile {
   /** The pane that holds the tile's facts in full. */
   pane: TaskDetailPane;
   tone: StatusTone | null;
-  steps: readonly { tone: SummaryStepTone; title: string }[];
+  steps: readonly { id: string; tone: StatusTone; title: string }[];
 }
 
 export interface SummaryTileInputs {
@@ -30,15 +30,15 @@ export interface SummaryTileInputs {
   commits: number;
 }
 
-const STEP_TONES: Readonly<Record<PipelineStepStatus, SummaryStepTone>> = {
-  passed: 'ok',
-  running: 'active',
-  failed: 'fail',
-  needsDecision: 'fail',
-  pending: 'wait',
-  planned: 'wait',
-  skipped: 'off',
-  notApplicable: 'off',
+const STEP_TONES: Readonly<Record<PipelineStepStatus, StatusTone>> = {
+  passed: 'success',
+  running: 'running',
+  failed: 'danger',
+  needsDecision: 'danger',
+  pending: 'neutral',
+  planned: 'neutral',
+  skipped: 'neutral',
+  notApplicable: 'neutral',
 };
 
 const plural = (count: number, word: string, words = `${word}s`) => `${count} ${count === 1 ? word : words}`;
@@ -62,18 +62,22 @@ function nowTile({ outcome, running, elapsed }: SummaryTileInputs): SummaryTile 
   };
 }
 
-function pipelineTile({ execution, stepNames }: SummaryTileInputs): SummaryTile {
-  const steps = (execution?.steps ?? []).map(step => ({
-    tone: STEP_TONES[step.status] ?? 'wait',
+function pipelineTile({ execution, stepNames, running, elapsed }: SummaryTileInputs): SummaryTile {
+  const recordedSteps = execution?.steps ?? [];
+  const steps = recordedSteps.map(step => ({
+    id: step.stepId,
+    tone: STEP_TONES[step.status] ?? 'neutral',
     title: `${stepNames.get(step.stepId) ?? step.stepId}: ${step.status}`,
   }));
-  const counted = steps.filter(step => step.tone !== 'off');
-  const passed = counted.filter(step => step.tone === 'ok').length;
-  const failed = counted.filter(step => step.tone === 'fail').length;
+  const counted = recordedSteps.filter(step => step.status !== 'skipped' && step.status !== 'notApplicable');
+  const passed = counted.filter(step => step.status === 'passed').length;
+  const failed = counted.filter(step => STEP_TONES[step.status] === 'danger').length;
   const attempt = execution?.attempt ?? 1;
+  const durationMs = Date.parse(execution?.completedAt ?? '') - Date.parse(execution?.startedAt ?? '');
+  const duration = durationMs >= 0 ? formatStepDuration(durationMs) : running ? elapsed : '';
   return {
     id: 'pipeline', label: 'Pipeline', pane: 'runs', tone: null, steps,
-    value: execution ? `${passed} of ${counted.length} steps passed` : 'No pipeline run yet',
+    value: execution ? `${passed}/${counted.length} passed${duration ? ' · ' + duration : ''}` : 'No pipeline run yet',
     detail: execution
       ? [`Attempt ${attempt}`, failed ? `${failed} need attention` : null].filter(Boolean).join(' · ')
       : 'Steps appear when the card runs',

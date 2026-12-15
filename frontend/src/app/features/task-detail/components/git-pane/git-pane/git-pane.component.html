@@ -2,6 +2,9 @@
          [class.pane--git-split]="wide()"
          data-testid="pane-git"
          [attr.data-active-job]="isActiveJob() ? 'true' : 'false'">
+  @if (sectionHeading(); as heading) {
+    <h2 class="detail__section-title">{{ heading }}</h2>
+  }
   <header class="pane__header">
     <h3 class="pane__title">{{ paneTitle() }}</h3>
     @if (git.viewMode() === 'worktree' && isActiveJob()) {

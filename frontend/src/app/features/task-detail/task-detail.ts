@@ -1,9 +1,10 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { RelatedLayoutComponent } from '../focus-graph/related-layout/related-layout';
 import { EvidenceRouteFocusService } from '../../services/evidence-route-focus.service';
 import {
   ChangeDetectionStrategy,
   Component,
-  DestroyRef,
+  DestroyRef, ElementRef, Injector, afterNextRender, viewChild,
   computed,
   HostListener,
   inject,
@@ -13,6 +14,7 @@ import {
   OnDestroy,
   ViewChild, ViewEncapsulation,
 } from '@angular/core';
+import type { Subscription } from 'rxjs';
 import { ModalStackService } from '@studio/ui/services/modal-stack.service';
 import { NotificationService } from '@studio/ui/services/notification.service';
 import { FormsModule } from '@angular/forms';
@@ -21,7 +23,7 @@ import type {
   WatchPathEntry,
   CliSettings,
   CliType,
-  ReviewEvidenceEntry,
+  ReviewEvidenceEntry, PromptEnrichmentReport,
 } from '../../models/task.model';
 import { CLI_TYPES, TaskState, isTerminalTaskState } from '../../models/task.model';
 import type { CliModelInfo } from '../../features/cli';
@@ -66,6 +68,7 @@ import type { MenuItemClickEvent } from '@studio/ui/components/menu/index';
 import { isTaskDetailPane, subTabsOfPane, type TaskDetailPane } from '../../core/navigation/task-detail-pane';
 import { availableTaskPanes, buildTaskPaneTabs, resolveTaskPane } from './state/task-panes.model';
 import type { TaskToolbar } from './state/task-toolbar.model';
+import { formatStepDuration } from './components/prompt-pane/overview-pane/overview-pane-formatters';
 import { taskPhoneLayout } from './state/phone-layout';
 import { ReviewCapabilityBlockersComponent } from '../../components/review-capability-blockers/review-capability-blockers';
 import { TaskLiveStatusComponent } from '../../components/task-live-status/task-live-status.component';
@@ -90,7 +93,7 @@ import { HealthIncidentCardComponent } from './components/health-incident-card/h
 @Component({
   selector: 'app-task-detail, app-job-detail',
   standalone: true,
-  imports: [RelatedLayoutComponent,
+  imports: [RelatedLayoutComponent, NgTemplateOutlet,
     FormsModule,
     GitPaneComponent,
     CommandDeckComponent,
@@ -138,6 +141,10 @@ import { HealthIncidentCardComponent } from './components/health-incident-card/h
   styleUrl: './task-detail.scss',
 })
 export class TaskDetailComponent implements OnDestroy {
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
+  private readonly gitPane = viewChild(GitPaneComponent);
+  readonly phone = taskPhoneLayout();
   private jobService = inject(TaskService);
   private catalogStore = inject(CliCatalogStore);
   private errorDialog = inject(ErrorDialogService);
@@ -225,12 +232,32 @@ export class TaskDetailComponent implements OnDestroy {
   readonly activePane = computed(() => resolveTaskPane(this.chosenPane(), this.detail()));
   readonly paneTabs = computed(() =>
     buildTaskPaneTabs(this.availablePanes(), { running: this.effectiveRunActive(), commits: this.gitCommitCount() }));
+  readonly briefTabs: readonly PromptPaneTabId[] = ['description', 'overview', 'prompt'];
+  readonly reviewTabs = subTabsOfPane('review');
+  readonly runTabs = subTabsOfPane('runs');
+  readonly conceptTabs = subTabsOfPane('concept');
   /** Brief, Concept, Runs and Review show the prompt pane with their tabs. */
   readonly promptTabIds = computed(() => subTabsOfPane(this.activePane()));
   /** Runs shows the live Activity beside its tabs; Result shows the run's result. */
   readonly inspectorTab = computed(() =>
     this.activePane() === 'runs' ? 'activity' as const : this.activePane() === 'result' ? 'protocol' as const : null);
-  private readonly syncLayoutPane = effect(() => this.layout.activePane.set(this.activePane()));
+  private readonly syncLayoutPane = effect(() => {
+    this.layout.activePane.set(this.activePane());
+    this.layout.pageGitVisible.set(!this.phone() && !!this.gitPane());
+  });
+  private readonly pageEvidence = effect(onCleanup => {
+    if (this.phone() || this.isHealthIncident()) return;
+    untracked(() => this.jobSelection.setPageEvidenceVisible(true));
+    onCleanup(() => this.jobSelection.setPageEvidenceVisible(false));
+  });
+  private readonly routedSection = effect(() => {
+    this.paneSource();
+    if (this.phone() || this.isHealthIncident()) return;
+    const pane = this.routePane();
+    if (pane && !untracked(this.availablePanes).includes(pane)) return;
+    const section = pane === 'runs' && untracked(this.routeDetailTab) === 'timeline' ? 'pipeline' : pane;
+    this.focusSection(section);
+  });
   private readonly paneRequests = effect(() => {
     const requested = this.layout.requestedPane();
     if (!requested) return;
@@ -238,10 +265,33 @@ export class TaskDetailComponent implements OnDestroy {
     untracked(() => this.selectPane(requested));
   });
 
-  selectPane(pane: TaskDetailPane): void {
+  selectPane(pane: TaskDetailPane, section: TaskDetailPane | 'pipeline' = pane): void {
     if (!this.availablePanes().includes(pane)) return;
     this.chosenPane.set(pane);
-    this.paneChange.emit(pane);
+    if (this.phone()) this.paneChange.emit(pane);
+    else this.focusSection(section);
+  }
+
+  private focusSection(section: TaskDetailPane | 'pipeline' | null): void {
+    this.sectionRender?.destroy();
+    this.sectionRender = afterNextRender({ write: () => {
+      const root = this.host.nativeElement;
+      if (!section) {
+        const page = root.querySelector<HTMLElement>('.detail');
+        if (page) page.scrollTop = 0;
+        return;
+      }
+      const target = root.querySelector<HTMLElement>(`[data-task-section="${section}"]`);
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: 'start', inline: 'nearest' });
+    } }, { injector: this.injector });
+  }
+
+  private sectionRender: ReturnType<typeof afterNextRender> | undefined;
+
+  onDetailSubTab(tab: PromptPaneTabId): void {
+    if (this.phone()) this.detailTabChange.emit(tab);
+    else this.jobSelection.loadResourcesForTab(tab);
   }
 
   onPaneTab(id: string): void {
@@ -332,6 +382,7 @@ export class TaskDetailComponent implements OnDestroy {
   private regenStartedAt = 0;
   readonly followupPrompt = signal('');
   readonly queuedFollowUp = signal(false);
+  readonly savedFollowUp = signal(false);
   readonly chatError = signal<string | null>(null);
   readonly modelDraft = signal('');
   readonly thinkingLevelDraft = signal<string | null>(null);
@@ -357,7 +408,6 @@ export class TaskDetailComponent implements OnDestroy {
   /** The deck with model, thinking level and worktree starts closed (Increment 3). */
   readonly deckOpen = signal(false);
   /** Below 600 px the Changes pane stacks its file tree above the diff. */
-  readonly phone = taskPhoneLayout();
   readonly tokenDraft = signal('');
   readonly showToken = signal(false);
   readonly tokenSaving = signal(false);
@@ -386,6 +436,7 @@ export class TaskDetailComponent implements OnDestroy {
   promptDraftValue = '';
   private lastCliConfigRequest = 0;
   private currentJobKey: string | null = null;
+  private outputRead: Subscription | undefined;
   private outputLoadedFor: string | null = null;
   // Tracks which failed execution we've already surfaced as a modal so that
   // re-opening the detail view (or the 2s board refresh re-emitting the same
@@ -466,6 +517,7 @@ export class TaskDetailComponent implements OnDestroy {
     this.git.setJob(d.info, this.layout.gitVisible() && d.info.mode !== 'concept');
 
     if (isJobSwitch) {
+      this.outputRead?.unsubscribe();
       this.outputLoadedFor = null;
       this.screenshotsPoll.prepareTask(d.info.taskKey);
       this.artifactsService.prepareTask(d.info.taskKey);
@@ -487,6 +539,9 @@ export class TaskDetailComponent implements OnDestroy {
       this.editingPrompt.set(false);
       this.followupPrompt.set('');
       this.queuedFollowUp.set(false);
+      this.sendSequence++;
+      this.continuing.set(false);
+      this.savedFollowUp.set(false);
       this.chatError.set(null);
       this.cliPoll.resetForJobSwitch();
       this.lastShownFailureKey = null;
@@ -509,6 +564,7 @@ export class TaskDetailComponent implements OnDestroy {
     this.applyExecutionState(d.info.execution);
     if (d.info.execution?.status === 'running') {
       this.queuedFollowUp.set(false);
+      this.savedFollowUp.set(false);
     }
 
     // The endpoint returns the live buffer while a process is active and falls
@@ -516,7 +572,7 @@ export class TaskDetailComponent implements OnDestroy {
     if (d.info.execution?.status === 'running' && !this.cliPoll.isPolling()) {
       this.cliPoll.startPolling();
     }
-    if (untracked(this.activePane) === 'runs' || !d.statusMarkdown) this.loadOutputOnce();
+    if (!untracked(this.phone) || untracked(this.activePane) === 'runs' || !d.statusMarkdown) this.loadOutputOnce();
   });
 
   /** Reads the task's CLI output once per task, for Activity and the outcome verdict. */
@@ -524,7 +580,7 @@ export class TaskDetailComponent implements OnDestroy {
     const info = this.detail().info;
     if (this.outputLoadedFor === info.taskKey || !this.cliPoll.canReadOutput()) return;
     this.outputLoadedFor = info.taskKey;
-    this.jobService.getJobOutput(info.id, info.watchPath).subscribe({
+    this.outputRead = this.jobService.getJobOutput(info.id, info.watchPath).subscribe({
       next: (output) => this.cliPoll.hydrateOutput(output, info.execution?.startedAt ?? null),
       error: (err) => {
         this.outputLoadedFor = null;
@@ -542,7 +598,7 @@ export class TaskDetailComponent implements OnDestroy {
   /** A pipeline step link focuses its row in the Runs pane's Pipeline. */
   private readonly routedStep = computed(() => this.evidenceRoute.task(this.detail().info, 'step'));
   private readonly stepRouteEffect = effect(() => {
-    if (this.routedStep()) untracked(() => this.selectPane('runs'));
+    if (this.routedStep()) untracked(() => this.selectPane('runs', 'pipeline'));
   });
 
   /** Opening Runs reads the CLI output the Activity transcript shows. */
@@ -577,6 +633,9 @@ export class TaskDetailComponent implements OnDestroy {
   });
 
   ngOnDestroy() {
+    this.sectionRender?.destroy();
+    this.sendSequence++;
+    this.outputRead?.unsubscribe();
     this.detailEffect.destroy();
     this.cliConfigEffect.destroy();
     this.gitAutoRefreshEffect.destroy();
@@ -659,11 +718,52 @@ export class TaskDetailComponent implements OnDestroy {
   private readonly planEffect = effect(() => {
     const info = this.detail()?.info ?? null;
     this.planPoll.prepareTask(info?.taskKey ?? null);
-    if (this.activePane() === 'runs') this.planPoll.syncTo(info);
+    if (!this.phone() || this.activePane() === 'runs') this.planPoll.syncTo(info);
   });
 
   private readonly taskPipelinePoll = inject(TaskPipelinePollService);
   readonly pipeline = this.taskPipelinePoll.pipeline;
+  readonly runDuration = computed(() => {
+    if (this.effectiveRunActive() && this.elapsedTime()) return this.elapsedTime();
+    const execution = this.pipeline()?.execution;
+    const duration = Date.parse(execution?.completedAt ?? '') - Date.parse(execution?.startedAt ?? '');
+    if (duration > 0) return formatStepDuration(duration);
+    const seconds = this.detail().info.execution?.durationSeconds;
+    return seconds && seconds > 0 ? formatStepDuration(seconds * 1000) : null;
+  });
+  private readonly reportFromFile = signal<PromptEnrichmentReport | null>(null);
+  private readonly enrichmentReceipt = computed(() => {
+    const execution = this.pipeline()?.execution;
+    if (execution?.jobId !== this.detail().info.id) return null;
+    const step = execution.steps.find(entry => entry.stepId === 'pre-prompt-enrichment' && entry.status === 'passed');
+    return step ? step.completedAt ?? execution.startedAt : null;
+  });
+  private readonly pinTask = computed(() => this.detail().info.taskKey);
+  private readonly readVersionPins = effect(onCleanup => {
+    this.pinTask();
+    const { info, enrichmentReport } = untracked(this.detail);
+    const receipt = this.enrichmentReceipt();
+    this.reportFromFile.set(null);
+    if (this.phone() || this.isHealthIncident() || enrichmentReport || !receipt) return;
+    const request = this.jobService.readTaskFile(info.id, 'enrichment-report.json', info.watchPath, 'workspace')
+      .subscribe({
+        next: content => {
+          try {
+            this.reportFromFile.set(JSON.parse(content) as PromptEnrichmentReport);
+          } catch {
+            // A card can predate the versioned report schema.
+          }
+        },
+        error: () => { /* An older run may have no report file. */ },
+      });
+    onCleanup(() => request.unsubscribe());
+  });
+  readonly versionPins = computed(() => {
+    const report = this.detail().enrichmentReport ?? this.reportFromFile();
+    const rules = Array.isArray(report?.ruleBlocks) ? report.ruleBlocks : [];
+    return rules.flatMap(rule => rule?.decision === 'included' && rule.version
+      ? [{ id: rule.id, version: rule.version, sourcePath: rule.sourcePath }] : []);
+  });
   private readonly taskPipelineEffect = effect(() => {
     this.taskPipelinePoll.syncTo(this.detail()?.info ?? null);
   });
@@ -694,13 +794,13 @@ export class TaskDetailComponent implements OnDestroy {
   readonly screenshotsPoll = inject(ScreenshotsPollService);
   readonly screenshots = this.screenshotsPoll.screenshots;
   private readonly screenshotsEffect = effect(() => {
-    if (this.routeDetailTab() === 'evidence') this.screenshotsPoll.syncTo(this.detail()?.info ?? null);
+    if ((!this.phone() && !this.isHealthIncident()) || this.routeDetailTab() === 'evidence') this.screenshotsPoll.syncTo(this.detail()?.info ?? null);
   });
 
   readonly artifactsService = inject(TaskArtifactsService);
   readonly artifacts = this.artifactsService.artifacts;
   private readonly artifactsEffect = effect(() => {
-    if (this.routeDetailTab() === 'description') this.artifactsService.syncTo(this.detail()?.info ?? null);
+    if ((!this.phone() && !this.isHealthIncident()) || this.routeDetailTab() === 'description') this.artifactsService.syncTo(this.detail()?.info ?? null);
   });
 
   canStartJob(): boolean {
@@ -756,7 +856,7 @@ export class TaskDetailComponent implements OnDestroy {
    */
   readonly showPendingFollowUp = computed<boolean>(() => {
     if (this.isRunning() || isTerminalTaskState(this.detail().info.state)) return false;
-    return !!this.detail().info.pendingIntent;
+    return this.savedFollowUp() || !!this.detail().info.pendingIntent;
   });
 
   startJob(): void {
@@ -790,59 +890,37 @@ export class TaskDetailComponent implements OnDestroy {
     });
   }
 
-  continueJob(): void {
-    const prompt = this.followupPrompt().trim();
-    if (!prompt) return;
+  private sendSequence = 0;
 
-    this.errorMsg.set(null);
-    this.chatError.set(null);
-    this.continuing.set(true);
-    // Echo the user's message into the activity log immediately so the chat
-    // feels responsive — the backend writes the same line to cli-output.log
-    // on success, and the next poll dedupes the optimistic copy.
-    this.cliPoll.appendOptimisticUserMessage(prompt);
-    this.followupPrompt.set('');
-    this.jobService
-      .continueJob(
-        this.detail().info.id,
-        prompt,
-        this.detail().info.watchPath,
-        undefined,
-        undefined,
-        undefined,
-        'continue',
-      )
+  private continueJob(info: TaskDetail['info'], prompt: string, sendId: number): void {
+    this.jobService.continueJob(info.id, prompt, info.watchPath, undefined, undefined, undefined, 'continue')
       .subscribe({
         next: (resp) => {
+          if (sendId !== this.sendSequence) return;
           this.continuing.set(false);
+          this.followupPrompt.set('');
+          this.cliPoll.appendOptimisticUserMessage(prompt);
           if (resp.status === 'started' && resp.execution) {
             this.queuedFollowUp.set(false);
+            this.savedFollowUp.set(false);
             this.cliPoll.beginContinuation(new Date(resp.execution.startedAt));
             this.sessionEventsPoll.refresh();
           } else if (resp.status === 'queued') {
             this.queuedFollowUp.set(true);
           } else if (resp.status === 'saved') {
-            this.chatError.set(`Continuation saved (${resp.queued?.reason ?? 'reason unavailable'}). Move this task to Ready to run it.`);
+            this.savedFollowUp.set(true);
           }
-          // Queued follow-ups remain visible until pickup; saved follow-ups
-          // show the Ready move needed to run them.
         },
         error: (err) => {
+          if (sendId !== this.sendSequence) return;
           this.continuing.set(false);
-          // Restore the user's text so they can correct or retry — the backend
-          // never accepted it, so the optimistic echo above is a lie we shouldn't
-          // leave on screen permanently. We keep it visible for now (so the user
-          // can see what they tried) but the inline error banner explains why.
-          this.followupPrompt.set(prompt);
           this.chatError.set(this.showError(err));
         },
       });
   }
 
   canSendChat(): boolean {
-    if (this.continuing()) return false;
-    if (!this.followupPrompt().trim()) return false;
-    return true;
+    return !this.mutationsBlocked() && !this.continuing() && !!this.followupPrompt().trim();
   }
 
   chatSendLabel(): string {
@@ -850,35 +928,30 @@ export class TaskDetailComponent implements OnDestroy {
   }
 
   sendChatMessage(): void {
+    if (!this.canSendChat()) return;
+    const sendId = ++this.sendSequence;
     const prompt = this.followupPrompt().trim();
-    if (!prompt || this.continuing()) return;
-
-    if (!this.isRunning()) {
-      this.continueJob();
-      return;
-    }
-
-    // Pause-and-send: stop the running CLI first, then continue with the
-    // user's intervention as a follow-up prompt. Reason 'followup' tells
-    // the backend to mark the resulting CliExecution as 'stopped' (not
-    // 'failed', exitCode -1) so applyExecutionState below does not pop a
-    // crash modal between the kill and the follow-up start.
+    const info = this.detail().info;
     this.errorMsg.set(null);
     this.chatError.set(null);
     this.continuing.set(true);
-    this.jobService
-      .stopJob(this.detail().info.id, this.detail().info.watchPath, 'followup')
-      .subscribe({
-        next: () => {
-          this.isRunning.set(false);
-          this.continuing.set(false);
-          this.continueJob();
-        },
-        error: (err) => {
-          this.continuing.set(false);
-          this.chatError.set(this.showError(err));
-        },
-      });
+    if (!this.isRunning()) {
+      this.continueJob(info, prompt, sendId);
+      return;
+    }
+
+    // The stop reason distinguishes a steer from a failed run.
+    this.jobService.stopJob(info.id, info.watchPath, 'followup').subscribe({
+      next: () => {
+        if (sendId === this.sendSequence) this.cliPoll.stop();
+        this.continueJob(info, prompt, sendId);
+      },
+      error: (err) => {
+        if (sendId !== this.sendSequence) return;
+        this.continuing.set(false);
+        this.chatError.set(this.showError(err));
+      },
+    });
   }
 
   /**

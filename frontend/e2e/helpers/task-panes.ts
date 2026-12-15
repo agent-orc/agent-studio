@@ -19,6 +19,13 @@ const PANE_OF_TAB: Readonly<Record<TaskPaneTab, TaskPane>> = {
 
 /** Shows a pane of the open task detail through its pane tab. */
 export async function openPane(page: Page, pane: TaskPane, timeout = 15_000): Promise<void> {
+  await expect(page.getByTestId('detail-panes')).toBeVisible({ timeout });
+  const section = page.locator(`[data-task-section="${pane}"]`);
+  if (await section.count()) {
+    await section.scrollIntoViewIfNeeded({ timeout });
+    if (pane === 'changes') await expect(section.getByTestId('pane-git')).toBeVisible({ timeout });
+    return;
+  }
   const tab = page.getByTestId(`task-pane-tab-${pane}`);
   const row = page.locator('app-pane-tabs.detail__pane-tabs');
   await expect(row.getByRole('tab').first()).toBeVisible({ timeout });
