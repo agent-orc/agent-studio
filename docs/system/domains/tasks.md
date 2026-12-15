@@ -3275,6 +3275,10 @@ their authoritative checks; display state never grants permission to mutate.
   execute on one outer pool worker instead of reserving five workers during
   file and Git reads.
 - **Single-flight per repository, bounded concurrency across repositories.** A
+  repository's first refresh is queued after its startup restore and watcher
+  setup. Its debounce can wait at most 10 seconds from the first trigger, even
+  when new events keep arriving. The run takes a slot from the shared pool.
+  Later refreshes use the regular quiet window. A
   trigger that arrives while a repository's run is already in flight does not
   start a second one; it marks exactly one rerun for after the current run
   finishes. `GitStateIndex:MaxConcurrentRepos` (default 2) bounds how many
@@ -3356,7 +3360,14 @@ their authoritative checks; display state never grants permission to mutate.
   were taken from (AGT-3083). These appear alongside each repository's index age, with a warning when
   `tasks/grouped` p95 exceeds 1 s or total spawns exceed 20/min. Repository
   entries also expose consecutive index failures, the last error, and when
-  the failure streak began, and a warning names each failing repository. The
+  the failure streak began, and a warning names each failing repository.
+  Each entry's nullable `firstRunStartedAt` records when its first run acquired
+  an index slot in the current API process, regardless of the run's outcome.
+  A restored `gitStateAt` can therefore coexist with a null
+  `firstRunStartedAt`. The response's `warnings` names repositories until
+  they start a run. At five minutes after the indexer starts, the API logs
+  one `git-index-no-run-since-start` warning for each repository still waiting
+  for its first run. The
   same endpoint lists duplicate card ids across
   live and archived tasks. Duplicate projection keys select a live task first,
   then the newest `task.json` write; a failed card lookup is published as

@@ -44,6 +44,8 @@ public static class GitTelemetryAdminEndpoints
         }
         foreach (var repository in repositories.Where(repository => repository.ConsecutiveFailures > 0))
             warnings.Add($"Git state index for {repository.ProjectName} has failed {repository.ConsecutiveFailures} consecutive time(s).");
+        foreach (var repository in repositories.Where(repository => repository.FirstRunStartedAt is null))
+            warnings.Add($"Git state index for {repository.ProjectName} has not started a run since the API started.");
         var readGuard = new GitReadGuardSnapshot(GitReadRequestGuard.Mode, GitReadSpawnExceptionManifest.Digest(),
             GitReadSpawnExceptionManifest.Entries.Count, GitReadRequestGuard.Ledger.Snapshot());
         foreach (var route in readGuard.Routes.Where(route => route.UnlistedRequests > 0))
