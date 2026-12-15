@@ -48,6 +48,16 @@ public sealed class ModelSelectionBoundaryTests
     /// <summary>Starts that still decide outside the service. MS-6 moves each behind it and removes the entry.</summary>
     private static readonly IReadOnlyDictionary<string, string> PendingStarts = new Dictionary<string, string>();
 
+    private const string SkillExtensionStart = "AgentStudio.Runner.ProjectRunner.CheckSkillDeliveryAsync";
+
+    [Fact]
+    public void Skill_extension_reuses_the_running_cli_route()
+    {
+        var calls = BackendScan.Value.Calls[SkillExtensionStart];
+        Assert.Contains("AgentStudio.Cli.ICliExecutionService.GetCapturedSessionId", calls);
+        Assert.DoesNotContain("AgentStudio.Cli.IModelSelectionService.Select", calls);
+    }
+
     // Loaded IL cannot change during a run; all checks can share the complete scan.
     private static readonly Lazy<ScanResult> BackendScan = new(() => Scan(typeof(ModelSelectionService).Assembly));
 
@@ -80,7 +90,8 @@ public sealed class ModelSelectionBoundaryTests
         var sites = BackendScan.Value;
 
         var unlistedStarts = sites.Starts.Keys
-            .Where(owner => !SelectionRoutedStarts.ContainsKey(owner) && !PendingStarts.ContainsKey(owner))
+            .Where(owner => !SelectionRoutedStarts.ContainsKey(owner) && !PendingStarts.ContainsKey(owner)
+                && owner != SkillExtensionStart)
             .Select(owner => $"{owner} -> {string.Join(", ", sites.Starts[owner])}")
             .ToArray();
         Assert.True(unlistedStarts.Length == 0,

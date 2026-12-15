@@ -2191,6 +2191,16 @@ public partial class GitService : IApiBudgetedCache
         return files;
     }
 
+    internal IReadOnlyList<string> ReadSkillDeliveryPaths(string root, string baseSha)
+    {
+        if (!IsLikelyBranchName(baseSha)) throw new InvalidDataException("Invalid skill delivery base.");
+        var (changed, _, diffCode) = RunGitArgs(root, "diff", "--name-only", "--no-renames", "-z", baseSha, "--");
+        var (untracked, _, lsCode) = RunGitArgs(root, "ls-files", "--others", "--exclude-standard", "-z");
+        if (diffCode != 0 || lsCode != 0) throw new IOException("Could not read the skill delivery diff.");
+        return changed.Split('\0', StringSplitOptions.RemoveEmptyEntries)
+            .Concat(untracked.Split('\0', StringSplitOptions.RemoveEmptyEntries)).ToArray();
+    }
+
     /// <summary>
     /// Changed paths of a delivery relative to its merge base with the target
     /// (<c>git diff --name-only --no-renames target...source</c>). Both paths
