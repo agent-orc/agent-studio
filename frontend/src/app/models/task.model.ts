@@ -1795,7 +1795,47 @@ export interface GroupedJobs {
  * Kept separate from {@link GroupedJobs} so `Object.values(grouped)` (used to
  * flatten every lane into one job list) never has to skip non-array fields.
  */
+// ADR-0025: state strings use the new seven-lane order.
+// ADR-0026: 1a-orchestrator-prep joins the catalog. The 1b-needs-human-review
+// bounce lane has been retired (its "Human decision needed" concept was
+// obsoleted; the backend boot-migrates stray 1b folders to 2-ready).
+// ADR-0051 drain-era plumbing: 3a-failed-pickup is retired (no live path
+// populates it, board no longer renders it). The mapping stays so a
+// historical folder still parses into its group while the boot drain empties
+// the lane.
+export const STATE_TO_LANE: Readonly<Record<string, keyof GroupedJobs>> = {
+  [TaskState.Backlog]: 'backlog',
+  [TaskState.Preparation]: 'preparation',
+  [TaskState.OrchestratorPrep]: 'orchestratorPrep',
+  [TaskState.Ready]: 'ready',
+  [TaskState.Progress]: 'progress',
+  [TaskState.FailedPickup]: 'failedPickup',
+  [TaskState.CodeNotComplete]: 'codeNotComplete',
+  [TaskState.AutoReview]: 'autoReview',
+  [TaskState.HumanReview]: 'humanReview',
+  [TaskState.Escalated]: 'escalated',
+  [TaskState.Completed]: 'completed',
+  [TaskState.Archive]: 'archive',
+};
+
+export interface BoardCardReference {
+  projectName: string;
+  key: string;
+  enteredLaneAt: string;
+  phase?: string;
+}
+
+export const BOARD_INITIAL_LIMIT = 20;
+export const BOARD_PAGE_SIZE = 50;
+export const BOARD_OPEN_LANE_THRESHOLD = 100;
+
+export function boardCardReferenceKey(card: BoardCardReference): string {
+  return `${card.projectName}::${card.key}`;
+}
+
 export interface GroupedJobsResponse extends GroupedJobs {
+  laneTotals?: Partial<Record<keyof GroupedJobs, number>>;
+  laneReferences?: Partial<Record<keyof GroupedJobs, BoardCardReference[]>>;
   gitStateAt: string | null;
   stale: boolean;
 }

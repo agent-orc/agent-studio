@@ -30,4 +30,9 @@
       }
     </tbody>
   </table>
+  @for (lane of moreLanes(); track lane.state) {
+    <button type="button" class="btn" [disabled]="loadingMore()" (click)="showMore.emit(lane)">
+      Show more in {{ lane.title }} ({{ lane.total! - lane.jobs.length }} remaining)
+    </button>
+  }
 </div>

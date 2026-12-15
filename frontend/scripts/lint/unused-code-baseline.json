@@ -1,7 +1,6 @@
 {
   "files": [],
   "exports": [
-    "e2e/board/large-board.fixture.ts#syntheticBoard",
     "e2e/helpers/accessibility.ts#WCAG_TAGS",
     "e2e/helpers/e2e-clients.ts#E2E_CLIENT_PREFIX",
     "e2e/helpers/quota.ts#CliUsageSection",
