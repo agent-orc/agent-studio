@@ -2,6 +2,8 @@ using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
+using AgentStudio.Runner;
+using AgentStudio.TeamMembers;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -109,5 +111,19 @@ public class AgentSkillFrontmatterTests
         Assert.True(
             Regex.IsMatch(readme, $@"(?m)^\|.*\]\({Regex.Escape(slug)}/SKILL\.md\)\s*\|\s*$"),
             $"Skill '{slug}' has no row in .agents/skills/README.md linking ({slug}/SKILL.md).");
+    }
+
+    [Theory]
+    [InlineData("studio-angular", "studio/angular")]
+    [InlineData("studio-dotnet", "studio/dotnet")]
+    [InlineData("studio-design", "studio/design")]
+    public void StudioPackage_HasAValidSidecarAndFitsTheTokenBudget(string slug, string expectedId)
+    {
+        var folder = Path.Combine(SkillsRoot(), slug);
+        var sidecar = SkillSidecarValidator.Parse(File.ReadAllText(Path.Combine(folder, "skill.json")));
+        var skill = File.ReadAllText(Path.Combine(folder, "SKILL.md"));
+
+        Assert.Equal(expectedId, sidecar.Id);
+        Assert.InRange(IntakeRunner.EstimateTokens(skill.Length), 1, 2000);
     }
 }

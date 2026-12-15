@@ -34,6 +34,9 @@ export class PageOutlineComponent {
   readonly label = input('On this page');
   readonly orientation = input<'vertical' | 'horizontal'>('vertical');
   readonly testId = input('page-outline');
+  /** Resolves headings in embedded readers whose anchors are local to the reader. */
+  readonly resolveTarget = input<(id: string) => HTMLElement | null>(id =>
+    typeof document === 'undefined' ? null : document.getElementById(id));
 
   readonly active = signal<string | null>(null);
   /** Set by a jump: the chosen entry stays marked until the reader scrolls on their own. */
@@ -46,6 +49,7 @@ export class PageOutlineComponent {
     // Sections can appear after a load, so the current one is recomputed whenever the entries change.
     effect(() => {
       this.items();
+      this.pinned = null;
       this.schedule();
     });
     if (typeof document === 'undefined') return;
@@ -71,13 +75,13 @@ export class PageOutlineComponent {
   }
 
   jump(id: string): void {
-    const target = typeof document === 'undefined' ? null : document.getElementById(id);
+    const target = this.resolveTarget()(id);
     if (!target) return;
     this.pinned = id;
     this.active.set(id);
     const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
     target.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
-    document.getElementById(`${id}-title`)?.focus({ preventScroll: true });
+    this.resolveTarget()(`${id}-title`)?.focus({ preventScroll: true });
   }
 
   private schedule(): void {
@@ -90,15 +94,18 @@ export class PageOutlineComponent {
 
   /** The last section whose top has passed the reading line, a third of the way down the scrolling area. */
   private current(): string | null {
-    const sections = this.items().map(item => document.getElementById(item.id)).filter((element): element is HTMLElement => !!element);
+    const resolve = this.resolveTarget();
+    const sections = this.items()
+      .map(item => ({ id: item.id, element: resolve(item.id) }))
+      .filter((section): section is { id: string; element: HTMLElement } => !!section.element);
     if (sections.length === 0) return null;
-    const scroller = scrollParent(sections[0]);
+    const scroller = scrollParent(sections[0].element);
     // At the top of the page the first section is the current one, whatever the reading line crosses.
     if (!scroller || scroller.scrollTop <= 0) return sections[0].id;
     if (scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1) return sections.at(-1)!.id;
     const line = scroller.getBoundingClientRect().top + scroller.clientHeight / 3;
     let current = sections[0];
-    for (const section of sections) if (section.getBoundingClientRect().top <= line) current = section;
+    for (const section of sections) if (section.element.getBoundingClientRect().top <= line) current = section;
     return current.id;
   }
 }

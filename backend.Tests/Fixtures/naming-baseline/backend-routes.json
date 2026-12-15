@@ -37,6 +37,7 @@
     "PUT /api/model-selection/policy/reserve -> workspace.settings.write"
   ],
   "DossierAuthoringEndpoints": [
+    "DELETE /api/projects/{projectName}/dossiers/{id} -> project.dossiers.write",
     "GET /api/dossiers/kinds -> workspace.read",
     "GET /api/projects/{projectName}/dossiers/{id} -> project.read",
     "POST /api/projects/{projectName}/dossiers -> project.dossiers.write",

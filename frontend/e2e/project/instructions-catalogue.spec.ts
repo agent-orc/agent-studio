@@ -42,18 +42,83 @@ test('Instructions view filters by owner, shows release history, and links team 
     return response.ok ? ((await response.json()) as { history: { state: string } }).history.state : `http-${response.status}`;
   }, { timeout: 60_000, intervals: [1_000] }).toBe('ready');
 
-  await page.setViewportSize({ width: 1920, height: 1200 });
-  await page.goto('/#/workspace/settings/prompts', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+  // Keep the catalogue and detail reads real. Set a known render count on the
+  // existing telemetry response so the assertion detects a broken template join.
+  await page.route(url => url.pathname === '/api/admin/prompts', async route => {
+    const response = await route.fetch();
+    const body = await response.json() as { items: { name: string; calls: { calls7d: number } }[] };
+    const prompt = body.items.find(item => item.name === 'code-review-step.md');
+    if (prompt) prompt.calls.calls7d = 17;
+    await route.fulfill({ response, json: body });
+  });
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/#/instructions', { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await dismissRecoveryPrompt(page);
 
   const catalogue = page.getByTestId('instruction-catalogue');
   await expect(catalogue).toBeVisible({ timeout: 30_000 });
-  for (const type of ['prompt', 'skill', 'agent-doc', 'charter']) {
-    await expect(page.getByTestId(`instruction-filter-type-${type}`)).toBeVisible();
+  const tabs = catalogue.getByRole('tablist', { name: 'Instruction kind' });
+  await expect(tabs.getByRole('tab')).toHaveText([
+    /^All\s*\d+$/, /^Prompts\s*\d+$/, /^Role charters\s*\d+$/, /^Skills\s*\d+$/, /^Agent docs\s*\d+$/,
+  ]);
+  const table = catalogue.getByTestId('instruction-table');
+  for (const name of ['Identifier', 'Version', 'Kind', 'Owner', '7d renders', 'State']) {
+    await expect(table.getByRole('columnheader', { name, exact: true })).toBeVisible();
   }
-  await expect(page.getByTestId('instruction-row-agent-doc:AGENTS.md')).toBeVisible();
-  await expect(page.getByTestId('instruction-row-skill:.agents/skills/task-api/SKILL.md')).toBeVisible();
+
+  const prompt = page.getByTestId('instruction-row-prompt:code-review-step.md');
+  const charter = page.getByTestId('instruction-row-charter:quality-lead');
+  const agentDoc = page.getByTestId('instruction-row-agent-doc:AGENTS.md');
+  const skill = page.getByTestId('instruction-row-skill:.agents/skills/task-api/SKILL.md');
+  await expect(prompt.getByTestId('instruction-version')).toHaveText(/^[0-9a-f]{7}$/);
+  await expect(prompt.getByTestId('instruction-state')).toHaveText('Reviewed');
+  await expect(prompt.getByTestId('instruction-renders')).toHaveText('17');
+  await expect(skill.getByTestId('instruction-renders')).toBeEmpty();
   await expect(page.getByTestId('instruction-history-note')).toHaveCount(0);
+  await expect(page.getByTestId('prompt-admin-list')).not.toContainText(/not recorded|not reviewed/);
+  const railRow = page.getByTestId('prompt-admin-item-commit-message.md');
+  const labelBounds = await railRow.getByTestId('prompt-admin-item-commit-message.md-name').boundingBox();
+  const dateBounds = await railRow.locator('time').first().boundingBox();
+  expect(labelBounds!.x + labelBounds!.width).toBeLessThan(dateBounds!.x);
+
+  await dismissRecoveryPrompt(page);
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await page.screenshot({ path: join(resultsDir, `instructions-${theme}.png`), animations: 'disabled' });
+  }
+
+  await page.setViewportSize({ width: 1024, height: 900 });
+  const moreKinds = catalogue.getByRole('button', { name: /More tabs/ });
+  await moreKinds.click();
+  await expect(page.getByRole('menu')).toContainText('Agent docs');
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  await tabs.getByTestId('instruction-filter-type-prompt').click();
+  await expect(prompt).toBeVisible();
+  await expect(charter).toHaveCount(0);
+  await tabs.getByTestId('instruction-filter-type-charter').click();
+  await expect(charter).toBeVisible();
+  await expect(prompt).toHaveCount(0);
+  await tabs.getByTestId('instruction-filter-type-agent-doc').click();
+  await expect(agentDoc).toBeVisible();
+  await expect(charter).toHaveCount(0);
+  const skillsTab = tabs.getByTestId('instruction-filter-type-skill');
+  await skillsTab.click();
+  await expect(skillsTab).toHaveAttribute('aria-selected', 'true');
+  await expect(skill).toBeVisible();
+  await expect(agentDoc).toHaveCount(0);
+  const query = catalogue.getByRole('searchbox', { name: 'Filter instructions' });
+  await query.fill('  TASK-API/SKILL  ');
+  await expect(table.locator('tbody tr')).toHaveCount(1);
+  await expect(skill).toBeVisible();
+  await query.fill('code-review-step');
+  await expect(table).toContainText('No instruction matches these filters.');
+  await tabs.getByTestId('instruction-filter-type-all').click();
+  await expect(prompt).toBeVisible();
+  await expect(table.locator('tbody tr')).toHaveCount(1);
+  await query.clear();
 
   await page.getByTestId('instruction-filter-owner').selectOption('quality-lead');
   await expect(page.getByTestId('instruction-row-prompt:code-review-step.md')).toBeVisible();

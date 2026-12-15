@@ -1,12 +1,13 @@
 // AGT-4752 backend dependency map.
 //
 // Rebuilds the backend compilation from the compiler inputs that MSBuild
-// resolved (capture-inputs.sh), binds every name with the Roslyn semantic
+// resolved (docs/backend-cut-plan/analysis/run.sh), binds every name with the Roslyn semantic
 // model and attributes each reference to the area that declares the target
 // symbol. An area is backend/Features/<Area>, backend/Shared or backend/Host.
 //
 // Usage:
-//   dotnet run -c Release -- --inputs <backend-inputs.json> --project-dir <repo>/backend
+//   dotnet run --project tools/dependency-map/src -c Release -- measure-production
+//     --inputs <backend-inputs.json> --project-dir <repo>/backend
 //                            --repo <repo> --out <dir> [--generators] [--threads N]
 //
 // Output (all CSV with a header row, UTF-8, LF):
@@ -32,11 +33,11 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 
-namespace AgentStudio.DependencyMap;
+namespace AgentStudio.DependencyMap.Production;
 
-internal static class Program
+internal static class ProductionMeasurement
 {
-    private static int Main(string[] args)
+    public static int Run(string[] args)
     {
         var options = Options.Parse(args);
         var clock = Stopwatch.StartNew();

@@ -1,4 +1,5 @@
-import { ChangeDetectionStrategy, Component, input } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
+import { ChangeDetectionStrategy, Component, input, type TemplateRef } from '@angular/core';
 import type { RunPageTab } from '../../../core/navigation/studio-tab';
 import type { RunUsageSnapshot } from '../models/run-sources';
 import { RunDeliveryComponent } from '../components/run-delivery/run-delivery';
@@ -14,7 +15,7 @@ import { RunUsageComponent } from '../components/run-usage/run-usage';
  */
 @Component({
   selector: 'app-run-area',
-  imports: [RunDeliveryComponent, RunDevelopmentComponent, RunHostsComponent, RunOperationsComponent, RunUsageComponent],
+  imports: [NgTemplateOutlet, RunDeliveryComponent, RunDevelopmentComponent, RunHostsComponent, RunOperationsComponent, RunUsageComponent],
   templateUrl: './run-area.html',
   styleUrl: './run-area.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -26,4 +27,6 @@ export class RunAreaComponent {
   /** The usage snapshot the shell's footer reads (`GET /api/usage/cockpit`); the Run pages do not poll it again. */
   readonly usage = input<RunUsageSnapshot | null>(null);
   readonly usageFailed = input(false);
+  readonly securityContent = input<TemplateRef<unknown> | null>(null);
+  readonly infrastructureContent = input<TemplateRef<unknown> | null>(null);
 }

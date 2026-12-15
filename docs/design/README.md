@@ -74,7 +74,7 @@ Product and approver sessions see Overview, Taskboard, Projects, Chat, Documents
 
 AGT-5022 serves the component catalogue from the Studio: `npm run build` and the container image build it with base href `/catalogue/` next to the app, and Style system links to it. Appearance (theme, token set, sidebar) is a tab of Workspace settings.
 
-The header carries, in order: the phone menu button, the workspace name and project picker (with the auto-pickup toggle), the elevation control, global search (Ctrl K), the deploy state (the Studio deploy identity chip and the develop state), the new-task defaults, the theme switch, Needs you and the account control. The footer is the subscription usage of `<app-status-bar>` with the weekly quota.
+The header carries, in order: the phone menu button, the workspace name and project picker (with the auto-pickup toggle), the elevation control, global search (Ctrl K), the deploy state (the Studio deploy identity chip and the develop state), the new-task defaults, the theme switch, Needs you and the account control. The connection warning follows the top bar in the main column. Below 768 px the top bar keeps the brand mark, project picker and Needs you visible and groups the secondary controls under More. The footer shows subscription usage on desktop and a tappable one-line summary on phones. Expired subscriptions with readings older than seven days appear under the stale count. See [Studio header zones](../quality/frontend/style-guide/header.md) for the disclosure and reset rules.
 
 ## Work area
 
@@ -117,7 +117,7 @@ AGT-5022 turned the Context and Administration items into Increment 3 pages. The
 
 - Documents opens the Documents board by state (`app-document-board`): the state lanes Draft, Proposed, In delivery, Current and Archived, kind filter chips with counts, the area, facet and owner filters and search. An empty Draft lane collapses to a rail. A card opens its document page; dragging or the state button changes the state with a reason as before. The List view stays one click away and is what `#/workbenches` opens.
 - Wiki is a page of its own without the project hub rail; the hub's Wiki rail item opens the same page. The header project picker switches the project and keeps the page.
-- Instructions is the prompt catalogue (`app-prompt-admin-panel`) for the project the header picker chooses (`#/instructions?project=<slug>`), or the whole workspace with All projects. The project hub's Prompts rail is unchanged.
+- Instructions is the prompt catalogue (`app-prompt-admin-panel`) for the project the header picker chooses (`#/instructions?project=<slug>`), or the whole workspace with All projects. The catalogue has kind tabs, text search, ownership, revision, review state and available seven-day prompt render totals. Its prompt navigation shows override origins and links to the editor. The project hub has its own Prompts rail.
 - Users (`app-access-area`) and Installation (`app-first-run-checklist`) are pages. Workspace settings is a page whose Overview links to every former section, including Users, Installation and Instructions, and whose tab row reaches the other sections (Environment also stays an Operations view). Below 760 px a section picker replaces the tabs. The retired modal overlay is gone; its routes forward to the pages with their query, so links such as `#/workspace/settings/access?approval=<id>` keep working.
 - Left out: the prototype's Wiki, Users and Installation tiles and tables that have no data source (owner names, render counts, per-service versions) are not shown; the pages show what the existing components read.
 
@@ -150,20 +150,36 @@ AGT-5023 turned Development, Delivery and Operations into the Increment 3 Run pa
 
 | Page and tab | Shows | Source |
 | --- | --- | --- |
-| Development, Overview | Production version, In Progress, Ready and completed today, develop state per project, running now, next eight in Ready | Board feed (`/api/v1/studio/board`), `/api/deploy/matrix` (installation), `/api/develop-states` |
+| Development, Overview | Current production release, any recorded deploy verification and decision, develop tip, running cards with CLI and lane age, Ready, and develop state by project | Board feed (`/api/v1/studio/board`), `/api/deploy/matrix`, `/api/develop-states`, `/api/operations/deploy-records` |
 | Development, Completed | Cards in Completed, newest first, and how many after production went live | Board feed, `/api/deploy/matrix` |
-| Development, Hosts & slots | Slot pools; per host its executors with advertised and occupied slots, the cards they hold and host CPU | `/api/usage/cockpit`, `/api/v1/operations/structure/execution` |
+| Development, Hosts & slots | Slot pools, hosts, executors, leases and host CPU | `/api/usage/cockpit`, `/api/v1/operations/structure/execution` |
 | Development, Usage | Subscription windows, runs of the usage week with provisional cost, capacity queue | `/api/usage/cockpit`, `/api/operator/capacity` |
-| Delivery, Environments | Live version, deploys recorded, median switch outage and deploy duration, every project environment with release, health and waiting cards, installed parts | `/api/deploy/matrix`, `/api/operations/deploy-records` |
-| Delivery, Deploy flow | One deploy record's steps with their measured durations; a picker for older records | `/api/operations/deploy-records` |
-| Delivery, Deploy history | The newest 25 deploy records with outcome, cards, outage and duration | `/api/operations/deploy-records` |
-| Operations, Overview | Production, infrastructure escalations of all escalations, backups, coding slots; the infrastructure escalations with kind and reason | `/api/deploy/matrix`, board feed (`parkedBlocker` categories of hosts, gates, integration and runtime), `/api/operator/backups`, `/api/usage/cockpit` |
-| Operations, Monitoring | Server readiness and environment health | `app-server-readiness-panel`, `app-environment-health-overview` |
-| Operations, Backups | Backup status | `app-backup-status-panel` |
+| Development and Operations, Security | Installation security posture and ranked findings | `GET /api/security/posture`, subject to `security.posture.read` |
+| Delivery, Environments | Production, gate workers, review hosts and the integration branch when reported. Project environments and installed parts remain available below. | `/api/deploy/matrix` |
+| Delivery, Deploy flow and Deploy history | The newest 25 records, including observed steps, outcomes, cards, outage and duration | `/api/operations/deploy-records` |
+| Delivery, Runbooks | Definitions for the selected project, with a link to its existing Deploy Runbooks view | `GET /api/projects/{projectName}/deploy/runbooks` returns the declared names, steps and environment kinds. A watched project with a checkout and no runbook definitions returns an empty list. A missing project or checkout returns 404. |
+| Operations, Overview | Production, infrastructure escalations grouped by kind, backups and coding slots | `/api/deploy/matrix`, `/api/operations/deploy-records`, board feed, `/api/operator/backups`, `/api/usage/cockpit` |
+| Operations, Infrastructure | Registered hosts, runtime metrics and host details | Existing remote hosts panel |
+| Operations, Monitoring | Server readiness and environment health | Existing server readiness and environment health panels |
+| Operations, Incidents | Current or most recent health incident per environment with an incident card link when reported | `GET /api/environment/health` |
+| Operations, Recovery | Backup status, verification and the last restore receipt when reported. The previous Backups URL remains an alias. | Existing backup status panel |
 
-- A value the source does not report is shown as "Not reported" or "Not measured" with the source it comes from, never as a number.
-- Left out for lack of a data source, and named on the first tab of each page: Development Security and verification counts per run; Delivery Rollout waves and Runbooks; Operations Security, Incidents and web and API traffic. The prototype's Insights stays on the cycle time section (card to be created "Concept for task journey insights").
-- The deploy flow shows the steps a deploy reported to `POST /api/operations/deploy-records`; step names are the reporter's, so the five prototype phases appear only when the deploy reports them.
+The production figure uses a number when the recent successful record for the
+running commit has a numbered ID. Other installations show their observed
+version or commit. Development shows named verification and decision steps
+when the reporter supplies them. A develop tip receipt describes the current
+integration branch independently of that deploy.
+
+Delivery counts recorded attempts starting at 00:00 UTC on 9 December 2026.
+It follows [the deploy-record paging contract](../operations/deploy-records.md#read-the-history)
+until it reaches a record before that date. Switch downtime uses the median
+of measured outages in the newest 25 records. Build to host installed uses
+the build start and the last successful coding-host installation in each
+measured deploy over that same recent set.
+
+Rollout wave grouping, repair-card associations, future deploy schedules,
+and a cross-installation incident and postmortem history need additional
+sources. The deploy flow shows step names supplied by the reporter.
 
 ## Token mapping
 

@@ -17,6 +17,9 @@ frontend/build_log.txt
 !.claude/skills/
 .claude/skills/*
 !.claude/skills/visual-design
+!.claude/skills/studio-angular
+!.claude/skills/studio-dotnet
+!.claude/skills/studio-design
 # tools/ holds local binary tooling (PtyProbe, etc.). Use tools/* so we can
 # re-include specific tracked files below; a bare tools/ would prevent any
 # whitelisting under it.

@@ -12758,6 +12758,9 @@
         {
           "kind": "optional-subset",
           "keys": [
+            "card",
+            "expand",
+            "full",
             "includeLegacyReviewLane"
           ]
         }
@@ -12768,7 +12771,8 @@
       "v1Status": "exists",
       "targetRoute": "/api/v1/studio/board",
       "frontendEvidence": [
-        "frontend/src/app/services/task.service.ts:552"
+        "frontend/src/app/services/task.service.ts:657",
+        "frontend/src/app/services/task.service.ts:700"
       ],
       "decisionEvidence": [
         "docs/concepts/distributed-agent-studio-target-architecture.md:17-23",

@@ -38,6 +38,7 @@ describe('RunDevelopmentComponent (AGT-5023)', () => {
     fixture.detectChanges();
     const http = TestBed.inject(HttpTestingController);
     http.expectOne('/api/deploy/matrix').flush(matrix);
+    http.expectOne('/api/operations/deploy-records?offset=0&limit=25').flush({ items: [], total: 0, offset: 0 });
     http.expectOne('/api/develop-states').flush([{ project: 'P', developState: 'red', lastGreenSha: 'abcdef1234567', quarantinedCount: 2, lineStop: null }]);
     fixture.detectChanges();
     await fixture.whenStable();
@@ -57,7 +58,7 @@ describe('RunDevelopmentComponent (AGT-5023)', () => {
   it('names the missing source instead of a production figure when the matrix has no installation', async () => {
     const root = await render('overview');
     expect(text(root, 'run-kpi-production')).toContain('reports no Studio installation');
-    expect(root.querySelectorAll('[data-testid="run-missing-item"]').length).toBeGreaterThan(0);
+    expect(root.querySelector('[data-testid="run-development-after-deploy"]')).toBeNull();
   });
 
   it('lists recently completed cards newest first', async () => {

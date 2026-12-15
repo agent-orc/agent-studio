@@ -110,13 +110,17 @@ sidebar item opens.
 
 The Run items Development, Delivery and Operations open the Increment 3 Run
 pages of `features/run-area` (AGT-5023): one view per area with a tab per hash
-route, `#/development[/completed|/hosts|/usage]`,
-`#/delivery[/flow|/history]` and `#/operations[/monitoring|/backups]`. The
+route, `#/development[/completed|/hosts|/usage|/security]`,
+`#/delivery[/flow|/history|/runbooks]` and
+`#/operations[/infrastructure|/monitoring|/security|/incidents|/recovery]`.
+`#/operations/backups` still opens Recovery and selects its tab. The
 views these items opened before (project Integration, Git and URLs, Releases,
 the Deployment dashboard, project Deploy and Operations, Structure as
 Topology, Remote hosts and Environment) follow as further view tabs and keep
-their routes. The Run pages read existing APIs only; `docs/design/README.md`
-("Run area") lists the sources and what is left out.
+their routes. Both Security tabs open the installation posture under the
+existing security read permission. The Runbooks tab reads definitions for the
+selected project and links to the existing project Deploy Runbooks view.
+See [Run area data sources](../../design/README.md#run-area).
 
 ## Runtime token sets and foreground roles
 

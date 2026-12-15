@@ -1,7 +1,7 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import {
   afterRenderEffect, ChangeDetectionStrategy, Component, computed, DestroyRef, effect, ElementRef,
-  inject, input, LOCALE_ID, signal, untracked,
+  inject, input, LOCALE_ID, output, signal, untracked,
 } from '@angular/core';
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
@@ -26,6 +26,8 @@ export class FocusGraphComponent {
   readonly projectName = input.required<string | null>();
   readonly projects = input<readonly string[]>([]);
   readonly options = input.required<GraphOptions>();
+  readonly embedded = input(false);
+  readonly optionsChange = output<GraphOptions>();
 
   private readonly client = inject(FocusGraphService);
   private readonly locale = inject(LOCALE_ID);
@@ -278,6 +280,7 @@ export class FocusGraphComponent {
 
   private update(options: GraphOptions): void {
     const projectName = this.projectName();
-    if (projectName) untracked(() => this.tabs.open({ kind: 'graph', projectName, options }));
+    if (this.embedded()) this.optionsChange.emit(options);
+    else if (projectName) untracked(() => this.tabs.open({ kind: 'graph', projectName, options }));
   }
 }

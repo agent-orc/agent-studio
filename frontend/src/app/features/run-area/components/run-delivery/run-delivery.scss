@@ -1,3 +1,18 @@
 @use '../../run-page' as run;
+@use '../../../../../styles/mixins' as m;
 
 @include run.page;
+
+
+.run-runbook-project {
+  display: flex;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+}
+
+.run-runbook-project__select {
+  @include m.form-control('sm');
+
+  width: auto;
+  max-width: 100%;
+}
