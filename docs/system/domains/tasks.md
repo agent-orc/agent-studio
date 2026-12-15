@@ -1522,6 +1522,13 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
   target branch, current integration status, and recovery reference. If either
   evidence write fails, the archive move fails and the card is restored to
   Completed.
+- The task move accepts optional `expectedSourceState` on
+  `POST /api/tasks/{jobId}/move` and
+  `POST /api/v1/projects/{projectId}/tasks/{taskIdentity}/move`. The lane is
+  checked under the move's write guard. A mismatch returns HTTP 409
+  (`lane-changed`) before changing lane, order, version or run authority.
+  Omitting the field keeps the existing move behavior. Decisions uses
+  `5e-escalated` when retrying a card by moving it to Ready.
 - AGT-4743: archive is routine for operator principals (API tokens and operator
   sessions). Their plain move into `7-archive` needs a one-line `reason` of 8
   to 500 characters (400 `archive-reason-required`), is recorded on the lane

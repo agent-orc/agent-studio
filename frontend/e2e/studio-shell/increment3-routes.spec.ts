@@ -20,7 +20,7 @@ interface RouteCase {
 
 const PROJECT = 'PROJ-001';
 const ROUTES: readonly RouteCase[] = [
-  { hash: '#/board', item: 'taskboard', title: /Board/ },
+  { hash: '#/board', item: 'taskboard', title: /^Taskboard$/ },
   { hash: '#/decision-desk', item: 'decisions', title: /Decisions/ },
   // AGT-5020: the Work area views and the Decisions tabs.
   { hash: '#/overview', item: 'overview', title: /Overview/ },
@@ -64,7 +64,7 @@ const ROUTES: readonly RouteCase[] = [
   { hash: '#/workspace/settings/appearance', item: 'settings', title: /Workspace settings/ },
   { hash: '#/workspace/settings/tokens/analysis', item: 'settings', title: /Workspace settings/ },
   { hash: '#/magazine/installation', item: 'overview', title: /Magazine/ },
-  { hash: `#/projects/${PROJECT}/board`, item: 'taskboard', title: /Board/ },
+  { hash: `#/projects/${PROJECT}/board`, item: 'taskboard', title: /^Taskboard$/ },
   { hash: `#/projects/${PROJECT}/epics`, item: 'documents', title: /Documents/ },
   { hash: `#/projects/${PROJECT}/graph`, item: 'insights', title: /Graph/ },
   { hash: `#/projects/${PROJECT}/workbenches`, item: 'documents', title: /Documents/ },

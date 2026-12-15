@@ -85,7 +85,7 @@ function roundAction(task: TaskInfo, cause: WaitingCause): RoundAction | undefin
   if (park?.blockerType === 'environmental' && park.causeDetail === 'auto-review-stranded') return 'review';
   if (task.integration?.failure?.replayAvailable) return 'integration';
   if (task.integration?.failure?.rebaseRecoveryAvailable) return 'rebase';
-  if (cause === 'Integration' && task.integration?.failure) return 'integration';
+  if (cause === 'Integration' && task.integration?.failure?.code === 'gate-environment-failure') return 'integration';
   if (cause === 'Integration' || cause === 'Review infrastructure' || cause === 'Other escalations' || !park) return undefined;
   if (cause === 'Owner decision' || cause === 'Missing input') return 'continue';
   return 'requeue';

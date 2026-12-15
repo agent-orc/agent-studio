@@ -43,4 +43,18 @@ describe('decision waiting groups', () => {
     expect(escalated.groups[0].title).toBe('Review infrastructure');
     expect(escalated.groups[0].rows.map(row => row.action)).toEqual(['review', undefined]);
   });
+
+  it('only offers integration retry for a replayable failure or a recorded gate environment failure', () => {
+    const integrationPark = (key: string, code: string, recovery = {}) => ({
+      ...park('alpha', key, 'integration-recovery-exhausted'),
+      integration: { failure: { code, ...recovery } },
+    } as TaskInfo);
+    const [escalated] = decisionWaitingGroups([], lanes(
+      integrationPark('AGT-1', 'merge-conflict'),
+      integrationPark('AGT-2', 'merge-conflict', { rebaseRecoveryAvailable: true }),
+      integrationPark('AGT-3', 'gate-environment-failure'),
+      integrationPark('AGT-4', 'server-checkout-missing', { replayAvailable: true }),
+    ));
+    expect(escalated.groups[0].rows.map(row => row.action)).toEqual([undefined, 'rebase', 'integration', 'integration']);
+  });
 });

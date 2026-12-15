@@ -14,6 +14,7 @@ that origin.
 | Task or epic card | `/?task=AGT-1234` | Public task key |
 | All Projects Board | `/#/board` | Global workspace scope |
 | Activity Feed | `/#/feed` | Global workspace scope |
+| Decisions | `/#/decisions` | Global workspace scope with optional view suffix |
 | Dossier overview | `/#/workbenches[?<document-view-query>]` | Global workspace scope plus optional view state |
 | Project Hub overview | `/#/projects/PROJ-002` | Immutable project registry id |
 | Project Hub rail | `/#/projects/PROJ-002/<rail-key>` | Project id plus documented rail key |
@@ -41,6 +42,15 @@ optional `q`, `sort`, and `dir` fields. Supported sort values are `status`,
 `desc`. The default decision-first order omits `sort` and `dir`. A URL carrying
 `dossier` wins over browser session state. Without it, each global or project
 scope restores its own session state and writes that state back into the URL.
+
+### Decisions
+
+`/#/decisions` opens Needs decision. The other views have explicit `/log`,
+`/changes` and `/activity` suffixes. The legacy `/#/decision-desk` path
+opens the same Needs decision view. A link to either entry path with both
+`decisionProject` and `decisionReceipt` opens the Decision log and loads
+the specified project receipt. Individual decision record links use
+`/#/decisions/<id>`.
 
 ### Documents board
 

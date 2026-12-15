@@ -24,6 +24,8 @@ public sealed partial class TaskServerStore
         {
             var existing = await ReadTaskAsync(connection, transaction, projectId, taskIdentity, ct)
                 ?? throw new KeyNotFoundException("Task was not found.");
+            if (request.ExpectedSourceState is { } expected && existing.State != expected)
+                throw new TaskServerConflictException("lane-changed", $"The card left {expected}.");
             var now = UtcNow;
             var activeRunId = await ScalarAsync(connection, """
                 SELECT run_id FROM leases

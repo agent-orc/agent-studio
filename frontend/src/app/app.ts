@@ -1980,8 +1980,9 @@ export class App implements OnInit, OnDestroy {
         break;
       case 'decision-desk': {
         const params = new URLSearchParams(location.search);
-        // Old receipt URLs used the desk route and selected Answered from the query.
-        if (!route.view && params.get('decisionReceipt') && params.get('decisionProject')) {
+        // Receipt links can enter through Needs decision or the legacy desk route.
+        if ((route.view === undefined || route.view === 'needs')
+          && params.get('decisionReceipt') && params.get('decisionProject')) {
           this.studioTabState.open({ kind: 'decision-desk', view: 'log' });
         } else {
           this.studioTabState.open(route);

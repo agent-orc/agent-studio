@@ -28,7 +28,7 @@ test('one Decisions queue groups waits and applies row actions through confirmat
     return {
       id: key, key, title, projectName: 'release-control', watchPath: WATCH_PATH,
       state: '5e-escalated', enteredLaneAt: NOW, parkedBlocker: { blockerType, reason, parkedAt: NOW },
-      ...(index === 2 ? { integration: { failure: { code: 'gate-environment' } } } : {}),
+      ...(index === 2 ? { integration: { failure: { code: 'gate-environment-failure' } } } : {}),
     };
   });
   const review = { id: 'REL-26', key: 'REL-26', title: 'Verify the signed release notes',
@@ -77,6 +77,13 @@ test('one Decisions queue groups waits and applies row actions through confirmat
     expect(route.request().postDataJSON()).toMatchObject({ targetState: '2-ready', expectedSourceState: '5e-escalated' });
     removed.add('REL-24');
     return route.fulfill({ json: {} });
+  });
+  let replays = 0;
+  await context.route('**/tasks/REL-22/integration/retry?**', route => {
+    expect(route.request().method()).toBe('POST');
+    replays++;
+    // Admission queues a replay. The park can stay visible while the work is in flight.
+    return route.fulfill({ status: 202, json: { status: 'queued' } });
   });
 
   await page.goto('/#/decision-desk');
@@ -141,5 +148,14 @@ test('one Decisions queue groups waits and applies row actions through confirmat
   await retry.getByRole('button', { name: 'Confirm retry' }).click();
   await expect(host).toHaveCount(0);
   await expect(page.getByTestId('studio-view-tab-needs-badge')).toHaveText('5');
+
+  const integration = escalations.getByTestId('decision-waiting-row').filter({ hasText: 'REL-22' });
+  await integration.getByRole('button', { name: 'Retry…' }).click();
+  await expect(retry).toContainText('Retry integration of the existing delivery.');
+  expect(replays).toBe(0);
+  await retry.getByRole('button', { name: 'Confirm retry' }).click();
+  await expect(retry).toBeHidden();
+  expect(replays).toBe(1);
+  await expect(integration).toBeVisible();
   expect(errors).toEqual([]);
 });

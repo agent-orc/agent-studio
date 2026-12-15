@@ -122,8 +122,9 @@ test('Overview, Taskboard and Projects show the same open cards, and every total
   expect(total(projectRows)).toBe(projectTotal);
   expect(projectTotal).toBe(board.total);
   await page.getByTestId('work-project-lanes-toggle').click();
-  const laneTotals = await numbers(page.getByTestId('work-projects').getByTestId('work-project-total-lane'));
-  expect(total(laneTotals)).toBe(projectTotal);
+  const laneTotals = page.getByTestId('work-projects').getByTestId('work-project-total-lane');
+  await expect(laneTotals.first()).toBeVisible();
+  expect(total(await numbers(laneTotals))).toBe(projectTotal);
   await page.getByTestId('work-project-lanes-toggle').click();
   // The directory with its commands stays below the list.
   await expect(page.getByTestId('studio-projects')).toBeVisible();
