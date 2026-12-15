@@ -765,7 +765,7 @@ public sealed class OrchestratorChatTurnStreamingTests : IDisposable
         }
     }
 
-    private sealed class CapturingClientProxy : IClientProxy
+    internal sealed class CapturingClientProxy : IClientProxy
     {
         private readonly object _gate = new();
         private readonly List<(string Method, object?[] Args)> _sends = [];
@@ -804,7 +804,7 @@ public sealed class OrchestratorChatTurnStreamingTests : IDisposable
             => Task.CompletedTask;
     }
 
-    private sealed class FakeHubContext(IClientProxy proxy) : IHubContext<TaskHub>
+    internal sealed class FakeHubContext(IClientProxy proxy) : IHubContext<TaskHub>
     {
         public IHubClients Clients { get; } = new FakeHubClients(proxy);
         public IGroupManager Groups { get; } = new FakeGroupManager();

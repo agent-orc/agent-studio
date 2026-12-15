@@ -89,6 +89,23 @@ internal static class StudioDecisionEndpoints
                 activations, editor, changes, retirements)))
             .RequirePermission(IamPermissions.WorkspaceAdminister);
 
+        records.MapPost("/{id}/resolve-chat-proposal", (string id, ResolveChatProposalRequest request,
+            HttpContext context, StudioDecisionStore store, ProjectRegistry projects, AccessSecurityStore security, TimeProvider clock) =>
+        {
+            if (StudioDecisionContext.Owner(context, security) is not { } owner) return Results.StatusCode(403);
+            if (store.Read(id) is not { } record || !CanRead(context, record, projects)
+                || record.Timeline[0].ChatProposal is not { Mode: TeamDecisionRight.OwnerOnly })
+                return Results.NotFound();
+            if (!record.Options.Any(option => option.Id == request.Choice))
+                return Results.BadRequest(new { error = "invalid-decision-choice" });
+
+            store.ResolveOpen(id, StudioDecisionWriter.Step("chat-proposal-" + request.Choice,
+                clock.GetUtcNow().UtcDateTime, request.Choice, null, "human:" + owner.User.Id, "owner"));
+            var settled = store.Read(id)!;
+            return settled.Choice == request.Choice ? Results.Ok(settled)
+                : Results.Conflict(new { error = "decision-changed", message = "This decision already has an outcome." });
+        }).RequirePermission(IamPermissions.WorkspaceAdminister);
+
         // AGT-4975: each listed version then and today, marked when it changed since.
         records.MapGet("/{id}/versions", (string id, HttpContext context, StudioDecisionStore store,
             ProjectRegistry projects, StudioVersionReader versions) =>
@@ -110,6 +127,8 @@ internal static class StudioDecisionEndpoints
                 : Results.Ok(store.List(place, key, entryId, project).Where(record => CanRead(context, record, projects))))
             .RequirePermission(IamPermissions.ProjectRead);
     }
+
+    internal sealed record ResolveChatProposalRequest(string? Choice);
 
     private static IResult Override(string id, DecisionOverrideRequest request, HttpContext context,
         StudioDecisionStore store, ProjectRegistry projects, AccessSecurityStore security, TimeProvider clock,

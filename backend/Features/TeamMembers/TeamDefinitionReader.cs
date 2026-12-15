@@ -12,6 +12,8 @@ internal sealed record TeamResolution(string MemberId, string TeamVersion, strin
 
 internal sealed class TeamDefinitionReader(StudioDataRepository data, TeamMemberActivationStore activations)
 {
+    internal string? MemberHandle(string workspace, string member) => activations.FindByRecordKey(workspace, member)?.Handle;
+
     internal TeamResolution Resolve(TeamScope scope, string memberId, string decisionKind, bool refreshRemote = false)
     {
         if (string.IsNullOrWhiteSpace(memberId) || !TeamDefinitionValidator.IsDecisionKind(decisionKind))
@@ -22,6 +24,17 @@ internal sealed class TeamDefinitionReader(StudioDataRepository data, TeamMember
             throw new SecurityOperationException(404, "team-definition-member-not-found", "This team member is missing from the team definition.");
 
         return Resolve(scope, memberId, decisionKind, sha, team, workspaceTeam);
+    }
+
+    internal IReadOnlySet<string> GrantedOperations(TeamScope scope, string memberId)
+    {
+        var (_, team, workspaceTeam) = ReadTeam(scope, refreshRemote: false);
+        if (!team.Members.Contains(memberId, StringComparer.Ordinal))
+            throw new SecurityOperationException(404, "team-definition-member-not-found", "This team member is missing from the team definition.");
+
+        var checks = Check(team, TeamDefinitionValidator.Members(activations, scope.WorkspaceId), workspaceTeam);
+        return team.Rights.Where(right => checks.Holders.GetValueOrDefault(right.Holder) == memberId)
+            .Select(right => right.DecisionKind).ToHashSet(StringComparer.Ordinal);
     }
 
     internal TeamResolution? ResolveDecisionHolder(TeamScope scope, string decisionKind)

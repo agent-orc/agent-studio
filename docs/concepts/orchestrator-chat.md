@@ -753,8 +753,7 @@ runs. A stopped or failed turn hides its blocks and proposes nothing.
 
 A move to `6-completed` is refused, as in `studio-op move`: acceptance stays a
 Human Review decision. Arguments never name a project; every action acts in
-the chat context's project. `goal.set` is not on the list yet: the goal
-routes belong to the Goals area, which another operator's cards are changing.
+the chat context's project. `goal.set` is specific to team-member chat.
 
 **Storage.** Proposals live in a Studio-side append-only file per context,
 `<watchPath>/.orchestrator/chat-actions/<encoded-context>.jsonl`, one full
@@ -815,6 +814,46 @@ is a compact draft row with Create card and Dismiss, then Open and Undo.
 Every other proposal is an approval block that states the effect written by
 the Studio (not the model), the rationale, and Approve and Reject. The block
 is Studio-owned until `coding-agent-chat` ships its approval block (CH-5).
+
+### Team-member proposal decisions (AGT-5100)
+
+Option A from the Owner's 15 December 2026 decision applies to scoped project,
+task and workbench chats when an active team member answers. The turn prompt
+lists kinds whose operations the team decision coordinator says the member
+can reach. Each parsed proposal goes back to the coordinator with its
+arguments, context and run ID. The names are `card.create` in Backlog →
+`team-member.proposal.draft`, `card.continue` → `card.steer`, `card.move` →
+`card.requeue`, `dossier.document` → `dossier.set`, `document.create` →
+`dossier.create`, `document.publish` → `dossier.publish`, `document.move` →
+`dossier.move` and `goal.set` → `goal.change`. A draft publish uses
+`document.publish`, including when the proposed effect is a lifecycle move.
+Goal proposals use `args.goal` for the key and `args.changes` for the fields.
+
+The synchronous send reply and transcript turns carry an ordinary `proposals`
+entry with `decisionId` for an `alone` result. All member approval blocks
+require confirmation. Existing Approve and Reject requests use the proposal
+ID and record the choice on the linked decision. Execution uses the person's
+existing board-route permissions. `decisions` carries a reference with
+`id`, `mode` and, for `upward-only`, `leadHandle`. An `owner-only` entry
+gets the question and open options on authenticated Owner reads. Other
+viewers see the waiting line while it is open. The Owner selects an option
+through `POST /api/decision-records/{id}/resolve-chat-proposal` with
+`{ "choice": "approve" }` or `{ "choice": "reject" }`. This records the
+choice and returns the decision record. Repeating the same choice succeeds,
+a different settled choice returns 409, an invalid choice returns 400, an
+unavailable record returns 404, and the handler requires an Owner session
+and workspace administration. The goal save path follows in AGT-5101.
+
+A People partner reply can carry `people-partner` references to the open
+monthly review records from the selected team. Their existing Team workflow
+owns accepting and declining them. Second-opinion results stay off the chat
+until AGT-5103. Refused proposals are absent from replies, history and events.
+For member turns, `turn.finished` includes the shared approval blocks and
+decision references after transcript persistence. The hub and event replay
+carry the same payload. Owner options are only sent with the Owner's HTTP
+reply or transcript. Member answer text is streamed as completed messages
+after stripping proposal blocks. Older turns have no decision references and
+Studio turns keep the CH-7 behavior.
 
 ### Document Drafts (CH-8)
 

@@ -16,6 +16,9 @@
         @if (!isDraft(proposal) && proposal.effect) {
           <p class="proposal__effect" data-testid="orch-chat-proposal-effect">{{ proposal.effect }}</p>
         }
+        @if (proposal.decisionId; as decisionId) {
+          <a class="proposal__decision-link" [href]="decisionHref(decisionId)">Decision {{ decisionId }}</a>
+        }
         @if (proposal.rationale) {
           <p class="proposal__rationale">{{ proposal.rationale }}</p>
         }
@@ -63,6 +66,41 @@
               </button>
             }
           </div>
+        }
+      </article>
+    }
+  </section>
+}
+@if (decisions().length > 0) {
+  <section class="proposals" aria-label="Team decisions">
+    @for (decision of decisions(); track decision.id) {
+      <article class="proposal" [attr.data-testid]="'orch-chat-decision-' + decision.id">
+        <p class="proposal__effect">
+          @if (decision.mode === 'upward-only') {
+            Raised to {{ decision.leadHandle }} ·
+          } @else if (decision.mode === 'owner-only' && !decision.question && !decision.choice) {
+            Waiting for the owner ·
+          }
+          <a class="proposal__decision-link" [href]="decisionHref(decision.id)">decision {{ decision.id }}</a>
+        </p>
+        @if (decision.question) {
+          <p class="proposal__title proposal__effect">{{ decision.question }}</p>
+        }
+        @if (decision.choice) {
+          <app-status-indicator [tone]="decision.choice === 'approve' ? 'success' : 'neutral'"
+                                [label]="decision.choice === 'approve' ? 'Approved' : 'Rejected'" [compact]="true" />
+        }
+        @if (decision.options?.length) {
+          <div class="proposal__actions" role="group" aria-label="Decision options">
+            @for (option of decision.options; track option.id) {
+              <button type="button" class="btn" [class.btn--primary]="option.id === 'approve'"
+                      [class.btn--ghost]="option.id !== 'approve'" [disabled]="busy() !== null"
+                      (click)="resolve(decision, option.id)">{{ option.label }}</button>
+            }
+          </div>
+        }
+        @if (errors()[decision.id]; as error) {
+          <p class="proposal__error" role="alert">{{ error }}</p>
         }
       </article>
     }

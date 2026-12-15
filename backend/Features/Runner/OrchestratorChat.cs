@@ -385,6 +385,9 @@ public record OrchestratorChatTurn
     /// so both transcript stores keep their schema.
     /// </summary>
     public IReadOnlyList<ChatActionProposal>? Proposals { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ChatDecisionResponse>? Decisions { get; init; }
 }
 
 public sealed record OrchestratorContextReceipt(
@@ -542,6 +545,7 @@ public class OrchestratorChatService
     private readonly ChatActionService? _actions;
     private readonly ChatRecipientResolver? _recipients;
     private readonly ChatMemberGrounds? _memberGrounds;
+    private readonly ChatMemberProposals? _memberProposals;
 
     public OrchestratorChatService(ITokenPricing pricing,
         OrchestratorChat chat,
@@ -573,12 +577,14 @@ public class OrchestratorChatService
         ChatActionService? actions = null,
         ChatRecipientResolver? recipients = null,
         ChatMemberGrounds? memberGrounds = null,
-        CodexAppServerChatRuntime? chatSessions = null)
+        CodexAppServerChatRuntime? chatSessions = null,
+        ChatMemberProposals? memberProposals = null)
     {
         _pricing = pricing;
         _actions = actions;
         _recipients = recipients;
         _memberGrounds = memberGrounds;
+        _memberProposals = memberProposals;
         _turnGate = turnGate ?? new OrchestratorChatTurnGate(config);
         _chat = chat;
         _runner = runner;
@@ -626,6 +632,9 @@ public class OrchestratorChatService
             : _chat.Read(watchPath, context).TakeLast(Math.Clamp(limit, 1, 1000)).ToArray();
         return _actions is null ? turns : _actions.Attach(watchPath, ActionContextKey(projectName, context), turns);
     }
+
+    internal OrchestratorChatTurn PresentForViewer(OrchestratorChatTurn turn, bool owner) =>
+        _memberProposals?.Present(turn, owner) ?? turn;
 
     /// <summary>
     /// The context key chat proposals are stored under. A null context is the
@@ -758,8 +767,9 @@ public class OrchestratorChatService
             var memberGrounds = member is null ? null : _memberGrounds ??
                 throw new InvalidOperationException("Team member chat grounds are unavailable.");
             var memory = member is null ? null : memberGrounds!.Read(recipientContext!, member, DateTime.UtcNow);
+            var memberKinds = member is null ? null : _memberProposals?.Reachable(recipientContext!, member) ?? [];
             var promptComposition = await BuildPromptAsync(
-                projectName, watchPath, req, clientId, context, userTurn.Id, priorTurns, member, memory, ct)
+                projectName, watchPath, req, clientId, context, userTurn.Id, priorTurns, member, memory, memberKinds, ct)
                 .ConfigureAwait(false);
             var prompt = promptComposition.Prompt;
             var contextReceipt = promptComposition.ContextReceipt;
@@ -773,7 +783,7 @@ public class OrchestratorChatService
                 TeamMember: recipient.Response.Recipient?.InstanceId);
             using var attribution = ModelInvocationPublisher.Attribute(invocation);
             await AppendTurnAsync(projectName, watchPath, context, userTurn, ct).ConfigureAwait(false);
-            stream?.SetReplyOpening(recipient.OpeningLine);
+            stream?.SetReplyOpening(recipient.OpeningLine, member is not null);
 
             void RecordSelectedModel(string cli, string model, string? thinking)
             {
@@ -990,7 +1000,7 @@ public class OrchestratorChatService
                 {
                     Role = OrchestratorChatRoles.Orchestrator,
                     // A failed turn proposes nothing; its action blocks are only hidden.
-                    Text = ChatActionParser.StripForDisplay(result.ReplyText),
+                    Text = ChatActionParser.StripForDisplay(result.ReplyText, member is not null),
                     Model = result.Model,
                     CliType = result.CliType,
                     ConfiguredModel = result.ConfiguredModel,
@@ -1022,7 +1032,7 @@ public class OrchestratorChatService
             // CH-7: the final agent message may carry fenced studio-action
             // blocks. They leave the displayed text and become proposals on
             // this reply turn; nothing runs until the person approves.
-            var parsedReply = ChatActionParser.Parse(result.ReplyText);
+            var parsedReply = ChatActionParser.Parse(result.ReplyText, member is not null);
             var reply = new OrchestratorChatTurn
             {
                 Role = OrchestratorChatRoles.Orchestrator,
@@ -1052,12 +1062,13 @@ public class OrchestratorChatService
             // Proposals are stored before the turn, so a visible reply always
             // has its proposals; a proposal of a turn that was never stored is
             // never shown and so can never be approved.
-            // Member proposals require the team decision coordinator in AGT-5100.
-            var proposals = member is null && _actions is not null && parsedReply.Actions.Count > 0
-                ? _actions.Propose(projectName, watchPath, ActionContextKey(projectName, context), reply.Id, parsedReply.Actions)
-                : null;
-            await AppendTurnAsync(projectName, watchPath, context, reply, persistCt).ConfigureAwait(false);
-            if (proposals is { Count: > 0 }) reply = reply with { Proposals = proposals };
+            var actionContext = ActionContextKey(projectName, context);
+            if (member is not null && _memberProposals is not null)
+                reply = _memberProposals.Route(recipientContext!, member, projectName, watchPath, actionContext,
+                    contextReceipt.TaskKey, runId!, reply, parsedReply.Actions);
+            else if (member is null && _actions is not null && parsedReply.Actions.Count > 0)
+                reply = reply with { Proposals = _actions.Propose(projectName, watchPath, actionContext, reply.Id, parsedReply.Actions) };
+            await AppendTurnAsync(projectName, watchPath, context, reply with { Proposals = null }, persistCt).ConfigureAwait(false);
             localOutcome = reply;
             return reply;
         }
@@ -1110,7 +1121,7 @@ public class OrchestratorChatService
     {
         var finishedAt = DateTime.UtcNow;
         // A stopped turn proposes nothing; its action blocks are only hidden.
-        var partial = ChatActionParser.StripForDisplay(stream.PartialText);
+        var partial = ChatActionParser.StripForDisplay(stream.PartialText, runId is not null);
         var stopped = new OrchestratorChatTurn
         {
             Role = OrchestratorChatRoles.Orchestrator,
@@ -1309,6 +1320,7 @@ public class OrchestratorChatService
         IReadOnlyList<OrchestratorChatTurn> priorTurns,
         TeamMembers.TeamMemberActivationV1? member,
         ChatMemberMemory? memory,
+        IReadOnlyList<string>? memberKinds,
         CancellationToken ct)
     {
         var capturedAt = DateTime.UtcNow;
@@ -1393,7 +1405,7 @@ public class OrchestratorChatService
             Sources: receipts);
 
         var sb = new StringBuilder();
-        AppendScopedPreamble(sb, projectName, envelope, member is not null);
+        AppendScopedPreamble(sb, projectName, envelope, memberKinds);
         var preamble = sb.ToString();
         var sessionMember = member is null ? null : BuildSessionMember(member);
         sb.Append(sessionMember?.Instructions);
@@ -1937,15 +1949,15 @@ public class OrchestratorChatService
         StringBuilder builder,
         string projectName,
         OrchestratorContextEnvelope envelope,
-        bool memberTurn)
+        IReadOnlyList<string>? memberKinds)
     {
         builder.AppendLf("=== SCOPED ORCHESTRATOR CHAT PREAMBLE ===");
-        if (!memberTurn)
+        if (memberKinds is null)
             builder.AppendLf("You are the Orchestrator answering an operator question in the Studio chat.");
         builder.AppendLf($"Conversation scope: {envelope.Scope.ContextKey}");
         builder.AppendLf($"Project isolation boundary: {projectName}");
         builder.AppendLf("Use only evidence listed in this request. Never infer facts from another project.");
-        AppendActionContract(builder, projectName, memberTurn);
+        AppendActionContract(builder, projectName, memberKinds);
         builder.AppendLf("Reply directly and concretely. Use the word 'tasks', not 'jobs'. Use Markdown when useful.");
         builder.AppendLf();
     }
@@ -1972,12 +1984,37 @@ public class OrchestratorChatService
     /// Studio validates them and runs them after the person approves. The
     /// sandbox stays read-only and the model holds no credential.
     /// </summary>
-    internal static void AppendActionContract(StringBuilder builder, string projectName, bool memberTurn = false)
+    private static readonly IReadOnlyDictionary<string, string> ActionDescriptions =
+        new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["card.create"] = "card.create (args: title, prompt, optional lane 0-backlog, 1-preparation or 2-ready, optional taskType, optional tags)",
+            ["card.move"] = "card.move (args: card, lane 0-backlog, 1-preparation or 2-ready; a move to 6-completed is refused)",
+            ["card.continue"] = "card.continue (args: card, prompt, optional mode continue or steer)",
+            ["dossier.document"] = "dossier.document (args: workbench)",
+            ["document.create"] = "document.create (args: title, body as Markdown, optional summary, optional kind plan, decision, research, guide or story; creates a Draft document)",
+            ["document.publish"] = "document.publish (args: document id or key of a Draft)",
+            ["document.move"] = "document.move (args: document id or key, to: a state of its kind)",
+            [ChatActionKinds.GoalSet] = "goal.set (args: goal key in goal and the proposed field values in changes)",
+        };
+
+    internal static void AppendActionContract(StringBuilder builder, string projectName, IReadOnlyList<string>? memberKinds = null)
     {
+        if (memberKinds is { Count: 0 })
+        {
+            builder.AppendLf("This turn has no typed action proposals. Answer in prose.");
+            return;
+        }
+
         builder.AppendLf("You cannot change the board yourself. To act, propose the action: after your answer, add one fenced block per action, opened with ```studio-action and holding one JSON object {\"kind\": \"...\", \"args\": {...}, \"rationale\": \"...\"}.");
-        builder.AppendLf("Allowed kinds: card.create (args: title, prompt, optional lane 0-backlog, 1-preparation or 2-ready, optional taskType, optional tags); card.move (args: card, lane 0-backlog, 1-preparation or 2-ready; a move to 6-completed is refused); card.continue (args: card, prompt, optional mode continue or steer); dossier.document (args: workbench); document.create (args: title, body as Markdown, optional summary, optional kind plan, decision, research, guide or story; creates a Draft document); document.publish (args: document id or key of a Draft); document.move (args: document id or key, to: a state of its kind).");
-        if (memberTurn)
-            builder.AppendLf($"Keep every proposal within project {projectName} and your role.");
+        var descriptions = (memberKinds ?? ChatActionKinds.All).Select(kind =>
+            memberKinds is not null && kind == ChatActionKinds.CardCreate
+                ? "card.create (args: title, prompt, optional taskType and tags; Backlog only)"
+                : ActionDescriptions[kind]);
+        builder.AppendLf($"Allowed kinds: {string.Join("; ", descriptions)}.");
+        if (memberKinds is not null)
+        {
+            builder.AppendLf($"Keep every proposal within project {projectName}. Put proposal details only in the fenced block. The Studio shows the coordinator's result.");
+        }
         else
             builder.AppendLf($"Every action acts in project {projectName}. The person approves each proposal and the Studio executes it; a Backlog card or a Draft document is created on one click and can be undone. Write a longer result (a plan, a comparison, a page) as a document.create Draft instead of a long reply.");
         builder.AppendLf("Never claim that an action happened, started, or succeeded. Say what you propose; the Studio shows the outcome.");

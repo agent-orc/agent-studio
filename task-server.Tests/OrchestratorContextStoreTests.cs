@@ -247,6 +247,7 @@ public sealed class OrchestratorContextStoreTests
             MemberRole = "Reviewer",
             RecipientReason = "handle",
             RunId = $"team-member:{workspace.WorkspaceId}:chat:project:Agent Studio:http_user",
+            Decisions = [new("DEC-AGT-1", "upward-only", "@lead", null)],
         };
         var turnsPath = "/api/v1/orchestrator-contexts/projects/Agent%20Studio/turns";
         using var replyResponse = await client.PostAsJsonAsync(turnsPath, new AppendOrchestratorContextTurnRequest(memberReply));
@@ -255,14 +256,15 @@ public sealed class OrchestratorContextStoreTests
         using var retry = await client.PostAsJsonAsync(turnsPath, new AppendOrchestratorContextTurnRequest(memberReply));
         retry.EnsureSuccessStatusCode();
         using var conflict = await client.PostAsJsonAsync(turnsPath,
-            new AppendOrchestratorContextTurnRequest(memberReply with { RunId = "changed-run-id" }));
+            new AppendOrchestratorContextTurnRequest(memberReply with { Decisions = [new("DEC-AGT-2", "upward-only", "@lead", null)] }));
         Assert.Equal(System.Net.HttpStatusCode.Conflict, conflict.StatusCode);
 
         var transcript = await client.GetFromJsonAsync<OrchestratorContextTranscriptResponse>(turnsPath);
         Assert.Equal(2, transcript!.Turns.Count);
         Assert.Null(transcript.Turns[0].MemberInstanceId);
         var saved = Assert.Single(transcript.Turns, turn => turn.Receipt is not null);
-        Assert.Equal(memberReply with { Receipt = null }, saved with { Receipt = null });
+        Assert.Equal(memberReply with { Receipt = null, Decisions = null }, saved with { Receipt = null, Decisions = null });
+        Assert.Equal(memberReply.Decisions!.ToArray(), saved.Decisions!.ToArray());
         Assert.Equal(user.TurnId, saved.Receipt!.UserTurnId);
         Assert.Equal(memberReply.Receipt!.Sources.ToArray(), saved.Receipt.Sources.ToArray());
         var contexts = await client.GetFromJsonAsync<OrchestratorContextListResponse>(

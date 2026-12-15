@@ -46,6 +46,10 @@ public sealed record OrchestratorChatTurnEvent(
     public string? Text { get; init; }
     public string? ReplyTurnId { get; init; }
     public string? Error { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ChatActionProposal>? Proposals { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ChatDecisionResponse>? Decisions { get; init; }
 }
 
 public sealed record OrchestratorChatTurnAccepted(string ContextKey, string TurnId, string Status);
@@ -82,6 +86,7 @@ public sealed class OrchestratorChatTurnStream
     private long _seq;
     private int _dropped;
     private string? _replyOpening;
+    private bool _memberTurn;
 
     internal OrchestratorChatTurnStream(string contextKey, string turnId, string projectName,
         Action<OrchestratorChatTurnEvent>? publish = null)
@@ -131,7 +136,11 @@ public sealed class OrchestratorChatTurnStream
         public void Dispose() => Ambient.Value = previous;
     }
 
-    internal void SetReplyOpening(string? opening) => _replyOpening = opening;
+    internal void SetReplyOpening(string? opening, bool memberTurn = false)
+    {
+        _replyOpening = opening;
+        _memberTurn = memberTurn;
+    }
 
     /// <summary>
     /// Map one <c>codex exec --experimental-json</c> stdout line to step and
@@ -167,6 +176,9 @@ public sealed class OrchestratorChatTurnStream
                 _drafts[itemId] = draft = new System.Text.StringBuilder();
             draft.Append(text);
         }
+        // A delta can split the opening fence from its payload. Member text is
+        // published after the complete message can be stripped.
+        if (_memberTurn) return;
         Append(OrchestratorChatTurnEventTypes.TextDelta, "Answer", itemId, CodexItemKinds.AgentMessage, null,
             opening is null ? text : $"{opening}\n\n{text}");
     }
@@ -182,7 +194,7 @@ public sealed class OrchestratorChatTurnStream
                 if (!string.IsNullOrWhiteSpace(item.Text)) _messages.Add(item.Text);
             }
             // CH-7: studio-action blocks become proposals on the stored reply.
-            var shown = ChatActionParser.StripForDisplay(item.Text);
+            var shown = ChatActionParser.StripForDisplay(item.Text, _memberTurn);
             if (!string.IsNullOrWhiteSpace(shown))
             {
                 if (Interlocked.Exchange(ref _replyOpening, null) is { } opening)
@@ -201,7 +213,7 @@ public sealed class OrchestratorChatTurnStream
             case "completed":
                 Append(OrchestratorChatTurnEventTypes.StepCompleted, item.StepLabel, item.Id, item.Kind,
                     item.Failed ? OrchestratorChatTurnStatus.Failed : OrchestratorChatTurnStatus.Completed,
-                    item.Kind == CodexItemKinds.Reasoning ? item.Text : null);
+                    !_memberTurn && item.Kind == CodexItemKinds.Reasoning ? item.Text : null);
                 break;
         }
     }
@@ -222,7 +234,7 @@ public sealed class OrchestratorChatTurnStream
     internal void MarkStoppedReplyStored() => StoppedReplyStored = true;
 
     /// <summary>Record the terminal state once. Later calls are ignored.</summary>
-    internal void Finish(string status, string? replyTurnId, string? error)
+    internal void Finish(string status, string? replyTurnId, string? error, OrchestratorChatTurn? memberReply = null)
     {
         var type = status switch
         {
@@ -247,6 +259,8 @@ public sealed class OrchestratorChatTurnStream
                 Status = status,
                 ReplyTurnId = replyTurnId,
                 Error = error,
+                Proposals = memberReply?.Proposals,
+                Decisions = memberReply?.Decisions,
             };
             _events.Add(terminal);
             _publish?.Invoke(terminal);
@@ -395,7 +409,7 @@ public sealed class OrchestratorChatTurnService : IDisposable
             if (stream.StoppedReplyStored)
                 stream.Finish(OrchestratorChatTurnStatus.Stopped, reply.Id, null);
             else if (string.IsNullOrEmpty(reply.ErrorMessage))
-                stream.Finish(OrchestratorChatTurnStatus.Completed, reply.Id, null);
+                stream.Finish(OrchestratorChatTurnStatus.Completed, reply.Id, null, reply.RunId is null ? null : reply);
             else
                 stream.Finish(OrchestratorChatTurnStatus.Failed, reply.Id, reply.ErrorMessage);
         }

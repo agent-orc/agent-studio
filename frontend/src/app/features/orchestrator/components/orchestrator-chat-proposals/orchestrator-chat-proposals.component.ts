@@ -1,7 +1,8 @@
+import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { TaskService } from '../../../../services/task.service';
-import type { ChatActionProposal, OrchestratorChatTurn } from '../../models/orchestrator.model';
+import type { ChatActionProposal, ChatDecision, OrchestratorChatTurn } from '../../models/orchestrator.model';
 import { contextSourceId, type OrchestratorContextSourceOption } from '../../models/orchestrator-context-source.model';
 import type { WatchPathEntry } from '../../../../models/task.model';
 import { OrchestratorChatDocumentDraftComponent, type ChatDocumentDraftState } from '../orchestrator-chat-document-draft/orchestrator-chat-document-draft.component';
@@ -86,6 +87,7 @@ export function visibleChatProposals(turns: readonly OrchestratorChatTurn[]): Ch
 })
 export class OrchestratorChatProposalsComponent {
   private readonly tasks = inject(TaskService);
+  private readonly http = inject(HttpClient);
 
   readonly turns = input.required<readonly OrchestratorChatTurn[]>();
   readonly contextKey = input.required<string | null>();
@@ -101,6 +103,9 @@ export class OrchestratorChatProposalsComponent {
   readonly addContext = output<OrchestratorContextSourceOption>();
 
   readonly proposals = computed(() => visibleChatProposals(this.turns()));
+  readonly decisions = computed(() => Array.from(new Map(
+    this.turns().flatMap(turn => (turn.decisions ?? []).map(decision => [decision.id, decision] as const)),
+  ).values()));
   readonly documentStates = computed(() => chatDocumentStates(this.turns()));
   /** Proposal id with a request in flight. */
   readonly busy = signal<string | null>(null);
@@ -209,6 +214,23 @@ export class OrchestratorChatProposalsComponent {
 
   errorFor(proposal: ChatActionProposal): string | null {
     return this.errors()[proposal.id] ?? proposal.error ?? null;
+  }
+
+  decisionHref(id: string): string {
+    return '#/decisions/' + encodeURIComponent(id);
+  }
+
+  resolve(decision: ChatDecision, choice: string): void {
+    if (this.busy()) return;
+    this.busy.set(decision.id);
+    this.clearError(decision.id);
+    this.http.post('/api/decision-records/' + encodeURIComponent(decision.id) + '/resolve-chat-proposal', { choice }).subscribe({
+      next: () => {
+        this.busy.set(null);
+        this.changed.emit();
+      },
+      error: (err) => this.fail(decision.id, err),
+    });
   }
 
   decide(proposal: ChatActionProposal, decision: ProposalDecision): void {

@@ -113,6 +113,14 @@ describe('orchestrator-side-sheet.util', () => {
       expect(sameOrchestratorChatTurns([turn], copy)).toBe(true);
     });
 
+    it('propagates a settled owner decision on an existing reply', () => {
+      const open = { id: 'DEC-AGT-1', mode: 'owner-only' as const, options: [{ id: 'reject', label: 'Reject' }] };
+      expect(sameOrchestratorChatTurns(
+        [{ ...turn, decisions: [open] }],
+        [{ ...turn, decisions: [{ ...open, options: null, choice: 'reject' }] }],
+      )).toBe(false);
+    });
+
     it('propagates real turn and nested metadata changes', () => {
       expect(sameOrchestratorChatTurns([turn], [{ ...turn, text: 'changed' }])).toBe(false);
       expect(sameOrchestratorChatTurns([turn], [{

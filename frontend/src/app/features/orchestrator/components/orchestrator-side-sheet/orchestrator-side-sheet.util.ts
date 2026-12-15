@@ -66,7 +66,7 @@ export type OptimisticOrchestratorChatTurn = OrchestratorChatTurn & {
  * and every Markdown host run again; Studio's task-reference hydrator then has
  * to replace the same AGT-* text with the same microcards, which is visible as
  * selective pill flicker. Compare the complete persisted turn contract so a
- * real text, metadata, token, error, or attachment change still propagates.
+ * real text, metadata, token, error, attachment or decision change still propagates.
  */
 export function sameOrchestratorChatTurns(
   previous: readonly OrchestratorChatTurn[],
@@ -86,7 +86,8 @@ export function sameOrchestratorChatTurns(
       && sameTokenUsage(left.tokenUsage, right.tokenUsage)
       && JSON.stringify(left.metadata ?? null) === JSON.stringify(right.metadata ?? null)
       && sameAttachments(left.attachments, right.attachments)
-      && JSON.stringify(left.proposals ?? null) === JSON.stringify(right.proposals ?? null);
+      && JSON.stringify(left.proposals ?? null) === JSON.stringify(right.proposals ?? null)
+      && JSON.stringify(left.decisions ?? null) === JSON.stringify(right.decisions ?? null);
   });
 }
 
