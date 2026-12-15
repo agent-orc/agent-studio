@@ -11,6 +11,7 @@ export interface ChangeRecordEntry {
   readonly actorKind: string;
   readonly actor: string;
   readonly change: { readonly objectKind: string } | null;
+  readonly effect?: { readonly state: 'measuring' | 'still-measuring' | 'closed' } | null;
 }
 
 /** "team-member" -> "Team member": a readable word for a record's slug. */
