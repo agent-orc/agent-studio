@@ -530,7 +530,9 @@ AgentStudio.Runner.CauseBreakerHostedService | Singleton | AgentStudio.Runner.Ca
 AgentStudio.Runner.CauseBreakerService | Singleton | AgentStudio.Runner.CauseBreakerService
 AgentStudio.Runner.ChatActionService | Singleton | AgentStudio.Runner.ChatActionService
 AgentStudio.Runner.ChatActionStore | Singleton | AgentStudio.Runner.ChatActionStore
+AgentStudio.Runner.ChatConfigurationChanges | Singleton | AgentStudio.Runner.ChatConfigurationChanges
 AgentStudio.Runner.ChatMemberGrounds | Singleton | AgentStudio.Runner.ChatMemberGrounds
+AgentStudio.Runner.ChatMemberProposals | Singleton | factory -> AgentStudio.Runner.ChatMemberProposals
 AgentStudio.Runner.ChatRecipientResolver | Singleton | AgentStudio.Runner.ChatRecipientResolver
 AgentStudio.Runner.CodexAppServerChatRuntime | Singleton | AgentStudio.Runner.CodexAppServerChatRuntime
 AgentStudio.Runner.CodingYieldAdvisor | Singleton | AgentStudio.Runner.CodingYieldAdvisor
@@ -813,6 +815,7 @@ AgentStudio.TeamMembers.ChangeImpactService | Singleton | AgentStudio.TeamMember
 AgentStudio.TeamMembers.Chronicler | Singleton | AgentStudio.TeamMembers.Chronicler
 AgentStudio.TeamMembers.DepartmentSources | Singleton | AgentStudio.TeamMembers.DepartmentSources
 AgentStudio.TeamMembers.DesignWalkCapture | Singleton | AgentStudio.TeamMembers.DesignWalkCapture
+AgentStudio.TeamMembers.DesignWalkHistory | Singleton | AgentStudio.TeamMembers.DesignWalkHistory
 AgentStudio.TeamMembers.FleetDiagnosisGrounds | Singleton | AgentStudio.TeamMembers.FleetDiagnosisGrounds
 AgentStudio.TeamMembers.FleetOperatorJournal | Singleton | AgentStudio.TeamMembers.FleetOperatorJournal
 AgentStudio.TeamMembers.FleetOperatorScope | Singleton | AgentStudio.TeamMembers.FleetOperatorScope
@@ -827,6 +830,7 @@ AgentStudio.TeamMembers.IFleetOperatorFacts | Singleton | AgentStudio.TeamMember
 AgentStudio.TeamMembers.ILineGuardianClassifier | Singleton | AgentStudio.TeamMembers.LineGuardianClassifier
 AgentStudio.TeamMembers.ISteeringProjectRevision | Singleton | AgentStudio.TeamMembers.GitSteeringProjectRevision
 AgentStudio.TeamMembers.ISteeringRevisionHistory | Singleton | AgentStudio.TeamMembers.GitSteeringRevisionHistory
+AgentStudio.TeamMembers.ITeamChatDecisionCoordinator | Singleton | factory -> AgentStudio.TeamMembers.ITeamChatDecisionCoordinator
 AgentStudio.TeamMembers.InstallationAssignmentFacts | Singleton | AgentStudio.TeamMembers.InstallationAssignmentFacts
 AgentStudio.TeamMembers.InstallationAssignmentModel | Singleton | AgentStudio.TeamMembers.InstallationAssignmentModel
 AgentStudio.TeamMembers.InstallationAssignments | Singleton | AgentStudio.TeamMembers.InstallationAssignments

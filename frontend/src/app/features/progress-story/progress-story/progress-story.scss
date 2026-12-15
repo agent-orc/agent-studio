@@ -67,3 +67,13 @@
 }
 
 .chapter__rail { display: flex; flex-direction: column; gap: var(--studio-spacing-3); }
+
+.walks { display: flex; flex-direction: column; gap: var(--studio-spacing-3); min-width: 0; }
+
+.walks__head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-spacing-1);
+  padding-bottom: var(--studio-spacing-2);
+  border-bottom: 1px solid var(--studio-border);
+}

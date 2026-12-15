@@ -305,6 +305,8 @@
 /api/projects/{projectName}/deploy/status	reachable	frozen	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/tenants	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deployment/summary	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
+/api/projects/{projectName}/design-walks	free	-	-	-
+/api/projects/{projectName}/design-walks/{walkId}/captures/{file}	free	-	-	-
 /api/projects/{projectName}/design/council	free	-	-	-
 /api/projects/{projectName}/design/council/{fileName}	free	-	-	-
 /api/projects/{projectName}/design/overview	free	-	-	-

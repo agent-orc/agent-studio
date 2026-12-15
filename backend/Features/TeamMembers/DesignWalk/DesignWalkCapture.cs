@@ -27,6 +27,38 @@ internal sealed partial class DesignWalkCapture(IConfiguration configuration)
 
     internal bool Published(string id) => File.Exists(Path.Combine(ArtifactRoot!, id, "walk-id"));
 
+    /// <summary>The published capture <c>&lt;view&gt;-&lt;theme&gt;.png</c> of a walk, or null when it is not kept.</summary>
+    internal string? CaptureFile(string id, string view, string theme)
+    {
+        if (!Path.IsPathFullyQualified(ArtifactRoot ?? "") || !WalkId().IsMatch(id) || !ViewName().IsMatch(view)
+            || !Themes.Contains(theme) || !Published(id))
+            return null;
+        var path = Path.Combine(ArtifactRoot!, id, view + "-" + theme + ".png");
+        return File.Exists(path) ? path : null;
+    }
+
+    /// <summary>Statements of the soft rules the walk's bundle carried; empty when the bundle is not kept.</summary>
+    internal IReadOnlyDictionary<string, string> SoftRuleStatements(string id)
+    {
+        if (!Path.IsPathFullyQualified(ArtifactRoot ?? "") || !WalkId().IsMatch(id))
+            return new Dictionary<string, string>();
+        var path = Path.Combine(ArtifactRoot!, id, "rules.md");
+        try
+        {
+            if (!File.Exists(path)) return new Dictionary<string, string>();
+            var rules = File.ReadAllText(path).Split("```design-rules", StringSplitOptions.None);
+            if (rules.Length != 2) return new Dictionary<string, string>();
+            return (JsonSerializer.Deserialize<WalkRule[]>(rules[1].Split("```", 2)[0], Json) ?? [])
+                .Where(rule => rule.Kind == "soft").DistinctBy(rule => rule.Id)
+                .ToDictionary(rule => rule.Id, rule => rule.Statement);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            SilentCatch.Note(ex, "Design walk rule statements could not be read.");
+            return new Dictionary<string, string>();
+        }
+    }
+
     internal DesignWalkInput? Read(string id)
     {
         if (!Published(id)) return null;
@@ -120,6 +152,9 @@ internal sealed partial class DesignWalkCapture(IConfiguration configuration)
 
     [GeneratedRegex(@"\A[a-z-]+\z", RegexOptions.CultureInvariant)]
     private static partial Regex ViewName();
+
+    [GeneratedRegex(@"\Adesign-walk-[0-9]{4}-[0-9]{2}-[0-9]{2}\z", RegexOptions.CultureInvariant)]
+    internal static partial Regex WalkId();
 }
 
 internal sealed record DesignWalkInput(IReadOnlyList<string> Views, IReadOnlyDictionary<string, string> SoftRules,

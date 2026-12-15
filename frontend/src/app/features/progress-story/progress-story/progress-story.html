@@ -56,6 +56,24 @@
         @else { No milestones for this filter. }
       </p>
     }
+
+    <section class="walks" data-testid="design-walks" aria-labelledby="design-walks-title">
+      <header class="walks__head">
+        <h2 class="chapter__title" id="design-walks-title">Design walks</h2>
+        <p class="progress__hint">Each Friday the Design lead reviews 18 views in both themes against the soft design rules. The team lead confirms the cards it proposes.</p>
+      </header>
+      @if (walks.error(); as error) {
+        <p class="progress__error" role="alert" data-testid="design-walks-error">{{ error }}</p>
+      } @else if (walks.walks(); as list) {
+        @for (walk of list; track walk.id) {
+          <app-design-walk-entry [walk]="walk" />
+        } @empty {
+          <p class="progress__empty" data-testid="design-walks-empty">No design walks yet. The first one appears after the Design lead's Friday walk.</p>
+        }
+      } @else {
+        <p class="progress__hint" role="status">Loading design walks…</p>
+      }
+    </section>
   } @else if (store.error(); as error) {
     <p class="progress__error" role="alert" data-testid="progress-error">{{ error }}</p>
     <button type="button" class="progress__retry" (click)="store.reload()">Try again</button>
