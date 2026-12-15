@@ -1,6 +1,7 @@
 using AgentStudio.TeamMembers;
 using AgentStudio.TestSupport;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
 using System.Text.Json;
 using Xunit;
 
@@ -69,9 +70,12 @@ public sealed partial class TeamMemberOccurrenceTests
             [new("taskboard", "light", "DR-13", "Board header stops before the right edge.")],
             new Dictionary<string, int> { ["DR-13"] = 1 }, null, null);
         var walk = new DesignWalkGrounds(id, images.Views, images.SoftRules.Keys.ToArray(), "Alpha", previous);
-        var prompt = DesignWalkSession.Prompt(walk, images);
+        var prompts = new RuntimePromptService(new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["PromptTemplates:OverridePath"] = _root }).Build(),
+            NullLogger<RuntimePromptService>.Instance);
+        var prompt = DesignWalkSession.Prompt(prompts, walk, images);
         Assert.Contains(previous.Findings[0].Region, prompt);
-        Assert.Contains("Studio design skill fixture", prompt);
+        Assert.EndsWith("Studio design skill (studio/design)\nStudio design skill fixture", prompt);
 
         var modelResponse = JsonSerializer.Deserialize<TeamMemberOccurrenceResponseV1>("""
             {"items":[],"designWalkFindings":[
