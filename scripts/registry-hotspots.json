@@ -348,9 +348,9 @@
     {
       "path": "docs/system/domains/frontend.md",
       "status": "measured-backlog",
-      "strategy": "Split frontend feature sections into linked domain pages with stable anchors; keep this map as the navigation entry.",
-      "lines": 1783,
-      "bytes": 122320
+      "strategy": "Move Decisions, shell navigation and route restoration, task detail and board behavior, and runtime monitoring into linked frontend domain pages. Move each feature's key code and verification references with it. Keep shared invariants and the navigation links in frontend.md, and preserve inbound section links.",
+      "lines": 1980,
+      "bytes": 135290
     },
     {
       "path": "docs/system/domains/magazine.md",
@@ -449,6 +449,13 @@
       "strategy": "Split by feature into contract pages beside it, linked from the field list and from docs/start/README.md, as AGT-4975 did with decision-record-versions.md. Next candidates are team changes, cost and Owner overrides. Keep IDs, the read API and the writer references here as the single entry point.",
       "lines": 275,
       "bytes": 18362
+    },
+    {
+      "path": "docs/design/README.md",
+      "status": "measured-backlog",
+      "strategy": "Move shell and route mappings, Work and task-detail designs, Context and Administration, Run, and shared token and hover behavior into linked design notes. Keep prototype launch links, data provenance, and Owner decisions in README.md.",
+      "lines": 211,
+      "bytes": 28825
     },
     {
       "path": "backend/Features/TeamMembers/TeamMembersRegistration.cs",
