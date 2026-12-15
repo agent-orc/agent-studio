@@ -6,6 +6,8 @@
 
 .prompts__layout { display: grid; grid-template-columns: auto 1px minmax(0, 1fr); gap: 0; flex: 1 1 auto; min-height: 0; overflow: hidden; }
 
+.prompts__layout--instructions { --prompt-admin-nav-width: 28rem; }
+
 .prompts__detail { min-height: 0; overflow: auto; @include m.thin-scroll; }
 
 .prompts__splitter { width: 1px; min-width: 1px; align-self: stretch; position: relative; z-index: 1; background: var(--studio-border); cursor: col-resize; outline: 0; touch-action: none; user-select: none; }

@@ -145,7 +145,7 @@
       }
       @case ('prompts') {
         @defer (on immediate) {
-        <app-prompt-admin-panel [projectName]="instructionsProjectName()" />
+        <app-prompt-admin-panel [workspaceInstructions]="true" [projectName]="instructionsProjectName()" />
         }
       }
       @case ('retention') {
