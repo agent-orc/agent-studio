@@ -30,12 +30,7 @@ import { TaskState } from './task.model';
  *  3. There is deliberately no second "short name" field. A short name is
  *     exactly what caused the reported defect — "Review" on the chip next to
  *     "Human review lane" on the Result header. One lane, one word.
- *
- * Casing note: the names below keep the wording each lane already shipped
- * with ("In Progress", "Post Processing"), because those strings are asserted
- * by e2e specs and printed in the committed lane-guide docs. Only
- * `5-human-review` changes, which is the defect the operator reported.
- * Normalising the whole set to sentence case is a separate, deliberate pass.
+
  */
 export interface LanePresentation {
   /** Canonical lane key this presentation describes. */
@@ -110,7 +105,7 @@ export const LANE_PRESENTATIONS: readonly LanePresentation[] = [
   lane(TaskState.CodeNotComplete, 'Code not complete',
     'The run stopped before it reached review.',
     'code-not-complete', '🚧', null),
-  lane(TaskState.AutoReview, 'Post Processing',
+  lane(TaskState.AutoReview, 'Auto review',
     'Automated review gates run here (orchestrator-owned).',
     'auto-review', '🤖', 'lane-4-auto-review'),
   lane(TaskState.Escalated, 'Escalated',
@@ -139,7 +134,7 @@ const LANE_ALIASES: readonly LanePresentation[] = [
   lane('2-ready-intake', 'Preparation',
     'Orchestrator intake is preparing this card for pickup.',
     'orchestrator-prep', '🛂', 'lane-2-ready'),
-  lane('4-review', 'Post Processing',
+  lane('4-review', 'Auto review',
     'Automated review gates run here (orchestrator-owned).',
     'auto-review', '🤖', 'lane-4-auto-review'),
   lane('1b-needs-human-review', 'Human review',

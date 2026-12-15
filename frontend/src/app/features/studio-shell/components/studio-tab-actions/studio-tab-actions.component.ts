@@ -33,6 +33,8 @@ export class StudioTabActionsComponent {
   readonly boardActionsVisible = input.required<boolean>();
   readonly groupByDossier = input.required<boolean>();
   /** The board filter panel (formerly the activity-bar Filters panel) and its active filter count. */
+  readonly boardQuery = input('');
+  readonly boardQueryChange = output<string>();
   readonly filtersOpen = input(false);
   readonly filterCount = input(0);
 

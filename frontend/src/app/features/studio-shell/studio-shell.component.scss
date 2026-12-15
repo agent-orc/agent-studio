@@ -1049,8 +1049,25 @@
 
 // Flex row so the board controls get even spacing; the projected wrapper is
 // block-level, so without this the buttons only had whitespace between them.
+.studio-viewbar__actions:has(.studio-board-actions) {
+  flex-shrink: 1;
+}
+
+.studio .studio-board-actions .studio-tab-action--primary {
+  min-height: var(--studio-action-height-sm);
+  padding-inline: var(--studio-spacing-2);
+  background: var(--studio-accent);
+  color: var(--studio-on-accent);
+
+  &:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--studio-accent) 88%, var(--studio-fg-strong));
+  }
+}
+
 .studio-board-actions {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: var(--studio-spacing-1);
 
