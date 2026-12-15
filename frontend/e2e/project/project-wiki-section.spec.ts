@@ -28,7 +28,7 @@ interface WikiTreeFixture {
 }
 
 const SCREENSHOT_DIR = (() => {
-  const fromEnv = process.env.PROJECT_WIKI_RESULTS_DIR;
+  const fromEnv = process.env.PROJECT_WIKI_RESULTS_DIR ?? process.env.JOB_RESULTS_DIR;
   if (fromEnv && fromEnv.trim()) return fromEnv;
   return path.resolve(__dirname, '..', '..', 'playwright-screenshots', 'project-wiki-section');
 })();
@@ -203,7 +203,7 @@ test.describe('Project detail - Knowledge section', () => {
     await expect(metaToggle).toHaveAttribute('aria-expanded', 'true');
     await expect(page.getByTestId('project-wiki-workspace-meta')).toBeVisible();
 
-    const firstFile = tree.locator('[data-testid^="project-wiki-file-"]').first();
+    const firstFile = tree.getByTestId(/^project-wiki-file-.*\.md$/).first();
     await expect(firstFile).toBeVisible({ timeout: 10_000 });
     await expect(tree.locator('[data-testid^="project-wiki-ratings-"]').first()).toBeVisible({ timeout: 10_000 });
 
@@ -283,6 +283,59 @@ test.describe('Project detail - Knowledge section', () => {
     await expect(page.getByTestId('project-wiki-viewer-empty')).toBeVisible();
   });
 
+  test('Wiki reader shows the page metadata and jumps to a section', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const pageErrors: string[] = [];
+    page.on('pageerror', error => pageErrors.push(error.message));
+    const wiki = `/#/projects/${slugFor(projectName)}/wiki`;
+    const relPath = 'concepts/parallel-task-execution.md';
+    await page.goto(wiki);
+    await expect(page.getByTestId('project-wiki-viewer-path')).toHaveText('start/README.md');
+
+    const search = page.getByRole('searchbox', { name: 'Search wiki' });
+    const toolbar = page.getByTestId('project-wiki-header');
+    await expect(toolbar.getByPlaceholder('Search wiki pages & text…')).toBeVisible();
+    await expect(search).toBeVisible();
+
+    const tree = page.getByRole('navigation', { name: 'Wiki tree' });
+    const folder = tree.getByTestId('project-wiki-chevron-concepts');
+    await expect(folder).toBeVisible();
+    await folder.click();
+    const file = tree.getByTestId(`project-wiki-file-${relPath}`);
+    await expect(file).toBeVisible();
+    await file.click();
+
+    await expect(page.getByRole('navigation', { name: 'Wiki breadcrumb' })).toContainText(relPath);
+    await expect(toolbar.getByRole('button', { name: 'New page' })).toBeVisible();
+    await expect(toolbar.getByRole('button', { name: 'Edit page' })).toBeVisible();
+    await expect(page.getByTestId('project-wiki-filter-kind')).toBeVisible();
+    const metadata = page.getByTestId('project-wiki-meta-panel');
+    await expect(metadata).toContainText('Page metadata');
+    await expect(metadata).toContainText(relPath);
+    await expect(metadata).toContainText('Revision');
+
+    const reader = page.getByTestId('project-wiki-viewer');
+    await expect(reader).toBeVisible();
+    const outline = page.getByRole('navigation', { name: 'On this page' });
+    const section = '6. Integration strategies';
+    await expect(outline.getByRole('button', { name: section, exact: true })).toBeVisible();
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await expect(page.locator('html')).toHaveAttribute('data-studio-theme', theme);
+      await page.screenshot({ path: path.join(SCREENSHOT_DIR, `wiki-reader-${theme}.png`), animations: 'disabled' });
+    }
+    await outline.getByRole('button', { name: section, exact: true }).click();
+    await expect(reader.getByRole('heading', { name: section, exact: true })).toBeInViewport();
+    await expect(outline.getByRole('button', { name: section, exact: true })).toHaveAttribute('aria-current', 'location');
+    expect(pageErrors).toEqual([]);
+
+    await page.getByTestId('project-wiki-tab-source').click();
+    await expect(outline).toHaveCount(0);
+    await page.getByTestId('project-wiki-tab-doc').click();
+    await expect(outline).toBeVisible();
+  });
+
   test('Filter narrows the document tree', async ({ page }) => {
     await page.goto(`/#/projects/${slugFor(projectName)}/wiki`);
     await expect(page.getByTestId('project-wiki-section')).toBeVisible({ timeout: 10_000 });
@@ -334,8 +387,9 @@ test.describe('Project detail - Knowledge section', () => {
     await expect(page.getByTestId('project-wiki-editor-shell')).toBeVisible({ timeout: 10_000 });
   });
 
-  test('Default page opens the page drift modal without starting a CLI', async ({ page }) => {
+  test('Wiki Overview opens the drift modal without starting a CLI', async ({ page }) => {
     await page.goto(`/#/projects/${slugFor(projectName)}/wiki`);
+    await page.getByTestId('project-wiki-overview-node').click();
     await expect(page.getByTestId('project-wiki-viewer-empty')).toBeVisible({ timeout: 10_000 });
 
     await page.getByTestId('project-wiki-drift-open-empty').click();
