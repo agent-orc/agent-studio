@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "id": "fleet-operator",
-  "revision": "2026.12.3",
-  "places": ["workspace"],
+  "revision": "2026.12.4",
+  "places": ["workspace", "project"],
   "title": "Fleet operator",
   "aspect": "operations",
   "kind": "team-member",

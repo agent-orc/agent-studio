@@ -30,11 +30,15 @@ restore_on_failure() {
 }
 trap restore_on_failure EXIT
 for pair in \
+  '../agy/agy-release.json etc/agent-host/agy-release.json 0644' \
+  '../agy/install-image-cli.sh usr/local/libexec/agent-runner-install-agy 0755' \
+  'systemd/30-agent-runner-agy.conf etc/systemd/system/agent-runner.service.d/30-agent-runner-agy.conf 0644' \
+  'systemd/30-agent-runner-agy.conf etc/systemd/system/agent-runner-review.service.d/30-agent-runner-agy.conf 0644' \
   'agent-runner-deploy usr/local/sbin/agent-runner-deploy' \
   'agent-runner-config-policy usr/local/libexec/agent-runner-config-policy' \
   'agent-runner-deps-closure.py usr/local/libexec/agent-runner-deps-closure' \
   'sudoers.d/agent-runner etc/sudoers.d/agent-runner'; do
-  read -r source target <<<"$pair"
+  read -r source target mode <<<"$pair"
   installed="$destination_root/$target"
   if [[ -e "$installed" || -L "$installed" ]]; then
     cp -a --parents "$installed" "$backup/"
@@ -42,9 +46,10 @@ for pair in \
   else
     printf 'rm -f -- %q\n' "$installed" >>"$rollback"
   fi
-  mode=0755
+  mode="${mode:-0755}"
   [[ "$source" != sudoers.d/* ]] || mode=0440
   # Rename from the destination directory so readers see a complete file.
+  [[ -d "$(dirname "$installed")" ]] || install -d -o root -g root -m 0755 "$(dirname "$installed")"
   candidate="$(mktemp "$(dirname "$installed")/.deploy-upgrade.XXXXXX")"
   install -o root -g root -m "$mode" "$asset_root/$source" "$candidate"
   mv -fT "$candidate" "$installed"

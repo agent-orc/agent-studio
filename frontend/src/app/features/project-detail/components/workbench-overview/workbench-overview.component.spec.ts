@@ -83,7 +83,7 @@ describe('WorkbenchOverviewComponent', () => {
     for (const key of Object.keys(localStorage)) {
       if (key.startsWith('dossier-overview:')) localStorage.removeItem(key);
     }
-    history.replaceState(null, '', '/#/workbenches');
+    history.replaceState(null, '', '/#/workbenches?view=list');
   });
 
   afterEach(() => {

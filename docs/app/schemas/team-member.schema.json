@@ -52,6 +52,10 @@
       "default": ["workspace"]
     },
     "maxPerPlace": { "type": "integer", "minimum": 1, "default": 1 },
+    "projectPlacementScope": {
+      "description": "Use the destination project as the project scope for project placements. Installation and workspace placements use scope.projects.",
+      "const": "destination"
+    },
     "title": { "type": "string", "minLength": 1, "maxLength": 80 },
     "aspect": {
       "enum": [

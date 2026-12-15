@@ -811,6 +811,7 @@ AgentStudio.TeamMembers.ChangeEffectService | Singleton | AgentStudio.TeamMember
 AgentStudio.TeamMembers.ChangeImpactService | Singleton | AgentStudio.TeamMembers.ChangeImpactService
 AgentStudio.TeamMembers.Chronicler | Singleton | AgentStudio.TeamMembers.Chronicler
 AgentStudio.TeamMembers.DepartmentSources | Singleton | AgentStudio.TeamMembers.DepartmentSources
+AgentStudio.TeamMembers.DesignWalkCapture | Singleton | AgentStudio.TeamMembers.DesignWalkCapture
 AgentStudio.TeamMembers.FleetDiagnosisGrounds | Singleton | AgentStudio.TeamMembers.FleetDiagnosisGrounds
 AgentStudio.TeamMembers.FleetOperatorJournal | Singleton | AgentStudio.TeamMembers.FleetOperatorJournal
 AgentStudio.TeamMembers.FleetOperatorScope | Singleton | AgentStudio.TeamMembers.FleetOperatorScope
@@ -1142,6 +1143,7 @@ Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.StudioData
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.OrganisationWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.ChangeEffectWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.ChroniclerWorker
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.DesignWalkWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Watcher.StallInterventionHostedService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Runner.OrphanReaperHostedService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Cli.CleanContextRetentionHostedService

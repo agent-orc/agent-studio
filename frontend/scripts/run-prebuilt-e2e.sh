@@ -34,7 +34,7 @@ if [[ -z "${PW_E2E_PROFILE:-}" ]]; then
       *run-host-enrollment.spec.ts*) PW_E2E_PROFILE=run-host ;;
       *cockpit-integration-matrix.spec.ts*) PW_E2E_PROFILE=demo ;;
       *dossier-decision-live.spec.ts*) PW_E2E_PROFILE=demo ;;
-      *studio-shell/increment3-*.spec.ts*) PW_E2E_PROFILE=demo ;;
+      *design-walk.spec.ts*|*studio-shell/increment3-*.spec.ts*) PW_E2E_PROFILE=demo ;;
       *owner-day-token-usage.spec.ts*) PW_E2E_PROFILE=owner-day ;;
       *subscription-week-real-receipts.spec.ts*) PW_E2E_PROFILE=owner-day ;;
       *owner-day-acceptance.spec.ts*) PW_E2E_PROFILE=owner-day ;;
@@ -87,6 +87,12 @@ fi
 if [[ "$(bash "${REPO_ROOT}/scripts/e2e-source-fingerprint.sh")" != "${CHECKOUT_SHA}" ]]; then
   echo 'Checkout contents changed during prebuild. Rerun after the edit settles.' >&2
   exit 3
+fi
+
+if [[ "${PW_E2E_PROFILE}" == demo && " $* " == *design-walk.spec.ts* ]]; then
+  npm --prefix "${FRONTEND_ROOT}" run ui:catalogue:build -- --base-href /catalogue/
+  mkdir -p "${FRONTEND_ROOT}/dist/frontend/browser/catalogue"
+  cp -R "${FRONTEND_ROOT}/dist/studio-ui-catalogue/browser/." "${FRONTEND_ROOT}/dist/frontend/browser/catalogue/"
 fi
 
 port_count=2

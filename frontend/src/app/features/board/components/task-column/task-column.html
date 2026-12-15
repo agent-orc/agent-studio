@@ -38,6 +38,7 @@
       </button>
     } @else {
     <div class="column"
+         [class.column--compact]="compact()"
          [class.column--dragover]="isDragOver"
          [class.column--archive]="isArchive()"
          [attr.data-testid]="'lane-' + state()"

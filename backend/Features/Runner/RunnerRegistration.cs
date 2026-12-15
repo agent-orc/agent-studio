@@ -41,6 +41,7 @@ internal static class RunnerRegistration
         registrations.AddSingleton<ChatActionService>();
         registrations.AddSingleton<ChatRecipientResolver>();
         registrations.AddSingleton<ChatMemberGrounds>();
+        registrations.AddSingleton<CodexAppServerChatRuntime>();
         registrations.AddSingleton<OrchestratorChatService>();
         registrations.AddSingleton<OrchestratorChatTurnService>();
         registrations.AddSingleton<OrchestratorRunner>(sp => new OrchestratorRunner(

@@ -24,8 +24,10 @@ unavailable.
 
 ## Update existing Linux hosts
 
-For a previous release, the operator installs the current helper and exact
-sudoers policy from a reviewed, root-owned release directory:
+For a previous release, the operator installs the current helper, exact
+sudoers policy, the [agy release pin](../../deploy/agy/agy-release.json), and
+Coding and Review systemd drop-ins from a reviewed, root-owned release
+directory:
 
 ```bash
 bash scripts/upgrade-agent-runner-deploy.sh --apply
@@ -33,28 +35,46 @@ sudo -l -U agent
 ```
 
 The bootstrap validates the policy with `visudo`, backs up replaced files in
-`/var/backups/agent-runner-deploy/`, and shares the promotion lock. It leaves
-services running. The networked deploy packages the helper and policy in its
-`agent_host` archive. Review and extract it into the root-owned release
-directory before bootstrapping the policy.
+`/var/backups/agent-runner-deploy/`, and shares the promotion lock. The
+networked deploy includes these assets in its `agent_host` archive. Review
+and extract it into the root-owned release directory before bootstrapping.
+On a Linux x86-64 host, onboarding runs the helper's root-only
+`--install-agy <runtime-user>` operation with the user that will run the
+service. The operation reads the installed pin, probes the staged binary as
+that user, and switches the agy launcher before onboarding activates the unit.
+Onboarding writes `AGY_CLI_DISABLE_AUTO_UPDATE=true` into the runner unit.
+Existing hosts take the same setting from the drop-ins when the agy update
+reloads systemd and restarts Coding and Review.
 
-Use **Update CLIs** on the physical host row. The host-owned action closes
-Coding and Review admission, waits for active slots to finish, stages the
-packages, and probes versions, authentication, and models as the runtime user.
-After those checks, it switches the launchers and restarts the services. The
-operator can use the exact helper command as the documented [root SSH
-fallback](remote-hosts.md#cli-versions-and-updates) after draining both
-roles and verifying zero active slots:
+Use **Update CLIs** on the physical host row after the runner has been
+updated to report native agy inventory. A reported agy version below
+`TaskServer:AgyCliTargetVersion` appears as **Update due**. The update request
+records the optional `agyTargetVersion` for hosts that advertise
+`toolchain:agy`. The runner reads that saved target, passes it to the helper,
+and checks the requested versions after restart before reporting success.
+Existing requests and hosts without this inventory continue to use the
+two-package update.
+
+The action closes Coding and Review admission, waits for active slots to
+finish, and stages the packages. Codex and Claude keep their version,
+authentication, and model probes. agy uses `--version` as the runtime user.
+After the checks, the helper switches the launchers and restarts the services.
+For the [root SSH fallback](remote-hosts.md#cli-versions-and-updates), drain
+both roles and verify zero active slots before running:
 
 ```bash
-sudo /usr/local/sbin/agent-runner-deploy update-clis 0.177.4 2.1.332
+sudo /usr/local/sbin/agent-runner-deploy update-clis 0.177.4 2.1.332 agy=1.5.30
 ```
 
-The helper adopts existing symlinks in `/usr/bin` and `/usr/local/bin`,
-including the historical `/opt/agent-cli/releases/codex-0.166.0/` launcher.
-It refuses regular wrapper files. If a running Review daemon lacks the
+The optional third argument must use `agy=<version>` and match the installed
+pin. The helper verifies the tarball's SHA-512 before extraction, stages it
+under `/opt/agent-cli/releases/agy-<version>/`, and points
+`/usr/local/bin/agy` at that release after the version probe. Omit the
+argument to leave agy untouched. The helper adopts existing symlinks in
+`/usr/bin` and `/usr/local/bin`, including the historical Codex emergency
+launcher. It refuses regular wrapper files and restores the previous
+launcher links if activation fails. If a running Review daemon lacks the
 restart guard, upgrade the runner after the drain, then retry the CLI update.
-Keep the guard in effect throughout the rollout.
 
 ## Replace images
 

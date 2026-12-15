@@ -2,7 +2,8 @@ import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from '@ang
 import { TaskService } from '../../../../services/task.service';
 import type { CliCompletionContract } from '../../models/cli.model';
 import type { CliType } from '../../../../models/task.model';
-import { cliTypeIcon, cliTypeLabel } from '../../../../services/format.util';
+import { cliTypeLabel } from '../../../../services/format.util';
+import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 
 /** Completion detection shown per CLI: a typed adapter is the wanted state, exit-based needs attention. */
@@ -20,7 +21,7 @@ export function completionDetectionStatus(typed: boolean): { tone: StatusTone; l
 @Component({
   selector: 'app-cli-contracts-panel',
   standalone: true,
-  imports: [StatusIndicatorComponent],
+  imports: [LoadingSurfaceComponent, StatusIndicatorComponent],
   templateUrl: './cli-contracts-panel.html',
   styleUrl: './cli-contracts-panel.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -52,6 +53,5 @@ export class CliContractsPanelComponent implements OnInit {
     });
   }
 
-  icon(t: CliType): string { return cliTypeIcon(t); }
   label(t: CliType): string { return cliTypeLabel(t); }
 }

@@ -22,8 +22,8 @@ const VIEWS = [
   { name: 'wiki', nav: 'wiki', prototype: '#wiki/folders', ready: 'project-wiki-tree' },
   { name: 'instructions', nav: 'instructions', prototype: '#instructions', ready: 'prompt-admin-panel' },
   { name: 'users', nav: 'users', prototype: '#users', ready: 'access-area' },
-  { name: 'installation', nav: 'installation', prototype: '#installation', ready: 'first-run-checklist' },
-  { name: 'settings', nav: 'settings', prototype: '#settings/models', ready: 'workspace-settings-overview' },
+  { name: 'installation', nav: 'installation', prototype: '#installation', ready: 'installation-overview' },
+  { name: 'settings', nav: 'settings', prototype: '#settings/models', ready: 'workspace-settings-models-panel' },
 ] as const;
 
 const WIDTHS = [1440, 390] as const;
@@ -79,15 +79,15 @@ test('Documents opens the board by state with kind filters and search; a card op
   await kinds.first().click();
 
   const title = (await board.locator('.document-title').first().innerText()).trim();
-  await board.getByRole('searchbox', { name: 'Search title or key' }).fill(title);
+  await board.getByRole('searchbox', { name: 'Search documents' }).fill(title);
   await expect(cards.first()).toContainText(title);
   expect(await cards.count()).toBeLessThanOrEqual(all);
   await board.locator('.document-title').first().click();
   await expect(page.getByTestId('workbench-viewer')).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId('studio-nav-documents')).toHaveAttribute('aria-current', 'page');
 
-  // The old route keeps the list view.
-  await page.goto('/#/workbenches');
+  // List remains available through its direct link.
+  await page.goto('/#/workbenches?view=list');
   await expect(page.getByTestId('workbench-overview')).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId('document-board')).toHaveCount(0);
 });
@@ -137,28 +137,22 @@ test('Users, Installation and Workspace settings are pages; the overlay routes f
   await expect(page.getByTestId('studio-view-title')).toHaveText('Users');
   await expect(page.getByTestId('workspace-settings-rail')).toHaveCount(0);
 
-  await nav(page, 'installation', 'first-run-checklist');
+  await nav(page, 'installation', 'installation-overview');
   expect(hash(page)).toBe('#/installation');
   await expect(page.getByTestId('studio-view-title')).toHaveText('Installation');
 
-  await nav(page, 'settings', 'workspace-settings-overview');
+  await nav(page, 'settings', 'workspace-settings-models-panel');
   expect(hash(page)).toBe('#/workspace/settings');
-  // Every former overlay section is a tab here or a page of its own.
-  const tabs = page.getByTestId('workspace-settings-rail').locator('button');
-  await expect(tabs).toHaveCount(15);
+  const tabs = page.getByTestId('workspace-settings-rail').getByRole('tab');
+  await expect(tabs).toHaveCount(6);
   await page.getByTestId('workspace-settings-rail-caps').click();
   await expect(page.getByTestId('cli-admin-panel')).toBeVisible({ timeout: 30_000 });
   expect(hash(page)).toBe('#/workspace/settings/caps');
-  await page.getByTestId('workspace-settings-rail-appearance').click();
+  await page.getByTestId('workspace-settings-group-appearance').click();
   await expect(page.getByTestId('appearance-settings')).toBeVisible();
-  for (const card of ['access', 'first-run', 'prompts']) {
-    await page.getByTestId('workspace-settings-rail-overview').click();
-    await expect(page.getByTestId(`workspace-settings-card-${card}`)).toBeVisible();
-  }
-
   for (const [from, to, item] of [
     ['#/workspace/settings/access', '#/users', 'users'],
-    ['#/workspace/settings/first-run', '#/installation', 'installation'],
+    ['#/workspace/settings/first-run', '#/installation/setup', 'installation'],
     ['#/workspace/settings/prompts', '#/instructions', 'instructions'],
     ['#/settings', '#/workspace/settings', 'settings'],
   ] as const) {

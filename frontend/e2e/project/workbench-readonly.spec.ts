@@ -224,6 +224,7 @@ test('article patterns drive the Dossier Explorer and isolated viewer in both th
   const workbenchesRow = page.getByTestId(`studio-explorer-project-workbenches-${project.name}`);
   await expect(workbenchesRow).toBeVisible();
   await workbenchesRow.click();
+  await page.getByRole('group', { name: 'Documents view' }).getByRole('button', { name: 'List' }).click();
   await expect(page.getByTestId(
     `workbench-overview-pattern-${project.name}-deck-icon-exploration`)).toHaveAttribute('data-pattern', 'ui');
   await expect(page.getByTestId(

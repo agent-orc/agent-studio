@@ -719,16 +719,19 @@ public sealed class RemoteRunnerDaemon
                             && item.Version == cliUpdate.CodexTargetVersion)
                         && advertised.Any(item =>
                             item.Key == AgentStudio.TaskServer.Contracts.CapabilityProtocol.CliExecution("claude")
-                            && item.Version == cliUpdate.ClaudeTargetVersion);
+                            && item.Version == cliUpdate.ClaudeTargetVersion)
+                        && (cliUpdate.AgyTargetVersion is null || advertised.Any(item =>
+                            item.Key == AgentStudio.TaskServer.Contracts.CapabilityProtocol.HostAgyInstallation
+                            && item.Version == cliUpdate.AgyTargetVersion));
                     if (cliUpdate.State == AgentStudio.TaskServer.Contracts.CliUpdateStates.Upgrading && targetsInstalled)
                     {
                         await _client.RecordCliUpdateResultAsync(
                             AgentStudio.TaskServer.Contracts.CliUpdateStates.Probing,
-                            "Replacement daemon found both target versions; login and model probes passed during staged activation.",
+                            "Replacement daemon found the requested CLI versions; login and model probes passed during staged activation.",
                             shutdown);
                         await _client.RecordCliUpdateResultAsync(
                             AgentStudio.TaskServer.Contracts.CliUpdateStates.Succeeded,
-                            "Replacement daemon reported both target versions after version, login, and model probes.",
+                            "Replacement daemon reported the requested CLI versions after version, login, and model probes.",
                             shutdown);
                         cliUpdateAttempted = false;
                     }
@@ -744,11 +747,11 @@ public sealed class RemoteRunnerDaemon
                                 AgentStudio.TaskServer.Contracts.CliUpdateStates.Upgrading,
                                 "Host is drained; starting the allowlisted pinned package update.",
                                 shutdown);
-                        var update = await ProcessRunner.RunAsync(
-                            "sudo",
-                            ["-n", "/usr/local/sbin/agent-runner-deploy", "update-clis",
-                                cliUpdate.CodexTargetVersion, cliUpdate.ClaudeTargetVersion],
-                            ct: shutdown);
+                        List<string> arguments = ["-n", "/usr/local/sbin/agent-runner-deploy", "update-clis",
+                            cliUpdate.CodexTargetVersion, cliUpdate.ClaudeTargetVersion];
+                        if (cliUpdate.AgyTargetVersion is { } agyTarget)
+                            arguments.Add($"agy={agyTarget}");
+                        var update = await ProcessRunner.RunAsync("sudo", arguments, ct: shutdown);
                         if (!update.Success)
                         {
                             await _client.RecordCliUpdateResultAsync(
@@ -757,6 +760,9 @@ public sealed class RemoteRunnerDaemon
                                 shutdown);
                         }
                     }
+                    if (cliUpdate.State is AgentStudio.TaskServer.Contracts.CliUpdateStates.Cancelled
+                        or AgentStudio.TaskServer.Contracts.CliUpdateStates.Failed)
+                        cliUpdateAttempted = false;
                     if (cliUpdate.State is AgentStudio.TaskServer.Contracts.CliUpdateStates.Draining
                         or AgentStudio.TaskServer.Contracts.CliUpdateStates.Ready
                         or AgentStudio.TaskServer.Contracts.CliUpdateStates.Upgrading

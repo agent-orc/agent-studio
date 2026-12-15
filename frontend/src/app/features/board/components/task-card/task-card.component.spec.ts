@@ -418,7 +418,9 @@ describe('TaskCardComponent (smoke)', () => {
       'var(--studio-card-compact-padding-block) var(--studio-card-compact-padding-inline)'
     );
     expect(findCssDeclaration('.task-card--compact', 'border-radius')).toBe('var(--studio-card-compact-radius)');
-    expect(findCssDeclarationWithSelectorParts(['.task-card--compact', '.task-card__title'], 'gap')).toBe('var(--studio-spacing-2)');
+    expect(host?.querySelector('[data-testid="task-card-key"]')).not.toBeNull();
+    expect(host?.querySelector('[data-testid="task-card-effective-model"]')).not.toBeNull();
+    expect(host?.querySelector('app-task-live-status')).toBeNull();
     expect(findCssDeclarationWithSelectorParts(['.task-card--compact', '.task-card__title'], 'font-size')).toBe('var(--studio-card-compact-title-size)');
   });
 

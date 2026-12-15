@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
-import { openProjectDirectory, openWorkspaceSettings } from '../helpers/studio-nav';
+import { selectWorkspaceSettingsSection, openProjectDirectory, openWorkspaceSettings } from '../helpers/studio-nav';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const EMPTY_GROUPED = {
@@ -117,7 +117,7 @@ async function openApp(page: Page): Promise<void> {
 
 async function openWorkspaces(page: Page): Promise<void> {
   await openWorkspaceSettings(page);
-  await page.getByTestId('workspace-settings-rail-workspaces').click();
+  await selectWorkspaceSettingsSection(page, 'security', 'workspaces');
   await expect(page.getByTestId('settings-workspaces')).toBeVisible();
 }
 

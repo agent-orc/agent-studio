@@ -270,7 +270,7 @@ for (const width of [1280, 390]) {
     await page.goto('/?includeFixtures=true#/board');
     await expect(page.getByTestId('studio-board')).toBeVisible();
     if (width === 390) await page.getByRole('combobox', { name: 'Board lane' })
-      .selectOption({ label: 'Post Processing' });
+      .selectOption({ label: 'Auto review' });
     const opener = page.getByTestId('batch-lane-indicator').first();
     await opener.click();
     const dialog = page.getByTestId('batch-panel');
@@ -314,7 +314,7 @@ test('F14: the lane pill and the panel lead with the red batch at 1280 light, 39
   for (const [width, theme] of [[1280, 'light'], [390, 'light'], [1280, 'dark']] as const) {
     await page.setViewportSize({ width, height: 850 });
     await page.evaluate(value => { document.documentElement.dataset['studioTheme'] = value; }, theme);
-    if (width === 390) await page.getByRole('combobox', { name: 'Board lane' }).selectOption({ label: 'Post Processing' });
+    if (width === 390) await page.getByRole('combobox', { name: 'Board lane' }).selectOption({ label: 'Auto review' });
     const pill = page.getByTestId('batch-lane-indicator').filter({ hasText: 'Demo App' }).first();
     await expect(pill).toBeVisible();
     const alert = pill.getByTestId('batch-lane-alert');
@@ -727,7 +727,7 @@ test('paused batch shows its ordered per-task handoff on the board', async ({ pa
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addStyleTag({ content: '.dialog__overlay { display: none !important; }' });
-  await page.getByRole('combobox', { name: 'Board lane' }).selectOption({ label: 'Post Processing' });
+  await page.getByRole('combobox', { name: 'Board lane' }).selectOption({ label: 'Auto review' });
   await card.scrollIntoViewIfNeeded();
   if (evidence) await page.screenshot({ path: nodePath.join(evidence, 'paused-batch-board-390.png') });
 });

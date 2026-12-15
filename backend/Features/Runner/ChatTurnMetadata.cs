@@ -3,6 +3,9 @@ namespace AgentStudio.Runner;
 /// <summary>Studio's wire adapter for the chat library's turn metadata contract.</summary>
 public sealed record ChatTurnMetadata
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Status { get; init; }
+
     public string? Model { get; init; }
     public string? Effort { get; init; }
     public string? ProviderThreadId { get; init; }

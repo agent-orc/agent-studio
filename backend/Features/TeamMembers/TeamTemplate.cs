@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using AgentStudio.Security;
 using AgentStudio.StudioData;
 
@@ -21,7 +22,9 @@ internal sealed record TeamTemplateRight(string Holder, string DecisionKind, str
 internal sealed record TeamTemplateShape(IReadOnlyList<TeamTemplateMember> Members,
     IReadOnlyList<TeamRelation> Relations, IReadOnlyList<TeamTemplateRight> Rights);
 
-internal sealed record TeamTemplate(int SchemaVersion, string Id, int Version, string Name, Guid SaveId, TeamTemplateShape Shape)
+internal sealed record TeamTemplate(int SchemaVersion, string Id, int Version, string Name, Guid SaveId, TeamTemplateShape Shape,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Purpose = null)
 {
     internal const string Root = "installation/team-templates/";
     internal TeamTemplateRef Reference => new(Id, Version);
@@ -52,7 +55,8 @@ internal sealed class TeamTemplateValidator : IStudioDataValidator
             if (!path.StartsWith(TeamTemplate.Root, StringComparison.Ordinal))
             {
                 var origin = TeamTemplateOrigin.Parse(content);
-                return Valid(origin.Template) && origin.Members.All(pair => pair.Key.Length > 0 && !string.IsNullOrWhiteSpace(pair.Value))
+                return (Valid(origin.Template) || ShippedTeamTemplates.Find(origin.Template) is not null)
+                    && origin.Members.All(pair => pair.Key.Length > 0 && !string.IsNullOrWhiteSpace(pair.Value))
                     && origin.Members.Values.Distinct(StringComparer.Ordinal).Count() == origin.Members.Count
                     ? null : "Invalid team template origin.";
             }
@@ -105,9 +109,12 @@ internal sealed class TeamTemplateValidator : IStudioDataValidator
             if (path.StartsWith(TeamTemplate.Root, StringComparison.Ordinal) && candidate.GetValueOrDefault(path) != content)
                 return new(path, "Published template versions are immutable. Add a new version file.");
         foreach (var (path, content) in candidate)
-            if (path.EndsWith("/team-template.json", StringComparison.Ordinal) && Matches(path)
-                && !candidate.ContainsKey(TeamTemplate.PathFor(TeamTemplateOrigin.Parse(content).Template)))
+        {
+            if (!path.EndsWith("/team-template.json", StringComparison.Ordinal) || !Matches(path)) continue;
+            var reference = TeamTemplateOrigin.Parse(content).Template;
+            if (ShippedTeamTemplates.Find(reference) is null && !candidate.ContainsKey(TeamTemplate.PathFor(reference)))
                 return new(path, "The team origin must identify a version in the template catalog.");
+        }
         return null;
     }
 }

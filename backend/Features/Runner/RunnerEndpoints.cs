@@ -542,7 +542,7 @@ public static class RunnerEndpoints
         // finishes. Step and text events go to the project's TaskHub group as
         // `orchestratorChatTurnEvent`; the events route replays a turn's
         // bounded in-memory log after a sequence number, and stop cancels the
-        // turn and kills the CLI process tree. Turns are not kept across a
+        // turn through its runtime. Turn handles are not kept across a
         // backend restart, so an earlier turn id answers 404, never running.
         static IResult StartContextTurn(
             string rawContextKey, SendOrchestratorChatRequest req, HttpContext ctx,
@@ -556,7 +556,10 @@ public static class RunnerEndpoints
             if (entry == null) return Results.NotFound(new { error = $"Unknown project '{key.ProjectId}'" });
             try
             {
-                var accepted = turns.Start(key.ProjectId!, entry.Path, req, ctx.Items["ClientId"] as string, key);
+                var clientId = ctx.Items["ClientId"] as string;
+                var sender = new ChatSessionSender(clientId,
+                    (ctx.Items[AccessSecurityMiddleware.HumanPrincipalItem] as HumanPrincipal)?.User.Id);
+                var accepted = turns.Start(key.ProjectId!, entry.Path, req, clientId, key, sender);
                 return Results.Accepted(value: new { contextKey = accepted.ContextKey, turnId = accepted.TurnId, status = accepted.Status });
             }
             catch (OrchestratorContextEnvelopeException exception)

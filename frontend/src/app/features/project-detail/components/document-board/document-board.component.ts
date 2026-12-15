@@ -1,5 +1,5 @@
 import { NgTemplateOutlet } from '@angular/common';
-import { ChangeDetectionStrategy, Component, ElementRef, afterNextRender, computed, effect, inject, input, output, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal } from '@angular/core';
 import { CountBadgeComponent } from '@studio/ui/components/count-badge/count-badge.component';
 import { DialogComponent } from '@studio/ui/components/dialog/dialog.component';
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
@@ -61,7 +61,6 @@ export class DocumentBoardComponent {
   readonly openDocument = output<WorkbenchOverviewItem>();
   readonly documentMoved = output<void>();
 
-  private readonly surface = viewChild.required<ElementRef<HTMLElement>>('surface');
   private readonly tags = inject(TagRegistryStore);
   private readonly now = inject(NowTickService).now;
   readonly readOnly = inject(PublicDemoModeService).readOnly;
@@ -72,7 +71,7 @@ export class DocumentBoardComponent {
   readonly stateTone = dossierStatusTone;
   readonly filtersExpanded = signal(false);
   readonly expandedGroup = signal<DocumentFilterGroup | null>(null);
-  readonly expandedArchive = signal<ReadonlySet<string>>(new Set());
+  readonly collapsedArchive = signal<ReadonlySet<string>>(new Set());
   readonly drag = signal<BoardCard | null>(null);
   readonly dropTarget = signal<BoardCell | null>(null);
   readonly move = signal<{ card: BoardCard; options: readonly DocumentStateOption[] } | null>(null);
@@ -100,7 +99,7 @@ export class DocumentBoardComponent {
       column: documentColumn(workbench),
       options: (workbench.kind ? this.kinds().get(kind)?.states : this.overview().unsetKindStates) ?? [],
       filters: { kind: [kind], area: areas, facet: tags.filter(tag => !areas.includes(tag)), owner: [workbench.owner ?? UNSET] },
-      area: areas.map(id => registry?.get(id)?.label ?? id).join(', ') || 'No area',
+      area: areas.map(id => registry?.get(id)?.label ?? id).join(', '),
       age: Number.isFinite(date) ? Math.max(0, Math.floor((this.now() - date) / DAY_MS)) : null,
       total: progress ? progress.totalCount - progress.missingCount : 0,
       done: progress?.terminalCount ?? 0,
@@ -109,32 +108,38 @@ export class DocumentBoardComponent {
   }));
   private readonly searched = computed(() => {
     const text = this.view.query().trim().toLowerCase();
-    return this.cards().filter(({ item: { workbench } }) =>
-      workbench.title.toLowerCase().includes(text) || (workbench.key ?? '').toLowerCase().includes(text));
+    return this.cards().filter(({ item: { workbench, projectName } }) =>
+      [workbench.title, workbench.key, workbench.entryPath, workbench.ownerTitle, workbench.owner,
+        workbench.kindLabel, workbench.summary, projectName].some(value => value?.toLowerCase().includes(text)));
   });
-  private readonly base = computed(() => this.searched().filter(card => !this.view.onlyCheck() || card.check));
+  private readonly base = computed(() => this.searched().filter(card =>
+    (!this.view.onlyCheck() || card.check) && (!this.view.onlyDecisions() || hasDecisions(card))));
+  readonly decisionCount = computed(() => this.searched().filter(card =>
+    hasDecisions(card) && (!this.view.onlyCheck() || card.check) && this.matches(card)).length);
+  readonly kindTotal = computed(() => this.base().filter(card => this.matches(card, 'kind')).length);
   readonly filtered = computed(() => this.base().filter(card => this.matches(card)));
   readonly unplaced = computed(() => this.filtered().filter(card => !card.column));
-  readonly checkCount = computed(() => this.searched().filter(card => card.check && this.matches(card)).length);
+  readonly checkCount = computed(() => this.searched().filter(card => card.check && (!this.view.onlyDecisions() || hasDecisions(card)) && this.matches(card)).length);
   readonly selectedChipCount = computed(() =>
     DOCUMENT_FILTER_GROUPS.reduce((count, group) => count + this.view.selection()[group].length, 0));
   readonly hasFilters = computed(() => !!this.view.query().trim() || this.view.onlyCheck()
-    || this.selectedChipCount() > 0);
+    || this.view.onlyDecisions() || this.selectedChipCount() > 0);
 
   readonly filterGroups = computed(() => {
     const labels: Record<DocumentFilterGroup, Map<string, string>> = {
-      kind: new Map([...this.kinds().values()].map(kind => [kind.id, kind.label])),
+      kind: new Map([...this.kinds().values()].map(kind => [kind.id, kind.label] as const)),
       area: new Map(),
       facet: new Map(),
       owner: new Map(),
     };
+    labels.kind.set(UNSET, 'Unclassified');
     for (const tag of this.tags.workspaceTags()) {
       if (tag.kind === 'area') labels.area.set(tag.id, tag.label);
       if (tag.kind === 'facet') labels.facet.set(tag.id, tag.label);
     }
     for (const card of this.cards()) {
       const { item: { workbench, projectName }, filters } = card;
-      labels.kind.set(filters.kind[0], workbench.kindLabel ?? labels.kind.get(filters.kind[0]) ?? workbench.kind ?? 'No kind');
+      labels.kind.set(filters.kind[0], workbench.kindLabel ?? labels.kind.get(filters.kind[0]) ?? workbench.kind ?? 'Unclassified');
       labels.owner.set(filters.owner[0], workbench.ownerTitle ?? workbench.owner ?? 'Unassigned');
       const registry = this.registries().get(projectName);
       for (const group of ['area', 'facet'] as const) {
@@ -198,7 +203,6 @@ export class DocumentBoardComponent {
     .map(cell => cell.rail ? 'var(--studio-rail-width)' : 'minmax(0, 1fr)').join(' '));
 
   constructor() {
-    afterNextRender(() => this.surface().nativeElement.focus({ preventScroll: true }));
     effect(() => {
       for (const project of new Set(this.overview().items.map(item => item.projectName))) this.tags.ensureProject(project);
     });
@@ -209,7 +213,7 @@ export class DocumentBoardComponent {
   }
 
   toggleArchive(row: string): void {
-    this.expandedArchive.update(current => {
+    this.collapsedArchive.update(current => {
       const next = new Set(current);
       if (next.has(row)) next.delete(row);
       else next.add(row);
@@ -304,4 +308,8 @@ export class DocumentBoardComponent {
   private inRow(card: BoardCard, row: string): boolean {
     return row === 'all' || card.filters.kind.includes(row);
   }
+}
+
+function hasDecisions(card: BoardCard): boolean {
+  return (card.item.workbench.openDecisionCount ?? 0) > 0;
 }

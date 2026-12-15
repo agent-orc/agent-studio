@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "id": "developer",
+  "revision": "2026.12.1",
+  "places": [
+    "workspace",
+    "project"
+  ],
+  "title": "Developer",
+  "aspect": "delivery",
+  "kind": "team-member",
+  "charter": "Implement one card in its worktree and deliver a verified result.",
+  "skills": [
+    {
+      "kind": "area-best-practice",
+      "id": "studio/angular",
+      "version": "^1.0.0"
+    },
+    {
+      "kind": "area-best-practice",
+      "id": "studio/dotnet",
+      "version": "^1.0.0"
+    },
+    {
+      "kind": "area-best-practice",
+      "id": "studio/design",
+      "version": "^1.0.0"
+    }
+  ],
+  "scope": {
+    "projects": [
+      "*"
+    ],
+    "areas": [
+      "delivery.cards"
+    ]
+  },
+  "attributes": {
+    "autonomy": "A0",
+    "riskAppetite": "low",
+    "thoroughness": 3,
+    "signalThreshold": 40
+  },
+  "operations": [
+    "observe"
+  ],
+  "model": {
+    "thinking": "medium"
+  },
+  "cadence": {
+    "report": "P7D",
+    "window": "P7D"
+  },
+  "triggers": [],
+  "budget": {
+    "tokensPerWeek": 0,
+    "sessionsPerWeek": 0,
+    "proposalsPerWeek": 0,
+    "draftCardsPerWeek": 0,
+    "minutesPerSession": 5
+  },
+  "report": {
+    "template": "department-v1",
+    "maxItems": 6,
+    "maxWords": 350
+  },
+  "floors": []
+}

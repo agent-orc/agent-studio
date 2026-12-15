@@ -47,6 +47,26 @@ public sealed class TeamMemberProposalLifecycleTests : IDisposable
     }
 
     [Fact]
+    public void Accepted_design_walk_proposal_passes_the_walk_id_to_the_created_card()
+    {
+        var walkId = DesignWalkCapture.Id(Now);
+        var fixture = Build(TaskStates.HumanReview);
+        var item = fixture.Items.Upsert("main", "design-1", "design-lead", "occ-walk",
+            Draft() with
+            {
+                Kind = TeamMemberItemKinds.Proposal,
+                DossierKey = fixture.Source.Key ?? fixture.Source.Id,
+                DraftCard = true,
+                DesignWalk = new(walkId, [walkId + "/taskboard-dark.png"], ["DR-13"]),
+            }, 0, Now);
+        var accepted = fixture.Lifecycle.Decide("main", item.Id, new("accepted"), Now);
+        var card = fixture.Scanner.FindJob(accepted.PromotedTaskKey!, fixture.TaskStore)!;
+        Assert.Equal(TaskStates.Preparation, card.State);
+        using var task = JsonDocument.Parse(File.ReadAllText(Path.Combine(card.FolderPath, "task.json")));
+        Assert.Equal(walkId, task.RootElement.GetProperty("triggeredBy").GetString());
+    }
+
+    [Fact]
     public void Promoted_teamMember_proposal_and_concept_slice_carry_the_summary_and_the_guide_sections()
     {
         var fixture = Build(TaskStates.HumanReview);

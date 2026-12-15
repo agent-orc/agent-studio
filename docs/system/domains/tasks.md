@@ -2481,6 +2481,10 @@ records the Owner's decisions for PT-14.
   decisions return `400 invalid-team-member-item-decision`. A retired team member or
   already closed item returns 409. Older accepted, rejected and resolved
   records project their reason and time from item history.
+  Weekly Design walk proposal items include optional `designWalk` evidence
+  with `triggeredBy`, `ruleIds` and `screenshots`. Acceptance uses the
+  reviewed concept's existing promotion ledger and copies the walk id into
+  the new card's `triggeredBy`. See the [walk bundle and report contract](../../operations/setup/presentation-capture.md#weekly-design-walk).
 - **Create and rename.** `POST {collection}` takes `roleId` and `place`, plus
   optional `displayName`, `handle`, `attributes`, `allowance`, `scope`,
   `reason` and `steeringConfirmation`. The workspace route takes its own

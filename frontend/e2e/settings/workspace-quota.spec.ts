@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { selectWorkspaceSettingsSection } from '../helpers/studio-nav';
 import path from 'path';
 import { api } from '../helpers/api';
 import { createJob } from '../helpers/jobs';
@@ -36,7 +37,7 @@ test('owner can inspect and edit a blocked workspace quota', async ({ page, requ
 
   await page.goto('/');
   await page.getByTestId('studio-nav-settings').click();
-  await page.getByTestId('workspace-settings-rail-workspaces').click();
+  await selectWorkspaceSettingsSection(page, 'security', 'workspaces');
   // The quota toggle renders once the settings view has read the workspace registry.
   const quotaToggle = page.getByTestId(`settings-workspace-quota-${workspaceId}`);
   await expect(quotaToggle).toBeVisible({ timeout: 30_000 });

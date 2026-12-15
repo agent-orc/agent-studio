@@ -1,0 +1,31 @@
+<section aria-labelledby="documents-wiki-title">
+  <header>
+    <h2 id="documents-wiki-title">Repository Wiki folders</h2>
+    <input #search type="search" aria-label="Search Wiki folders" placeholder="Search project or folder"
+           [value]="query()" (input)="query.set(search.value)" />
+  </header>
+  @if (catalogues.isLoading()) {
+    <app-loading-surface kind="list" label="Loading Wiki folders…" />
+  } @else {
+    @if (failures().length) {
+      <p role="status">Wiki folders could not be loaded for {{ failures().join(', ') }}.</p>
+    }
+    @if (rows().length) {
+      <table>
+        <thead><tr><th scope="col">Folder</th><th scope="col">Project</th><th scope="col">Files</th><th scope="col">Files with drift</th></tr></thead>
+        <tbody>
+          @for (row of rows(); track row.href) {
+            <tr>
+              <th scope="row"><a [href]="row.href">{{ row.path }}</a></th>
+              <td>{{ row.project }}</td>
+              <td>{{ row.files }}</td>
+              <td>{{ row.graded ? row.drift + ' of ' + row.graded + ' assessed' : 'Unassessed' }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    } @else if (!failures().length) {
+      <p role="status">{{ query().trim() ? 'No matching Wiki folders.' : 'No Wiki folders available.' }}</p>
+    }
+  }
+</section>

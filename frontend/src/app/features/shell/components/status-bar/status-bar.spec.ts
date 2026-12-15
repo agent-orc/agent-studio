@@ -217,7 +217,7 @@ describe('StatusBarComponent quota fallback entry', () => {
 // AGT-3589 (walkthrough F14): the footer read "review idle" while Post
 // Processing held ten cards, because it counted the auto-review queue.
 describe('StatusBarComponent review entry', () => {
-  it('counts the Post Processing cards that wait for review', async () => {
+  it('counts the Auto review cards that wait for review', async () => {
     await TestBed.configureTestingModule({
       imports: [StatusBarComponent],
       providers: [
@@ -243,7 +243,7 @@ describe('StatusBarComponent review entry', () => {
     expect(review.textContent).not.toContain('review idle');
     expect(fixture.componentInstance.reviewAttention()).toBe(true);
     expect(fixture.componentInstance.reviewTooltip()).toContain(
-      'Post Processing holds 10 cards: 10 waiting for review, 0 under review.');
+      'Auto review holds 10 cards: 10 waiting for review, 0 under review.');
   });
 
   it('keeps integration waits outside review attention', async () => {
@@ -267,7 +267,7 @@ describe('StatusBarComponent review entry', () => {
     expect(fixture.componentInstance.reviewTooltip()).toContain('3 waiting for integration');
   });
 
-  it('stays idle when Post Processing is empty', async () => {
+  it('stays idle when Auto review is empty', async () => {
     await TestBed.configureTestingModule({
       imports: [StatusBarComponent],
       providers: [

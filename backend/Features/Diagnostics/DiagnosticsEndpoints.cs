@@ -59,8 +59,12 @@ public static class DiagnosticsEndpoints
         // AGT-4651: largest long-lived collections per owner. Returns the
         // latest periodic census, or takes one when none has run yet or
         // ?fresh=true is given.
-        group.MapGet("/memory-footprint", (MemoryFootprintCensusService service, bool? fresh) =>
-            Results.Ok(fresh == true || service.Latest is null ? service.LogCensus() : service.Latest));
+        group.MapGet("/memory-footprint", async (MemoryFootprintCensusService service,
+            AgentStudio.Runner.CodexAppServerChatRuntime chatSessions, bool? fresh, CancellationToken ct) =>
+        {
+            var report = fresh == true || service.Latest is null ? service.LogCensus() : service.Latest;
+            return Results.Ok(report with { ChatSessions = await chatSessions.DiagnosticsAsync(ct) });
+        });
 
         group.MapGet("/log-location", (BackendFileLogSink sink) => Results.Ok(new
         {

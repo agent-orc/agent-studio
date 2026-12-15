@@ -1,4 +1,6 @@
 import { EnvironmentInjector, provideZonelessChangeDetection, runInInjectionContext, signal } from '@angular/core';
+import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -19,7 +21,7 @@ describe('StudioHeaderCockpit workspace quota', () => {
   const load = vi.fn();
   const reset = vi.fn();
   let workspaces: ReturnType<typeof signal<readonly RegistryWorkspaceListItem[]>>;
-  let activeWorkspaceName: ReturnType<typeof signal<string | null>>;
+  let projectWorkspaceId: ReturnType<typeof signal<string | null>>;
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -28,16 +30,18 @@ describe('StudioHeaderCockpit workspace quota', () => {
     TestBed.configureTestingModule({
       providers: [
         provideZonelessChangeDetection(),
+        provideHttpClient(),
+        provideHttpClientTesting(),
         { provide: WorkspaceQuotaBoardState, useValue: { load, reset } },
         { provide: UsageCockpitService, useValue: { connect: vi.fn(), setWorkspace: vi.fn(), snapshot: signal(null), readFailed: signal(false) } },
         { provide: ShellAccessService, useValue: { operator: () => true } },
       ],
     });
     workspaces = signal<readonly RegistryWorkspaceListItem[]>([]);
-    activeWorkspaceName = signal<string | null>(null);
+    projectWorkspaceId = signal<string | null>(null);
     runInInjectionContext(TestBed.inject(EnvironmentInjector), () => {
       const host: StudioHeaderHost = {
-        registryWorkspaces: workspaces, activeWorkspaceName,
+        registryWorkspaces: workspaces, projectWorkspaceId,
         activeProjectName: signal(null), knownProjectNames: signal([]),
       };
       return new StudioHeaderCockpit(host);
@@ -64,7 +68,7 @@ describe('StudioHeaderCockpit workspace quota', () => {
     TestBed.tick();
     load.mockClear();
 
-    activeWorkspaceName.set('Workspace B');
+    projectWorkspaceId.set('ws-b');
     TestBed.tick();
     expect(load).toHaveBeenCalledExactlyOnceWith('ws-b');
 
@@ -75,7 +79,7 @@ describe('StudioHeaderCockpit workspace quota', () => {
     TestBed.tick();
     expect(load).toHaveBeenCalledTimes(1);
 
-    activeWorkspaceName.set(null);
+    projectWorkspaceId.set(null);
     TestBed.tick();
     expect(load).toHaveBeenLastCalledWith('ws-a');
   });

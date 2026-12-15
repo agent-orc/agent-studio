@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { selectWorkspaceSettingsSection } from '../helpers/studio-nav';
 import type { Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -14,7 +15,7 @@ import { setTheme } from '../helpers/theme';
  */
 async function openWorkspacesSection(page: Page): Promise<void> {
   await page.getByTestId('studio-nav-settings').click();
-  await page.getByTestId('workspace-settings-rail-workspaces').click({ timeout: 10_000 });
+  await selectWorkspaceSettingsSection(page, 'security', 'workspaces', { timeout: 10_000 });
 }
 
 test.describe('Settings — Workspaces section (F47)', () => {

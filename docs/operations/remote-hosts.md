@@ -513,9 +513,10 @@ npx playwright install --with-deps chromium
 
 ## CLI versions and updates
 
-Execution Hosts lists Codex CLI and Claude Code with their installed version,
-resolved executable path, and the age of the host check. Targets are owned by
-the Task Server release. A host below target shows **Update due**. A model whose
+Execution Hosts lists Codex CLI, Claude Code, and any agy installation
+reported by a managed Linux host. Each row has the installed version, the
+launcher path, and the age of the host check. Targets are owned by the Task
+Server release. A host below target shows **Update due**. A model whose
 minimum is newer than the host CLI stays visible but disabled with an explicit
 message, for example `needs codex-cli ≥ 0.153 (host has 0.144.1)`.
 
@@ -523,17 +524,19 @@ Choose **Update CLIs** on the host. Claim admission closes immediately, active
 runs and reviews drain without interruption, and the row shows active slots and
 elapsed drain time. You can cancel before activation. At zero active slots the
 Coding daemon calls the fixed `agent-runner-deploy update-clis` allowlist entry.
-The helper can install only the pinned Codex and Claude packages, probes version,
-login status, and models in staging, switches atomically, and restores the old
-prefix if activation fails. Success and failure are host events. Drift produces
+The helper stages the pinned Codex and Claude packages and probes their
+versions, login status, and models. For an update with an agy target, it also
+verifies the pinned tarball and probes `agy --version`. It switches the
+launchers after the probes and restores the previous links if activation fails. Success and failure are host events. Drift produces
 one feed alarm after more than one hour.
 
-The rollout targets are Codex CLI `0.177.4` and Claude Code `2.1.332`. Follow the [CLI rollout runbook](cli-rollout.md).
+The rollout targets are Codex CLI `0.177.4`, Claude Code `2.1.332`, and agy
+`1.5.30`. Follow the [CLI rollout runbook](cli-rollout.md).
 
 1. On the central run host, deploy the updated Task Server target and host
    hardening assets, then use **Update CLIs**. The managed action drains both
    `agent-runner.service` and `agent-runner-review.service` before activating
-   both CLIs and restarting the units. Active attempts finish during the drain.
+   the requested CLIs and restarting the units. Active attempts finish during the drain.
 2. Build the pinned review image through the networked deploy for each
    review container. Drain its review claims (`studio-op host drain
    <client-id>`) and wait until `studio-op host status <client-id>` reports

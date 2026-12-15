@@ -53,6 +53,10 @@ curl --disable --fail --silent --show-error --location \
 printf '%s  %s\n' "$sha512" "$scratch/agy.tar.gz" | sha512sum -c -
 tar -xzf "$scratch/agy.tar.gz" -C "$scratch" antigravity
 install -m 0755 "$scratch/antigravity" "$bin_dir/agy"
+# Host deployment probes the staged binary separately as the runtime user.
+if [ "${3:-}" = --stage-only ]; then
+    exit 0
+fi
 observed=$(HOME="$scratch" "$bin_dir/agy" --version)
 printf '%s\n' "$observed"
 if [ "$observed" != "$version" ]; then

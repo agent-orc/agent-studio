@@ -177,6 +177,7 @@
     <EmbeddedResource Include="Policies\team-members\dispatcher.*.v1.json" LogicalName="Policies.team-members.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Policies\team-members\developer.role.v1.json" LogicalName="Policies.team-members.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Policies\team-members\*.team-member.json" LogicalName="Policies.team-members.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Policies\team-templates\*.json" LogicalName="Policies.team-templates.%(Filename)%(Extension)" />
     <!-- Instructions family (AGT-4787): owner team members of skills, agent docs and charters. -->
     <EmbeddedResource Include="Policies\instructions\instruction-owners.v1.json" LogicalName="Policies.instructions.instruction-owners.v1.json" />
     <EmbeddedResource Include="..\docs\app\templates\article-document-v3.html"

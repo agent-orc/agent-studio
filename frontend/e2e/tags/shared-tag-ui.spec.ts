@@ -52,7 +52,7 @@ test('a failed project registry preserves saved tags until a successful reload',
   });
   const failed = page.waitForResponse(response => response.url().includes('/tags') && response.status() === 503,
     { timeout: 60_000 });
-  await page.goto(`/#/projects/${slug(project)}/workbenches`,
+  await page.goto(`/#/projects/${slug(project)}/workbenches?view=list`,
     { waitUntil: 'domcontentloaded', timeout: 45_000 });
   await failed;
   const filters = page.getByTestId('workbench-overview').getByTestId('shared-tag-filters');
@@ -99,7 +99,7 @@ test('area and facet selection follows board, Dossier list and wiki at desktop a
   await expect(areaSelect).toHaveValue('execution-and-runner');
   await page.screenshot({ timeout: 30_000, path: path.join(resultsDir, 'tag-ui-board-desktop--mocked.png') });
 
-  await page.evaluate(projectSlug => { window.location.hash = `#/projects/${projectSlug}/workbenches`; }, slug(project));
+  await page.evaluate(projectSlug => { window.location.hash = `#/projects/${projectSlug}/workbenches?view=list`; }, slug(project));
   const dossier = page.getByTestId('workbench-overview');
   await expect(dossier).toBeVisible({ timeout: 30_000 });
   await expect(dossier.getByTestId('shared-area-filter')).toHaveValue('execution-and-runner');
@@ -129,7 +129,7 @@ test('area and facet selection follows board, Dossier list and wiki at desktop a
   await page.evaluate(() => document.documentElement.setAttribute('data-studio-theme', 'dark'));
   await page.screenshot({ timeout: 30_000, path: path.join(resultsDir, 'tag-ui-wiki-phone-dark--mocked.png') });
   await page.evaluate(() => document.documentElement.setAttribute('data-studio-theme', 'light'));
-  await page.evaluate(projectSlug => { window.location.hash = `#/projects/${projectSlug}/workbenches`; }, slug(project));
+  await page.evaluate(projectSlug => { window.location.hash = `#/projects/${projectSlug}/workbenches?view=list`; }, slug(project));
   await expect(dossier).toBeVisible({ timeout: 30_000 });
   await page.screenshot({ timeout: 30_000, path: path.join(resultsDir, 'tag-ui-dossiers-phone--mocked.png') });
   await page.evaluate(() => document.documentElement.setAttribute('data-studio-theme', 'dark'));

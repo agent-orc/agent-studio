@@ -1,6 +1,7 @@
 import { DestroyRef, Injectable, computed, effect, inject, signal } from '@angular/core';
 import { GroupedJobsResponse, GroupedJobs, TaskInfo, taskDependencyKey } from '../../../models/task.model';
 import { TaskService } from '../../../services/task.service';
+import { shortModelName } from '../../../services/format.util';
 import { ClientService } from '../../../services/client.service';
 import { TagRegistryStore } from '../../../services/tag-registry.store';
 import { projectIdentity } from '../../../services/project-identity.util';
@@ -215,12 +216,17 @@ export class BoardFiltersService {
     const matchesQuery = (j: TaskInfo) => {
       if (!query) return true;
       const haystack = [
-        j.title, j.id, j.projectName, j.agent,
+        j.title, j.id, j.key, j.displayKey, j.projectName, j.agent,
         j.model ?? '', j.cliType ?? '', j.sessionName ?? '', j.state,
         j.ownerClientId ?? '', j.phase ?? '', j.taskType ?? '',
         ...(j.tags ?? []),
       ].join(' ').toLowerCase();
-      return haystack.includes(query);
+      if (haystack.includes(query)) return true;
+      const models = [j.quotaFallback?.model, j.execution?.model, j.model,
+        this.clientService.resolve(j.ownerClientId)?.defaultModel];
+      return models.some(model => model && (
+        model.toLowerCase().includes(query) || shortModelName(model).toLowerCase().includes(query)
+      ));
     };
     const filterJobs = (jobs: TaskInfo[]) => jobs.filter(j => {
       if (active.size > 0 && !active.has(j.projectName)) return false;

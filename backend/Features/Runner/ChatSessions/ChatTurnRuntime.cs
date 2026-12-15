@@ -1,0 +1,52 @@
+using AgentStudio.Orchestrator;
+
+namespace AgentStudio.Runner;
+
+/// <summary>Trusted host-side facts for a provider-terms and sign-in ownership decision.</summary>
+public sealed record ChatSessionAdmission(
+    string CliType, string Runtime, string Model, string StudioProfile,
+    string? ClientId, string? AuthenticatedUserId);
+
+/// <summary>
+/// A sign-in approved for the exact admission request. The binding id must be unique
+/// to the sender and credential, and must change if the home is reassigned.
+/// The home must contain only that sign-in's Codex configuration and credentials.
+/// </summary>
+public sealed record ChatSessionSignIn(string BindingId, string CodexHome);
+
+/// <summary>
+/// The provider-terms allow-list supplies this service once the owner records the
+/// decision. A missing service or a null decision leaves execution on one-shot.
+/// Client attribution alone is insufficient to establish sign-in ownership.
+/// </summary>
+public interface IChatSessionAdmission
+{
+    ChatSessionSignIn? Resolve(ChatSessionAdmission request);
+}
+
+public sealed record ChatSessionSender(string? ClientId, string? AuthenticatedUserId);
+
+/// <summary>Server-resolved member context for a chat turn.</summary>
+public sealed record ChatSessionMember(string InstanceId, string Instructions);
+
+internal sealed record ChatRuntimeTurn(
+    string CliType, string Model, string? ThinkingLevel, string WorkingDirectory,
+    string Project, string WatchPath, string ContextKey, string Prompt, string Preamble,
+    string Grounds, string Continuity, string UserText,
+    IReadOnlyList<OrchestratorChatAttachment>? Attachments = null,
+    OrchestratorChatTurnStream? Stream = null, ChatSessionMember? Member = null);
+
+internal interface IChatTurnRuntime
+{
+    Task<OrchestratorDecisionResult> RunAsync(ChatRuntimeTurn turn, CancellationToken ct);
+}
+
+internal sealed class OneShotChatTurnRuntime(OrchestratorRunner runner) : IChatTurnRuntime
+{
+    public Task<OrchestratorDecisionResult> RunAsync(ChatRuntimeTurn turn, CancellationToken ct)
+        => string.Equals(turn.CliType, CliTypes.Codex, StringComparison.OrdinalIgnoreCase)
+            ? runner.DecideCodexAsync(turn.Prompt, turn.Model, turn.ThinkingLevel, turn.WorkingDirectory,
+                ct, turn.Project, turn.WatchPath)
+            : runner.DecideWithCliAsync(turn.CliType, turn.Prompt, turn.Model, turn.ThinkingLevel,
+                turn.WorkingDirectory, ct);
+}

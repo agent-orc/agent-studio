@@ -989,10 +989,12 @@ occur. It is not a claim about tunnel transfer time.
 ## Key Code
 
 - `frontend/src/app/features/board/`: kanban lanes, task cards, project tabs,
-  filters, and task creation. Post Processing cards project the live
-  auto-review status snapshot into a compact current-step or elapsed-wait
-  indicator; the lane header reconciles those visible cards as active versus
-  waiting, with machine-lock gate queueing remaining a distinct waiting state.
+  filters, and task creation. The Taskboard view bar filters by card key,
+  title or model using the existing board query and opens the create dialog
+  through New card. Lane cards show the key, project, age, title, model and a
+  current reason when available. Auto review uses a current-step or
+  elapsed-wait indicator. The lane header reconciles active and waiting cards,
+  with machine-lock gate queueing remaining a distinct waiting state.
   The status bar counts only queued or stalled review attempts as review
   attention; passed reviews waiting for delivery integration have a separate
   count. The create dialog treats a model as pinned only after a user choice
@@ -1270,9 +1272,8 @@ occur. It is not a claim about tunnel transfer time.
   operator kill switch does not revoke those capabilities; the destination
   policy and local process permission still apply to each asset request.
 - `frontend/src/app/features/project-detail/components/workbench-viewer/` is the
-  isolated Dossier host. The workspace-wide `#/workbenches` overview and
-  project-scoped `#/projects/<project>/workbenches` overview share one ordered
-  projection: decision-pending items sort by open gate count, active items sort
+  isolated Dossier host. The List view of the workspace `#/workbenches` and
+  project `#/projects/<project>/workbenches` routes uses one ordered projection: decision-pending items sort by open gate count, active items sort
   by latest movement, and discarded and completed history remain separate.
   The compact toolbar keeps search, Created, Review, Area, searchable Tag,
   sort, direction and Reset together. Search filters the visible key, title,
@@ -1440,8 +1441,17 @@ occur. It is not a claim about tunnel transfer time.
   the configurable `Workbenches:ReviewDueDays` threshold (90 by default), or
   when all related cards entered Completed after the recorded review.
 
-  Documents offers List and Board in both the workspace and project overview.
-  `GET /api/workbenches` (optionally scoped by `project`) adds ordered
+  Documents opens Board by default on both overview routes and reads the
+  workspace catalogue from `GET /api/workbenches` without `project`. The
+  Documents sidebar item opens the workspace route even from a selected project.
+  `?view=list` opens List, which passes `project` only on a project route.
+  Existing `?dossier=…` links still open List when no explicit view or
+  `board` parameter is set. Existing `?board=…` filters still open Board.
+  `?view=wiki` lists folders from the accessible projects' Wiki trees and
+  links to their existing project Wiki routes. View and filter query values
+  can coexist. This uses the existing catalogue and Wiki endpoints.
+
+  `GET /api/workbenches` returns ordered
   `columns` entries with `id` and `label`, ordered `kinds` with `id`,
   `label`, and `states`, and `unsetKindStates` for documents without a kind.
   Both state lists use the detail route's `state`, `label`, `column`, and
@@ -1450,10 +1460,12 @@ occur. It is not a claim about tunnel transfer time.
   `decided` still the default for older descriptors. Board cards use the
   catalogue's stored column and count existing card references
   (`documentation.totalCount - documentation.missingCount`), with
-  `documentation.terminalCount` as completed. Archived starts collapsed.
-  Rows by kind mark unused cells, and a single kind filter uses that kind's state
-  labels on column headers. Chip counts apply search, Only check, and the other
-  chip groups. Choices within a group are alternatives.
+  `documentation.terminalCount` as completed. Archived opens expanded and can
+  be collapsed. Rows by kind mark unused cells, and a single kind filter uses
+  that kind's state labels on column headers. Type chip counts apply search,
+  Decisions, Only check and the other chip groups. Choices within a group are
+  alternatives. The board saves the Decisions filter as `decisions=1`
+  inside the packed `board` query.
 
   Drops and the card's state button use the viewer's reason form and existing
   `POST /api/projects/{projectName}/workbenches/{id}/state`. The form sends the
@@ -1577,17 +1589,20 @@ occur. It is not a claim about tunnel transfer time.
   project a repo-relative path belongs to. Unresolved paths stay plain text.
 - `frontend/src/app/features/polling/`: bounded polling services for detail
   panes and runtime data.
-- `frontend/src/app/features/shell/components/workspace-overlays/`: the
-  Workspace settings page and the pages split off it (AGT-5022). Access, First
-  run and Prompts are the Users (`#/users`), Installation (`#/installation`) and
-  Instructions (`#/instructions?project=<slug>`, the project chosen with the
-  header picker) pages; `WorkspaceOverlaysService` forwards their former
-  `#/workspace/settings/<section>` routes there, query kept. The other sections
-  are tabs of the Workspace settings page, the single navigation surface for CLI
-  Management, token usage, visual evidence, and the workspace
-  summary. It does not own project onboarding or a project-source catalogue.
-  Legacy CLI-admin and usage links resolve to the CLI Management section at
-  `#/workspace/settings/caps`.
+- `frontend/src/app/features/shell/components/workspace-overlays/` owns
+  Workspace settings and the page routes for Users, Installation and
+  Instructions. `#/workspace/settings` opens Models and CLIs. The Quota and
+  Guardrails tab at `#/workspace/settings/guardrails` shows provider windows,
+  usage caps and pacing. `#/workspace/settings/notifications` links to the
+  Operator feed. The remaining groups are Review and Automation, Security and
+  T2, and Appearance and Shortcuts. Existing
+  section URLs, including `#/workspace/settings/caps` for the full CLI
+  Management panel, continue to open their original content.
+  `#/installation` opens the installation overview. Its First-run checklist
+  opens at `#/installation/setup`, where
+  `WorkspaceOverlaysService` forwards `#/workspace/settings/first-run`.
+  The former Access and Prompts routes still forward to `#/users` and
+  `#/instructions?project=<slug>` with their query state preserved.
 - The Access destination, the Users page at `#/users` (formerly `#/workspace/settings/access`, which forwards)
   (`frontend/src/app/features/access/`) is the one Access area. It shows users
   with their role bindings, groups, service accounts (API tokens included, as

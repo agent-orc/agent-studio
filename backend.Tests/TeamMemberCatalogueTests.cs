@@ -19,7 +19,7 @@ public sealed class TeamMemberCatalogueTests
 {
     private static readonly string[] StarterIds =
     [
-        "area-warden", "budget-steward", "card-steward", "chief-of-staff", "chronicler", "cost-controller", "deployment-hosting", "design-lead", "documentation-editor", "fleet-operator", "historian", "improvement-scout", "operations-warden", "organisation", "packer", "people-partner",
+        "area-warden", "budget-steward", "card-steward", "chief-of-staff", "chronicler", "cost-controller", "deployment-hosting", "design-lead", "developer", "documentation-editor", "fleet-operator", "historian", "improvement-scout", "operations-warden", "organisation", "packer", "people-partner",
         "presenter", "product-manager", "production-lead", "quality-lead", "queue-keeper", "reliability-engineer", "review-lead", "security-officer", "steering", "surveyor",
     ];
 
@@ -61,14 +61,14 @@ public sealed class TeamMemberCatalogueTests
         Assert.Equal(1_635_000, entries.Sum(descriptor => descriptor.Budget.TokensPerWeek));
         Assert.Equal(["cost-controller", "deployment-hosting", "operations-warden"],
             entries.Where(descriptor => descriptor.StartsActive == true).Select(descriptor => descriptor.Id));
-        Assert.Equal((18, 1, 2), (entries.Count(d => d.Kind == TeamMemberKinds.TeamMember), entries.Count(d => d.Kind == TeamMemberKinds.Presenter),
+        Assert.Equal((19, 1, 2), (entries.Count(d => d.Kind == TeamMemberKinds.TeamMember), entries.Count(d => d.Kind == TeamMemberKinds.Presenter),
             entries.Count(d => d.Kind == TeamMemberKinds.Manager)));
         Assert.All(entries.Where(d => (d.Kind is TeamMemberKinds.TeamMember or TeamMemberKinds.Presenter) &&
             d.Id is not ("operations-warden" or CardStewardRole.Id)), d => Assert.NotNull(TeamMemberReportTemplates.Find(d.Report.Template)));
         Assert.All(entries.Where(d => d.Kind == TeamMemberKinds.Manager), d => Assert.Equal(TeamMemberAutonomy.Decide, d.Attributes.Autonomy));
 
         var warden = entries.Single(descriptor => descriptor.Id == "operations-warden");
-        Assert.Equal(("2026.12.4", "operations", (string?)null, "high"),
+        Assert.Equal(("2026.12.5", "operations", (string?)null, "high"),
             (warden.Revision, warden.Aspect, warden.Model.CapabilityClass, warden.Model.Thinking));
         Assert.Equal(new TeamMemberBudgetV1(140_000, 10, 4, 2, 15), warden.Budget);
         Assert.Equal(("P1D", "06:30", "P7D"), (warden.Cadence.Report, warden.Cadence.DueAtLocal, warden.Cadence.Window));
@@ -86,7 +86,9 @@ public sealed class TeamMemberCatalogueTests
     {
         var descriptor = new TeamMemberCatalogue().Find("deployment-hosting")!.Descriptor;
         Assert.Equal("Deployment and hosting", descriptor.Title);
-        Assert.Equal(["installation", "workspace"], descriptor.Places);
+        Assert.Equal(["installation", "workspace", "project"], descriptor.Places);
+        Assert.Equal(["PROJ-002"], descriptor.Scope.Projects);
+        Assert.Equal("destination", descriptor.ProjectPlacementScope);
         Assert.True(descriptor.StartsActive);
         Assert.Equal("P1D", descriptor.Cadence.Report);
         Assert.Contains(OperatorDecisionTypes.DeployCompleted, descriptor.Triggers);
@@ -122,7 +124,6 @@ public sealed class TeamMemberCatalogueTests
             Assert.True(role.AllowsPlace(TeamMemberPlaces.Project));
             Assert.Equal(DepartmentReport.Template, role.Report.Template);
         }
-        Assert.False(catalogue.Find("operations-warden")!.Descriptor.AllowsPlace(TeamMemberPlaces.Project));
         var quality = catalogue.Find("quality-lead")!.Descriptor;
         Assert.DoesNotContain(quality.Scope.Areas, area => area.StartsWith("review.", StringComparison.Ordinal));
     }
@@ -185,6 +186,10 @@ public sealed class TeamMemberCatalogueTests
             new RoleSkillDeclaration("area-best-practice", "studio/dotnet", "^1.0.0"),
             new RoleSkillDeclaration("area-best-practice", "studio/design", "^1.0.0"),
         }, role.Skills);
+        var memberRole = new TeamMemberCatalogue().Find(role.Id)!.Descriptor;
+        Assert.Equal(role.Skills!.ToArray(), memberRole.Skills!.ToArray());
+        Assert.Equal(role.Charter, memberRole.Charter);
+        Assert.Equal(0, memberRole.Budget.SessionsPerWeek);
 
         var bytes = File.ReadAllBytes(Path.Combine(TeamMembersFolder(), "developer.role.v1.json"));
         using var locked = JsonDocument.Parse(File.ReadAllText(Path.Combine(TeamMembersFolder(), "revisions.lock.json")));

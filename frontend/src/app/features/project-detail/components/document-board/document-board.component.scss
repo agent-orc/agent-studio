@@ -16,24 +16,27 @@
 }
 
 .document-board button,
-.board-toolbar input {
+.board-toolbar input[type="search"] {
   font: inherit;
 }
 
+.document-board:focus-visible,
 .document-board :is(button, input):focus-visible {
   outline: 2px solid var(--studio-accent-3-strong);
   outline-offset: 1px;
 }
 
+.document-board:focus-visible { outline-offset: -2px; }
+
 .board-controls {
   display: grid;
-  padding-bottom: var(--studio-spacing-3);
+  padding-bottom: var(--studio-spacing-2);
   border-bottom: 1px solid var(--studio-border);
   gap: var(--studio-spacing-2);
 }
 
 .board-toolbar,
-.row-control,
+.decision-filter,
 .filter-bar,
 .filter-options {
   display: flex;
@@ -42,10 +45,10 @@
   gap: var(--studio-spacing-2);
 }
 
-.board-toolbar input {
+.board-toolbar input[type="search"] {
   box-sizing: border-box;
-  width: min(100%, 16rem);
-  min-height: 32px;
+  width: min(100%, 12rem);
+  min-height: 28px;
   padding-inline: var(--studio-spacing-2);
   border: 1px solid var(--studio-border-strong);
   border-radius: var(--studio-action-radius-sm);
@@ -55,7 +58,6 @@
 
 .row-control {
   margin-inline-start: auto;
-  color: var(--studio-fg-muted);
 }
 
 .filter-toggle,
@@ -84,11 +86,7 @@
   text-decoration: underline;
 }
 
-.filter-bar {
-  align-items: start;
-}
-
-.document-board .mobile-filters {
+.filter-bar[hidden] {
   display: none;
 }
 
@@ -112,11 +110,6 @@
 
 .filter-group-options {
   flex: 1 0 100%;
-}
-
-.quiet,
-.cell-note {
-  color: var(--studio-fg-muted);
 }
 
 .board-feedback:not(:empty) {
@@ -247,19 +240,32 @@
 }
 
 .card-state-line,
-.card-key-line,
+.card-identity,
+.card-footer,
 .card-people {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  justify-content: space-between;
   gap: var(--studio-spacing-1);
 }
 
-.kind-label {
-  width: fit-content;
+.card-state-line,
+.card-footer,
+.card-people {
+  justify-content: space-between;
+}
+
+.card-identity {
+  min-width: 0;
+  align-items: center;
+}
+
+.document-card .kind-label {
+  min-height: 16px;
+  padding-inline: var(--studio-spacing-1);
+  border-color: var(--studio-border);
+  background: var(--studio-bg-elevated);
   color: var(--kind-ink, var(--studio-fg-muted));
-  font-weight: 650;
 }
 
 [data-kind='plan'] { --kind-ink: var(--studio-accent-3-strong); }
@@ -269,7 +275,8 @@
 [data-kind='story'] { --kind-ink: var(--studio-accent-4-strong); }
 
 .document-title,
-.document-state-action {
+.document-state-action,
+.document-detail {
   padding: 0;
   border: 0;
   background: transparent;
@@ -287,28 +294,24 @@
   line-height: 1.35;
 }
 
-.card-key-line,
-.card-area,
+.card-key,
+.card-context,
 .card-progress,
-.card-people {
+.card-people,
+.card-footer {
   color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
 }
 
-.card-metrics {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: var(--studio-spacing-1);
-}
+.card-context { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.card-key-line,
-.card-progress {
-  font-variant-numeric: tabular-nums;
-}
+.document-card { font-variant-numeric: tabular-nums; }
 
 .card-progress {
   display: grid;
-  gap: var(--studio-spacing-1);
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--studio-spacing-2);
   margin-block: var(--studio-spacing-1);
 }
 
@@ -326,9 +329,14 @@
   &::-moz-progress-bar { background: currentcolor; border-radius: inherit; }
 }
 
-.card-people {
+.card-footer {
   padding-top: var(--studio-spacing-1);
   border-top: 1px solid var(--studio-border);
+}
+
+.document-card .document-detail {
+  margin-inline-start: auto;
+  color: var(--studio-accent-strong);
 }
 
 // AGT-5022: an empty Draft lane is a rail of the lane-rail width (Increment 3).
@@ -360,11 +368,9 @@
 @container (max-width: 455px) {
   .board-columns { grid-template-columns: minmax(0, 1fr); }
 
-  .document-board .mobile-filters { display: inline-flex; }
-  .filter-bar:not(.mobile-open) { display: none; }
-  .board-toolbar input { width: 100%; }
+  .board-toolbar input[type="search"] { width: 100%; }
 
-  .board-toolbar input,
+  .board-toolbar input[type="search"],
   .filter-toggle,
   .document-title,
   .document-state-action {

@@ -8,11 +8,14 @@ import {
   Component,
   ElementRef,
   HostListener,
+  Injector,
   ViewEncapsulation,
+  afterNextRender,
   computed,
   effect,
   inject,
   input,
+  linkedSignal,
   output,
   signal,
   type TemplateRef,
@@ -56,7 +59,7 @@ import {
 } from './studio-shell.auto-pickup';
 import { MenuComponent, MenuItem, MenuItemClickEvent } from '@studio/ui/components/menu/index';
 import { TooltipDirective } from 'coding-agent-chat/shared';
-import { buildProjectPickerItems } from './studio-shell.menu-builders';
+import { buildProjectPickerItems, projectPickerLabel } from './studio-shell.menu-builders';
 import { StudioTabStateService } from '../../core/navigation/studio-tab-state.service';
 import { ProjectHubUrlService } from './services/project-hub-url.service';
 import { StudioNavIconComponent } from './components/studio-nav-icon/studio-nav-icon';
@@ -99,7 +102,7 @@ import { withRouteSegment } from '../../core/navigation/url-hash.util';
 import { OrchestratorPanelStateService } from '../orchestrator';
 import type { WorkspaceSettingsSection } from '../../core/workspace/workspace-overlays.service';
 import type { MagazineChild } from '../magazine/magazine-view/magazine-view';
-import { normalizeStorage } from './studio-shell.utils';
+import { buildExplorerWorkspaceGroups } from './components/explorer-workspace-tree/explorer-workspace-groups';
 /**
  * Top-level Studio shell from prototype Increment 3 (AGT-5019): sidebar with
  * the groups Work, Context, Run and Administration, header, view bar and the
@@ -287,13 +290,29 @@ export class StudioShellComponent {
 
   /** Project picker dropdown open state. */
   readonly pickerOpen = signal(false);
+  readonly workspacePickerOpen = signal(false);
 
   togglePickerMenu(ev: Event): void {
     this.headerMoreOpen.set(false);
+    this.workspacePickerOpen.set(false);
     ev.stopPropagation();
     this.pickerOpen.update(v => !v);
   }
   closePickerMenu(): void { this.pickerOpen.set(false); }
+
+  toggleWorkspacePicker(ev: Event): void {
+    ev.stopPropagation();
+    this.closePickerMenu();
+    this.workspacePickerOpen.update(open => !open);
+  }
+
+  pickWorkspace(workspaceId: string): void {
+    this.workspacePickerOpen.set(false);
+    this.workspaceScopeId.set(workspaceId);
+    if (workspaceId && this.activeProjectName() && this.projectWorkspaceId() !== workspaceId) {
+      this.pickProject(null);
+    }
+  }
 
   /**
    * Centralised click handler for project-picker entries. `name === null`
@@ -321,7 +340,10 @@ export class StudioShellComponent {
 
   /** Closes the picker when the user clicks anywhere else in the document. */
   @HostListener('document:click')
-  onDocumentClick(): void { this.closePickerMenu(); }
+  onDocumentClick(): void {
+    this.workspacePickerOpen.set(false);
+    this.closePickerMenu();
+  }
 
   /**
    * Active project for the picker — derived from the active tab / board.
@@ -352,14 +374,6 @@ export class StudioShellComponent {
     if (!name) return 0;
     return this.projectRows().find(r => r.name === name)?.totalJobs ?? 0;
   });
-
-  activeProjectPickerLabel(): string {
-    return this.activeProjectName() ?? 'All projects';
-  }
-
-  readonly totalProjectJobs = computed<number>(() =>
-    this.projectRows().reduce((sum, r) => sum + r.totalJobs, 0)
-  );
 
   autoModeFor(name: string): string {
     return projectRunnerMode(name, this.pickupModes(), this.jobService.runnerStatus().projects);
@@ -500,24 +514,43 @@ export class StudioShellComponent {
   readonly globalSearchTasks = computed(() => flattenGrouped(this.grouped()));
 
   /**
-   * Concrete workspace shown in the titlebar breadcrumb. The breadcrumb no
-   * longer exposes the generic create-workspace affordance or the active tab
-   * kind; the project picker beside it carries the current project and runner
-   * status.
+   * Share the Explorer's registry membership and rename-stable row identities.
+   * A project URL takes precedence over a workspace selection. Unscoped pages
+   * keep the last selection so the picker can be used from any view.
    */
-  readonly activeWorkspaceName = computed<string | null>(() => {
-    const projectName = this.currentProjectName();
-    if (!projectName) return null;
-    const storage = this.projectStorageByName().get(projectName);
-    const normalizedStorage = storage ? normalizeStorage(storage) : null;
-    for (const ws of this.registryWorkspaces()) {
-      const matched = ws.projects.some(p =>
-        p.displayName === projectName ||
-        (!!normalizedStorage && normalizeStorage(p.storageLocation) === normalizedStorage)
-      );
-      if (matched) return ws.displayName;
-    }
-    return null;
+  private readonly pickerGroups = computed(() => buildExplorerWorkspaceGroups(
+    this.projectRows(), this.registryWorkspaces(), this.registryProjects(),
+    this.projectStorageByName(), this.activeProjectName(),
+  ));
+  private readonly pickerProjects = computed(() => this.pickerGroups().flatMap(group => group.projects));
+  readonly pickerProject = computed(() => this.pickerProjects().find(project => project.name === this.activeProjectName()));
+  readonly projectWorkspaceId = computed(() => this.pickerProject()?.workspaceId ?? null);
+  readonly activeProjectPickerLabel = computed(() => {
+    const project = this.pickerProject();
+    return project ? projectPickerLabel(project) : this.activeProjectName() ?? 'All projects';
+  });
+  readonly workspaceScopeId = linkedSignal({
+    source: () => ({ workspaces: this.registryWorkspaces(), project: this.activeProjectName(), workspaceId: this.projectWorkspaceId() }),
+    computation: ({ workspaces, project, workspaceId }, previous): string => {
+      if (project) return workspaces.find(workspace => workspace.id === workspaceId)?.id ?? '';
+      const selected = previous?.value;
+      if (selected === '' && previous?.source.workspaces.length) return selected;
+      const retained = workspaces.find(workspace => workspace.id === selected);
+      if (retained) return retained.id;
+      return workspaces.find(workspace => workspace.isDefault)?.id ?? workspaces[0]?.id ?? '';
+    },
+  });
+  readonly activeWorkspaceName = computed(() =>
+    this.registryWorkspaces().find(workspace => workspace.id === this.workspaceScopeId())?.displayName ?? 'All workspaces'
+  );
+  readonly workspacePickerItems = computed<readonly MenuItem[]>(() => {
+    const scope = this.workspaceScopeId();
+    return [
+      ...this.registryWorkspaces().map(workspace => ({
+        kind: 'row' as const, id: workspace.id, label: workspace.displayName, active: workspace.id === scope,
+      })),
+      { kind: 'row', id: '__all__', label: 'All workspaces', active: !scope },
+    ];
   });
 
   /** Picker and Explorer rows include known projects with no open tasks,
@@ -771,12 +804,17 @@ export class StudioShellComponent {
     });
   }
 
-  readonly projectPickerItems = computed<readonly MenuItem[]>(() => buildProjectPickerItems({
-    rows: this.projectRows(),
-    totalProjectJobs: this.totalProjectJobs(),
-    allProjectsActive: this.activeBoardProject() === null && this.activeTab()?.kind === 'board',
-    activeTabKind: this.activeTab()?.kind,
-  }));
+  readonly projectPickerItems = computed<readonly MenuItem[]>(() => {
+    const projects = this.pickerProjects();
+    const scope = this.compactHeader() ? '' : this.workspaceScopeId();
+    return buildProjectPickerItems({
+      rows: scope ? projects.filter(project => project.workspaceId === scope) : projects,
+      totalProjectJobs: projects.reduce((sum, project) => sum + project.totalJobs, 0),
+      allProjectsActive: this.activeBoardProject() === null && this.activeTab()?.kind === 'board',
+      activeTabKind: this.activeTab()?.kind,
+      activeProjectId: this.pickerProject()?.projectId ?? null,
+    });
+  });
   onProjectPickerItemClick(ev: MenuItemClickEvent): void {
     this.pickProject(ev.id === '__all__' ? null : ev.id);
   }
@@ -836,16 +874,18 @@ export class StudioShellComponent {
   });
   readonly viewTitle = computed(() => {
     const tab = this.activeTab();
+    if (tab?.kind === 'board') return 'Taskboard';
     return tab ? truncateTabTitle(this.tabTitle(tab), 72) : 'Overview';
   });
   readonly viewPrefix = computed(() => {
     const tab = this.activeTab();
-    return tab ? this.tabPrefix(tab) : null;
+    return tab && tab.kind !== 'board' ? this.tabPrefix(tab) : null;
   });
 
   private readonly moreButton = viewChild<ElementRef<HTMLButtonElement>>('moreButton');
   private readonly navMenuButton = viewChild<ElementRef<HTMLButtonElement>>('navMenuButton');
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
 
   /** Phone drawer: opens over the view and takes focus to its first item. */
   openMobileNav(): void {
@@ -869,6 +909,12 @@ export class StudioShellComponent {
   openHeaderSearch(): void {
     this.closeHeaderMore();
     this.globalSearchOpen.set(true);
+  }
+
+  openHeaderDecisions(): void {
+    this.headerMoreOpen.set(false);
+    this.onNavItem('decisions');
+    afterNextRender(() => this.activeDesk()?.focusSelection(), { injector: this.injector });
   }
 
   @HostListener('document:keydown.escape')
@@ -910,7 +956,7 @@ export class StudioShellComponent {
       case 'progress': this.openProgress(this.navProject()); return;
       case 'run': this.tabState.open(target.tab); return;
       case 'chat': this.tabState.open({ kind: 'welcome', page: 'chat' }); return;
-      case 'documents': this.openDocumentBoard(this.activeProjectName()); return;
+      case 'documents': this.openDocumentBoard(); return;
       case 'wiki': {
         const project = this.navProject();
         this.tabState.open(project ? { kind: 'hub', projectName: project, section: 'wiki' } : { kind: 'welcome', page: 'projects' });
@@ -937,16 +983,10 @@ export class StudioShellComponent {
     }
   }
 
-  /**
-   * AGT-5022: Documents opens as the board by state. The board view is route
-   * state (`?board=`) of the Documents route, so the item navigates there and
-   * the route sync opens the view; `#/workbenches` without it stays the list.
-   */
-  private openDocumentBoard(projectName: string | null): void {
-    const path = projectName ? `/projects/${studioProjectSlug(projectName)}/workbenches` : '/workbenches';
-    const target = withRouteSegment(window.location.hash, `${path}?board=1`);
+  private openDocumentBoard(): void {
+    const target = withRouteSegment(window.location.hash, '/workbenches?board=1');
     if (window.location.hash !== target) window.location.hash = target;
-    else this.openWorkbenches(projectName);
+    else this.openWorkbenches(null);
   }
 
   /** AGT-5022: the Instructions page for the picked project, or for the whole workspace with All projects. */

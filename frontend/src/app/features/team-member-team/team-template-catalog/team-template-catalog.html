@@ -27,7 +27,9 @@
             @for (entry of data.templates; track versionKey(entry)) {
               <li class="version-columns" [class.selected]="selectedKey() === versionKey(entry)">
                 <button type="button" class="version-choice" [disabled]="!!busy()" [attr.aria-current]="selectedKey() === versionKey(entry) ? true : null"
-                  (click)="select(entry)">{{ entry.name }} <span>v{{ entry.template.version }}</span></button>
+                  (click)="select(entry)">{{ entry.name }}
+                  <span>v{{ entry.template.version }}{{ entry.shipped ? ' · Shipped' : '' }}</span>
+                </button>
                 <span class="role-list">{{ entry.roles.join(', ') || 'No agent roles' }}</span>
                 <span class="run-list"><span class="mobile-label" aria-hidden="true">Running in</span>@for (run of entry.runs; track run.projectId) {
                   <button type="button" class="btn btn--ghost" (click)="openTeam.emit(run.projectId)">{{ run.name }}</button>
@@ -47,6 +49,7 @@
         @if (selected(); as entry) {
           <section class="template-actions" aria-label="Selected template">
             <h2>{{ templateLabel(entry) }}</h2>
+            @if (entry.purpose) { <p>{{ entry.purpose }}</p> }
             <div class="action-section">
               <h3>Place team</h3>
               @if (published(); as result) {

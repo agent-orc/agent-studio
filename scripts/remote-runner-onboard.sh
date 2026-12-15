@@ -561,9 +561,12 @@ fi
 # Refresh privileged assets before activating a role. Re-running onboarding on
 # an existing host must not leave the previous helper or CLI allowlist in place.
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-tar -C "$repo_root" -cf - scripts/upgrade-agent-runner-deploy.sh deploy/agent-host \
+tar -C "$repo_root" -cf - scripts/upgrade-agent-runner-deploy.sh deploy/agent-host deploy/agy \
   | "${ssh_base[@]}" -T "$host" \
       'set -euo pipefail; upgrade_tmp="$(mktemp -d)"; trap '"'"'rm -rf -- "$upgrade_tmp"'"'"' EXIT; tar -xf - -C "$upgrade_tmp"; sudo bash "$upgrade_tmp/scripts/upgrade-agent-runner-deploy.sh" --apply'
+if [[ "$role" != "deploy" ]]; then
+  "${ssh_base[@]}" -T "$host" 'sudo -n /usr/local/sbin/agent-runner-deploy --install-agy "$(id -un)"'
+fi
 
 printf '[onboarding] phase=systemd Writing configuration and enabling the OS-owned service.\n'
 resource_governance_script="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/agent-host-resource-governance.sh"
@@ -753,6 +756,7 @@ User=$runner_user
 Group=$runner_group
 WorkingDirectory=$service_root
 Environment=HOME=$runner_home
+Environment=AGY_CLI_DISABLE_AUTO_UPDATE=true
 Environment="PATH=$runner_home/.dotnet/tools:$runner_home/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 EnvironmentFile=$env_file
 # One shared provider credential file for coding and review units. Keeping it

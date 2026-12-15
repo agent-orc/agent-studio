@@ -64,6 +64,11 @@ internal static partial class TeamMembersRegistration
         registrations.AddSingleton<TeamMemberReportRatingStore>();
         registrations.AddSingleton<OpsPostureSnapshotStore>();
         registrations.AddSingleton<TeamMemberOccurrenceService>();
+        if (!publicDemoExecutionProfile)
+        {
+            registrations.AddSingleton<DesignWalkCapture>();
+            registrationOrder.Add(1446, () => registrations.AddHostedService<DesignWalkWorker>());
+        }
         registrations.AddSingleton<TeamMemberSweepCoordinator>();
         registrations.AddSingleton<FleetDiagnosisGrounds>();
         registrations.AddSingleton<InstallationModelWatch>();
