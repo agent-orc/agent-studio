@@ -1,0 +1,41 @@
+{
+  "studioUrl": "https://studio.example.com",
+  "project": "Agent Studio",
+  "journalDirectory": "/var/lib/agent-studio-deploy",
+  "studio": {
+    "hostname": "runner-01",
+    "stack": "/srv/agent-studio/website",
+    "engineStack": "/srv/agent-studio/engine",
+    "catalogDirectory": "/srv/agent-studio/data/runtime-compatibility",
+    "preflight": "/srv/agent-studio/website/preflight-start.sh",
+    "buildStatusRoot": "/srv/agent-studio/deploy-build-status",
+    "runnerBuildRoot": "/srv/agent-studio/runner-builds",
+    "runnerApprovals": "/etc/agent-host/release-approvals",
+    "runnerInstaller": "/usr/local/sbin/agent-runner-deploy",
+    "runnerIncoming": "/var/lib/agent-runner/deploy/incoming",
+    "runnerCurrent": "/opt/agent-host/current",
+    "runnerServices": ["agent-runner.service", "agent-runner-review.service"],
+    "images": {
+      "api": "ghcr.io/agent-orc/agent-studio-api",
+      "web": "ghcr.io/agent-orc/agent-studio-web",
+      "engine": "ghcr.io/agent-orc/agent-studio-orchestrator-engine"
+    }
+  },
+  "gate": {
+    "ssh": "agent@kori-gate",
+    "studioSshHost": "kori-gate",
+    "sourceRepository": "/srv/studio/source",
+    "releases": "/srv/studio/releases"
+  },
+  "review": {
+    "ssh": "agent@kori-docker",
+    "stack": "/srv/studio/review",
+    "runnerDirectory": "/opt/agent-host",
+    "imageRepository": "agent-review-host",
+    "baseImage": "registry.example.com/studio/review-base@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "services": {
+      "review": {"clientId": "review-client-id", "workRoot": "/var/lib/studio/review-work"},
+      "coding": {"clientId": "coding-client-id", "workRoot": "/var/lib/studio/coding-work"}
+    }
+  }
+}
