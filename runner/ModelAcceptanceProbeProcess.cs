@@ -26,6 +26,9 @@ internal sealed class ModelAcceptanceProbeProcess : IDisposable
     internal static async Task<ProcessResult> RunAsync(
         RunnerOptions options, ProviderAuthProbeContexts contexts, string provider, string model, CancellationToken ct)
     {
+        if (provider == CliSelection.GeminiCli)
+            return await RunAgyAsync(options, model, ct);
+
         using var context = contexts.Acquire(provider);
         if (context is null) return new ProcessResult(1, "", "probe isolation unavailable");
         var selection = CliSelection.Resolve(options, new RunSpecDto(CliType: provider, Model: model));
@@ -63,6 +66,35 @@ internal sealed class ModelAcceptanceProbeProcess : IDisposable
                 if (run.TimedOut) throw new TimeoutException();
                 return run;
             }, ct, awaitTeardown: true);
+    }
+
+    private static async Task<ProcessResult> RunAgyAsync(RunnerOptions options, string model, CancellationToken ct)
+    {
+        var selection = CliSelection.Resolve(options, new RunSpecDto(CliType: CliSelection.GeminiCli, Model: model));
+        using var scratch = new TemporaryAgyProbeDirectory();
+        var workspace = Directory.CreateDirectory(Path.Combine(scratch.Path, "workspace")).FullName;
+        var worker = Directory.CreateDirectory(Path.Combine(scratch.Path, "worker")).FullName;
+        var commit = await AgyReadOnlyCheckout.InitializeProbeAsync(workspace, ct);
+        if (!commit.Success) return commit;
+
+        using var process = OperatingSystem.IsLinux() ? new ModelAcceptanceProbeProcess(scratch.Path, ct) : null;
+        var run = await CarWorkerExecution.RunAsync(
+            new DetachedJobSpec(selection.FileName, [], workspace, "Reply OK.", worker,
+                options.ModelAcceptanceProbeTimeoutSeconds, selection.CliType, model, selection.ThinkingLevel,
+                CliPermissionModes.ReadOnly, CliContextModes.Shared),
+            worker, (_, _) => { }, stopToken: ct,
+            prepareLinuxProcess: process is null ? null : process.Prepare,
+            onLinuxProcessStarted: process is null ? null : process.Started,
+            stopLinuxProcess: process is null ? null : _ => process.Stop());
+        ct.ThrowIfCancellationRequested();
+        return run.Result;
+    }
+
+    private sealed class TemporaryAgyProbeDirectory : IDisposable
+    {
+        private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("runner-model-acceptance-");
+        public string Path => _root.FullName;
+        public void Dispose() => _root.Delete(recursive: true);
     }
 
     private void Prepare(ProcessStartInfo start)

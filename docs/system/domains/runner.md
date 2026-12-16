@@ -9,6 +9,36 @@ compares the role's commit and image with Stable. An idle role still uses the
 host release watchdog's grace period. A fresh heartbeat reporting the expected
 commit and image clears the attention fact.
 
+## Antigravity execution
+
+Coding and review runners advertise `cli-execution:gemini` when `agy --version`
+succeeds with a version on the host's PATH. A job that selects `gemini` uses that
+executable through CAR's `agy` print-mode driver. Its model, thinking level and
+permission mode travel with the job. The runner default still accepts
+`claude` and `codex`. An explicit Gemini selection without agy receives the
+`toolchain-unavailable` prelaunch refusal. Every runner-owned agy invocation
+sets `AGY_CLI_DISABLE_AUTO_UPDATE=true`.
+
+- `WorkspaceWrite` asks agy to run `id` and report its user namespace in an empty
+  scratch workspace with `--sandbox`. Linux runners cache proof per binary
+  for ten minutes and unsuccessful probes for one minute. A missing proof
+  releases the claim with `agy-sandbox-unavailable` and keeps the card eligible
+  for another host. The detached worker also checks before it launches.
+- `ReadOnly` uses plan mode and requires a clean Git checkout with a commit.
+  The runner compares porcelain status and HEAD after the CLI finishes,
+  restores tracked changes and removes added non-ignored files on a change,
+  and fails the run with `read-only-violation`. The Git check covers tracked
+  files and non-ignored additions. The container supplies the execution
+  boundary.
+- `Yolo` uses the existing coding worker containment path and CAR's agy
+  permission flags.
+
+Gemini model acceptance probes use isolated scratch checkouts for explicitly
+configured Gemini model candidates. Pipeline routing and Google credential
+admission open in later cards. See the [Antigravity
+Dossier](../../antigravity-execution-cli/index.html#launcher) for the launcher
+and permission mapping.
+
 ## Runner pods on k3s
 
 A coding or review role on k3s runs as a pod (AGT-5033, DEV on KORI). Pod

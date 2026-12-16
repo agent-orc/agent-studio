@@ -99,11 +99,89 @@ internal static class CarWorkerExecution
         TaskCleanContextLease? borrowedCleanContext = null,
         StatusCommandGuard? statusGuard = null)
     {
+        var cliType = CliSelection.NormalizeCliType(spec.CliType) ?? CliSelection.ClaudeCli;
+        var permission = CliPermissionModes.Normalize(spec.PermissionMode);
+        if (cliType == CliSelection.GeminiCli && permission == CliPermissionModes.WorkspaceWrite
+            && !await AgySandboxProbe.Shared.IsReadyAsync(spec.FileName, stopToken))
+            return Refuse(AgySandboxProbe.Unavailable, "The sandboxed tool returned no proof.", launchFailed: true);
+
+        var checkout = cliType == CliSelection.GeminiCli && permission == CliPermissionModes.ReadOnly
+            ? new AgyReadOnlyCheckout(spec.WorkingDirectory) : null;
+        if (checkout is null)
+            return await RunTurnAsync();
+
+        try
+        {
+            if (!await checkout.CaptureAsync(stopToken))
+                return Refuse(AgyReadOnlyCheckout.CheckUnavailable, "A read-only turn requires a clean checkout.", launchFailed: true);
+        }
+        catch (IOException ex)
+        {
+            return Refuse(AgyReadOnlyCheckout.CheckUnavailable, ex.Message, launchFailed: true);
+        }
+
+        bool unchanged;
+        (ProcessResult Result, bool TimedOut, bool LaunchFailed) result;
+        try { result = await RunTurnAsync(); }
+        finally
+        {
+            try { unchanged = await checkout.VerifyAndRestoreAsync(); }
+            catch (Exception ex) when (ex is IOException or OperationCanceledException)
+            {
+                append("system", $"[runner] {AgyReadOnlyCheckout.Violation}: checkout cleanup failed: {ex.Message}");
+                unchanged = false;
+            }
+        }
+        return unchanged ? result : Refuse(AgyReadOnlyCheckout.Violation, "The agent changed the read-only checkout.", launchFailed: false);
+
+        Task<(ProcessResult Result, bool TimedOut, bool LaunchFailed)> RunTurnAsync()
+            => RunCoreAsync(cliType, spec, workerDirectory, append, optionsCustomizer, cleanContextRoot, extraCliArguments,
+                stopToken, unattendedCoding, cleanContextUserHome, onContextFallback, prepareLinuxProcess,
+                onLinuxProcessStarted, stopLinuxProcess, borrowedCleanContext, statusGuard);
+
+        (ProcessResult Result, bool TimedOut, bool LaunchFailed) Refuse(string reason, string detail, bool launchFailed)
+        {
+            var message = $"{reason}: {detail}";
+            append("system", $"[runner] {message}");
+            return (new ProcessResult(125, "", message) { RunnerFailureReason = reason }, false, launchFailed);
+        }
+    }
+
+    internal static async Task<ProcessResult> RunAgySandboxProbeAsync(
+        string executable, string prompt, string scratch, CancellationToken ct)
+    {
+        // This fixed diagnostic is the only workspace-write turn that runs
+        // before sandbox proof. It starts in an empty host-owned directory.
+        var worker = Directory.CreateDirectory(Path.Combine(scratch, "worker")).FullName;
+        var checkout = Directory.CreateDirectory(Path.Combine(scratch, "workspace")).FullName;
+        var result = await RunCoreAsync(
+            CliSelection.GeminiCli, new DetachedJobSpec(executable, [], checkout, prompt, worker, 30, CliSelection.GeminiCli,
+                PermissionMode: CliPermissionModes.WorkspaceWrite, ContextMode: CliContextModes.Shared),
+            worker, (_, _) => { }, stopToken: ct);
+        return result.Result;
+    }
+
+    private static async Task<(ProcessResult Result, bool TimedOut, bool LaunchFailed)> RunCoreAsync(
+        string cliType,
+        DetachedJobSpec spec,
+        string workerDirectory,
+        Action<string, string> append,
+        Func<CliOptions, CliOptions>? optionsCustomizer = null,
+        string? cleanContextRoot = null,
+        IReadOnlyList<string>? extraCliArguments = null,
+        CancellationToken stopToken = default,
+        bool unattendedCoding = false,
+        string? cleanContextUserHome = null,
+        Action<MechanicalContextFallback>? onContextFallback = null,
+        Action<ProcessStartInfo>? prepareLinuxProcess = null,
+        Action? onLinuxProcessStarted = null,
+        Action<RunStopReason>? stopLinuxProcess = null,
+        TaskCleanContextLease? borrowedCleanContext = null,
+        StatusCommandGuard? statusGuard = null)
+    {
         var runId = string.IsNullOrWhiteSpace(spec.RunId)
             ? Path.GetFileName(Path.TrimEndingDirectorySeparator(workerDirectory))
             : spec.RunId!;
-        var cliType = CliSelection.NormalizeCliType(spec.CliType) ?? CliSelection.ClaudeCli;
-
         using var trace = CarEventTrace.Open(workerDirectory);
         using var logger = new CarWorkerLogger(Path.Combine(workerDirectory, "car.log"), append);
         var protocolNovelty = new CliProtocolNoveltyTracker(cliType);
@@ -128,7 +206,7 @@ internal static class CarWorkerExecution
                     start.FileName, start.WorkingDirectory, start.Environment, captureResume), spec.ProviderFederation),
         };
         var runner = new CliRunner(options, logger, new WorkerRunLogPathProvider(workerDirectory));
-        var driver = runner.Get(cliType);
+        var driver = runner.Get(cliType == CliSelection.GeminiCli ? "agy" : cliType);
 
         if (spec.ProviderFederation is null && cliType == CliSelection.ClaudeCli
             && (unattendedCoding || CliContextModes.Normalize(spec.ContextMode) == CliContextModes.Clean)
@@ -140,7 +218,7 @@ internal static class CarWorkerExecution
         }
 
         var cleanContext = borrowedCleanContext;
-        if (spec.ProviderFederation is null && cleanContext is null
+        if (cliType != CliSelection.GeminiCli && spec.ProviderFederation is null && cleanContext is null
             && CliContextModes.Normalize(spec.ContextMode) == CliContextModes.Clean)
         {
             try
@@ -304,7 +382,7 @@ internal static class CarWorkerExecution
                 // since CAR-B links the credential seed instead of copying it.
                 // The host owns a task-stable lease and injects its home. CAR
                 // must not cut a second process-scoped temp home around it.
-                ContextMode = cleanContext is null && spec.ProviderFederation is null
+                ContextMode = cliType != CliSelection.GeminiCli && cleanContext is null && spec.ProviderFederation is null
                     ? CliContextModes.Normalize(spec.ContextMode)
                     : CliContextModes.Shared,
                 ExtraEnvironment = extraEnvironment,
@@ -414,6 +492,7 @@ internal static class CarWorkerExecution
     {
         ClaudePath = cliType == CliSelection.ClaudeCli ? spec.FileName : null,
         CodexPath = cliType == CliSelection.CodexCli ? spec.FileName : null,
+        AgyPath = cliType == CliSelection.GeminiCli ? spec.FileName : null,
         // CAR-A: keep the remote prompt transport exactly what it always was —
         // stdin — instead of inheriting the library's argv default.
         ClaudePromptTransport = ClaudePromptTransport.Stdin,
@@ -523,6 +602,8 @@ internal static class CarWorkerExecution
                 foreach (var pair in testEnvironmentOverrides) startInfo.Environment[pair.Key] = pair.Value;
             if (providerFederation is not null)
                 ProviderAuthEnvironment.ConfigureFederation(startInfo.Environment, startInfo.ArgumentList, providerFederation);
+            if (cliType == CliSelection.GeminiCli)
+                startInfo.Environment[AgySandboxProbe.DisableAutoUpdate] = "true";
             beforeSpawn?.Invoke(startInfo);
             if (inner is not null) return inner.Spawn(startInfo);
             if (OperatingSystem.IsWindows())
@@ -537,7 +618,7 @@ internal static class CarWorkerExecution
                 process.StandardOutput, process.StandardError);
         }
 
-        // CAR 0.7.0 keeps its native adapter internal. Bind the pinned contract
+        // CAR keeps its native adapter internal. Bind the pinned contract
         // instead of falling back to broader Windows handle inheritance. Missing
         // members fail the launch closed; the regression test checks this shape.
         internal static MethodInfo WindowsSpawnMethod => typeof(CliRunner).Assembly
@@ -553,7 +634,7 @@ internal static class CarWorkerExecution
                 startInfo.FileName, startInfo.ArgumentList.ToArray(), startInfo.WorkingDirectory,
                 startInfo.Environment.Where(pair => pair.Value is not null)
                     .ToDictionary(pair => pair.Key, pair => pair.Value!),
-                startInfo.RedirectStandardInput, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,
+                startInfo.RedirectStandardInput, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, null,
             ]) ?? throw new InvalidOperationException("CAR Windows spawn returned no process.");
             object? Read(string name) => method.ReturnType.GetProperty(name)!.GetValue(result);
             return new CliSpawn((Process)Read("Process")!, (Stream?)Read("Stdin") ?? Stream.Null,

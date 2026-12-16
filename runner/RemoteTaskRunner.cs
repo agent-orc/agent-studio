@@ -168,8 +168,24 @@ public sealed partial class RemoteTaskRunner
             return 3;
         }
 
-        var selection = CliSelection.Resolve(_options, runSpec);
-        if (runSpec?.FederatedProviderAuth != true && selection.CliType == CliSelection.ClaudeCli
+        string? agyHold = null;
+        CliSelection.Selection? selection = null;
+        try { selection = CliSelection.Resolve(_options, runSpec); }
+        catch (CliExecutionUnavailableException) { agyHold = CliSelection.ExecutionUnavailable; }
+        if (selection?.CliType == CliSelection.GeminiCli
+            && CodingAgentRunner.Model.CliPermissionModes.Normalize(runSpec?.PermissionMode)
+                == CodingAgentRunner.Model.CliPermissionModes.WorkspaceWrite
+            && !await AgySandboxProbe.Shared.IsReadyAsync(selection.FileName, shutdown))
+            agyHold = AgySandboxProbe.Unavailable;
+        if (agyHold is not null)
+        {
+            _log($"coding claim held before execution task={taskKey} reason={agyHold}");
+            if (await ReleaseWithRetryAsync(lease, agyHold))
+                SettleRejectedPermit(hostPermit, pendingSlot);
+            return 2;
+        }
+
+        if (runSpec?.FederatedProviderAuth != true && selection!.CliType == CliSelection.ClaudeCli
             && (ProviderCredentialMonitor.Inspect(selection.FileName).SignInKind == ProviderCredentialMonitor.InteractiveClaudeFile
                 || ProviderAuthProbe.Shared.Current(selection.FileName).Signal is
                     ProviderAccessClassifier.SignInExpiredSignal or ProviderAccessClassifier.InteractiveSignInUnsupportedSignal))
@@ -665,7 +681,7 @@ public sealed partial class RemoteTaskRunner
             inventory: _inventory,
             authority: authority);
         if (reattach
-            && (_client.UsesDurableTaskServer || CliSelection.Resolve(_options, slot.RunSpec).CliType != CliSelection.ClaudeCli)
+            && (_client.UsesDurableTaskServer || CliSelection.Describe(_options, slot.RunSpec).CliType != CliSelection.ClaudeCli)
             && slot.ProcessId is > 0
             && slot.RunSpec?.FollowUp is { } reattachedFollowUp
             && DurableAgentProcess.StartedWithClaimedFollowUp(
@@ -796,7 +812,7 @@ public sealed partial class RemoteTaskRunner
                 // The compatibility server deletes its prompt stash at start acknowledgement.
                 // Keep it recoverable until Claude proves it got past authentication.
                 var legacyClaudeFollowUp = outcomeDecision.Outcome != ExecutionOutcomeKind.ProviderSignInExpired
-                    && CliSelection.Resolve(_options, slot.RunSpec).CliType == CliSelection.ClaudeCli
+                    && CliSelection.Describe(_options, slot.RunSpec).CliType == CliSelection.ClaudeCli
                     && slot.RunSpec?.FollowUp is { } followUp
                     && DurableAgentProcess.StartedWithClaimedFollowUp(slot.WorkerDirectory, followUp)
                     ? followUp.PromptSha256 : null;
@@ -899,7 +915,7 @@ public sealed partial class RemoteTaskRunner
                     envelopeDigest, _options.Hostname,
                     SessionContinuationEvidence.Build(
                         sourceSlot, workspace, teardown, _options.Hostname,
-                        CliSelection.Resolve(_options, sourceSlot.RunSpec).CliType) with
+                        CliSelection.Describe(_options, sourceSlot.RunSpec).CliType) with
                     { FallbackReason = mechanicalFallbackReason });
                 outbox.RecordCompletionDraft(completionDraft);
                 var finalItem = outbox.Enqueue(
@@ -959,7 +975,7 @@ public sealed partial class RemoteTaskRunner
                 string.Equals(candidate.AttemptId, slot.AttemptId, StringComparison.Ordinal)) ?? slot;
             var continuationEntry = SessionContinuationEvidence.Build(
                 currentSlot, workspace, teardown, _options.Hostname,
-                CliSelection.Resolve(_options, currentSlot.RunSpec).CliType) with
+                CliSelection.Describe(_options, currentSlot.RunSpec).CliType) with
                 { FallbackReason = mechanicalFallbackReason };
             if (finalizationRetries > 0)
             {
@@ -2127,7 +2143,7 @@ public sealed partial class RemoteTaskRunner
         var execution = result.TimedOut
             ? ClassifyTimedOutResult(slot.Lease, workspace, result, 0)
             : ClassifyProcessResult(slot.Lease, workspace, ProcessResultFrom(result), result.LaunchFailed, 0,
-                CliSelection.Resolve(_options, slot.RunSpec));
+                CliSelection.Describe(_options, slot.RunSpec));
         outbox.Enqueue("run-context", JsonSerializer.Serialize(new DurableRunContextPayload(
             slot.ProjectId ?? throw new InvalidDataException("Container result has no repository identity."),
             workspace.RepositoryUrl, slot.DefaultBranch, slot.BaseSha!, slot.RunSpec?.TaskTitle,
@@ -2149,11 +2165,13 @@ public sealed partial class RemoteTaskRunner
         Func<bool>? operatorStopRequested = null)
     {
         var process = DurableAgentProcess.Attach(slot);
-        var activeInvocation = CliSelection.Resolve(_options, slot.RunSpec);
+        var activeInvocation = CliSelection.Describe(_options, slot.RunSpec);
         var federatedAuth = slot.RunSpec?.FederatedProviderAuth == true;
         var modelGeneration = RunnerModelAcceptanceProbe.Shared.CredentialGeneration(activeInvocation.CliType);
-        ProviderAuthProbe.Shared.RecordRunStarted(activeInvocation.FileName);
-        var providerRunRecorded = true;
+        var tracksProviderAuth = activeInvocation.CliType != CliSelection.GeminiCli;
+        var providerRunRecorded = tracksProviderAuth;
+        if (tracksProviderAuth)
+            ProviderAuthProbe.Shared.RecordRunStarted(activeInvocation.FileName);
         var sequence = slot.LastOutputSequence;
         using var waitStop = CancellationTokenSource.CreateLinkedTokenSource(
             stopRun,
@@ -2194,11 +2212,12 @@ public sealed partial class RemoteTaskRunner
                         FinalizationStage = FinalizationRetryPolicy.ResultReadyStage,
                         LastOutputSequence = sequence,
                     });
-                    ProviderAuthProbe.Shared.RecordRunCompleted(activeInvocation.FileName);
+                    if (providerRunRecorded)
+                        ProviderAuthProbe.Shared.RecordRunCompleted(activeInvocation.FileName);
                     providerRunRecorded = false;
                     var envelopeObservation = ReportWorkerEnvelope(slot, shipper);
                     var processResult = ProcessResultFrom(result);
-                    var invocation = CliSelection.Resolve(_options, slot.RunSpec);
+                    var invocation = activeInvocation;
                     var classified = result.TimedOut
                         ? ClassifyTimedOutResult(slot.Lease, workspace, result, sameSessionResumeAttempts)
                         : ClassifyProcessResult(
@@ -2225,7 +2244,7 @@ public sealed partial class RemoteTaskRunner
                         processResult.StdOut,
                         processResult.StdErr,
                         completedSuccessfully: classified.Decision.Outcome == ExecutionOutcomeKind.SuccessfulCompletion);
-                    var completedGeneration = processResult.ExitCode == 0
+                    var completedGeneration = tracksProviderAuth && processResult.ExitCode == 0
                         ? SameGenerationForCompletedWork(invocation.FileName, slot.ProcessStartedAtUtc) : null;
                     if (!federatedAuth && processResult.ExitCode == 0 && !string.IsNullOrWhiteSpace(invocation.Model)
                         && classified.Decision.Outcome is (ExecutionOutcomeKind.SuccessfulCompletion
@@ -2240,7 +2259,7 @@ public sealed partial class RemoteTaskRunner
                         && raw.Signal is null && !raw.HostShutdown && !daemonShutdown.IsCancellationRequested;
                     var usageRetry = !federatedAuth && providerFailure && providerAccess.Kind == ProviderAccessEvidenceKind.RateLimited
                         ? RunnerModelAcceptanceProbe.Shared.RecordQuota(invocation.CliType, invocation.Model, providerAccess) : (DateTimeOffset?)null;
-                    var providerAuth = federatedAuth ? null : RecordProviderProcessResult(
+                    var providerAuth = federatedAuth || !tracksProviderAuth ? null : RecordProviderProcessResult(
                         ProviderAuthProbe.Shared,
                         invocation.FileName,
                         processResult,
@@ -2254,7 +2273,8 @@ public sealed partial class RemoteTaskRunner
                     {
                         shipper.Add("system", $"[runner] federated provider request failed cli={invocation.CliType} kind={providerAccess.Kind}");
                     }
-                    else if (providerFailure && (expiredSignIn || providerAccess.Kind == ProviderAccessEvidenceKind.AuthenticationFailure))
+                    else if (tracksProviderAuth && providerFailure
+                        && (expiredSignIn || providerAccess.Kind == ProviderAccessEvidenceKind.AuthenticationFailure))
                     {
                         var provider = invocation.CliType;
                         var claimId = outbox?.Authority.RunId;
@@ -2649,6 +2669,8 @@ public sealed partial class RemoteTaskRunner
         if (typed.Outcome == ExecutionOutcomeKind.OutOfMemory && factsAfterExit.OomKilled)
             typed = typed with { Detail = memoryLimit!.Sentence() };
         var sentinelOutcome = SentinelScanner.Scan(result.StdOut);
+        if (result.RunnerFailureReason is { } failureReason)
+            typed = typed with { Detail = failureReason };
         var rawOutcome = BuildRunOutcome(typed, provider, sentinelOutcome, result.StdErr);
         var outcome = ApprovalOnlyNeedsInputPolicy.Classify(rawOutcome);
         return (new RemoteExecutionResult(
@@ -3789,7 +3811,7 @@ public sealed partial class RemoteTaskRunner
                 ? current.CredentialGeneration : null;
 
     internal static ProcessResult ProcessResultFrom(DetachedJobResult result)
-        => new(result.ExitCode, result.StdOut, result.StdErr, result.Signal);
+        => new(result.ExitCode, result.StdOut, result.StdErr, result.Signal) { RunnerFailureReason = result.RunnerFailureReason };
 
     internal static ExecutionRawFacts BuildProcessFacts(
         RunLeaseInfoDto lease,

@@ -4578,6 +4578,13 @@
           <td>The retry route awaited the replay and passed the request cancellation token into merge and publication. A test paused the gate and cancelled that token, reproducing the cancelled push.</td>
           <td>The route returns 202 with a replay ID. Studio owns the work through publication, and the card timeline records the result. The regression test ends with the delivery present on origin after request cancellation.</td>
         </tr>
+        <tr id="case-agt-5064-read-only-violation">
+          <td>2026-12-16</td>
+          <td><code>AGT-5064</code><br><span class="small">agy-read-only-violation</span></td>
+          <td>A fake agy process staged a tracked change, added an untracked file, and emitted <code>TASK_DONE</code>. The worker reached a failed result with <code>read-only-violation</code>.</td>
+          <td>Plan mode supplies the CLI's read-only intent. The process exited successfully after writing to the checkout.</td>
+          <td>The worker checks Git after the turn, restores the baseline, and drops the completion output before it writes the failed result.</td>
+        </tr>
       </tbody>
     </table>
 
