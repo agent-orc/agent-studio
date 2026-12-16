@@ -1,0 +1,142 @@
+{
+  "schemaVersion": 1,
+  "id": "shipped-website",
+  "version": 2,
+  "name": "Website team",
+  "saveId": "00000000-0000-0000-0000-000000000000",
+  "purpose": "Build and maintain a public website. Product and Design define the experience, one Developer handles the web implementation, the Documentation editor maintains the content, the Release manager publishes, and Deployment and hosting follows site health.",
+  "shape": {
+    "members": [
+      {
+        "id": "product-manager",
+        "roleId": "product-manager",
+        "role": "Product manager",
+        "settings": {
+          "attributes": null,
+          "allowance": null,
+          "scope": null
+        },
+        "ownerPreferences": []
+      },
+      {
+        "id": "developer",
+        "roleId": "developer",
+        "role": "Developer",
+        "settings": {
+          "attributes": null,
+          "allowance": null,
+          "scope": null
+        },
+        "ownerPreferences": []
+      },
+      {
+        "id": "design-lead",
+        "roleId": "design-lead",
+        "role": "Design lead",
+        "settings": {
+          "attributes": null,
+          "allowance": null,
+          "scope": null
+        },
+        "ownerPreferences": []
+      },
+      {
+        "id": "documentation-editor",
+        "roleId": "documentation-editor",
+        "role": "Documentation editor",
+        "settings": {
+          "attributes": null,
+          "allowance": null,
+          "scope": null
+        },
+        "ownerPreferences": []
+      },
+      {
+        "id": "release-manager",
+        "roleId": "release-manager",
+        "role": "Release manager",
+        "settings": {
+          "attributes": null,
+          "allowance": null,
+          "scope": null
+        },
+        "ownerPreferences": []
+      },
+      {
+        "id": "deployment-hosting",
+        "roleId": "deployment-hosting",
+        "role": "Deployment and hosting",
+        "settings": {
+          "attributes": null,
+          "allowance": null,
+          "scope": null
+        },
+        "ownerPreferences": []
+      }
+    ],
+    "relations": [
+      {
+        "kind": "reports-to",
+        "from": "developer",
+        "to": "product-manager"
+      },
+      {
+        "kind": "reports-to",
+        "from": "design-lead",
+        "to": "product-manager"
+      },
+      {
+        "kind": "reports-to",
+        "from": "documentation-editor",
+        "to": "product-manager"
+      },
+      {
+        "kind": "reports-to",
+        "from": "release-manager",
+        "to": "product-manager"
+      },
+      {
+        "kind": "reports-to",
+        "from": "deployment-hosting",
+        "to": "product-manager"
+      }
+    ],
+    "rights": [
+      {
+        "holder": "product-manager",
+        "decisionKind": "team-member.proposal.draft",
+        "right": "alone"
+      },
+      {
+        "holder": "developer",
+        "decisionKind": "observe",
+        "right": "alone"
+      },
+      {
+        "holder": "design-lead",
+        "decisionKind": "team-member.report.publish",
+        "right": "alone"
+      },
+      {
+        "holder": "documentation-editor",
+        "decisionKind": "team-member.report.publish",
+        "right": "alone"
+      },
+      {
+        "holder": "release-manager",
+        "decisionKind": "team-member.decision.request",
+        "right": "alone"
+      },
+      {
+        "holder": "deployment-hosting",
+        "decisionKind": "team-member.decision.request",
+        "right": "alone"
+      },
+      {
+        "holder": "owner",
+        "decisionKind": "deploy.blocker-override",
+        "right": "owner-only"
+      }
+    ]
+  }
+}

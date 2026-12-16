@@ -24,6 +24,9 @@ public sealed record DeploymentRecord
     public required string DeployStep { get; init; }
     public bool NeedsApproval { get; init; }
     public string? RequestedBy { get; init; }
+    /// <summary>Team member responsible for the run (AGT-5140); records written before it have none.</summary>
+    public string? ResponsibleMemberId { get; init; }
+    public string? ResponsibleMemberName { get; init; }
     public string? ApprovedBy { get; init; }
     public DateTime? ApprovedAtUtc { get; init; }
     public string? CancelledBy { get; init; }

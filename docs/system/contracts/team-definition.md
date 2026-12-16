@@ -299,6 +299,15 @@ placement origins and comparisons can still resolve them.
 | Operations and hosting team (`shipped-operations-hosting`) | Keep services healthy and recoverable with Deployment and hosting, Operations warden, Reliability engineer, Fleet operator, and Security officer. |
 | Research and concept team (`shipped-research-concept`) | Turn research findings into briefs and decisions with Surveyor, Improvement scout, Product manager, and Documentation editor. |
 
+Version 2 of the three teams with Deployment and hosting adds the Release
+manager (AGT-5140), placed before Deployment and hosting, with the decision
+right `team-member.decision.request` (alone) to request deploy approvals. Its
+right to start deploy runs comes from its role grant, not from a team decision
+right, because `stage.deploy` is not delegable. It reports to the Product manager
+in the software product and website teams and to the Operations warden in
+the operations and hosting team. Version 1 files remain for existing
+placements and comparisons; the catalog lists both versions.
+
 Both implementation teams use one `developer` role. Its existing skill IDs are
 `studio/angular`, `studio/dotnet`, and `studio/design` at `^1.0.0`.
 Website work uses the web skills applicable to the card. Task-based skill
@@ -408,6 +417,56 @@ to generate a new plan. Check returns errors in its HTTP 200 body. Saving or
 publishing an invalid draft returns HTTP 422. Malformed JSON returns HTTP 400,
 missing step-up returns HTTP 403 when required and data repository failures
 return HTTP 503.
+
+## Release manager and deploy knowledge
+
+Owner decisions of 16 December 2026 (E1, E4, E5) split deploying from
+operating. Each project has one Release manager
+(`backend/Policies/team-members/release-manager.team-member.json`, rights in
+`release-manager.grants.v1.json`). It prepares the release, checks the
+evidence, requests the approval the project's class requires, starts the
+deploy run through Studio and writes the report. It is the only role that may
+hold a deploy-start operation: the descriptor validator refuses `stage.deploy`
+and `production.promote` for every other role. At autonomy A1 its grant
+includes `stage.deploy`; at A0 it only observes. It proposes changes to its
+project's environment folder as `team-member.proposal.draft` items applied
+through Studio. It has no shell, no cluster-admin and no database access.
+Placed in a project it serves that project; placed at the workspace it serves
+the projects of its scope that have no project Release manager.
+
+Deployment and hosting operates: health, backups, certificates and repair
+cards. Its descriptor and grants hold no deploy-start operation.
+
+The Release manager's deploy knowledge lives in the application repository at
+`.agents/deploy/RELEASE.md`, a Markdown file of at most 64 KB with these
+level-two sections:
+
+```markdown
+# Release
+
+## How to deploy
+
+## What to watch for
+
+## How to verify
+
+## How to roll back
+```
+
+A missing section is reported as `missingSections`, not refused. For each
+project in its scope that has the file, the Release manager's grounds carry a
+source `deploy-knowledge:<projectId>` (kind `deploy-knowledge`, area
+`deploy.knowledge`, `documentPath` `.agents/deploy/RELEASE.md`) and a
+`deployKnowledge` entry with the file text (cut at 12,000 characters, with
+`truncated`), its digest and missing sections. The source ref is in the run
+receipt's read list like any other source. A project without the file adds
+nothing and no error.
+
+The Release manager's page shows the rendered file with an edit action, or
+the hint "No deploy knowledge yet" with a create action, and below it the
+project's deploy runs that name this member as responsible. Reads and writes
+use `GET` and `PUT /api/projects/{project}/deploy/release-knowledge`; see the
+[deployment contract](../../concepts/deployment-first-class.md#responsible-team-member-and-deploy-knowledge-agt-5140).
 
 ## Team evaluation and archive
 

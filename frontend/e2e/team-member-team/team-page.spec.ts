@@ -7,6 +7,7 @@ import { sampleColours, setTheme } from '../helpers/theme';
 import type { InstallationCost, InstallationDetail, InstallationRole } from '../../src/app/features/team-member-team/installation-team/installation-team.model';
 import { openAreaView } from '../helpers/studio-nav';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
+import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
 
 const resultDir = process.env.JOB_RESULTS_DIR || 'test-results/team-member-team';
 /** AGT-4976: the settings history of a team member with one model change by the Owner. */
@@ -69,6 +70,22 @@ const qualityInstance = (placeId: string, placeName: string, allowance: number, 
   previousHandles: [] as string[],
   nameHistory: [] as { at: string; actor: string; action: 'rename'; oldName: string; newName: string }[],
 });
+/** AGT-5140: the Release manager role and its instance, placed in PROJ-002. */
+const releaseManagerRole = {
+  ...makeEntry('release-manager', 'Release manager', 'operations', 25),
+  source: 'catalogue',
+  descriptor: { ...makeEntry('release-manager', 'Release manager', 'operations', 25).descriptor,
+    title: 'Release manager', places: ['workspace', 'project'], maxPerPlace: 1 },
+  activation: null,
+};
+const releaseManagerInstance = {
+  ...qualityInstance('PROJ-002', 'AGT', 25, 'Rhea'),
+  teamMemberId: 'prs_release', instanceId: 'prs_release', roleId: 'release-manager', displayName: 'Rhea',
+  handle: '@rhea-agt', descriptor: releaseManagerRole.descriptor,
+};
+const releaseKnowledgeContent = '# Release\n\n## How to deploy\n\nStart a stage run from Studio after a green check.\n\n'
+  + '## What to watch for\n\nThe health check of the new digest.\n\n## How to verify\n\nOpen /healthz on stage.\n\n'
+  + '## How to roll back\n\nRedeploy the previous release from the Deploy area.\n';
 const profileFixture = {
   memberSinceUtc: '2026-10-19T08:00:00Z', runs: 32, activeDays: 26, notes: 14, lessons: 6,
   decisions: { count: 15, accepted: 9, overridden: 3, acceptancePercent: 75 },
@@ -234,11 +251,12 @@ const exportedHtml = existsSync(exportFixture) ? readFileSync(exportFixture, 'ut
 
 interface Fixture { releaseStop(): void; releaseDecision(): void; decisions: { itemId: string; outcome: string }[] }
 
-async function setup(page: Page, options: { failStop?: boolean; holdDecision?: boolean; inactiveTeamMembers?: Set<string>; researchCatalogue?: boolean; reportIssues?: boolean; retiredTeamMember?: boolean; owner?: boolean; operator?: boolean; instanceTeam?: boolean; names?: boolean } = {}): Promise<Fixture> {
+async function setup(page: Page, options: { failStop?: boolean; holdDecision?: boolean; inactiveTeamMembers?: Set<string>; researchCatalogue?: boolean; reportIssues?: boolean; retiredTeamMember?: boolean; owner?: boolean; operator?: boolean; instanceTeam?: boolean; names?: boolean; releaseManager?: boolean } = {}): Promise<Fixture> {
   await page.route(url => url.pathname === '/healthz', route => route.fulfill({ status: 200, contentType: 'text/plain', body: 'Healthy' }));
   let instances = options.names
     ? [qualityInstance('PROJ-002', 'AGT', 120, 'Quinn'), qualityInstance('PROJ-003', 'Website', 180, 'River', 'WEB')]
     : [qualityInstance('PROJ-002', 'AGT', 120), qualityInstance('PROJ-003', 'Website', 180)];
+  if (options.releaseManager) instances = [...instances, releaseManagerInstance];
   let items = options.instanceTeam ? [
     { ...initialItems()[0], teamMemberId: 'prs_proj-002', title: 'AGT review gap' },
     { ...initialItems()[1], teamMemberId: 'prs_proj-003', title: 'Website review gap' },
@@ -266,7 +284,7 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
     const path = new URL(route.request().url()).pathname;
     const json = (body: unknown) => route.fulfill({ json: body });
     if (path === '/api/decision-records') return json([]);
-    if (path.endsWith('/milestones')) return json({ milestones: [], summary: { unreadCount: 0 } });
+    if (path.endsWith('/milestones')) return json(fixtureMilestoneList([]));
     if (path === '/api/auth/iam/operator-agents') return json([]);
     if (path.endsWith('/focus-graph')) return json({
       project: project.displayName, focus: new URL(route.request().url()).searchParams.get('focus'),
@@ -415,7 +433,8 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
       releaseStop = () => { void route.fulfill({ status: options.failStop ? 500 : 200, json: options.failStop ? { error: 'test' } : {} }).then(resolve); };
     });
     if (options.instanceTeam)
-      return route.fulfill({ json: { workspaceId: workspace.id, teamMembers: [qualityRole], instances } });
+      return route.fulfill({ json: { workspaceId: workspace.id,
+        teamMembers: options.releaseManager ? [qualityRole, releaseManagerRole] : [qualityRole], instances } });
     if (options.researchCatalogue) return route.fulfill({ json: { workspaceId: 'ws-demo', teamMembers: [
       { ...security, source: 'catalogue', activation: null },
       ...(options.retiredTeamMember ? [{ ...makeEntry('retired', 'Retired officer', 'security', 100), source: 'catalogue',
@@ -1958,3 +1977,61 @@ for (const theme of ['light', 'dark'] as const) {
     });
   }
 }
+
+test('Release manager page shows the deploy knowledge file or the create hint, and its deploy runs', async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await setup(page, { owner: true, instanceTeam: true, releaseManager: true });
+  let knowledge: Record<string, unknown> = { projectId: 'PROJ-002', path: '.agents/deploy/RELEASE.md', exists: false,
+    content: null, digest: null, missingSections: ['How to deploy', 'What to watch for', 'How to verify', 'How to roll back'],
+    hint: 'No deploy knowledge yet' };
+  await page.route('**/api/projects/PROJ-002/deploy/release-knowledge', route => {
+    if (route.request().method() === 'PUT') {
+      const { content } = route.request().postDataJSON() as { content: string };
+      knowledge = { ...knowledge, exists: true, content, digest: 'sha256:' + 'b'.repeat(64), missingSections: [], hint: null };
+      return route.fulfill({ json: { ...knowledge, commitSha: 'c'.repeat(40) } });
+    }
+    return route.fulfill({ json: knowledge });
+  });
+  const run = (id: string, environmentId: string, state: string, createdAtUtc: string, responsible: string | null) => ({
+    id, releaseId: 'rel-1', environmentId, state, startedAtUtc: createdAtUtc, finishedAtUtc: null, approvedBy: null,
+    steps: [], trigger: 'deploy', requestedBy: 'owner', createdAtUtc,
+    responsibleMemberId: responsible, responsibleMemberName: responsible ? 'Rhea' : null });
+  await page.route('**/api/projects/PROJ-002/deploy/deployments', route => route.fulfill({ json: [
+    run('run-1', 'stage', 'succeeded', '2026-12-15T09:00:00Z', 'prs_release'),
+    run('run-2', 'production', 'awaiting-approval', '2026-12-16T08:00:00Z', 'prs_release'),
+    run('run-3', 'stage', 'failed', '2026-12-16T09:00:00Z', null),
+  ] }));
+  await openMembersList(page);
+  await page.getByTestId('team-members-list').getByRole('button', { name: /^Rhea/ }).click();
+  await openMemberDetails(page);
+  const section = page.getByTestId('release-manager-knowledge');
+  await expect(section.getByTestId('release-knowledge-hint')).toHaveText('No deploy knowledge yet');
+  await expect(section.getByTestId('release-knowledge-runs').locator('li')).toHaveCount(2);
+  mkdirSync(resultDir, { recursive: true });
+  // Desktop and phone in both themes; the section must not overflow horizontally.
+  const capture = async (state: string) => {
+    for (const [size, width] of [['desktop', 1440], ['phone', 390]] as const) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        await section.scrollIntoViewIfNeeded();
+        expect(await section.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+        await section.screenshot({ path: join(resultDir, `release-manager-knowledge-${state}-${size}-${theme}.png`) });
+      }
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await setTheme(page, 'light');
+  };
+  await capture('absent');
+
+  await section.getByTestId('release-knowledge-create').click();
+  await section.getByTestId('release-knowledge-draft').fill(releaseKnowledgeContent);
+  await section.getByTestId('release-knowledge-save').click();
+  await expect(section.getByTestId('release-knowledge-content')).toContainText('Start a stage run from Studio');
+  await expect(section.getByTestId('release-knowledge-edit')).toBeVisible();
+  await expect(section.getByTestId('release-knowledge-run-state').first()).toContainText('Awaiting approval');
+  await capture('present');
+  expect(pageErrors).toEqual([]);
+});

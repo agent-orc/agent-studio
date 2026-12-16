@@ -40,5 +40,6 @@ internal static class DeployRegistration
         if (!publicDemoExecutionProfile && !hostEnvironment.IsEnvironment("Test") && !hostEnvironment.IsEnvironment("Testing"))
             registrationOrder.Add(410, () => registrations.AddHostedService<DeploymentInterventionWorker>());
         registrations.AddSingleton<ReleaseCardAttributionSource>();
+        registrations.AddSingleton<ReleaseKnowledgeService>();
     }
 }

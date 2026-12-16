@@ -123,6 +123,12 @@
         <time [attr.datetime]="wake.atUtc">{{ wake.atUtc | date:'medium':'UTC' }} UTC</time> · {{ wakeLabels[wake.cause] }}
       </p>
     }
+    @if (person.activation; as instance) {
+      @if ((instance.roleId ?? person.id) === 'release-manager' && instance.instanceId
+        && (instance.place?.kind === 'project' || instance.place?.kind === 'workspace')) {
+        <app-release-manager-knowledge [projectId]="instance.place?.kind === 'project' ? (instance.place?.id ?? null) : null" [instanceId]="instance.instanceId" />
+      }
+    }
     <nav class="team-tabs" aria-label="Team member sections" data-testid="team-member-tabs">
       <app-segmented-control [options]="sections.options()" [value]="sections.selected()" ariaLabel="Team member sections" (valueChange)="selectSection($event)" />
     </nav>

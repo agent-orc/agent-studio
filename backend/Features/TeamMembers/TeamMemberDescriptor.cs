@@ -157,6 +157,10 @@ public static class TeamMemberAutonomy
                 && (autonomy == Propose || op is SteeringPolicy.Read or SteeringPolicy.Publish)).ToList();
         if (descriptor.Kind == TeamMemberKinds.Dispatcher)
             return descriptor.Operations.Where(op => op is "observe" or "dispatch.shadow.record").ToList();
+        // AGT-5140: the Release manager starts deploy runs from A1 on; at A0 it only observes.
+        if (descriptor.Id == ReleaseManagerRole.Id)
+            return descriptor.Operations.Where(op => allowed.Contains(op)
+                || op == ReleaseManagerRole.StartDeploy && autonomy != Observe).ToList();
         return descriptor.Operations.Where(allowed.Contains).ToList();
     }
 }
@@ -267,7 +271,10 @@ public static partial class TeamMemberDescriptorValidator
               && d.Operations.All(op => TeamMemberAutonomy.AllOperations.Contains(op)
                   || (d.Id == CardStewardRole.Id && op == CardStewardRole.Object)
                   || (d.Id == SteeringPolicy.Id && SteeringPolicy.Operations.Contains(op))
+                  || (d.Id == ReleaseManagerRole.Id && op == ReleaseManagerRole.StartDeploy)
                   || (d.Kind == TeamMemberKinds.Dispatcher && AgentStudio.Dispatch.DispatcherCapabilities.Operations.Contains(op))), "operations must be distinct catalogued team member operations.");
+        Check(d.Id == ReleaseManagerRole.Id || d.Operations?.Any(ReleaseManagerRole.DeployStartOperations.Contains) != true,
+            "only the Release manager starts deploy runs.");
         Check(d.Kind == TeamMemberKinds.Manager || d.Operations?.Any(TeamMemberAutonomy.ManagerOperations.Contains) != true,
             "only a manager holds manager operations.");
         Check(d.Model is not null && ThinkingLevels.Contains(d.Model.Thinking)

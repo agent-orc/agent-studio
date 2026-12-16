@@ -61,6 +61,16 @@ public static class DeployEndpoints
             string releaseId, string cardKey, ReleaseNoteEditRequest request, DeployService deploy) =>
             Respond(deploy.EditNote(projectName, releaseId, cardKey, request, Actor(context, projectName))));
 
+        // AGT-5140: the Release manager's deploy knowledge, .agents/deploy/RELEASE.md of the repository.
+        project.MapGet("/release-knowledge", (string projectName, ReleaseKnowledgeService knowledge) =>
+            knowledge.Read(projectName) is { } read ? Results.Ok(read) : UnknownProject(projectName));
+        project.MapPut("/release-knowledge", (string projectName, ReleaseKnowledgeWriteRequest request,
+            ReleaseKnowledgeService knowledge) =>
+        {
+            var written = knowledge.Write(projectName, request);
+            return written.Knowledge is { } stored ? Results.Ok(stored)
+                : Results.Json(new { error = written.Error }, statusCode: written.Status);
+        });
         // AGT-4788 (Owner decision E18): what shipped per release, and the CHANGELOG.md
         // section generated from it. Reads only; the commit comparison runs off the request.
         project.MapGet("/release-pages", (string projectName, ReleasePageService pages) =>
@@ -293,7 +303,10 @@ public static class DeployEndpoints
     public static DeployActor Actor(HttpContext context, string project)
     {
         if (context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] is ServiceAccountPrincipal account)
-            return new DeployActor(account.ActorId, false);
+            return new DeployActor(account.ActorId, false)
+            {
+                TeamMemberWorkspaceId = account.TeamMemberWorkspaceId, TeamMemberId = account.TeamMemberId,
+            };
         var user = DeployApprovalAuthority.SignedInUser(context,
             context.RequestServices.GetRequiredService<AccessSecurityStore>());
         if (context.Items[AccessSecurityMiddleware.RequestAccessItem] is RequestAccess access)
