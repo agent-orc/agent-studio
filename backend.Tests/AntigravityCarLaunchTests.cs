@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using CodingAgentRunner.Abstractions;
 using Microsoft.Extensions.Configuration;
@@ -124,7 +125,7 @@ public sealed class AntigravityCarLaunchTests : IDisposable
     [InlineData("1.5.30", "1.5.30")]
     [InlineData("Antigravity CLI v1.5.30-rc.2", "1.5.30-rc.2")]
     [InlineData("unknown command: --version", null)]
-    public void Availability_uses_agy_version_output(string output, string? expectedVersion)
+    public async Task Availability_uses_agy_version_output(string output, string? expectedVersion)
     {
         if (OperatingSystem.IsWindows()) return;
         var path = WriteAgyScript($"""
@@ -132,7 +133,19 @@ public sealed class AntigravityCarLaunchTests : IDisposable
             printf '%s\n' '{output}'
             """);
 
-        Assert.Equal((expectedVersion != null, expectedVersion, path), NewService(path).TestCliPath());
+        var logger = new RecordingLogger();
+        var service = NewService(path, logger);
+        var availability = service.TestCliPath();
+        // A concurrent fork can briefly retain the script's writable descriptor.
+        for (var retry = 0; retry < 4 && logger.ExecutableBusy; retry++)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(50));
+            logger.ExecutableBusy = false;
+            availability = service.TestCliPath();
+        }
+
+        Assert.False(logger.ExecutableBusy, "The agy fixture is still busy after retrying its launch.");
+        Assert.Equal((expectedVersion != null, expectedVersion, path), availability);
     }
 
     [Fact]
@@ -168,7 +181,7 @@ public sealed class AntigravityCarLaunchTests : IDisposable
         Assert.False(service.TestCliPath().Available);
     }
 
-    private GenericCliExecutionService NewService(string path)
+    private GenericCliExecutionService NewService(string path, ILogger? logger = null)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -178,7 +191,7 @@ public sealed class AntigravityCarLaunchTests : IDisposable
             })
             .Build();
         return GenericCliExecutionService.ForAntigravity(
-            NullLogger<GenericCliExecutionService>.Instance, configuration);
+            logger ?? NullLogger<GenericCliExecutionService>.Instance, configuration);
     }
 
     private string WriteAgyScript(string script)
@@ -244,16 +257,21 @@ public sealed class AntigravityCarLaunchTests : IDisposable
 
     private sealed class RecordingLogger : ILogger
     {
+        private const int TextFileBusy = 26;
+
         public List<string> Warnings { get; } = [];
+        public bool ExecutableBusy { get; set; }
 
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
-        public bool IsEnabled(LogLevel logLevel) => logLevel == LogLevel.Warning;
+        public bool IsEnabled(LogLevel logLevel) => logLevel is LogLevel.Warning or LogLevel.Debug;
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
             Func<TState, Exception?, string> formatter)
         {
             if (logLevel == LogLevel.Warning) Warnings.Add(formatter(state, exception));
+            if (logLevel == LogLevel.Debug && exception is Win32Exception { NativeErrorCode: TextFileBusy })
+                ExecutableBusy = true;
         }
     }
 

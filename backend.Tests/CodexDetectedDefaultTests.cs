@@ -39,10 +39,9 @@ public sealed class CodexDetectedDefaultTests : IDisposable
     [Fact]
     public void ThinkingLevels_FollowTheCliLadder_OverTheStaticTable()
     {
-        // The static table answers gpt-6 with the drifted minimal..xhigh
-        // ladder; the installed CLI is the source of truth (AGT-2707).
+        // Use a detected rung absent from the static ladder to verify precedence.
         Assert.Equal(
-            ["minimal", "low", "medium", "high", "xhigh"],
+            ["low", "medium", "high", "xhigh", "max", "ultra"],
             ModelMetadataRegistry.ThinkingLevelsFor(CliTypes.Codex, ModelIds.Gpt6Astra));
 
         ModelMetadataRegistry.SetDetectedCodexLadders(
@@ -50,17 +49,19 @@ public sealed class CodexDetectedDefaultTests : IDisposable
             new CliModelInfo
             {
                 Id = ModelIds.Gpt6Astra,
-                ThinkingLevels = ["low", "medium", "high", "xhigh", "max", "ultra"],
+                ThinkingLevels = ["none", "low", "medium", "high", "xhigh", "max", "ultra"],
                 DefaultThinkingLevel = "medium"
             }
         ]);
 
         Assert.Equal(
-            ["low", "medium", "high", "xhigh", "max", "ultra"],
+            ["none", "low", "medium", "high", "xhigh", "max", "ultra"],
             ModelMetadataRegistry.ThinkingLevelsFor(CliTypes.Codex, ModelIds.Gpt6Astra));
         Assert.Equal("medium",
             ModelMetadataRegistry.DefaultThinkingLevelForCli(CliTypes.Codex, ModelIds.Gpt6Astra));
         // A rung only the CLI knows about survives task-level normalization.
+        Assert.Equal("none",
+            ModelMetadataRegistry.ResolveThinkingLevel(CliTypes.Codex, ModelIds.Gpt6Astra, "NONE"));
         Assert.Equal("max",
             ModelMetadataRegistry.ResolveThinkingLevel(CliTypes.Codex, ModelIds.Gpt6Astra, "MAX"));
         Assert.Equal("ultra",
@@ -70,7 +71,7 @@ public sealed class CodexDetectedDefaultTests : IDisposable
             ModelMetadataRegistry.ResolveThinkingLevel(CliTypes.Codex, ModelIds.Gpt6Astra, "minimal"));
         // The static ladder still answers a model the CLI reported nothing for.
         Assert.Equal(
-            ["minimal", "low", "medium", "high", "xhigh"],
+            ["low", "medium", "high", "xhigh"],
             ModelMetadataRegistry.ThinkingLevelsFor(CliTypes.Codex, ModelIds.Gpt55));
     }
 
