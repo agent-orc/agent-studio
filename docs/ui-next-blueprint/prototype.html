@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Agent Studio - Prototype Increment 4 (UI-Next)</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="prototype.css">
+</head>
+<body>
+  <div class="studio-shell">
+    <!-- Global Top Bar -->
+    <header class="topbar" role="banner">
+      <div class="topbar-left">
+        <a href="index.html" class="brand-mark" title="Zur Übersicht (Landing Hub)">
+          <span class="brand-dot">A</span>
+          <span class="brand-name">Agent Studio</span>
+        </a>
+        <span class="topbar-sep">/</span>
+        <div class="context-select-wrap" title="Globaler Projektkontext (bleibt beim Öffnen von Dokumenten stabil)">
+          <span class="context-org">Agent Orchestrator</span>
+          <select id="globalProjectSelect" class="context-select" aria-label="Global project filter">
+            <option value="all">All projects</option>
+            <option value="AGT">Agent Studio (AGT)</option>
+            <option value="CAR">Carrier (CAR)</option>
+            <option value="QS">Quota Service (QS)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="topbar-center">
+        <div class="search-box">
+          <span class="search-icon">⌕</span>
+          <input id="globalSearchInput" type="search" placeholder="Search cards, dossiers, decisions… (Ctrl+K)" aria-label="Search">
+          <kbd class="kbd-hint">Ctrl K</kbd>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <span class="badge badge-success" title="Live environment healthy (Deploy 85)">● Live 0.9.5 · Inc 4</span>
+        <button id="toggleAnnotationsBtn" class="btn btn-sm btn-bp-toggle" type="button" aria-pressed="true" title="Deutsche Vorgaben-Hinweise ein-/ausblenden">
+          <span class="bp-dot"></span> Vorgaben-Hinweise
+        </button>
+        <button id="toggleThemeBtn" class="btn btn-sm btn-ghost" type="button" title="Light / Dark Mode umschalten (R5)">
+          <span id="themeIcon">◐</span> <span id="themeLabel">Dark</span>
+        </button>
+        <a href="#decisions" class="btn btn-sm needs-you-btn" title="R3: Identisch mit Sidebar-Badge & Tab">
+          Needs you <span class="badge badge-warning" id="topbarNeedsCount">27</span>
+        </a>
+        <button id="toggleSessionsBtn" class="btn btn-sm sessions-toggle-btn" type="button" aria-pressed="false" title="Parallele Sessions &amp; Companion-Rail zur aktuellen Ansicht öffnen">
+          Sessions <span class="badge badge-blue" id="topbarSessionsCount">2</span>
+        </button>
+        <a href="decisions.html" class="btn btn-sm btn-primary">
+          Entscheidungsdokument ↗
+        </a>
+      </div>
+    </header>
+
+    <!-- Main Body: Sidebar + Content -->
+    <div class="studio-body">
+      <aside class="sidebar" aria-label="Main navigation">
+        <div class="nav-group">
+          <div class="nav-group-label">WORK</div>
+          <a href="#overview" class="nav-item" data-route="overview">
+            <span class="nav-label">Overview</span>
+          </a>
+          <a href="#board" class="nav-item" data-route="board">
+            <span class="nav-label">Taskboard</span>
+            <span class="nav-count" data-r3="taskboard">107</span>
+          </a>
+          <a href="#projects" class="nav-item" data-route="projects">
+            <span class="nav-label">Projects</span>
+          </a>
+          <a href="#decisions" class="nav-item" data-route="decisions">
+            <span class="nav-label">Decisions</span>
+            <span class="nav-count badge-count-warn" data-r3="decisions">27</span>
+          </a>
+          <a href="#progress" class="nav-item" data-route="progress">
+            <span class="nav-label">Progress &amp; Story</span>
+          </a>
+          <a href="#chat" class="nav-item" data-route="chat">
+            <span class="nav-label">Chat</span>
+          </a>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-label">CONTEXT</div>
+          <a href="#documents" class="nav-item" data-route="documents">
+            <span class="nav-label">Documents</span>
+            <span class="nav-count" data-r3="documents">87</span>
+          </a>
+          <a href="#wiki" class="nav-item" data-route="wiki">
+            <span class="nav-label">Wiki</span>
+          </a>
+          <a href="#goals" class="nav-item" data-route="goals">
+            <span class="nav-label">Goals</span>
+            <span class="nav-count">8</span>
+          </a>
+          <a href="#team" class="nav-item" data-route="team">
+            <span class="nav-label">Team</span>
+          </a>
+          <a href="#instructions" class="nav-item" data-route="instructions">
+            <span class="nav-label">Instructions</span>
+            <span class="nav-count">106</span>
+          </a>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-label">RUN</div>
+          <a href="#development" class="nav-item" data-route="development">
+            <span class="nav-label">Development</span>
+          </a>
+          <a href="#delivery" class="nav-item" data-route="delivery">
+            <span class="nav-label">Delivery</span>
+          </a>
+          <a href="#operations" class="nav-item" data-route="operations">
+            <span class="nav-label">Operations</span>
+          </a>
+          <a href="#insights" class="nav-item" data-route="insights">
+            <span class="nav-label">Insights</span>
+          </a>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-label">ADMINISTRATION</div>
+          <a href="#users" class="nav-item" data-route="users">
+            <span class="nav-label">Users</span>
+          </a>
+          <a href="#installation" class="nav-item" data-route="installation">
+            <span class="nav-label">Installation</span>
+          </a>
+          <a href="#settings" class="nav-item" data-route="settings">
+            <span class="nav-label">Workspace settings</span>
+          </a>
+          <a href="#style-system" class="nav-item" data-route="style-system">
+            <span class="nav-label">Style system</span>
+          </a>
+        </div>
+
+        <div class="sidebar-spacer"></div>
+
+        <div class="sidebar-quick-tasks">
+          <div class="nav-group-label">TASK-TYPEN (6)</div>
+          <a href="#task/AGT-5114" class="quick-task-link" data-task-route="AGT-5114">
+            <span class="qt-id">AGT-5114</span>
+            <span class="badge badge-blue">Concept</span>
+          </a>
+          <a href="#task/AGT-5127" class="quick-task-link" data-task-route="AGT-5127">
+            <span class="qt-id">AGT-5127</span>
+            <span class="badge badge-info">Code</span>
+          </a>
+          <a href="#task/AGT-4930" class="quick-task-link" data-task-route="AGT-4930">
+            <span class="qt-id">AGT-4930</span>
+            <span class="badge badge-danger">Proto·Esc</span>
+          </a>
+          <a href="#task/AGT-4979" class="quick-task-link" data-task-route="AGT-4979">
+            <span class="qt-id">AGT-4979</span>
+            <span class="badge badge-purple">Research</span>
+          </a>
+          <a href="#task/DEC-INST-159" class="quick-task-link" data-task-route="DEC-INST-159">
+            <span class="qt-id">DEC-INST-159</span>
+            <span class="badge badge-warning">General</span>
+          </a>
+          <a href="#task/AGT-4852" class="quick-task-link" data-task-route="AGT-4852">
+            <span class="qt-id">AGT-4852</span>
+            <span class="badge badge-neutral">Ops</span>
+          </a>
+        </div>
+      </aside>
+
+      <main id="appMain" class="main-viewport" tabindex="-1">
+        <!-- Rendered dynamically by prototype.js -->
+      </main>
+      <aside id="globalSessionDrawer" class="companion-rail global-drawer" aria-label="Parallel Sessions Drawer"></aside>
+    </div>
+
+    <!-- Persistent Bottom Footer Bar (present on EVERY route including Operations) -->
+    <footer class="statusbar" role="contentinfo">
+      <div class="statusbar-left">
+        <span class="status-pill"><span class="dot dot-warn"></span> Recovery pending <strong>2</strong></span>
+        <span class="status-sep">·</span>
+        <span>remote <strong>1/28</strong></span>
+        <span class="status-sep">·</span>
+        <span>review idle</span>
+      </div>
+      <div class="statusbar-right">
+        <span class="quota-label">Weekly quota:</span>
+        <span class="quota-chip" title="Account ID sichtbar (fixt doppelte Claude-Labels)">
+          <strong>Claude · 35fab8</strong> 2% <span class="subtle">(resets 22 Dec, 13:00)</span>
+        </span>
+        <span class="quota-chip" title="Einheitliches Datumsformat über alle Views">
+          <strong>Codex · d7bc8b</strong> 14% <span class="subtle">(resets 21 Dec, 23:56)</span>
+        </span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Toast notification -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="delivery-status.js"></script>
+  <script src="inc4-views.js"></script>
+  <script src="prototype.js"></script>
+</body>
+</html>

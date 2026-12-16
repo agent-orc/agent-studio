@@ -416,6 +416,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Documentation inventory and cleanup (July 2026) | [inventory](../operations/doku-inventur-2026-07/README.md) · [archive convention](../archive/README.md) |
 | Wiki consolidation analysis 2026-07-18 (inventory, redundancy clusters, cleanup plan) | [konsolidierung-analyse-2026-07-18.md](konsolidierung-analyse-2026-07-18.md) |
 | Research task delivery convention (research cards deliver exactly one primary HTML document at `results/report.html`) | [operations/research-deliverables/index.html](../operations/research-deliverables/index.html) |
+| UI-Next Blueprint and Increment 4 canonical prototype (17 decisions UI-D1 to UI-D17, 6 task types, 12 wave cards UI-1 to UI-12, 2026-12-16 live delivery reconciliation) | [ui-next-blueprint/index.html](../ui-next-blueprint/index.html) · [README.md](../ui-next-blueprint/README.md) · [HANDOFF.md](../ui-next-blueprint/HANDOFF.md) · [DECISIONS.md](../ui-next-blueprint/DECISIONS.md) |
 
 ## Organization Rules
 

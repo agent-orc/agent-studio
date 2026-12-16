@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Agent Studio - Increment 4 (UI-Next Hauptversion &amp; Entscheidungsvorlage)</title>
+  <link rel="stylesheet" href="tokens.css">
+  <style>
+    .hub-wrap {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      background: var(--studio-bg-editor);
+    }
+    .hub-top {
+      height: 50px;
+      padding: 0 24px;
+      background: var(--studio-bg-surface);
+      border-bottom: 1px solid var(--studio-border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .hub-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      color: var(--studio-fg-strong);
+    }
+    .hub-dot {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      background: var(--studio-accent);
+      color: #fff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
+    }
+    .hub-main {
+      max-width: 1040px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 36px 20px 48px;
+    }
+    .hub-hero {
+      margin-bottom: 24px;
+    }
+    .hub-hero h1 {
+      margin: 8px 0 8px;
+      font-size: 26px;
+      line-height: 1.25;
+      color: var(--studio-fg-strong);
+    }
+    .hub-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 18px;
+    }
+    .hub-card {
+      padding: 22px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: var(--shadow-sm);
+    }
+    .hub-card h2 {
+      margin: 0;
+      font-size: 18px;
+      color: var(--studio-fg-strong);
+    }
+    .hub-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .hub-pill {
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--studio-border);
+      background: var(--studio-bg-elevated);
+      color: var(--studio-fg-default);
+      font-weight: 500;
+    }
+    .hub-pill:hover {
+      border-color: var(--studio-accent);
+      color: var(--studio-accent);
+      text-decoration: none;
+    }
+    .hub-foot {
+      margin-top: auto;
+      padding-top: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    @media (max-width: 820px) {
+      .hub-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="hub-wrap">
+    <header class="hub-top">
+      <div class="hub-brand">
+        <span class="hub-dot">A</span>
+        <span>Agent Studio · Increment 4 (UI-Next)</span>
+        <span class="badge badge-accent">Aktuelle Hauptversion · Stand 16.12.2026</span>
+      </div>
+      <button id="hubThemeBtn" type="button" class="btn btn-sm btn-ghost">◐ <span id="hubThemeLabel">Dark</span></button>
+    </header>
+
+    <main class="hub-main">
+      <section class="hub-hero">
+        <span class="badge badge-blue">Zero-Dependency · 19/19 Ansichten · 0 Platzhalter · file:// &amp; HTTP</span>
+        <h1>Increment 4 (UI-Next): Vollständiger Vorgabe-Prototyp &amp; Entscheidungsdossier</h1>
+        <p class="muted" style="max-width:740px;margin:0;">
+          Konsolidierte Hauptversion auf Basis von Inc 3 (alle 19 Sidebar-Ansichten voll ausgebaut, inklusive <code>Projects</code>, <code>Progress &amp; Story</code>, <code>Chat</code>, <code>Wiki</code>, <code>Goals</code>, <code>Team</code>, <code>Instructions</code>, <code>Development</code>, <code>Delivery</code>, <code>Users</code>, <code>Installation</code>, <code>Settings</code>) und dem UI-Next Audit von <code>AGT-5114</code>, <code>AGT-4930</code>, <code>AGT-5127</code>, <code>AGT-W3502</code> sowie dem Live-Abgleich vom 16.12.2026.
+          Der Prototyp zeigt die <strong>6 Task-Typen</strong> (inkl. qualifiziertem <strong>General / Change</strong>) mit typ-eigenen Zustandsmodellen, ruhigem 2-Zeilen-Header, erweitertem <strong>Pipeline &amp; Gantt</strong>, <strong>Split | Table Decision-Cockpit</strong>, <strong>Control-Room Overview</strong> und <strong>6 Operator-Szenarien</strong>; das Entscheidungsdokument hält alle <strong>17 Entscheidungen (<code>UI-D1</code>–<code>UI-D17</code>)</strong> und <strong>12 Umsetzungs-Tasks (<code>UI-1</code>–<code>UI-12</code>)</strong> fest. (<a href="README.md">Zur README &amp; Workflow-Doku</a>)
+        </p>
+      </section>
+
+      <div class="hub-grid">
+        <!-- Card 1: Prototype -->
+        <article class="card hub-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <span class="badge badge-accent">1 · Interaktive UI-Vorgabe</span>
+            <span class="subtle" style="font-size:12px;">Light &amp; Dark · Vorgaben-Hinweise</span>
+          </div>
+          <h2>Interaktiver Vorgabe-Prototyp</h2>
+          <p class="muted" style="margin:0;">
+            Klickbare Agent-Studio-Oberfläche mit vollständiger 18-Punkt-Sidebar, allen 6 Task-Typen (inkl. typ-eigener Zustands-Stepper, 5 Standard-Tabs, <code>General / Change</code>-Qualifizierung durch Steward, adaptivem <code>Review &amp; Evidence</code>, erweitertem Pipeline &amp; Gantt mit Team-Chips &amp; In/Out/Cache-Spalten sowie In-Place-Code-Explorer ohne VS Code), Task-Companion, <code>Split | Table</code> Decision-Cockpit mit Team-Handover, Documents <code>Aktiv | Archiv</code> Scope-Switch und vollständigem <code>Insights · Task journeys</code> + Schätz-Kalibrierung.
+          </p>
+          <div>
+            <div class="subtle" style="font-size:11px;font-weight:700;margin-bottom:6px;">DIREKT-EINSTIEGE (ALLE 6 TASK-TYPEN + SEITEN)</div>
+            <div class="hub-pills">
+              <a href="prototype.html#overview" class="hub-pill">Overview (Control Room)</a>
+              <a href="prototype.html#task/AGT-5114" class="hub-pill">AGT-5114 Concept</a>
+              <a href="prototype.html#task/AGT-5127" class="hub-pill">AGT-5127 Code / Bug</a>
+              <a href="prototype.html#task/AGT-4930" class="hub-pill">AGT-4930 Prototype · Esc.</a>
+              <a href="prototype.html#task/AGT-4979" class="hub-pill">AGT-4979 Research / Audit</a>
+              <a href="prototype.html#task/DEC-INST-159" class="hub-pill">DEC-INST-159 General / Change</a>
+              <a href="prototype.html#task/AGT-4852" class="hub-pill">AGT-4852 Ops · Esc.</a>
+              <a href="prototype.html#task/AGT-4937" class="hub-pill">AGT-4937 Prototype Canvas</a>
+              <a href="prototype.html#board" class="hub-pill">Taskboard</a>
+              <a href="prototype.html#decisions" class="hub-pill">Needs decision (27)</a>
+              <a href="prototype.html#documents" class="hub-pill">Documents (87 aktiv)</a>
+              <a href="prototype.html#insights" class="hub-pill">Insights: Task journeys + Kalibrierung</a>
+              <a href="prototype.html#operations" class="hub-pill">Operator-Szenarien (6)</a>
+              <a href="prototype.html#style-system" class="hub-pill">Style system</a>
+            </div>
+          </div>
+          <div class="hub-foot">
+            <span class="subtle" style="font-size:12px;">Startet direkt auf <code>AGT-5114</code></span>
+            <a href="prototype.html" class="btn btn-primary">Prototyp öffnen →</a>
+          </div>
+        </article>
+
+        <!-- Card 2: Decision Document -->
+        <article class="card hub-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <span class="badge badge-blue">2 · Dossier &amp; Entscheidungen</span>
+            <span class="subtle" style="font-size:12px;">Export als Markdown / JSON</span>
+          </div>
+          <h2>Begleitendes Entscheidungsdokument</h2>
+          <p class="muted" style="margin:0;">
+            Strukturierte Entscheidungsvorlage im Agent-Studio-Dossier-Stil: Audit-Befund, Abgrenzung zu laufenden AGT-Karten, 6-Task-Typen-Matrix, Datenbasierte Schätzung &amp; Modell-Trace, 17 interaktive Entscheidungen (<code>UI-D1</code>–<code>UI-D17</code>) und 12 kalibrierte Umsetzungs-Tasks (<code>UI-1</code>–<code>UI-12</code>).
+          </p>
+          <div>
+            <div class="subtle" style="font-size:11px;font-weight:700;margin-bottom:6px;">ABSCHNITTE</div>
+            <div class="hub-pills">
+              <a href="decisions.html#case" class="hub-pill">Audit-Befund</a>
+              <a href="decisions.html#abgrenzung" class="hub-pill">Abgrenzung AGT-Karten</a>
+              <a href="decisions.html#blueprint" class="hub-pill">6-Typen-Matrix</a>
+              <a href="decisions.html#decisions" class="hub-pill">Offene Entscheidungen UI-D1–UI-D17</a>
+              <a href="decisions.html#slices" class="hub-pill">Tasks UI-1–UI-12</a>
+            </div>
+          </div>
+          <div class="hub-foot">
+            <span class="subtle" style="font-size:12px;">Speichert Stand in <code>localStorage</code></span>
+            <a href="decisions.html" class="btn btn-primary">Entscheidungsdokument öffnen →</a>
+          </div>
+        </article>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      var KEY = "agt_ui_next_theme";
+      function apply(t) {
+        if (t === "dark") {
+          document.documentElement.setAttribute("data-theme", "dark");
+          document.getElementById("hubThemeLabel").textContent = "Light";
+        } else {
+          document.documentElement.removeAttribute("data-theme");
+          document.getElementById("hubThemeLabel").textContent = "Dark";
+        }
+      }
+      var saved = "light";
+      try { saved = localStorage.getItem(KEY) || "light"; } catch (e) {}
+      apply(saved);
+      document.getElementById("hubThemeBtn").addEventListener("click", function () {
+        var next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+        apply(next);
+        try { localStorage.setItem(KEY, next); } catch (e) {}
+      });
+    })();
+  </script>
+</body>
+</html>

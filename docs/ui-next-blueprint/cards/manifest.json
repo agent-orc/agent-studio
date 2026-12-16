@@ -1,0 +1,307 @@
+{
+  "schemaVersion": "1.0",
+  "createdAt": "2026-12-16",
+  "title": "Agent Studio UI-Verbesserungsrunde (Increment 4 / agt-ui-next)",
+  "reconciledAt": "2026-12-16",
+  "sourceBlueprintPath": "docs/ui-next-blueprint",
+  "decisionsRef": "docs/ui-next-blueprint/DECISIONS.md",
+  "handoffRef": "docs/ui-next-blueprint/HANDOFF.md",
+  "deliveryStatusRef": "docs/ui-next-blueprint/delivery-status.js",
+  "liveAlignmentNotes": {
+    "completedBaseline": ["AGT-5018..5028", "AGT-5040..5041", "AGT-5077..5094", "AGT-5115..5118", "AGT-5127", "AGT-5132"],
+    "openOverlap": ["AGT-5131 (1-preparation, Decisions workspace concept for UI Blueprint -> align with UI-4 / UI-12)", "AGT-4937 (1-preparation, Shared Canvas -> align with UI-2)", "AGT-4930 (5e-escalated, Escalated shell -> align with UI-2 / UI-9)"]
+  },
+  "totalCorridor": {
+    "tokensBand": "20.0M-34.0M tok",
+    "costBand": "$15.25-$27.05",
+    "calibration": "P50-P80 kalibriert"
+  },
+  "waves": [
+    { "wave": 1, "name": "Fundament", "cardIds": ["UI-3", "UI-1", "UI-2"] },
+    { "wave": 2, "name": "Kern-Views", "cardIds": ["UI-4", "UI-5", "UI-9", "UI-10", "UI-12"] },
+    { "wave": 3, "name": "Companion, Ops & Kalibrierung", "cardIds": ["UI-6", "UI-7", "UI-8", "UI-11"] }
+  ],
+  "cards": [
+    {
+      "id": "UI-1",
+      "file": "cards/UI-01.md",
+      "wave": 1,
+      "title": "Concept-Report-Reader & synchronisierte Decision-Rail",
+      "taskType": "Engineering / Feature",
+      "complexity": "L",
+      "tokensBand": "2.3-3.9M tok",
+      "costBand": "$1.90-$3.20",
+      "recommendedModel": "Claude · opus-5.5 (h)",
+      "modelRationale": "UI-Architektur + bidirektionaler State-Sync zwischen Dossier-Reader und Decision-Rail.",
+      "dependsOn": [],
+      "decisions": ["UI-D1", "UI-D2", "UI-D3"],
+      "prototypeRefs": ["docs/ui-next-blueprint/prototype.html#task/AGT-5114"],
+      "acceptanceCriteria": [
+        "Concept-Task öffnet vollflächig im Report-&-Decisions-Workspace ohne 560px-iFrame und ohne 9.000px Plain-Text-Extrakt.",
+        "Empfohlen ≠ Bestätigt: Klicks im Report und in der Decision-Rail synchronisieren denselben Decision-State.",
+        "Vollbild-Lesemodus blendet die Rail sauber ein/aus; Light & Dark Mode sowie 1440px/390px fehlerfrei."
+      ]
+    },
+    {
+      "id": "UI-2",
+      "file": "cards/UI-02.md",
+      "wave": 1,
+      "title": "Typisierte Task-Detail-Shells (Concept, Escalated, Engineering, Prototype)",
+      "taskType": "Engineering / Feature",
+      "complexity": "L",
+      "tokensBand": "2.1-3.6M tok",
+      "costBand": "$1.70-$2.95",
+      "recommendedModel": "Claude · opus-5.5 (m)",
+      "modelRationale": "Saubere Angular-Komponententrennung + direktes Alignment mit AGT-4937 (Shared Canvas).",
+      "dependsOn": ["UI-1"],
+      "decisions": ["UI-D4", "UI-D7"],
+      "prototypeRefs": [
+        "docs/ui-next-blueprint/prototype.html#task/AGT-4930",
+        "docs/ui-next-blueprint/prototype.html#task/AGT-5127",
+        "docs/ui-next-blueprint/prototype.html#task/AGT-4937"
+      ],
+      "acceptanceCriteria": [
+        "Vier Primär-Shells greifen automatisch anhand von Task-Typ und Eskalationsstatus.",
+        "Auch Escalated-Karten (AGT-4930) zeigen einen kompakten Unblock-Bereich ohne redundante Doppelbanner plus volle KPI- & Tab-Navigation.",
+        "Shared-Canvas-Shell teilt die Reader-Komponente mit AGT-4937 (Regel R6)."
+      ]
+    },
+    {
+      "id": "UI-3",
+      "file": "cards/UI-03.md",
+      "wave": 1,
+      "deltaClassification": "Scope-adjusted (builds on AGT-5079/5080 completed)",
+      "title": "R3-Count-Store & Chrome-Diät",
+      "taskType": "Engineering / Bug & Refactor",
+      "complexity": "S",
+      "tokensBand": "0.8-1.4M tok",
+      "costBand": "$0.60-$1.05",
+      "recommendedModel": "Codex · gpt-6.2-sol (m)",
+      "modelRationale": "Deterministischer Frontend-State-Selector & Header-Bereinigung.",
+      "dependsOn": [],
+      "decisions": ["UI-D5"],
+      "prototypeRefs": [
+        "docs/ui-next-blueprint/prototype.html#overview",
+        "docs/ui-next-blueprint/prototype.html#decisions",
+        "docs/ui-next-blueprint/prototype.html#documents"
+      ],
+      "acceptanceCriteria": [
+        "Sidebar-Badges, Topbar ('Needs you 27') und Seiten-Zähler lesen aus einem gemeinsamen R3-Store-Selector (0 Drift).",
+        "Doppelte Page-Header entfallen; Taskboard-Chrome verbraucht vor der ersten Karte deutlich weniger vertikale Höhe.",
+        "Documents-Badge zeigt ausschließlich aktive Dokumente (87)."
+      ]
+    },
+    {
+      "id": "UI-4",
+      "file": "cards/UI-04.md",
+      "wave": 2,
+      "deltaClassification": "Align with AGT-5131 (builds on AGT-5085/5087 completed)",
+      "title": "Decisions & Documents In-Place-Aktionen",
+      "taskType": "Engineering / Feature",
+      "complexity": "M",
+      "tokensBand": "1.5-2.6M tok",
+      "costBand": "$1.15-$2.00",
+      "recommendedModel": "Claude · opus-5.5 (m)",
+      "modelRationale": "UI-Politur auf Decisions & Documents inkl. Inline-Aktionen und Dot-Kollisionsfix.",
+      "dependsOn": ["UI-3"],
+      "decisions": ["UI-D5", "UI-D14"],
+      "prototypeRefs": [
+        "docs/ui-next-blueprint/prototype.html#decisions",
+        "docs/ui-next-blueprint/prototype.html#documents"
+      ],
+      "acceptanceCriteria": [
+        "Decisions zeigen Operator-Aussage, technische Fakten, Inline-Antwortfeld und Direktlink zur Karte + Companion-Chat.",
+        "AGT-W3502-Header in Documents zeigt keine kollidierenden Dots mehr und überschreibt beim Öffnen nicht den globalen Projektfilter.",
+        "Markdown-Previews in Listen sind sauber geclampt."
+      ]
+    },
+    {
+      "id": "UI-5",
+      "file": "cards/UI-05.md",
+      "wave": 2,
+      "deltaClassification": "Scope-adjusted (builds on AGT-5082/5093/5116 completed)",
+      "title": "Taskboard & Insights Chart-Fixes",
+      "taskType": "Engineering / Bug & Feature",
+      "complexity": "M",
+      "tokensBand": "1.4-2.4M tok",
+      "costBand": "$1.10-$1.85",
+      "recommendedModel": "Codex · gpt-6.2-sol (m)",
+      "modelRationale": "Klare Bugfixes & Chart-Skalierung mit hoher 1st-Pass-Quote.",
+      "dependsOn": ["UI-3"],
+      "decisions": ["UI-D6"],
+      "prototypeRefs": [
+        "docs/ui-next-blueprint/prototype.html#taskboard",
+        "docs/ui-next-blueprint/prototype.html#insights"
+      ],
+      "acceptanceCriteria": [
+        "Board/List-Toggle funktioniert zuverlässig; List-View zeigt Typ-Badges und Tags.",
+        "Integrated-Spalte startet als kompakter, einklappbarer Drawer.",
+        "Insights · Task journeys blendet Human-Review-Wartezeiten und 15d-Ausreißer per Default aus (beide per Checkbox optional zuschaltbar)."
+      ]
+    },
+    {
+      "id": "UI-6",
+      "file": "cards/UI-06.md",
+      "wave": 3,
+      "deltaClassification": "Scope-adjusted (builds on AGT-5080 completed)",
+      "title": "Operations-Gruppierung, Quota-Footer & Style System R6",
+      "taskType": "Engineering / Feature",
+      "complexity": "S",
+      "tokensBand": "0.9-1.5M tok",
+      "costBand": "$0.65-$1.15",
+      "recommendedModel": "Codex · gpt-6.2-sol (m)",
+      "modelRationale": "Kompakte CSS-/Template-Bereinigung im Style System und Shell-Footer.",
+      "dependsOn": ["UI-1", "UI-2", "UI-3", "UI-4", "UI-5"],
+      "decisions": ["UI-D7"],
+      "prototypeRefs": [
+        "docs/ui-next-blueprint/prototype.html#style-system",
+        "docs/ui-next-blueprint/prototype.html#operations"
+      ],
+      "acceptanceCriteria": [
+        "Style System ergänzt Regel R6 zwischen R5 und R7 und stylt Document-Type-Chips einheitlich.",
+        "Operations strukturiert Sub-Tabs in 4 klare Gruppen statt 10 flacher Tabs.",
+        "Persistenter Quota-Footer wird über alle Routen durchgängig angezeigt."
+      ]
+    },
+    {
+      "id": "UI-7",
+      "file": "cards/UI-07.md",
+      "wave": 3,
+      "title": "Task-Companion: Ergänzungen, Feedback-Loop & Parallel-Sessions",
+      "taskType": "Engineering / Feature",
+      "complexity": "L",
+      "tokensBand": "2.2-3.8M tok",
+      "costBand": "$1.80-$3.10",
+      "recommendedModel": "Claude · opus-5.5 (h)",
+      "modelRationale": "Multi-Session-State & Chat-Parität abgestimmt mit laufender Chat-Welle (AGT-5007..5012).",
+      "dependsOn": ["UI-1"],
+      "decisions": ["UI-D8", "UI-D9", "UI-D10"],
+      "prototypeRefs": ["docs/ui-next-blueprint/prototype.html#task/AGT-5114"],
+      "acceptanceCriteria": [
+        "Tab 'Ergänzungen' speichert strukturierte Notizen inkl. Kategorie, @Abschnitts-Anker und 'In nächste Runde übernehmen'.",
+        "Feedback-Loop im Chat unterstützt 'Mach das nochmal besser' mit Runden-Zähler (Runde N) und Übernahme aktiver Ergänzungen.",
+        "Parallele Fokus-Sessions ('Erkläre mir', 'Analyse') bleiben getrennt vom offiziellen Review-Verlauf und lassen sich mit 1 Klick als Ergänzung pinnen."
+      ]
+    },
+    {
+      "id": "UI-8",
+      "file": "cards/UI-08.md",
+      "wave": 3,
+      "title": "Schätz-Kalibrierung & 5-Schritte-Modell-Entscheidungsweg",
+      "taskType": "Engineering / Fullstack",
+      "complexity": "M",
+      "tokensBand": "1.5-2.6M tok",
+      "costBand": "$1.20-$2.05",
+      "recommendedModel": "Codex · gpt-6.2-sol (h)",
+      "modelRationale": "Backend-Metrik-Aggregation über abgeschlossene Karten + UI-Trace-Komponente.",
+      "dependsOn": ["UI-5"],
+      "decisions": ["UI-D11", "UI-D12"],
+      "prototypeRefs": [
+        "docs/ui-next-blueprint/prototype.html#insights",
+        "docs/ui-next-blueprint/prototype.html#task/AGT-5114"
+      ],
+      "acceptanceCriteria": [
+        "Willkürliche Stunden-Schätzungen sind ersetzt durch Komplexitätsklasse (S/M/L aus 5 Signalen) und P50–P80 Token-/Kosten-Korridor.",
+        "Jedes Slice und jede Task-Karte bietet klickbares 'Warum? ▾' mit dem 5-Schritte-Modell-Entscheidungsweg.",
+        "Insights → Schätz-Kalibrierung vergleicht Estimate vs. Actual der letzten 30 Tage und markiert Korridor-Treffer."
+      ]
+    },
+    {
+      "id": "UI-9",
+      "file": "cards/UI-09.md",
+      "wave": 2,
+      "title": "In-Place Code-Explorer & 5 garantierte Standard-Tabs überall",
+      "taskType": "Engineering / Feature",
+      "complexity": "M",
+      "tokensBand": "1.6-2.7M tok",
+      "costBand": "$1.25-$2.15",
+      "recommendedModel": "Claude · opus-5.5 (m)",
+      "modelRationale": "Interaktiver Code-, Modulgrößen- und Dependency-Viewer direkt in der Task-Shell.",
+      "dependsOn": ["UI-2"],
+      "decisions": ["UI-D13"],
+      "prototypeRefs": [
+        "docs/ui-next-blueprint/prototype.html#task/AGT-5127",
+        "docs/ui-next-blueprint/prototype.html#task/AGT-4930"
+      ],
+      "acceptanceCriteria": [
+        "'Open in VS Code' ist vollständig entfernt; Code wird im Tab 'Code' (Tree/Diff/Volltext, Modulgrößen, Dependencies) inspiziert.",
+        "Alle Tasks (inkl. Escalated AGT-4930) bieten die 5 Standard-Tabs ohne leeren separaten Kosten-Tab.",
+        "Kosten & Token-Split sind kontextgerecht auf Header, KPI-Tile, Gantt & Live-Chart verteilt."
+      ]
+    },
+    {
+      "id": "UI-10",
+      "file": "cards/UI-10.md",
+      "wave": 2,
+      "title": "6-Typen-Zustandsmodell, 2-Zeilen-Header & vereinigtes Pipeline & Gantt",
+      "taskType": "Engineering / Architecture & UI",
+      "complexity": "L",
+      "tokensBand": "2.4-4.0M tok",
+      "costBand": "$1.95-$3.25",
+      "recommendedModel": "Claude · opus-5.5 (h)",
+      "modelRationale": "State-Machine-Refaktor über 6 Task-Typen + komplexe Gantt-/Evidence-/Live-Chart-Komponenten.",
+      "dependsOn": ["UI-2", "UI-9"],
+      "decisions": ["UI-D15"],
+      "prototypeRefs": [
+        "docs/ui-next-blueprint/prototype.html#task/AGT-5114",
+        "docs/ui-next-blueprint/prototype.html#task/AGT-4979",
+        "docs/ui-next-blueprint/prototype.html#task/DEC-INST-159"
+      ],
+      "acceptanceCriteria": [
+        "6 Task-Typen mit eigenen Lifecycle-Steppern (keine falschen Build-Gates bei Nicht-Code/Concept/General).",
+        "Ruhiger 2-Zeilen-Header mit Underline-Tabs statt Badge-Überfrachtung.",
+        "Konsolidiertes Pipeline & Gantt mit standardmäßig aufgeklappten Subschritten, Wartezeit-Toggle und einzeiligen Spalten In | Out | Cache | Kosten."
+      ]
+    },
+    {
+      "id": "UI-11",
+      "file": "cards/UI-11.md",
+      "wave": 3,
+      "title": "6 Operator-Szenarien (Dry-Run, Guardrails & Rollback) + Control-Room Overview",
+      "taskType": "Engineering / Fullstack",
+      "complexity": "M",
+      "tokensBand": "1.8-3.0M tok",
+      "costBand": "$1.40-$2.40",
+      "recommendedModel": "Claude · opus-5.5 (m)",
+      "modelRationale": "Operations-Workbench mit Audit-Log, Rollback-Semantik und ruhigem Control-Room-Routing.",
+      "dependsOn": ["UI-4", "UI-6"],
+      "decisions": ["UI-D16"],
+      "prototypeRefs": [
+        "docs/ui-next-blueprint/prototype.html#operations",
+        "docs/ui-next-blueprint/prototype.html#overview"
+      ],
+      "acceptanceCriteria": [
+        "Operations enthält 6 Playbooks (SC-1..SC-6) mit Guardrails, Option A/B/C, Dry-Run-Vorschau, Execute und 1-Klick-Rollback samt Audit-Log.",
+        "Control-Room #overview nutzt ruhiges 2-Spalten-Layout für sofortige Triage, Fleet-Health und Deep-Links in Playbooks.",
+        "Eskalierte Karten in Decisions verlinken direkt in das passende Operator-Szenario."
+      ]
+    },
+    {
+      "id": "UI-12",
+      "file": "cards/UI-12.md",
+      "wave": 2,
+      "deltaClassification": "Align with AGT-5131 (TEAM_MEMBERS + Split|Table + Scope-Switch)",
+      "title": "Team-Bezug (Namen & Icons) in Decisions & Lifecycle/Gantt, Split|Table Cockpit, General/Change & Documents Scope",
+      "taskType": "Engineering / Feature",
+      "complexity": "M",
+      "tokensBand": "1.8-3.0M tok",
+      "costBand": "$1.40-$2.40",
+      "recommendedModel": "Claude · opus-5.5 (m)",
+      "modelRationale": "Durchgängige Team-Attribution, einheitliche Stepper-Komponenten und ruhige Triage über Decisions, Gantt & Documents.",
+      "dependsOn": ["UI-2", "UI-4"],
+      "decisions": ["UI-D17"],
+      "prototypeRefs": [
+        "docs/ui-next-blueprint/prototype.html#decisions",
+        "docs/ui-next-blueprint/prototype.html#documents",
+        "docs/ui-next-blueprint/prototype.html#task/DEC-INST-159",
+        "docs/ui-next-blueprint/prototype.html#task/AGT-5114"
+      ],
+      "acceptanceCriteria": [
+        "Zentrales TEAM_MEMBERS-Register mit echten Namen, Rollen, SVG-Icons und semantischen Tönen (Light & Dark).",
+        "#decisions bietet Split|Table Cockpit, Team-Filter/-Sortierung, Compare-all-Brücke, Preview groups & Standing grants Modals sowie den 4-stufigen .team-stepper (klickbar zur Rückfrage).",
+        "Task-.lifecycle-stepper (inkl. 6-Schritt-Tasks ohne Clipping) und Pipeline & Gantt (.gantt-role-chip) zeigen Teammitglied-Icons & Namen.",
+        "'Prompt' heißt 'General / Change' mit Steward-Qualifizierung; Documents ersetzt die Archiv-Fußzeile durch den Header Scope-Switch 'Aktiv (87) | Archiv (64)'."
+      ]
+    }
+  ]
+}

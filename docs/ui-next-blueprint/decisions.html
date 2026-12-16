@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Entscheidungsdokument — Agent Studio UI-Verbesserungsrunde</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="decisions.css">
+</head>
+<body>
+  <div class="doc-shell">
+    <!-- Top Bar -->
+    <header class="doc-topbar">
+      <div class="doc-topbar-left">
+        <a href="index.html" class="btn btn-sm">← Übersicht</a>
+        <span class="mono" style="font-weight:700;">AGT-UI-NEXT</span>
+        <span class="badge badge-blue">Plan / Entscheidungsvorlage</span>
+        <span class="badge badge-warning" id="topDecisionBadge">0 von 14 entschieden</span>
+      </div>
+      <div class="doc-topbar-right">
+        <button id="docThemeToggle" type="button" class="btn btn-sm btn-ghost">◐ <span id="docThemeLabel">Dark</span></button>
+        <a href="prototype.html" class="btn btn-sm btn-primary">Interaktiven Prototyp öffnen ↗</a>
+      </div>
+    </header>
+
+    <main class="doc-container">
+      <!-- Dossier Hero -->
+      <section class="hero-card">
+        <div class="hero-eyebrow">Vorgabe-Dossier · Nächste UI-Verbesserungsrunde</div>
+        <h1>Jeder Task-Typ bekommt seine eigene Primäransicht – angeführt von einem vollflächigen Concept-Report-Reader mit synchronisierten Entscheidungen</h1>
+        <p class="hero-lead">
+          Das UI-Audit über <code>AGT-5114</code>, <code>AGT-4930</code>, <code>AGT-5127</code>, <code>AGT-W3502</code> und sieben Kernseiten zeigt:
+          Der wertvolle Report existiert bereits in Agent Studio, ist im Task aber unter 8 redundanten Entscheidungsblöcken und einem gequetschten iFrame vergraben — und statt <code>Open in VS Code</code> braucht es einen vollwertigen In-Place-Code-Explorer sowie datenbasierte Token-/Komplexitäts-Schätzungen statt willkürlicher Stunden.
+          Dieses Dokument bündelt den Audit-Befund, das Zielbild inkl. Task-Companion, Control-Room Overview, Pipeline &amp; Gantt mit Team-Bezug, <code>Split | Table</code> Decision-Cockpit sowie Operator-Szenarien in <strong>17 offenen Entscheidungen (<code>UI-D1</code>–<code>UI-D17</code>)</strong> und <strong>12 kalibrierten Tasks (<code>UI-1</code>–<code>UI-12</code>)</strong>.
+        </p>
+        <div class="hero-meta">
+          <span><strong>Stand:</strong> 16. Dezember 2026</span>
+          <span><strong>Bezug:</strong> Live v0.9.5 · <code>AGT-5114</code> / <code>AGT-W3502</code></span>
+          <span><strong>Regel-Update:</strong> Ergänzung von <code>R6</code> &amp; Durchsetzung von <code>R3</code></span>
+        </div>
+        <div class="hero-kpis">
+          <div>
+            <div class="hero-kpi-val">6 + 5</div>
+            <div class="hero-kpi-lbl">Task-Typen (eigene Zustände) × 5 Standard-Tabs</div>
+          </div>
+          <div>
+            <div class="hero-kpi-val">6 Playbooks</div>
+            <div class="hero-kpi-lbl">Operator-Szenarien (Dry-Run, Guardrails &amp; Rollback)</div>
+          </div>
+          <div>
+            <div class="hero-kpi-val">27 / 87</div>
+            <div class="hero-kpi-lbl">R3-abgeglichene Aktiv-Zähler (Decisions / Documents)</div>
+          </div>
+          <div>
+            <div class="hero-kpi-val">17</div>
+            <div class="hero-kpi-lbl">Offene Design-Entscheidungen (UI-D1..D17)</div>
+          </div>
+          <div>
+            <div class="hero-kpi-val">12</div>
+            <div class="hero-kpi-lbl">Tasks (UI-1..12 · 20.0–34.0M tok · $15.25–$27.05)</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Sticky Anchor Nav -->
+      <nav class="anchor-nav" aria-label="Abschnitte">
+        <a href="#case" class="anchor-chip">1. Ausgangslage &amp; Audit</a>
+        <a href="#abgrenzung" class="anchor-chip">Abgrenzung AGT-Karten</a>
+        <a href="#blueprint" class="anchor-chip">2. Zielbild &amp; 6-Typen-Matrix</a>
+        <a href="#decisions" class="anchor-chip">3. Offene Entscheidungen (17)</a>
+        <a href="#slices" class="anchor-chip">4. Umsetzungs-Tasks (UI-1..UI-12)</a>
+      </nav>
+
+      <!-- Section 1: Ausgangslage & Audit-Befund -->
+      <section id="case" class="dossier-block card">
+        <div class="block-head">
+          <h2>1. Ausgangslage &amp; Audit-Befund</h2>
+          <a href="prototype.html#task/AGT-5114" class="btn btn-sm">Im Prototyp ansehen ↗</a>
+        </div>
+        <p>
+          Im Live-System gibt es bereits eine hervorragende Lese-Ansicht für Dossiers unter <em>Documents → <code>AGT-W3502</code></em>.
+          Wer jedoch über das Taskboard oder <em>Decisions</em> in <code>AGT-5114</code> einsteigt, landet in einer generischen Task-Maske, die den Report als schmales 560px-iFrame nach unten drückt.
+        </p>
+
+        <div class="audit-grid">
+          <div class="audit-card">
+            <div class="audit-card-head">
+              <strong>Task Detail · Concept (<code>AGT-5114</code>)</strong>
+              <a href="prototype.html#task/AGT-5114" class="badge badge-blue">Fix im Prototyp ↗</a>
+            </div>
+            <ul>
+              <li>45 % leere rechte Fläche unterhalb ~1.600 px Scrolltiefe.</li>
+              <li><code>Previews</code> im <code>Fit</code>-Modus mit horizontalem Scrollbar &amp; abgeschnittener Hero-KPI-Leiste.</li>
+              <li><code>Delivered document</code> wiederholt das HTML als 9.000 px kaputten Fließtext ohne Leerzeichen.</li>
+              <li>Widerspruch: <code>AGT-5114</code> meldet <code>0 of 8 decided</code>, während <code>AGT-W3502</code> <code>8 of 8 answered</code> anzeigt.</li>
+            </ul>
+          </div>
+
+          <div class="audit-card">
+            <div class="audit-card-head">
+              <strong>Escalated &amp; Engineering (<code>AGT-4930</code>, <code>AGT-5127</code>)</strong>
+              <a href="prototype.html#task/AGT-4930" class="badge badge-danger">Fix im Prototyp ↗</a>
+            </div>
+            <ul>
+              <li><code>AGT-4930</code>: Zwei Riesen-Banner wiederholen denselben Park-Grund 3×, aber <strong>Task-Kontext (Pipeline, Kosten, Code, Runtime) fehlt fast komplett</strong>.</li>
+              <li><code>AGT-5127</code>: <code>Usage</code>-Popover überlappt Aktionsbuttons; <code>Open in VS Code</code> zwingt aus dem Studio heraus statt In-Place-Code-Ansicht.</li>
+              <li>Überflüssige Doppelung zwischen <code>CURRENT/NEXT</code>-Streifen und KPI-Karte <code>1 · NOW</code>.</li>
+            </ul>
+          </div>
+
+          <div class="audit-card">
+            <div class="audit-card-head">
+              <strong>Board, Decisions &amp; Documents</strong>
+              <a href="prototype.html#decisions" class="badge badge-warning">Fix im Prototyp ↗</a>
+            </div>
+            <ul>
+              <li>Regel <code>R3</code> verletzt: Sidebar <code>61</code> vs. Topbar <code>62</code>; Documents <code>158</code> vs. Spaltensumme <code>151</code>.</li>
+              <li><code>AGT-W3502</code>-Header: 8 Entscheidungs-Dots kollidieren mit <code>open</code>; Öffnen ändert globalen Projektfilter.</li>
+              <li>Taskboard-Header verbraucht ~170 px vor der ersten Karte; List-View ohne Typ-Badges &amp; Tags.</li>
+            </ul>
+          </div>
+
+          <div class="audit-card">
+            <div class="audit-card-head">
+              <strong>Insights, Operations &amp; Style System</strong>
+              <a href="prototype.html#insights" class="badge badge-info">Fix im Prototyp ↗</a>
+            </div>
+            <ul>
+              <li>Insights: 1 Ausreißer (<code>15d</code>) quetscht alle 8 Pipeline-Stufen in der Linear-Ansicht unlesbar an den linken Rand.</li>
+              <li>Operations: 10 flache Sub-Tabs, ~65 % Leerraum, fehlender Quota-Footer, abgeschnittene Zeitstempel.</li>
+              <li>Style System: Regel <code>R6</code> fehlt zwischen <code>R5</code> und <code>R7</code>; <code>Document types</code> ungestylt.</li>
+            </ul>
+          </div>
+        </div>
+
+        <h3 id="abgrenzung" style="margin-top:18px;">Abgrenzung zu bereits laufenden / geplanten AGT-Karten</h3>
+        <table class="data-table">
+          <thead>
+            <tr><th>AGT-Key / Dossier</th><th>Status</th><th>Inhalt im Bestand</th><th>Abgrenzung zu dieser UI-Runde</th></tr>
+          </thead>
+          <tbody>
+            <tr><td class="mono"><strong>AGT-5127</strong></td><td><span class="badge badge-info">Auto review</span></td><td>Flackernde Resource-Banner im Task-Detail stabilisieren</td><td>Bleibt eigenständiger Bugfix; wir ergänzen Popover-Position &amp; Header-Konsolidierung.</td></tr>
+            <tr><td class="mono"><strong>AGT-4930</strong></td><td><span class="badge badge-danger">Escalated</span></td><td>Design-Skills &amp; vereinfachte Karten im vNext-Prototyp</td><td>Liefert Karten-Vereinfachung; unsere Runde definiert die 4 Task-Detail-Shells.</td></tr>
+            <tr><td class="mono"><strong>AGT-4937</strong></td><td><span class="badge badge-purple">Preparation</span></td><td>Shared Canvas mit Context-Panel maximieren</td><td>Direkte Schnittstelle! Entscheidung <code>UI-D7</code> verknüpft beide zur selben Reader-Komponente.</td></tr>
+            <tr><td class="mono"><strong>AGT-5007..5012</strong></td><td><span class="badge badge-neutral">Ready / Esc.</span></td><td>Chat-UI-Parität (Queue, Option-Buttons, Attachments)</td><td>Nicht Teil dieser Runde — Chat-Welle läuft getrennt weiter.</td></tr>
+            <tr><td class="mono"><strong>AGT-W60 / W3490 / W3500</strong></td><td><span class="badge badge-neutral">Dossiers</span></td><td>Bisherige Board-Entscheidungen &amp; Frontend-Layering</td><td>Bilden das Regelwerk (<code>R1–R9</code>); wir ergänzen <code>R6</code> und setzen <code>R3</code> durch.</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- Section 2: Zielbild, Task-Typ-Matrix & Architektur -->
+      <section id="blueprint" class="dossier-block card">
+        <div class="block-head">
+          <h2>2. Zielbild, Task-Typ-Matrix &amp; Architektur</h2>
+          <a href="prototype.html#style-system" class="btn btn-sm">Regeln R1–R9 im Prototyp ↗</a>
+        </div>
+        <p>
+          Statt jede Karte in dasselbe Layout zu zwingen, bestimmt der <strong>Task-Typ</strong> (und bei Eskalationen der akute Blocker-Status) die primäre Arbeitsfläche. Technische Details bleiben jederzeit über genau einen zweiten Tab erreichbar.
+        </p>
+
+        <table class="data-table" style="margin-bottom:16px;">
+          <thead>
+            <tr><th>Task-Typ (Kategorie)</th><th>Typ-eigenes Zustandsmodell</th><th>Primäransicht &amp; Review/Evidence</th><th>Garantierte 5 Standard-Tabs (Kosten verteilt)</th><th>Live-Demo</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><span class="badge badge-blue">Concept / Report</span><div class="subtle" style="font-size:11px;">Nicht-Code</div></td>
+              <td class="mono" style="font-size:11.5px;">Intake → Synthesis → Open Decisions (N/M) → Signed-Off → Handed Off</td>
+              <td>HTML-Dossier-Reader (68%) + Companion; Review prüft <em>Concept-Fit &amp; Decisions</em> (kein Build-Zwang)</td>
+              <td><code>Primary</code> · <code>Brief &amp; Prompts</code> · <code>Review &amp; Evidence</code> · <code>Pipeline &amp; Gantt</code> · <code>Artefakte</code> <div class="subtle" style="font-size:11px;">(Kosten &amp; Trace in Header, KPI &amp; Gantt/Chart)</div></td>
+              <td><a href="prototype.html#task/AGT-5114">AGT-5114 ↗</a></td>
+            </tr>
+            <tr>
+              <td><span class="badge badge-neutral">Engineering / Bug</span><div class="subtle" style="font-size:11px;">Code</div></td>
+              <td class="mono" style="font-size:11.5px;">Preparation → Implement → Auto Review → QA / Build → Integrated</td>
+              <td>KPIs, Proof/Diff &amp; dedupliziertes Protokoll; Review zeigt <em>Code-Review Findings &amp; Build/Test-Gate</em></td>
+              <td>Alle 5 Tabs inkl. In-Place <code>Code</code>, Gantt, Live-Chart &amp; Kosten, Steer</td>
+              <td><a href="prototype.html#task/AGT-5127">AGT-5127 ↗</a></td>
+            </tr>
+            <tr>
+              <td><span class="badge badge-purple">Prototype / Visual UI</span><div class="subtle" style="font-size:11px;">Hybrid (UI + Spec)</div></td>
+              <td class="mono" style="font-size:11.5px;">Brief → Canvas Build → Visual Capture → UX Review → Approved</td>
+              <td><code>Canvas &amp; Compare</code> (Fit/1440/768/390) + <em>Visual Captures</em> mit Zoom-Lightroom; optional <code>Escalated</code>-Overlay</td>
+              <td>Alle 5 Tabs + Unblock-Banner bei aktiver Eskalation (<code>AGT-4930</code>)</td>
+              <td><a href="prototype.html#task/AGT-4930">AGT-4930 ↗</a> · <a href="prototype.html#task/AGT-4937">AGT-4937 ↗</a></td>
+            </tr>
+            <tr>
+              <td><span class="badge badge-info">Research / Audit</span><div class="subtle" style="font-size:11px;">Nicht-Code / Eval</div></td>
+              <td class="mono" style="font-size:11.5px;">Hypothesis → Comparison Run → Synthesis → Eval Verify → Promoted</td>
+              <td><em>Costs First</em> (<code>$1.72 -8.5%</code>), 12-Case-Comparison-Matrix &amp; Reproduzierbarkeits-Audit</td>
+              <td>Alle 5 Tabs inkl. Prompt-Versionen, Live-Chart &amp; Kalibrierungs-Verifikation</td>
+              <td><a href="prototype.html#task/AGT-4979">AGT-4979 ↗</a></td>
+            </tr>
+            <tr>
+              <td><span class="badge badge-accent">General / Change</span><div class="subtle" style="font-size:11px;">Prompts, Docs &amp; Policies</div></td>
+              <td class="mono" style="font-size:11.5px;">Qualify (Steward) → Draft → Eval Pass (12/12) → Owner Approve &amp; Pin</td>
+              <td>Steward-Qualifizierung (Zielgruppe, Scope, Owner), Inline <code>surveyor.md</code> Prompt-Diff &amp; Live-Editor</td>
+              <td>Alle 5 Tabs inkl. Team-Handover in Gantt (ohne Build-/Code-Gate)</td>
+              <td><a href="prototype.html#task/DEC-INST-159">DEC-INST-159 ↗</a></td>
+            </tr>
+            <tr>
+              <td><span class="badge badge-warning">Ops / Intervention</span><div class="subtle" style="font-size:11px;">Infra / Querschnitt</div></td>
+              <td class="mono" style="font-size:11.5px;">Alert → Pre-Check → Runbook / Fix → Health Verify → Resolved</td>
+              <td>Escalation-Overlay + 1-Klick-Runbook (Lease Reclaim) + Host-/Runner-Slot-Health-Tabelle</td>
+              <td>Alle 5 Tabs inkl. Scripts/Config-Explorer, Gantt &amp; Live-Steer</td>
+              <td><a href="prototype.html#task/AGT-4852">AGT-4852 ↗</a></td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h3>Architektur: Shared Reader, Task-Companion, In-Place Code &amp; Schätz-Kalibrierung</h3>
+        <div class="arch-svg-wrap">
+          <svg viewBox="0 0 820 250" width="100%" role="img" aria-label="UI Architektur-Diagramm">
+            <defs>
+              <marker id="darr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+              </marker>
+            </defs>
+            <rect x="18" y="24" width="172" height="52" rx="8" fill="#eef3fe" stroke="#3b82f6"/>
+            <text x="104" y="46" text-anchor="middle" font-size="12" font-weight="700" fill="#1e3a8a">Concept &amp; Dossier</text>
+            <text x="104" y="63" text-anchor="middle" font-size="10.5" fill="#1d4ed8">AGT-5114 ↔ AGT-W3502</text>
+
+            <rect x="18" y="96" width="172" height="52" rx="8" fill="#fef0f0" stroke="#ef4444"/>
+            <text x="104" y="118" text-anchor="middle" font-size="12" font-weight="700" fill="#991b1b">6 Task-Typen &amp; States</text>
+            <text x="104" y="135" text-anchor="middle" font-size="10.5" fill="#b91c1c">6 garantierte Standard-Tabs</text>
+
+            <rect x="18" y="168" width="172" height="52" rx="8" fill="#f1f5f9" stroke="#64748b"/>
+            <text x="104" y="190" text-anchor="middle" font-size="12" font-weight="700" fill="#0f172a">Needs decision (27)</text>
+            <text x="104" y="207" text-anchor="middle" font-size="10.5" fill="#475569">Operator-Kontext + Chat</text>
+
+            <rect x="242" y="34" width="248" height="86" rx="10" fill="#ecfdf5" stroke="#10b981" stroke-width="1.5"/>
+            <text x="366" y="60" text-anchor="middle" font-size="12.5" font-weight="700" fill="#065f46">Shared Reader + In-Place Code</text>
+            <text x="366" y="79" text-anchor="middle" font-size="10.5" fill="#047857">Tree/Diff · Modulgrößen · Dependencies</text>
+            <text x="366" y="96" text-anchor="middle" font-size="10.5" fill="#047857">Gemeinsam mit AGT-4937 (Maximieren)</text>
+
+            <rect x="242" y="140" width="248" height="80" rx="10" fill="#fdf2ed" stroke="#b85c38" stroke-width="1.5"/>
+            <text x="366" y="165" text-anchor="middle" font-size="12.5" font-weight="700" fill="#7c2d12">Task Companion &amp; Sessions</text>
+            <text x="366" y="184" text-anchor="middle" font-size="10.5" fill="#9a3412">Fragen · Ergänzungen · Feedback-Loop</text>
+            <text x="366" y="201" text-anchor="middle" font-size="10.5" fill="#9a3412">Parallele „Erkläre mir“-Sessions am Fokus</text>
+
+            <rect x="546" y="34" width="254" height="82" rx="8" fill="#fef6e7" stroke="#f59e0b"/>
+            <text x="673" y="58" text-anchor="middle" font-size="12" font-weight="700" fill="#92400e">Estimation &amp; Model-Trace Engine</text>
+            <text x="673" y="76" text-anchor="middle" font-size="10.5" fill="#b45309">Komplexität (S/M/L) · P50–P80 Token-Korridor</text>
+            <text x="673" y="94" text-anchor="middle" font-size="10.5" fill="#b45309">5-Schritte-Trace + Insights-Kalibrierung</text>
+
+            <rect x="546" y="140" width="254" height="80" rx="8" fill="#f1f5f9" stroke="#64748b"/>
+            <text x="673" y="164" text-anchor="middle" font-size="12" font-weight="700" fill="#0f172a">Single Decision &amp; R3 Count Store</text>
+            <text x="673" y="182" text-anchor="middle" font-size="10.5" fill="#475569">27 Decisions · 151 Docs · „Empfohlen ≠ Bestätigt“</text>
+            <text x="673" y="200" text-anchor="middle" font-size="10.5" fill="#475569">1 Header · persistenter Quota Footer</text>
+
+            <path d="M 190 50 L 236 65" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#darr)"/>
+            <path d="M 190 122 L 236 92" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#darr)"/>
+            <path d="M 190 194 L 236 180" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#darr)"/>
+            <path d="M 490 75 L 540 75" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#darr)"/>
+            <path d="M 490 180 L 540 180" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#darr)"/>
+          </svg>
+        </div>
+
+        <div class="audit-grid" style="margin-top:14px;">
+          <div class="audit-card">
+            <strong>Wie schätzen wir Token-Kosten &amp; Komplexität aus Daten?</strong>
+            <ul>
+              <li><strong>5 beobachtbare Signale:</strong> berührte Schichten (UI/API/Policy), betroffene Dateien &amp; Call-Sites, Test-Scope, Visual-Capture-Pflicht, Unklarheit/Dependencies → Klasse <code>S</code> / <code>M</code> / <code>L</code>.</li>
+              <li><strong>Korridore statt Schein-Präzision:</strong> P50–P80 Token- &amp; Kostenband aus historischen AGT-Karten gleicher Klasse (z. B. <code>S</code>: 0.7–1.4M tok / $0.50–$1.05).</li>
+              <li><strong>Estimate-vs-Actual-Kalibrierung:</strong> Jede fertige Karte prüft Ist vs. Korridor in <a href="prototype.html#insights">Insights → Schätz-Kalibrierung</a> und korrigiert Drift automatisch.</li>
+              <li><strong>Modell-Entscheidungsweg:</strong> 5 nachvollziehbare Schritte (Komplexität → Provider-Fit → Quota-Headroom → Tier m/h → Historie) an jedem Slice per <em>„Warum? ▾“</em> einsehbar.</li>
+            </ul>
+          </div>
+          <div class="audit-card">
+            <strong>In-Place Code, Companion &amp; Needs decision</strong>
+            <ul>
+              <li><strong>Kein „Open in VS Code“:</strong> Jeder Task hat den Tab <code>Code &amp; Struktur</code> mit Ordnerbaum &amp; Diff/Volltext, Modulgrößen (LOC/KB) und Dependencies/Call-Sites.</li>
+              <li><strong>Garantierte Vollständigkeit:</strong> Auch <code>Escalated</code>-Karten (<code>AGT-4930</code>) zeigen neben der Unblock-Card volle 4 KPIs sowie alle 5 Tabs.</li>
+              <li><strong>Task-Companion:</strong> <code>Ergänzungen</code> (abschnittsgebunden), Chat-Feedbackschleife (<em>„Mach das nochmal besser“</em>) und parallele <em>„Erkläre mir“</em>-Sessions am sichtbaren Fokus.</li>
+              <li><strong>Needs decision:</strong> In-Place-Aufklapper zeigt Operator-Aussage, Fakten &amp; Antwortfeld plus 1-Klick <em>„Chat zur Decision“</em>.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="rules-callout">
+          <strong>Regel-Checkliste für diese Runde:</strong>
+          <ul>
+            <li><strong>Neue Regel <code>R6</code> (schließt die Lücke zwischen R5 und R7):</strong> <em>„One primary surface per task type, one source of truth per decision.“</em></li>
+            <li><strong>Durchsetzung von <code>R3</code> („Counts reconcile“):</strong> Sidebar-Badge, Topbar-<code>Needs you</code> und Tab-Zähler lesen aus demselben Store (<code>27</code> Decisions, <code>87</code> aktive Documents; 64 Archiv-Einträge optional ausgeblendet).</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- Section 3: Offene Entscheidungen (UI-D1..UI-D16) -->
+      <section id="decisions" class="dossier-block card">
+        <div class="block-head">
+          <h2>3. Offene Entscheidungen (<code>UI-D1</code> bis <code>UI-D17</code>)</h2>
+          <span class="badge badge-warning" id="inlineDecisionCounter">0 von 17 bestätigt</span>
+        </div>
+        <p class="muted">
+          Für jede Frage ist eine Empfehlung vorausgewählt, aber bewusst noch als <strong>offen</strong> markiert, bis du sie durch Klick auf eine Option oder auf <em>Bestätigen</em> verbindlich übernimmst. Dein Stand wird lokal gespeichert und lässt sich unten als Markdown oder JSON exportieren.
+        </p>
+
+        <div id="decisionBlocksContainer"></div>
+      </section>
+
+      <!-- Section 4: Umsetzungsplan (UI-1..UI-12) -->
+      <section id="slices" class="dossier-block card">
+        <div class="block-head">
+          <h2>4. Umsetzungsplan in 12 kartenfähigen Tasks (<code>UI-1</code>–<code>UI-12</code>)</h2>
+          <span class="badge badge-neutral">Est. 20.0M–34.0M tok · $15.25–$27.05 (P50–P80 · kalibriert)</span>
+        </div>
+        <table class="data-table">
+          <thead>
+            <tr><th>Task</th><th>Scope &amp; betroffene Bereiche</th><th>Komplexität &amp; Korridor</th><th>Empfohlenes Modell &amp; Warum</th><th>Abhängig / Entscheidungen</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="mono"><strong>UI-1</strong></td>
+              <td><strong>Concept-Report-Reader &amp; Decision-Rail</strong><br><span class="muted">Vereint <code>AGT-5114</code> &amp; <code>AGT-W3502</code> inkl. Vollbild-Lesemodus</span></td>
+              <td><span class="badge badge-warning">L</span> 2.3–3.9M tok<div class="subtle">$1.90–$3.20</div></td>
+              <td><strong>Claude · opus-5.5 (h)</strong><div class="muted" style="font-size:11.5px;">UI-Architektur + State-Sync zwischen Dossier &amp; Rail.</div></td>
+              <td>—<br><span class="badge badge-blue">UI-D1..D3</span></td>
+            </tr>
+            <tr>
+              <td class="mono"><strong>UI-2</strong></td>
+              <td><strong>Typisierte Task-Detail-Shells</strong><br><span class="muted"><code>Escalated</code>-Unblock-Card, <code>Engineering</code> &amp; <code>Prototype</code>-Canvas</span></td>
+              <td><span class="badge badge-warning">L</span> 2.1–3.6M tok<div class="subtle">$1.70–$2.95</div></td>
+              <td><strong>Claude · opus-5.5 (m)</strong><div class="muted" style="font-size:11.5px;">Saubere Angular-Komponententrennung + Alignment mit <code>AGT-4937</code>.</div></td>
+              <td>UI-1<br><span class="badge badge-blue">UI-D4, UI-D7</span></td>
+            </tr>
+            <tr>
+              <td class="mono"><strong>UI-3</strong></td>
+              <td><strong>R3-Count-Store &amp; Chrome-Diät</strong><br><span class="muted">Doppelte Page-Header entfernen, Zähler auf 27 / 151 abgleichen</span></td>
+              <td><span class="badge badge-neutral">S</span> 0.8–1.4M tok<div class="subtle">$0.60–$1.05</div></td>
+              <td><strong>Codex · gpt-6.2-sol (m)</strong><div class="muted" style="font-size:11.5px;">Deterministischer State-Selector &amp; Header-Bereinigung.</div></td>
+              <td>—<br><span class="badge badge-blue">UI-D5</span></td>
+            </tr>
+            <tr>
+              <td class="mono"><strong>UI-4</strong></td>
+              <td><strong>Decisions &amp; Documents In-Place</strong><br><span class="muted">Operator-Aussage, Decision-Chat, Markdown-Clamp, Dot-Fix</span></td>
+              <td><span class="badge badge-blue">M</span> 1.5–2.6M tok<div class="subtle">$1.15–$2.00</div></td>
+              <td><strong>Claude · opus-5.5 (m)</strong><div class="muted" style="font-size:11.5px;">UI-Politur auf Decisions &amp; Workbenches inkl. Inline-Aktionen.</div></td>
+              <td>UI-3<br><span class="badge badge-blue">UI-D5, UI-D14</span></td>
+            </tr>
+            <tr>
+              <td class="mono"><strong>UI-5</strong></td>
+              <td><strong>Taskboard &amp; Insights Fixes</strong><br><span class="muted">Board/List-Toggle fixen, Typ-Badges in List; <code>Human review</code> &amp; <code>15d</code>-Ausreißer optional &amp; per Default AUS</span></td>
+              <td><span class="badge badge-blue">M</span> 1.4–2.4M tok<div class="subtle">$1.10–$1.85</div></td>
+              <td><strong>Codex · gpt-6.2-sol (m)</strong><div class="muted" style="font-size:11.5px;">Klare Bugfixes &amp; Chart-Skalierung mit guter 1st-Pass-Quote.</div></td>
+              <td>UI-3<br><span class="badge badge-blue">UI-D6</span></td>
+            </tr>
+            <tr>
+              <td class="mono"><strong>UI-6</strong></td>
+              <td><strong>Operations, Overview &amp; Style System</strong><br><span class="muted">4 Tab-Gruppen, Quota-Footer überall, Regel <code>R6</code> &amp; Doc-Type-Chips</span></td>
+              <td><span class="badge badge-neutral">S</span> 0.9–1.5M tok<div class="subtle">$0.65–$1.15</div></td>
+              <td><strong>Codex · gpt-6.2-sol (m)</strong><div class="muted" style="font-size:11.5px;">Kompakte CSS/Template-Bereinigung ohne Risiko.</div></td>
+              <td>UI-1..UI-5<br><span class="badge badge-blue">UI-D7</span></td>
+            </tr>
+            <tr>
+              <td class="mono"><strong>UI-7</strong></td>
+              <td><strong>Task-Companion: Ergänzungen, Feedback-Loop &amp; Parallel-Sessions</strong><br><span class="muted">Abschnitts-Anker, „Mach's besser“-Loop, „Erkläre mir“-Side-Sessions</span></td>
+              <td><span class="badge badge-warning">L</span> 2.2–3.8M tok<div class="subtle">$1.80–$3.10</div></td>
+              <td><strong>Claude · opus-5.5 (h)</strong><div class="muted" style="font-size:11.5px;">Multi-Session-State &amp; Chat-Parität (abgestimmt mit <code>AGT-5007..5012</code>).</div></td>
+              <td>UI-1<br><span class="badge badge-blue">UI-D8..D10</span></td>
+            </tr>
+            <tr>
+              <td class="mono"><strong>UI-8</strong></td>
+              <td><strong>Schätz-Kalibrierung &amp; Modell-Entscheidungsweg</strong><br><span class="muted">P50–P80 Token-Korridore, Insights-Kalibrierung, 5-Schritte-Trace „Warum?“</span></td>
+              <td><span class="badge badge-blue">M</span> 1.5–2.6M tok<div class="subtle">$1.20–$2.05</div></td>
+              <td><strong>Codex · gpt-6.2-sol (h)</strong><div class="muted" style="font-size:11.5px;">Backend-Metrik-Aggregation über 344 Karten + UI-Trace-Komponente.</div></td>
+              <td>UI-5<br><span class="badge badge-blue">UI-D11, UI-D12</span></td>
+            </tr>
+            <tr>
+              <td class="mono"><strong>UI-9</strong></td>
+              <td><strong>In-Place Code-Explorer &amp; 5 Standard-Tabs überall</strong><br><span class="muted">Tree/Diff, Modulgrößen, Dependencies; <code>Open in VS Code</code> entfernen</span></td>
+              <td><span class="badge badge-blue">M</span> 1.6–2.7M tok<div class="subtle">$1.25–$2.15</div></td>
+              <td><strong>Claude · opus-5.5 (m)</strong><div class="muted" style="font-size:11.5px;">Interaktiver Code-/Modul-/Dependency-Viewer direkt in der Task-Shell.</div></td>
+              <td>UI-2<br><span class="badge badge-blue">UI-D13</span></td>
+            </tr>
+            <tr>
+              <td class="mono"><strong>UI-10</strong></td>
+              <td><strong>6-Typen-Zustandsmodell, 2-Zeilen-Header &amp; erweitertes Pipeline &amp; Gantt</strong><br><span class="muted">Code/Concept/Prototype/Research/Prompt/Ops-Lifecycles, ruhiger Header + Underline-Tabs, konsolidiertes Pipeline &amp; Gantt mit aufklappbaren Subschritten, optionalen Token-/Kosten-Spalten &amp; Wartezeit-Toggle</span></td>
+              <td><span class="badge badge-warning">L</span> 2.4–4.0M tok<div class="subtle">$1.95–$3.25</div></td>
+              <td><strong>Claude · opus-5.5 (h)</strong><div class="muted" style="font-size:11.5px;">State-Machine-Refaktor + komplexe SVG-/Gantt-/Evidence-/Prompt-Komponenten.</div></td>
+              <td>UI-2, UI-9<br><span class="badge badge-blue">UI-D15</span></td>
+            </tr>
+            <tr>
+              <td class="mono"><strong>UI-11</strong></td>
+              <td><strong>Operator-Szenarien (Dry-Run, Guardrails &amp; Rollback) + Control-Room Overview</strong><br><span class="muted">6 Playbooks (Quota-Shift, Lease-Reclaim, Budget-Brake, Worktree-Security, Baseline-Recovery, Prompt-Rollout) + 2-Spalten-Overview mit Triage &amp; Fleet-Health</span></td>
+              <td><span class="badge badge-blue">M</span> 1.8–3.0M tok<div class="subtle">$1.40–$2.40</div></td>
+              <td><strong>Claude · opus-5.5 (m)</strong><div class="muted" style="font-size:11.5px;">Operations-Workbench mit Audit-Log &amp; durchgängigem Control-Room-Routing.</div></td>
+              <td>UI-4, UI-6<br><span class="badge badge-blue">UI-D16</span></td>
+            </tr>
+            <tr>
+              <td class="mono"><strong>UI-12</strong></td>
+              <td><strong>Team-Bezug in Pipeline &amp; Decisions, General / Change Qualifizierung, Split|Table Cockpit &amp; Documents Scope-Switch</strong><br><span class="muted">Master-Detail <code>Split | Table</code> Decision-Cockpit (<code>D1–D8</code>-Stepper, <code>Compare all</code>, <code>Preview groups</code>, <code>Standing grants</code>, Team-Handover, Team-Filter), Team-Chips in Gantt, Steward-Qualifizierung für <code>General / Change</code> &amp; Documents <code>Aktiv (87) | Archiv (64)</code></span></td>
+              <td><span class="badge badge-blue">M</span> 1.8–3.0M tok<div class="subtle">$1.40–$2.40</div></td>
+              <td><strong>Claude · opus-5.5 (m)</strong><div class="muted" style="font-size:11.5px;">Durchgängige Team-Attribution, ruhige Listen-Triage und Cockpit-Synchronisation.</div></td>
+              <td>UI-2, UI-4<br><span class="badge badge-blue">UI-D17</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+    </main>
+
+    <!-- Sticky Bottom Summary & Export Bar -->
+    <div class="sticky-decision-bar">
+      <div class="sdb-inner">
+        <div class="sdb-status">
+          <strong id="sdbProgressText">0 von 17 entschieden</strong>
+          <span class="muted" id="sdbSubText">Empfehlungen vorausgewählt — bitte prüfen und bestätigen</span>
+        </div>
+        <div class="sdb-actions">
+          <button type="button" class="btn btn-sm" id="resetDecisionsBtn">Zurücksetzen</button>
+          <button type="button" class="btn btn-sm" id="acceptAllRecsBtn">Alle Empfehlungen übernehmen</button>
+          <button type="button" class="btn btn-sm btn-primary" id="openExportBtn">Entscheidungen exportieren (Markdown / JSON)</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Export Modal -->
+  <div id="exportModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="exportModalTitle">
+    <div class="modal-card card">
+      <div class="modal-head">
+        <h3 id="exportModalTitle" style="margin:0;">Export der UI-Entscheidungen (<code>UI-D1</code>–<code>UI-D17</code>)</h3>
+        <button type="button" class="btn btn-sm" id="closeExportBtn">Schließen</button>
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
+        <div class="seg-tabs">
+          <button type="button" class="seg-tab active" data-exp-fmt="markdown">Markdown</button>
+          <button type="button" class="seg-tab" data-exp-fmt="json">JSON</button>
+        </div>
+        <button type="button" class="btn btn-sm btn-primary" id="copyExportBtn">In Zwischenablage kopieren</button>
+      </div>
+      <textarea id="exportTextarea" class="export-area mono" readonly></textarea>
+    </div>
+  </div>
+
+  <div id="docToast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="decisions.js"></script>
+</body>
+</html>

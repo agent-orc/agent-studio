@@ -1,0 +1,413 @@
+/* Agent Studio UI Blueprint — Shared Design Tokens (R1–R9)
+ * Supports Light mode (:root) and Dark mode ([data-theme="dark"]) over file://
+ */
+
+:root {
+  /* Core surfaces */
+  --studio-bg-editor: #f6f7f9;
+  --studio-bg-surface: #ffffff;
+  --studio-bg-elevated: #f1f3f6;
+  --studio-bg-subtle: #e9edf2;
+  --studio-bg-hover: #eef1f5;
+
+  /* Borders */
+  --studio-border: #dde2ea;
+  --studio-border-strong: #c8d0dc;
+  --studio-border-subtle: #ebeef3;
+
+  /* Text */
+  --studio-fg-strong: #111827;
+  --studio-fg-default: #262f3d;
+  --studio-fg-muted: #5a6577;
+  --studio-fg-subtle: #7c8798;
+
+  /* Brand & Accent (R1: left accent reserved for active nav) */
+  --studio-accent: #b85c38;
+  --studio-accent-hover: #a04d2d;
+  --studio-accent-soft: #fdf2ed;
+  --studio-accent-border: #f0cbbd;
+
+  /* Dossier royal blue hero */
+  --dossier-hero-bg: #2347d6;
+  --dossier-hero-bg-end: #1c39b5;
+  --dossier-hero-fg: #ffffff;
+  --dossier-hero-muted: rgba(255, 255, 255, 0.84);
+  --dossier-hero-line: rgba(255, 255, 255, 0.24);
+  --dossier-page-bg: #eef2fb;
+
+  /* Semantic Statuses (R4: Acute attention vs settled history) */
+  --studio-status-success: #157347;
+  --studio-status-success-soft: #eaf7f0;
+  --studio-status-success-border: #b8e2cb;
+
+  --studio-status-warning: #b45309;
+  --studio-status-warning-soft: #fef6e7;
+  --studio-status-warning-border: #f5d8a3;
+
+  --studio-status-danger: #b91c1c;
+  --studio-status-danger-soft: #fef0f0;
+  --studio-status-danger-border: #f4c2c2;
+
+  --studio-status-info: #0f766e;
+  --studio-status-info-soft: #ebf8f6;
+  --studio-status-info-border: #b3e2dc;
+
+  --studio-status-blue: #1d4ed8;
+  --studio-status-blue-soft: #eef3fe;
+  --studio-status-blue-border: #c3d4fb;
+
+  --studio-status-purple: #6d28d9;
+  --studio-status-purple-soft: #f5f0fe;
+  --studio-status-purple-border: #d9c8fa;
+
+  --studio-status-neutral: #525d6e;
+  --studio-status-neutral-soft: #f1f3f6;
+  --studio-status-neutral-border: #dce1e8;
+
+  /* Blueprint Annotation (Vorgaben-Hinweis) */
+  --bp-bg: #fffbeb;
+  --bp-border: #f59e0b;
+  --bp-fg: #78350f;
+  --bp-pill: #d97706;
+
+  /* Typography */
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+
+  /* Radii */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  /* Shadows */
+  --shadow-xs: 0 1px 2px rgba(17, 24, 39, 0.04);
+  --shadow-sm: 0 1px 3px rgba(17, 24, 39, 0.06), 0 1px 2px rgba(17, 24, 39, 0.04);
+  --shadow-md: 0 6px 20px rgba(17, 24, 39, 0.08), 0 2px 6px rgba(17, 24, 39, 0.04);
+  --shadow-lg: 0 14px 36px rgba(17, 24, 39, 0.14);
+
+  /* Layout metrics */
+  --topbar-h: 48px;
+  --footer-h: 32px;
+  --sidebar-w: 224px;
+  --focus-ring: 0 0 0 2px var(--studio-bg-surface), 0 0 0 4px var(--studio-accent);
+}
+
+[data-theme="dark"] {
+  --studio-bg-editor: #10141b;
+  --studio-bg-surface: #171d26;
+  --studio-bg-elevated: #1e2632;
+  --studio-bg-subtle: #252f3d;
+  --studio-bg-hover: #242d3b;
+
+  --studio-border: #2a3444;
+  --studio-border-strong: #3a4659;
+  --studio-border-subtle: #212a38;
+
+  --studio-fg-strong: #f3f5f8;
+  --studio-fg-default: #d6dce5;
+  --studio-fg-muted: #98a4b7;
+  --studio-fg-subtle: #707d91;
+
+  --studio-accent: #e07b53;
+  --studio-accent-hover: #eb8f6a;
+  --studio-accent-soft: rgba(224, 123, 83, 0.14);
+  --studio-accent-border: rgba(224, 123, 83, 0.36);
+
+  --dossier-hero-bg: #1e3bb8;
+  --dossier-hero-bg-end: #152b8a;
+  --dossier-hero-fg: #ffffff;
+  --dossier-hero-muted: rgba(255, 255, 255, 0.85);
+  --dossier-hero-line: rgba(255, 255, 255, 0.22);
+  --dossier-page-bg: #121826;
+
+  --studio-status-success: #4ade80;
+  --studio-status-success-soft: rgba(34, 197, 94, 0.14);
+  --studio-status-success-border: rgba(74, 222, 128, 0.32);
+
+  --studio-status-warning: #fbbf24;
+  --studio-status-warning-soft: rgba(245, 158, 11, 0.14);
+  --studio-status-warning-border: rgba(251, 191, 36, 0.34);
+
+  --studio-status-danger: #f87171;
+  --studio-status-danger-soft: rgba(239, 68, 68, 0.15);
+  --studio-status-danger-border: rgba(248, 113, 113, 0.34);
+
+  --studio-status-info: #2dd4bf;
+  --studio-status-info-soft: rgba(20, 184, 166, 0.14);
+  --studio-status-info-border: rgba(45, 212, 191, 0.32);
+
+  --studio-status-blue: #7aa2ff;
+  --studio-status-blue-soft: rgba(59, 130, 246, 0.16);
+  --studio-status-blue-border: rgba(122, 162, 255, 0.35);
+
+  --studio-status-purple: #c084fc;
+  --studio-status-purple-soft: rgba(168, 85, 247, 0.16);
+  --studio-status-purple-border: rgba(192, 132, 252, 0.34);
+
+  --studio-status-neutral: #9aa5b6;
+  --studio-status-neutral-soft: rgba(148, 163, 184, 0.12);
+  --studio-status-neutral-border: rgba(148, 163, 184, 0.26);
+
+  --bp-bg: rgba(245, 158, 11, 0.12);
+  --bp-border: rgba(251, 191, 36, 0.48);
+  --bp-fg: #fde68a;
+  --bp-pill: #d97706;
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.24);
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.34);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.42);
+  --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.56);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  line-height: 1.48;
+  color: var(--studio-fg-default);
+  background: var(--studio-bg-editor);
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: var(--studio-accent);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+code,
+pre,
+.mono {
+  font-family: var(--font-mono);
+}
+
+code {
+  font-size: 0.9em;
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  background: var(--studio-bg-elevated);
+  border: 1px solid var(--studio-border-subtle);
+  color: var(--studio-fg-strong);
+}
+
+/* Keyboard-safe focus rings (R8) */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* Clean scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--studio-border-strong);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--studio-fg-subtle);
+}
+
+/* Shared Buttons */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  padding: 7px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--studio-border);
+  background: var(--studio-bg-surface);
+  color: var(--studio-fg-strong);
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, opacity 0.14s ease;
+  white-space: nowrap;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--studio-bg-hover);
+  border-color: var(--studio-border-strong);
+  text-decoration: none;
+}
+
+.btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.btn-sm {
+  font-size: 12px;
+  padding: 5px 9px;
+}
+
+.btn-primary {
+  background: var(--studio-accent);
+  border-color: var(--studio-accent);
+  color: #ffffff;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--studio-accent-hover);
+  border-color: var(--studio-accent-hover);
+}
+
+.btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--studio-fg-muted);
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background: var(--studio-bg-elevated);
+  border-color: var(--studio-border-subtle);
+  color: var(--studio-fg-strong);
+}
+
+.btn-success {
+  background: var(--studio-status-success);
+  border-color: var(--studio-status-success);
+  color: #ffffff;
+}
+
+.btn-danger-soft {
+  background: var(--studio-status-danger-soft);
+  border-color: var(--studio-status-danger-border);
+  color: var(--studio-status-danger);
+}
+
+/* Shared Badges & Status Pills (Badge grammar) */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.2;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--studio-border);
+  background: var(--studio-bg-elevated);
+  color: var(--studio-fg-default);
+  white-space: nowrap;
+}
+
+.badge-success {
+  background: var(--studio-status-success-soft);
+  border-color: var(--studio-status-success-border);
+  color: var(--studio-status-success);
+}
+
+.badge-warning {
+  background: var(--studio-status-warning-soft);
+  border-color: var(--studio-status-warning-border);
+  color: var(--studio-status-warning);
+}
+
+.badge-danger {
+  background: var(--studio-status-danger-soft);
+  border-color: var(--studio-status-danger-border);
+  color: var(--studio-status-danger);
+}
+
+.badge-info {
+  background: var(--studio-status-info-soft);
+  border-color: var(--studio-status-info-border);
+  color: var(--studio-status-info);
+}
+
+.badge-blue {
+  background: var(--studio-status-blue-soft);
+  border-color: var(--studio-status-blue-border);
+  color: var(--studio-status-blue);
+}
+
+.badge-purple {
+  background: var(--studio-status-purple-soft);
+  border-color: var(--studio-status-purple-border);
+  color: var(--studio-status-purple);
+}
+
+.badge-neutral {
+  background: var(--studio-status-neutral-soft);
+  border-color: var(--studio-status-neutral-border);
+  color: var(--studio-status-neutral);
+}
+
+.badge-accent {
+  background: var(--studio-accent-soft);
+  border-color: var(--studio-accent-border);
+  color: var(--studio-accent);
+}
+
+/* Blueprint Annotation Callout (Vorgaben-Hinweis) */
+.bp-note {
+  display: none;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 11px;
+  margin-bottom: 10px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--bp-border);
+  background: var(--bp-bg);
+  color: var(--bp-fg);
+  font-size: 12px;
+  line-height: 1.42;
+}
+
+body.show-annotations .bp-note {
+  display: flex;
+}
+
+.bp-tag {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--bp-pill);
+  color: #ffffff;
+}
+
+/* Cards */
+.card {
+  background: var(--studio-bg-surface);
+  border: 1px solid var(--studio-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-xs);
+}
+
+.muted {
+  color: var(--studio-fg-muted);
+}
+
+.subtle {
+  color: var(--studio-fg-subtle);
+}
