@@ -28,13 +28,16 @@ export interface MockedStudioSessionOptions {
   /** The credential inventory, the workspace quota admission and the board archive page the shell reads. */
   shellReads?: boolean;
   projects?: boolean;
+  /** Project Hub URLs resolve projects through the workspace registry. */
+  workspaces?: boolean;
   projectName?: string;
   storagePath?: string;
 }
 
 /** Answer the auth status as a signed-in local session and register one project in the registry. */
 export async function stubMockedStudioSession(page: Page, options: MockedStudioSessionOptions = {}): Promise<void> {
-  const { auth = true, shellReads = true, projects = true, projectName = 'Fixture Project', storagePath = '/tmp/fixture-project' } = options;
+  const { auth = true, shellReads = true, projects = true, workspaces = false,
+    projectName = 'Fixture Project', storagePath = '/tmp/fixture-project' } = options;
   if (auth) {
     const session = { profile: 'local', bootstrapRequired: false, authenticated: true, user: null };
     await page.route('**/api/v1/studio/auth/status', route => json(route, session));
@@ -58,13 +61,23 @@ export async function stubMockedStudioSession(page: Page, options: MockedStudioS
       : route.fallback());
   }
   if (!projects) return;
+  const project = {
+    id: 'PROJ-001', displayName: projectName, shortCode: 'FIX', workspaceId: 'ws-default', color: null,
+    cliDefault: null, modelDefault: null, sortOrder: 0, storageLocation: storagePath,
+    repositoryPath: storagePath, rootPath: storagePath, repositoryUrl: null, sourceType: 'local-folder',
+    urls: [], archived: false, createdAt: '2026-01-01T00:00:00Z', // fixed-date: registry fixture
+  };
   await page.route(/\/api\/v1\/projects(?:\?[^/]*)?$/, route => {
     if (route.request().method() !== 'GET') return route.fallback();
-    return json(route, [{
-      id: 'PROJ-001', displayName: projectName, shortCode: 'FIX', workspaceId: 'ws-default', color: null,
-      cliDefault: null, modelDefault: null, sortOrder: 0, storageLocation: storagePath,
-      repositoryPath: storagePath, rootPath: storagePath, repositoryUrl: null, sourceType: 'local-folder',
-      urls: [], archived: false, createdAt: '2026-01-01T00:00:00Z', // fixed-date: registry fixture
-    }]);
+    return json(route, [project]);
   });
+  if (workspaces) {
+    await page.route(/\/api\/v1\/workspaces(?:\?[^/]*)?$/, route => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      return json(route, [{
+        id: project.workspaceId, displayName: 'Workspace', color: null, sortOrder: 0, isDefault: true,
+        createdAt: project.createdAt, projects: [project],
+      }]);
+    });
+  }
 }

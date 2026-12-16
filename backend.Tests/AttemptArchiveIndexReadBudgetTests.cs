@@ -73,6 +73,26 @@ public sealed class AttemptArchiveIndexReadBudgetTests : IDisposable
     }
 
     [Fact]
+    public void BranchRetentionUsesIndexedOwnersAndTheNewestDeliveryOccurrence()
+    {
+        WriteShard("01", Run("run-a", "AGT-A", createdHour: 1));
+        WriteShard("02", Run("run-b", "AGT-A", createdHour: 2));
+        WriteShard("03", Run("run-a", "AGT-A", createdHour: 3));
+        var service = NewService();
+        Assert.Equal(3, service.WarmArchiveIndex());
+        _opens.Clear();
+
+        var owners = service.GetIndexedRunTaskKeys();
+        var deliveries = service.GetIndexedDeliveryRefs(["AGT-A"], includeArchived: true);
+
+        Assert.Equal("AGT-A", owners["run-a"]);
+        Assert.Equal("AGT-A", owners["run-b"]);
+        Assert.Equal(2, deliveries.Count);
+        Assert.Contains("/run-a/", deliveries[0].Ref, StringComparison.Ordinal);
+        Assert.Empty(_opens);
+    }
+
+    [Fact]
     public void A_read_that_beats_the_warmup_builds_the_index_once_and_the_next_read_opens_nothing()
     {
         WriteShard("01", Run("run-a1", "AGT-A"));

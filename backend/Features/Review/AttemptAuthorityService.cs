@@ -3109,6 +3109,22 @@ public sealed partial class AttemptAuthorityService
                 .ToDictionary(group => group.Key, group => group.Max(run => run.CreatedAt), StringComparer.OrdinalIgnoreCase);
     }
 
+    /// <summary>Maps live and archived run IDs to owners without loading archived history.</summary>
+    internal IReadOnlyDictionary<string, string> GetIndexedRunTaskKeys()
+    {
+        Dictionary<string, string> owners;
+        lock (_gate)
+            owners = _state.RunAttempts.ToDictionary(run => run.AttemptId, run => run.TaskKey,
+                StringComparer.OrdinalIgnoreCase);
+
+        // Take live records first so compaction cannot move an attempt out of both reads.
+        foreach (var entry in ArchiveIndex().Values)
+        foreach (var (runId, taskKey) in entry.RunTaskKeys)
+            owners.TryAdd(runId, taskKey);
+
+        return owners;
+    }
+
     /// <summary>Returns the current review ID, including when its record has been archived.</summary>
     internal string? GetCurrentReviewAttemptId(string taskKey)
     {
@@ -3224,9 +3240,9 @@ public sealed partial class AttemptAuthorityService
         }
 
         return refs
+            .OrderByDescending(item => item.RecordedAt)
             .DistinctBy(item => $"{item.TaskKey}\0{item.Ref}\0{item.ResultSha}",
                 StringComparer.OrdinalIgnoreCase)
-            .OrderByDescending(item => item.RecordedAt)
             .ToList();
     }
 

@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -187,27 +188,64 @@ public class BranchSweepPolicyTests
 
     // ---- results / salvage / quarantine -----------------------------------
 
-    [Fact]
-    public void ResultRefIsEligibleOnlyOnceItsProofIsInMain()
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void ResultRefIsEligibleWhenItsProofIsInEitherLine(bool inMain, bool inDevelop)
     {
         const string reference = "agent-studio/results/attempt-1/fence-1/abc123";
 
-        Assert.False(Classify(Observe(reference, ageDays: 900)).Eligible);
-        Assert.True(Classify(Observe(reference, ageDays: 0, inMain: true)).Eligible);
+        var candidate = Classify(Observe(reference, ageDays: 0, inMain: inMain, inDevelop: inDevelop) with
+        {
+            IntegrationBranch = "develop",
+            ContainedInIntegrationBranch = inDevelop,
+        });
+
+        Assert.True(candidate.Eligible);
+        Assert.Equal(nameof(BranchRetentionDecision.Delete), candidate.Decision);
     }
 
-    /// <summary>
-    /// A result ref carries no task key at all, so "orphan" cannot apply to it:
-    /// it stays bound to main containment and is never dropped on age alone.
-    /// </summary>
-    [Fact]
-    public void OrphanResultRefIsNotDroppedByAge()
+    [Theory]
+    [InlineData(TaskStates.Completed, 400, true, BranchRetentionDecision.ResultRefPending, false)]
+    [InlineData(TaskStates.Completed, 29, false, BranchRetentionDecision.ResultRefTooYoung, false)]
+    [InlineData(TaskStates.Completed, 30, false, BranchRetentionDecision.ResultRefAged, true)]
+    [InlineData(TaskStates.Archive, 30, false, BranchRetentionDecision.ResultRefAged, true)]
+    [InlineData(TaskStates.HumanReview, 400, false, BranchRetentionDecision.ResultRefTaskNotTerminal, false)]
+    [InlineData(null, 89, false, BranchRetentionDecision.OrphanResultRefTooYoung, false)]
+    [InlineData(null, 90, false, BranchRetentionDecision.OrphanResultRefAged, true)]
+    public void UnintegratedResultRefFollowsOwnershipAndAge(
+        string? state, int age, bool latestPending, BranchRetentionDecision decision, bool eligible)
     {
-        var candidate = Classify(Observe(
-            "agent-studio/results/attempt-1/fence-1/abc123", ageDays: 5000, taskState: null));
+        var taskKey = state is null ? null : "AGT-1234";
+        var candidate = Classify(Observe("agent-studio/results/attempt-1/fence-1/abc123", age, taskState: state) with
+        {
+            TaskKey = taskKey,
+            IntegrationBranch = "develop",
+            LatestDeliveryPending = latestPending,
+        });
 
-        Assert.False(candidate.Eligible);
-        Assert.Equal(nameof(BranchRetentionDecision.ResultRefNotInMain), candidate.Decision);
+        Assert.Equal(eligible, candidate.Eligible);
+        Assert.Equal(decision.ToString(), candidate.Decision);
+        Assert.Equal(taskKey, candidate.TaskKey);
+        Assert.Equal(state, candidate.TaskState);
+        Assert.Contains(state is null ? "No owning card" : $"AGT-1234 ({state})", candidate.Reason,
+            StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("task/AGT-1234")]
+    [InlineData("runner/runner-1/AGT-1234")]
+    [InlineData("delivery/AGT-1234")]
+    public void AnAgedDeliveryRefCanUseMainAloneInASingleBranchRepository(string branch)
+    {
+        var candidate = Classify(Observe(branch, inMain: true, developAvailable: false) with
+        {
+            IntegrationBranch = "main",
+            ContainedInIntegrationBranch = true,
+        });
+
+        Assert.True(candidate.Eligible);
+        Assert.Equal(nameof(BranchRetentionDecision.Delete), candidate.Decision);
     }
 
     [Fact]
@@ -266,12 +304,13 @@ public class BranchSweepPolicyTests
     [Fact]
     public void WindowOverridesAreClampedIntoARealRange()
     {
-        var clamped = new BranchRetentionWindows(0, -5, 99999, 0).Clamped();
+        var clamped = new BranchRetentionWindows(0, -5, 99999, 0, 99999).Clamped();
 
         Assert.Equal(1, clamped.TaskDays);
         Assert.Equal(1, clamped.SalvageDays);
         Assert.Equal(3650, clamped.QuarantineDays);
         Assert.Equal(1, clamped.AbandonedDays);
+        Assert.Equal(3650, clamped.ResultDays);
     }
 
     // ---- report aggregation -----------------------------------------------
@@ -338,6 +377,7 @@ public class BranchSweepPolicyTests
         Assert.Contains("Mode: `reclaim`", markdown, StringComparison.Ordinal);
         Assert.Contains("| task | 1 | 1 | 0 | 1 |", markdown, StringComparison.Ordinal);
         Assert.Contains("`task/AGT-1`", markdown, StringComparison.Ordinal);
+        Assert.Contains("results 30", markdown, StringComparison.Ordinal);
     }
 
     // ---- push status parsing ----------------------------------------------
@@ -414,6 +454,18 @@ public sealed class BranchSweepReportStoreTests : IDisposable
         Assert.Equal(report.AgeHistogram, restored.AgeHistogram);
         Assert.Equal(report.Candidates, restored.Candidates);
         Assert.Equal(report.Deletions, restored.Deletions);
+    }
+
+    [Fact]
+    public void ReportsWrittenBeforeResultDaysUseTheDefault()
+    {
+        var store = Store();
+        var path = store.Write(Sample(DateTimeOffset.Parse("2026-09-14T12:00:00Z")))!;
+        var json = JsonNode.Parse(File.ReadAllText(path))!;
+        Assert.True(json["windows"]!.AsObject().Remove("resultDays"));
+        File.WriteAllText(path, json.ToJsonString());
+
+        Assert.Equal(30, store.Latest("Demo")!.Windows.ResultDays);
     }
 
     [Fact]

@@ -1,5 +1,10 @@
 using System.Diagnostics;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -55,7 +60,7 @@ public sealed class BranchSweepServiceBareRemoteTests : IDisposable
         Assert.True(byRef["task/DEM-9"].Eligible);
         Assert.Null(byRef["task/DEM-9"].TaskState);
 
-        // Result refs follow main containment only.
+        // The orphan proof inside its abandoned window is kept.
         Assert.True(byRef["agent-studio/results/attempt-1/fence-1/aaa"].Eligible);
         Assert.False(byRef["agent-studio/results/attempt-2/fence-1/bbb"].Eligible);
 
@@ -209,6 +214,264 @@ public sealed class BranchSweepServiceBareRemoteTests : IDisposable
         });
 
         Assert.True(Candidate(fixture, quarantine).Eligible);
+    }
+
+    [Theory]
+    [InlineData("develop")]
+    [InlineData("main")]
+    [InlineData("integration")]
+    public void PlanUsesTheProjectIntegrationLineAndRequiresBothLinesForTaskRefsWhenDevelopExists(string integration)
+    {
+        var fixture = Seed(hasDevelop: integration != "main");
+        const string result = "agent-studio/results/run-integrated/fence-1/result";
+        const string task = "task/DEM-10";
+        Branch(fixture.Repo, result, "integrated-result.txt", Now.AddDays(-20));
+        Branch(fixture.Repo, task, "integrated-task.txt", Now.AddDays(-20));
+        if (integration == "integration")
+        {
+            RunGit(fixture.Repo, "checkout", "-q", "-b", integration);
+            fixture.Settings.SetIntegrationBranch(Project, integration);
+        }
+        else
+        {
+            RunGit(fixture.Repo, "checkout", "-q", integration);
+        }
+        Merge(fixture.Repo, result, Now.AddDays(-19));
+        Merge(fixture.Repo, task, Now.AddDays(-19));
+        RunGit(fixture.Repo, "push", "-q", "origin", integration);
+        RunGit(fixture.Repo, "checkout", "-q", "main");
+        var workspace = Path.Combine(_tempDir, "workspace");
+        SeedCard(workspace, TaskStates.Completed, "integrated", "DEM-11");
+        SeedArchivedRuns(workspace, [(result, "run-integrated", "DEM-11", TipSha(fixture.Repo, "origin/" + result), 20)]);
+
+        var report = fixture.Sweep.Plan(Project);
+
+        Assert.Null(report.Error);
+        var eligible = new List<string>
+        {
+            "agent-studio/results/attempt-1/fence-1/aaa", result, "task/DEM-1", "task/DEM-3", "task/DEM-9",
+        };
+        if (integration == "main") eligible.Add(task);
+        Assert.Equal(eligible.OrderBy(reference => reference, StringComparer.Ordinal),
+            report.Candidates.Where(candidate => candidate.Eligible).Select(candidate => candidate.Ref));
+        var integrated = Assert.Single(report.Candidates, candidate => candidate.Ref == result);
+        Assert.Equal("DEM-11", integrated.TaskKey);
+        Assert.Equal(TaskStates.Completed, integrated.TaskState);
+        Assert.Equal(integration == "main", integrated.ContainedInMain);
+        Assert.Equal(integration == "develop", integrated.ContainedInDevelop);
+        if (integration != "main")
+        {
+            var legacy = fixture.Retention.RunRepository(Project, fixture.Repo, Now, 7, dryRun: true);
+            Assert.Equal(BranchRetentionDecision.TaskRefReferenced,
+                Assert.Single(legacy.Actions, action => action.Branch == result).Decision);
+        }
+    }
+
+    [Fact]
+    public void PlanMapsArchivedAttemptsAndKeepsOnlyTheLatestPendingDeliveryOfACompletedCard()
+    {
+        var fixture = Seed();
+        var workspace = Path.Combine(_tempDir, "workspace");
+        var completed = SeedCard(workspace, TaskStates.Completed, "complete", "DEM-5");
+        SeedCard(workspace, TaskStates.Completed, "no-integration", "DEM-6", requiresIntegration: false);
+        SeedCard(workspace, TaskStates.HumanReview, "human-review", "DEM-8");
+        const string old = "agent-studio/results/run-old/fence-1/old";
+        const string young = "agent-studio/results/run-young/fence-1/young";
+        const string latest = "agent-studio/results/run-latest/fence-1/latest";
+        const string noIntegration = "agent-studio/results/run-not-required/fence-1/none";
+        const string human = "agent-studio/results/run-human/fence-1/human";
+        const string previousHuman = "agent-studio/results/run-human/fence-1/previous";
+        const string archived = "agent-studio/results/run-archived/fence-1/archive";
+        const string orphan = "agent-studio/results/run-orphan/fence-1/orphan";
+        const string missingCard = "agent-studio/results/run-missing-card/fence-1/orphan";
+        var attempts = new[]
+        {
+            (old, "run-old", "DEM-5", 70),
+            (young, "run-young", "DEM-5", 20),
+            (latest, "run-latest", "DEM-5", 40),
+            (noIntegration, "run-not-required", "DEM-6", 40),
+            (human, "run-human", "DEM-8", 100),
+            (archived, "run-archived", "DEM-3", 40),
+            (missingCard, "run-missing-card", "DEM-99", 95),
+        };
+        foreach (var (reference, id, _, age) in attempts)
+            Branch(fixture.Repo, reference, id + ".txt", Now.AddDays(-age));
+        Branch(fixture.Repo, previousHuman, "previous-human-result.txt", Now.AddDays(-101));
+        Branch(fixture.Repo, orphan, "orphan.txt", Now.AddDays(-95));
+
+        SeedArchivedRuns(workspace, attempts.Select(item => (
+            item.Item1, item.Item2, item.Item3, TipSha(fixture.Repo, "origin/" + item.Item1), item.Item4)));
+        // A continuation takes precedence over the newest indexed result (young).
+        var latestSha = TipSha(fixture.Repo, "origin/" + latest);
+        Assert.True(ContinuationBaseStore.Save(completed, new ContinuationBaseRecord(
+            "refs/heads/" + latest, latestSha, "continuation", "run-latest", Now.UtcDateTime)));
+        ReviewSubjectStore.Write(completed, new ReviewSubjectRecord
+        {
+            TaskKey = "DEM-5",
+            RunAttemptId = "run-old",
+            AttemptChainId = "run-old",
+            ResultSha = TipSha(fixture.Repo, "origin/" + old),
+            ImmutableResultRef = "refs/heads/" + old,
+        });
+
+        var report = fixture.Sweep.Run(Project);
+
+        Assert.Equal(30, report.Windows.ResultDays);
+        Assert.Empty(report.Deletions);
+        var byRef = report.Candidates.ToDictionary(candidate => candidate.Ref);
+        Assert.Equal("DEM-5", byRef[old].TaskKey);
+        Assert.Equal(TaskStates.Completed, byRef[old].TaskState);
+        Assert.Equal(nameof(BranchRetentionDecision.ResultRefAged), byRef[old].Decision);
+        Assert.Equal(nameof(BranchRetentionDecision.ResultRefTooYoung), byRef[young].Decision);
+        Assert.Equal(nameof(BranchRetentionDecision.ResultRefPending), byRef[latest].Decision);
+        Assert.Equal(nameof(BranchRetentionDecision.ResultRefAged), byRef[noIntegration].Decision);
+        Assert.Equal(nameof(BranchRetentionDecision.TaskRefReferenced), byRef[human].Decision);
+        Assert.Equal(nameof(BranchRetentionDecision.ResultRefTaskNotTerminal), byRef[previousHuman].Decision);
+        Assert.Equal(TaskStates.HumanReview, byRef[previousHuman].TaskState);
+        Assert.Equal(nameof(BranchRetentionDecision.ResultRefAged), byRef[archived].Decision);
+        Assert.Equal(TaskStates.Archive, byRef[archived].TaskState);
+        Assert.Equal(nameof(BranchRetentionDecision.OrphanResultRefAged), byRef[orphan].Decision);
+        Assert.Null(byRef[orphan].TaskKey);
+        Assert.Equal(nameof(BranchRetentionDecision.OrphanResultRefAged), byRef[missingCard].Decision);
+        Assert.Equal("DEM-99", byRef[missingCard].TaskKey);
+        Assert.Null(byRef[missingCard].TaskState);
+        Assert.Contains("DEM-99", byRef[missingCard].Reason, StringComparison.Ordinal);
+
+        var result = fixture.Sweep.Execute(Project, new BranchSweepExecuteRequest(
+            [new(old, byRef[old].TipSha), new(latest, latestSha)]));
+        Assert.Equal(1, result.DeletedCount);
+        Assert.Equal(1, result.KeptCount);
+        Assert.Contains(latest, RemoteBranches(fixture.Bare));
+        Assert.DoesNotContain(old, RemoteBranches(fixture.Bare));
+
+        File.Delete(Path.Combine(completed, ContinuationBaseStore.FileName));
+        Assert.Equal(nameof(BranchRetentionDecision.ResultRefPending), Candidate(fixture, young).Decision);
+        Assert.Equal(nameof(BranchRetentionDecision.ResultRefAged), Candidate(fixture, latest).Decision);
+    }
+
+    [Fact]
+    public void ExecuteKeepsAnAgedResultWhenItsCardReopensBetweenBatches()
+    {
+        var fixture = Seed();
+        var workspace = Path.Combine(_tempDir, "workspace");
+        var completed = SeedCard(workspace, TaskStates.Completed, "reopening", "DEM-5");
+        const string result = "agent-studio/results/run-reopen/fence-1/old";
+        const string latest = "agent-studio/results/run-reopen/fence-1/latest";
+        Branch(fixture.Repo, result, "reopening-result.txt", Now.AddDays(-40));
+        Branch(fixture.Repo, latest, "reopening-latest.txt", Now.AddDays(-20));
+        var sha = TipSha(fixture.Repo, "origin/" + result);
+        SeedArchivedRuns(workspace, [(latest, "run-reopen", "DEM-5", TipSha(fixture.Repo, "origin/" + latest), 20)]);
+        var main = TipSha(fixture.Repo, "origin/main");
+        var items = Enumerable.Range(1, GitService.MaxRefsPerDeletePush)
+            .Select(index => new BranchSweepExecutionItem($"task/BULK-{index}", main)).ToArray();
+        RunGit(fixture.Repo, ["push", "-q", "origin", .. items.Select(item => $"{item.TipSha}:refs/heads/{item.Ref}")]);
+
+        var reopened = SeedCard(workspace, TaskStates.HumanReview, "reopening", "DEM-5");
+        var prepared = Path.Combine(_tempDir, "prepared-card");
+        var retired = Path.Combine(_tempDir, "previous-card");
+        Directory.Move(reopened, prepared);
+        InstallPushHook(fixture.Bare,
+            $"if [ -d '{prepared}' ]; then mv '{completed}' '{retired}' && mv '{prepared}' '{reopened}'; fi\n");
+
+        var outcome = fixture.Sweep.Execute(Project, new BranchSweepExecuteRequest([.. items, new(result, sha)]));
+
+        Assert.Equal(items.Length, outcome.DeletedCount);
+        var kept = Assert.Single(outcome.Actions, action => !action.Deleted);
+        Assert.Equal(result, kept.Ref);
+        Assert.Equal(sha, kept.TipSha);
+        Assert.Contains($"DEM-5 ({TaskStates.HumanReview})", kept.Reason, StringComparison.Ordinal);
+        Assert.Contains(result, RemoteBranches(fixture.Bare));
+    }
+
+    [Theory]
+    [InlineData(BranchRetentionDecision.CurrentAttemptRef)]
+    [InlineData(BranchRetentionDecision.ActiveReviewRef, "pending")]
+    [InlineData(BranchRetentionDecision.ActiveReviewRef, "leased")]
+    [InlineData(BranchRetentionDecision.ActiveReviewRef, "retry")]
+    [InlineData(BranchRetentionDecision.CheckedOut)]
+    [InlineData(BranchRetentionDecision.AuthorityUnavailable)]
+    public void CompletedResultRefsStillHonorLiveProtections(BranchRetentionDecision expected, string? reviewState = null)
+    {
+        var fixture = Seed();
+        var workspace = Path.Combine(_tempDir, "workspace");
+        SeedCard(workspace, TaskStates.Completed, "complete", "DEM-5");
+        var run = fixture.Attempts.AcquireRun("DEM-5", Project, null, "runner-1", "host", 60, "run").RunAttempt!;
+        var result = $"agent-studio/results/{run.AttemptId}/fence-1/protected";
+        Branch(fixture.Repo, result, "protected-result.txt", Now.AddDays(-400));
+        var sha = TipSha(fixture.Repo, "origin/" + result);
+        if (expected != BranchRetentionDecision.CurrentAttemptRef)
+        {
+            Assert.Equal(AttemptWriteStatus.Accepted, fixture.Attempts.SettleRun(new SettleRunAttemptRequest
+            {
+                Write = new AttemptWriteReference(run.AttemptId, run.LastFence, run.AuthorityEpoch, "settle"),
+                Outcome = "done",
+                ResultSha = sha,
+            }).Status);
+        }
+        if (reviewState is not null)
+        {
+            var review = fixture.Attempts.CreateReviewAttempt(new CreateReviewAttemptRequest(
+                "DEM-5", Project, sha, run.AttemptId, "requirements", "policy", [], "review",
+                ResultRef: "refs/heads/" + result));
+            Assert.Equal(AttemptWriteStatus.Accepted, review.Status);
+            if (reviewState is "leased" or "retry")
+            {
+                var claim = fixture.Attempts.ClaimReview(review.ReviewAttempt!.AttemptId, "reviewer", "host", 60, "claim");
+                Assert.Equal(AttemptWriteStatus.Accepted, claim.Status);
+                if (reviewState == "retry")
+                {
+                    var leased = claim.ReviewAttempt!;
+                    Assert.True(fixture.Attempts.SettleReview(new SettleReviewAttemptRequest(
+                        new AttemptWriteReference(leased.AttemptId, leased.LastFence, leased.AuthorityEpoch, "infra"),
+                        sha, ReviewTerminalOutcome.InfrastructureFailure, "AspectTimeout")).Accepted);
+                    Assert.True(fixture.Attempts.ScheduleReviewInfrastructureRetry(leased.AttemptId, "AspectTimeout").Accepted);
+                }
+            }
+        }
+        if (expected == BranchRetentionDecision.CheckedOut)
+            RunGit(fixture.Repo, "worktree", "add", "-q", "-b", result, Path.Combine(_tempDir, "checked-out"), sha);
+        if (expected == BranchRetentionDecision.AuthorityUnavailable)
+            File.WriteAllText(Path.Combine(workspace, ".metadata", "attempt-authority.archive-broken.json"), "{");
+
+        var report = fixture.Sweep.Run(Project, BranchSweepModes.Reclaim);
+
+        var candidate = Assert.Single(report.Candidates, item => item.Ref == result);
+        Assert.Equal("DEM-5", candidate.TaskKey);
+        Assert.Equal(TaskStates.Completed, candidate.TaskState);
+        Assert.Equal(expected.ToString(), candidate.Decision);
+        Assert.False(candidate.Eligible);
+        Assert.Contains(result, RemoteBranches(fixture.Bare));
+    }
+
+    [Fact]
+    public async Task SettingsEndpointReturnsDefaultAndPersistsResultDaysPerProject()
+    {
+        var fixture = Seed();
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton(fixture.Settings);
+        builder.Services.AddSingleton(fixture.Sweep);
+        await using var app = builder.Build();
+        app.MapBranchSweepEndpoints();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        const string route = "/api/git/branch-sweep/settings?project=";
+
+        var original = await client.GetFromJsonAsync<BranchSweepSettingsResponse>(route + Project);
+        Assert.Equal(30, original!.Windows.ResultDays);
+        Assert.Equal(30, original.Defaults.ResultDays);
+
+        using var changed = await client.PutAsJsonAsync(route + Project, new { mode = "report-only", resultDays = 0 });
+        changed.EnsureSuccessStatusCode();
+        Assert.Equal(1, (await changed.Content.ReadFromJsonAsync<BranchSweepSettingsResponse>())!.Windows.ResultDays);
+        using var modeOnly = await client.PutAsJsonAsync(route + Project, new { mode = "report-only" });
+        modeOnly.EnsureSuccessStatusCode();
+        Assert.Equal(1, (await client.GetFromJsonAsync<BranchSweepSettingsResponse>(route + Project))!.Windows.ResultDays);
+        Assert.Equal(30, (await client.GetFromJsonAsync<BranchSweepSettingsResponse>(route + "Other"))!.Windows.ResultDays);
+
+        var reloaded = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, fixture.Configuration);
+        Assert.Equal(1, reloaded.Get(Project).BranchSweep!.ResultDays);
+        Assert.Equal(1, fixture.Sweep.Plan(Project).Windows.ResultDays);
     }
 
     [Fact]
@@ -461,14 +724,15 @@ public sealed class BranchSweepServiceBareRemoteTests : IDisposable
         ProjectSettingsService Settings,
         BranchSweepService Sweep,
         GitBranchRetentionService Retention,
-        AttemptAuthorityService Attempts);
+        AttemptAuthorityService Attempts,
+        IConfiguration Configuration);
 
     /// <summary>
     /// A bare remote plus a working clone carrying one ref per interesting
     /// class, and a task workspace whose cards make three of the task refs
     /// live, archived, and orphaned respectively.
     /// </summary>
-    private Fixture Seed(Func<DateTime>? authorityUtcNow = null)
+    private Fixture Seed(Func<DateTime>? authorityUtcNow = null, bool hasDevelop = true)
     {
         var bare = Path.Combine(_tempDir, "remote.git");
         var repo = Path.Combine(_tempDir, "repo");
@@ -495,7 +759,7 @@ public sealed class BranchSweepServiceBareRemoteTests : IDisposable
         Branch(repo, "task/DEM-9", "nine.txt", Now.AddDays(-400));
         // Delivery proof already in main, and one that never landed.
         Branch(repo, "agent-studio/results/attempt-1/fence-1/aaa", "proof-a.txt", Now.AddDays(-400));
-        Branch(repo, "agent-studio/results/attempt-2/fence-1/bbb", "proof-b.txt", Now.AddDays(-400));
+        Branch(repo, "agent-studio/results/attempt-2/fence-1/bbb", "proof-b.txt", Now.AddDays(-80));
         // Quarantined delivery, still inside its window.
         Branch(repo, "agent-studio/quarantine/runner-1/DEM-3/attempt-1/fence-1/ccc", "quarantine.txt", Now.AddDays(-2));
         // Never-candidate refs.
@@ -506,7 +770,7 @@ public sealed class BranchSweepServiceBareRemoteTests : IDisposable
         RunGit(repo, "checkout", "-q", "main");
         foreach (var merged in new[] { "task/DEM-1", "agent-studio/results/attempt-1/fence-1/aaa" })
             Merge(repo, merged, Now.AddDays(-380));
-        RunGit(repo, "checkout", "-q", "-b", "develop");
+        if (hasDevelop) RunGit(repo, "checkout", "-q", "-b", "develop");
         RunGit(repo, "push", "-q", "--all", "origin");
         RunGit(repo, "checkout", "-q", "main");
         RunGit(repo, "fetch", "-q", "--prune", "origin");
@@ -544,21 +808,59 @@ public sealed class BranchSweepServiceBareRemoteTests : IDisposable
             attempts,
             new BranchSweepReportStore(configuration, NullLogger<BranchSweepReportStore>.Instance),
             NullLogger<BranchSweepService>.Instance,
+            new TaskIntegrationStatusService(git, settings,
+                new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance),
+                NullLogger<TaskIntegrationStatusService>.Instance, registry, attemptAuthority: attempts),
             new FixedTimeProvider(Now),
             configuration: configuration);
         var retention = new GitBranchRetentionService(git, registry, configuration,
             NullLogger<GitBranchRetentionService>.Instance, new FixedTimeProvider(Now),
             tasks: scanner, attempts: attempts);
-        return new Fixture(repo, bare, git, settings, sweep, retention, attempts);
+        return new Fixture(repo, bare, git, settings, sweep, retention, attempts, configuration);
     }
 
-    private static void SeedCard(string workspace, string state, string slug, string key)
+    private static string SeedCard(string workspace, string state, string slug, string key, bool requiresIntegration = true)
     {
         var dir = Path.Combine(workspace, "projects", Project, state, slug);
         Directory.CreateDirectory(dir);
-        File.WriteAllText(Path.Combine(dir, "task.json"),
-            $"{{\"id\":\"{slug}\",\"title\":\"{slug}\",\"state\":\"{state}\",\"order\":1," +
-            $"\"agent\":\"claude\",\"key\":\"{key}\",\"createdAt\":\"2026-01-01T00:00:00Z\"}}");
+        File.WriteAllText(Path.Combine(dir, "task.json"), JsonSerializer.Serialize(new
+        {
+            id = slug, title = slug, state, order = 1, agent = "claude", key,
+            createdAt = "2026-01-01T00:00:00Z", requiresIntegration,
+        }));
+        return dir;
+    }
+
+    private static void SeedArchivedRuns(
+        string workspace, IEnumerable<(string Ref, string RunId, string TaskKey, string Sha, int Age)> attempts)
+    {
+        var metadata = Path.Combine(workspace, ".metadata");
+        Directory.CreateDirectory(metadata);
+        File.WriteAllText(Path.Combine(metadata, $"attempt-authority.archive-{Now.AddDays(-1):yyyy-MM-dd-HH}.json"),
+            JsonSerializer.Serialize(new
+            {
+                schemaVersion = 1,
+                archivedAt = Now.AddDays(-1).UtcDateTime,
+                runAttempts = attempts.Select(attempt => new
+                {
+                    attemptId = attempt.RunId,
+                    taskKey = attempt.TaskKey,
+                    repositoryId = Project,
+                    state = AttemptLifecycleState.Completed,
+                    createdAt = Now.AddDays(-attempt.Age).UtcDateTime,
+                    terminalAt = Now.AddDays(-attempt.Age).UtcDateTime,
+                    resultEnvelope = new
+                    {
+                        repositoryId = Project,
+                        sourceRunAttemptId = attempt.RunId,
+                        baseSha = attempt.Sha,
+                        resultSha = attempt.Sha,
+                        immutableRemoteRef = "refs/heads/" + attempt.Ref,
+                        artifactManifestDigest = "manifest",
+                    },
+                }),
+                reviewAttempts = Array.Empty<object>(),
+            }, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
     }
 
     private static void Branch(string repo, string branch, string file, DateTimeOffset at)
