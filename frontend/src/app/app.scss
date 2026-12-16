@@ -301,3 +301,20 @@
     .studio .inspector__header {
       padding: var(--studio-spacing-0);
     }
+    /* AGT-5129: the board filter load status keeps one fixed line, so showing
+       or hiding it does not move the lanes. */
+    .board-filter-status {
+      display: flex;
+      flex: 0 0 auto;
+      align-items: center;
+      block-size: var(--studio-action-height-sm);
+      padding: var(--studio-spacing-0) var(--studio-spacing-3);
+      color: var(--studio-fg-muted);
+      font-size: var(--studio-font-size-sm);
+    }
+    .board-filter-status p {
+      display: flex;
+      align-items: center;
+      gap: var(--studio-spacing-2);
+      margin: var(--studio-spacing-0);
+    }

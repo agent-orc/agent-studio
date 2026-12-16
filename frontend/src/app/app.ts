@@ -460,6 +460,7 @@ export class App implements OnInit, OnDestroy {
   readonly deliveryBoardTasks = computed(() => flattenGrouped(this.displayGrouped()));
   readonly deliveryBoardReferences = computed(() => this.boardFilters.hasBoardFilter()
     ? {} : this.jobService.boardWindow().laneReferences ?? {});
+  readonly hasBoardFilter = this.boardFilters.hasBoardFilter;
   readonly loadingFilterMatches = this.boardFilters.loadingFilterMatches;
   readonly filterLoadFailed = this.boardFilters.filterLoadFailed;
   readonly retryFilterMatches = () => this.boardFilters.retryFilterMatches();

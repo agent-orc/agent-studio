@@ -1,4 +1,5 @@
-import { DestroyRef, Injectable, computed, effect, inject, signal } from '@angular/core';
+import { DestroyRef, Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
+import type { Subscription } from 'rxjs';
 import { GroupedJobsResponse, GroupedJobs, TaskInfo, taskDependencyKey } from '../../../models/task.model';
 import { TaskService } from '../../../services/task.service';
 import { shortModelName } from '../../../services/format.util';
@@ -8,6 +9,7 @@ import { WorkspaceScopeService } from '../../../services/workspace-scope.service
 import { projectIdentity } from '../../../services/project-identity.util';
 import { kvValueOf, routeSegmentOf, withKvSegment } from '../../../core/navigation/url-hash.util';
 import { CardDeploymentService } from '../../deployments/services/card-deployment.service';
+import { mergeBoardWindow } from './board-window-merge';
 
 export type EnvironmentCardFilter = 'all' | 'staging-only' | 'production' | 'not-production' | 'rolled-back';
 
@@ -52,6 +54,7 @@ export class BoardFiltersService {
   private readonly deployCards = inject(CardDeploymentService);
   private readonly workspaceScope = inject(WorkspaceScopeService);
   constructor() {
+    this.destroyRef.onDestroy(() => this.stopFullBoardRead());
     if (typeof window === 'undefined') return;
     const syncHashFilters = () => this.readFilterHash();
     window.addEventListener('hashchange', syncHashFilters);
@@ -150,37 +153,120 @@ export class BoardFiltersService {
     this.activeProjects().size > 0 ? null : this.workspaceScope.projectNames());
   readonly hasBoardFilter = computed(() =>
     this.activeProjects().size > 0 || this.workspaceProjects() !== null || this.hasActiveFiltersOrSearch());
-  private readonly fullBoard = signal<GroupedJobs | null>(null);
+  /**
+   * AGT-5129: every input that changes which cards the board filter shows.
+   * The full board is read again when this key changes, not on each board
+   * snapshot; a snapshot is merged into the held full board instead.
+   */
+  private readonly filterKey = computed(() => JSON.stringify([
+    this.searchQuery().trim(),
+    this.activeClientFilter(),
+    this.activeDependsOnFilter(),
+    this.activeType(),
+    [...this.activeTagFilter()].sort(),
+    this.stalledIntegrationOnly(),
+    this.waitingForReleaseOnly(),
+    this.environmentFilter(),
+    [...this.activeProjects()].sort(),
+    sortedOrNull(this.workspaceProjects()),
+  ]));
+  private readonly needsFullBoard = computed(() =>
+    this.hasBoardFilter() && this.hasHiddenCards(this.jobService.grouped()));
+  private readonly heldBoard = signal<{ key: string; board: GroupedJobs } | null>(null);
+  private readonly fullBoard = computed(() => this.heldBoard()?.board ?? null);
+  /** True only while no full board is held for the current filter key. */
   readonly loadingFilterMatches = signal(false);
+  /** True only when the first full read of the current filter key failed. */
   readonly filterLoadFailed = signal(false);
   private readonly filterRetry = signal(0);
+  private fullBoardRequest: Subscription | null = null;
+  private fullBoardRefresh: ReturnType<typeof setTimeout> | null = null;
+  private lastFullBoardReadAt = 0;
+  private previousWindow: GroupedJobs | null = null;
 
-  private readonly loadFilterMatches = effect(onCleanup => {
+  private readonly loadFilterMatches = effect(() => {
     this.filterRetry();
-    const grouped = this.jobService.grouped();
-    if (!this.boardActive() || !this.hasBoardFilter() || !this.hasHiddenCards(grouped)) {
-      this.fullBoard.set(null);
-      this.loadingFilterMatches.set(false);
-      this.filterLoadFailed.set(false);
-      return;
-    }
-    this.loadingFilterMatches.set(true);
-    this.filterLoadFailed.set(false);
-    const subscription = this.jobService.getFullBoard().subscribe({
-      next: full => {
-        this.fullBoard.set(full);
+    const key = this.filterKey();
+    const needed = this.needsFullBoard();
+    const active = this.boardActive();
+    untracked(() => {
+      this.stopFullBoardRead();
+      if (!needed) {
+        this.heldBoard.set(null);
         this.loadingFilterMatches.set(false);
-      },
-      error: () => {
+        this.filterLoadFailed.set(false);
+        return;
+      }
+      if (!active) {
         this.loadingFilterMatches.set(false);
-        this.filterLoadFailed.set(true);
-      },
+        return;
+      }
+      if (this.heldBoard()?.key === key) this.scheduleFullBoardRefresh();
+      else this.readFullBoard(key);
     });
-    onCleanup(() => subscription.unsubscribe());
+  });
+
+  private readonly mergeWindowIntoFullBoard = effect(() => {
+    const window = this.jobService.grouped();
+    untracked(() => {
+      const previous = this.previousWindow;
+      this.previousWindow = window;
+      const held = this.heldBoard();
+      if (!held) return;
+      this.heldBoard.set({ key: held.key, board: mergeBoardWindow(held.board, previous, window) });
+      if (this.boardActive() && this.needsFullBoard()) this.scheduleFullBoardRefresh();
+    });
   });
 
   retryFilterMatches(): void {
     this.filterRetry.update(value => value + 1);
+  }
+
+  /**
+   * Reads the full board; only a read without a held board for `key` shows
+   * the loading line. A board held for an earlier key stays on screen, since
+   * the filter runs on the client.
+   */
+  private readFullBoard(key: string): void {
+    const first = this.heldBoard()?.key !== key;
+    if (first) this.loadingFilterMatches.set(true);
+    this.filterLoadFailed.set(false);
+    this.lastFullBoardReadAt = Date.now();
+    const request = this.jobService.getFullBoard().subscribe({
+      next: full => {
+        this.fullBoardRequest = null;
+        this.heldBoard.set({ key, board: mergeBoardWindow(full, null, this.jobService.grouped()) });
+        this.loadingFilterMatches.set(false);
+      },
+      error: () => {
+        this.fullBoardRequest = null;
+        this.loadingFilterMatches.set(false);
+        // A failed refresh keeps the held board and shows nothing.
+        if (first) this.filterLoadFailed.set(true);
+      },
+    });
+    // A read that already finished must not block the next refresh.
+    if (!request.closed) this.fullBoardRequest = request;
+  }
+
+  /** Trailing refresh of the held full board, at most once per FULL_BOARD_REFRESH_MS. */
+  private scheduleFullBoardRefresh(): void {
+    if (this.fullBoardRequest || this.fullBoardRefresh !== null) return;
+    const delay = Math.max(0, this.lastFullBoardReadAt + FULL_BOARD_REFRESH_MS - Date.now());
+    this.fullBoardRefresh = setTimeout(() => {
+      this.fullBoardRefresh = null;
+      const held = this.heldBoard();
+      if (held && held.key === this.filterKey() && this.boardActive() && this.needsFullBoard()) {
+        this.readFullBoard(held.key);
+      }
+    }, delay);
+  }
+
+  private stopFullBoardRead(): void {
+    this.fullBoardRequest?.unsubscribe();
+    this.fullBoardRequest = null;
+    if (this.fullBoardRefresh !== null) clearTimeout(this.fullBoardRefresh);
+    this.fullBoardRefresh = null;
   }
 
   private hasHiddenCards(grouped: GroupedJobs): boolean {
@@ -794,6 +880,12 @@ export class BoardFiltersService {
 }
 
 const SHARED_TAG_FILTERS_KEY = 'sharedTagFilters';
+/** AGT-5129: a held full board is read again at most this often while snapshots arrive. */
+const FULL_BOARD_REFRESH_MS = 30_000;
+
+function sortedOrNull(values: ReadonlySet<string> | null): string[] | null {
+  return values ? [...values].sort() : null;
+}
 
 function safeParseStringArray(raw: string | null): string[] {
   if (!raw) return [];
