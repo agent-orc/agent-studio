@@ -20,9 +20,9 @@ public class AntigravityQuotaProbeTests
         var snap = await probe.ProbeAsync(CancellationToken.None);
 
         Assert.Equal("gemini", snap.CliType);
-        Assert.Equal("agentapi", snap.Source);
-        Assert.Equal("Antigravity Pro", snap.Plan);
+        Assert.Equal("agy", snap.Source);
+        Assert.Null(snap.Plan);
         Assert.Empty(snap.Windows);
-        Assert.Contains("managed by the IDE", snap.Error);
+        Assert.Contains("unavailable in Studio", snap.Error);
     }
 }

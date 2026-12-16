@@ -173,7 +173,7 @@ public partial class GenericCliExecutionService : ICliExecutionService
     public (bool Available, string? Version, string Path) TestCliPath(string? path = null)
         => _behavior.TestCliPath?.Invoke(this, path) ?? DefaultTestCliPath(path);
 
-    internal (bool Available, string? Version, string Path) DefaultTestCliPath(string? path = null)
+    internal (bool Available, string? Version, string Path) DefaultTestCliPath(string? path = null, string? provider = null)
     {
         var testPath = ResolveExecutable(path?.Trim() ?? GetCliPath());
         try
@@ -188,10 +188,22 @@ public partial class GenericCliExecutionService : ICliExecutionService
                 UseShellExecute = false,
                 CreateNoWindow = true
             };
-            HostCliSpawnGuard.Validate(proc.StartInfo, !SecurityProfiles.IsLocal(_configuration));
+            HostCliSpawnGuard.Validate(proc.StartInfo, !SecurityProfiles.IsLocal(_configuration), provider);
             proc.Start();
-            var rawVersion = proc.StandardOutput.ReadToEnd().Trim();
-            proc.WaitForExit(5000);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var stdout = proc.StandardOutput.ReadToEndAsync(timeout.Token);
+            var stderr = proc.StandardError.ReadToEndAsync(timeout.Token);
+            try
+            {
+                Task.WhenAll(stdout, stderr, proc.WaitForExitAsync(timeout.Token)).GetAwaiter().GetResult();
+            }
+            catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+            {
+                if (!proc.HasExited) proc.Kill(entireProcessTree: true);
+                return (false, null, testPath);
+            }
+
+            var rawVersion = stdout.Result.Trim();
             // Keep only the first non-empty line — some CLIs print update hints on line 2+
             var version = rawVersion.Split('\n', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim();
             return (proc.ExitCode == 0, version, testPath);

@@ -76,7 +76,7 @@
        deployables must run the same CAR (car-migration-plan.md par.6; T4 adds
        the guard test). -->
   <ItemGroup>
-    <PackageReference Include="CodingAgentRunner" Version="[0.7.0]" />
+    <PackageReference Include="CodingAgentRunner" Version="[0.8.0]" />
   </ItemGroup>
 
   <!-- TokenEconomy owns the shared historical model-price catalog and cost API.
@@ -106,7 +106,6 @@
     <Using Include="CodingAgentRunner.Events.PlanItemStatus" Alias="PlanItemStatus" />
     <Using Include="CodingAgentRunner.Adapters.ClaudeEventAdapter" Alias="ClaudeEventAdapter" />
     <Using Include="CodingAgentRunner.Adapters.CodexEventAdapter" Alias="CodexEventAdapter" />
-    <Using Include="CodingAgentRunner.Adapters.GeminiEventAdapter" Alias="GeminiEventAdapter" />
   </ItemGroup>
 
   <ItemGroup>

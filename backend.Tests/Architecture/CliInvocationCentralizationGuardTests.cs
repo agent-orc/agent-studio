@@ -17,7 +17,7 @@ namespace AgentStudio.Tests;
 /// (<c>ProcessStartInfo</c> / <c>Process.Start</c> / <c>ProcessRunner.RunAsync</c>)
 /// is a violation when it carries a CLI identity, in either of two flavours:</para>
 /// <list type="bullet">
-///   <item>a quoted <c>claude</c> / <c>codex</c> / <c>agentapi</c> / <c>gemini</c>
+///   <item>a quoted <c>claude</c> / <c>codex</c> / <c>agy</c> / <c>agentapi</c> / <c>gemini</c>
 ///   binary, one of the <c>Cli*</c> option knobs that resolve to one, or an
 ///   indirect <c>GetCliPath</c> / executable-resolver call, within
 ///   <see cref="ProximityLines"/> lines of the spawn;</item>
@@ -67,7 +67,7 @@ public class CliInvocationCentralizationGuardTests
     /// </summary>
     private static readonly Regex NearbyCliIdentity = new(
         """
-        "/usr/local/sbin/agent-runner-deploy",\s*"update-clis"|"[^"\r\n]*\b(?:claude|codex|agentapi|gemini)\b[^"\r\n]*"|\b(?:Claude|Codex|Gemini|AgentApi)?CliBin\b|\bCliArgs\b|\bCliResumeArgs\b|\b(?:GetCliPath|ResolveExecutable|ResolveCliPath|ResolveCliExecutable)\s*\(
+        "/usr/local/sbin/agent-runner-deploy",\s*"update-clis"|"[^"\r\n]*\b(?:claude|codex|agy|agentapi|gemini)\b[^"\r\n]*"|\b(?:Claude|Codex|Gemini|AgentApi)?CliBin\b|\bCliArgs\b|\bCliResumeArgs\b|\b(?:GetCliPath|ResolveExecutable|ResolveCliPath|ResolveCliExecutable)\s*\(
         """,
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
@@ -170,11 +170,6 @@ public class CliInvocationCentralizationGuardTests
             DocumentedException
             + "AGT-2373 bounds image-bearing non-card model calls claimed from the Task Server. "
             + "The host runs a single read-only turn with no tools, a timeout and an output cap."),
-
-        new("backend/Features/Cli/Execution/BuiltInCliBehaviors.cs",
-            DocumentedException
-            + "AGT-2373 keeps only Antigravity's bounded --version availability probe here; card runs "
-            + "use CAR and this file no longer constructs their argv."),
 
         new("backend/Features/Cli/Execution/HostCliSpawnGuard.cs",
             DocumentedException
