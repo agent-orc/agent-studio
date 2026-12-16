@@ -7,8 +7,8 @@
         Change records list what changed, who changed it and why. They carry no effect window yet, so no verdict after the window is shown.
       </p>
     }
-    <app-decision-desk [allowed]="allowed()" [view]="deskView()" [heading]="heading()"
-                       [queue]="queue()" [panels]="panels()"
+    <app-decision-desk [allowed]="allowed()" [view]="deskView()" [pageHeading]="pageHeading()"
+                       [queue]="r3.queue()" [panels]="r3.panels()"
                        (showLog)="showLog.emit()"
                        (openShortcuts)="openShortcuts.emit()"
                        (openOwner)="openOwner.emit($event)"

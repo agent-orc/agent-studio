@@ -86,13 +86,14 @@ test('an unreadable batch record raises one attention item and the batch panel l
   await installRoutes(page);
   await page.goto('/');
   await dismissDevErrorDialog(page);
-  await expect(page.getByTestId('studio-attention-count')).toHaveText('1', { timeout: 30_000 });
+  await expect(page.getByTestId('studio-attention-other-count')).toHaveText('1', { timeout: 30_000 });
 
   for (const viewport of VIEWPORTS) {
     await page.setViewportSize(viewport);
     for (const theme of THEMES) {
       await setTheme(page, theme);
       await page.getByTestId('studio-attention-trigger').click();
+      await page.getByRole('button', { name: 'Attention shortcuts', exact: true }).click();
       const list = page.getByTestId('studio-attention-list');
       const group = list.getByTestId('attention-group-batch-record');
       await expect(group).toBeVisible();
@@ -111,7 +112,7 @@ test('an unreadable batch record raises one attention item and the batch panel l
   }
 
   await page.setViewportSize(VIEWPORTS[0]);
-  await page.getByTestId('studio-attention-trigger').click();
+  await page.getByRole('button', { name: 'Attention shortcuts', exact: true }).click();
   await page.getByTestId('attention-group-batch-record').getByTestId('attention-row-action').click();
   const panel = page.getByTestId('batch-panel');
   await expect(panel).toBeVisible();

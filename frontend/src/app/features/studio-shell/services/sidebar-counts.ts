@@ -1,7 +1,6 @@
-import { computed, effect, inject, signal, untracked, type Signal } from '@angular/core';
+import { effect, inject, signal, untracked, type Signal } from '@angular/core';
 import { defer, map, type Observable } from 'rxjs';
 import { readEachProject } from '../../../core/workspace/per-project-reads';
-import { DossierCatalogueService } from '../../../services/dossier-catalogue.service';
 import { InstructionCatalogService, instructionsInProject } from '../../../services/instruction-catalog.service';
 import { ProjectGoalsService } from '../../../services/project-goals.service';
 import type { StudioNavItemId } from '../studio-nav.model';
@@ -15,14 +14,8 @@ export function sidebarCounts(scope: {
   goalsProjects: Signal<readonly string[]>;
   item: Signal<StudioNavItemId>;
 }) {
-  const dossiers = inject(DossierCatalogueService);
   const goals = inject(ProjectGoalsService);
   const instructions = inject(InstructionCatalogService);
-  effect(() => {
-    if (!scope.available()) return;
-    untracked(() => dossiers.ensureLoaded().subscribe());
-  });
-  const documents = computed(() => scope.available() ? dossiers.overview()?.items?.length : undefined);
   const goalList = inventory('goals', () => {
     const projects = scope.available() ? scope.goalsProjects() : [];
     if (!projects.length) return undefined;
@@ -36,7 +29,6 @@ export function sidebarCounts(scope: {
     : undefined);
 
   return {
-    documents,
     goals: goalList,
     instructions: () => {
       const items = instructionList();

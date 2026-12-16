@@ -226,14 +226,14 @@ describe('AttentionControlComponent', () => {
     expect(rows()[0].textContent).toContain('Decision recorded.');
   });
 
-  it('counts exactly the rows the list shows, grouped in class order', async () => {
+  it('shows the task decision and other decision counts alongside notices', async () => {
     const { fixture, http } = await setup();
     const host = fixture.nativeElement as HTMLElement;
-    expect(host.querySelector('[data-testid="studio-attention-count"]')?.textContent?.trim()).toBe('2');
-    // The accessible name includes both visible counts.
+    expect(host.querySelector('[data-testid="studio-attention-count"]')?.textContent?.trim()).toBe('1');
+    expect(host.querySelector('[data-testid="studio-attention-other-count"]')?.textContent?.trim()).toBe('1');
     const trigger = host.querySelector<HTMLButtonElement>('[data-testid="studio-attention-trigger"]')!;
     expect(host.querySelector('[data-testid="studio-attention-notice-count"]')?.textContent?.trim()).toBe('1');
-    expect(trigger.getAttribute('aria-label')).toBe('Needs you 2 Notices 1, 2 decisions need you');
+    expect(trigger.getAttribute('aria-label')).toBe('Needs you 1 Other decisions 1 Notices 1, 1 decision needs you');
 
     fixture.componentInstance.toggle();
     http.expectOne('/api/operator/attention').flush({ items, count: items.length });
@@ -272,7 +272,7 @@ describe('AttentionControlComponent', () => {
     });
     await fixture.whenStable();
     const host = fixture.nativeElement as HTMLElement;
-    expect(host.querySelector('[data-testid="studio-attention-count"]')?.textContent?.trim()).toBe('2');
+    expect(host.querySelector('[data-testid="studio-attention-count"]')?.textContent?.trim()).toBe('1');
     fixture.componentInstance.toggle();
     http.expectOne('/api/operator/backups').flush({ state: 'disabled', stale: false,
       generatedAt: '2026-11-09T09:00:00Z', warnings: [], backups: [], offHost: {} });
@@ -293,7 +293,7 @@ describe('AttentionControlComponent', () => {
   it('adds open Dossier gates with their decision count and opens the Dossier', async () => {
     const { fixture, http, openTab } = await setup('ok', 2);
     const host = fixture.nativeElement as HTMLElement;
-    expect(host.querySelector('[data-testid="studio-attention-count"]')?.textContent?.trim()).toBe('3');
+    expect(host.querySelector('[data-testid="studio-attention-other-count"]')?.textContent?.trim()).toBe('2');
     fixture.componentInstance.toggle();
     http.expectOne('/api/operator/backups').flush({ state: 'ok', stale: false,
       generatedAt: '2026-11-09T09:00:00Z', warnings: [], backups: [], offHost: {} });
@@ -334,7 +334,7 @@ describe('AttentionControlComponent', () => {
     http.expectOne('/api/operator/backups').flush({}, { status: 503, statusText: 'Unavailable' });
     await fixture.whenStable();
     expect(rows()).toHaveLength(retained.length + 1);
-    expect(fixture.componentInstance.count() + fixture.componentInstance.attention.noticeCount()).toBe(rows().length);
+    expect(fixture.componentInstance.attention.count() + fixture.componentInstance.attention.noticeCount()).toBe(rows().length);
     expect(document.querySelector('[data-testid="attention-list-coverage"]')?.textContent).toContain('stale');
     expect(document.querySelector('[data-testid="attention-list-coverage"]')?.textContent).toContain('Backups');
     expect(fixture.componentInstance.triggerLabel()).toContain('Partial coverage');
@@ -370,7 +370,7 @@ describe('AttentionControlComponent', () => {
     await fixture.whenStable();
     expect(document.querySelector('[data-testid="attention-list-coverage"]')?.textContent).toContain('Attention: unavailable');
     expect(rows()).toHaveLength(auxiliary ? 2 : 0);
-    expect(fixture.componentInstance.count() + fixture.componentInstance.attention.noticeCount()).toBe(rows().length);
+    expect(fixture.componentInstance.attention.count() + fixture.componentInstance.attention.noticeCount()).toBe(rows().length);
     expect(document.querySelector('[data-testid="attention-list-empty"]')).toBeNull();
   });
 
@@ -391,7 +391,7 @@ describe('AttentionControlComponent', () => {
     http.expectOne('/api/operator/backups').flush({});
     await fixture.whenStable();
     expect(rows()).toHaveLength(2);
-    expect(fixture.componentInstance.count()).toBe(1);
+    expect(fixture.componentInstance.otherCount()).toBe(1);
     const coverage = document.querySelector('[data-testid="attention-list-coverage"]')?.textContent;
     expect(coverage).toContain('Dossiers: stale');
     expect(coverage).toContain('Credentials: stale');

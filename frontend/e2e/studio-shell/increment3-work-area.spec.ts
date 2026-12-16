@@ -64,11 +64,6 @@ async function numbers(locator: Locator): Promise<number[]> {
 
 const total = (values: readonly number[]) => values.reduce((sum, value) => sum + value, 0);
 
-/** A heading of the open view itself, not the view bar's title. */
-function viewHeading(page: Page, name: string, level = 1): Locator {
-  return page.getByTestId('studio-main').getByRole('heading', { name, level, exact: true });
-}
-
 test('Overview, Taskboard and Projects show the same open cards, and every total is the sum of its parts', async ({ page }) => {
   await open(page, '#/board', 'board-open-sum');
   await expect(page.getByTestId('studio-nav-taskboard')).toHaveAttribute('aria-current', 'page');
@@ -140,21 +135,21 @@ test('Decisions has one hash route per tab and the old routes still open their c
   await page.getByTestId('studio-nav-decisions').click();
   await expect.poll(() => new URL(page.url()).hash).toBe('#/decisions');
   await expect(page.getByTestId('decisions-area')).toHaveAttribute('data-view', 'needs');
-  await expect(viewHeading(page, 'Needs decision')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Decisions', exact: true })).toBeVisible();
   const lanes = parseSum(await page.getByTestId('decisions-lane-sum').innerText());
   expect(total(lanes.parts)).toBe(lanes.total);
 
   const tabs = [
-    { id: 'log', hash: '#/decisions/log', heading: 'Decision log', level: 1 },
-    { id: 'changes', hash: '#/decisions/changes', heading: 'Changes', level: 1 },
+    { id: 'log', hash: '#/decisions/log', heading: 'Decisions', level: 1 },
+    { id: 'changes', hash: '#/decisions/changes', heading: 'Decisions', level: 1 },
     { id: 'activity', hash: '#/decisions/activity', heading: 'Decision activity', level: 2 },
-    { id: 'needs', hash: '#/decisions', heading: 'Needs decision', level: 1 },
+    { id: 'needs', hash: '#/decisions', heading: 'Decisions', level: 1 },
   ] as const;
   for (const tab of tabs) {
     await page.getByTestId(`studio-view-tab-${tab.id}`).click();
     await expect.poll(() => new URL(page.url()).hash).toBe(tab.hash);
     await expect(page.getByTestId('decisions-area')).toHaveAttribute('data-view', tab.id);
-    await expect(viewHeading(page, tab.heading, tab.level)).toBeVisible();
+    await expect(page.getByRole('heading', { name: tab.heading, level: tab.level, exact: true })).toBeVisible();
     await expect(page.getByTestId('studio-nav-decisions')).toHaveAttribute('aria-current', 'page');
   }
 
@@ -171,7 +166,7 @@ test('Decisions has one hash route per tab and the old routes still open their c
 
   // The old routes keep their content: the shared Decisions queue and a decision record.
   await open(page, '#/decision-desk', 'studio-view-title');
-  await expect(viewHeading(page, 'Needs decision')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Decisions', exact: true })).toBeVisible();
   await expect(page.getByTestId('decisions-area')).toHaveAttribute('data-view', 'needs');
   await expect(page.getByTestId('studio-nav-decisions')).toHaveAttribute('aria-current', 'page');
   await open(page, '#/decisions/DEC-AGT-1', 'studio-view-title');
@@ -190,6 +185,11 @@ for (const theme of THEMES) {
       for (const view of VIEWS) {
         await open(page, view.hash, view.ready);
         await settle(page);
+        if (view.name === 'decisions-needs') {
+          const label = page.getByTestId('studio-view-tab-needs').getByText('Needs decision', { exact: true });
+          await expect(label).toBeVisible();
+          expect(await label.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+        }
         await page.screenshot({ path: resolve(RESULTS, `${view.name}-${theme}-${width}.png`), fullPage: width === 1440 });
       }
       await open(page, '#/board', 'board-open-sum');

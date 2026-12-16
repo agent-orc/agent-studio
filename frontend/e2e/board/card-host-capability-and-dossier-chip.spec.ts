@@ -242,7 +242,7 @@ test.describe('Card polish (AGT-3709)', () => {
 
     await openBoard(page);
     await expect(page.getByTestId('task-card-dossier')).toContainText(DOSSIER_KEY);
-    await expect(page.getByTestId('studio-attention-count')).toHaveText('1');
+    await expect(page.getByTestId('studio-attention-other-count')).toHaveText('1');
     await expect(page.getByTestId('lane-sort-indicator-2-ready')).toHaveAttribute('data-strategy', 'manual');
     expect(reads.filter(path => path === '/api/workbenches')).toHaveLength(1);
     expect(reads).toContain('/api/watcher/stalls');

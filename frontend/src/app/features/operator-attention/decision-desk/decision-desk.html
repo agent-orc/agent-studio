@@ -1,18 +1,12 @@
-<header class="desk-head">
-  <div class="desk-heading">
-    <h1 #pageHeading tabindex="-1">{{ heading() }}</h1>
-    @if (allowed() && view() === 'open') {
-      <p class="desk-lane-sum" data-testid="decisions-lane-sum">{{ laneSum() }}</p>
-    }
-  </div>
-  @if (allowed()) {
+@if (allowed()) {
+  <div class="desk-head">
     <div class="desk-tools">
       <button type="button" class="btn" (click)="refresh()">Refresh</button>
       <button type="button" class="btn" (click)="openShortcuts.emit()">Attention shortcuts</button>
       <button type="button" class="btn" (click)="openStandingGrants.emit()">Standing grants</button>
     </div>
-  }
-</header>
+  </div>
+}
 @if (!allowed()) {
   <p class="desk-state" role="status">You do not have access to the Decision Desk.</p>
 } @else {

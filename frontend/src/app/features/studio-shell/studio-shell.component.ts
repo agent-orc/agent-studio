@@ -2,6 +2,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { BreakpointObserver } from '@angular/cdk/layout';
 import { FocusGraphComponent } from '../focus-graph';
 import { UpdateVersionBadgeComponent } from '../update';
+import { DossierCatalogueService } from '../../services/dossier-catalogue.service';
 import { UpdateClientService } from '../../services/update.service';
 import {
   ChangeDetectionStrategy,
@@ -28,6 +29,9 @@ import type { TaskInfo, RegistryWorkspaceListItem, RegistryProjectSummary, Watch
 import type { WorkbenchListItem } from '../../models/project-docs.model';
 import { forkJoin, map } from 'rxjs';
 import { TaskService } from '../../services/task.service';
+import { CountBadgeComponent } from '@studio/ui/components/count-badge/count-badge.component';
+import { laneName } from '../../models/lane-presentation';
+import { TaskState } from '../../models/task.model';
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
 import { PaneTabsComponent, type PaneTabDef } from '@studio/ui/components/pane-tabs/pane-tabs.component';
 import { StudioWelcomeComponent } from './components/studio-welcome/studio-welcome.component';
@@ -79,7 +83,7 @@ import { GlobalSearchComponent } from './components/global-search/global-search.
 import { StudioKeyboardEntryComponent } from './components/studio-keyboard-entry/studio-keyboard-entry.component';
 import { OrchestratorFeedStore } from '../orchestrator';
 import { ChatSessionsPanelComponent, ChatViewComponent } from '../orchestrator/lazy';
-import { OperatorAttentionService } from '../operator-attention';
+import { OperatorAttentionService, R3CountsService } from '../operator-attention';
 import { DecisionRecordViewComponent } from '../decision-records/decision-record-view/decision-record-view.component';
 import { DecisionsAreaComponent } from '../operator-attention/lazy';
 import { WorkOverviewComponent, WorkProjectsComponent } from '../work-area';
@@ -99,7 +103,7 @@ import { DevelopStateIndicatorComponent } from './components/develop-state-indic
 import { ElevationControlComponent } from './components/elevation-control/elevation-control';
 import { AttentionControlComponent } from './components/attention-control/attention-control';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
-import { summarizeOpenWork } from '../../models/work-lanes';
+import { sumSentence, summarizeOpenWork } from '../../models/work-lanes';
 import { sidebarCounts } from './services/sidebar-counts';
 import { StyleSystemComponent } from './components/style-system/style-system.component';
 import { StudioSidebarComponent, type StudioNavCount } from './components/studio-sidebar/studio-sidebar';
@@ -122,7 +126,7 @@ import { buildExplorerWorkspaceGroups } from './components/explorer-workspace-tr
 @Component({
   selector: 'app-studio-shell',
   standalone: true,
-  imports: [NgComponentOutlet, NgTemplateOutlet, ChatViewComponent, StyleSystemComponent, OfflineBannerComponent, StudioNavIconComponent, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, ExplorerWorkspaceTreeComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionsAreaComponent, WorkOverviewComponent, WorkProjectsComponent, ProgressStoryComponent, WorkspaceJourneysComponent, WorkspaceWikiComponent, FilterSelectComponent, RunAreaComponent, DecisionRecordViewComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent],
+  imports: [CountBadgeComponent, NgComponentOutlet, NgTemplateOutlet, ChatViewComponent, StyleSystemComponent, OfflineBannerComponent, StudioNavIconComponent, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, ExplorerWorkspaceTreeComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionsAreaComponent, WorkOverviewComponent, WorkProjectsComponent, ProgressStoryComponent, WorkspaceJourneysComponent, WorkspaceWikiComponent, FilterSelectComponent, RunAreaComponent, DecisionRecordViewComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   templateUrl: './studio-shell.component.html',
@@ -170,6 +174,7 @@ export class StudioShellComponent {
   private readonly workspaceManager = inject(WorkspaceManagerService);
   private readonly workspaceOverlays = inject(WorkspaceOverlaysService);
   private readonly projectLookup = inject(ProjectLookupService);
+  protected readonly r3 = inject(R3CountsService);
   private readonly operatorAttention = inject(OperatorAttentionService);
   private readonly milestoneDigest = inject(MilestoneDigestStore);
   readonly attentionControl = viewChild<AttentionControlComponent>('attentionControl');
@@ -866,7 +871,21 @@ export class StudioShellComponent {
     ? []
     : this.activeNavItem().views.map(view => ({ id: view.id, label: view.label, testid: `studio-view-tab-${view.id}`,
       badge: this.activeNavItem().id === 'decisions'
-        ? this.decisionsArea()?.tabCounts()[view.id as keyof ReturnType<DecisionsAreaComponent['tabCounts']>] : undefined })));
+        ? this.decisionViewCount(view.id) : undefined })));
+
+  private decisionViewCount(view: string): number | undefined {
+    if (view === 'needs') return this.r3.counts().decisionsTotal;
+    if (view === 'log' || view === 'changes') return this.decisionsArea()?.tabCounts()[view];
+    return undefined;
+  }
+
+  protected readonly decisionLaneSum = computed(() => {
+    const { escalatedCount, humanReviewCount } = this.r3.counts();
+    return sumSentence([
+      { label: laneName(TaskState.Escalated), value: escalatedCount },
+      { label: laneName(TaskState.HumanReview), value: humanReviewCount },
+    ]);
+  });
   readonly styleSystemVisible = computed(() => this.navLocation().item === 'style-system'
     && this.headerCockpit.shellAccess.operator());
   private readonly catalogueCounts = sidebarCounts({
@@ -875,6 +894,10 @@ export class StudioShellComponent {
     project: this.activeProjectName,
     goalsProjects: computed(() => this.navGoalsProjects(), { equal: sameProjects }),
     item: computed(() => this.navLocation().item),
+  });
+  private readonly dossierCatalogue = inject(DossierCatalogueService);
+  private readonly loadDocumentCounts = effect(() => {
+    if (!this.productWithoutProject()) untracked(() => this.dossierCatalogue.ensureLoaded().subscribe());
   });
 
   /**
@@ -887,7 +910,7 @@ export class StudioShellComponent {
       const project = this.activeProjectName();
       counts.taskboard = { value: summarizeOpenWork(project ? this.grouped() : this.workspaceScope.grouped(), project).total, acute: false };
       const catalogues = {
-        documents: this.catalogueCounts.documents(),
+        documents: this.r3.counts().activeDocsCount,
         goals: this.catalogueCounts.goals(),
         instructions: this.catalogueCounts.instructions(),
       } as const;
@@ -897,9 +920,8 @@ export class StudioShellComponent {
       }
     }
     if (!this.headerCockpit.shellAccess.operator()) return counts;
-    // AGT-5115: the Decision desk lists the header workspace's decisions, so its count does too.
-    const count = this.operatorAttention.decisions().filter(item => this.workspaceScope.includes(item.project)).length;
-    if (count > 0) counts.decisions = { value: count, acute: true };
+    const count = this.r3.counts().decisionsTotal;
+    counts.decisions = { value: count, acute: count > 0 };
     const unread = this.milestoneDigest.unreadCount();
     if (unread > 0) counts.progress = { value: unread, acute: false };
     return counts;
@@ -926,6 +948,7 @@ export class StudioShellComponent {
     const tab = this.activeTab();
     return tab?.kind === 'welcome' && !tab.page && !this.productWithoutProject();
   });
+  readonly viewHeading = viewChild<ElementRef<HTMLElement>>('viewHeading');
   readonly viewTitle = computed(() => {
     const tab = this.activeTab();
     if (tab?.kind === 'board') return 'Taskboard';
