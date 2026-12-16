@@ -1,0 +1,1049 @@
+#!/usr/bin/env python3
+"""Deploy the Docker installation from its Studio host."""
+
+import argparse
+from contextlib import contextmanager, suppress
+from datetime import datetime, timezone
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+from urllib.error import URLError
+from urllib.parse import quote, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+import uuid
+
+# Loading the shared catalog writer must also be read-only during a dry run.
+sys.dont_write_bytecode = True
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "deploy/networked"))
+from remote_host import (CATALOG_ENTRY_POINTS, IMAGE_REVISION, archive_resolves, catalog_key,
+                         env_set, known_reader, release_zip, review_dockerfile, review_release_id,
+                         studio_identity, studio_release, write_catalog_file)
+
+
+STEPS = (
+    ("Builds", "builds"),
+    ("Full verification", "verification"),
+    ("Review image", "review_image"),
+    ("Runtime compatibility catalog before the switch", "catalog_before"),
+    ("Switch window", "switch_window"),
+    ("Idle integration lane", "idle_lane"),
+    ("Preflight on production data", "preflight"),
+    ("Compose override", "override"),
+    ("Server switch", "switch"),
+    ("Agent host install", "install"),
+    ("Catalog after the host install", "catalog_after_install"),
+    ("Review host rollout", "review_rollout"),
+    ("Catalog after the rollout", "catalog_final"),
+)
+ERRORS = (RuntimeError, ValueError, OSError, TypeError, KeyError, subprocess.SubprocessError)
+VERIFY = Path(__file__).with_name("studio-deploy-verify.sh")
+
+
+class Refusal(RuntimeError):
+    pass
+
+
+def utc():
+    return datetime.now(timezone.utc)
+
+
+def timestamp():
+    return utc().isoformat(timespec="seconds")
+
+
+def revision(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[a-fA-F0-9]{40}", value):
+        raise Refusal("expected a full 40-character commit")
+    return value.lower()
+
+
+def safe_version(value):
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", value) or len(value) > 31:
+        raise Refusal("invalid VERSION")
+    return value
+
+
+def run(argv, *, seconds=30, **kwargs):
+    result = subprocess.run(argv, capture_output=True, text=True, timeout=seconds, **kwargs)
+    if result.returncode:
+        raise Refusal(f"{argv[0]} exited {result.returncode}: {result.stderr.strip()}")
+    return result.stdout.strip()
+
+
+def docker(*args, **kwargs):
+    return run(["docker", *args], **kwargs)
+
+
+def ssh(host, *args):
+    return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", host, shlex.join(map(str, args))]
+
+
+def wait_until(seconds, interval, ready, reason):
+    deadline = time.monotonic() + seconds
+    while True:
+        if ready():
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise Refusal(reason)
+        time.sleep(min(interval, remaining))
+
+
+def quiet_gate(state):
+    if not isinstance(state["batches"], list):
+        raise Refusal("switch window: invalid batches response")
+    return (state["pushWait"] is None and not state.get("pushWaits")
+            and not any(batch["phase"] in ("assembling", "assembled", "running", "green", "publishing")
+                        or batch.get("liveFlight") for batch in state["batches"]))
+
+
+def idle_lane(log):
+    lines = [line for line in log.splitlines() if "remote-delivery-integration " in line]
+    return not lines or "remote-delivery-integration started" not in lines[-1]
+
+
+def verify_result(result, reason):
+    if result == "green":
+        return None
+    if result == "red" and reason:
+        return f"Accepted red verification: {reason}"
+    raise Refusal("verification red" if result == "red" else "verification did not complete")
+
+
+def build_result(status):
+    for artifact, reason in (
+        ("images", "image build not green"),
+        ("runner", "agent-host build missing"),
+        ("worker", "worker DLL missing"),
+    ):
+        if status[artifact] != "green":
+            raise Refusal(reason)
+
+
+def hook_start(record):
+    """Called with the open record before step 1."""
+
+
+def hook_step(record, step):
+    """Called with the record and each completed, failed or skipped step."""
+
+
+def hook_finish(record):
+    """Called with the closed record after the report attempt."""
+
+
+class DryRun:
+    def __init__(self, fixture, commit):
+        self.fixture = fixture
+        if fixture is not None and revision(fixture["commit"]) != commit:
+            raise Refusal("fixture is for a different commit")
+        self.version = safe_version(fixture["version"] if fixture is not None
+                                    else run(["git", "-C", ROOT, "show", f"{commit}:VERSION"]))
+        self.previous = revision(fixture["fromCommit"]) if fixture is not None else None
+        self.outage = None
+        self.outcome = "stopped-before-switch"
+
+    def perform(self, action, reason):
+        if self.fixture is None:
+            return "planned"
+        if action == "builds":
+            build_result(self.fixture["builds"])
+        elif action == "verification":
+            return verify_result(self.fixture["verification"], reason)
+        elif action == "switch_window" and not quiet_gate(self.fixture["gateState"]):
+            raise Refusal("no switch window")
+        elif action == "idle_lane" and not idle_lane(self.fixture["laneLog"]):
+            raise Refusal("integration lane busy")
+        return None
+
+    def save(self, record):
+        pass
+
+    def report(self, record):
+        print(f"Deploy record (dry run): {json.dumps(record)}")
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+class Installation:
+    def __init__(self, config, commit, skip_review):
+        self.config = config
+        self.studio = config["studio"]
+        self.gate = config["gate"]
+        self.review = None if skip_review else config["review"]
+        self.commit = commit
+        self.version = safe_version(run(["git", "-C", ROOT, "show", f"{commit}:VERSION"]))
+        self.tag = f"v{self.version}-{commit[:9]}"
+        self.stack = self.absolute(self.studio["stack"])
+        self.engine = self.absolute(self.studio["engineStack"])
+        self.env = self.stack / ".env"
+        self.engine_env = self.absolute(self.studio.get("engineEnvFile", self.engine / ".env"))
+        self.override_path = self.stack / "compose.override.yaml"
+        self.journal_root = self.absolute(config["journalDirectory"])
+        if self.studio["hostname"] != os.uname().nodename:
+            raise Refusal("run studio-deploy on the configured Studio host")
+        self.publish = self.absolute(self.studio["runnerBuildRoot"]) / commit
+        self.worker = self.absolute(self.gate["releases"]) / commit / "backend"
+        self.catalog_root = self.absolute(self.studio["catalogDirectory"])
+        if self.review and (not self.review["services"]
+                            or len({item["clientId"] for item in self.review["services"].values()})
+                            != len(self.review["services"])
+                            or not re.fullmatch(r"[a-z0-9./:_-]+@sha256:[0-9a-f]{64}", self.review["baseImage"])):
+            raise Refusal("review needs a pinned base image and distinct registered clients")
+        self.token = os.environ.pop("STUDIO_DEPLOY_TOKEN", "")
+        url = urlsplit(config["studioUrl"])
+        if url.scheme != "https" or not url.hostname or url.username or url.query or url.fragment:
+            raise Refusal("studioUrl must be the installation HTTPS URL")
+        if not self.token or any(char.isspace() for char in self.token):
+            raise Refusal("set STUDIO_DEPLOY_TOKEN to the installation API token")
+        self.origin = config["studioUrl"].rstrip("/")
+        self.http = build_opener(NoRedirect)
+        self.refs = {role: self.studio["images"][role] + ":" + tag
+                     for role, tag in (("api", self.tag), ("web", self.tag), ("engine", commit[:9]))}
+        self.ids = {}
+        self.previous = None
+        self.outage = None
+        self.outcome = "stopped-before-switch"
+
+    @staticmethod
+    def absolute(value):
+        path = Path(value)
+        if not path.is_absolute():
+            raise Refusal(f"expected an absolute path: {value}")
+        return path
+
+    @contextmanager
+    def attempt(self, record_id):
+        # One chain at a time, including the final report and rollback.
+        self.journal_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with (self.journal_root / "lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.pending = self.journal_root / "switch-pending"
+            if self.pending.exists():
+                raise Refusal(f"unfinished server transaction: {self.pending.read_text().strip()}")
+            self.journal = self.journal_root / record_id
+            self.journal.mkdir(mode=0o700)
+            yield
+
+    def api(self, path, *, post=False, body=None):
+        headers = {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"}
+        data = json.dumps(body).encode() if body is not None else None
+        request = Request(self.origin + path, data, headers, method="POST" if post else "GET")
+        with self.http.open(request, timeout=20) as response:
+            return json.load(response)
+
+    def save(self, record):
+        write_catalog_file(self.journal / "deploy-record.json", record)
+
+    def report(self, record):
+        for attempt in range(3):
+            try:
+                self.api("/api/operations/deploy-records", post=True, body=record)
+                return
+            except (URLError, OSError, ValueError):
+                if attempt == 2:
+                    raise
+                time.sleep(2 ** attempt)
+
+    def compose_call(self, stack, *args):
+        # Keep caller environment from overriding version and path settings in Compose.
+        environment = {key: value for key, value in os.environ.items()
+                       if not key.startswith(("COMPOSE_", "STUDIO_", "ENGINE_", "ORCHESTRATOR_ENGINE_"))}
+        env_file = self.engine_env if stack == self.engine else self.env
+        return ["docker", "compose", "--env-file", env_file, *args], {
+            "cwd": stack, "env": environment,
+        }
+
+    def compose(self, stack, *args, seconds=30):
+        argv, options = self.compose_call(stack, *args)
+        return run(argv, seconds=seconds, **options)
+
+    def container(self, stack, service):
+        ids = self.compose(stack, "ps", "-aq", service).split()
+        if len(ids) != 1:
+            raise Refusal(f"expected one Compose container for {service}")
+        return ids[0]
+
+    def perform(self, action, reason):
+        if action == "verification":
+            return self.verification(reason)
+        return getattr(self, action)()
+
+    def gate_command(self, *args):
+        return ssh(self.gate["ssh"], *args)
+
+    def review_command(self, *args):
+        return ssh(self.review["ssh"], *args)
+
+    def builds(self):
+        status_dir = self.absolute(self.studio["buildStatusRoot"]) / self.commit
+        worker_status = self.worker.parent / "build.status"
+        self.base = {service: self.container(stack, service) for stack, service in
+                     ((self.stack, "api"), (self.stack, "frontend"), (self.engine, "orchestrator-engine"))}
+        self.base_images = {service: docker("inspect", "-f", "{{.Image}}", container)
+                            for service, container in self.base.items()}
+        self.previous = revision(docker("image", "inspect", "-f", IMAGE_REVISION, self.base_images["api"]))
+
+        def probe():
+            status = {}
+            for name in ("images", "runner", "worker"):
+                if name == "worker":
+                    try:
+                        status[name] = run(self.gate_command("cat", worker_status))
+                    except (RuntimeError, subprocess.TimeoutExpired):
+                        status[name] = "pending"
+                else:
+                    path = status_dir / (name + ".status")
+                    status[name] = path.read_text().strip() if path.exists() else "pending"
+                if status[name] not in ("green", "pending"):
+                    build_result({key: status[name] if key == name else "green"
+                                  for key in ("images", "runner", "worker")})
+            if any(value != "green" for value in status.values()):
+                return status
+            try:
+                self.ids = {}
+                for role, ref in self.refs.items():
+                    image, source = docker("image", "inspect", "-f", "{{.Id}} " + IMAGE_REVISION, ref).split()
+                    if revision(source) != self.commit:
+                        raise Refusal("image revision mismatch")
+                    self.ids[role] = image
+            except (RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
+                raise Refusal(f"image build not green: {error}") from error
+            runner = "pending"
+            if ((self.publish / "agent-host.dll").is_file() and (self.publish / "agent-host").is_file()
+                    and (self.publish / "release-id").is_file() and (self.publish / "COMMIT").is_file()):
+                output = run([self.publish / "agent-host", "--version"])
+                release_id = self.runner_release_id()
+                approval = self.absolute(self.studio["runnerApprovals"]) / (release_id + ".sha256")
+                if output.endswith(f"+sha.{self.commit}") and approval.is_file():
+                    if revision((self.publish / "COMMIT").read_text().strip()) != self.commit:
+                        raise Refusal("agent-host build missing: COMMIT differs from the target")
+                    runner = "green"
+            worker = "pending"
+            if runner == "green":
+                try:
+                    run(self.gate_command("test", "-s", self.worker / "OrchestratorApi.dll"))
+                    if run(self.gate_command("cat", self.worker / "COMMIT")) == self.commit:
+                        worker = "green"
+                except (RuntimeError, subprocess.TimeoutExpired):
+                    pass
+            observed = {"images": "green", "runner": runner, "worker": worker}
+            build_result(observed)
+            return observed
+
+        deadline = time.monotonic() + 7200
+        while True:
+            status = probe()
+            if all(value == "green" for value in status.values()):
+                return
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                build_result(status)
+            time.sleep(min(20, remaining))
+
+    def runner_release_id(self):
+        value = (self.publish / "release-id").read_text().strip()
+        if not re.fullmatch(r"\d{8}T\d{6}Z-" + re.escape(self.tag), value):
+            raise Refusal("agent-host release-id must be the publisher's UTC timestamp and target tag")
+        return value
+
+    def verification(self, reason):
+        log = self.journal / "verification.log"
+        with VERIFY.open() as script, log.open("w") as output:
+            result = subprocess.run(self.gate_command("timeout", "5970", "bash", "-s", "--",
+                                                       self.gate["sourceRepository"], self.commit),
+                                    stdin=script, stdout=output, stderr=subprocess.STDOUT, timeout=6000)
+        verdict = {0: "green", 42: "red"}.get(result.returncode, "incomplete")
+        print(f"Verification log: {log}", flush=True)
+        return verify_result(verdict, reason)
+
+    def review_image(self):
+        if not self.review:
+            return
+        self.review_ref = self.review["imageRepository"] + ":" + self.tag
+        # A previous attempt can have promoted this tag. Retain the running image
+        # by ID and replace only the tag. Docker refuses removal when unsafe.
+        image_ids = run(self.review_command("docker", "images", "-q", "--filter",
+                                            f"reference={self.review_ref}")).split()
+        if image_ids:
+            existing = self.review_image_id(self.review_ref)
+            active = any(self.remote_image_id(self.review_container(service)) == existing
+                         for service in self.review["services"])
+            if active:
+                expected = run(self.review_command("docker", "image", "inspect", "-f",
+                                                    IMAGE_REVISION, self.review_ref))
+                if expected != self.commit:
+                    raise Refusal("review image tag is running with a different revision")
+                self.review_id = existing
+                return "Existing target image is already in service"
+            run(self.review_command("docker", "image", "rm", self.review_ref))
+        release = self.runner_release_id()
+        built_at = datetime.strptime(release[:16], "%Y%m%dT%H%M%SZ").strftime("%Y-%m-%dT%H:%M:%SZ")
+        dockerfile = review_dockerfile(
+            self.review["baseImage"], self.commit, self.commit, review_release_id(self.commit, built_at), built_at,
+            (ROOT / "deploy/agy/agy-release.json").read_text(),
+            (ROOT / "deploy/agy/install-image-cli.sh").read_text())
+        with tempfile.TemporaryDirectory(dir=self.journal) as scratch:
+            path = Path(scratch)
+            (path / "Dockerfile").write_text(dockerfile)
+            archive = path / "build.tar"
+            with tarfile.open(archive, "w") as bundle:
+                bundle.add(path / "Dockerfile", arcname="Dockerfile")
+                bundle.add(self.publish, arcname="publish")
+            with archive.open("rb") as source, (self.journal / "review-build.log").open("w") as log:
+                subprocess.run(self.review_command("timeout", "3570", "docker", "build", "--tag",
+                                                   self.review_ref, "-"), stdin=source, stdout=log,
+                               stderr=subprocess.STDOUT, timeout=3600, check=True)
+        self.review_id = self.review_image_id(self.review_ref)
+
+    def review_compose(self, *args, image=None, seconds=30):
+        prefix = ["env", f"REVIEW_IMAGE_REF={image}"] if image else ["env", "-u", "REVIEW_IMAGE_REF"]
+        return run(self.review_command(*prefix, "docker", "compose", "--project-directory",
+                                       self.review["stack"], *args), seconds=seconds)
+
+    def review_container(self, service):
+        ids = self.review_compose("ps", "-aq", service).split()
+        if len(ids) != 1:
+            raise Refusal(f"expected one review container for {service}")
+        return ids[0]
+
+    def remote_image_id(self, container):
+        return run(self.review_command("docker", "container", "inspect", "-f", "{{.Image}}", container))
+
+    def review_image_id(self, image):
+        return run(self.review_command("docker", "image", "inspect", "-f", "{{.Id}}", image))
+
+    def archive_command(self, command, destination):
+        with destination.open("wb") as stream:
+            subprocess.run(command, stdout=stream, timeout=600, check=True)
+
+    def runtime_catalog(self, api_images):
+        # Resolve all readers before publishing any catalog rows. Each observed
+        # reader can have a different commit during a rolling deploy.
+        with tempfile.TemporaryDirectory(dir=self.journal) as scratch:
+            scratch = Path(scratch)
+            readers = []
+            for image in dict.fromkeys(api_images):
+                source = studio_release(image, scratch)
+                files = self.package(source, "studio", "app/", readers)
+                live_revision = revision(docker("image", "inspect", "-f", IMAGE_REVISION, image))
+                release, commit, integrity = studio_identity(files, live_revision)
+                if revision(commit) != live_revision:
+                    raise Refusal("runtime compatibility catalog: Studio revision differs from its image")
+                readers[-1].update(release=release, revision=commit, integrity=integrity)
+
+            gate = scratch / "gate.tar"
+            for worker, release, commit in self.gate_readers():
+                self.archive_command(self.gate_command("tar", "-C", worker, "-cf", "-", "."), gate)
+                self.package(gate, "gate", "", readers)
+                readers[-1].update(release=release, revision=commit)
+
+            current = self.absolute(self.studio["runnerCurrent"]).resolve(strict=True)
+            release = current.name
+            marker = current / "COMMIT"
+            if marker.exists():
+                runner_commit = revision(marker.read_text().strip())
+            else:
+                version = run([current / "agent-host", "--version"])
+                match = re.search(r"\+sha\.([0-9a-fA-F]{40})$", version)
+                if not match:
+                    raise Refusal("runtime compatibility catalog: Studio runner reports no revision")
+                runner_commit = revision(match[1])
+            runner = scratch / "runner.tar"
+            self.archive_command(["tar", "-C", current, "-cf", "-", "."], runner)
+            self.package(runner, "runner", "", readers)
+            readers[-1].update(release=release, revision=runner_commit)
+
+            if self.review:
+                self.review_readers(scratch, readers)
+            if not all(known_reader(reader) for reader in readers):
+                raise Refusal("runtime compatibility catalog: a reader reports no release or revision")
+            self.publish_catalog(scratch, readers)
+
+    def package(self, source, role, prefix, readers):
+        archive, checksum, files = release_zip(source, source.parent, role, prefix)
+        readers.append({"role": role, "integrity": None, "archive": archive,
+                        "sha256": checksum, "entryPoint": CATALOG_ENTRY_POINTS[role]})
+        return files
+
+    def gate_readers(self):
+        target = (self.worker, self.commit, self.commit)
+        environment = dict(item.split("=", 1) for item in json.loads(
+            docker("inspect", "-f", "{{json .Config.Env}}", self.container(self.stack, "api"))) if "=" in item)
+        old_worker = environment.get("RemoteGate__WorkerPath")
+        old_host = environment.get("RemoteGate__SshHost")
+        if not old_worker and not old_host:
+            return [target]
+        gate_host = self.gate["studioSshHost"]
+        if not old_worker or old_host != gate_host:
+            raise Refusal("runtime compatibility catalog: live SSH gate differs from the configured gate")
+        if Path(old_worker) == self.worker:
+            return [target]
+        key = f"RuntimeCompatibility__SshReleases__{gate_host}__"
+        release = environment.get(key + "Release")
+        commit = environment.get(key + "Revision")
+        if not release or not commit:
+            raise Refusal("runtime compatibility catalog: live gate reports no release or revision")
+        old_path = self.absolute(old_worker)
+        if run(self.gate_command("cat", old_path / "COMMIT")) != revision(commit):
+            raise Refusal("runtime compatibility catalog: live gate revision differs from its worker")
+        return [target, (old_path, release, commit)]
+
+    def review_readers(self, scratch, readers):
+        seen = set()
+        for service in self.review["services"]:
+            container = self.review_container(service)
+            raw = run(self.review_command("docker", "inspect", "-f",
+                                          "{{json .Config.Env}}", container))
+            environment = dict(item.split("=", 1) for item in json.loads(raw) if "=" in item)
+            release = environment.get("RUNNER_RELEASE_ID")
+            commit = environment.get("RUNNER_RELEASE_COMMIT")
+            runner_dir = self.review["runnerDirectory"]
+            if not commit:
+                commit = run(self.review_command("docker", "exec", container, "cat", f"{runner_dir}/COMMIT"))
+            image_ref = environment.get("RUNNER_REVIEW_IMAGE_REF")
+            integrity = image_ref if image_ref and re.fullmatch(r".+@sha256:[0-9a-f]{64}", image_ref) else None
+            identity = (release, revision(commit), integrity, self.remote_image_id(container))
+            if identity in seen:
+                continue
+            seen.add(identity)
+            source = scratch / "review.tar"
+            self.archive_command(self.review_command("docker", "cp", f"{container}:{runner_dir}", "-"), source)
+            self.package(source, "runner", Path(runner_dir).name + "/", readers)
+            readers[-1].update(release=release, revision=identity[1], integrity=integrity)
+
+    def publish_catalog(self, scratch, readers):
+        self.catalog_root.mkdir(mode=0o755, parents=True, exist_ok=True)
+        with (self.catalog_root / ".catalog.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            path = self.catalog_root / "catalog.json"
+            existing = json.loads(path.read_text()) if path.exists() else []
+            if not isinstance(existing, list) or not all(isinstance(row, dict) for row in existing):
+                raise Refusal("runtime compatibility catalog is unreadable")
+            records = {}
+            checked = {}
+            for reader in readers:
+                key = tuple(catalog_key(reader))
+                if key in records and records[key] != reader:
+                    raise Refusal("runtime compatibility catalog: different artifacts share a reader identity")
+                if not archive_resolves(scratch, reader, checked):
+                    raise Refusal("runtime compatibility catalog: archive verification failed")
+                records[key] = reader
+            with tempfile.TemporaryDirectory(dir=self.catalog_root) as staging:
+                installed = {}
+                for reader in records.values():
+                    if archive_resolves(self.catalog_root, reader, installed):
+                        continue
+                    name = reader["archive"]
+                    destination = self.catalog_root / name
+                    staged = Path(staging) / name
+                    shutil.copy2(scratch / name, staged)
+                    staged.replace(destination)
+            write_catalog_file(path, [row for row in existing if tuple(catalog_key(row)) not in records]
+                               + list(records.values()))
+
+    def catalog_before(self):
+        self.runtime_catalog([self.base_images["api"], self.ids["api"]])
+
+    def catalog_after_install(self):
+        current = docker("inspect", "-f", "{{.Image}}", self.container(self.stack, "api"))
+        if current != self.ids["api"]:
+            raise Refusal("replaced: API image changed after the server switch")
+        self.runtime_catalog([current])
+
+    def catalog_final(self):
+        self.catalog_after_install()
+
+    def gate_is_quiet(self):
+        project = quote(self.config["project"], safe="")
+        return quiet_gate(self.api(f"/api/projects/{project}/batch-gate/state?history=0"))
+
+    def lane_is_idle(self):
+        output = subprocess.run(["docker", "logs", "--since", "30m", self.container(self.stack, "api")],
+                                text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                check=True, timeout=30)
+        return idle_lane(output.stdout)
+
+    def switch_window(self):
+        wait_until(7200, 20, self.gate_is_quiet, "no switch window")
+
+    def idle_lane(self):
+        wait_until(1200, 20, self.lane_is_idle, "integration lane busy")
+
+    def preflight(self):
+        try:
+            # The installed wrapper resolves the tag under the API repository
+            # used by this stack and isolates the three writable data binds.
+            services = json.loads(self.compose(self.stack, "config", "--format", "json"))["services"]
+            configured = services["api"]["image"].split("@")[0]
+            repository = re.sub(r":[^/:]+$", "", configured)
+            if repository != self.studio["images"]["api"]:
+                raise Refusal("preflight API repository differs from the live stack")
+            self.check_candidate_images()
+            output = run(["sudo", "-n", self.studio["preflight"], self.tag, "240"], seconds=300)
+            (self.journal / "preflight.log").write_text(output + "\n")
+        except ERRORS as error:
+            raise Refusal(f"preflight failed, not switched: {error}") from error
+
+    def check_candidate_images(self):
+        for role, ref in self.refs.items():
+            if docker("image", "inspect", "-f", "{{.Id}}", ref) != self.ids[role]:
+                raise Refusal("image build not green: candidate image changed")
+
+    def assert_original(self):
+        for stack, service in ((self.stack, "api"), (self.stack, "frontend"),
+                               (self.engine, "orchestrator-engine")):
+            if self.container(stack, service) != self.base[service]:
+                raise Refusal(f"replaced: {service} changed before the switch")
+
+    def take_backups(self):
+        for source, name in ((self.env, "studio.env"), (self.engine_env, "engine.env"),
+                             (self.override_path, "compose.override.yaml")):
+            if source.is_symlink():
+                raise Refusal(f"expected a regular Compose configuration file: {source}")
+            if source.exists():
+                shutil.copy2(source, self.journal / name)
+            elif source != self.override_path:
+                raise Refusal(f"Compose environment missing: {source}")
+        with self.pending.open("x") as marker:
+            marker.write(str(self.journal) + "\n")
+            marker.flush()
+            os.fsync(marker.fileno())
+
+    def restore(self, target, name):
+        backup = self.journal / name
+        if not backup.exists():
+            target.unlink(missing_ok=True)
+            return
+        with tempfile.TemporaryDirectory(dir=target.parent) as scratch:
+            staged = Path(scratch) / target.name
+            shutil.copy2(backup, staged)
+            staged.replace(target)
+
+    def override(self):
+        import yaml
+
+        self.assert_original()
+        try:
+            document = (yaml.safe_load(self.override_path.read_text()) if self.override_path.exists() else {}) or {}
+        except yaml.YAMLError as error:
+            raise Refusal(f"cannot read Compose override: {error}") from error
+        services = document.setdefault("services", {})
+        api = services.setdefault("api", {})
+        env = api.setdefault("environment", {})
+        if isinstance(env, list):
+            env = dict(item.split("=", 1) if "=" in item else (item, None) for item in env)
+            api["environment"] = env
+        gate_host = self.gate["studioSshHost"]
+        env.update({
+            "RemoteGate__SshHost": gate_host,
+            "RemoteGate__WorkerPath": str(self.worker),
+            f"RuntimeCompatibility__SshReleases__{gate_host}__Release": self.commit,
+            f"RuntimeCompatibility__SshReleases__{gate_host}__Revision": self.commit,
+            "RuntimeCompatibility__ArtifactRoot": "/run/runtime-compatibility",
+        })
+        volumes = api.setdefault("volumes", [])
+        volumes[:] = [mount for mount in volumes if (mount.get("target") if isinstance(mount, dict)
+                      else (mount.split(":") + [""])[1]) != "/run/runtime-compatibility"]
+        volumes.append({"type": "bind", "source": str(self.catalog_root),
+                        "target": "/run/runtime-compatibility", "read_only": True})
+        self.take_backups()
+        try:
+            # JSON is a valid Compose YAML document. Existing unrelated keys
+            # remain in the override, including profiles and other services.
+            self.write_override(document)
+            self.compose(self.stack, "config", "-q")
+        except ERRORS:
+            try:
+                self.restore(self.override_path, "compose.override.yaml")
+                self.pending.unlink()
+            except ERRORS as rollback:
+                self.outcome = "partial"
+                raise Refusal(f"Compose override requires recovery from {self.journal}: {rollback}") from rollback
+            raise
+
+    def write_override(self, document):
+        with tempfile.TemporaryDirectory(dir=self.stack) as scratch:
+            target = Path(scratch) / self.override_path.name
+            with target.open("w") as stream:
+                os.fchmod(stream.fileno(), self.override_path.stat().st_mode & 0o777
+                          if self.override_path.exists() else 0o600)
+                json.dump(document, stream, indent=2)
+                stream.write("\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            target.replace(self.override_path)
+
+    def healthy(self, stack, service, candidate, allowed=None):
+        container = self.container(stack, service)
+        image, running, health = docker(
+            "inspect", "-f", "{{.Image}} {{.State.Running}} "
+            "{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}", container).split()
+        if image != candidate and image != allowed:
+            raise Refusal(f"replaced: {service} is running another image")
+        return image == candidate and running == "true" and health == "healthy"
+
+    def up(self, stack, *services):
+        self.compose(stack, "up", "-d", "--no-deps", "--no-build", "--pull", "never", *services,
+                     seconds=120)
+
+    def assert_env_unchanged(self):
+        for target, name in ((self.env, "studio.env"), (self.engine_env, "engine.env")):
+            if target.read_bytes() != (self.journal / name).read_bytes():
+                raise Refusal(f"replaced: {target} changed after its backup")
+
+    def switch(self):
+        switched = False
+        engine_attempted = False
+        first_unhealthy = None
+        api_recovered = None
+
+        def api_ready(compose_finished):
+            nonlocal first_unhealthy, api_recovered
+            try:
+                container = self.container(self.stack, "api")
+            except Refusal as error:
+                if str(error) != "expected one Compose container for api":
+                    raise
+                container = None
+            if container:
+                try:
+                    image, running, health = docker(
+                        "inspect", "-f", "{{.Image}} {{.State.Running}} "
+                        "{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}", container).split()
+                except Refusal as error:
+                    if "No such object" not in str(error):
+                        raise
+                    running, health, image = "false", "none", None
+                allowed = (self.ids["api"],) if compose_finished else (self.ids["api"], self.base_images["api"])
+                if image is not None and image not in allowed:
+                    raise Refusal("replaced: API is running another image")
+                if running == "true" and health == "healthy":
+                    if image == self.ids["api"]:
+                        if api_recovered is None:
+                            api_recovered = time.monotonic()
+                        return True
+                    return False
+            if first_unhealthy is None:
+                first_unhealthy = time.monotonic()
+            return False
+
+        try:
+            self.assert_original()
+            self.assert_env_unchanged()
+            self.check_candidate_images()
+            if not self.gate_is_quiet():
+                raise Refusal("no switch window at the server switch")
+            if not self.lane_is_idle():
+                raise Refusal("integration lane busy at the server switch")
+            if not self.healthy(self.stack, "api", self.base_images["api"]):
+                raise Refusal("live API is unhealthy before the switch")
+            document = json.loads(self.override_path.read_text())
+            document["services"]["api"]["image"] = self.refs["api"]
+            document["services"].setdefault("frontend", {})["image"] = self.refs["web"]
+            self.write_override(document)
+            env_set(self.env, {"STUDIO_VERSION": self.tag})
+            env_set(self.engine_env, {"ENGINE_VERSION": self.commit[:9],
+                                      "ORCHESTRATOR_ENGINE_IMAGE_REF": self.refs["engine"]})
+            self.compose(self.stack, "config", "-q")
+            self.compose(self.engine, "config", "-q")
+            self.assert_original()
+            switched = True
+            self.outcome = "partial"
+            # Observe the API while Compose is recreating it, including the
+            # interval when there is no container to inspect.
+            self.observe_switch(api_ready)
+            if first_unhealthy is None:
+                self.outage = 0
+            elif api_recovered is not None:
+                self.outage = round(api_recovered - first_unhealthy)
+            self.healthy_frontend()
+            engine_attempted = True
+            self.up(self.engine, "orchestrator-engine")
+            wait_until(180, 3, lambda: self.healthy(self.engine, "orchestrator-engine", self.ids["engine"]),
+                       "engine health timed out")
+        except ERRORS as error:
+            if str(error).startswith("replaced:"):
+                self.outcome = "partial"
+                raise
+            try:
+                if switched:
+                    self.capture_start_log()
+                self.check_rollback_owner()
+                self.restore(self.env, "studio.env")
+                self.restore(self.engine_env, "engine.env")
+                self.restore(self.override_path, "compose.override.yaml")
+                if switched:
+                    self.up(self.stack, "api", "frontend")
+                    wait_until(180, 3, lambda: self.healthy(self.stack, "api", self.base_images["api"]),
+                               "restored API health timed out")
+                    wait_until(180, 3, lambda: self.healthy(self.stack, "frontend", self.base_images["frontend"]),
+                               "restored frontend health timed out")
+                    if first_unhealthy is not None:
+                        self.outage = round((api_recovered or time.monotonic()) - first_unhealthy)
+                    if engine_attempted:
+                        self.up(self.engine, "orchestrator-engine")
+                        wait_until(180, 3, lambda: self.healthy(self.engine, "orchestrator-engine",
+                                                               self.base_images["orchestrator-engine"]),
+                                   "restored engine health timed out")
+                    self.outcome = "rolled-back"
+                self.pending.unlink()
+            except ERRORS as rollback:
+                self.outcome = "partial"
+                raise Refusal(f"{error}. Rollback requires recovery from {self.journal}: {rollback}") from rollback
+            raise
+        self.pending.unlink()
+
+    def observe_switch(self, observe):
+        # Use the same Compose command as up(), with its own deadline so a
+        # stalled Compose process cannot outlive this transaction.
+        with (self.journal / "compose-switch.log").open("w") as log:
+            argv, options = self.compose_call(self.stack, "up", "-d", "--no-deps", "--no-build",
+                                              "--pull", "never", "api", "frontend")
+            with subprocess.Popen(["timeout", "120", *argv], **options, stdout=log,
+                                  stderr=subprocess.STDOUT) as process:
+                try:
+                    deadline = time.monotonic() + 180
+                    while time.monotonic() < deadline:
+                        code = process.poll()
+                        if code:
+                            raise Refusal(f"server switch failed; see {log.name}")
+                        if observe(code == 0) and code == 0:
+                            return
+                        time.sleep(2)
+                    raise Refusal("API health timed out")
+                finally:
+                    if process.poll() is None:
+                        process.terminate()
+                        try:
+                            process.wait(timeout=15)
+                        except subprocess.TimeoutExpired:
+                            process.kill()
+                            process.wait()
+
+    def healthy_frontend(self):
+        wait_until(180, 3, lambda: self.healthy(self.stack, "frontend", self.ids["web"]),
+                   "frontend health timed out")
+
+    def capture_start_log(self):
+        with (self.journal / "api-start.log").open("w") as log, suppress(OSError, subprocess.SubprocessError, Refusal):
+            subprocess.run(["docker", "logs", "--tail", "300", self.container(self.stack, "api")],
+                           stdout=log, stderr=subprocess.STDOUT, timeout=20)
+
+    def check_rollback_owner(self):
+        for stack, service, role in ((self.stack, "api", "api"), (self.stack, "frontend", "web"),
+                                     (self.engine, "orchestrator-engine", "engine")):
+            containers = self.compose(stack, "ps", "-aq", service).split()
+            for container in containers:
+                image = docker("inspect", "-f", "{{.Image}}", container)
+                if image not in (self.base_images[service], self.ids[role]):
+                    raise Refusal(f"replaced: {service} is running another image")
+
+    def install(self):
+        incoming = self.absolute(self.studio["runnerIncoming"])
+        release = self.runner_release_id()
+        installer = self.studio["runnerInstaller"]
+        current = self.absolute(self.studio["runnerCurrent"])
+        if current.resolve().name != release:
+            if not any(incoming.iterdir()):
+                # The agent owns incoming, but its parent belongs to root.
+                # Write the identity last so a partial copy cannot be promoted.
+                shutil.copytree(self.publish, incoming, dirs_exist_ok=True, ignore=shutil.ignore_patterns("release-id"))
+                shutil.copyfile(self.publish / "release-id", incoming / "release-id")
+            if not (incoming / "release-id").is_file() or (incoming / "release-id").read_text().strip() != release:
+                raise Refusal("runner incoming already contains a different or incomplete release")
+            run(["sudo", "-n", installer, "--restart-review-drain"], seconds=900)
+        if current.resolve().name != release or revision((current / "COMMIT").read_text().strip()) != self.commit:
+            raise Refusal("runner promotion did not activate the target release")
+        for service in self.studio["runnerServices"]:
+            run(["systemctl", "is-active", service])
+
+    def client_status(self, client):
+        return self.api(f"/api/clients/{quote(client, safe='')}/drain-status")
+
+    def review_rollout(self):
+        if not self.review:
+            return
+        services = self.review["services"]
+        drained = set()
+        changed = set()
+        try:
+            for service, config in services.items():
+                container = self.review_container(service)
+                if self.remote_image_id(container) == self.review_id:
+                    wait_until(180, 3, lambda: self.require_review_target(service),
+                               f"{service} health timed out")
+                    if self.client_status(config["clientId"])["draining"]:
+                        raise Refusal(f"{service} is already on target but has a drain to resolve")
+                    continue
+                client = config["clientId"]
+                if self.client_status(client)["draining"]:
+                    raise Refusal(f"{service} already has a drain")
+                # Include an ambiguous POST in cleanup.
+                drained.add(service)
+                self.api(f"/api/clients/{quote(client, safe='')}/drain", post=True)
+            pending = set(drained)
+
+            def roll_idle():
+                if pending:
+                    print("Review services still on the old image: " + ", ".join(sorted(pending)), flush=True)
+                for service in sorted(pending):
+                    config = services[service]
+                    status = self.client_status(config["clientId"])
+                    if not status["draining"]:
+                        raise Refusal(f"{service} lost its drain")
+                    if not status["drained"] or status["running"] or status["reportedActiveSlots"]:
+                        continue
+                    container = self.review_container(service)
+                    processes = run(self.review_command("docker", "top", container, "-eo", "args"))
+                    if re.search(r"--detached-(?:review-)?worker(?:\s|$)", processes):
+                        continue
+                    self.quarantine_review_work(config)
+                    if self.review_image_id(self.review_ref) != self.review_id:
+                        raise Refusal("review image changed after preparation")
+                    changed.add(service)
+                    self.review_compose("up", "-d", "--no-deps", "--no-build", "--pull", "never",
+                                        service, image=self.review_ref, seconds=120)
+                    wait_until(180, 3, lambda: self.require_review_target(service),
+                               f"{service} health timed out")
+                    self.catalog_after_install()
+                    self.resume_review(config["clientId"])
+                    drained.remove(service)
+                    pending.remove(service)
+                return not pending
+
+            wait_until(7200, 60, roll_idle, "review host rollout timed out")
+            self.persist_review_image()
+        finally:
+            # A service changed by this attempt stays drained on an ambiguous
+            # switch. An untouched service can admit work again.
+            for service in sorted(drained - changed):
+                try:
+                    self.resume_review(services[service]["clientId"])
+                except ERRORS as error:
+                    print(f"Review drain cleanup failed for {service}: {error}", file=sys.stderr)
+
+    def require_review_target(self, service):
+        container = self.review_container(service)
+        if self.remote_image_id(container) != self.review_id:
+            raise Refusal(f"replaced: {service} is running another review image")
+        return run(self.review_command("docker", "inspect", "-f", "{{.State.Health.Status}}",
+                                       container)) == "healthy"
+
+    def resume_review(self, client):
+        self.api(f"/api/clients/{quote(client, safe='')}/resume", post=True)
+        if self.client_status(client)["draining"]:
+            raise Refusal(f"{client} is still drained after resume")
+
+    def quarantine_review_work(self, config):
+        source = Path(__file__).with_name("studio-deploy-review.py").read_text()
+        run(self.review_command("python3", "-B", "-c", source, "quarantine", config["workRoot"]),
+            seconds=90)
+
+    def persist_review_image(self):
+        source = Path(__file__).with_name("studio-deploy-review.py").read_text()
+        run(self.review_command("python3", "-B", "-c", source, "image",
+                                Path(self.review["stack"]) / ".env", self.review_ref))
+
+
+def execute(driver, record, args):
+    notes = []
+    error = None
+    hook_start(record)
+    for index, (name, action) in enumerate(STEPS, 1):
+        step = {"name": name, "startedAtUtc": timestamp()}
+        print(f"{index:02}. {name}" + (" [skipped]" if args.skip_kori and index in (3, 12) else ""),
+              flush=True)
+        try:
+            if args.skip_kori and index in (3, 12):
+                step.update(outcome="skipped", note="--skip-kori")
+            else:
+                note = driver.perform(action, args.accept_red_verification)
+                step["outcome"] = "succeeded"
+                if note:
+                    step["note"] = note
+                    if action == "verification" and note != "planned":
+                        print(note, flush=True)
+                        notes.append(note)
+        except ERRORS as caught:
+            error = str(caught)
+            step.update(outcome="failed", note=error)
+            print(f"{name}: {error}", file=sys.stderr, flush=True)
+            notes.append(error)
+        step["endedAtUtc"] = timestamp()
+        record["steps"].append(step)
+        record["fromCommit"] = driver.previous
+        driver.save(record)
+        hook_step(record, step)
+        if error is not None:
+            break
+
+    record.update(endedAtUtc=timestamp(), outcome="succeeded" if error is None else driver.outcome,
+                  outageSeconds=driver.outage, note="\n".join(notes) or None)
+    driver.save(record)
+    try:
+        driver.report(record)
+    except ERRORS as caught:
+        print(f"Deploy record upload failed. Replay {driver.journal / 'deploy-record.json'}: {caught}",
+              file=sys.stderr)
+        return 1
+    finally:
+        hook_finish(record)
+    return int(error is not None)
+
+
+def interrupted(signum, _frame):
+    raise Refusal(f"deploy interrupted by signal {signum}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--commit", required=True, help="full target Git commit")
+    parser.add_argument("--dry-run", action="store_true", help="print the plan without effects")
+    parser.add_argument("--skip-kori", action="store_true", help="keep the review host on its current image")
+    parser.add_argument("--accept-red-verification", metavar="REASON")
+    parser.add_argument("--config", type=Path, default=Path(os.environ.get(
+        "STUDIO_DEPLOY_CONFIG", "/etc/agent-studio/studio-deploy.json")))
+    args = parser.parse_args()
+    if args.accept_red_verification is not None and not args.accept_red_verification.strip():
+        parser.error("--accept-red-verification requires a nonempty reason")
+    try:
+        commit = revision(args.commit)
+        started = timestamp()
+        record_id = f"deploy-{utc():%Y%m%dT%H%M%SZ}-{commit[:9]}-{uuid.uuid4().hex[:8]}"
+        config = json.loads(args.config.read_text())
+        record = {"id": record_id, "startedAtUtc": started, "toCommit": commit, "steps": []}
+        if args.dry_run:
+            driver = DryRun(config.get("fixture"), commit)
+            record.update(version=driver.version, fromCommit=driver.previous)
+            return execute(driver, record, args)
+        if "fixture" in config:
+            raise Refusal("fixture configuration requires --dry-run")
+        driver = Installation(config, commit, args.skip_kori)
+        signal.signal(signal.SIGTERM, interrupted)
+        signal.signal(signal.SIGINT, interrupted)
+        with driver.attempt(record_id):
+            record.update(version=driver.version, fromCommit=driver.previous)
+            driver.save(record)
+            return execute(driver, record, args)
+    except ERRORS as error:
+        print(f"studio-deploy: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
