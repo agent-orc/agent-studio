@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "key": "AGT-G5",
+  "type": "guardrail",
+  "title": "Delivery is good",
+  "state": "defined",
+  "owner": "quality-lead",
+  "contributors": [
+    "reliability-engineer"
+  ],
+  "rank": 5,
+  "hardLimit": false,
+  "check": {
+    "what": "Review rounds per delivered card, rolling average",
+    "frequency": "weekly"
+  },
+  "threshold": {
+    "value": "At most 2 review rounds per card on average",
+    "status": "proposed"
+  },
+  "consequence": "The quality lead opens a card that fixes the main cause of rework before new feature cards start.",
+  "reviewDate": "2027-03-08",
+  "createdAt": "2026-12-08T12:00:00Z",
+  "history": [
+    {
+      "at": "2026-12-08T12:00:00Z",
+      "actor": "AGT-4768",
+      "reason": "Seeded from the Owner decision of 07.12.2026 (Dokumente und Ziele, E3 to E6); the threshold is a proposal for the Owner to confirm.",
+      "from": null,
+      "to": "defined"
+    }
+  ]
+}

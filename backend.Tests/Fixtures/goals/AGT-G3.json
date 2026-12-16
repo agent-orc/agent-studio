@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "key": "AGT-G3",
+  "type": "guardrail",
+  "title": "Work flows",
+  "state": "defined",
+  "owner": "reliability-engineer",
+  "contributors": [
+    "chief-of-staff"
+  ],
+  "rank": 3,
+  "hardLimit": false,
+  "check": {
+    "what": "Time since the last card moved forward while work is queued",
+    "frequency": "hourly"
+  },
+  "threshold": {
+    "value": "No standstill longer than 2 hours",
+    "status": "proposed"
+  },
+  "consequence": "The operator clears the blocking cause before any other work.",
+  "reviewDate": "2027-03-08",
+  "createdAt": "2026-12-08T12:00:00Z",
+  "history": [
+    {
+      "at": "2026-12-08T12:00:00Z",
+      "actor": "AGT-4768",
+      "reason": "Seeded from the Owner decision of 07.12.2026 (Dokumente und Ziele, E3 to E6); the threshold is a proposal for the Owner to confirm.",
+      "from": null,
+      "to": "defined"
+    }
+  ]
+}
