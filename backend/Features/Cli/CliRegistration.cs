@@ -6,7 +6,7 @@ internal static class CliRegistration
     {
         if (configuration["GeminiCli:Path"] is not null)
         {
-            logger.LogWarning("GeminiCli:Path is retired and ignored. Use AntigravityCli:Path to configure agentapi.");
+            logger.LogWarning("GeminiCli:Path is retired and ignored. Use AntigravityCli:Path to configure agy.");
         }
     }
 

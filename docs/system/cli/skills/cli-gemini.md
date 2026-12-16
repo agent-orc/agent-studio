@@ -8,4 +8,4 @@ sentinel: TASKBOARD-CLI-SKILL-GEMINI-2026
 
 # Google Gemini CLI (retired)
 
-Studio retired the npm Google Gemini CLI. The local Windows integration uses Antigravity through `agentapi` and keeps `gemini` as its persisted CLI type. See [Supported CLIs §3.3](../supported-clis.md#33-antigravity-agentapi-persisted-as-gemini) for configuration and migration.
+Studio retired the npm Google Gemini CLI. The local integration uses Antigravity through `agy` print mode and keeps `gemini` as its persisted CLI type. See [Supported CLIs §3.3](../supported-clis.md#33-antigravity-agy-persisted-as-gemini) for configuration and migration.

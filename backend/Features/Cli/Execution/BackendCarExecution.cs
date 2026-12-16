@@ -3,6 +3,7 @@ using System.Diagnostics;
 using AgentStudio.TaskServer.Contracts;
 using CodingAgentRunner;
 using CodingAgentRunner.Abstractions;
+using CodingAgentRunner.Adapters;
 using CodingAgentRunner.Delegation;
 using CodingAgentRunner.Execution;
 using CarRunInfo = CodingAgentRunner.Model.CliRunInfo;
@@ -32,14 +33,11 @@ public partial class GenericCliExecutionService
 
     /// <summary>
     /// Maps Studio's persisted CLI type to the CAR descriptor that launches it.
-    /// Studio keeps <c>gemini</c> as the persisted identity of Antigravity
-    /// (<c>agentapi</c>), while CAR 0.7.0 registers <c>agentapi</c> as its
-    /// <c>antigravity</c> descriptor and reserves <c>gemini</c> for the
-    /// deprecated Gemini CLI. Claude and Codex share one name on both sides.
+    /// Studio keeps <c>gemini</c> as Antigravity's persisted identity.
     /// </summary>
     internal static string CarCliTypeFor(string studioCliType)
         => string.Equals(studioCliType, CliTypes.Gemini, StringComparison.OrdinalIgnoreCase)
-            ? CliTypes.Antigravity
+            ? CliTypes.Agy
             : studioCliType;
 
     private async Task<(CliExecution? Execution, string? Error)> StartCarAsync(
@@ -57,6 +55,11 @@ public partial class GenericCliExecutionService
         IReadOnlyDictionary<string, string>? environment,
         CancellationToken ct)
     {
+        var carCliType = CarCliTypeFor(CliType);
+        var agyPath = carCliType == CliTypes.Agy ? GetCliPath() : null;
+        if (agyPath is not null && BuiltInCliBehaviors.IsRetiredGoogleCliPath(agyPath))
+            return (null, BuiltInCliBehaviors.AgyNotFound);
+
         ProcInfo? previousExited = null;
         if (_processes.TryGetValue(jobKey, out var existing))
         {
@@ -116,7 +119,6 @@ public partial class GenericCliExecutionService
             ? BuiltInCliBehaviors.BuildSystemPromptPrefix(OperatingSystem.IsWindows()) + prompt
             : prompt;
 
-        var carCliType = CarCliTypeFor(CliType);
         // A post-run handler can start another turn under the same job key
         // before this turn has acknowledged delivery.
         var turnId = Guid.NewGuid().ToString("N");
@@ -133,9 +135,7 @@ public partial class GenericCliExecutionService
             CodexPath = string.Equals(CliType, CliTypes.Codex, StringComparison.OrdinalIgnoreCase)
                 ? GetCliPath()
                 : null,
-            AntigravityPath = string.Equals(carCliType, CliTypes.Antigravity, StringComparison.OrdinalIgnoreCase)
-                ? GetCliPath()
-                : null,
+            AgyPath = agyPath,
             // CAR-A: keep large prompts out of argv and process listings. CAR
             // writes the complete one-shot prompt, flushes it, and closes stdin
             // before the model turn starts.
@@ -508,6 +508,27 @@ public partial class GenericCliExecutionService
         catch (Exception ex) { _logger.LogDebug(ex, "Durable output cursor write failed for {JobId}", jobKey); }
     }
 
+    private void CaptureAgySession(ProcInfo info, CliRunEvent evt)
+    {
+        if (info.CapturedSessionId != null
+            || evt is not CliRunEvent.SessionStarted { SessionId: { } sessionId }
+            || !IsCompatibleSessionName(sessionId))
+            return;
+
+        info.CapturedSessionId = sessionId;
+        info.SessionName ??= sessionId;
+        _logger.LogInformation("Captured Antigravity session id {Id}", sessionId);
+    }
+
+    private void RecoverAgySession(string jobKey, ProcInfo info, string stream, string text)
+    {
+        if (CliType != CliTypes.Gemini || info.CapturedSessionId != null || stream != "stdout")
+            return;
+
+        foreach (var evt in AgyEventAdapter.Map(text, jobKey))
+            CaptureAgySession(info, evt);
+    }
+
     private CliRunEvent NormalizeCarEvent(CliRunEvent evt, CliOutputLine? sourceLine = null)
     {
         if (!string.Equals(CliType, CliTypes.Codex, StringComparison.OrdinalIgnoreCase)
@@ -682,6 +703,11 @@ public partial class GenericCliExecutionService
             RecoveredAfterStartup = true,
         };
         info.OutputBuffer.AddRange(RunLogStore.ReadMerged(logDirectory));
+        if (CliType == CliTypes.Gemini)
+        {
+            foreach (var line in info.OutputBuffer)
+                RecoverAgySession(entry.TaskKey, info, line.Stream, line.Text);
+        }
         _processes[entry.TaskKey] = info;
 
         _logger.LogInformation(
@@ -742,6 +768,7 @@ public partial class GenericCliExecutionService
     {
         foreach (var line in worker.ReadUnacknowledged())
         {
+            RecoverAgySession(jobKey, info, line.Stream, line.Text);
             HandleCarOutput(jobKey, info, new CliOutputLine
             {
                 Timestamp = line.Timestamp,
@@ -1102,6 +1129,11 @@ public partial class GenericCliExecutionService
                         logPaths = _logPaths!;
                     }
 
+                    if (owner.CliType == CliTypes.Gemini)
+                    {
+                        foreach (var evt in batch.Events)
+                            owner.CaptureAgySession(info, evt);
+                    }
                     if (batch.RawLine != null)
                         owner.HandleCarOutput(jobKey, info, batch.RawLine);
                     foreach (var evt in batch.Events)

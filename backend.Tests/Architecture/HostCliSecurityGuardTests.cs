@@ -141,7 +141,7 @@ public sealed class HostCliSecurityGuardTests
         start.ArgumentList.RemoveAt(start.ArgumentList.Count - 1);
         start.ArgumentList.RemoveAt(start.ArgumentList.IndexOf("--strict-mcp-config"));
         Assert.Throws<InvalidOperationException>(() => HostCliSpawnGuard.Validate(start, networked: true));
-        foreach (var provider in new[] { "codex", "gemini" })
+        foreach (var provider in new[] { "codex", "gemini", "agy" })
             Assert.Throws<InvalidOperationException>(() => HostCliSpawnGuard.Validate(
                 new ProcessStartInfo(provider) { CreateNoWindow = true }, networked: true));
         Assert.Throws<InvalidOperationException>(() => HostCliSpawnGuard.Validate(
@@ -149,7 +149,7 @@ public sealed class HostCliSecurityGuardTests
             networked: true, provider: CliTypes.Codex));
         var car = new DecoratingCliProcessSpawner(null, networked: true);
         Assert.Throws<InvalidOperationException>(() => car.Spawn(
-            new ProcessStartInfo("agentapi") { CreateNoWindow = true }));
+            new ProcessStartInfo("agy") { CreateNoWindow = true }));
     }
 
     [Fact]
@@ -223,7 +223,6 @@ public sealed class HostCliSecurityGuardTests
         var root = RepositoryRoot.Find();
         var expected = new Dictionary<string, (int Resolutions, int ConfigPaths, int Guards)>
         {
-            ["backend/Features/Cli/Execution/BuiltInCliBehaviors.cs"] = (2, 4, 1),
             ["backend/Features/Cli/Execution/CliExecutionServiceBase.cs"] = (2, 0, 1),
             ["backend/Features/Cli/Execution/HostCliSpawnGuard.cs"] = (1, 1, 1),
             ["backend/Features/Cli/Routing/OneShot/ClaudeOneShot.cs"] = (1, 1, 2),

@@ -103,7 +103,7 @@ When you bypass that codepath (one-off `codex exec --json "<your prompt>"` from 
 
 ## Antigravity on local Windows
 
-Studio uses `agentapi` with a signed-in Antigravity IDE session. Put `agentapi` on PATH or set `AntigravityCli:Path` to its executable. Jobs continue to use `cliType=gemini`. See [Supported CLIs §3.3](../../system/cli/supported-clis.md#33-antigravity-agentapi-persisted-as-gemini) for path migration and the launch contract.
+Studio uses `agy` print mode. Put `agy` on PATH or set `AntigravityCli:Path` to its executable. Jobs continue to use `cliType=gemini`. See [Supported CLIs §3.3](../../system/cli/supported-clis.md#33-antigravity-agy-persisted-as-gemini) for path migration and the launch contract.
 
 ## After install: verify with a hello-world
 

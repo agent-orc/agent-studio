@@ -126,7 +126,8 @@ public sealed class SessionRegistry
             CliType = cli.CliType,
             Available = available,
             Version = version,
-            Path = path
+            Path = path,
+            Error = !available && cli.CliType == CliTypes.Gemini ? BuiltInCliBehaviors.AgyNotFound : null
         };
 
         try

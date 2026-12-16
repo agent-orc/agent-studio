@@ -7,35 +7,27 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-/// <summary>
-/// AGT-2373: local Antigravity card runs go through CAR like Claude and Codex.
-/// Studio persists Antigravity under the compatibility CLI type <c>gemini</c>,
-/// while CAR 0.7.0 registers <c>agentapi</c> as its <c>antigravity</c>
-/// descriptor and keeps <c>gemini</c> for the deprecated Gemini CLI. These tests
-/// pin that the host adapter selects the Antigravity descriptor, so the
-/// configured <c>agentapi</c> binary receives the conversation argv.
-/// </summary>
 public sealed class AntigravityCarLaunchTests : IDisposable
 {
-    private const string AgentApiPath = "/opt/antigravity/bin/agentapi";
+    private const string AgyPath = "/opt/antigravity/bin/agy";
     private const string ConversationId = "1936e314-4af2-4efb-b588-e1355a32ad16";
 
     private readonly string _root = Path.Combine(
         Path.GetTempPath(), "antigravity-car-launch", Guid.NewGuid().ToString("N"));
 
     [Fact]
-    public void Persisted_gemini_type_selects_the_car_antigravity_descriptor()
+    public void Persisted_gemini_type_selects_the_car_agy_descriptor()
     {
-        Assert.Equal(CliTypes.Antigravity, GenericCliExecutionService.CarCliTypeFor(CliTypes.Gemini));
-        Assert.Equal(CliTypes.Antigravity, GenericCliExecutionService.CarCliTypeFor("GEMINI"));
+        Assert.Equal(CliTypes.Agy, GenericCliExecutionService.CarCliTypeFor(CliTypes.Gemini));
+        Assert.Equal(CliTypes.Agy, GenericCliExecutionService.CarCliTypeFor("GEMINI"));
         Assert.Equal(CliTypes.Claude, GenericCliExecutionService.CarCliTypeFor(CliTypes.Claude));
         Assert.Equal(CliTypes.Codex, GenericCliExecutionService.CarCliTypeFor(CliTypes.Codex));
     }
 
     [Theory]
-    [InlineData("gemini", null, "agentapi")]
-    [InlineData("gemini", AgentApiPath, AgentApiPath)]
-    [InlineData(null, null, "agentapi")]
+    [InlineData("gemini", null, "agy")]
+    [InlineData("gemini", AgyPath, AgyPath)]
+    [InlineData(null, null, "agy")]
     public void Path_resolution_ignores_the_retired_setting_and_startup_warns_once_if_configured(
         string? legacyPath, string? antigravityPath, string expectedPath)
     {
@@ -65,54 +57,138 @@ public sealed class AntigravityCarLaunchTests : IDisposable
         }
     }
 
-    [Fact]
-    public async Task New_conversation_launches_the_configured_agentapi_through_car()
+    [Theory]
+    [InlineData(null)]
+    [InlineData(ConversationId)]
+    public async Task Card_launch_uses_agy_print_mode(string? sessionId)
     {
         var launch = await CaptureLaunchAsync(
             prompt: "Implement the card.",
-            model: "gemini-3-pro",
-            sessionName: null,
-            resumeSession: false);
+            model: "gemini-4-argon",
+            sessionName: sessionId,
+            resumeSession: sessionId != null);
 
-        Assert.Equal(AgentApiPath, launch.Executable);
-        Assert.Equal(["new-conversation", "--model=pro", "Implement the card."], launch.Argv);
+        var expected = new List<string>
+        {
+            "-p=", "--input-format", "stream-json", "--output-format", "stream-json",
+            "--model", "gemini-4-argon",
+        };
+        if (sessionId != null) expected.AddRange(["--conversation", sessionId]);
+        expected.Add("--dangerously-skip-permissions");
+
+        Assert.Equal(AgyPath, launch.Executable);
+        Assert.Equal(expected, launch.Argv);
+        Assert.True(launch.RedirectsStdin);
+        Assert.Equal("true", launch.DisableAutoUpdate);
+    }
+
+    [Fact]
+    public async Task Print_mode_captures_the_result_session_before_publishing_it()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var path = WriteAgyScript($$$"""
+            IFS= read -r prompt || exit 11
+            [ "$prompt" = '{"event":"user","message":{"content":"Implement the card."}}' ] || exit 12
+            if IFS= read -r extra; then exit 13; fi
+            printf '%s\n' '{"event":"init","init":{}}'
+            printf '%s\n' '{"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"Hello"}}'
+            printf '%s\n' '{"event":"result","result":{"conversation_id":"{{{ConversationId}}}","status":"SUCCESS"}}'
+            """);
+        var service = NewService(path);
+        service.CarOptionsCustomizer = options => options with { Spawner = new FixtureSpawner() };
+        var finished = new TaskCompletionSource<CliExecution>(TaskCreationOptions.RunContinuationsAsynchronously);
+        string? publishedSession = null;
+        var output = new List<string>();
+        service.OnOutput += (_, line) => output.Add(line.Text);
+        service.OnRunEvent += (jobKey, evt) =>
+        {
+            if (evt is CliRunEvent.SessionStarted)
+                publishedSession = service.GetCapturedSessionId(jobKey);
+        };
+        service.OnFinished += (_, result) => finished.TrySetResult(result);
+
+        var jobKey = $"agy-{Guid.NewGuid():N}";
+        var (execution, error) = await service.StartAsync(jobKey, jobKey, "Implement the card.", _root);
+        Assert.Null(error);
+        Assert.NotNull(execution);
+        var result = await finished.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(ConversationId, publishedSession);
+        Assert.Equal(ConversationId, service.GetCapturedSessionId(jobKey));
+        Assert.Contains("Hello", output);
+        Assert.Contains("● Result success", output);
     }
 
     [Theory]
-    [InlineData("gemini-3-flash-lite", "--model=flash_lite")]
-    [InlineData("gemini-3-flash", "--model=flash")]
-    [InlineData("gemini-3-pro", "--model=pro")]
-    public async Task Car_maps_the_model_to_the_agentapi_tier(string model, string expectedFlag)
+    [InlineData("1.5.30", "1.5.30")]
+    [InlineData("Antigravity CLI v1.5.30-rc.2", "1.5.30-rc.2")]
+    [InlineData("unknown command: --version", null)]
+    public void Availability_uses_agy_version_output(string output, string? expectedVersion)
     {
-        var launch = await CaptureLaunchAsync("Go.", model, sessionName: null, resumeSession: false);
+        if (OperatingSystem.IsWindows()) return;
+        var path = WriteAgyScript($"""
+            [ "$1" = "--version" ] || exit 11
+            printf '%s\n' '{output}'
+            """);
 
-        Assert.Equal("new-conversation", launch.Argv[0]);
-        Assert.Equal(expectedFlag, launch.Argv[1]);
+        Assert.Equal((expectedVersion != null, expectedVersion, path), NewService(path).TestCliPath());
     }
 
     [Fact]
-    public async Task Resume_sends_the_message_to_the_captured_conversation_through_car()
+    public void Missing_executable_reports_gemini_unavailable()
     {
-        var launch = await CaptureLaunchAsync(
-            prompt: "Continue with the review findings.",
-            model: "gemini-3-pro",
-            sessionName: ConversationId,
-            resumeSession: true);
+        var path = Path.Combine(_root, "agy");
+        var service = NewService(path);
+        var router = new CliRouter([service]);
+        var registry = new SessionRegistry(NullLogger<SessionRegistry>.Instance, null!);
 
-        Assert.Equal(AgentApiPath, launch.Executable);
-        Assert.Equal(["send-message", ConversationId, "Continue with the review findings."], launch.Argv);
+        var section = Assert.Single(registry.BuildReport(router).Sections);
+
+        Assert.Equal("gemini", section.CliType);
+        Assert.False(section.Available);
+        Assert.Null(section.Version);
+        Assert.Equal("agy not found", section.Error);
     }
 
-    [Fact]
-    public async Task Car_launch_carries_no_gemini_cli_flags()
+    [Theory]
+    [InlineData("/opt/antigravity/bin/agentapi")]
+    [InlineData(@"C:\tools\gemini.cmd")]
+    public async Task Retired_configured_executable_is_rejected_before_launch(string path)
     {
-        var launch = await CaptureLaunchAsync("Go.", "gemini-3-pro", sessionName: null, resumeSession: false);
+        var service = NewService(path);
+        var spawner = new RecordingSpawner();
+        service.CarOptionsCustomizer = options => options with { Spawner = spawner };
 
-        Assert.DoesNotContain("-o", launch.Argv);
-        Assert.DoesNotContain("stream-json", launch.Argv);
-        Assert.DoesNotContain("-p", launch.Argv);
-        Assert.DoesNotContain(launch.Argv, arg => arg.StartsWith("--skip-trust", StringComparison.Ordinal)
-                                                  || arg.StartsWith("--yolo", StringComparison.Ordinal));
+        var (execution, error) = await service.StartAsync("retired", "retired", "Go.", _root);
+
+        Assert.Null(execution);
+        Assert.Equal("agy not found", error);
+        Assert.Null(spawner.Launch);
+        Assert.False(service.TestCliPath().Available);
+    }
+
+    private GenericCliExecutionService NewService(string path)
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["TaskRepository"] = _root,
+                ["AntigravityCli:Path"] = path,
+            })
+            .Build();
+        return GenericCliExecutionService.ForAntigravity(
+            NullLogger<GenericCliExecutionService>.Instance, configuration);
+    }
+
+    private string WriteAgyScript(string script)
+    {
+        Directory.CreateDirectory(_root);
+        var path = Path.Combine(_root, "agy");
+        File.WriteAllText(path, "#!/bin/sh\n" + script + "\n");
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        return path;
     }
 
     private async Task<RecordedLaunch> CaptureLaunchAsync(
@@ -123,15 +199,7 @@ public sealed class AntigravityCarLaunchTests : IDisposable
     {
         var workingDirectory = Path.Combine(_root, "worktree");
         Directory.CreateDirectory(workingDirectory);
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["TaskRepository"] = _root,
-            })
-            .Build();
-        var service = GenericCliExecutionService.ForAntigravity(
-            NullLogger<GenericCliExecutionService>.Instance, configuration);
-        service.SetCliPath(AgentApiPath);
+        var service = NewService(AgyPath);
         var spawner = new RecordingSpawner();
         service.CarOptionsCustomizer = options => options with { Spawner = spawner };
 
@@ -150,7 +218,7 @@ public sealed class AntigravityCarLaunchTests : IDisposable
             contextMode: CliContextModes.Shared);
 
         // The recording spawner refuses the launch after capturing it, so the
-        // host reports a start failure instead of running a real agentapi.
+        // host reports a start failure instead of running an external CLI.
         Assert.Null(execution);
         Assert.NotNull(error);
         return Assert.IsType<RecordedLaunch>(spawner.Launch);
@@ -162,7 +230,17 @@ public sealed class AntigravityCarLaunchTests : IDisposable
         catch (DirectoryNotFoundException) { }
     }
 
-    private sealed record RecordedLaunch(string Executable, IReadOnlyList<string> Argv);
+    private sealed record RecordedLaunch(
+        string Executable, IReadOnlyList<string> Argv, bool RedirectsStdin, string? DisableAutoUpdate);
+
+    private sealed class FixtureSpawner : ICliProcessSpawner
+    {
+        public CliSpawn Spawn(ProcessStartInfo startInfo)
+        {
+            var process = Process.Start(startInfo)!;
+            return new CliSpawn(process, process.StandardInput.BaseStream, process.StandardOutput, process.StandardError);
+        }
+    }
 
     private sealed class RecordingLogger : ILogger
     {
@@ -194,8 +272,9 @@ public sealed class AntigravityCarLaunchTests : IDisposable
                 executable = argv[1];
                 argv = argv.Skip(2).ToList();
             }
-            Launch = new RecordedLaunch(executable, argv);
-            throw new InvalidOperationException("launch recorded; no agentapi in unit tests");
+            Launch = new RecordedLaunch(
+                executable, argv, startInfo.RedirectStandardInput, startInfo.Environment["AGY_CLI_DISABLE_AUTO_UPDATE"]);
+            throw new InvalidOperationException("launch recorded; no external CLI in argv tests");
         }
     }
 }

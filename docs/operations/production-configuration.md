@@ -31,7 +31,7 @@ Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH
 | <code>AGENT_STUDIO_NODE_EXE</code> | <code>unset</code> | Default | Default | Default | [WindowsProviderBridge.cs](../../cli-hosting/WindowsProviderBridge.cs) |
 | <code>AgentRules:CorePath</code> | <code>agent-rules/core.md</code> | Default | Default | Default | [BuiltInCliBehaviors.cs](../../backend/Features/Cli/Execution/BuiltInCliBehaviors.cs), [SystemEndpoints.cs](../../backend/Host/SystemEndpoints.cs), [appsettings.json](../../backend/appsettings.json) |
 | <code>AllowedHosts</code> | <code>*</code> | <code>&lt;domain&gt;</code> | Default | Default | [appsettings.json](../../backend/appsettings.json) |
-| <code>AntigravityCli:Path</code> | <code>"agentapi"</code> | Default | Default | Default | [BuiltInCliBehaviors.cs](../../backend/Features/Cli/Execution/BuiltInCliBehaviors.cs) |
+| <code>AntigravityCli:Path</code> | <code>"agy"</code> | Default | Default | Default | [BuiltInCliBehaviors.cs](../../backend/Features/Cli/Execution/BuiltInCliBehaviors.cs) |
 | <code>ApiLatency:BoardReadMinimumCount</code> | <code>10</code> | Default | Default | Default | [ApiLatencyOptions.cs](../../backend/Features/Diagnostics/ApiLatency/ApiLatencyOptions.cs) |
 | <code>ApiLatency:BoardReadThresholdMs</code> | <code>2000</code> | Default | Default | Default | [ApiLatencyOptions.cs](../../backend/Features/Diagnostics/ApiLatency/ApiLatencyOptions.cs) |
 | <code>ApiLatency:CardMoveMinimumCount</code> | <code>3</code> | Default | Default | Default | [ApiLatencyOptions.cs](../../backend/Features/Diagnostics/ApiLatency/ApiLatencyOptions.cs) |
