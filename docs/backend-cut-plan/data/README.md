@@ -1,3 +1,8 @@
+---
+tags: [dossiers-and-documentation, evidence, architecture, docs]
+taggingStatus: tagged
+---
+
 # Backend cut plan: data files
 
 Measured on develop `2bc014b29da926e4125a6bbabd41f2aff954638a` on 6 December 2026.
