@@ -159,12 +159,17 @@
               } @else {
               <app-active-board-filters [resultCount]="filteredTaskCount()" /><app-tag-filters [projectName]="boardProjectScope()" />
               <app-server-checkout-board-notice [projectScope]="boardProjectScope()" />
-              @if (loadingFilterMatches()) {
-                <p role="status">Loading matching cards…</p>
-              } @else if (filterLoadFailed()) {
-                <p role="status">Some matching cards could not be loaded.
-                  <button type="button" class="btn" (click)="retryFilterMatches()">Retry</button>
-                </p>
+              @if (hasBoardFilter()) {
+                <!-- AGT-5129: the slot keeps its height so the load status never moves the lanes. -->
+                <div class="board-filter-status" data-testid="board-filter-status">
+                  @if (loadingFilterMatches()) {
+                    <p role="status">Loading matching cards…</p>
+                  } @else if (filterLoadFailed()) {
+                    <p role="status">Some matching cards could not be loaded.
+                      <button type="button" class="btn" (click)="retryFilterMatches()">Retry</button>
+                    </p>
+                  }
+                </div>
               }
               <app-board-headline [groups]="laneGroups()" [switchable]="!groupByDossier()" />
               <ng-container [appBoardDocumentFocus]="dossierBoardTasks()" #documentFocus="boardDocumentFocus">
