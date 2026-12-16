@@ -17,6 +17,7 @@ import { ConfirmationLevelsService } from '../../services/confirmation-levels.se
 import { AccessSelectionService, type AccessCreateKind } from '../../services/access-selection.service';
 import { AccessService } from '../../services/access.service';
 import { BackupActivityService } from '../../services/backup-activity.service';
+import { DeployReporterTokensService } from '../../services/deploy-reporter-tokens.service';
 import { OperatorAgentsService } from '../../services/operator-agents.service';
 import { OperatorApprovalsService } from '../../services/operator-approvals.service';
 import { StandingGrantsService } from '../../services/standing-grants.service';
@@ -28,6 +29,8 @@ import { AccessBindingFormComponent } from '../access-binding-form/access-bindin
 import { AccessBindingsComponent } from '../access-bindings/access-bindings.component';
 import { AccessBreakGlassComponent } from '../access-break-glass/access-break-glass';
 import { AccessConfirmationLevelsComponent } from '../access-confirmation-levels/access-confirmation-levels.component';
+import { AccessDeployReporterTokenFormComponent } from '../access-deploy-reporter-token-form/access-deploy-reporter-token-form.component';
+import { AccessDeployReporterTokensComponent } from '../access-deploy-reporter-tokens/access-deploy-reporter-tokens.component';
 import { AccessEnrollmentFormComponent } from '../access-enrollment-form/access-enrollment-form.component';
 import { AccessGroupDetailComponent } from '../access-group-detail/access-group-detail.component';
 import { AccessGroupFormComponent } from '../access-group-form/access-group-form.component';
@@ -55,6 +58,7 @@ const CREATE: Record<AccessCreateKind, Omit<DetailHead, 'key'>> = {
   group: { eyebrow: 'Groups', title: 'New group', subtitle: null },
   'service-account': { eyebrow: 'Service accounts', title: 'New service account', subtitle: null },
   'api-token': { eyebrow: 'API tokens', title: 'New API token', subtitle: 'For a tool such as studio-op: one token, one role, bound to you.' },
+  'deploy-reporter-token': { eyebrow: 'Deploy reporter tokens', title: 'New deploy reporter token', subtitle: 'For the deploy chain that reports Studio deploys.' },
   enrollment: { eyebrow: 'Runners', title: 'New enrollment code', subtitle: 'For a runner, a run host, or the orchestration engine.' },
   binding: { eyebrow: 'Role bindings', title: 'Add a role binding', subtitle: null },
 };
@@ -75,7 +79,7 @@ const WIDE_PX = 1180;
   standalone: true,
   imports: [OperatorBatchSheetComponent,
     AccessElevatedSessionsComponent, AccessSessionLimitsComponent, AccessAccountDetailComponent, AccessAccountFormComponent, AccessApiTokenFormComponent,
-    AccessBackupActivityComponent, AccessBindingFormComponent, AccessBindingsComponent, AccessBreakGlassComponent, AccessConfirmationLevelsComponent, AccessEnrollmentFormComponent, AccessGroupDetailComponent, AccessGroupFormComponent, AccessGroupsComponent,
+    AccessBackupActivityComponent, AccessBindingFormComponent, AccessBindingsComponent, AccessBreakGlassComponent, AccessConfirmationLevelsComponent, AccessDeployReporterTokenFormComponent, AccessDeployReporterTokensComponent, AccessEnrollmentFormComponent, AccessGroupDetailComponent, AccessGroupFormComponent, AccessGroupsComponent,
     AccessInviteFormComponent, AccessOperatorActivityComponent, AccessOperatorAgentsComponent, AccessOperatorApprovalsComponent,
     AccessOperatorKillSwitchComponent, AccessPeopleComponent, AccessPersonDetailComponent, AccessRunnerDetailComponent, AccessRunnersComponent,
     AccessServiceAccountsComponent, AccessStandingGrantsComponent, DataGridComponent, DetailLayoutComponent, EmptyStateComponent,
@@ -104,6 +108,9 @@ export class AccessAreaComponent implements OnInit {
   readonly backupActivity = inject(BackupActivityService);
   /** Shown once the server answered as for the Owner; a refusal or a missing route keeps it hidden. */
   readonly showBackupActivity = computed(() => ['ready', 'error'].includes(this.backupActivity.state()));
+  readonly reporterTokens = inject(DeployReporterTokensService);
+  /** Owner only, like the backup activity: shown once the server answered as for the Owner. */
+  readonly showReporterTokens = computed(() => ['ready', 'error'].includes(this.reporterTokens.state()));
   readonly overview = this.access.overview;
   readonly wide = signal(false);
 
@@ -158,6 +165,7 @@ export class AccessAreaComponent implements OnInit {
       { id: 'access-groups', label: 'Groups', count: counts.groups },
       { id: 'access-accounts', label: 'Service accounts', count: counts.serviceAccounts, group: 'Machines' },
       { id: 'access-api-tokens', label: 'API tokens', count: counts.apiTokens },
+      ...(this.showReporterTokens() ? [{ id: 'access-deploy-reporter-tokens', label: 'Deploy reporter tokens', count: this.reporterTokens.tokens().length }] : []),
       { id: 'access-runners', label: 'Runners', count: counts.runners },
       { id: 'access-bindings', label: 'Role bindings', count: counts.bindings, group: 'By scope' },
       ...confirmations,
@@ -172,7 +180,10 @@ export class AccessAreaComponent implements OnInit {
     const selected = this.selection.selection();
     const overview = this.overview();
     if (!selected || !overview) return null;
-    if (selected.mode === 'create') return { key: `create:${selected.kind}`, ...CREATE[selected.kind] };
+    if (selected.mode === 'create') {
+      if (selected.kind === 'deploy-reporter-token' && !this.showReporterTokens()) return null;
+      return { key: `create:${selected.kind}`, ...CREATE[selected.kind] };
+    }
     const key = `${selected.kind}:${selected.id}`;
     switch (selected.kind) {
       case 'user': {
@@ -236,6 +247,7 @@ export class AccessAreaComponent implements OnInit {
     void this.approvals.load();
     void this.levels.load();
     void this.backupActivity.load();
+    void this.reporterTokens.load();
   }
 
   /** Reloads everything, including an open operator activity view. */
@@ -247,6 +259,7 @@ export class AccessAreaComponent implements OnInit {
     void this.approvals.load();
     void this.levels.load();
     void this.backupActivity.load();
+    void this.reporterTokens.load();
     if (this.operators.killSwitch()) void this.operators.loadKillSwitch();
     const activity = this.operators.activityState();
     if (activity === 'ready' || activity === 'error') void this.operators.loadActivity();
