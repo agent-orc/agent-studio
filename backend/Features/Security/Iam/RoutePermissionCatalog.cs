@@ -371,6 +371,8 @@ public static class RoutePermissionCatalog
         // configuration and is reserved to a project administrator.
         Add("POST", IamPermissions.Anonymous,
             "/api/telemetry/otlp/v1/metrics", "/api/telemetry/otlp/v1/logs", "/api/telemetry/otlp/v1/traces");
+        Add("*", IamPermissions.WorkspaceAdminister, "/api/telemetry/collectors",
+            "/api/telemetry/collectors/{}/credential", "/api/telemetry/collectors/{}/namespaces/{}");
         Add("R", IamPermissions.ProjectRead, "/api/projects/{}/environments/{}/telemetry/**");
         Add("W", IamPermissions.ProjectSettingsWrite,
             "/api/projects/{}/environments/{}/telemetry/tokens",

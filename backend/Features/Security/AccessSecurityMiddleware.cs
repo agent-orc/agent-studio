@@ -88,6 +88,14 @@ public sealed class AccessSecurityMiddleware
 
     public async Task InvokeAsync(HttpContext context)
     {
+        var path = NormalizePath(context.Request.Path.Value);
+        if (!IsTelemetryIntake(context.Request.Method, path)
+            && context.Request.Headers.Authorization.Any(header => AccessSecurityStore.IsTelemetryCollectorBearer(ReadBearer(header))))
+        {
+            await Reject(context, 403, "collector-scope-denied", "Collector credentials are only accepted by OTLP intake.");
+            return;
+        }
+
         if (SecurityProfiles.IsPublicDemo(_configuration))
         {
             // The browser edge admits no unsafe visitor method, but S3's one
@@ -95,9 +103,8 @@ public sealed class AccessSecurityMiddleware
             // public-demo profile. Authenticate that exclusive scope here;
             // every other public-demo request continues to the ephemeral
             // viewer boundary without acquiring a human session.
-            var publicDemoPath = NormalizePath(context.Request.Path.Value);
             if (HttpMethods.IsPost(context.Request.Method)
-                && publicDemoPath.Equals("/api/runner/replay/events", StringComparison.OrdinalIgnoreCase))
+                && path.Equals("/api/runner/replay/events", StringComparison.OrdinalIgnoreCase))
             {
                 var replayBearer = ReadBearer(context.Request.Headers.Authorization.FirstOrDefault());
                 var replayRunner = _store.AuthenticateRunner(replayBearer);
@@ -118,7 +125,6 @@ public sealed class AccessSecurityMiddleware
             return;
         }
 
-        var path = NormalizePath(context.Request.Path.Value);
         if (!SecurityProfiles.IsNetworked(_configuration))
         {
             if (await HandleTaskServerModelRoutingAsync(context, path)) return;

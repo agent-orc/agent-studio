@@ -117,6 +117,9 @@
             <app-execution-monitor />
             <app-task-server-cpu />
             <app-operations-security (openTask)="openJobDetail.emit($event)" />
+            @if (auth.status()?.profile === 'local' || auth.status()?.user?.role === 'owner') {
+              <app-collector-telemetry />
+            }
             <app-backup-status-panel />
           }
         </section>

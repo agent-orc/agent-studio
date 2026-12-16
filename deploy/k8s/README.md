@@ -34,3 +34,10 @@ a declared test command. `deploy/k8s/` lies outside every mapped source
 folder, so the review of a change there keeps the full declared test plan and
 runs it; `merge-window-checks.json` also runs it first after a merge that
 touches `deploy/k8s/`.
+
+
+## Kubernetes telemetry
+
+The [collector configuration](telemetry/collector.yaml) sends pod CPU, memory,
+volume usage, and traffic to Studio. See the [collector setup guide](../../docs/operations/setup/app-telemetry-intake.md#kubernetes-cluster-collectors-s11)
+for credential scope, namespace mappings, and configuration validation.

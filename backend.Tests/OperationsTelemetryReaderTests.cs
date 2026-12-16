@@ -12,6 +12,41 @@ public sealed class OperationsTelemetryReaderTests : IDisposable
     private readonly DateTimeOffset _now = new(2026, 11, 16, 12, 0, 0, TimeSpan.Zero);
 
     [Fact]
+    public void Collector_cpu_memory_volume_and_traffic_use_kubelet_metric_semantics()
+    {
+        var options = new TelemetryOptions { StoreRoot = _root };
+        var store = new TelemetryStore(options, NullLogger<TelemetryStore>.Instance);
+        var now = _now.AddMinutes(10);
+        var start = TelemetryAdmissionPolicy.UnixNanos(now.AddMinutes(-10));
+        var first = TelemetryAdmissionPolicy.UnixNanos(now.AddMinutes(-5));
+        var last = TelemetryAdmissionPolicy.UnixNanos(now.AddMinutes(-4));
+        static MetricSample Gauge(string name, string unit, TelemetryAttributes attributes, long time, double value)
+            => new(name, unit, MetricKind.Gauge, MetricTemporality.Unspecified, attributes, time, 0, value, 1, null, null);
+        static MetricSample Traffic(TelemetryAttributes attributes, long start, long time, long value)
+            => new("k8s.pod.network.io", "By", MetricKind.Sum, MetricTemporality.Cumulative, attributes, time, start,
+                value, 1, null, null, true);
+        var web = TelemetryAttributes.From([KeyValuePair.Create("k8s.pod.uid", "web")]);
+        var worker = TelemetryAttributes.From([KeyValuePair.Create("k8s.pod.uid", "worker")]);
+        store.Write(new("shop", "prod"), [
+            Gauge("k8s.pod.cpu.usage", "{cpu}", web, first, 0.1),
+            Gauge("k8s.pod.cpu.usage", "{cpu}", web, last, 0.75),
+            Gauge("k8s.pod.cpu.usage", "{cpu}", worker, last, 0.50),
+            Gauge("process.cpu.utilization", "1", web, last, 4),
+            Gauge("k8s.pod.memory.usage", "By", web, last, 1024),
+            Gauge("k8s.pod.memory.usage", "By", worker, last, 2048),
+            Gauge("k8s.pod.volume.usage", "By", web, first, 2048),
+            Gauge("k8s.pod.volume.usage", "By", web, last, 4096),
+            Traffic(web, start, first, 1000), Traffic(web, start, last, 1072),
+            Traffic(worker, start, first, 2000), Traffic(worker, start, last, 2008)
+        ], [], now);
+        var result = new StoreOperationsTelemetryReader(store, options).ReadMetrics("shop", "prod", _now.AddHours(-1), now)!;
+        Assert.Equal(1.25, result.CpuCores);
+        Assert.Equal(3072, result.MemoryBytes);
+        Assert.Equal(4096, result.DiskBytes);
+        Assert.Equal(80, result.NetworkBytes);
+    }
+
+    [Fact]
     public void Otlp_json_is_visible_in_the_correct_environment()
     {
         var options = new TelemetryOptions { StoreRoot = _root };
