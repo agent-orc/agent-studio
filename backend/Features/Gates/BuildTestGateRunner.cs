@@ -72,6 +72,8 @@ public sealed record BuildTestGateRequest(
     /// <summary>Explicit project directories from a frozen test plan; null checks out the complete tree.</summary>
     public IReadOnlyList<string>? SourcePaths { get; init; }
     public string? IntegrationRef { get; init; }
+    /// <summary>Immutable old side of the delivery diff when it differs from IntegrationRef.</summary>
+    public string? DiffBaseSha { get; init; }
     public string Lane { get; init; } = TaskStates.AutoReview;
     public string? RequiredTestLevel { get; init; }
     public TestExecutionPolicy? TestExecution { get; init; }
@@ -770,6 +772,15 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                         "The backend scanner gate could not confirm the exact integration tree.", tree.StandardError);
             }
             cacheSubject ??= testedSha;
+            var packageChanges = completed is null && request.Executor != IntegrationCompilePlan.TrainExecutor
+                && TestSelectionPlanner.ResolveLevel(request.TestExecution, request.Lane, request.RequiredTestLevel)
+                    is not (TestExecutionLevels.BatchPreCheck or TestExecutionLevels.Continuous)
+                ? PackageVersionChanges.Read(repositoryPath, request.DiffBaseSha ?? request.IntegrationRef,
+                    testedSha, changedFiles)
+                : PackageVersionChanges.None;
+            var checkPackages = packageChanges.RequiresVerification;
+            if (checkPackages)
+                request = request with { DisableVerdictCache = true, UseBackendGuardBuild = false };
 
             // A hit must bypass project preparation as well as verification.
             // The SHA fixes repository-owned command definitions. Resolve the
@@ -826,9 +837,9 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             }
 
             var preparationPlan = completed is null ? resolvedPlan : null;
-            var integrationPlan = preparationPlan is not null ? IntegrationCompilePlan.TryPlan(workspace!, request,
+            var integrationPlan = preparationPlan is not null && !checkPackages ? IntegrationCompilePlan.TryPlan(workspace!, request,
                 preparationPlan, changedFiles) : null;
-            var affectedPreparation = completed is null
+            var affectedPreparation = completed is null && !checkPackages
                 ? ProjectAffectedVerifyPlanner.TryPlan(workspace!, preparationPlan!,
                     changedFiles, request.Lane,
                     TestSelectionPlanner.ResolveLevel(request.TestExecution, request.Lane, request.RequiredTestLevel))
@@ -839,14 +850,16 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             {
                 scannerPlan = ComposeRenderGate.Annotate(integrationPlan ?? DeterministicTestScope.Plan(
                     workspace!, preparationPlan!, changedFiles, request.ChangedFileStatuses,
-                    request.TestExecution, request.Lane, request.RequiredTestLevel), composeRender);
+                    request.TestExecution, request.Lane, request.RequiredTestLevel,
+                    packageChanges: packageChanges), composeRender);
                 scannerPlan = scannerPlan with
                 {
                     Audit = scannerPlan.Audit with
                     {
                         SelectedCommands = [.. scannerPlan.Audit.SelectedCommands,
                             TestSelectionPlanner.Describe(IntegrationBackendGuardCheck.Command)],
-                        SelectedTestClasses = IntegrationBackendGuardCheck.TestClasses,
+                        SelectedTestClasses = [.. scannerPlan.Audit.SelectedTestClasses,
+                            .. IntegrationBackendGuardCheck.TestClasses],
                     },
                 };
                 var owedCommands = ComposeRenderGate.Append(
@@ -928,7 +941,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                         workspace);
                     var emptySelection = DeterministicTestScope.Plan(
                         workspace!, plan, changedFiles, request.ChangedFileStatuses,
-                        request.TestExecution, request.Lane, request.RequiredTestLevel);
+                        request.TestExecution, request.Lane, request.RequiredTestLevel, packageChanges: packageChanges);
                     // AGT-3428: the reason tells a deliberate empty definition
                     // apart from a missing one; only the first admits a merge.
                     completed = NotApplicable(VerifyDefinitionPolicy.NotApplicableReason(plan)) with
@@ -941,7 +954,8 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 {
                     var staged = scannerPlan ?? ComposeRenderGate.Annotate(integrationPlan ?? DeterministicTestScope.Plan(
                         workspace!, plan, changedFiles, request.ChangedFileStatuses,
-                        request.TestExecution, request.Lane, request.RequiredTestLevel), composeRender);
+                        request.TestExecution, request.Lane, request.RequiredTestLevel,
+                        packageChanges: packageChanges), composeRender);
                     var commands = scannerCommands ?? ComposeRenderGate.Append(
                         staged.Commands.Where(c => ShouldRunForChange(c, changedFiles)).ToList(),
                         composeRender);
@@ -1521,7 +1535,8 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             if (plan.StageIssues.Count > 0) return null;
             var selected = DeterministicTestScope.Plan(
                 workspacePath, plan, changedFiles, request.ChangedFileStatuses, request.TestExecution,
-                request.Lane, request.RequiredTestLevel);
+                request.Lane, request.RequiredTestLevel, packageChanges: PackageVersionChanges.Read(
+                    repositoryPath, request.DiffBaseSha ?? request.IntegrationRef, request.ExpectedSha, changedFiles));
             if (selected.PreparationCommands is null || selected.Audit.FullSuiteRequired)
             {
                 preparation = await ProjectPreparationExecutor.RunAsync(

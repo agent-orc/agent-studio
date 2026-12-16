@@ -32,9 +32,24 @@ public static partial class DeterministicTestScope
         string? lane,
         string? requiredLevel,
         GeneratedTestProjectMap? generatedMap = null,
-        DotNetReferenceSelection? referenceSelection = null)
+        DotNetReferenceSelection? referenceSelection = null,
+        PackageVersionChanges? packageChanges = null)
     {
         var level = TestSelectionPlanner.ResolveLevel(policy, lane, requiredLevel);
+        if (packageChanges is { RequiresVerification: true }
+            && level is not (TestExecutionLevels.BatchPreCheck or TestExecutionLevels.Continuous))
+            return PlanPackageChanges(repositoryPath, verifyPlan, changedFiles ?? [], statuses, policy,
+                lane, level, generatedMap, referenceSelection, packageChanges);
+        return PlanOrdinary(repositoryPath, verifyPlan, changedFiles, statuses, policy, lane, level,
+            generatedMap, referenceSelection, requiredLevel: requiredLevel);
+    }
+
+    private static StagedVerifyPlan PlanOrdinary(string repositoryPath, VerifyPlan verifyPlan,
+        IReadOnlyList<string>? changedFiles, IReadOnlyDictionary<string, string>? statuses,
+        TestExecutionPolicy? policy, string? lane, string level, GeneratedTestProjectMap? generatedMap,
+        DotNetReferenceSelection? referenceSelection, IReadOnlySet<string>? wholeProjects = null,
+        string? requiredLevel = null)
+    {
         var projectSelection = ProjectAffectedVerifyPlanner.TryPlan(repositoryPath, verifyPlan,
             changedFiles, lane, level);
         if (projectSelection is not null) return WithDigest(projectSelection, statuses);
@@ -121,10 +136,12 @@ public static partial class DeterministicTestScope
             var projects = selectedRows.SelectMany(row => row.TestProjects)
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             if (referenceSelection is not null && generatedMap is not null)
-                classSelection = SelectClasses(repositoryPath, verifyPlan, files, projects,
+                classSelection = SelectClasses(repositoryPath, verifyPlan, files,
+                    projects.Where(project => wholeProjects?.Contains(project) != true).ToArray(),
                     generatedMap, referenceSelection, reasons);
             foreach (var project in projects)
             {
+                if (wholeProjects?.Contains(project) == true) continue;
                 IReadOnlyList<string>? classes = null;
                 if (classSelection.Outcomes.TryGetValue(project, out var outcome))
                 {
@@ -280,17 +297,18 @@ public static partial class DeterministicTestScope
     /// first declared <c>dotnet test</c> command, except <c>--no-build</c> when
     /// no declared build command builds the project (<paramref name="built"/>,
     /// AGT-4988): <c>dotnet test</c> then builds it itself.
-    /// <paramref name="classes"/> narrows the filter.
+    /// <paramref name="classes"/> narrows the filter. <paramref name="wholeProject"/>
+    /// chooses a routine command that covers the whole project.
     /// </summary>
     internal static VerifyCommand? DotNetProjectCommand(VerifyPlan plan, DotNetBuiltProjects built,
-        string project, IReadOnlyList<string>? classes, bool excludeMachineBound = false)
+        string project, IReadOnlyList<string>? classes, bool excludeMachineBound = false, bool wholeProject = false)
     {
         var dotnet = plan.Commands.Where(command => command.Kind == VerifyCommandKind.Test
                 && (command.Ecosystem == VerifyEcosystem.DotNet || IsDotNetTest(command.Command)))
             .ToList();
         if (dotnet.Count == 0) return null;
-        var declared = dotnet.FirstOrDefault(command => Tokens(command.Command).Skip(2)
-            .Any(token => string.Equals(Normalize(token.Trim('"', '\'')), project, StringComparison.OrdinalIgnoreCase)));
+        var declared = dotnet.FirstOrDefault(command => TargetsProject(command, project)
+            && (!wholeProject || RunsWholeDotNetProject(command.Command)));
         if (declared is not null)
         {
             if (classes is not { Count: > 0 }) return declared;
@@ -309,7 +327,7 @@ public static partial class DeterministicTestScope
             };
         }
 
-        var template = dotnet[0];
+        var template = dotnet.FirstOrDefault(command => TargetsProject(command, project)) ?? dotnet[0];
         var prebuilt = built.Builds(project);
         var inherited = new List<string>();
         var arguments = Tokens(template.Command).Skip(2).ToList();
@@ -328,7 +346,8 @@ public static partial class DeterministicTestScope
         }
         return new VerifyCommand(VerifyEcosystem.DotNet, VerifyCommandKind.Test, "",
             $"dotnet test \"{project}\"{string.Concat(inherited.Select(token => " " + token))}"
-            + (excludeMachineBound && classes is { Count: > 0 }
+            + (wholeProject ? " --filter Category!=MachineBound"
+                : excludeMachineBound && classes is { Count: > 0 }
                 ? $" --filter \"{DotNetReferenceSelectionPlanner.FilterValue(
                     WithMachineBoundExclusion(TestSelectionPlanner.DotNetFilterExpression(plan).Expression), classes)}\""
                 : TestSelectionPlanner.DotNetFilterSuffix(plan, classes)))
@@ -438,6 +457,17 @@ public static partial class DeterministicTestScope
 
     private static string ModuleOf(TestFolderMapping row)
         => string.IsNullOrWhiteSpace(row.Module) ? Normalize(row.Folder) : row.Module.Trim();
+
+    private static bool RunsWholeDotNetProject(string command)
+    {
+        var filters = FilterArgument().Matches(command);
+        return filters.Count == 0 || filters.Count == 1
+            && filters[0].Groups["value"].Value.Trim('"', '\'') == "Category!=MachineBound";
+    }
+
+    private static bool TargetsProject(VerifyCommand command, string project)
+        => Tokens(command.Command).Skip(2).Any(token =>
+            string.Equals(Normalize(token.Trim('"', '\'')), project, StringComparison.OrdinalIgnoreCase));
 
     private static bool IsDotNetTest(string command)
         => command.TrimStart().StartsWith("dotnet test", StringComparison.OrdinalIgnoreCase);
