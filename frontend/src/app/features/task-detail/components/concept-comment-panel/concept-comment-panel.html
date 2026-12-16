@@ -1,0 +1,39 @@
+<section class="comments" data-testid="concept-comment-panel" aria-labelledby="concept-comments-title">
+  <h3 class="comments__title" id="concept-comments-title">Comments for a follow-up round</h3>
+  <form class="comments__form" (submit)="submit($event)">
+    <label class="comments__field">
+      <span>Section</span>
+      <select data-testid="concept-comment-section" [disabled]="locked()" (change)="pickSection($event)">
+        <option value="" [selected]="section() === ''">The whole document</option>
+        @for (heading of sections(); track heading) {
+          <option [value]="heading" [selected]="section() === heading">{{ heading }}</option>
+        }
+      </select>
+    </label>
+    <label class="comments__field">
+      <span>Comment</span>
+      <textarea rows="3" maxlength="4000" data-testid="concept-comment-input" [disabled]="locked()"
+                [value]="text()" (input)="write($event)"></textarea>
+    </label>
+    <button type="submit" class="btn comments__action" data-testid="concept-comment-add" [disabled]="!canAdd()">Add comment</button>
+  </form>
+
+  @if (comments().length > 0) {
+    <ol class="comments__list">
+      @for (comment of comments(); track comment.id) {
+        <li class="comments__item" data-testid="concept-comment">
+          <span class="comments__section">{{ comment.section ?? 'The whole document' }}</span>
+          <p class="comments__text">{{ comment.text }}</p>
+          <button type="button" class="btn btn--ghost comments__remove" data-testid="concept-comment-remove" [disabled]="locked() || sending()"
+                  [attr.aria-label]="'Remove comment on ' + (comment.section ?? 'the whole document')"
+                  (click)="remove.emit(comment.id)">Remove</button>
+        </li>
+      }
+    </ol>
+  } @else {
+    <p class="comments__muted">No comments yet. Comments go out together as one follow-up round of this card.</p>
+  }
+
+  <button type="button" class="btn btn--primary comments__action" data-testid="concept-review-send-comments"
+          [appPendingButton]="sending()" pendingLabel="Sending…" [disabled]="!canSend()" (click)="send.emit()">{{ sendLabel() }}</button>
+</section>

@@ -3,7 +3,7 @@ import { DomSanitizer, type SafeResourceUrl } from '@angular/platform-browser';
 import { SegmentedControlComponent, type SegmentedOption } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { ProjectDocsService } from '../../../../services/project-docs.service';
 import {
-  PREVIEW_SANDBOX, PREVIEW_VIEWPORTS, previewAddress, previewFileUrl,
+  PREVIEW_SANDBOX, PREVIEW_VIEWPORTS, fitScale, previewAddress, previewFileUrl,
   type ConceptPreview, type PreviewViewport,
 } from '../concept-preview.model';
 
@@ -46,6 +46,10 @@ export class ConceptPreviewFrameComponent {
   readonly sourceState = signal<'idle' | 'loading' | 'error'>('idle');
 
   private readonly htmlFrame = viewChild<ElementRef<HTMLIFrameElement>>('htmlFrame');
+  private readonly stage = viewChild<ElementRef<HTMLElement>>('stage');
+  /** The stage's inner width; a fixed viewport wider than it is scaled down to fit (UI-1). */
+  readonly stageWidth = signal(0);
+  readonly scale = computed(() => fitScale(this.viewport().width, this.stageWidth()));
 
   readonly address = computed(() => previewAddress(this.preview()));
   readonly hasSource = computed(() => this.preview().kind !== 'url');
@@ -61,6 +65,14 @@ export class ConceptPreviewFrameComponent {
     return target ? this.sanitizer.bypassSecurityTrustResourceUrl(target) : null;
   });
   readonly frameTitle = computed(() => `Preview of ${this.preview().title}`);
+
+  private readonly measure = effect(onCleanup => {
+    const stage = this.stage()?.nativeElement;
+    if (!stage || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(entries => this.stageWidth.set(entries[0]?.contentRect.width ?? 0));
+    observer.observe(stage);
+    onCleanup(() => observer.disconnect());
+  });
 
   private readonly resetForPreview = effect(() => {
     void this.preview().id;

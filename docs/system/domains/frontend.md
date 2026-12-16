@@ -26,16 +26,22 @@ current load or slot-capacity reason in the live status line instead of a queue
 position.
 
 A concept card with a Dossier has a Concept tab (AGT-5018) and opens on it
-while it waits for its concept review: the workbench decisions as blocks, the
-delivered document with a comment per paragraph, and the approval that creates
-the implementation cards. Decisions lists such a card in the Concept review group under Human review. The rules and routes are in
+while it waits for its concept review. Since UI-1 the tab spans the page width
+above the reading and operations columns and holds the shared Report and
+Decisions workspace from `features/dossier-reader`: the delivered report in a
+sandboxed reader beside a hideable decision rail (reading mode), one decision
+state per Dossier shared by the report's inline controls, the rail and
+Documents (`DossierDecisionStateStore`; recommended is not confirmed), section
+comments for one follow-up round, and the approval that creates the
+implementation cards. Decisions lists such a card in the Concept review group under Human review. The rules and routes are in
 [tasks.md](tasks.md); `e2e/task-detail/concept-review-on-card.spec.ts` covers
 them on the demo stack.
 
 The Concept tab also frames the HTML previews of the delivery (AGT-5027):
-every `.html` file below the Dossier folder and every `https:` link of the
-document, in one frame or two side by side, with viewport width, reload,
-source view, open in a new tab, maximize (Esc returns) and adjustable height.
+every `.html` file below the Dossier folder except the entry the report shows,
+and every `https:` link of the document, in one frame or two side by side, with viewport width, reload,
+source view, open in a new tab, maximize (Esc returns) and adjustable height;
+a fixed viewport wider than the frame is scaled down, never scrolled sideways.
 An HTML file or URL added through its form lives in the browser session only.
 Every preview frame has `sandbox="allow-scripts"` and never
 `allow-same-origin`; a URL frame takes only `https:` URLs or Studio-relative

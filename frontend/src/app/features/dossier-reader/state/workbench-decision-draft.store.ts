@@ -19,6 +19,11 @@ export interface WorkbenchDecisionDraft {
   goal: string;
   operationId: string | null;
   responses: WorkbenchDecisionResponse[];
+  /**
+   * Choices for Dossier questions that have no inline markup in the report
+   * (UI-1). Kept apart so `responses` stays the exact inline answer set.
+   */
+  extraResponses?: WorkbenchDecisionResponse[];
   createdCard: WorkbenchDecisionDraftCard | null;
   cliType?: string;
   model?: string;
@@ -42,10 +47,12 @@ export class WorkbenchDecisionDraftStore {
     projectName: string,
     workbenchId: string,
     responses: readonly WorkbenchDecisionResponse[],
+    extraResponses?: readonly WorkbenchDecisionResponse[],
   ): void {
     // A changed answer is a new unsaved state, so leaving warns again.
     this.patch(projectName, workbenchId, {
       responses: responses.map(copyResponse),
+      ...(extraResponses ? { extraResponses: extraResponses.map(copyResponse) } : {}),
       leaveWarned: false,
     });
   }

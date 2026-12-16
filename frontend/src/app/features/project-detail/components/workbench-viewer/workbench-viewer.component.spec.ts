@@ -18,7 +18,7 @@ import { JobsHubClient } from '../../../../services/jobs-hub-client.service';
 import { TaskService } from '../../../../services/task.service';
 import { TaskReferenceNavigationService } from '../../../../services/task-reference-navigation.service';
 import { NotificationService } from '@studio/ui/services/notification.service';
-import { WorkbenchDecisionDraftStore } from '../../state/workbench-decision-draft.store';
+import { WorkbenchDecisionDraftStore } from '../../../dossier-reader';
 import { WorkbenchViewerComponent } from './workbench-viewer.component';
 import { DossierAnchorRequestService } from '../../../../services/dossier-anchor-request.service';
 import { preserveOwnProperty } from '../../../../../testing/preserve-own-property';
