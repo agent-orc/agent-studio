@@ -20,7 +20,8 @@ interface WatchPath { name: string; path: string; rootPath: string }
 export interface Planted { jobId: string; key: string; watchPath: string; slug: string; title: string }
 
 export async function openCard(page: Page, concept: Planted, theme: Theme): Promise<void> {
-  await page.addInitScript(value => localStorage.setItem('atp.studio.theme', value), theme);
+  // Init scripts also run in the sandboxed report frames, which have no storage.
+  await page.addInitScript(value => { try { localStorage.setItem('atp.studio.theme', value); } catch { /* sandboxed frame */ } }, theme);
   await page.emulateMedia({ colorScheme: theme });
   await page.goto(`/#/tasks/${encodeURIComponent(concept.key)}/concept`);
   await setTheme(page, theme);

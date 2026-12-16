@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkbenchDocument } from '../../../models/project-docs.model';
 import {
-  PREVIEW_SANDBOX, conceptPreviews, documentPreviewLinks, pickPreview, previewAddress, previewFileUrl,
+  PREVIEW_SANDBOX, conceptPreviews, documentPreviewLinks, fitScale, pickPreview, previewAddress, previewFileUrl,
   safePreviewUrl, sessionHtmlPreview, sessionUrlPreview,
 } from './concept-preview.model';
 
@@ -23,7 +23,7 @@ describe('concept previews', () => {
     expect(PREVIEW_SANDBOX).not.toContain('allow-same-origin');
   });
 
-  it('lists the delivered files, then the https links of the document, then the session entries', () => {
+  it('lists the delivered files but the entry the report shows, then the https links, then the session entries', () => {
     const delivered = document(`<p><a href="https://example.com/mockup">Live mockup</a>
       <a href="http://example.com/plain">plain http</a> <a href="javascript:alert(1)">script</a>
       <a href="../other/index.html">relative</a> <a href="https://example.com/mockup">again</a>
@@ -33,14 +33,20 @@ describe('concept previews', () => {
     const previews = conceptPreviews(FILES, delivered, session);
 
     expect(previews.map(preview => preview.id)).toEqual([
-      'file:index.html', 'file:mockups/list.html',
-      'url:https://example.com/mockup', 'url:https://example.org/a/b', 'session:1',
+      'file:mockups/list.html', 'url:https://example.com/mockup', 'url:https://example.org/a/b', 'session:1',
     ]);
     expect(previews.map(preview => preview.title)).toEqual([
-      'index.html', 'mockups/list.html', 'Live mockup', 'example.org/a/b', 'Draft',
+      'mockups/list.html', 'Live mockup', 'example.org/a/b', 'Draft',
     ]);
-    expect(previews[1].origin).toBe('delivered');
-    expect(previews[4].origin).toBe('session');
+    expect(previews[0].origin).toBe('delivered');
+    expect(previews[3].origin).toBe('session');
+  });
+
+  it('scales a fixed viewport width down to the stage instead of scrolling sideways', () => {
+    expect(fitScale(1440, 720)).toBe(0.5);
+    expect(fitScale(390, 720)).toBe(1);
+    expect(fitScale(null, 720)).toBe(1);
+    expect(fitScale(1440, 0)).toBe(1);
   });
 
   it('reads https links from a markdown delivery', () => {

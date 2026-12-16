@@ -1,8 +1,13 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { aroundEach, describe, expect, it } from 'vitest';
+import { withStorageValues } from '../../../../testing/browser-storage';
 import { WorkbenchDecisionDraftStore } from './workbench-decision-draft.store';
 
+/** The browser drafts of every Dossier; each test starts without any and leaves none behind. */
+const DRAFTS = 'atp.workbench-decision-drafts.v1';
+
 describe('WorkbenchDecisionDraftStore', () => {
-  beforeEach(() => { sessionStorage.clear(); localStorage.clear(); });
+  aroundEach(runTest => withStorageValues(sessionStorage, { [DRAFTS]: null }, () =>
+    withStorageValues(localStorage, { [DRAFTS]: null }, runTest)));
 
   it('restores fields and selected options after the tab closes (localStorage, AGT-3875)', () => {
     const first = new WorkbenchDecisionDraftStore();

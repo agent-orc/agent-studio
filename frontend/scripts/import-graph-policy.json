@@ -32,6 +32,9 @@
     "dev-tools": [
       "features/dev-tools/index.ts"
     ],
+    "dossier-reader": [
+      "features/dossier-reader/index.ts"
+    ],
     "environment-health": [
       "features/environment-health/index.ts"
     ],

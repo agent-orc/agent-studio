@@ -111,12 +111,13 @@
 
   } @else {
     <div class="detail__page" data-testid="detail-panes" [attr.data-pane]="activePane()">
+      @if (availablePanes().includes('concept')) {
+        <!-- UI-1: the Report and Decisions workspace spans the whole page, above the reading and operations columns. -->
+        <div class="detail__workspace" data-task-section="concept" tabindex="-1">
+          <ng-container *ngTemplateOutlet="promptPane; context: { tabs: conceptTabs, pane: 'concept', heading: 'Concept review' }" />
+        </div>
+      }
       <div class="detail__reading">
-        @if (availablePanes().includes('concept')) {
-          <div data-task-section="concept" tabindex="-1">
-            <ng-container *ngTemplateOutlet="promptPane; context: { tabs: conceptTabs, pane: 'concept', heading: 'Concept review' }" />
-          </div>
-        }
         <div data-task-section="brief" tabindex="-1">
           <ng-container *ngTemplateOutlet="promptPane; context: { tabs: briefTabs, pane: 'brief', heading: 'Brief & acceptance criteria' }" />
         </div>

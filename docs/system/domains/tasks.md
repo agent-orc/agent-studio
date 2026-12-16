@@ -497,19 +497,30 @@ diagnostic; it does not make Git or scanner work permissible on a core read.
   group **Concept review** and leaves it out of the Human review group answer.
 - The task detail of a concept card with a Dossier has a **Concept** tab
   (route tab `concept`); a card that waits for its concept review opens on it.
-  The tab shows one block per workbench decision (inline decision markup plus
-  the matching `openDecisions` entry: question, options, recommendation and
-  reason), the delivered document as paragraphs that each take a comment, and
-  a summary line with blocks decided and the card's estimated run cost.
-  Deciding a block writes the whole answer set as a `record-only` decision
+  The tab is the full-width **Report and decisions** workspace (UI-1,
+  decisions UI-D1 to UI-D3), shared with Documents through the
+  `features/dossier-reader` entry: the delivered Dossier HTML in a sandboxed
+  reader frame (about two thirds of the width, no text extract of the report)
+  and a decision rail beside it that a reading mode hides. Each question
+  (inline decision markup plus the matching `openDecisions` entry: question,
+  options, recommendation and reason) has one shared decision state
+  (`questionId`, recommended, choice, confirmed, note) per Dossier: a pick in
+  the report's inline controls shows in the rail and the other way round. A
+  preselected recommendation is `open` and an own pick is `marked` (kept as
+  the Dossier's browser draft) until **Confirm**; the confirmed count reads the
+  same on the card and in Documents (`0 of 8` until the Dossier records the
+  answers). Confirming writes the whole answer set as a `record-only` decision
   through `POST /api/projects/{project}/workbenches/{id}/decisions/prepare` and
-  `/decisions/confirm` with the actor `Owner`. **Send comments as follow-up
-  round** posts one `POST /api/tasks/{id}/continue` with `modeOverride:
-  concept` whose prompt quotes each comment with its paragraph text.
-  **Approve and create cards** is enabled when every block is decided: it
+  `/decisions/confirm` with the actor `Owner`. Section comments in the rail's
+  Comments tab go out with **Send comments as follow-up round** as one
+  `POST /api/tasks/{id}/continue` with `modeOverride: concept` whose prompt
+  names the section heading of each comment. The other HTML files of the
+  Dossier folder open as previews below; the entry itself is not framed again.
+  **Approve and create cards** is enabled when every question shows a
+  confirmed choice: it
   creates the implementation cards through `promote-concept` (idempotent per
   slice) and then accepts the card through `POST /api/tasks/{id}/human-review/accept`
-  with the block decisions and card keys in the note. The team decision
+  with the confirmed decisions and card keys in the note. The team decision
   coordinator (AGT-4982) cannot take concept decisions yet, so the owner
   decides and approves and there are no course corrections on the card; the
   card to be created is "Route concept decisions through the team decision

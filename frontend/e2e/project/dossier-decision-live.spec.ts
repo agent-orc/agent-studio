@@ -68,7 +68,7 @@ test('a Dossier decision that cannot be saved removes its card, and the retry de
   await revealAction(page);
   const confirm = inline.getByTestId('workbench-decision-confirm');
   if (await confirm.isVisible()) await inline.getByRole('button', { name: 'Cancel' }).click();
-  await expect(inline).toContainText('2 of 2 answered');
+  await expect(inline).toContainText('2 of 2 chosen');
   await inline.getByTestId('workbench-decision-start').click();
   await inline.getByTestId('workbench-decision-title').fill(title);
   await expect(confirm).toBeEnabled({ timeout: 30_000 });
@@ -99,10 +99,10 @@ test('one answer is durable and open; the later answer starts one card', async (
   await revealAction(page);
   const inline = page.getByTestId('workbench-inline-decision-action');
   await expect(inline.getByTestId('workbench-decision-start')).toBeDisabled();
-  await expect(inline).toContainText('1 of 2 answered');
+  await expect(inline).toContainText('1 of 2 chosen');
   await inline.getByTestId('workbench-decision-record').click();
   await expect(inline).toContainText('Saved in Dossier', { timeout: 30_000 });
-  await expect(inline).toContainText('1 still open');
+  await expect(inline).toContainText('1 of 2 confirmed');
   const partial = await readWorkbench(request);
   expect(partial.workbench.status).toBe('decision-pending');
   expect(partial.workbench.decision ?? null).toBeNull();
@@ -170,7 +170,7 @@ test.describe('on a phone', () => {
 
       await revealAction(page);
       const inline = page.getByTestId('workbench-inline-decision-action');
-      await expect(inline).toContainText('2 of 2 answered');
+      await expect(inline).toContainText('2 of 2 chosen');
       await inline.getByTestId('workbench-decision-start').tap();
       const title = `Implement export retention on a phone ${theme} ${Date.now().toString(36)}`;
       await inline.getByTestId('workbench-decision-title').fill(title);
@@ -275,7 +275,7 @@ test('the keyboard reaches, opens, confirms, and leaves the Dossier decision', a
   const frame = page.frameLocator('[data-testid="workbench-viewer-frame"]');
   await expect(frame.locator('[data-decision-id] input[type="radio"]:checked')).toHaveCount(2);
   const inline = page.getByTestId('workbench-inline-decision-action');
-  await expect(inline).toContainText('2 of 2 answered');
+  await expect(inline).toContainText('2 of 2 chosen');
   await keys.tabUntil(focus => focus === LAST_NOTE, 4);
   await keys.tab();
   expect(keys.last()).toMatch(/^workbench-decision-(rework|start)$/);
