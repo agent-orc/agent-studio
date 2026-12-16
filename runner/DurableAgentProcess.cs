@@ -61,7 +61,8 @@ internal sealed record DetachedJobResult(
     int? Signal = null,
     MechanicalContextFallback ContextFallback = MechanicalContextFallback.None,
     AgentStudio.TaskServer.Contracts.StatusCommandSummary? StatusCommands = null,
-    WorkerMemoryLimitEvidence? MemoryLimit = null);
+    WorkerMemoryLimitEvidence? MemoryLimit = null,
+    string? RunnerFailureReason = null);
 
 internal sealed record DetachedJobProcessObservation(
     bool IsLive,
@@ -579,7 +580,8 @@ internal sealed class DurableAgentProcess
             processResult.Signal,
             contextFallback,
             guard?.ReadSummary(Append),
-            memoryLimit);
+            memoryLimit,
+            processResult.RunnerFailureReason);
         await WriteAtomicAsync(resultPath, JsonSerializer.Serialize(result, Json));
         return processResult.ExitCode;
     }

@@ -783,7 +783,7 @@ public sealed class RunnerOptions
                 Path.GetFullPath(options.ReviewWorkDir),
                 StringComparison.Ordinal))
             throw new ArgumentException("Review and coding workspace roots must be different.");
-        if (CliSelection.NormalizeCliType(options.CliType) is null)
+        if (CliSelection.NormalizeCliType(options.CliType) is not (CliSelection.ClaudeCli or CliSelection.CodexCli))
             throw new ArgumentException("RUNNER_CLI_TYPE must be 'claude' or 'codex'.");
         foreach (var removed in new[] { "RUNNER_EXEC_ENGINE", "RUNNER_CLI_BIN", "RUNNER_CLI_ARGS", "RUNNER_CLI_RESUME_ARGS" })
         {
@@ -826,4 +826,6 @@ public sealed class RunnerOptions
         if (token.Length == 0) throw new ArgumentException($"{variable} is empty.");
         return token;
     }
+
+    internal string AgyCliBin { get; init; } = "agy";
 }

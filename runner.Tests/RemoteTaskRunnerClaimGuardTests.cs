@@ -14,6 +14,48 @@ public sealed class RemoteTaskRunnerClaimGuardTests : IDisposable
         Path.GetTempPath(), "agent-runner-claim-guard-" + Guid.NewGuid().ToString("N"));
 
     [Fact]
+    public async Task Gemini_workspace_write_claim_without_a_sandbox_releases_before_checkout()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        Directory.CreateDirectory(_workDir);
+        var agy = Path.Combine(_workDir, "agy");
+        await File.WriteAllTextAsync(agy, """
+            #!/bin/sh
+            [ "$AGY_CLI_DISABLE_AUTO_UPDATE" = true ] || exit 91
+            if [ "$1" = --version ]; then
+                echo 1.5.30
+                exit 0
+            fi
+            printf '%s\n' "$@" >> "$0.calls"
+            printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","response":"UNAVAILABLE"}}'
+            """);
+        File.SetUnixFileMode(agy, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var handler = new RecordingHandler();
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://task-server") };
+        using var client = new TaskServerClient(http, "runner-test");
+        var runner = new RemoteTaskRunner(new RunnerOptions
+        {
+            ServerUrl = "http://task-server", RunnerId = "runner-test", RunnerName = "runner-test",
+            Hostname = "test-host", BackendName = "test", WorkDir = Path.Combine(_workDir, "work"),
+            StateDir = Path.Combine(_workDir, "state"), BaseBranch = "main", AgyCliBin = agy,
+        }, client, _ => { });
+        var lease = new RunLeaseInfoDto(
+            "QS-47", "runner-test", "runner-test", "test-host", 123, "test",
+            "lease-4", 10, DateTime.UnixEpoch, DateTime.UnixEpoch.AddMinutes(2));
+        var spec = new RunSpecDto(CliType: "gemini", PermissionMode: "workspace-write");
+
+        for (var attempt = 0; attempt < 2; attempt++)
+            Assert.Equal(2, await runner.RunClaimedAsync(lease.TaskKey, lease, CancellationToken.None,
+                projectId: "PROJ-016", repositoryUrl: "https://example.test/repo.git", runSpec: spec));
+
+        Assert.Equal(2, handler.Releases.Count);
+        Assert.All(handler.Releases, release => Assert.Equal("agy-sandbox-unavailable", release.Outcome));
+        Assert.False(Directory.Exists(Path.Combine(_workDir, "work", "PROJ-016")));
+        var calls = await File.ReadAllLinesAsync(agy + ".calls");
+        Assert.Single(calls, line => line == "--sandbox");
+    }
+
+    [Fact]
     public async Task Project_claim_without_repository_url_is_released_before_clone_creation()
     {
         var handler = new RecordingHandler();
