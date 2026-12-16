@@ -5,6 +5,8 @@ namespace AgentStudio.Integration;
 /// <summary>Repository-declared scope for compile checks. Reviews and release gates keep their plans.</summary>
 internal static class IntegrationCompilePlan
 {
+    internal const string TrainExecutor = "merge-into-develop-train-compile";
+
     internal static StagedVerifyPlan? TryPlan(string repository, BuildTestGateRequest request,
         VerifyPlan plan, IReadOnlyList<string>? paths)
     {

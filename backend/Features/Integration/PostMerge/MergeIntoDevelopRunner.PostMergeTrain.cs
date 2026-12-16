@@ -82,7 +82,7 @@ public sealed partial class MergeIntoDevelopRunner
                     var captureBuild = IntegrationBackendGuardCheck.IsEnabled(_configuration)
                         && IntegrationBackendGuardCheck.AppliesTo(developerRoot, changed);
                     var gate = await compileGate.RunAsync(
-                        new BuildTestGateRequest(developerRoot, sha, "merge-into-develop-train-compile")
+                        new BuildTestGateRequest(developerRoot, sha, IntegrationCompilePlan.TrainExecutor)
                         {
                             Project = project,
                             JobId = members[0].JobId,

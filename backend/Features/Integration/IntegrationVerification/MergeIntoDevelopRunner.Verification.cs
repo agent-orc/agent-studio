@@ -494,6 +494,7 @@ public sealed partial class MergeIntoDevelopRunner
                 TimeoutBudgetSource = preDevelopTimeoutSource,
                 InfrastructureTimeout = ResolveGateInfrastructureTimeout(),
                 BackendGuardTree = guardTree,
+                DiffBaseSha = guardPaths is null ? null : _git.GetFirstParent(repoRoot, sha),
                 OnMachineGateWaiting = IntegrationGateWaiting(jobFolderPath, project, jobId),
                 OnMachineGateAcquired = IntegrationGateAcquired(jobFolderPath, project, jobId),
             },
