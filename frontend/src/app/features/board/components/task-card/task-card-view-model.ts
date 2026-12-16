@@ -1987,12 +1987,14 @@ export function buildCardCtxMenuItems(
     for (const state of targets) {
       // AGT-3624: a move the lane guard will refuse stays visible but
       // disabled, and its tooltip says why and what to do instead.
+      // AGT-5128: an Archive a started card may still take with a written
+      // reason stays enabled and opens the move-refused dialog.
       const refusal = laneMoveRefusal(job, state);
       items.push({
         kind: 'row',
         id: MOVE_PREFIX + state,
         label: `Move to ${laneName(state)}`,
-        disabled: mutationsBlocked || refusal !== null,
+        disabled: mutationsBlocked || (refusal !== null && !refusal.archiveAnyway),
         ...(refusal ? { tooltip: laneMoveRefusalText(refusal) } : {}),
       });
     }

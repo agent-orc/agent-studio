@@ -189,3 +189,45 @@ describe('unintegratedDeliveryLoss', () => {
       .toContain('has not been confirmed as integrated into develop');
   });
 });
+
+/**
+ * AGT-5128: archiving a started card whose delivery is not integrated offers
+ * the written-reason archive override instead of a delete the server refuses.
+ */
+describe('archive refusal of a started card (AGT-5128)', () => {
+  const backlogCard = job({
+    key: 'AGT-4856', state: TaskState.Backlog, commit, commits: [commit], integration: integration('pending'),
+  });
+  const archiveAnyway = 'Integrate its work first, or archive it anyway with a written reason. '
+    + 'The delivered commits stay on their branch.';
+
+  it('offers Archive anyway for each delivery refusal category and drops the delete hint', () => {
+    for (const category of ['integration-pending', 'integration-conflict', 'missing-delivery']) {
+      const refusal = describeMoveRefusal(conflict({ error: `${category}: Complete integration first.` }),
+        backlogCard, TaskState.Archive);
+      expect(refusal?.archiveAnyway, category).toBe(true);
+      expect(refusal?.nextAction, category).not.toContain('delete the card');
+      expect(refusal?.nextAction, category).toContain('archive it anyway with a written reason');
+    }
+    expect(describeMoveRefusal(conflict({ error: 'integration-pending: Complete integration first.' }),
+      backlogCard, TaskState.Archive)?.nextAction).toBe(archiveAnyway);
+  });
+
+  it('predicts the same refusal on the board so the move reaches the dialog', () => {
+    const refusal = laneMoveRefusal(backlogCard, TaskState.Archive);
+    expect(refusal).toEqual({ sentence: "This card's work is not in develop yet.", nextAction: archiveAnyway, archiveAnyway: true });
+  });
+
+  it('keeps the delete hint and no override for a card that never started', () => {
+    const unrun = job({ state: TaskState.Ready, integration: null });
+    const refusal = laneMoveRefusal(unrun, TaskState.Archive);
+    expect(refusal?.nextAction).toBe('Run it first, or delete the card if it is no longer needed.');
+    expect(refusal?.archiveAnyway).toBeUndefined();
+  });
+
+  it('never offers the archive override for another target', () => {
+    const refusal = describeMoveRefusal(conflict({ error: 'integration-pending: Complete integration first.' }),
+      backlogCard, TaskState.HumanReview);
+    expect(refusal?.archiveAnyway).toBeUndefined();
+  });
+});
