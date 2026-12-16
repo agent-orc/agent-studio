@@ -144,7 +144,20 @@
       "recommendation": "A. Container boundary, plan mode and a clean-tree check",
       "rationale": "agy documents no read-only mode, and its sandbox needs unprivileged user namespaces that Docker\u0027s default profile blocks, so B would hold every containerised review. A matches the container-boundary decision CO-D1 B of the Codex-only installation Dossier.",
       "decisionId": "agy-read-only",
-      "status": "open"
+      "status": "assumed",
+      "assumedOption": "A",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "service-account:sa_62c9a37021db4c3588fc6a55a2331520",
+          "editedAt": "2026-12-16T21:34:42.7368782Z",
+          "note": "Accepted linked card.",
+          "changes": {
+            "assumedOption": "A"
+          },
+          "card": "AGT-5064"
+        }
+      ]
     }
   ],
   "implementationTasks": [
