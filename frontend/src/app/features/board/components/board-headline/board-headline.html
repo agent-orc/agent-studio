@@ -1,8 +1,10 @@
 <div class="board-headline" data-testid="board-headline">
-  <span class="board-headline__sum" data-testid="board-open-sum">{{ sum() }}</span>
-  <span class="board-headline__finished" data-testid="board-finished-sum">
-    {{ finished().completed | number }} completed · {{ finished().archived | number }} archived
-  </span>
+  <div class="board-headline__counts">
+    <span class="board-headline__sum" data-testid="board-open-sum">{{ sum() }}</span>
+    <span class="board-headline__finished" data-testid="board-finished-sum">
+      {{ finished().completed | number }} completed · {{ finished().archived | number }} archived
+    </span>
+  </div>
   @if (switchable()) {
     <sui-segmented-control ariaLabel="Board view" [options]="options" [value]="view()" (valueChange)="select($event)" />
   }

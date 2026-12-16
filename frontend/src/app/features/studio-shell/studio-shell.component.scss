@@ -285,6 +285,12 @@
     white-space: nowrap;
   }
 
+  &__decision-sum {
+    color: var(--studio-fg-muted);
+    font-size: var(--studio-font-size-sm);
+    font-variant-numeric: tabular-nums;
+  }
+
   &__prefix {
     flex: 0 0 auto;
     color: var(--studio-fg-dim);
@@ -1107,10 +1113,56 @@
 
 }
 
-// Flex row so the board controls get even spacing; the projected wrapper is
-// block-level, so without this the buttons only had whitespace between them.
-.studio-viewbar__actions:has(.studio-board-actions) {
-  flex-shrink: 1;
+// Keep the board summaries, view switch and actions in the same toolbar.
+.studio-viewbar--board {
+  flex-wrap: wrap;
+  column-gap: var(--studio-spacing-2);
+  row-gap: var(--studio-spacing-0);
+
+  .studio-viewbar__actions {
+    flex: 1 1 0;
+  }
+
+  .studio-tab-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    width: 100%;
+    gap: var(--studio-spacing-1);
+  }
+}
+
+@media (width <= 1200px) {
+  .studio-viewbar--board {
+    align-items: flex-start;
+
+    .studio-viewbar__title {
+      min-height: var(--studio-action-height-sm);
+      align-items: center;
+    }
+
+    .studio-tab-actions {
+      justify-content: flex-end;
+    }
+
+    .board-headline__counts {
+      flex-basis: 100%;
+      order: 1;
+    }
+  }
+}
+
+@media (width < 600px) {
+  .studio-viewbar--board {
+    .studio-viewbar__actions {
+      flex-basis: 100%;
+    }
+
+    .studio-tab-actions {
+      justify-content: flex-start;
+    }
+  }
 }
 
 .studio .studio-board-actions .studio-tab-action--primary {
@@ -1284,6 +1336,10 @@ app-workspace-deployment-dashboard { flex: 1; min-height: 0; }
 }
 
 @media (width < 768px) {
+  .studio-viewbar--decisions > .studio-viewbar__tabs {
+    flex-basis: 100%;
+  }
+
   .studio {
     --studio-footer-h: var(--studio-target-coarse-min);
   }

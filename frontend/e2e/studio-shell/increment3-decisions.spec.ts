@@ -87,6 +87,14 @@ test('one Decisions queue groups waits and applies row actions through confirmat
   });
 
   await page.goto('/#/decision-desk');
+  async function expectDecisionCounts(total: number, escalated: number, review: number) {
+    await expect.poll(() => page.evaluate(() => [
+      'studio-nav-count-decisions', 'studio-attention-count', 'studio-view-tab-needs-badge', 'decisions-lane-sum',
+    ].map(id => document.querySelector(`[data-testid="${id}"]`)?.textContent?.trim()))).toEqual([
+      String(total), String(total), String(total), `Escalated ${escalated} + Human review ${review} = ${total}`,
+    ]);
+    await expect(page.getByRole('heading', { name: 'Decisions', exact: true, level: 1 })).toHaveCount(1);
+  }
   const decisions = page.getByTestId('decisions-area');
   await expect(decisions).toHaveAttribute('data-view', 'needs');
   const escalations = page.getByRole('region', { name: 'Escalated', exact: true });
@@ -96,7 +104,7 @@ test('one Decisions queue groups waits and applies row actions through confirmat
   await human.getByRole('button', { name: 'Review', exact: true }).click();
   await expect(page.getByTestId('decision-question')).toBeFocused();
   await expect(page.getByRole('radio', { name: /Accept as delivered/ })).toBeVisible();
-  await expect(page.getByTestId('studio-view-tab-needs-badge')).toHaveText('7');
+  await expectDecisionCounts(7, 6, 1);
   await expect(page.getByTestId('studio-view-tab-log-badge')).toHaveText('1');
   await expect(page.getByTestId('studio-view-tab-changes-badge')).toHaveText('1');
   await page.getByTestId('studio-view-tab-log').click();
@@ -145,9 +153,27 @@ test('one Decisions queue groups waits and applies row actions through confirmat
   await retry.getByRole('button', { name: 'Cancel' }).click();
   await expect(host).toBeVisible();
   await host.getByRole('button', { name: 'Retry…' }).click();
+  const drift = await page.evaluateHandle(() => {
+    const samples: string[][] = [];
+    const read = () => {
+      const counts = ['studio-nav-count-decisions', 'studio-attention-count', 'studio-view-tab-needs-badge']
+        .map(id => document.querySelector(`[data-testid="${id}"]`)?.textContent?.trim() ?? '');
+      counts.push(document.querySelector('[data-testid="decisions-lane-sum"]')?.textContent?.split('=').at(-1)?.trim() ?? '');
+      if (new Set(counts).size > 1) samples.push(counts);
+    };
+    const observer = new MutationObserver(read);
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    read();
+    return { observer, samples };
+  });
   await retry.getByRole('button', { name: 'Confirm retry' }).click();
   await expect(host).toHaveCount(0);
-  await expect(page.getByTestId('studio-view-tab-needs-badge')).toHaveText('5');
+  await expectDecisionCounts(5, 4, 1);
+  expect(await drift.evaluate(({ observer, samples }) => {
+    observer.disconnect();
+    return samples;
+  })).toEqual([]);
+  await drift.dispose();
 
   const integration = escalations.getByTestId('decision-waiting-row').filter({ hasText: 'REL-22' });
   await integration.getByRole('button', { name: 'Retry…' }).click();

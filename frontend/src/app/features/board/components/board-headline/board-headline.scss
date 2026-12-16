@@ -1,12 +1,11 @@
-:host { display: block; }
+:host, .board-headline { display: contents; }
 
-.board-headline {
+.board-headline__counts {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-start;
   gap: var(--studio-spacing-2) var(--studio-spacing-3);
-  padding: var(--studio-spacing-1) var(--studio-spacing-2);
 }
 
 .board-headline__sum,
@@ -15,8 +14,6 @@
   font-size: var(--studio-font-size-sm);
   font-variant-numeric: tabular-nums;
 }
-
-.board-headline sui-segmented-control { margin-inline-start: auto; }
 
 .board-headline__finished {
   border-inline-start: 1px solid var(--studio-border);
