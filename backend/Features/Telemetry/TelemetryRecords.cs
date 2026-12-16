@@ -150,7 +150,11 @@ public sealed class TelemetryAttributes
 public sealed record MetricSample(
     string Name, string Unit, MetricKind Kind, MetricTemporality Temporality,
     TelemetryAttributes Attributes, long TimeUnixNano, long StartTimeUnixNano,
-    double Value, double Count, double? Min, double? Max, bool IsMonotonic = false);
+    double Value, double Count, double? Min, double? Max, bool IsMonotonic = false)
+{
+    internal string? ResourceNamespace { get; init; }
+    internal bool DerivedFromDataPoint { get; init; }
+}
 
 public sealed record TelemetryLogRecord(
     long TimeUnixNano, int SeverityNumber, string SeverityText, string Body,
@@ -184,7 +188,8 @@ public sealed record TelemetryIngestBatch(
     long EstimatedBytes, long StoredBytes = 0, string? StageId = null)
 {
     public IReadOnlyList<TelemetrySpanRecord> Spans { get; init; } = [];
-    public int RecordCount => Metrics.Count + Logs.Count + Spans.Count;
+    internal IReadOnlyDictionary<string, int>? UnmappedNamespaces { get; init; }
+    public int RecordCount => Metrics.Count + Logs.Count + Spans.Count + (UnmappedNamespaces?.Count ?? 0);
 }
 
 /// <summary>OTLP severity numbers 1 to 24 grouped in six ranges of four.</summary>
