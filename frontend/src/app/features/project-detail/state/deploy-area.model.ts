@@ -126,6 +126,9 @@ export interface Deployment {
   failedStep?: string | null;
   interventionDecidedBy?: string | null;
   interventionDecision?: string | null;
+  /** The team member responsible for the run, normally the project's Release manager (AGT-5140). */
+  responsibleMemberId?: string | null;
+  responsibleMemberName?: string | null;
 }
 
 export interface EnvironmentStatus {

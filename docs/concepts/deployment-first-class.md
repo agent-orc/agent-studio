@@ -362,6 +362,26 @@ history shown below.
 | `POST /deployments/{id}/approve`, `/reject`, `/cancel` and `/intervention` | Address the run by id and use its stored tenant. Approval reevaluates that tenant's lifecycle facts and may set `guidedFailure`; intervention resolves a failed guided step. The response carries the run's `tenant`. |
 | `POST /environments/{id}/redeploy` and `POST /environments/{id}/rollback` | Optional body `{approve, tenant?, guidedFailure?}` selects that tenant's current or previous successful release. The resulting run carries the tenant. Approval and shared host occupancy rules still apply. |
 
+### Responsible team member and deploy knowledge (AGT-5140)
+
+Every `Deployment` response carries nullable `responsibleMemberId` and
+`responsibleMemberName`: the instance id and display name of the team member
+responsible for the run, stored on the run when it is created. A run started by
+a Release manager principal names that Release manager. Any other new run,
+including the automatic Staging run after integration, names the Release
+manager placed in the project, else a Release manager placed at the workspace
+whose scope covers the project. Inactive and retired members are never named.
+Without a Release manager, or when the lookup fails, both fields are `null` and
+the deploy proceeds. Runs written before AGT-5140 load with both fields `null`.
+
+| Route | Contract |
+|---|---|
+| `GET /release-knowledge` | Project read. Returns `{projectId, path, exists, content, digest, missingSections, hint, error, commitSha}` for `.agents/deploy/RELEASE.md` in the project repository. A missing file returns `exists: false`, `content: null` and `hint: "No deploy knowledge yet"`. A file that cannot be read, is a link or exceeds 64 KB sets `error`. `missingSections` lists the required `##` sections the file lacks. Unknown project returns 404. |
+| `PUT /release-knowledge` | Needs `project.docs.write`. Body `{content, expectedDigest?}`. Empty content or content over 64 KB returns 400. The write and its path-scoped commit go through `ManagedRepositoryMutationService`; a failed commit restores the file and returns 400 with `error`. A pre-existing uncommitted change to the file, or an `expectedDigest` that no longer matches, returns 409. Success returns the stored knowledge with `commitSha`. |
+
+The file format and the Release manager role are in the
+[team definition contract](../system/contracts/team-definition.md#release-manager-and-deploy-knowledge).
+
 `GET /releases`, `/releases/page`, `/releases/{id}`, `/environments` and
 `/audit` retain their existing project-level responses. A release detail's
 deployment list can include runs from several tenants. `GET /api/deploy/matrix`

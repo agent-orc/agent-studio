@@ -34,7 +34,8 @@
     },
     "deployment-hosting": {
       "2026.12.1": "sha256:601dd1ca2615c10e2415a4a95768fcf549870ef8f41aedf7652d834aa271c170",
-      "2026.12.2": "sha256:59cdd7e16b0275100917000442097457982da3fa50bc23c4e5d7f083278642b4"
+      "2026.12.2": "sha256:59cdd7e16b0275100917000442097457982da3fa50bc23c4e5d7f083278642b4",
+      "2026.12.3": "sha256:ef48a2e81fc13aff90f8fca6072d2e01f9e1afb801c2d77e71651943ff7f75a3"
     },
     "design-lead": {
       "2026.11.1": "sha256:758275addb37668035ff7cdd3240ae17bc196d96c0e1c0ba6818b7d4954db0fc",
@@ -170,6 +171,9 @@
     },
     "developer": {
       "2026.12.1": "sha256:d5964661639ae3aa95686f815ee05c0c4d7b51afac19ad1e500c9ccc206d86a7"
+    },
+    "release-manager": {
+      "2026.12.1": "sha256:db021332622cff80349115997618260abc2daa547796583e438d53567d0aefc5"
     }
   },
   "policyRevisions": {

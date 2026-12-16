@@ -64,14 +64,21 @@ public sealed partial class TeamMemberEndpointsTests
     }
 
     [Theory]
-    [InlineData("shipped-software-product", "Software product team",
+    [InlineData("shipped-software-product", 1, "Software product team",
         "product-manager developer design-lead review-lead quality-lead deployment-hosting card-steward")]
-    [InlineData("shipped-website", "Website team", "product-manager developer design-lead documentation-editor deployment-hosting")]
-    [InlineData("shipped-operations-hosting", "Operations and hosting team",
+    [InlineData("shipped-website", 1, "Website team", "product-manager developer design-lead documentation-editor deployment-hosting")]
+    [InlineData("shipped-operations-hosting", 1, "Operations and hosting team",
         "deployment-hosting operations-warden reliability-engineer fleet-operator security-officer")]
-    [InlineData("shipped-research-concept", "Research and concept team", "surveyor improvement-scout product-manager documentation-editor")]
+    [InlineData("shipped-research-concept", 1, "Research and concept team", "surveyor improvement-scout product-manager documentation-editor")]
+    // AGT-5140: every starter team with Deployment and hosting gains the Release manager in version 2.
+    [InlineData("shipped-software-product", 2, "Software product team",
+        "product-manager developer design-lead review-lead quality-lead release-manager deployment-hosting card-steward")]
+    [InlineData("shipped-website", 2, "Website team",
+        "product-manager developer design-lead documentation-editor release-manager deployment-hosting")]
+    [InlineData("shipped-operations-hosting", 2, "Operations and hosting team",
+        "release-manager deployment-hosting operations-warden reliability-engineer fleet-operator security-officer")]
     public async Task Shipped_templates_place_versioned_teams_and_can_be_saved_as_owner_templates(
-        string id, string name, string roleIds)
+        string id, int version, string name, string roleIds)
     {
         using var factory = BuildFactory();
         using var owner = await OwnerClientAsync(factory);
@@ -93,9 +100,9 @@ public sealed partial class TeamMemberEndpointsTests
         var roleCatalog = factory.Services.GetRequiredService<TeamMemberCatalogue>();
         var expectedTitles = roles.Select(role => Assert.IsType<TeamMemberCatalogueEntry>(roleCatalog.Find(role)).Descriptor.Title);
         var listing = await Post<TeamTemplateListing>(catalogRoute + "/list", null);
-        Assert.Equal(4, listing.Templates.Count);
+        Assert.Equal(7, listing.Templates.Count);
         Assert.All(listing.Templates, entry => Assert.True(entry.Shipped));
-        var starter = Assert.Single(listing.Templates, entry => entry.Template == new TeamTemplateRef(id, 1));
+        var starter = Assert.Single(listing.Templates, entry => entry.Template == new TeamTemplateRef(id, version));
         Assert.Equal(name, starter.Name);
         Assert.False(string.IsNullOrWhiteSpace(starter.Purpose));
         Assert.Equal(expectedTitles, starter.Roles);

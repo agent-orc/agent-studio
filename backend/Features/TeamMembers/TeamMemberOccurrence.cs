@@ -72,6 +72,28 @@ public sealed record TeamMemberGroundsV1(int SchemaVersion, string OccurrenceKey
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DesignWalkGrounds? DesignWalk { get; init; }
     public IReadOnlyList<TeamMemberManagerGroundItemV1> ManagerItems { get; init; } = [];
+    /// <summary>AGT-5140: the deploy knowledge files a Release manager works from, one per project.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<TeamMemberDeployKnowledgeV1>? DeployKnowledge { get; init; }
+}
+
+/// <summary>
+/// One project's <c>.agents/deploy/RELEASE.md</c> as a Release manager's grounds
+/// carry it. <see cref="Content"/> is cut at <see cref="MaxContentChars"/>;
+/// <see cref="Digest"/> is always the digest of the whole file.
+/// </summary>
+public sealed record TeamMemberDeployKnowledgeV1(string Project, string Path, string Digest, string Content,
+    bool Truncated, IReadOnlyList<string> MissingSections)
+{
+    internal const int MaxContentChars = 12_000;
+
+    internal static TeamMemberDeployKnowledgeV1 From(string project, AgentStudio.Deploy.ReleaseKnowledge knowledge)
+    {
+        var content = knowledge.Content ?? "";
+        return new(project, knowledge.Path, knowledge.Digest ?? AgentStudio.Deploy.ReleaseKnowledgeFile.Digest(content),
+            content.Length > MaxContentChars ? content[..MaxContentChars] : content, content.Length > MaxContentChars,
+            knowledge.MissingSections);
+    }
 }
 public sealed record TeamMemberManagerGroundItemV1(string Id, string Kind, int Impact, int Urgency,
     double Confidence, int Floor, int Score, string TeamMemberId, string Fingerprint,
@@ -1333,6 +1355,19 @@ public sealed partial class TeamMemberOccurrenceService
         var deploymentHosting = receipt.RoleId == "deployment-hosting";
         if (deploymentHosting && _history is not null && activation.Operations.Contains(OperatorOperationIds.Observe))
             sources.AddRange(_history.DeploymentHostingSources(activation, allowed, windowStart, windowEnd));
+        // AGT-5140: the Release manager works from each project's deploy knowledge file.
+        var deployKnowledge = new Dictionary<string, TeamMemberDeployKnowledgeV1>(StringComparer.Ordinal);
+        if (ReleaseManagerRole.Is(activation) && TeamMemberGroundsPolicy.AllowsArea(activation, ReleaseManagerRole.KnowledgeArea)
+            && TeamMemberGroundsPolicy.PathAllowed(activation, AgentStudio.Deploy.ReleaseKnowledgeFile.Path))
+            foreach (var project in allowed)
+            {
+                var knowledge = AgentStudio.Deploy.ReleaseKnowledgeFile.Read(project.Id, project.RepositoryPath);
+                if (knowledge.Error is { } error)
+                    SilentCatch.Note(new IOException(error), "Release manager deploy knowledge could not be read.");
+                if (ReleaseManagerRole.KnowledgeSource(knowledge, project.DisplayName) is not { } source) continue;
+                sources.Add(source);
+                deployKnowledge[source.Ref] = TeamMemberDeployKnowledgeV1.From(project.DisplayName, knowledge);
+            }
         foreach (var fact in receipt.FactFloors)
             sources.Add(new(fact.Key, "typed-fact", null, 100,
                 "Verified trigger " + fact.Key + " (importance floor " + fact.Value + ")", true,
@@ -1507,6 +1542,8 @@ public sealed partial class TeamMemberOccurrenceService
             HistoryFrom = historyAllowed ? windowStart : null,
             HistoryTo = historyAllowed ? windowEnd : null,
             HistoryFigures = historyAllowed ? _reports.LatestFigureNames(receipt.WorkspaceId, receipt.InstanceId) : null,
+            DeployKnowledge = selected.Where(source => deployKnowledge.ContainsKey(source.Ref))
+                .Select(source => deployKnowledge[source.Ref]).ToArray() is { Length: > 0 } knowledgeFiles ? knowledgeFiles : null,
         };
     }
 
