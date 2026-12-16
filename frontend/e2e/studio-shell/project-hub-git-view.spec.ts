@@ -1,6 +1,8 @@
 import { test, expect, type Page } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
+import type { BranchRetentionWindows, BranchSweepSettings } from '../../src/app/features/git';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * Project Hub Git View (AGT-1807) — mocked full-stack drive.
@@ -8,7 +10,7 @@ import * as path from 'path';
  * The Project Hub exposes a dedicated, read-only Git View page: a grouped
  * branch / worktree tree on the left, and a commit graph with lazy diff
  * inspector on the right. This spec mounts the
- * Project Hub straight onto the `git` rail (persisted studio-tab state), with
+ * Project Hub straight onto the Git View route, with
  * every backend route mocked, and asserts each acceptance bullet:
  *   - the Git View rail is present in the Project Hub navigation and active;
  *   - the tree distinguishes main / develop / feature / task branches and lists
@@ -23,7 +25,6 @@ import * as path from 'path';
 
 const PROJECT = 'demo-project';
 const REPO_PATH = 'C:/repo/demo-project';
-const HUB_TAB_KEY = `hub:${PROJECT}`;
 const BOOT_TIMEOUT = 60_000;
 
 const COMMIT_SHA = 'c'.repeat(40);
@@ -127,10 +128,8 @@ async function installRoutes(page: Page): Promise<void> {
 
   // Catch-all first (returns []); specific routes registered afterwards win.
   await page.route('**/api/**', r => r.fulfill(json([])).catch(() => { /* late */ }));
+  await stubMockedStudioSession(page, { projectName: PROJECT, storagePath: REPO_PATH, workspaces: true });
   await page.route('**/api/runner/orchestrator-feed**', r => r.fulfill(json({ entries: [], generatedAtUtc: '2026-07-31T00:00:00Z' })));
-  await page.route('**/api/v1/studio/auth/status', r => r.fulfill(json({
-    profile: 'local', bootstrapRequired: false, authenticated: true, user: null,
-  })));
   await page.route(/\/api\/v1\/studio\/board/, r => r.fulfill(json(EMPTY_GROUPED)));
   await page.route(/\/api\/(?:jobs|tasks)(\?|$)/, r => r.fulfill(json([])));
   await page.route('**/api/watch-paths**', r => r.fulfill(json([{ name: PROJECT, path: REPO_PATH, rootPath: REPO_PATH, repositoryPath: REPO_PATH }])));
@@ -140,11 +139,15 @@ async function installRoutes(page: Page): Promise<void> {
   await page.route('**/api/cli/usage**', r => r.fulfill(json({ items: [] })));
   await page.route('**/api/cli/quota**', r => r.fulfill(json({ ttlSeconds: 600, snapshots: [] })));
   await page.route('**/api/git/summary**', r => r.fulfill(json([])));
-  await page.route('**/api/git/branch-sweep/settings**', r => r.fulfill(json({ project: PROJECT, mode: 'report-only', windows: {}, defaults: {} })));
+  const windows: BranchRetentionWindows = {
+    taskDays: 7, salvageDays: 14, quarantineDays: 30, abandonedDays: 90, resultDays: 30,
+  };
+  const settings: BranchSweepSettings = { project: PROJECT, mode: 'report-only', windows, defaults: windows };
+  await page.route('**/api/git/branch-sweep/settings**', r => r.fulfill(json(settings)));
   await page.route('**/api/git/branch-sweep/latest**', r => r.fulfill(json({
     project: PROJECT, repositoryPath: REPO_PATH, mode: 'report-only',
     startedAtUtc: '2026-09-18T10:00:00Z', completedAtUtc: '2026-09-18T10:00:01Z',
-    windows: { taskDays: 7, salvageDays: 14, quarantineDays: 30, abandonedDays: 90 },
+    windows,
     refsBefore: 1, refsAfter: 1,
     totals: [{ class: 'quarantine', total: 1, eligible: 1, kept: 1, deleted: 0 }],
     ageHistogram: [{ label: '365+ days', refs: 1 }],
@@ -182,20 +185,8 @@ async function installRoutes(page: Page): Promise<void> {
   });
 }
 
-/** Seed a persisted Project Hub tab pinned to the git rail, then reload. */
 async function openHubOnGit(page: Page): Promise<void> {
-  await page.evaluate(({ tabKey, project }) => {
-    localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
-      v: 1,
-      tabs: [
-        { kind: 'board', projectName: '__all__' },
-        { kind: 'hub', projectName: project, section: 'git' },
-      ],
-      activeKey: tabKey,
-    }));
-    history.replaceState(null, '', '/');
-  }, { tabKey: HUB_TAB_KEY, project: PROJECT });
-  await page.reload({ waitUntil: 'domcontentloaded', timeout: BOOT_TIMEOUT });
+  await page.goto('/#/projects/PROJ-001/git', { waitUntil: 'domcontentloaded', timeout: BOOT_TIMEOUT });
   await expect(page.getByTestId('app-root')).toBeVisible({ timeout: BOOT_TIMEOUT });
 }
 
@@ -210,9 +201,6 @@ test.describe('Project Hub · Git View (mocked)', () => {
 
   test('opens from the Project Hub rail, browses the tree, and renders a commit diff', async ({ page }, testInfo) => {
     await installRoutes(page);
-    await page.goto('/');
-    await expect(page.getByTestId('app-root')).toBeVisible({ timeout: BOOT_TIMEOUT });
-
     await openHubOnGit(page);
 
     // The Project Hub is open on the Git View rail.
@@ -321,8 +309,6 @@ test.describe('Project Hub · Git View (mocked)', () => {
     // 1280px content cap — that is the only regime where the cap would bite.
     await page.setViewportSize({ width: 2000, height: 1000 });
     await installRoutes(page);
-    await page.goto('/');
-    await expect(page.getByTestId('app-root')).toBeVisible({ timeout: BOOT_TIMEOUT });
     await openHubOnGit(page);
 
     const panel = page.getByTestId('project-shell-panel-git');
@@ -352,8 +338,6 @@ test.describe('Project Hub · Git View (mocked)', () => {
       const phase = process.env['GIT_VIEW_EVIDENCE_PHASE'] === 'before' ? 'before' : 'after';
       await page.setViewportSize({ width, height: 900 });
       await installRoutes(page);
-      await page.goto('/', { waitUntil: 'domcontentloaded', timeout: BOOT_TIMEOUT });
-      await expect(page.getByTestId('app-root')).toBeVisible({ timeout: BOOT_TIMEOUT });
       await openHubOnGit(page);
 
       const panel = page.getByTestId('project-git-panel');

@@ -181,6 +181,9 @@ public sealed partial class TaskIntegrationStatusService
     internal Dictionary<string, TaskIntegrationStatus> BuildProjectionLookup(IReadOnlyCollection<TaskInfo> jobs)
         => BuildLookupCore(jobs, deliveredOnly: true, memoizeVerification: true);
 
+    internal Dictionary<string, TaskIntegrationStatus> ReadForBranchRetention(IReadOnlyCollection<TaskInfo> jobs)
+        => BuildLookupCore(jobs, deliveredOnly: true, allowRefRefresh: false, deferRemoteBaseCheck: true);
+
     /// <summary>
     /// Computes the completion verdict for one card regardless of its source lane.
     /// Board projection uses the same lane filter through <see cref="BuildProjectionLookup"/>.

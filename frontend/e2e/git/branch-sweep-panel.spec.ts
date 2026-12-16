@@ -1,6 +1,10 @@
 import { test, expect, type Page } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import type {
+  BranchRetentionWindows, BranchSweepCandidate, BranchSweepReport, BranchSweepSettings,
+} from '../../src/app/features/git';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * AGT-2794 stale-branch sweep panel in Project Hub - Git.
@@ -15,8 +19,12 @@ import * as path from 'node:path';
 
 const PROJECT = 'demo-project';
 const REPO_PATH = '/repo/demo-project';
-const HUB_TAB_KEY = `hub:${PROJECT}`;
 const BOOT_TIMEOUT = 60_000;
+const WINDOWS: BranchRetentionWindows = {
+  taskDays: 7, salvageDays: 14, quarantineDays: 30, abandonedDays: 90, resultDays: 30,
+};
+const AGED_RESULT = 'agent-studio/results/run_aged/fence-1/result';
+const PENDING_RESULT = 'agent-studio/results/run_pending/fence-1/result';
 
 const EMPTY_GROUPED = {
   backlog: [], preparation: [], orchestratorPrep: [], ready: [], progress: [],
@@ -37,24 +45,9 @@ const INVENTORY = {
   error: null,
 };
 
-interface Candidate {
-  ref: string;
-  class: string;
-  taskKey: string | null;
-  taskState: string | null;
-  tipSha: string;
-  tipShortSha: string;
-  tipCommittedAtUtc: string;
-  ageDays: number;
-  containedInMain: boolean;
-  containedInDevelop: boolean;
-  referencedByOpenCard: boolean;
-  decision: string;
-  eligible: boolean;
-  reason: string;
-}
-
-function candidate(index: number, eligible: boolean, overrides: Partial<Candidate> = {}): Candidate {
+function candidate(
+  index: number, eligible: boolean, overrides: Partial<BranchSweepCandidate> = {},
+): BranchSweepCandidate {
   const sha = index.toString(16).padStart(40, '0');
   return {
     ref: `task/DEM-${index}`,
@@ -63,7 +56,7 @@ function candidate(index: number, eligible: boolean, overrides: Partial<Candidat
     taskState: eligible ? '7-archive' : '3-progress',
     tipSha: sha,
     tipShortSha: sha.slice(0, 7),
-    tipCommittedAtUtc: '2025-06-01T00:00:00Z',
+    tipCommittedAtUtc: '2025-08-10T12:00:00Z',
     ageDays: 400,
     containedInMain: eligible,
     containedInDevelop: eligible,
@@ -77,34 +70,39 @@ function candidate(index: number, eligible: boolean, overrides: Partial<Candidat
   };
 }
 
-/**
- * Two refs the policy keeps followed by 250 eligible ones (three batches), in
- * the ordinal ref order the backend reports.
- */
-const CANDIDATES: Candidate[] = [
-  candidate(901, false, {
-    ref: 'main', class: 'protected', taskKey: null, taskState: null,
-    decision: 'UnsupportedNamespace', reason: 'Branch is outside managed namespaces.',
+// Two refs the policy keeps and 250 eligible refs, enough for three batches.
+const CANDIDATES: BranchSweepCandidate[] = [
+  candidate(1, true, {
+    ref: AGED_RESULT, class: 'results', taskState: '6-completed', ageDays: 60,
+    tipCommittedAtUtc: '2026-07-16T12:00:00Z', containedInMain: false, containedInDevelop: false,
+    decision: 'ResultRefAged', reason: 'Result of DEM-1 (6-completed) passed the result retention window.',
   }),
-  candidate(900, false),
-  ...Array.from({ length: 250 }, (_, index) => candidate(index + 1, true)),
+  candidate(900, false, {
+    ref: PENDING_RESULT, class: 'results', taskState: '6-completed', ageDays: 60,
+    tipCommittedAtUtc: '2026-07-16T12:00:00Z',
+    decision: 'ResultRefPending', reason: 'Latest delivery of DEM-900 (6-completed) is pending integration.',
+  }),
+  candidate(901, false, {
+    ref: 'main', class: 'protected', taskKey: null, taskState: null, containedInMain: true,
+    decision: 'UnsupportedNamespace', reason: 'Branch is protected or outside managed namespaces.',
+  }),
+  ...Array.from({ length: 249 }, (_, index) => candidate(index + 2, true)),
 ];
 
-function report(mode: 'report-only' | 'reclaim' = 'report-only') {
-  const eligible = CANDIDATES.filter(c => c.eligible).length;
+function report(): BranchSweepReport {
   return {
     project: PROJECT,
     repositoryPath: REPO_PATH,
-    mode,
+    mode: 'report-only',
     startedAtUtc: '2026-09-14T12:00:00Z',
     completedAtUtc: '2026-09-14T12:00:07Z',
-    windows: { taskDays: 7, salvageDays: 14, quarantineDays: 30, abandonedDays: 90 },
+    windows: WINDOWS,
     refsBefore: CANDIDATES.length,
     refsAfter: CANDIDATES.length,
-    totals: [
-      { class: 'task', total: CANDIDATES.length - 1, eligible, kept: CANDIDATES.length - 1, deleted: 0 },
-      { class: 'protected', total: 1, eligible: 0, kept: 1, deleted: 0 },
-    ],
+    totals: (['task', 'results', 'protected'] as const).map(refClass => {
+      const refs = CANDIDATES.filter(c => c.class === refClass);
+      return { class: refClass, total: refs.length, eligible: refs.filter(c => c.eligible).length, kept: refs.length, deleted: 0 };
+    }),
     ageHistogram: [
       { label: '30-89 days', refs: 2 },
       { label: '365+ days', refs: CANDIDATES.length - 2 },
@@ -138,7 +136,7 @@ async function installRoutes(page: Page, gate: ExecuteGate): Promise<void> {
   const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
 
   await page.route('**/api/**', r => r.fulfill(json([])).catch(() => { /* late */ }));
-  await page.route('**/api/v1/studio/auth/status', r => r.fulfill(json({ profile: 'local', bootstrapRequired: false, authenticated: true, user: null })));
+  await stubMockedStudioSession(page, { projectName: PROJECT, storagePath: REPO_PATH, workspaces: true });
   await page.route('**/api/runner/orchestrator-feed**', r => r.fulfill(json({ entries: [], generatedAtUtc: '2026-09-14T12:00:00Z' })));
   await page.route(/\/api\/v1\/studio\/board/, r => r.fulfill(json(EMPTY_GROUPED)));
   await page.route(/\/api\/(?:jobs|tasks)(\?|$)/, r => r.fulfill(json([])));
@@ -147,11 +145,8 @@ async function installRoutes(page: Page, gate: ExecuteGate): Promise<void> {
   await page.route(/\/api\/v1\/studio\/runner\/status(\?|$)/, r => r.fulfill(json({ projects: {} })));
   await page.route('**/api/clients', r => r.fulfill(json([])));
   await page.route('**/api/git/inventory**', r => r.fulfill(json(INVENTORY)));
-  await page.route('**/api/git/branch-sweep/settings**', r => r.fulfill(json({
-    project: PROJECT, mode: 'report-only',
-    windows: { taskDays: 7, salvageDays: 14, quarantineDays: 30, abandonedDays: 90 },
-    defaults: { taskDays: 7, salvageDays: 14, quarantineDays: 30, abandonedDays: 90 },
-  })));
+  const settings: BranchSweepSettings = { project: PROJECT, mode: 'report-only', windows: WINDOWS, defaults: WINDOWS };
+  await page.route('**/api/git/branch-sweep/settings**', r => r.fulfill(json(settings)));
   await page.route('**/api/git/branch-sweep/latest**', r => r.fulfill(json(report())));
   await page.route('**/api/git/branch-sweep/plan**', r => r.fulfill(json(report())));
   await page.route('**/api/git/branch-sweep/execute**', async r => {
@@ -183,15 +178,7 @@ async function suppressErrorDialog(page: Page): Promise<void> {
 }
 
 async function openHubOnGit(page: Page): Promise<void> {
-  await page.evaluate(({ tabKey, project }) => {
-    localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
-      v: 1,
-      tabs: [{ kind: 'board', projectName: '__all__' }, { kind: 'hub', projectName: project, section: 'git' }],
-      activeKey: tabKey,
-    }));
-    history.replaceState(null, '', '/');
-  }, { tabKey: HUB_TAB_KEY, project: PROJECT });
-  await page.reload();
+  await page.goto('/#/projects/PROJ-001/git', { waitUntil: 'domcontentloaded', timeout: BOOT_TIMEOUT });
   await expect(page.getByTestId('app-root')).toBeVisible({ timeout: BOOT_TIMEOUT });
   await expect(page.getByTestId('project-git-panel')).toBeVisible({ timeout: 20_000 });
 }
@@ -225,8 +212,6 @@ test.describe('AGT-2794 stale-branch sweep panel (mocked)', () => {
   test('opens on the stored report and only offers policy-eligible refs', async ({ page }, testInfo) => {
     await suppressErrorDialog(page);
     await installRoutes(page, new ExecuteGate());
-    await page.goto('/');
-    await expect(page.getByTestId('app-root')).toBeVisible({ timeout: BOOT_TIMEOUT });
     await openHubOnGit(page);
 
     const panel = page.getByTestId('branch-sweep');
@@ -245,10 +230,15 @@ test.describe('AGT-2794 stale-branch sweep panel (mocked)', () => {
     // Only eligible refs are listed by default, and the kept ones are not
     // selectable when the full list is shown.
     await expect(panel.locator('[data-testid="branch-sweep-candidates"] li')).toHaveCount(200);
+    const pendingResult = panel.getByRole('checkbox', { name: `Select ${PENDING_RESULT}` });
+    await expect(panel.getByRole('checkbox', { name: `Select ${AGED_RESULT}` })).toBeEnabled();
+    await expect(pendingResult).toHaveCount(0);
     await panel.getByRole('button', { name: 'Show every ref' }).click();
+    await expect(pendingResult).toBeDisabled();
     await expect(panel.getByRole('checkbox', { name: 'Select main' })).toBeDisabled();
 
     // R5: the surface has to hold in both themes, so both are captured.
+    await pendingResult.scrollIntoViewIfNeeded();
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
       await expect(page.locator('html')).toHaveAttribute('data-studio-theme', theme);
@@ -260,8 +250,6 @@ test.describe('AGT-2794 stale-branch sweep panel (mocked)', () => {
     const gate = new ExecuteGate();
     await suppressErrorDialog(page);
     await installRoutes(page, gate);
-    await page.goto('/');
-    await expect(page.getByTestId('app-root')).toBeVisible({ timeout: BOOT_TIMEOUT });
     await openHubOnGit(page);
 
     const panel = page.getByTestId('branch-sweep');

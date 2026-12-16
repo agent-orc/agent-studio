@@ -5737,55 +5737,20 @@ public partial class GitService : IApiBudgetedCache
         return list;
     }
 
-    /// <summary>
-    /// Fully-qualified names of the refs under <paramref name="pattern"/> whose
-    /// tip is contained in <paramref name="commit"/>
-    /// (<c>git for-each-ref --merged</c>). One process answers the containment
-    /// question for every ref at once; the stale-branch sweep classifies
-    /// thousands of refs per repository and cannot afford a
-    /// <c>merge-base --is-ancestor</c> spawn per ref per protected branch.
-    /// Returns an empty set when the repo, pattern, or commit is unusable.
-    /// </summary>
-    public IReadOnlySet<string> ListRefNamesMergedInto(string repoRoot, string pattern, string commit)
-    {
-        if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot))
-            return new HashSet<string>(StringComparer.Ordinal);
-        if (!IsLikelyRefPattern(pattern) || !IsLikelyShaOrRef(commit))
-            return new HashSet<string>(StringComparer.Ordinal);
-
-        var (output, _, code) = ReadMergedRefs(repoRoot, commit, "%(refname)", pattern);
-        var names = new HashSet<string>(StringComparer.Ordinal);
-        if (code != 0 || string.IsNullOrWhiteSpace(output)) return names;
-        foreach (var raw in output.Replace("\r\n", "\n").Split('\n'))
-        {
-            var name = raw.Trim();
-            if (name.Length > 0) names.Add(name);
-        }
-        return names;
-    }
-
     internal IReadOnlySet<string> ListBranchTipsMergedInto(string repoRoot, string commit)
     {
         var tips = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (!IsLikelyShaOrRef(commit)) return tips;
 
-        var (output, _, code) = ReadMergedRefs(
-            repoRoot, commit, "%(objectname) %(refname)", "refs/heads", "refs/remotes/origin");
+        var (output, _, code) = RunGitArgs(repoRoot, "for-each-ref", $"--merged={commit}",
+            "--format=%(objectname)", "refs/heads", "refs/remotes/origin");
         if (code != 0) return tips;
 
         // Membership is by the observed tip, even if a ref with the same name moves.
-        foreach (var line in output.Split('\n'))
-        {
-            var separator = line.IndexOf(' ');
-            if (separator > 0) tips.Add(line[..separator]);
-        }
+        tips.UnionWith(output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
 
         return tips;
     }
-
-    private (string Out, string Err, int Code) ReadMergedRefs(
-        string repoRoot, string commit, string format, params string[] patterns)
-        => RunGitArgs(repoRoot, ["for-each-ref", $"--merged={commit}", $"--format={format}", .. patterns]);
 
     /// <summary>
     /// Typed <c>git worktree list --porcelain</c> for a repo root, reusing
