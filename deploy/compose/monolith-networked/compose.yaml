@@ -114,7 +114,7 @@ services:
       Backup__Sources__quality-data__Optional: 'true'
       Backup__Sources__quality-registry__Path: /run/backup-sources/quality-registry
       Backup__Sources__quality-registry__Optional: 'true'
-      # Off-host copy: none, sftp, s3 or directory (with compose.backup-mount.yaml).
+      # Off-host copy: none, rclone, sftp, s3 or directory (with compose.backup-mount.yaml).
       Backup__Target__Kind: ${STUDIO_BACKUP_TARGET:-none}
       Backup__Target__Host: ${STUDIO_BACKUP_SFTP_HOST:-}
       Backup__Target__Port: ${STUDIO_BACKUP_SFTP_PORT:-22}
@@ -130,6 +130,10 @@ services:
       Backup__Target__AccessKeyIdFile: /run/backup-target/s3-access-key-id
       Backup__Target__SecretAccessKeyFile: /run/backup-target/s3-secret-access-key
       Backup__Target__Directory: /mnt/studio-backup-target
+      Backup__Target__RcloneRemotes: ${STUDIO_BACKUP_RCLONE_REMOTES:-}
+      Backup__Target__RcloneConfigFile: /run/backup-target/rclone.conf
+      Backup__Target__RcloneKeepDays: ${STUDIO_BACKUP_RCLONE_KEEP_DAYS:-14}
+      Backup__Target__RcloneKeepWeeks: ${STUDIO_BACKUP_RCLONE_KEEP_WEEKS:-8}
     volumes:
       - ${STUDIO_SECRETS_KEY_FILE:?Run setup.sh or set STUDIO_SECRETS_KEY_FILE}:/run/secrets/studio-secrets.kek:ro
       - ${STUDIO_DATA_DIR:?Run setup.sh}/workspace:/data/workspace

@@ -106,6 +106,10 @@ Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH
 | <code>Backup:Target:PathStyle</code> | <code>true</code> | <code>true</code> | Default | Default | [BackupOptions.cs](../../backend/Features/Management/Backups/BackupOptions.cs) |
 | <code>Backup:Target:Port</code> | <code>22</code> | <code>22</code> | Default | Default | [BackupOptions.cs](../../backend/Features/Management/Backups/BackupOptions.cs) |
 | <code>Backup:Target:Prefix</code> | unset | <code>""</code> | Default | Default | Deployment files above |
+| <code>Backup:Target:RcloneConfigFile</code> | unset | <code>/run/backup-target/rclone.conf</code> | Default | Default | Deployment files above |
+| <code>Backup:Target:RcloneKeepDays</code> | <code>14</code> | <code>14</code> | Default | Default | [BackupOptions.cs](../../backend/Features/Management/Backups/BackupOptions.cs) |
+| <code>Backup:Target:RcloneKeepWeeks</code> | <code>8</code> | <code>8</code> | Default | Default | [BackupOptions.cs](../../backend/Features/Management/Backups/BackupOptions.cs) |
+| <code>Backup:Target:RcloneRemotes</code> | unset | <code>""</code> | Default | Default | Deployment files above |
 | <code>Backup:Target:Region</code> | unset | <code>us-east-1</code> | Default | Default | Deployment files above |
 | <code>Backup:Target:SecretAccessKeyFile</code> | unset | <code>/run/backup-target/s3-secret-access-key</code> | Default | Default | Deployment files above |
 | <code>Backup:Target:User</code> | unset | <code>""</code> | Default | Default | Deployment files above |

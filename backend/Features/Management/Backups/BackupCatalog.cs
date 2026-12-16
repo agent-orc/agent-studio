@@ -41,6 +41,9 @@ public sealed record BackupState(BackupRunRecord? LastRun, BackupRunRecord? Last
 public sealed class BackupCatalog(string directory)
 {
     public const string ArchiveSuffix = ".tar.gz.sbk";
+    internal const string IdPrefix = "studio-backup-";
+    internal const string IdDateFormat = "yyyyMMdd'T'HHmmss'Z'";
+    internal const int IdNonceBytes = 3;
     private const string StateFile = "backup-state.json";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
