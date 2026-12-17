@@ -263,6 +263,42 @@ Expect a join plan with the server and token file path, then the
 installation message. From runner-01, wait for the second member to be
 Ready and promoted to an etcd voter before proceeding.
 
+On runner-01, install the upstream etcdctl 3.7.1 client, matching the etcd
+version embedded in the pinned k3s release. The native gRPC client works
+with the k3s etcd endpoint and its existing client TLS credentials.
+
+```bash
+(
+set -euo pipefail
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+cd "$scratch"
+archive=etcd-v3.7.1-linux-amd64.tar.gz
+curl -fsSLO "https://github.com/etcd-io/etcd/releases/download/v3.7.1/$archive"
+printf '%s  %s\n' e8cd3fa8064c98137c5dbd78b76f969417ace84efb83c481041d7a52ffdd8fb9 "$archive" | sha256sum -c -
+tar -xzf "$archive" etcd-v3.7.1-linux-amd64/etcdctl
+sudo install -m 0755 etcd-v3.7.1-linux-amd64/etcdctl /usr/local/bin/etcdctl
+)
+/usr/local/bin/etcdctl version
+```
+
+Expect the archive checksum to report `OK` and the client version to report
+`3.7.1`. Before adding the Web-VM, check both node readiness and etcd membership.
+
+```bash
+sudo k3s kubectl get nodes -o wide
+ETCD_TLS=/var/lib/rancher/k3s/server/tls/etcd
+sudo /usr/local/bin/etcdctl --endpoints=https://127.0.0.1:2379 \
+  --cacert="$ETCD_TLS/server-ca.crt" --cert="$ETCD_TLS/client.crt" \
+  --key="$ETCD_TLS/client.key" --dial-timeout=5s --command-timeout=15s \
+  member list --write-out=table
+```
+
+Expect two Ready nodes with the etcd role and two named rows in the member
+table, each with `STATUS` equal to `started` and `IS LEARNER` equal to `false`.
+Proceed only when both checks succeed. A failed membership query or a learner
+row means the voter gate has not passed.
+
 On the Web-VM, use the vote role so the node registers with a
 `NoSchedule` taint.
 
@@ -276,23 +312,17 @@ sudo deploy/k8s/hosting/install --apply --role vote \
 ```
 
 Expect the same output with the Web-VM taint in the preview. From runner-01,
-check Kubernetes readiness, the taint, application placement and the voters.
-Use the same checks after MemoWikis joins, expecting two members at that point.
+repeat the readiness and membership checks above, expecting three Ready nodes
+and three started, named voters with `IS LEARNER` equal to `false`. Then check
+the taint and application placement, setting `VOTE_NODE` to the Web-VM node name.
 
 ```bash
-sudo k3s kubectl get nodes -o wide
 sudo k3s kubectl get node "$VOTE_NODE" -o jsonpath='{.spec.taints}{"\n"}'
 sudo k3s kubectl -n hosting-sites get pods -o wide
 sudo k3s kubectl -n hosting-token-economy get pods -o wide
 sudo k3s kubectl -n hosting-family get pods -o wide
-ETCD_TLS=/var/lib/rancher/k3s/server/tls/etcd
-sudo curl -fsS --cacert "$ETCD_TLS/server-ca.crt" \
-  --cert "$ETCD_TLS/client.crt" --key "$ETCD_TLS/client.key" \
-  --json '{}' https://127.0.0.1:2379/v3/cluster/member/list
 ```
 
-Expect three Ready control-plane nodes with the etcd role and three started
-members in the response with names, peer URLs, and no `isLearner: true`.
 The Web-VM has `hosting.studio.io/vote-only=true:NoSchedule` and no
 application pods. Keep application manifests free of tolerations for that
 taint and leave pod placement to the scheduler. If a node fails to become
