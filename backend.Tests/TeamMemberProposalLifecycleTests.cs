@@ -160,6 +160,27 @@ public sealed class TeamMemberProposalLifecycleTests : IDisposable
         Assert.Equal("draft", fixture.Items.Find("main", item.Id)!.State);
     }
 
+    [Fact]
+    public void The_owner_accepts_an_environment_proposal_without_promoting_a_dossier_card()
+    {
+        var fixture = Build(TaskStates.HumanReview);
+        var item = fixture.Items.Upsert("main", PlatformRole.Id, PlatformRole.Id, "first", Draft() with
+        {
+            Kind = TeamMemberItemKinds.Proposal, Area = PlatformRole.Area,
+            DossierSection = null, DraftTitle = null, DraftPrompt = null,
+            EnvironmentPaths = ["clusters/hosting/infrastructure/k3s/upgrade.yaml"],
+        }, 0, Now);
+        var decision = new TeamMemberItemDecision("accepted");
+        Assert.Equal("platform-owner-approval-required", Assert.Throws<TeamMemberDecisionConflictException>(() =>
+            fixture.Lifecycle.Decide("main", item.Id, decision, Now, "manager", managerId: "manager")).Code);
+        Assert.Equal("draft", fixture.Items.Find("main", item.Id)?.State);
+        var accepted = fixture.Lifecycle.Decide("main", item.Id, decision, Now, "owner");
+        Assert.Equal("accepted", accepted.State);
+        Assert.Equal("owner", accepted.DecisionOutcome?.Actor);
+        Assert.Equal(item.EnvironmentPaths, accepted.EnvironmentPaths);
+        Assert.Null(accepted.PromotedTaskKey);
+    }
+
     private static TeamMemberItemDraftV1 Draft() => new(TeamMemberItemKinds.Finding, "Backup gap",
         "No off-host backup was found.", "Concept project", [new TeamMemberEvidenceV1("case:one", true)],
         4, 3, 0.8, "backup-gap", DossierSection: "plan", DraftTitle: "Add backup check",

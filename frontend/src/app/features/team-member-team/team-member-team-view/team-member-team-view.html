@@ -147,8 +147,10 @@
           <label>Kind <select [value]="kind()" (change)="kind.set($any($event.target).value)"><option value="all">All</option><option value="finding">Findings</option><option value="proposal">Proposals</option><option value="decision-request">Decision requests</option><option value="objection">Objections</option><option value="report-line">Report lines</option></select></label>
           <label>State <select [value]="state()" (change)="state.set($any($event.target).value)"><option value="open">Open</option><option value="all">All</option><option value="deferred">Deferred</option><option value="resolved">Resolved</option><option value="accepted">Accepted</option><option value="rejected">Rejected</option></select></label></div>
         <div class="team-list">@for (item of feed(); track item.id) {
-          <article class="team-item" [attr.data-testid]="'team-member-item-' + item.id" [class.team-item--critical]="isOpenTeamMemberItem(item) && item.importance >= 90">
-            <span class="team-importance">{{ item.importance }}</span><div><h2>{{ item.title }}</h2><p>{{ item.body }}</p><small>{{ item.kind }} · {{ item.state }} · Impact {{ item.impact }} · Urgency {{ item.urgency }} · Confidence {{ item.confidence }} · Floor {{ item.floor }}</small></div>
+          <article class="team-item" [attr.data-testid]="'team-member-item-' + item.id" [class.team-item--critical]="isOpenTeamMemberItem(item) && item.importance >= 90" [class.environment-item]="item.environmentPaths?.length">
+            <span class="team-importance">{{ item.importance }}</span><div><h2>{{ item.title }}</h2><p>{{ item.body }}</p>
+              <app-environment-proposal-paths [paths]="item.environmentPaths" />
+              <small><sui-status-indicator [tone]="teamMemberItemStateTone(item)" [label]="item.state | titlecase" [compact]="true" /> · {{ item.kind }} · Impact {{ item.impact }} · Urgency {{ item.urgency }} · Confidence {{ item.confidence }} · Floor {{ item.floor }}</small></div>
             @if (person.activation?.state !== 'retired' && item.kind === 'finding' && isOpenTeamMemberItem(item)) { <button type="button" [disabled]="!!busy()" (click)="decide(item, 'resolved')">Resolve</button> }
             @if (person.activation?.state !== 'retired' && installationOwner() && isOpenTeamMemberItem(item)
               && (item.kind === 'decision-request' || item.kind === 'objection')) {
@@ -172,8 +174,10 @@
         </div></article>
       } @empty { <p class="team-message">No reports yet.</p> }</div> }
       @case ('proposals') { <div class="team-list">@for (item of proposals(); track item.id) {
-        <article class="team-row"><div><h2>{{ item.title }}</h2><p>{{ item.body }}</p><small>{{ item.state }}@if (item.deferredUntilUtc) { until {{ item.deferredUntilUtc | date:'mediumDate' }} } · Importance {{ item.importance }} · Dossier {{ item.dossierKey }} {{ item.dossierSection }}</small></div>
-          @if (person.activation?.state !== 'retired' && isOpenTeamMemberItem(item)) {
+        <article class="team-row" [class.environment-item]="item.environmentPaths?.length" [attr.data-testid]="'team-member-proposal-' + item.id"><div><h2>{{ item.title }}</h2><p>{{ item.body }}</p>
+          <app-environment-proposal-paths [paths]="item.environmentPaths" />
+          <small><sui-status-indicator [tone]="teamMemberItemStateTone(item)" [label]="item.state | titlecase" [compact]="true" />@if (item.deferredUntilUtc) { until {{ item.deferredUntilUtc | date:'mediumDate' }} } · Importance {{ item.importance }}@if (item.dossierKey) { · Dossier {{ item.dossierKey }} {{ item.dossierSection }} }</small></div>
+          @if (person.activation?.state !== 'retired' && isOpenTeamMemberItem(item) && (item.roleId !== 'platform' || installationOwner())) {
           <div class="team-actions">
             <label>Reason <input #reason type="text" /></label>
             <button type="button" [disabled]="!!busy()" (click)="decide(item, 'accepted', reason.value)">Accept</button>
@@ -232,7 +236,9 @@
         </section>
         }
       }
-      @case ('charter') { <section class="team-charter"><h2>Charter</h2><p>{{ person.descriptor.charter }}</p><p>Agent role {{ person.activation?.roleId || person.id }} · Revision {{ person.activation?.descriptorRevision || person.revision }}</p>
+      @case ('charter') { <section class="team-charter">
+        <app-team-member-charter-summary [platform]="(person.activation?.roleId ?? person.id) === 'platform'" [charter]="person.descriptor.charter" [proposals]="proposals()" />
+        <p>Agent role {{ person.activation?.roleId || person.id }} · Revision {{ person.activation?.descriptorRevision || person.revision }}</p>
         @if (installationOwner() && person.activation?.instanceId && person.activation; as instance) {
           <app-team-member-name-form [name]="instance.name ?? instance.displayName ?? person.title"
             [busy]="!!busy()" (renamed)="renameTeamMember(instance, $event)" />

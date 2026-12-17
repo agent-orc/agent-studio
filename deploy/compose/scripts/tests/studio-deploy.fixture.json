@@ -1,0 +1,11 @@
+{
+  "fixture": {
+    "commit": "0123456789abcdef0123456789abcdef01234567",
+    "fromCommit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "version": "0.9.5",
+    "builds": {"images": "green", "runner": "green", "worker": "green"},
+    "verification": "green",
+    "gateState": {"pushWait": null, "pushWaits": [], "batches": []},
+    "laneLog": ""
+  }
+}
