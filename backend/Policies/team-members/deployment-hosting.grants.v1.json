@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "role": "deployment-hosting",
   "grants": [
-    { "operation": "observe", "tier": "T0", "target": "published AGT deploy, environment and preview evidence" },
+    { "operation": "observe", "tier": "T0", "target": "published AGT deploy, application health, application backup, application certificate and preview evidence" },
     { "operation": "team-member.item.publish", "tier": "T1", "target": "AGT workspace findings" },
     { "operation": "team-member.report.publish", "tier": "T1", "target": "daily AGT deployment and hosting report" },
-    { "operation": "team-member.proposal.draft", "tier": "T1", "target": "AGT environment repair proposals and draft cards" },
-    { "operation": "team-member.decision.request", "tier": "T1", "target": "Owner decisions for AGT deploys and repairs" }
+    { "operation": "team-member.proposal.draft", "tier": "T1", "target": "AGT application repair proposals and draft cards" },
+    { "operation": "team-member.decision.request", "tier": "T1", "target": "Owner decisions for AGT application repairs; deploy runs belong to the Release manager" }
   ]
 }

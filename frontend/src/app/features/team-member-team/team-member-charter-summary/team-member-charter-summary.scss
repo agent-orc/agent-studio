@@ -1,0 +1,23 @@
+@use '../team-controls' as team;
+
+h2 { @include team.section-heading; }
+h2:not(:first-child) { margin-top: var(--studio-spacing-5); }
+.duties {
+  display: grid;
+  gap: var(--studio-spacing-2);
+  margin: 0;
+  padding-inline-start: var(--studio-spacing-4);
+  line-height: 1.5;
+}
+.proposal-list {
+  margin: 0;
+  padding-inline-start: var(--studio-spacing-4);
+}
+.proposal-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+  color: var(--studio-text-muted);
+  font-size: var(--studio-font-size-sm);
+}

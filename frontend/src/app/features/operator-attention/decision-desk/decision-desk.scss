@@ -21,11 +21,10 @@
 }
 
 .desk-head {
-  justify-content: space-between;
-  padding: var(--studio-spacing-3) var(--studio-spacing-5);
+  justify-content: flex-end;
+  padding: var(--studio-spacing-2) var(--studio-spacing-5);
 }
 
-h1,
 h2,
 h3,
 h4,
@@ -36,7 +35,6 @@ dd {
   margin: 0;
 }
 
-h1,
 h2,
 h3,
 h4,
@@ -45,7 +43,6 @@ strong {
   font-weight: 600;
 }
 
-h1,
 .desk-sheet h2 {
   font-size: var(--studio-font-size-2xl);
   line-height: 1.3;
@@ -62,19 +59,6 @@ small { display: block; }
 time, code { font-variant-numeric: tabular-nums; }
 a { color: var(--studio-link-ink); }
 .muted, small, .question-meta, dt, .choice-tag { color: var(--studio-fg-muted); }
-
-.desk-heading {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: var(--studio-spacing-2);
-}
-
-.desk-lane-sum {
-  color: var(--studio-fg-muted);
-  font-size: var(--studio-font-size-sm);
-  font-variant-numeric: tabular-nums;
-}
 
 .desk-grid {
   display: grid;
@@ -136,7 +120,7 @@ select {
 .desk-recommendation sui-studio-icon { color: var(--studio-accent); }
 .desk-recommendation h3 { margin-block-end: var(--studio-spacing-1); color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); }
 
-.desk-history, .desk-coverage, .desk-head + .desk-state {
+.desk-history, .desk-coverage, :host > .desk-state {
   padding: var(--studio-spacing-3) var(--studio-spacing-5);
 }
 
@@ -197,7 +181,7 @@ select {
 }
 
 @media (max-width: 760px) {
-  .desk-head, .desk-coverage, .desk-history, .desk-head + .desk-state {
+  .desk-head, .desk-coverage, .desk-history, :host > .desk-state {
     padding-inline: var(--studio-spacing-3);
   }
 

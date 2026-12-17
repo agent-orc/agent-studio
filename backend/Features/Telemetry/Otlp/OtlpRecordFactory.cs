@@ -74,7 +74,8 @@ public sealed class OtlpLimitException(string message) : Exception(message);
 /// of work is charged to <see cref="Work"/>, which checks the cancellation
 /// token (request aborted or intake deadline passed) every few thousand units.</para>
 /// </summary>
-internal sealed class OtlpRecordFactory(OtlpLimits limits, long receivedUnixNano, CancellationToken cancellationToken = default)
+internal sealed class OtlpRecordFactory(OtlpLimits limits, long receivedUnixNano, CancellationToken cancellationToken = default,
+    bool routeByNamespace = false)
 {
     /// <summary>OTLP DataPointFlags.FLAG_NO_RECORDED_VALUE: a staleness marker, not a value.</summary>
     private const uint NoRecordedValue = 1;
@@ -202,13 +203,16 @@ internal sealed class OtlpRecordFactory(OtlpLimits limits, long receivedUnixNano
                 return;
             }
         }
-        var attributes = Merge(scope, point.Attributes);
+        var resourceNamespace = routeByNamespace
+            ? scope.Items.FirstOrDefault(item => item.Key == CollectorNamespaceRouting.NamespaceAttribute).Value
+            : null;
+        var attributes = Merge(scope, point.Attributes, preserveResourceNamespace: routeByNamespace);
         unit = OtlpAttributeBuilder.Truncate(unit, MaxUnitChars);
         Account(RecordBytes + StringBytes(name) + StringBytes(unit) + OwnBytes(attributes, point.Attributes));
         Store(StoredPointBytes + Encoding.UTF8.GetByteCount(name) + Encoding.UTF8.GetByteCount(unit) + attributes.JsonBytes);
         _metrics.Add(new MetricSample(name, unit, kind, temporality, attributes,
             point.TimeUnixNano == 0 ? receivedUnixNano : point.TimeUnixNano, point.StartTimeUnixNano,
-            value, count, Finite(point.Min), Finite(point.Max), isMonotonic));
+            value, count, Finite(point.Min), Finite(point.Max), isMonotonic) { ResourceNamespace = resourceNamespace });
         if (name == "http.server.request.duration" && kind == MetricKind.Histogram
             && point.BucketCounts.Count == point.ExplicitBounds.Count + 1
             && point.BucketCounts.Count is > 0 and <= 128
@@ -227,7 +231,8 @@ internal sealed class OtlpRecordFactory(OtlpLimits limits, long receivedUnixNano
                 Store(StoredPointBytes + Encoding.UTF8.GetByteCount(name) + Encoding.UTF8.GetByteCount(unit) + bucketAttributes.JsonBytes);
                 _metrics.Add(new MetricSample(name + ".bucket", unit, MetricKind.Sum, temporality,
                     bucketAttributes, point.TimeUnixNano == 0 ? receivedUnixNano : point.TimeUnixNano,
-                    point.StartTimeUnixNano, point.BucketCounts[index], 1, null, null, true));
+                    point.StartTimeUnixNano, point.BucketCounts[index], 1, null, null, true)
+                    { ResourceNamespace = resourceNamespace, DerivedFromDataPoint = true });
             }
         }
     }
@@ -291,11 +296,14 @@ internal sealed class OtlpRecordFactory(OtlpLimits limits, long receivedUnixNano
     /// The shared scope set itself when the record adds nothing to it (no
     /// attributes, or none that fit); otherwise a merged copy of references.
     /// </summary>
-    private TelemetryAttributes Merge(TelemetryAttributes scope, List<KeyValuePair<string, string>> own)
+    private TelemetryAttributes Merge(TelemetryAttributes scope, List<KeyValuePair<string, string>> own,
+        bool preserveResourceNamespace = false)
     {
         if (own.Count == 0) return scope;
         Charge(scope.Count + own.Count);
-        var builder = new OtlpAttributeBuilder(limits, scope).AddRange(own);
+        var builder = new OtlpAttributeBuilder(limits, scope);
+        foreach (var (key, value) in own)
+            if (!preserveResourceNamespace || key != CollectorNamespaceRouting.NamespaceAttribute) builder.Add(key, value);
         return builder.Changed ? builder.Build() : scope;
     }
 

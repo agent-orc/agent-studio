@@ -42,9 +42,9 @@ public sealed class GoalServiceTests : IDisposable
     }
 
     [Fact]
-    public void The_repository_seeds_guardrails_G1_to_G8_in_state_defined_with_proposed_thresholds()
+    public void Legacy_guardrails_G1_to_G8_load_in_state_defined_with_proposed_thresholds()
     {
-        var source = Path.Combine(RepositoryRoot.Find(), "docs", "goals");
+        var source = Path.Combine(AppContext.BaseDirectory, "Fixtures", "goals");
         var target = Path.Combine(_root, "docs", "goals");
         Directory.CreateDirectory(target);
         foreach (var file in Directory.EnumerateFiles(source, "*.json"))

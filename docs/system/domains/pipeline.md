@@ -3502,6 +3502,14 @@ comparison before Quality Studio's verdict contract can decide a review.
   keeps its own test stage until the project switches to post-merge checks
   (Dossier P7). The Owner picks the strategy on the project settings page or
   with `PUT /api/projects/{name}/testing` (`{"strategy":"fast"}`).
+- Integration checks compare package versions on both immutable sides of the
+  delivery diff (AGT-5147). A NuGet version change in a project or lock file
+  selects whole test projects through the generated direct and transitive
+  reference graph. An npm dependency change in a manifest or lock file selects
+  the package's whole test command. Shared props and unresolved package impact
+  require the declared full suite. Package verification takes precedence over
+  compile-only integration and reused compile evidence. The test selection
+  audit records each change as `package version changed: <package> <old> -> <new> in <file>`.
 - Fast coding reviews select against the immutable result and its merge base
   with the integration line, including on fix rounds. The .NET review scope
   keeps changed runnable test classes and `TypeTest` or `TypeTests` companions

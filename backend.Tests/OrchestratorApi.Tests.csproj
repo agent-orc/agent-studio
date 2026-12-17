@@ -41,6 +41,7 @@
     <None Include="Fixtures\quota\codex\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\pipeline-health\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\board-cards\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Fixtures\goals\*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\visual-design-rules\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\failure-intervention\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\cause-breaker\**\*" CopyToOutputDirectory="PreserveNewest" />

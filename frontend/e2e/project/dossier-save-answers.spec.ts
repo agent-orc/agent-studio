@@ -256,7 +256,7 @@ test.describe('AGT-3875 Dossier answers and action panels', () => {
 
         await answerAll(page);
         const inline = page.getByTestId('workbench-inline-decision-action');
-        await expect(inline.getByTestId('workbench-decision-answer-count')).toContainText('2 of 2 answered');
+        await expect(inline.getByTestId('workbench-decision-answer-count')).toContainText('2 of 2 chosen');
         await expect(inline.getByTestId('workbench-decision-answer-count')).toContainText('1 note');
         await expect(inline.getByTestId('workbench-decision-save-state')).toContainText('Not saved yet');
 
@@ -349,7 +349,7 @@ test.describe('AGT-3875 Dossier answers and action panels', () => {
     await expect(frame.locator('[data-studio-decision-comment]')).toHaveValue(NOTE);
     const inline = second.getByTestId('workbench-inline-decision-action');
     await expect(inline.getByTestId('workbench-decision-save-state')).toContainText('Not saved yet');
-    await expect(inline.getByTestId('workbench-decision-answer-count')).toContainText('2 of 2 answered');
+    await expect(inline.getByTestId('workbench-decision-answer-count')).toContainText('2 of 2 chosen');
 
     // Leaving the Dossier warns once; the draft stays in this browser.
     await openSidebarItem(second, 'documents');

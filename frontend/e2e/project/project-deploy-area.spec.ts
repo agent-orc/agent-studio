@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { ProjectEnvironments } from '../../src/app/models/project-overview.model';
 import { setTheme } from '../helpers/theme';
+import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
 import {
   ARTIFACT_A,
   ARTIFACT_B,
@@ -82,6 +83,9 @@ const HOST_ONLY = { status: MISSING, releases: MISSING, deployments: MISSING };
 async function mockApp(page: Page, deploy: DeployMocks, missingCheckout = false): Promise<void> {
   await page.route('**/api/**', route => route.fulfill(json([])).catch(() => undefined));
   await stubMockedStudioSession(page);
+  await page.route('**/api/projects/*/milestones*', route => route.fulfill(json(fixtureMilestoneList([]))));
+  await page.route('**/api/telemetry/collectors', route =>
+    route.fulfill(json({ activeClusters: [], mappings: [], unmapped: [] })));
   await page.route('**/hubs/v1/studio/negotiate**', route => route.fulfill(json({
     negotiateVersion: 1, connectionId: 'deploy-area-mock', connectionToken: 'deploy-area-mock',
     availableTransports: [{ transport: 'WebSockets', transferFormats: ['Text', 'Binary'] }],
@@ -609,7 +613,7 @@ test.describe('Project Deploy area (mocked)', () => {
       responseP50Ms: 24, responseP95Ms: 91, errorRate: 0.25, restarts: null, requests: 12,
       sessions: null, activeUsers: null, cpuCores: 0.4, cpuReservedCores: null,
       memoryBytes: 4096, memoryReservedBytes: null, diskBytes: 8192, diskReservedBytes: null,
-      networkBytes: null, topEndpoints: [{ path: '/orders', requests: 12 }], dailyUsage: [],
+      networkBytes: 1536, topEndpoints: [{ path: '/orders', requests: 12 }], dailyUsage: [],
       samples: [
         { at: '2026-10-19T09:00:00Z', responseP95Ms: 51, errorRate: 0, requests: 3, cpuCores: 0.2, memoryBytes: 3072, diskBytes: 7168 },
         { at: '2026-10-19T10:00:00Z', responseP95Ms: 91, errorRate: 0.25, requests: 9, cpuCores: 0.4, memoryBytes: 4096, diskBytes: 8192 },
@@ -632,7 +636,13 @@ test.describe('Project Deploy area (mocked)', () => {
     });
     await page.getByTestId('deploy-tab-operations').click();
     const operations = page.getByTestId('project-operations');
-    await expect(operations.getByTestId('operations-production')).toContainText('12');
+    for (const id of ['stage', 'production']) {
+      const row = operations.getByTestId('operations-' + id);
+      for (const figure of ['0.4 cores', '4,096 bytes', '8,192 bytes', '1,536 bytes']) {
+        await expect(row.getByText(figure, { exact: true })).toBeVisible();
+      }
+      await expect(row.getByText('Traffic', { exact: true })).toBeVisible();
+    }
     await expect(operations.getByRole('img', { name: /Response p95 trend/ })).toHaveCount(2);
     await operations.getByTestId('operations-search-logs').click();
     await operations.getByTestId('operations-more-logs').click();

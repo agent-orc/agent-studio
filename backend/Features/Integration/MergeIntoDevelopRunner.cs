@@ -1829,6 +1829,8 @@ public sealed partial class MergeIntoDevelopRunner
         var changedPaths = string.IsNullOrWhiteSpace(preMergeTip)
             ? null
             : ReadPublicationPaths(repoRoot, preMergeTip, gatedSha);
+        var packageVerification = PackageVersionChanges.Read(repoRoot, preMergeTip, gatedSha, changedPaths)
+            .RequiresVerification;
         var settings = ProjectSettingsFor(project);
         var postMergeMode = PostMergeModeService.Effective(_postMergeMode, project, settings)
             == IntegrationTestModes.PostMerge
@@ -1852,7 +1854,7 @@ public sealed partial class MergeIntoDevelopRunner
             && replayGate.Gate.TestedSha is { Length: > 0 } priorTestedSha
             && _git.GetCommitTree(repoRoot, priorTestedSha) is { Length: > 0 } priorTree
             && string.Equals(_git.GetCommitTree(repoRoot, gatedSha), priorTree, StringComparison.OrdinalIgnoreCase);
-        if (replayCovered && guardTree is null)
+        if (replayCovered && guardTree is null && !packageVerification)
         {
             var reused = replayGate!.Gate with
             {
@@ -1911,7 +1913,7 @@ public sealed partial class MergeIntoDevelopRunner
         // delivery merged onto an integration tip. The same tree on the same
         // tip stands on that verdict; anything else keeps the gate below.
         var perTask = DecidePerTaskVerdictReuse(repoRoot, integrationBranch, jobFolderPath, gatedSha, preMergeTip);
-        if (perTask.Reused && guardTree is null)
+        if (perTask.Reused && guardTree is null && !packageVerification)
         {
             var reused = new BuildTestGateResult(BuildTestGateVerdict.Ok, 0, 0, string.Empty,
                 "Reused the per-task gate verdict: " + perTask.Reason + ".", false, false)
@@ -1937,7 +1939,8 @@ public sealed partial class MergeIntoDevelopRunner
         }
 
         var postMergeLevel = postMergeMode
-            ? ResolvePostMergeLevel(repoRoot, jobFolderPath, preMergeTip, testingStrategy, result)
+            ? packageVerification ? TestExecutionLevels.WorkPackage
+                : ResolvePostMergeLevel(repoRoot, jobFolderPath, preMergeTip, testingStrategy, result)
             : null;
 
         // AGT-4020: a fast card that a post-merge train already compiled with
@@ -1976,9 +1979,10 @@ public sealed partial class MergeIntoDevelopRunner
         // The exact reviewed-tree proof can cover this final integration
         // candidate, including its build. Stricter suite reuse also checks
         // the integration tip and ancestry before skipping all commands.
-        var reuse = DecideGateReuse(
-            project, repoRoot, integrationBranch, jobFolderPath, gatedSha, preMergeTip, result,
-            postMergeLevel == TestExecutionLevels.CompileOnly);
+        var reuse = packageVerification
+            ? new IntegrationGateReuseDecision(IntegrationGateReuseState.FullGate, "Package versions require verification on the integration candidate.")
+            : DecideGateReuse(project, repoRoot, integrationBranch, jobFolderPath, gatedSha, preMergeTip, result,
+                postMergeLevel == TestExecutionLevels.CompileOnly);
 
         BuildTestGateResult gate;
         if (changedPaths is null)
@@ -2027,6 +2031,7 @@ public sealed partial class MergeIntoDevelopRunner
                     TestExecution = TestExecutionFor(project),
                     JobFolderPath = jobFolderPath,
                     SubjectRef = integrationBranch,
+                    DiffBaseSha = preMergeTip,
                     TimeoutBudgetSource = preDevelopTimeoutSource,
                     QueueWaitTimeout = _holdsBatchReservation.Value
                         ? BatchIntegrationReservationService.IntegrationGateQueueCap : null,
@@ -2034,7 +2039,8 @@ public sealed partial class MergeIntoDevelopRunner
                     CoveredRequirements = reuse.Reused ? reuse.CoveredRequirements : [],
                     IntegrationHandoff = handoff,
                     BackendGuardTree = guardTree,
-                    UseBackendGuardBuild = train is not null || replayCovered || perTask.Reused || reuse.Reused,
+                    UseBackendGuardBuild = !packageVerification
+                        && (train is not null || replayCovered || perTask.Reused || reuse.Reused),
                     OnMachineGateWaiting = IntegrationGateWaiting(jobFolderPath, project, jobId),
                     OnMachineGateAcquired = IntegrationGateAcquired(jobFolderPath, project, jobId),
                 },

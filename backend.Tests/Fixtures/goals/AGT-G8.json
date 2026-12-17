@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "key": "AGT-G8",
+  "type": "guardrail",
+  "title": "The docs are accurate",
+  "state": "defined",
+  "owner": "documentation-editor",
+  "contributors": [
+    "product-manager"
+  ],
+  "rank": 8,
+  "hardLimit": false,
+  "check": {
+    "what": "Age of open documentation drift findings",
+    "frequency": "weekly"
+  },
+  "threshold": {
+    "value": "No drift finding older than 14 days",
+    "status": "proposed"
+  },
+  "consequence": "The documentation editor opens a card that fixes the oldest drift first.",
+  "reviewDate": "2027-03-08",
+  "createdAt": "2026-12-08T12:00:00Z",
+  "history": [
+    {
+      "at": "2026-12-08T12:00:00Z",
+      "actor": "AGT-4768",
+      "reason": "Seeded from the Owner decision of 07.12.2026 (Dokumente und Ziele, E3 to E6); the threshold is a proposal for the Owner to confirm.",
+      "from": null,
+      "to": "defined"
+    }
+  ]
+}

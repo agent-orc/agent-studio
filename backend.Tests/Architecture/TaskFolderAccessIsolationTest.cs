@@ -84,6 +84,11 @@ public class TaskFolderAccessIsolationTest
             ["backend/Features/TaskAccess/TaskAccessService.cs"] =
                 "TaskAccess implementation: the one place that constructs lane folder paths.",
 
+            ["backend/Features/Telemetry/Intake/TelemetryBatchJournal.cs"] =
+                "Cleans only collector upload staging directories below the telemetry store's pending folder.",
+            ["backend/Features/Telemetry/Storage/TelemetryDurability.cs"] =
+                "Publishes collector upload groups by renaming a staging directory inside the telemetry journal.",
+
             ["backend/Features/Magazine/MagazineStore.cs"] =
                 "Expires generated usage report directories under the separate .magazine store.",
             ["backend/Features/Integration/WorkspaceArtifactPushQueue.cs"] =

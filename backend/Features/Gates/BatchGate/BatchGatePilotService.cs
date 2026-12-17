@@ -2725,8 +2725,8 @@ public sealed partial class BatchGatePilotService
     private BatchGateRunRecord NewRun(BatchGateManifest manifest, string sha,
         long fence, string repo, BuildProfile? profile)
     {
-        var commands = AtLevel(PlanCandidateCommands(repo, sha, profile, BatchSelectionPaths(manifest, repo, sha)),
-                BatchTestLevel(manifest, repo, sha))
+        var selection = PlanCandidateVerification(repo, manifest.BaseSha, sha, profile, BatchSelectionPaths(manifest, repo, sha));
+        var commands = AtLevel(selection, BatchTestLevel(manifest, repo, sha))
             .Select(command => command.Command).ToArray();
         return new BatchGateRunRecord(
             Guid.NewGuid().ToString("N"), manifest.BatchId,
@@ -2736,11 +2736,7 @@ public sealed partial class BatchGatePilotService
             Path.Combine(_store.BatchDirectory(manifest.BatchId), "gate-evidence.jsonl"));
     }
 
-    private IReadOnlyList<VerifyCommand> PlanCandidateCommands(string repo, string sha, BuildProfile? profile,
-        IReadOnlyList<string>? selectionPaths = null)
-        => PlanCandidateVerification(repo, sha, profile, selectionPaths).Commands;
-
-    private StagedVerifyPlan PlanCandidateVerification(string repo, string sha, BuildProfile? profile,
+    private StagedVerifyPlan PlanCandidateVerification(string repo, string baseSha, string sha, BuildProfile? profile,
         IReadOnlyList<string>? selectionPaths)
     {
         var inspection = Path.Combine(Path.GetTempPath(),
@@ -2751,6 +2747,15 @@ public sealed partial class BatchGatePilotService
         try
         {
             var plan = VerifyCommandPlanner.Plan(inspection, profile);
+            var packages = PackageVersionChanges.Read(repo, baseSha, sha, selectionPaths);
+            if (packages.RequiresVerification)
+            {
+                var selection = DeterministicTestScope.Plan(inspection, plan, selectionPaths, null, null,
+                    "batch-gate", TestExecutionLevels.WorkPackage, packageChanges: packages);
+                var prepare = AgentStudio.TaskServer.Contracts.ProjectDefinitionReader.ReadWorkspace(inspection)
+                    .Definition?.Commands.Prepare;
+                return string.IsNullOrWhiteSpace(prepare) ? selection : selection with { PreparationCommands = [prepare] };
+            }
             return ProjectAffectedVerifyPlanner.TryPlan(inspection, plan,
                 selectionPaths, "batch-gate", TestExecutionLevels.WorkPackage)
                 ?? new StagedVerifyPlan(plan.Commands, new TestSelectionAudit());
@@ -2906,9 +2911,9 @@ public sealed partial class BatchGatePilotService
         IReadOnlyList<BatchGatePendingRecord>? gated, string level, CancellationToken ct)
     {
         var settings = _settings.Get(project);
-        var selection = PlanCandidateVerification(repo, run.CandidateSha, settings.BuildProfile,
+        var selection = PlanCandidateVerification(repo, run.BaseSha, run.CandidateSha, settings.BuildProfile,
             BatchSelectionPaths(_store.ReadManifest(run.BatchId), repo, run.CandidateSha));
-        var verify = AtLevel(selection.Commands, level);
+        var verify = AtLevel(selection, level);
         if (selection.PreparationCommands is { } preparation)
             verify = preparation.Select(command => new VerifyCommand(VerifyEcosystem.Custom,
                 VerifyCommandKind.Build, "", command)).Concat(verify).ToArray();
@@ -2917,7 +2922,8 @@ public sealed partial class BatchGatePilotService
             Lane(member, "gate-token-acquired", level: level);
         var result = await claimed.RunAsync(_store.ReadManifest(run.BatchId), run, repo, verify,
             TimeSpan.FromMinutes(settings.BatchGate.GateTimeoutMinutes), ct).ConfigureAwait(false);
-        if (selection.Audit.Selector == AgentStudio.TaskServer.Contracts.ProjectTestSelectionPolicy.Selector)
+        if (selection.Audit.Selector is AgentStudio.TaskServer.Contracts.ProjectTestSelectionPolicy.Selector
+            or DeterministicTestScope.PackageImpactSelector)
         {
             var stepCommands = verify.Select((command, index) =>
                 (Id: $"{command.Kind.ToString().ToLowerInvariant()}-{index + 1}", command.Command))
@@ -2927,18 +2933,21 @@ public sealed partial class BatchGatePilotService
                 Processes = result.Processes.Select(process => process with
                 { Command = stepCommands.GetValueOrDefault(process.Command, process.Command) }).ToArray(),
             };
-            var attempted = selection.Audit.SuiteCommands.Where(suite => result.Processes.Any(process =>
-                process.LaunchError is null && process.Command == suite.Value)).Select(suite => suite.Key).ToArray();
+            var attemptedTests = verify.Where(command => command.Kind == VerifyCommandKind.Test && result.Processes.Any(process =>
+                process.LaunchError is null && process.Command == command.Command)).ToArray();
+            var attempted = selection.Audit.SuiteCommands.Where(suite => attemptedTests.Any(command =>
+                command.Command == suite.Value)).Select(suite => suite.Key).ToArray();
+            var attemptedDescriptions = attemptedTests.Select(TestSelectionPlanner.Describe).ToArray();
             var audit = DeterministicTestScope.WithDigest(selection with
             {
                 Audit = selection.Audit with
                 {
                     AttemptedSuites = attempted,
-                    AttemptedTestCommands = attempted.Select(id => selection.Audit.SuiteCommands[id]).ToArray(),
+                    AttemptedTestCommands = attemptedDescriptions,
                     FullSuiteRan = selection.Audit.Level == TestExecutionLevels.Full
-                        && selection.Audit.SelectedSuites.All(attempted.Contains),
+                        && selection.Audit.SelectedCommands.All(attemptedDescriptions.Contains),
                     OmittedTestCommands = selection.Audit.OmittedTestCommands.Concat(
-                        selection.Audit.SelectedSuites.Except(attempted).Select(id => selection.Audit.SuiteCommands[id])).ToArray(),
+                        selection.Audit.SelectedCommands.Except(attemptedDescriptions)).ToArray(),
                 },
             }).Audit;
             result = result with { TestSelection = audit, TestSelectionAuditDigest = audit.Digest };
@@ -3702,10 +3711,10 @@ public sealed partial class BatchGatePilotService
         }
     }
 
-    private static IReadOnlyList<VerifyCommand> AtLevel(IReadOnlyList<VerifyCommand> commands, string level)
-        => level == TestExecutionLevels.BuildOnly
-            ? commands.Where(command => command.Kind != VerifyCommandKind.Test).ToArray()
-            : commands;
+    private static IReadOnlyList<VerifyCommand> AtLevel(StagedVerifyPlan selection, string level)
+        => level == TestExecutionLevels.BuildOnly && selection.Audit.Selector != DeterministicTestScope.PackageImpactSelector
+            ? selection.Commands.Where(command => command.Kind != VerifyCommandKind.Test).ToArray()
+            : selection.Commands;
 
     private static string FallbackReleaseKey(BatchGatePendingRecord pending, string? containedInSha)
         => $"batch-fallback:{pending.ReviewAttemptId}:{containedInSha ?? pending.Subject.ResultSha}";

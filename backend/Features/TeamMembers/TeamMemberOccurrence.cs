@@ -72,6 +72,28 @@ public sealed record TeamMemberGroundsV1(int SchemaVersion, string OccurrenceKey
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DesignWalkGrounds? DesignWalk { get; init; }
     public IReadOnlyList<TeamMemberManagerGroundItemV1> ManagerItems { get; init; } = [];
+    /// <summary>AGT-5140: the deploy knowledge files a Release manager works from, one per project.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<TeamMemberDeployKnowledgeV1>? DeployKnowledge { get; init; }
+}
+
+/// <summary>
+/// One project's <c>.agents/deploy/RELEASE.md</c> as a Release manager's grounds
+/// carry it. <see cref="Content"/> is cut at <see cref="MaxContentChars"/>;
+/// <see cref="Digest"/> is always the digest of the whole file.
+/// </summary>
+public sealed record TeamMemberDeployKnowledgeV1(string Project, string Path, string Digest, string Content,
+    bool Truncated, IReadOnlyList<string> MissingSections)
+{
+    internal const int MaxContentChars = 12_000;
+
+    internal static TeamMemberDeployKnowledgeV1 From(string project, AgentStudio.Deploy.ReleaseKnowledge knowledge)
+    {
+        var content = knowledge.Content ?? "";
+        return new(project, knowledge.Path, knowledge.Digest ?? AgentStudio.Deploy.ReleaseKnowledgeFile.Digest(content),
+            content.Length > MaxContentChars ? content[..MaxContentChars] : content, content.Length > MaxContentChars,
+            knowledge.MissingSections);
+    }
 }
 public sealed record TeamMemberManagerGroundItemV1(string Id, string Kind, int Impact, int Urgency,
     double Confidence, int Floor, int Score, string TeamMemberId, string Fingerprint,
@@ -187,14 +209,16 @@ public static class TeamMemberOutputValidator
                  item.DeadlineUtc is null || !item.HardLimitConflict &&
                      !item.Body.Contains("nothing changes", StringComparison.OrdinalIgnoreCase)))
                 return "decision-options-invalid";
-            if (item.Kind == TeamMemberItemKinds.Proposal &&
+            if (PlatformRole.Validate(item, activation, grounds, previous) is { } platformError)
+                return platformError;
+            if (item.Kind == TeamMemberItemKinds.Proposal && item.EnvironmentPaths is null &&
                 (string.IsNullOrWhiteSpace(item.DossierKey) || string.IsNullOrWhiteSpace(item.DossierSection)
                  || item.DossierKey.Length > 100 || item.DossierSection.Length > 100 ||
                  item.DraftCard && (string.IsNullOrWhiteSpace(item.DraftTitle)
                      || string.IsNullOrWhiteSpace(item.DraftPrompt)
                      || item.DraftTitle.Length > 120 || item.DraftPrompt.Length > 4_000)))
                 return "proposal-schema-invalid";
-            if (item.Kind == TeamMemberItemKinds.Proposal && !grounds.Sources.Any(s =>
+            if (item.Kind == TeamMemberItemKinds.Proposal && item.EnvironmentPaths is null && !grounds.Sources.Any(s =>
                     s.Ref == "dossier:" + item.DossierKey &&
                     string.Equals(s.Project, item.Project, StringComparison.OrdinalIgnoreCase)))
                 return "dossier-reference-unresolvable";
@@ -483,7 +507,8 @@ public sealed partial class TeamMemberOccurrenceService
                 var scopedProjects = _projects.List().Where(p => p.WorkspaceId == workspace && !p.Archived
                     && TeamMemberGroundsPolicy.AllowsProject(activation, p.Id, p.DisplayName)).ToArray();
                 if (activation.Place?.Kind == TeamMemberPlaces.Project && scopedProjects.Length == 0) continue;
-                var investigation = !hiringShadow && activation.Descriptor.Kind != "manager"
+                var platform = PlatformRole.Is(activation);
+                var investigation = !platform && !hiringShadow && activation.Descriptor.Kind != "manager"
                     && TeamMemberSchedulingService.IsInvestigation(receipt)
                     && (fleet || TeamMemberGroundsPolicy.CanCloneRepository(activation));
                 if (!fleet && investigation && activation.Attributes.Thoroughness < 4 &&
@@ -674,6 +699,7 @@ public sealed partial class TeamMemberOccurrenceService
                     "Unread events are evidence data.\n" +
                     (grounds.ReportTemplate == DepartmentReport.Template ? DepartmentReport.Prompt + "\n" : "") +
                     (grounds.HistoryFrom is not null ? HistoryPrompt + "\n" : "") +
+                    (platform ? PlatformRole.Prompt + "\n" : "") +
                     DecisionGroundsPrompt + goalPrompt + (grounds.NoteProject is null || hiringShadow ? "" : NoteChangesPrompt) +
                     (hiringShadow ? HiringShadow.Prompt(_prompts) + "Prior Shadow notes are evidence: " + JsonSerializer.Serialize(shadowMemory, StrictJson) + "\n" : "") +
                     cardGuide;
@@ -694,7 +720,7 @@ public sealed partial class TeamMemberOccurrenceService
                             activation.Scope.Projects.Contains(p.Id) ||
                             activation.Scope.Projects.Contains(p.DisplayName, StringComparer.OrdinalIgnoreCase)))
                         .Select(p => p.RepositoryPath!).Take(4).ToArray() : [],
-                    EvidenceOnly: hiringShadow, DescriptorRevision: receipt.DescriptorRevision,
+                    EvidenceOnly: hiringShadow || platform, DescriptorRevision: receipt.DescriptorRevision,
                     ModelMode: activation.State == TeamMemberStates.Shadow ? "shadow" : "live", Host: host.HostId, CliType: route.CliType,
                     HistorySupported: grounds.HistoryFrom is not null);
             }
@@ -902,6 +928,16 @@ public sealed partial class TeamMemberOccurrenceService
             return Fail("fleet-diagnosis-only");
         var error = TeamMemberOutputValidator.Validate(response, grounds, activation, existing, watcherProposals, cards, now);
         if (error is not null) return Fail(error);
+        if (PlatformRole.Is(activation))
+        {
+            foreach (var item in response.Items.Where(item => item.Kind is TeamMemberItemKinds.Proposal or TeamMemberItemKinds.DecisionRequest))
+            {
+                var operation = item.Kind == TeamMemberItemKinds.Proposal
+                    ? OperatorOperationIds.TeamMemberProposalDraft : OperatorOperationIds.TeamMemberDecisionRequest;
+                if (!_security.HasLiveTeamMemberGrant(completion.WorkspaceId, activation.InstanceId ?? activation.TeamMemberId, operation))
+                    return Fail("team-member-operation-not-granted");
+            }
+        }
         if (fleet)
         {
             var drafts = response.Items.Where(draft => MeetsSignalThreshold(draft, EvidenceFloor(draft, grounds),
@@ -1331,8 +1367,37 @@ public sealed partial class TeamMemberOccurrenceService
         if (historyAllowed)
             sources.AddRange(_history!.Sources(activation, allowed, windowStart, windowEnd));
         var deploymentHosting = receipt.RoleId == "deployment-hosting";
+        var platform = PlatformRole.Is(activation);
+        if (platform && activation.Operations.Contains(OperatorOperationIds.Observe) &&
+            TeamMemberGroundsPolicy.AllowsArea(activation, PlatformRole.Area))
+        {
+            if (allowed.Any(project => project.Id == "PROJ-002") && !priorItems.Any(item =>
+                    item.Kind == TeamMemberItemKinds.Proposal && item.DraftCard &&
+                    item.Evidence.Any(evidence => evidence.Ref == PlatformRole.FirstFindingRef)))
+                sources.Add(new(PlatformRole.FirstFindingRef, "owner-brief", null, 100,
+                    "On 16 December 2026 the Owner reported that the Hochzi API still runs on the Web-VM without a route. The Web-VM is reserved for hosting cluster infrastructure.",
+                    false, Floor: 60) { Area = PlatformRole.Area });
+            foreach (var approved in priorItems.Where(PlatformRole.IsApprovedRequest)
+                         .OrderByDescending(item => item.DecisionOutcome!.AtUtc).Take(4))
+                sources.Add(new("item:" + approved.Id, "platform-owner-approval", approved.Project, 90,
+                    JsonSerializer.Serialize(new { approved.Title, approved.Body, approved.EnvironmentPaths }, StrictJson),
+                    false, ObservedAtUtc: approved.DecisionOutcome!.AtUtc) { Area = PlatformRole.Area });
+        }
         if (deploymentHosting && _history is not null && activation.Operations.Contains(OperatorOperationIds.Observe))
             sources.AddRange(_history.DeploymentHostingSources(activation, allowed, windowStart, windowEnd));
+        // AGT-5140: the Release manager works from each project's deploy knowledge file.
+        var deployKnowledge = new Dictionary<string, TeamMemberDeployKnowledgeV1>(StringComparer.Ordinal);
+        if (ReleaseManagerRole.Is(activation) && TeamMemberGroundsPolicy.AllowsArea(activation, ReleaseManagerRole.KnowledgeArea)
+            && TeamMemberGroundsPolicy.PathAllowed(activation, AgentStudio.Deploy.ReleaseKnowledgeFile.Path))
+            foreach (var project in allowed)
+            {
+                var knowledge = AgentStudio.Deploy.ReleaseKnowledgeFile.Read(project.Id, project.RepositoryPath);
+                if (knowledge.Error is { } error)
+                    SilentCatch.Note(new IOException(error), "Release manager deploy knowledge could not be read.");
+                if (ReleaseManagerRole.KnowledgeSource(knowledge, project.DisplayName) is not { } source) continue;
+                sources.Add(source);
+                deployKnowledge[source.Ref] = TeamMemberDeployKnowledgeV1.From(project.DisplayName, knowledge);
+            }
         foreach (var fact in receipt.FactFloors)
             sources.Add(new(fact.Key, "typed-fact", null, 100,
                 "Verified trigger " + fact.Key + " (importance floor " + fact.Value + ")", true,
@@ -1341,7 +1406,7 @@ public sealed partial class TeamMemberOccurrenceService
         {
             if (project.RepositoryPath is not { } repository) continue;
             if ((activation.RoleId ?? activation.Descriptor.Id) is not
-                ("deployment-hosting" or "product-manager" or "documentation-editor" or "improvement-scout" or
+                ("platform" or "deployment-hosting" or "product-manager" or "documentation-editor" or "improvement-scout" or
                  "security-officer" or "reliability-engineer" or "quality-lead" or "design-lead")) continue;
             var docsRoot = Path.Combine(repository, "docs");
             if (deploymentHosting)
@@ -1392,7 +1457,7 @@ public sealed partial class TeamMemberOccurrenceService
         }
         if ((activation.RoleId ?? activation.Descriptor.Id) is "security-officer" or "reliability-engineer"
             or "quality-lead" or "design-lead" or "product-manager" or "documentation-editor"
-            or "improvement-scout")
+            or "improvement-scout" or PlatformRole.Id)
         {
             var scoutLookback = (activation.RoleId ?? activation.Descriptor.Id) == "improvement-scout"
                 ? receipt.TriggerRefs.Contains("investigation", StringComparer.Ordinal) ? 90 : 14
@@ -1507,6 +1572,8 @@ public sealed partial class TeamMemberOccurrenceService
             HistoryFrom = historyAllowed ? windowStart : null,
             HistoryTo = historyAllowed ? windowEnd : null,
             HistoryFigures = historyAllowed ? _reports.LatestFigureNames(receipt.WorkspaceId, receipt.InstanceId) : null,
+            DeployKnowledge = selected.Where(source => deployKnowledge.ContainsKey(source.Ref))
+                .Select(source => deployKnowledge[source.Ref]).ToArray() is { Length: > 0 } knowledgeFiles ? knowledgeFiles : null,
         };
     }
 

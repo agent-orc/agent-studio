@@ -1,0 +1,16 @@
+<div class="reporters" data-testid="access-deploy-reporter-tokens">
+  @if (reporters.error(); as message) { <p class="access-error" role="alert" data-testid="access-deploy-reporter-tokens-error">{{ message }}</p> }
+  @if (revokeError(); as message) { <p class="access-error" role="alert" data-testid="access-deploy-reporter-token-revoke-error">{{ message }}</p> }
+  <app-data-grid label="Deploy reporter tokens" testId="access-deploy-reporter-token-grid" [columns]="columns" [rows]="rows()" [rowId]="rowId"
+                 [rowLabel]="rowLabel" [rowTestId]="rowTestId" [rowMuted]="muted">
+    <ng-template appGridCell="expires" [appGridCellOf]="rows()" let-row>
+      <span class="access-numeric">{{ row.expires }}</span>@if (row.expired) { <span class="access-hint"> (expired)</span> }
+    </ng-template>
+    <ng-template appGridCell="actions" [appGridCellOf]="rows()" let-row>
+      <button type="button" class="btn btn--ghost btn--danger" [attr.data-testid]="'access-deploy-reporter-token-revoke-' + row.id"
+              [attr.aria-label]="'Revoke ' + row.name" [disabled]="reporters.busy()" (click)="revoke(row)">Revoke</button>
+    </ng-template>
+    <app-empty-state gridEmpty [compact]="true" title="No deploy reporter tokens"
+                     body="Issue one for the deploy chain, so each deploy reports its start, steps and end to the Production view." />
+  </app-data-grid>
+</div>

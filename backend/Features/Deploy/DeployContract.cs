@@ -114,6 +114,10 @@ public sealed record Deployment(
     string? InterventionDecision = null)
 {
     public string? Tenant { get; init; }
+    /// <summary>Instance id of the team member responsible for the run (AGT-5140); null for runs without one.</summary>
+    public string? ResponsibleMemberId { get; init; }
+    /// <summary>Display name of the responsible team member when the run was created.</summary>
+    public string? ResponsibleMemberName { get; init; }
 }
 
 public sealed record EnvironmentStatus(
@@ -266,4 +270,10 @@ public sealed record SecretReadinessResponse(string Project, string? ReleaseId,
     IReadOnlyList<EnvironmentSecretReadiness> Environments);
 
 /// <summary>Who asks, and whether they hold the Owner or Maintainer approval for the project.</summary>
-public sealed record DeployActor(string Id, bool IsApprover, string? ApprovalRole = null);
+public sealed record DeployActor(string Id, bool IsApprover, string? ApprovalRole = null)
+{
+    /// <summary>Workspace of the team member principal acting, when a team member started the action.</summary>
+    public string? TeamMemberWorkspaceId { get; init; }
+    /// <summary>Instance or record id of the team member principal acting.</summary>
+    public string? TeamMemberId { get; init; }
+}

@@ -223,6 +223,10 @@ public sealed record SecurityState
     /// </summary>
     public List<StudioApiToken> ApiTokens { get; init; } = [];
     public List<TelemetryIngestToken> TelemetryIngestTokens { get; init; } = [];
+    [System.Text.Json.Serialization.JsonInclude]
+    internal List<TelemetryCollectorCredential> TelemetryCollectors { get; init; } = [];
+    [System.Text.Json.Serialization.JsonInclude]
+    internal List<TelemetryNamespaceMapping> TelemetryNamespaceMappings { get; init; } = [];
     /// <summary>Deploy reporter tokens of the instance deploy record API (AGT-3879).</summary>
     public List<DeployReporterToken> DeployReporterTokens { get; init; } = [];
     /// <summary>Operator agents' T1 authority (security model SM-4); only the Owner changes it.</summary>

@@ -8,6 +8,6 @@
 
 .studio-board-search {
   @include m.form-control('sm');
-  inline-size: clamp(11rem, 17vw, 15rem);
+  inline-size: clamp(10rem, 13vw, 15rem);
   max-inline-size: 100%;
 }

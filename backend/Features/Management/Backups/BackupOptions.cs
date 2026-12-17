@@ -17,7 +17,7 @@ namespace AgentStudio.Management;
 /// <param name="Exclude">Relative paths or single directory names that are left out.</param>
 public sealed record BackupSource(string Name, string Path, bool Projects, bool Optional, IReadOnlyList<string> Exclude);
 
-/// <summary>Off-host copy target. <c>Kind</c> is <c>none</c>, <c>directory</c>, <c>sftp</c> or <c>s3</c>.</summary>
+/// <summary>Off-host copy target settings.</summary>
 public sealed record BackupTargetOptions(
     string Kind,
     string? Directory = null,
@@ -33,7 +33,11 @@ public sealed record BackupTargetOptions(
     string? Prefix = null,
     string? AccessKeyIdFile = null,
     string? SecretAccessKeyFile = null,
-    bool PathStyle = true);
+    bool PathStyle = true,
+    string? RcloneRemotes = null,
+    string? RcloneConfigFile = null,
+    int RcloneKeepDays = 14,
+    int RcloneKeepWeeks = 8);
 
 /// <summary>
 /// Scheduled installation backup settings (section <c>Backup</c>, AGT-3574).
@@ -199,6 +203,10 @@ public sealed record BackupOptions(
             Value("Prefix"),
             FullPath("AccessKeyIdFile"),
             FullPath("SecretAccessKeyFile"),
-            section.GetValue("PathStyle", true));
+            section.GetValue("PathStyle", true),
+            RcloneRemotes: kind == "rclone" ? Value("RcloneRemotes") : null,
+            RcloneConfigFile: kind == "rclone" ? FullPath("RcloneConfigFile") : null,
+            RcloneKeepDays: kind == "rclone" ? section.GetValue("RcloneKeepDays", 14) : 14,
+            RcloneKeepWeeks: kind == "rclone" ? section.GetValue("RcloneKeepWeeks", 8) : 8);
     }
 }

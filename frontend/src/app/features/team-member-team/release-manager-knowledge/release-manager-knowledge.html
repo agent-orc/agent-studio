@@ -1,0 +1,61 @@
+<section class="release-knowledge" data-testid="release-manager-knowledge" aria-labelledby="release-knowledge-title">
+  @if (projectId() === null) {
+    <h2 id="release-knowledge-title">Deploy knowledge</h2>
+    <p class="release-knowledge__note" data-testid="release-knowledge-workspace-note">Deploy knowledge belongs to a project. Place the Release manager in a project to show and edit its <code>.agents/deploy/RELEASE.md</code>.</p>
+  } @else {
+  <header class="release-knowledge__head">
+    <h2 id="release-knowledge-title">Deploy knowledge</h2>
+    @if (knowledge(); as k) {
+      <code>{{ k.path }}</code>
+      @if (draft() === null && !k.error) {
+        <button type="button" class="btn" (click)="edit()" [attr.data-testid]="k.exists ? 'release-knowledge-edit' : 'release-knowledge-create'">
+          {{ k.exists ? 'Edit' : 'Create' }}
+        </button>
+      }
+    }
+  </header>
+  @if (loadError(); as text) {
+    <p class="release-knowledge__note" role="alert">{{ text }}</p>
+  } @else if (knowledge(); as k) {
+    @if (draft() !== null) {
+      <label class="release-knowledge__editor">
+        <span>{{ k.path }}</span>
+        <textarea rows="16" data-testid="release-knowledge-draft" [value]="draft()" (input)="setDraft($event)"></textarea>
+      </label>
+      @if (saveError(); as text) { <p class="release-knowledge__error" role="alert" data-testid="release-knowledge-save-error">{{ text }}</p> }
+      <div class="release-knowledge__actions">
+        <button type="button" class="btn btn--primary" data-testid="release-knowledge-save" [appPendingButton]="saving()" [disabled]="saving()" (click)="save()">Save</button>
+        <button type="button" class="btn" [disabled]="saving()" (click)="cancel()">Cancel</button>
+      </div>
+    } @else if (k.error) {
+      <p class="release-knowledge__error" role="alert" data-testid="release-knowledge-error">{{ k.error }}</p>
+    } @else if (k.exists && k.content !== null) {
+      <div class="release-knowledge__body" data-testid="release-knowledge-content"><cac-markdown [source]="k.content" /></div>
+    } @else {
+      <p class="release-knowledge__note" data-testid="release-knowledge-hint">{{ k.hint ?? 'No deploy knowledge yet' }}</p>
+    }
+    @if (k.exists && k.missingSections.length > 0) {
+      <p class="release-knowledge__note" data-testid="release-knowledge-missing">Missing sections: {{ k.missingSections.join(', ') }}</p>
+    }
+  } @else {
+    <p class="release-knowledge__note">Loading deploy knowledge…</p>
+  }
+
+  <h2>Deploy runs</h2>
+  @if (runsError(); as text) {
+    <p class="release-knowledge__note" role="alert">{{ text }}</p>
+  } @else {
+    <ul data-testid="release-knowledge-runs">
+      @for (run of runs(); track run.id) {
+        <li [attr.data-testid]="'release-knowledge-run-' + run.id">
+          <strong>{{ run.environmentId }}</strong>
+          <sui-status-indicator [tone]="runTone(run.state)" [label]="runLabel(run.state)" [compact]="true" testId="release-knowledge-run-state" />
+          <small>{{ run.createdAtUtc | date:'dd.MM.yyyy HH:mm' }}</small>
+        </li>
+      } @empty {
+        <li class="release-knowledge__note">No deploy runs with this member as responsible yet.</li>
+      }
+    </ul>
+  }
+  }
+</section>

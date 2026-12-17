@@ -71,12 +71,15 @@
 .frame__stage {
   flex: 1 1 auto;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden auto;
   background: var(--studio-bg-editor);
 }
 
-.frame__canvas { height: 100%; margin: var(--studio-spacing-0) auto; }
+// A fixed viewport wider than the stage is scaled to fit, never scrolled sideways (UI-1).
+.frame__canvas { height: 100%; margin: var(--studio-spacing-0) auto; overflow: hidden; }
 .frame__canvas--fit { width: 100%; }
+.frame__scaler { height: 100%; transform-origin: top left; }
+.frame__canvas--fit .frame__scaler { width: 100%; }
 
 .frame__iframe {
   display: block;

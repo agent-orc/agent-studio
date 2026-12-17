@@ -179,13 +179,21 @@
          Increment 3 task header (AGT-5021), so it has no view bar; a task
          that is loading or failed to load keeps it. -->
     @if (!chatVisible() && !styleSystemVisible() && (activeTab()?.kind !== 'task' || !taskHeaderShown())) {
-    <div class="studio-viewbar" data-testid="studio-viewbar">
-      <h1 class="studio-viewbar__title" data-testid="studio-view-title">
+    <div class="studio-viewbar" data-testid="studio-viewbar"
+         [class.studio-viewbar--board]="activeTab()?.kind === 'board'"
+         [class.studio-viewbar--decisions]="activeTab()?.kind === 'decision-desk'">
+      <h1 #viewHeading [attr.tabindex]="activeTab()?.kind === 'decision-desk' ? -1 : null" class="studio-viewbar__title" data-testid="studio-view-title">
         @if (viewPrefix(); as prefix) {
           <span class="studio-viewbar__prefix">{{ prefix }}</span>
         }
         <span class="studio-viewbar__name">{{ viewTitle() }}</span>
       </h1>
+      @if (activeTab()?.kind === 'workbenches' && r3.counts().activeDocsCount !== undefined) {
+        <app-count-badge [value]="r3.counts().activeDocsCount + ' active'" data-testid="documents-active-count" />
+      }
+      @if (activeNavItem().id === 'decisions' && navLocation().view === 'needs' && headerCockpit.shellAccess.operator()) {
+        <span class="studio-viewbar__decision-sum" data-testid="decisions-lane-sum">{{ decisionLaneSum() }}</span>
+      }
       @if (areaViews().length > 1) {
         <app-pane-tabs class="studio-viewbar__tabs"
                        variant="header"
@@ -327,7 +335,7 @@
       @if (activeTab(); as tab) {
         @if (tab.kind === 'decision-desk') {
           @defer (on immediate) {
-            <app-decisions-area #decisionsArea [view]="tab.view ?? 'needs'" [allowed]="headerCockpit.shellAccess.operator()"
+            <app-decisions-area #decisionsArea [view]="tab.view ?? 'needs'" [pageHeading]="viewHeading()" [allowed]="headerCockpit.shellAccess.operator()"
                                 (showLog)="onAreaView('log')"
                                 (openShortcuts)="attentionControl()?.toggle()"
                                 (openOwner)="attentionControl()?.act($event.item, $event.spec, $event.task)"

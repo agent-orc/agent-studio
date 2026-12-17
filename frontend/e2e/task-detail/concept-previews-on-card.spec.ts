@@ -5,7 +5,8 @@ import { PROJECT, openCard, plantConcept, servePrototypes, type Planted } from '
 import type { Theme } from '../helpers/theme';
 
 // AGT-5027: the HTML previews of a concept delivery open in embedded browser frames
-// on the Concept tab, one frame or two side by side, with viewport width, reload,
+// on the Concept tab, one frame or two side by side (the Dossier entry itself is read in
+// the UI-1 report, not framed again; a fixed viewport wider than the stage is scaled), with viewport width, reload,
 // source view, open in a new tab, maximize (Esc returns), adjustable height and a
 // session-only form for an HTML file or URL. Agent-made HTML runs sandboxed on an
 // opaque origin. Runs on the isolated demo stack with a real backend; no route is mocked.
@@ -13,7 +14,13 @@ const RESULTS = resolve(process.env['JOB_RESULTS_DIR'] ?? resolve(__dirname, '..
 const VIEWPORTS = [{ width: 1440, height: 900 }, { width: 390, height: 844 }] as const;
 const THEMES: Theme[] = ['light', 'dark'];
 
-/** The second HTML file of the Dossier: it reports its origin, whether it reaches the Studio, and its width. */
+/** A second mockup of the Dossier folder, so two previews compare side by side. */
+const DETAIL = `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Export detail mockup</title></head>
+<body style="margin:0;font-family:system-ui,sans-serif"><h1>Export detail</h1><p>Report March, expires in 30 days.</p></body></html>
+`;
+
+/** An HTML mockup of the Dossier folder: it reports its origin, whether it reaches the Studio, and its width. */
 const MOCKUP = `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>Export list mockup</title>
 <style>
@@ -52,13 +59,14 @@ test('the Concept tab lists both HTML files, frames them sandboxed and compares 
   await openPreviews(page, concept, 'light');
   const previews = page.getByTestId('concept-previews');
 
-  // Both HTML files of the Dossier folder are listed; the entry page is framed first.
+  // Both mockups of the Dossier folder are listed; the entry page is read in the report, not framed again.
   const options = previews.getByTestId('concept-preview-option');
   await expect(options).toHaveCount(2);
-  await expect(options.nth(0)).toHaveAttribute('data-preview-id', 'file:index.html');
+  await expect(options.nth(0)).toHaveAttribute('data-preview-id', 'file:mockups/export-detail.html');
   await expect(options.nth(1)).toHaveAttribute('data-preview-id', 'file:mockups/export-list.html');
+  await expect(previews.locator('[data-preview-id="file:index.html"]')).toHaveCount(0);
   await expect(previews.getByTestId('concept-preview-frame')).toHaveCount(1);
-  await expect(previews.getByTestId('concept-preview-address')).toContainText(`docs/${concept.slug}/index.html`);
+  await expect(previews.getByTestId('concept-preview-address')).toContainText(`docs/${concept.slug}/mockups/export-detail.html`);
 
   // The mockup runs its script on an opaque origin and cannot reach the Studio.
   await options.nth(1).click();
@@ -68,10 +76,12 @@ test('the Concept tab lists both HTML files, frames them sandboxed and compares 
   await expect(inner.locator('#origin')).toHaveText('null', { timeout: 30_000 });
   await expect(inner.locator('#parent')).toHaveText('blocked');
 
-  // Viewport width: the framed page reports the width it is given.
+  // Viewport width: the framed page reports the width it is given; a wider page is scaled, never scrolled sideways.
   for (const width of [1440, 768, 390]) {
     await previews.getByTestId(`concept-preview-viewport-${width}`).click();
     await expect(inner.locator('#width')).toHaveText(String(width));
+    const stage = previews.getByTestId('concept-preview-stage');
+    expect(await stage.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
   }
   await previews.getByTestId('concept-preview-viewport-fit').click();
 
@@ -112,15 +122,13 @@ test('the Concept tab lists both HTML files, frames them sandboxed and compares 
   await expect(previews.getByTestId('concept-preview-frame')).not.toHaveAttribute('role', 'dialog');
   expect((await previews.getByTestId('concept-preview-frame').boundingBox())!.width).toBeLessThan(VIEWPORTS[0].width);
 
-  // Compare: two frames side by side, each with its own selector, once the pane is
-  // wide enough for both (the pane's own maximize widens it).
-  await widenConceptPane(page);
+  // Compare: two frames side by side, each with its own selector; the Concept section spans the page width.
   await previews.getByTestId('concept-preview-mode-compare').click();
   const frames = previews.getByTestId('concept-preview-frame');
   await expect(frames).toHaveCount(2);
-  await previews.getByTestId('concept-preview-select-left').selectOption('file:index.html');
+  await previews.getByTestId('concept-preview-select-left').selectOption('file:mockups/export-detail.html');
   await previews.getByTestId('concept-preview-select-right').selectOption('file:mockups/export-list.html');
-  await expect(frames.nth(0)).toHaveAttribute('data-preview-id', 'file:index.html');
+  await expect(frames.nth(0)).toHaveAttribute('data-preview-id', 'file:mockups/export-detail.html');
   await expect(frames.nth(1)).toHaveAttribute('data-preview-id', 'file:mockups/export-list.html');
   const [left, right] = [await frames.nth(0).boundingBox(), await frames.nth(1).boundingBox()];
   expect(right!.x).toBeGreaterThan(left!.x + left!.width - 1);
@@ -195,16 +203,9 @@ test('the previews in light and dark at 1440 and 390 px beside the prototype', a
         expect(box!.x).toBeGreaterThanOrEqual(0);
         expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width + 1);
         await expect(page.frameLocator('[data-testid="concept-preview-iframe"] >> nth=0').locator('h1'))
-          .toHaveText('Export retention concept', { timeout: 30_000 });
+          .toHaveText('Export detail', { timeout: 30_000 });
         await settleFrames(page, previews);
         await capture(page, `concept-previews-${theme}-${viewport.width}`);
-        if (viewport.width >= 1024) {
-          await widenConceptPane(page);
-          await expect(previews.getByTestId('concept-preview-frame')).toHaveCount(2);
-          await settleFrames(page, previews);
-          await capture(page, `concept-previews-wide-pane-${theme}-${viewport.width}`);
-          await page.getByTestId('pane-prompt-header').getByTestId('pane-header-maximize').click();
-        }
         await capturePrototype(page, prototype.url, theme, viewport.width);
       }
     }
@@ -214,16 +215,13 @@ test('the previews in light and dark at 1440 and 390 px beside the prototype', a
 });
 
 async function plantPreviewConcept(label: string): Promise<Planted> {
-  return plantConcept(`previews-${label}`, { 'mockups/export-list.html': MOCKUP });
+  return plantConcept(`previews-${label}`, { 'mockups/export-detail.html': DETAIL, 'mockups/export-list.html': MOCKUP });
 }
 
 async function openPreviews(page: Page, concept: Planted, theme: Theme, navigate = true): Promise<void> {
   if (navigate) await openCard(page, concept, theme);
-  else {
-    const conceptTab = page.getByTestId('prompt-tab-concept');
-    await expect(conceptTab).toBeVisible({ timeout: 30_000 });
-    if (await conceptTab.getAttribute('aria-selected') !== 'true') await conceptTab.click();
-  }
+  // A reload keeps the card on its Concept section; the desktop page has no pane tab to click (AGT-5021).
+  else await expect(page.getByTestId('concept-review-tab')).toBeVisible({ timeout: 30_000 });
   const previews = page.getByTestId('concept-previews');
   await expect(previews).toBeVisible({ timeout: 30_000 });
   await expect(previews.getByTestId('concept-preview-option').first()).toBeVisible({ timeout: 30_000 });
@@ -238,13 +236,6 @@ async function settleFrames(page: Page, previews: ReturnType<Page['getByTestId']
   await previews.getByTestId('concept-preview-frame').first().scrollIntoViewIfNeeded();
   await expect(page.frameLocator('[data-testid="concept-preview-iframe"] >> nth=0').locator('h1')).toBeInViewport();
   await page.waitForTimeout(500);
-}
-
-/** The Concept tab shares the detail view with other panes; its maximize gives it the full width. */
-async function widenConceptPane(page: Page): Promise<void> {
-  const maximize = page.getByTestId('pane-prompt-header').getByTestId('pane-header-maximize');
-  if (await maximize.getAttribute('aria-label') === 'Maximize') await maximize.click();
-  await expect(maximize).toHaveAttribute('aria-label', 'Restore');
 }
 
 /** The prototype's embedded browser frames in compare mode (Increment 2, AGT-5017). */

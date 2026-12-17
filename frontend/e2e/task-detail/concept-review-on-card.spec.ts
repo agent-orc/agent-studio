@@ -6,12 +6,14 @@ import { PROJECT, openCard, plantConcept, servePrototypes, type Planted } from '
 import { getJob } from '../helpers/jobs';
 import { setTheme, type Theme } from '../helpers/theme';
 
-// AGT-5018 (owner decisions E3, E4): a finished concept card is reviewed on the card.
-// It waits in Human review under Concept review on the decision desk, its workbench
-// decisions are decided as blocks, paragraph comments become one follow-up round,
-// and approval creates its implementation cards once and accepts the card. The spec
-// runs on the isolated demo stack with a real backend; no route is mocked.
-const RESULTS = resolve(process.env['JOB_RESULTS_DIR'] ?? resolve(__dirname, '..', '..', '..', 'results', 'AGT-5018'));
+// AGT-5018 (owner decisions E3, E4) and UI-1 (UI-D1 to UI-D3): a finished concept card
+// is reviewed on the card in the full-width Report and Decisions workspace. It waits in
+// Human review under Concept review on the decision desk; a pick in the report shows in
+// the decision rail and the other way round, stays marked until it is confirmed, section
+// comments become one follow-up round, and approval creates its implementation cards once
+// and accepts the card. The spec runs on the isolated demo stack with a real backend; no
+// route is mocked.
+const RESULTS = resolve(process.env['JOB_RESULTS_DIR'] ?? resolve(__dirname, '..', '..', '..', 'results', 'UI-1'));
 const VIEWPORTS = [{ width: 1440, height: 900 }, { width: 390, height: 844 }] as const;
 const THEMES: Theme[] = ['light', 'dark'];
 
@@ -24,29 +26,60 @@ test.beforeEach(() => {
   mkdirSync(RESULTS, { recursive: true });
 });
 
-test('a concept card is decided, approved once and creates its cards on the card', async ({ page }) => {
+test('report and rail share one decision state; confirmed decisions approve the concept once', async ({ page }) => {
+  const errors = collectConsoleErrors(page);
   const concept = await plantConcept('approve');
   await page.setViewportSize(VIEWPORTS[0]);
   await openCard(page, concept, 'light');
 
-  // The card waits in Human review, opens on its Concept tab and lists the decisions as blocks.
+  // The card waits in Human review and opens on the full-width workspace: the report beside the rail.
   const tab = page.getByTestId('concept-review-tab');
   await expect(tab).toBeVisible({ timeout: 30_000 });
   await expect(tab.getByTestId('concept-review-state')).toContainText('Waits for your concept review');
-  const blocks = tab.getByTestId('concept-block');
-  await expect(blocks).toHaveCount(2);
-  await expect(blocks.first().getByTestId('concept-block-recommendation')).toContainText('monthly reporting cycle');
+  const workspace = tab.getByTestId('dossier-report-workspace');
+  await expect(workspace).toBeVisible();
+  await expect(tab.getByText('Delivered document')).toHaveCount(0);
+  await expect(tab.getByTestId('concept-paragraph')).toHaveCount(0);
+  await expectWorkspaceLayout(page, VIEWPORTS[0].width);
+  const report = page.frameLocator('[data-testid="dossier-report-frame"]');
+  await expect(report.locator('h1')).toHaveText('Export retention concept', { timeout: 30_000 });
+
+  // Recommended is not confirmed: both recommendations are preselected, none is confirmed.
+  const rows = tab.getByTestId('dossier-rail-item');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first().getByTestId('dossier-rail-recommendation')).toContainText('monthly reporting cycle');
+  await expect(rows.nth(0)).toHaveAttribute('data-status', 'open');
+  await expect(rows.nth(1)).toHaveAttribute('data-status', 'open');
+  await expect(tab.getByTestId('concept-review-summary')).toContainText('0 of 2 decisions confirmed');
   await expect(tab.getByTestId('concept-review-approve')).toBeDisabled();
   expect((await getJob(concept.jobId, concept.watchPath)).state).toBe('5-human-review');
+
+  // Report to rail: a pick in the report marks the rail row at once.
+  const proofRow = tab.locator('[data-testid="dossier-rail-item"][data-question-id="proof"]');
+  await report.locator('[data-option-id="proof-none"] input').check();
+  await expect(proofRow).toHaveAttribute('data-status', 'marked');
+  await expect(proofRow.locator('[data-option-id="proof-none"] input')).toBeChecked();
+  await expect(workspace.getByTestId('dossier-decision-summary')).toContainText('1 marked');
+
+  // Rail to report: a pick in the rail checks the report's control at once; back to the recommendation.
+  const windowRow = tab.locator('[data-testid="dossier-rail-item"][data-question-id="window"]');
+  await windowRow.locator('[data-option-id="window-7"] input').check();
+  await expect(report.locator('[data-option-id="window-7"] input')).toBeChecked();
+  await expect(windowRow).toHaveAttribute('data-status', 'marked');
+  await capture(page, 'concept-review-marked-light-1440');
+  await windowRow.locator('[data-option-id="window-30"] input').check();
+  await expect(report.locator('[data-option-id="window-30"] input')).toBeChecked();
+  await expect(windowRow).toHaveAttribute('data-status', 'open');
 
   // The decision desk lists it under Concept review, not under Escalated.
   await captureDesk(page, concept, 'light', VIEWPORTS[0]);
   await openCard(page, concept, 'light');
 
-  // Decide both blocks: the recommendation, then a different option.
-  await decide(page, 'window', null);
-  await decide(page, 'proof', 'proof-none');
-  await expect(tab.getByTestId('concept-review-summary')).toContainText('2 of 2');
+  // The own pick survives the navigation; confirm both questions in the rail.
+  await expect(proofRow).toHaveAttribute('data-status', 'marked');
+  await confirm(page, 'window');
+  await confirm(page, 'proof');
+  await expect(tab.getByTestId('concept-review-summary')).toContainText('2 of 2 decisions confirmed');
   const recorded = await readWorkbench(concept.slug);
   expect(recorded.workbench.recordedResponses?.map(response => [response.decisionId, response.selectedOptionIds]))
     .toEqual([['window', ['window-30']], ['proof', ['proof-none']]]);
@@ -76,32 +109,30 @@ test('a concept card is decided, approved once and creates its cards on the card
     { method: 'POST', body: JSON.stringify({ itemIndexes: [] }) });
   expect(again.created.map(card => card.taskKey ?? card.jobId)).toEqual([cardKey]);
   expect((await boardTitles()).filter(title => title === 'Store the export retention window')).toHaveLength(1);
+  expect(errors).toEqual([]);
 });
 
-test('paragraph comments go out as one concept follow-up round', async ({ page }) => {
+test('section comments go out as one concept follow-up round', async ({ page }) => {
   const concept = await plantConcept('comments');
   await page.setViewportSize(VIEWPORTS[0]);
   await openCard(page, concept, 'light');
   const tab = page.getByTestId('concept-review-tab');
   await expect(tab).toBeVisible({ timeout: 30_000 });
 
-  const paragraphs = tab.getByTestId('concept-paragraph');
+  await tab.getByTestId('dossier-rail-tab-comments').click();
   const comments = [
-    { index: 0, text: 'Name the data classes an export contains.' },
-    { index: 2, text: 'Say who receives the deletion receipt.' },
+    { section: 'Alternatives', text: 'Name the data classes an export contains.' },
+    { section: 'Evidence', text: 'Say who receives the deletion receipt.' },
   ];
-  const quoted: string[] = [];
   for (const comment of comments) {
-    const paragraph = paragraphs.nth(comment.index);
-    quoted.push((await paragraph.locator('p').first().innerText()).trim());
-    await paragraph.getByTestId('concept-paragraph-comment-open').click();
-    await paragraph.getByTestId('concept-paragraph-comment-input').fill(comment.text);
-    await paragraph.getByTestId('concept-paragraph-comment-done').click();
+    await tab.getByTestId('concept-comment-section').selectOption(comment.section);
+    await tab.getByTestId('concept-comment-input').fill(comment.text);
+    await tab.getByTestId('concept-comment-add').click();
   }
-  await expect(tab.getByTestId('concept-paragraph-comment')).toHaveCount(2);
+  await expect(tab.getByTestId('concept-comment')).toHaveCount(2);
   await capture(page, 'concept-review-comments-light-1440');
 
-  // One continue round in concept mode whose prompt quotes each comment with its paragraph.
+  // One continue round in concept mode whose prompt names each comment's section.
   const sent = page.waitForRequest(request => request.url().includes('/continue') && request.method() === 'POST');
   const answered = page.waitForResponse(response => response.url().includes('/continue')
     && response.request().method() === 'POST', { timeout: 60_000 });
@@ -110,15 +141,13 @@ test('paragraph comments go out as one concept follow-up round', async ({ page }
   const answer = await answered;
   expect(answer.status(), await answer.text()).toBeLessThan(300);
   expect(body.modeOverride).toBe('concept');
-  comments.forEach((comment, index) => {
-    expect(body.prompt).toContain(`> ${quoted[index]}`);
-    expect(body.prompt).toContain(`Comment: ${comment.text}`);
-  });
+  for (const comment of comments) expect(body.prompt).toContain(`Section: ${comment.section}\n\nComment: ${comment.text}`);
   expect(body.prompt).toContain(`on top of the current delivery at \`docs/${concept.slug}/index.html\``);
-  await expect(tab.getByTestId('concept-paragraph-comment')).toHaveCount(0, { timeout: 30_000 });
+  await expect(tab.getByTestId('concept-comment')).toHaveCount(0, { timeout: 30_000 });
 });
 
-test('the concept review in light and dark at 1440 and 390 px beside the prototype', async ({ page }) => {
+test('the workspace in light and dark at 1440 and 390 px, with reading mode, beside the prototype', async ({ page }) => {
+  const errors = collectConsoleErrors(page);
   const concept = await plantConcept('captures');
   const prototype = await servePrototypes();
   try {
@@ -127,9 +156,25 @@ test('the concept review in light and dark at 1440 and 390 px beside the prototy
         await page.setViewportSize(viewport);
         await openCard(page, concept, theme);
         const tab = page.getByTestId('concept-review-tab');
-        await expect(tab.getByTestId('concept-block')).toHaveCount(2, { timeout: 30_000 });
+        await expect(tab.getByTestId('dossier-rail-item')).toHaveCount(2, { timeout: 30_000 });
+        await expect(page.frameLocator('[data-testid="dossier-report-frame"]').locator('h1'))
+          .toHaveText('Export retention concept', { timeout: 30_000 });
         await expectInsideViewport(page, tab, viewport.width);
+        await expectWorkspaceLayout(page, viewport.width);
+        await tab.getByTestId('dossier-report-workspace').scrollIntoViewIfNeeded();
+        await capture(page, `concept-workspace-${theme}-${viewport.width}`);
         await capture(page, `concept-review-tab-${theme}-${viewport.width}`, true);
+
+        // Reading mode gives the report the full width; the rail comes back on request.
+        await tab.getByTestId('dossier-reading-mode').click();
+        await expect(tab.getByTestId('dossier-workspace-rail')).toBeHidden();
+        const reader = await tab.getByTestId('dossier-report-frame').boundingBox();
+        const surface = await tab.getByTestId('dossier-report-workspace').boundingBox();
+        expect(reader!.width).toBeGreaterThan(surface!.width - 4);
+        await capture(page, `concept-workspace-reading-${theme}-${viewport.width}`);
+        await tab.getByTestId('dossier-reading-mode').click();
+        await expect(tab.getByTestId('dossier-workspace-rail')).toBeVisible();
+
         await captureDesk(page, concept, theme, viewport);
         await capturePrototype(page, prototype.url, theme, viewport.width);
       }
@@ -137,17 +182,62 @@ test('the concept review in light and dark at 1440 and 390 px beside the prototy
   } finally {
     await new Promise<void>(done => prototype.server.close(() => done()));
   }
+  expect(errors).toEqual([]);
 });
 
-async function decide(page: Page, blockId: string, optionId: string | null): Promise<void> {
-  const block = page.locator(`[data-testid="concept-block"][data-block-id="${blockId}"]`);
-  if (optionId) await block.locator(`[data-option-id="${optionId}"] input`).check();
+/**
+ * The Studio's own console and page errors. Left out: the prototype pages served
+ * beside it, and the sandboxed Dossier frame (`about:srcdoc`), where the shared
+ * isolation wrapper's blocked `<base>` and Playwright's own frame hooks report
+ * the sandbox refusing storage and service workers. The Studio page is never sandboxed.
+ */
+function collectConsoleErrors(page: Page): string[] {
+  const errors: string[] = [];
+  const sandboxed = /sandboxed and lacks the 'allow-same-origin' flag/;
+  page.on('console', message => {
+    const url = message.location().url;
+    if (message.type() === 'error' && !url.includes('prototype-inc2') && url !== 'about:srcdoc')
+      errors.push(`${message.text()} @ ${url || 'unknown'}`);
+  });
+  page.on('pageerror', error => { if (!sandboxed.test(error.message)) errors.push(error.message); });
+  return errors;
+}
+
+/**
+ * UI-1 layout gate: no horizontal page scroll; at desktop width the report takes
+ * about two thirds beside the rail and the workspace uses the page width, with no
+ * empty column beside it; on a phone the rail follows below the report.
+ */
+async function expectWorkspaceLayout(page: Page, width: number): Promise<void> {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  const surface = (await page.getByTestId('dossier-report-workspace').boundingBox())!;
+  const reader = (await page.getByTestId('dossier-report-frame').boundingBox())!;
+  const rail = (await page.getByTestId('dossier-workspace-rail').boundingBox())!;
+  if (width >= 1024) {
+    const detail = (await page.getByTestId('detail-panes').boundingBox())!;
+    expect(surface.width).toBeGreaterThan(detail.width * 0.9);
+    expect(reader.width / surface.width).toBeGreaterThan(0.6);
+    expect(reader.width / surface.width).toBeLessThan(0.75);
+    expect(rail.x).toBeGreaterThanOrEqual(reader.x + reader.width - 1);
+    expect(reader.height).toBeGreaterThan(560);
+  } else {
+    expect(rail.y).toBeGreaterThanOrEqual(reader.y + reader.height - 1);
+  }
+  // Nothing in the workspace is wider than the workspace itself (no clipped rail rows).
+  expect(rail.x + rail.width).toBeLessThanOrEqual(surface.x + surface.width + 1);
+  expect(surface.x + surface.width).toBeLessThanOrEqual(width + 1);
+  expect(await page.getByTestId('dossier-decision-rail').evaluate(element => element.scrollWidth - element.clientWidth))
+    .toBeLessThanOrEqual(0);
+}
+
+async function confirm(page: Page, questionId: string): Promise<void> {
+  const row = page.locator(`[data-testid="dossier-rail-item"][data-question-id="${questionId}"]`);
   const confirmed = page.waitForResponse(response => response.url().includes('/decisions/confirm'), { timeout: 60_000 });
-  await block.getByTestId('concept-block-decide').click();
+  await row.getByTestId('dossier-rail-confirm').click();
   const answer = await confirmed;
   expect(answer.status(), await answer.text()).toBe(200);
-  await expect(block).toHaveAttribute('data-decided', 'true', { timeout: 30_000 });
-  await expect(block.getByTestId('concept-block-decision')).toContainText('decided by Owner');
+  await expect(row).toHaveAttribute('data-status', 'confirmed', { timeout: 30_000 });
+  await expect(row.getByTestId('dossier-rail-provenance')).toContainText('Confirmed by Owner');
 }
 
 async function captureDesk(page: Page, concept: Planted, theme: Theme,

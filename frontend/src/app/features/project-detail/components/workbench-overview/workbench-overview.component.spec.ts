@@ -9,6 +9,7 @@ import type {
   WorkbenchOverviewItem,
   WorkbenchStatus,
 } from '../../../../models/project-docs.model';
+import { DossierCatalogueService } from '../../../../services/dossier-catalogue.service';
 import { JobsHubClient } from '../../../../services/jobs-hub-client.service';
 import { TaskReferenceNavigationService } from '../../../../services/task-reference-navigation.service';
 import { WorkbenchOverviewComponent } from './workbench-overview.component';
@@ -89,6 +90,34 @@ describe('WorkbenchOverviewComponent', () => {
   afterEach(() => {
     vi.useRealTimers();
     document.querySelectorAll('.app-tooltip-overlay').forEach(element => element.remove());
+  });
+
+  it('hydrates metadata for a shared catalogue refresh and ignores replies for the superseded snapshot', async () => {
+    await TestBed.configureTestingModule({
+      imports: [WorkbenchOverviewComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), SILENT_PRODUCT_STATE],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(WorkbenchOverviewComponent);
+    fixture.detectChanges();
+    const http = TestBed.inject(HttpTestingController);
+    const original = item('release', 'active');
+    original.workbench.sourceTaskKeys = ['DEMO-1'];
+    http.expectOne('/api/workbenches').flush(overview([original]));
+    fixture.detectChanges();
+    const oldReference = http.expectOne('/api/tasks/reference-status');
+    expect(oldReference.request.body).toEqual({ keys: ['DEMO-1'] });
+
+    TestBed.inject(DossierCatalogueService).invalidate();
+    const updated = item('release', 'active');
+    updated.workbench.sourceTaskKeys = ['DEMO-2'];
+    http.expectOne('/api/workbenches').flush(overview([updated]));
+    fixture.detectChanges();
+
+    const newReference = http.expectOne('/api/tasks/reference-status');
+    expect(newReference.request.body).toEqual({ keys: ['DEMO-2'] });
+    newReference.flush({ items: [taskStatus('DEMO-2', '2-ready')] });
+    oldReference.flush({ items: [taskStatus('DEMO-1', '2-ready')] });
+    expect(fixture.componentInstance.referenceStatuses(updated).map(status => status.key)).toEqual(['DEMO-2']);
   });
 
   it('renders calm lifecycle rows and hydrates every current Dossier reference in one stable batch', async () => {
@@ -185,7 +214,7 @@ describe('WorkbenchOverviewComponent', () => {
     ] });
     fixture.detectChanges();
 
-    expect(fixture.nativeElement.querySelector('h1')?.textContent).toContain('Documents');
+    expect(fixture.nativeElement.querySelector('h1')).toBeNull();
     const toolbar = fixture.nativeElement.querySelector('[data-testid="workbench-overview-controls"]') as HTMLElement;
     expect(toolbar.querySelector('[data-testid="workbench-overview-created-filter"]')).not.toBeNull();
     expect(toolbar.querySelector('[data-testid="shared-area-filter"]')).not.toBeNull();

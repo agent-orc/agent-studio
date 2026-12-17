@@ -28,7 +28,6 @@ import {
 } from './decision-detail';
 
 import { TaskService } from '../../../services/task.service';
-import { sumSentence } from '../../../models/work-lanes';
 import { DecisionListReads } from '../decisions-area/decision-list-reads';
 import { DecisionWaitingListComponent } from './decision-waiting-list/decision-waiting-list';
 import { DecisionRoundComponent } from './decision-round/decision-round';
@@ -116,17 +115,14 @@ export class DecisionDeskComponent {
   readonly receiptLoading = signal(false);
   private readonly injector = inject(Injector);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
-  private readonly pageHeading = viewChild<ElementRef<HTMLElement>>('pageHeading');
+  readonly pageHeading = input<ElementRef<HTMLElement>>();
   private readonly questionHeading = viewChild<ElementRef<HTMLElement>>('questionHeading');
   private readonly pointPicker = viewChild<ElementRef<HTMLSelectElement>>('pointPicker');
   private readonly evidenceHeading = viewChild<ElementRef<HTMLElement>>('evidenceHeading');
 
   readonly view = input.required<DeskView>();
-  readonly heading = input.required<string>();
   readonly queue = input.required<readonly DecisionQueueRow[]>();
   readonly panels = input.required<ReturnType<typeof decisionWaitingGroups>>();
-  protected readonly laneSum = computed(() => sumSentence(this.panels().slice(0, 2)
-    .map(panel => ({ label: panel.title, value: panel.count }))));
   protected readonly visibleDecisions = computed(() => this.panels().flatMap(panel =>
     panel.groups.flatMap(group => group.rows.flatMap(row => row.decision ? [row.decision] : []))));
   protected readonly round = signal<WaitingRow | null>(null);

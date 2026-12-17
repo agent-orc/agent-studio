@@ -333,9 +333,12 @@ public static class RoutePermissionCatalog
             "/api/projects/{}/deploy/release-pages", "/api/projects/{}/deploy/release-pages/{}",
             "/api/projects/{}/deploy/release-pages/{}/changelog", "/api/projects/{}/deploy/changelog",
             "/api/projects/{}/deploy/runbooks", "/api/projects/{}/deploy/runbooks/runs",
-            "/api/projects/{}/deploy/runbooks/runs/{}", "/api/projects/{}/deploy/runbooks/runs/{}/log");
+            "/api/projects/{}/deploy/runbooks/runs/{}", "/api/projects/{}/deploy/runbooks/runs/{}/log",
+            "/api/projects/{}/deploy/release-knowledge");
         // Release notes are product copy, written like project documentation.
         Add("PUT", IamPermissions.ProjectDocsWrite, "/api/projects/{}/deploy/releases/{}/notes/{}");
+        // AGT-5140: the deploy knowledge file is project documentation in the repository.
+        Add("PUT", IamPermissions.ProjectDocsWrite, "/api/projects/{}/deploy/release-knowledge");
         Environment("POST", IamPermissions.EnvironmentDeploy,
             "/api/projects/{}/deploy/environments/{}/runbooks/{}/runs", null, "environmentId");
         Environment("POST", IamPermissions.EnvironmentProductionDeployApprove,
@@ -371,6 +374,8 @@ public static class RoutePermissionCatalog
         // configuration and is reserved to a project administrator.
         Add("POST", IamPermissions.Anonymous,
             "/api/telemetry/otlp/v1/metrics", "/api/telemetry/otlp/v1/logs", "/api/telemetry/otlp/v1/traces");
+        Add("*", IamPermissions.WorkspaceAdminister, "/api/telemetry/collectors",
+            "/api/telemetry/collectors/{}/credential", "/api/telemetry/collectors/{}/namespaces/{}");
         Add("R", IamPermissions.ProjectRead, "/api/projects/{}/environments/{}/telemetry/**");
         Add("W", IamPermissions.ProjectSettingsWrite,
             "/api/projects/{}/environments/{}/telemetry/tokens",

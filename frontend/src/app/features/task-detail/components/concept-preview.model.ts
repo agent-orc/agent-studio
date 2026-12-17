@@ -26,7 +26,17 @@ export const PREVIEW_VIEWPORTS: readonly PreviewViewport[] = [
   { id: '390', label: '390', width: 390 },
 ];
 
-export const PREVIEW_HEIGHT = { min: 320, max: 1200, step: 40, initial: 560 } as const;
+export const PREVIEW_HEIGHT = { min: 320, max: 1200, step: 40, initial: 720 } as const;
+
+/**
+ * The scale that fits a fixed viewport width into the stage (UI-1): a 1440 px
+ * page in a narrower stage is shown smaller instead of behind a horizontal
+ * scrollbar. The framed page still lays out at its full viewport width.
+ */
+export function fitScale(viewportWidth: number | null, stageWidth: number): number {
+  if (!viewportWidth || !(stageWidth > 0)) return 1;
+  return Math.min(1, stageWidth / viewportWidth);
+}
 
 const MAX_DOCUMENT_LINKS = 20;
 const MAX_TITLE = 120;
@@ -126,18 +136,23 @@ function titleOf(text: string, url: string): string {
   }
 }
 
-/** The delivered HTML files of the Dossier folder as previews, named by their path. */
-function filePreviews(files: readonly WorkbenchPreviewFile[]): ConceptPreview[] {
-  return files.map(file => ({
+/**
+ * The delivered HTML files of the Dossier folder as previews, named by their
+ * path. The Dossier entry itself is read in the report (UI-1), never a second
+ * time in a preview frame.
+ */
+function filePreviews(files: readonly WorkbenchPreviewFile[], entryPath: string | null): ConceptPreview[] {
+  const entry = entryPath?.toLowerCase() ?? null;
+  return files.filter(file => file.repoPath?.toLowerCase() !== entry).map(file => ({
     id: `file:${file.path}`, kind: 'file' as const, origin: 'delivered' as const,
     title: file.path, path: file.path, repoPath: file.repoPath,
   }));
 }
 
-/** The preview list: delivered files, then document links, then the session entries; once per id. */
+/** The preview list: delivered files but the entry, then document links, then the session entries; once per id. */
 export function conceptPreviews(files: readonly WorkbenchPreviewFile[], document: WorkbenchDocument | null,
   session: readonly ConceptPreview[]): ConceptPreview[] {
-  const all = [...filePreviews(files), ...(document ? documentPreviewLinks(document) : []), ...session];
+  const all = [...filePreviews(files, document?.workbench.entryPath ?? null), ...(document ? documentPreviewLinks(document) : []), ...session];
   const seen = new Set<string>();
   return all.filter(preview => !seen.has(preview.id) && !!seen.add(preview.id));
 }

@@ -27,6 +27,12 @@ test('Documents opens the workspace lifecycle board and reloads a shared board f
   const view = page.getByRole('group', { name: 'Documents view', exact: true });
   await expect(view.getByRole('button', { name: 'Board' })).toHaveAttribute('aria-pressed', 'true');
   const board = page.getByTestId('document-board');
+  const activeDocs = catalogue.items.filter(({ workbench }) => workbench.valid && workbench.column
+    && workbench.column !== 'archived').length;
+  expect(catalogue.items.some(({ workbench }) => workbench.column === 'archived')).toBe(true);
+  await expect(page.getByTestId('studio-nav-count-documents')).toHaveText(String(activeDocs));
+  await expect(page.getByTestId('documents-active-count')).toHaveText(`${activeDocs} active`);
+  await expect(page.getByRole('heading', { name: 'Documents', level: 1, exact: true })).toHaveCount(1);
 
   for (const column of columns) {
     const group = board.getByRole('region', { name: column.label, exact: true });
@@ -93,10 +99,13 @@ test('Documents opens the workspace lifecycle board and reloads a shared board f
   }));
   const firstWorkspaceRequest = page.waitForRequest(request => new URL(request.url()).pathname === '/api/workbenches');
   await page.goto(`/#/projects/${project}/workbenches`);
+  await page.reload();
   expect(new URL((await firstWorkspaceRequest).url()).searchParams.has('project')).toBe(false);
   await expect(board).toBeVisible();
   await expect(card.getByRole('button', { name: workbench.title, exact: true })).toBeVisible();
   await expect(cardInProject(other.projectName).getByRole('button', { name: workbench.title, exact: true })).toBeVisible();
+  await expect(page.getByTestId('studio-nav-count-documents')).toHaveText(String(activeDocs + 1));
+  await expect(page.getByTestId('documents-active-count')).toHaveText(`${activeDocs + 1} active`);
 
   await view.getByRole('button', { name: 'List' }).click();
   await expect(page.getByTestId('workbench-overview-scope')).toHaveText(target.projectName);

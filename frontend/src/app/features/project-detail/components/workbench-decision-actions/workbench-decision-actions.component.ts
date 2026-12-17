@@ -20,9 +20,11 @@ import {
 import { CLI_TYPES, CliType } from '../../../../models/task.model';
 import { TaskService } from '../../../../services/task.service';
 import {
+  DossierDecisionStateStore,
   WorkbenchDecisionDraftCard,
   WorkbenchDecisionDraftStore,
-} from '../../state/workbench-decision-draft.store';
+  decisionCounts,
+} from '../../../dossier-reader';
 import { WorkbenchDecisionStore } from '../../../../services/workbench-decision.store';
 import { createDossierCard, resolveDossierCardId } from '../../state/dossier-card-creation';
 import {
@@ -75,6 +77,7 @@ export class WorkbenchDecisionActionsComponent {
 
   private readonly store = inject(WorkbenchDecisionStore);
   private readonly drafts = inject(WorkbenchDecisionDraftStore);
+  private readonly decisionStates = inject(DossierDecisionStateStore);
   private readonly tasks = inject(TaskService);
   private readonly catalog = inject(CliCatalogStore);
   private readonly destroyRef = inject(DestroyRef);
@@ -102,6 +105,8 @@ export class WorkbenchDecisionActionsComponent {
     this.store.state(this.projectName(), this.document().workbench.id));
   readonly pending = computed(() => this.requestState().pending !== null);
   readonly answeredCount = computed(() => answeredDecisionCount(this.decisionPoints(), this.responses()));
+  /** The shared decision counts (UI-1): a preselected recommendation is open until the Dossier records it. */
+  readonly decisionCounts = computed(() => decisionCounts(this.decisionStates.states(this.projectName(), this.document())));
   readonly answersComplete = computed(() => this.answeredCount() === this.decisionPoints().length);
   readonly noteCount = computed(() => this.responses().filter(response => response.comment?.trim()).length);
   /** Whether the Dossier holds the answers on screen; any answer set can be saved (AGT-3875). */

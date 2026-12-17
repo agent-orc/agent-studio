@@ -1,0 +1,26 @@
+// UI-1: the report fills the height its workspace gives it and scrolls inside;
+// no fixed frame height, no horizontal page scroll (R5 tokens only).
+:host { display: block; min-width: 0; height: 100%; }
+
+.report {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.report--frame { background: Canvas; }
+
+.report--markdown {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--studio-spacing-4) var(--studio-spacing-5);
+  background: var(--studio-bg-surface);
+  color: var(--studio-fg);
+}
+.report--markdown:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: -2px; }
+
+@media (max-width: 600px) {
+  .report--markdown { padding: var(--studio-spacing-3); }
+}

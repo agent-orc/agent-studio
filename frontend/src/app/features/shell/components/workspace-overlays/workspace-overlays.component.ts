@@ -19,6 +19,7 @@ import { UpdatesSettingsComponent } from '../../../update/lazy';
 import { WorkspaceManagementComponent } from '../workspace-management/workspace-management.component';
 import { RetentionAdminComponent } from '../../../retention';
 import { BackupStatusPanelComponent } from '../../../backups/backup-status-panel/backup-status-panel.component';
+import { CollectorTelemetryComponent } from '../collector-telemetry/collector-telemetry';
 import { ExecutionMonitorComponent } from '../execution-monitor/execution-monitor';
 import { TaskServerCpuComponent } from '../task-server-cpu/task-server-cpu';
 import { OperationsSecurityComponent } from '../../../project-detail/components/operations-security/operations-security';
@@ -90,6 +91,7 @@ const SETTINGS_GROUPS = [
     OperationsSecurityComponent,
     TaskServerCpuComponent,
     ExecutionMonitorComponent,
+    CollectorTelemetryComponent,
     AccessAreaComponent,
     FirstRunChecklistComponent,
     PaneTabsComponent,

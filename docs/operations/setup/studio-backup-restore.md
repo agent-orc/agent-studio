@@ -40,7 +40,7 @@ The encrypted archive ends with `studio-backup/contents.json`. Its `credentialFi
 | `totp-seeds-sealed` | Encrypted TOTP seeds in access state and IAM migration snapshots; existing plaintext seeds are sealed at startup after upgrade | Backup key plus secret store key |
 | `secret-store-values-sealed` | `workspace/.security/secrets/items/*/*.sealed.json` secret values | Backup key plus secret store key |
 | `stack-environment` | `stack/.env`, including deployment and backup target settings | Backup key |
-| `backup-target-credentials` | `stack/backup-target/*`: SFTP private key or S3 access key pair and pinned host keys | Backup key |
+| `backup-target-credentials` | `stack/backup-target/*`: rclone OAuth configuration, SFTP private key and pinned host keys, or S3 access key pair | Backup key |
 | `operations-authority` | Operations principals, local tokens, server database and revocations | Backup key |
 | `home-ssh-keys` | `home/.ssh/*`: private keys and SSH configuration | Backup key |
 | `provider-cli-and-git-logins` | Provider CLI login files, Git credentials and cloud or Kubernetes credentials under `home/` | Backup key |
@@ -253,7 +253,7 @@ Delete the copies from the host again afterwards. A different fingerprint means 
 
 ## Off-host target
 
-Set the target in `.env` and recreate the API container (`docker compose up -d api`). Credentials go into `backup-target/` in the stack directory, owned by UID 10001 with mode 600 (`bash backup-key.sh create` prepares the folder); the API mounts it read-only. Give the Studio host write access only: no read, list or delete, so a compromised host cannot remove the off-host copies.
+Set the target in `.env` and recreate the API container (`docker compose up -d api`). Credentials go into `backup-target/` in the stack directory, owned by UID 10001 with mode 600 (`bash backup-key.sh create` prepares the folder). The API mounts the directory read-only. Give SFTP and S3 credentials write access only.
 
 | `STUDIO_BACKUP_TARGET` | Settings | Notes |
 |---|---|---|
@@ -261,10 +261,32 @@ Set the target in `.env` and recreate the API container (`docker compose up -d a
 | `sftp` | `STUDIO_BACKUP_SFTP_HOST`, `STUDIO_BACKUP_SFTP_PORT` (22), `STUDIO_BACKUP_SFTP_USER`, `STUDIO_BACKUP_REMOTE_PATH`; `backup-target/ssh.key` and `backup-target/known_hosts` | OpenSSH `sftp` in batch mode with the pinned host key; there is no trust on first use. Uploads go to `<name>.partial` and are renamed. |
 | `s3` | `STUDIO_BACKUP_S3_ENDPOINT` (`https://...`), `STUDIO_BACKUP_S3_REGION`, `STUDIO_BACKUP_S3_BUCKET`, `STUDIO_BACKUP_S3_PREFIX`, `STUDIO_BACKUP_S3_PATH_STYLE` (`true`); `backup-target/s3-access-key-id` and `backup-target/s3-secret-access-key` | Any S3-compatible store through one signed PUT (Signature Version 4), up to 5 GiB per archive. Upload time is bounded by archive size and response headers have a 30-second deadline after the body is sent. |
 | `directory` | `STUDIO_BACKUP_MOUNT`, and start with `-f compose.yaml -f compose.backup-mount.yaml` | A mounted remote file system (NFS, SMB, sshfs) writable by UID 10001. A missing mount point fails the copy instead of writing locally. |
+| `rclone` | `STUDIO_BACKUP_RCLONE_REMOTES`, `STUDIO_BACKUP_RCLONE_KEEP_DAYS` (14), `STUDIO_BACKUP_RCLONE_KEEP_WEEKS` (8), and `backup-target/rclone.conf` | Copies the encrypted archive and checksum to each named remote. Studio lists and prunes the remote folders. |
 
 For SFTP, create the key with `ssh-keygen -t ed25519 -N '' -f backup-target/ssh.key`, verify the server's host key fingerprint out of band, pin it with `ssh-keyscan -p <port> <host> > backup-target/known_hosts`, and restrict the account on the server, for example with `ForceCommand internal-sftp -d /backups -P remove,rmdir,readdir` in a `Match User` block and a chroot. For S3, grant the access key `s3:PutObject` on the prefix only and enable bucket versioning or object lock, plus an expiry rule for retention. Alert at the target too when no new archive arrived for a day.
 
 Check a new target with the management command `backup-upload` (below); it copies every archive that is not off-host yet.
+
+### Google Drive and OneDrive through rclone
+
+The Studio API image includes rclone v1.73.3 with a pinned SHA-256 for each supported architecture. The backup process runs rclone inside the API container through the same bounded helper-process runner as SFTP.
+
+1. As the Owner, run `rclone config --config ./rclone.conf` from a private directory on a machine with rclone v1.73.3. Add a remote called `gdrive` with backend `drive` and scope `drive.file` before signing in. Google grants access to files created by the OAuth app. Let rclone create the backup folder so the app can access it. A Google OAuth app with publishing status **Testing** issues refresh tokens that expire after seven days for this scope. Publish a custom OAuth app to production for scheduled use. [Google OAuth refresh token expiration](https://developers.google.com/identity/protocols/oauth2#expiration)
+2. Add a remote called `onedrive` using a dedicated OneDrive account for backups. In the advanced configuration set `access_scopes` to `Files.ReadWrite offline_access` before signing in. Leave `disable_site_permission` unset so it does not override the scope list. Microsoft Graph offers `Files.ReadWrite.AppFolder` through the `special/approot` endpoint. The pinned rclone OneDrive backend configures and probes a drive root and has no built-in `approot` discovery. An app-folder-only token is unsupported by this setup. Setting a path in `STUDIO_BACKUP_RCLONE_REMOTES` selects a destination within the drive and the token still has drive-wide access. [Microsoft app folder permissions](https://learn.microsoft.com/en-us/graph/onedrive-sharepoint-appfolder) · [rclone OneDrive backend source](https://github.com/rclone/rclone/blob/v1.73.3/backend/onedrive/onedrive.go)
+3. If rclone asks whether to use the browser on the machine running `rclone config`, answer **No** to use the separate authorization flow. On a machine with a browser, run the exact `rclone authorize` command it prints. Keep any arguments it supplies so the authorization uses the selected OAuth settings. Sign in, then paste the result into the waiting rclone prompt. Rclone saves each OAuth token in its remote section in `rclone.conf`. [Rclone remote authorization](https://rclone.org/remote_setup/)
+4. Transfer the config securely to the host. From the stack directory, install it with `sudo install -o 10001 -g 10001 -m 0600 /private/path/rclone.conf ./backup-target/rclone.conf`. Compose mounts it at `/run/backup-target/rclone.conf` via the read-only backup credentials directory. Studio refuses copies when the file is accessible to group or other users. Rclone refreshes access tokens in memory. If the stored grant expires or is revoked, repeat authorization and replace the host config.
+5. Add these settings to the stack's `.env`, recreate the API container, and use **Copy off-host** or `backup-upload`. Remote names start with a letter or digit and may also contain dots, underscores and hyphens. Use a folder dedicated to this installation on each remote.
+
+   ```dotenv
+   STUDIO_BACKUP_TARGET=rclone
+   STUDIO_BACKUP_RCLONE_REMOTES=gdrive:Backups/agent-studio,onedrive:Backups/agent-studio
+   STUDIO_BACKUP_RCLONE_KEEP_DAYS=14
+   STUDIO_BACKUP_RCLONE_KEEP_WEEKS=8
+   ```
+
+Studio stages both files as `<name>.partial`, then renames the checksum before the archive. Every configured remote gets an attempt. The panel and backup log show the number of failed remotes and the failed command. **Copied** means the copy and retention completed on every remote. A retry tries the entire set again, and adding a remote makes locally retained copies eligible for upload to the new set. To recover, download the final archive and matching checksum from either provider and follow the fresh-host restore steps below.
+
+After each successful pair, Studio keeps every archive younger than the configured day window and the newest archive in each ISO week in the configured week window. The week window includes the current UTC ISO week and the preceding seven by default. Both settings take positive whole numbers. Studio uses the UTC creation date encoded in the archive name and deletes older archives with their checksums. The rclone credential can read and delete its accessible files. Recovery of discarded or maliciously deleted copies depends on the providers' recycle bins and their recovery limits.
 
 ## Watching backups
 
@@ -285,7 +307,7 @@ The **Fresh-host recovery handoff** in that panel lists the archive and checksum
 The panel also shows (AGT-3734):
 
 - **Restored from a backup**, after an offline restore: the archive, when it was made and on which host, when and by whom it was restored, the backup key and secret store key fingerprints, and that work done on the old host after the archive time is not in this installation. The receipt comes from `<workspace>/.audit/restore-receipts.jsonl`; the same restore is a `backup-restore` row in the management audit `<workspace>/.audit/management.jsonl`.
-- **Archives at the off-host target that this host does not know**, for example those of a lost host. A `directory` target is listed (complete `studio-backup-*.tar.gz.sbk` files only, bounded at 5 seconds). An `sftp` or `s3` target is write-only for the host by design, so the panel says that it cannot list the target; list it there with an account that may read it.
+- **Archives at the off-host target that this host does not know**, for example those of a lost host. The panel lists complete archive names from a `directory` or `rclone` target within five seconds. With rclone it counts each archive name once across the configured remotes. SFTP and S3 use write-only credentials. List those targets with an account that may read them.
 - **What the last verification shows**: what a verified run proved and what it did not (see [Schedule, retention and verification](#schedule-retention-and-verification)).
 
 Owners and operators read the same state from `GET /api/v1/management/backups` (`no-store`). Operator agents, whose credentials never reach `/api/v1`, read it from `GET /api/operator/backups` or `studio-op backups`; a caller without installation-wide operate permission does not see the target or the key fingerprints, and host paths in its error text read `<path>`. Off-host errors and warning text in that scoped view contain no target detail. In the UI, **Settings > Task Server** offers **Create backup**, **Verify restore**, **Apply retention**, and **Copy off-host**. Preview an action there, then confirm it to run. Settings > Retention covers task and artifact retention and points to these installation controls; it does not list full backup sets. The management commands of `POST /api/v1/management/commands` run the same engine: `backup-create`, `restore-verify` (optional `backupId`), `backup-retention` (optional `retentionCount`) and `backup-upload`. Each needs `dryRun: false` and `confirmation` equal to the kind for a real run; `backup-create` no longer needs maintenance mode. A `backup-retention` run that keeps fewer archives than `Backup__RetentionCount` needs the Owner role; operators may preview it and may apply the configured count.

@@ -264,6 +264,7 @@
       gap: var(--studio-spacing-3);
       align-items: start;
     }
+    .detail__workspace { grid-column: 1 / -1; }
     .detail__reading,
     .detail__operations {
       display: grid;

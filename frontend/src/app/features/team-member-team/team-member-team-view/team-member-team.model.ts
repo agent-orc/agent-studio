@@ -73,7 +73,7 @@ export interface TeamMemberItem { id: string; teamMemberId: string; instanceId?:
   body: string; importance: number; state: string; createdAtUtc: string; deadlineUtc?: string | null;
   impact: number; urgency: number; confidence: number; floor: number; draftCard?: boolean;
   dossierKey?: string | null; dossierSection?: string | null; draftTitle?: string | null; draftPrompt?: string | null;
-  deferredUntilUtc?: string | null; promotedTaskKey?: string | null }
+  deferredUntilUtc?: string | null; promotedTaskKey?: string | null; environmentPaths?: readonly string[] }
 export interface TeamMemberReport { id: string; teamMemberId: string; instanceId?: string; publishedAtUtc: string; state: string;
   status?: DepartmentStatus; statusReason?: string; figures?: TeamMemberFigure[];
   goalReports?: { projectId: string; key: string; state: string; trend: string }[];
@@ -115,6 +115,9 @@ export interface TeamMemberBudget { poolTokens: number; usedTokens: number; star
   instances?: Record<string, { allowanceTokens: number; usedTokens: number }> }
 export interface TeamMemberCard { entry: TeamMemberEntry; used: number; allowance: number; report: TeamMemberReport | null;
   highest: number | null; overdue: boolean }
+export const teamMemberItemStateTone = (item: TeamMemberItem): 'warning' | 'neutral' =>
+  item.kind === 'decision-request' && item.state === 'open' ? 'warning' : 'neutral';
+
 /** Open, draft and deferred items still take an owner decision; a deferred proposal stays decidable. */
 export const isOpenTeamMemberItem = (item: TeamMemberItem): boolean =>
   item.state === 'open' || item.state === 'draft' || item.state === 'deferred';

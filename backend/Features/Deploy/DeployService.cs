@@ -49,6 +49,7 @@ public sealed class DeployService
     private readonly GitService _git;
     private readonly TaskScannerService _scanner;
     private readonly TimeProvider _clock;
+    private readonly IDeployResponsibleMembers? _responsibleMembers;
     private readonly ILogger<DeployService> _logger;
     private readonly TaskMutationService? _mutations;
     private readonly ReleaseCardAttributionSource _attribution;
@@ -91,8 +92,10 @@ public sealed class DeployService
         Action<TimeSpan>? deliveryLockHoldObserved = null,
         Action? deliveryVerificationCaptured = null,
         AgentStudio.Projects.HealthCheckStore? health = null,
-        IncidentActions? incidentActions = null, TestQuarantineStore? postMergeQuarantines = null)
+        IncidentActions? incidentActions = null, TestQuarantineStore? postMergeQuarantines = null,
+        IDeployResponsibleMembers? responsibleMembers = null)
     {
+        _responsibleMembers = responsibleMembers;
         _environments = environments;
         _store = store;
         _git = git;
@@ -299,6 +302,8 @@ public sealed class DeployService
             var runs = _store.ReadDeployments(project).ToList();
             var run = NewRun(release, staging, record.Environments, DeploymentStates.Queued, DeploymentTriggers.Deploy,
                 actor, null, job, now, record.Lifecycle);
+            var responsible = Responsible(project, new DeployActor(actor, false));
+            run = run with { ResponsibleMemberId = responsible?.Id, ResponsibleMemberName = responsible?.Name };
             runs.Add(run);
             var log = new List<DeploymentLogEntry>
             {
@@ -1389,7 +1394,12 @@ public sealed class DeployService
             job is null ? DeploymentStates.AwaitingApproval : DeploymentStates.Queued, trigger, actor.Id,
             decision.ApprovedBy, job, now, record.Lifecycle, guidedFailure, tenant);
         var incident = _incidentActions?.Open(project, environment.Id);
-        run = run with { IncidentId = incident?.IncidentId, IncidentCardId = incident?.CardId, TriggeredBy = triggeredBy };
+        var responsible = Responsible(project, actor);
+        run = run with
+        {
+            IncidentId = incident?.IncidentId, IncidentCardId = incident?.CardId, TriggeredBy = triggeredBy,
+            ResponsibleMemberId = responsible?.Id, ResponsibleMemberName = responsible?.Name,
+        };
         var log = new List<DeploymentLogEntry>();
         if (job is null)
             log.Add(new(run.Id, DeployStepNames.Approval, now,
@@ -1707,6 +1717,21 @@ public sealed class DeployService
         var answer = _git.TryIsAncestor(repo, ancestor, descendant);
         if (answer is { } definite) _ancestry[(repo, ancestor, descendant)] = definite;
         return answer == true;
+    }
+
+    /// <summary>
+    /// The team member a new run names as responsible. A failed lookup leaves the
+    /// run without one rather than refusing the deploy.
+    /// </summary>
+    private DeployResponsibleMember? Responsible(string project, DeployActor actor)
+    {
+        if (_responsibleMembers is null) return null;
+        try { return _responsibleMembers.Resolve(project, actor); }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "The responsible team member of a deploy run in {Project} could not be resolved", project);
+            return null;
+        }
     }
 
     private static DeploymentRecord NewRun(Release release, DeployEnvironment environment,
@@ -2076,5 +2101,8 @@ public sealed class DeployService
             run.Steps.Select(step => new DeploymentStep(step.Name, step.State, step.StartedAtUtc, step.FinishedAtUtc,
                 $"/api/projects/{Uri.EscapeDataString(project)}/deploy/deployments/{run.Id}/log?step={step.Name}")).ToArray(),
             run.Trigger, run.RequestedBy, run.CreatedAtUtc, run.InterventionExpiresAtUtc, run.FailedStep,
-            run.InterventionDecidedBy, run.InterventionDecision) { Tenant = run.Tenant };
+            run.InterventionDecidedBy, run.InterventionDecision)
+        {
+            Tenant = run.Tenant, ResponsibleMemberId = run.ResponsibleMemberId, ResponsibleMemberName = run.ResponsibleMemberName,
+        };
 }

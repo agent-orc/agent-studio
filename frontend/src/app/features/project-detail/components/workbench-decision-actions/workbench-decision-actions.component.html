@@ -91,8 +91,8 @@
     <div class="decision-actions__status">
       <span data-testid="workbench-decision-answer-count">
         {{ decisionPoints().length }} inline decision point{{ decisionPoints().length === 1 ? '' : 's' }}
-        · {{ answeredCount() }} of {{ decisionPoints().length }} answered
-        · {{ decisionPoints().length - answeredCount() }} still open
+        · {{ answeredCount() }} of {{ decisionPoints().length }} chosen
+        · <span data-testid="workbench-decision-confirmed-count">{{ decisionCounts().confirmed }} of {{ decisionCounts().total }} confirmed</span>
         @if (noteCount(); as notes) { · {{ notes }} note{{ notes === 1 ? '' : 's' }} }
       </span>
       @if (saveState() === 'unsaved') {

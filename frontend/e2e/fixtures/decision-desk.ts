@@ -21,7 +21,7 @@ export async function openDesk(page: Page, path = '/') {
     await expect(trigger).toBeVisible({ timeout: 120_000 });
     await trigger.press('Enter');
   }
-  await expect(page.getByRole('heading', { name: /^(Needs decision|Decision log)$/ })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('heading', { name: /^Decisions$/ })).toBeVisible({ timeout: 30_000 });
 }
 
 export async function common(context: BrowserContext, item?: object, dossierOpen?: () => boolean) {

@@ -10,14 +10,14 @@ public sealed class StoreOperationsTelemetryReader(TelemetryStore store, Telemet
     private static readonly IReadOnlyDictionary<string, string> NoAttributes = new Dictionary<string, string>();
     private static readonly string[] DurationNames = ["http.server.request.duration", "http.server.duration"];
     private static readonly string[] RequestNames = ["http.server.request.count", "http.server.requests"];
-    private static readonly string[] CpuNames = ["process.cpu.utilization", "container.cpu.utilization", "system.cpu.utilization", "process.cpu.time", "container.cpu.usage"];
+    private static readonly string[] CpuNames = ["k8s.pod.cpu.usage", "process.cpu.utilization", "container.cpu.utilization", "system.cpu.utilization", "process.cpu.time", "container.cpu.usage"];
     /// <summary>CPU conventions that report cumulative CPU seconds instead of cores.</summary>
     private static readonly HashSet<string> CpuTimeNames = new(["process.cpu.time", "container.cpu.usage"], StringComparer.Ordinal);
-    private static readonly string[] MemoryNames = ["process.memory.usage", "container.memory.usage", "system.memory.usage"];
-    private static readonly string[] DiskNames = ["system.filesystem.usage", "container.filesystem.usage"];
+    private static readonly string[] MemoryNames = ["k8s.pod.memory.usage", "process.memory.usage", "container.memory.usage", "system.memory.usage"];
+    private static readonly string[] DiskNames = ["k8s.pod.volume.usage", "system.filesystem.usage", "container.filesystem.usage"];
     /// <summary>The release id Studio's deploy injects first (M5), then the sender's own conventions.</summary>
     private static readonly string[] ReleaseAttributes = [DeployTelemetryVocabulary.ReleaseAttribute, "service.version", "release.id"];
-    private static readonly string[] NetworkNames = ["system.network.io", "container.network.io", "process.network.io"];
+    private static readonly string[] NetworkNames = ["k8s.pod.network.io", "system.network.io", "container.network.io", "process.network.io"];
 
     public OperationsMetrics? ReadMetrics(string project, string environmentId, DateTimeOffset since, DateTimeOffset until)
     {
@@ -102,7 +102,8 @@ public sealed class StoreOperationsTelemetryReader(TelemetryStore store, Telemet
         else AddGauge(cpuName, (sample, value) => sample.Cpu = (sample.Cpu ?? 0) + value);
         AddGauge(First(names, MemoryNames), (sample, value) => sample.Memory = (sample.Memory ?? 0) + value);
         AddGauge(First(names, DiskNames), (sample, value) => sample.Disk = (sample.Disk ?? 0) + value);
-        AddGauge(First(names, NetworkNames), (sample, value) => sample.Network = (sample.Network ?? 0) + value);
+        AddGauge(First(names, NetworkNames), (sample, value) => sample.Network = (sample.Network ?? 0) + value,
+            MetricAggregation.Sum);
 
         // CPU time is a cumulative counter of CPU seconds per process and state. The store
         // turns cumulative sums into per-point deltas when it writes them (restarts included),
@@ -127,11 +128,9 @@ public sealed class StoreOperationsTelemetryReader(TelemetryStore store, Telemet
             }
         }
 
-        void AddGauge(string? name, Action<Sample, double> add)
+        void AddGauge(string? name, Action<Sample, double> add, MetricAggregation aggregation = MetricAggregation.Last)
         {
             if (name is null) return;
-            var aggregation = name is "system.network.io" or "container.network.io" or "process.network.io"
-                ? MetricAggregation.Sum : MetricAggregation.Last;
             foreach (var series in Query(name, aggregation).Series)
             {
                 var state = Attribute(series.Attributes, "state");
@@ -147,7 +146,7 @@ public sealed class StoreOperationsTelemetryReader(TelemetryStore store, Telemet
         var latestCpu = buckets.LastOrDefault(item => item.Value.Cpu is not null).Value?.Cpu;
         var latestMemory = buckets.LastOrDefault(item => item.Value.Memory is not null).Value?.Memory;
         var latestDisk = buckets.LastOrDefault(item => item.Value.Disk is not null).Value?.Disk;
-        var network = buckets.Values.Sum(item => item.Network ?? 0);
+        var network = buckets.Values.Sum(item => item.Network);
         var samples = buckets.Select(item => new OperationsMetricSample(item.Key,
             hourlyBuckets.TryGetValue(item.Key, out var hour)
                 ? Quantile(hour, 0.95, item.Value.ResponseP95) : item.Value.ResponseP95,
@@ -160,7 +159,7 @@ public sealed class StoreOperationsTelemetryReader(TelemetryStore store, Telemet
             observed > 0 ? errors / observed : null,
             null, observed > 0 ? (long)Math.Round(observed) : null, null, null,
             latestCpu, null, ToLong(latestMemory), null, ToLong(latestDisk), null,
-            network > 0 ? (long)Math.Round(network) : null,
+            buckets.Values.Any(item => item.Network is not null) ? ToLong(network) : null,
             endpoints.OrderByDescending(item => item.Value).Take(10)
                 .Select(item => new OperationsEndpointCount(item.Key, item.Value)).ToArray(), [], samples);
     }
