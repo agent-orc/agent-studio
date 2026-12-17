@@ -1,0 +1,5 @@
+# Append to the active Studio Caddyfile with the approved hostname.
+# Public DNS must point to the existing Caddy listener for ACME.
+app.example.com {
+    reverse_proxy 10.77.0.80:80
+}

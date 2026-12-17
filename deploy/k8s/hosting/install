@@ -1,0 +1,186 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+version='v1.37.3+k3s1'
+config=/etc/rancher/k3s/config.yaml
+slice=/etc/systemd/system/kubepods.slice.d/60-hosting-cpu.conf
+bundle=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+mode=
+role=first
+node_ip=
+peer_interface=
+server=
+token_file=
+
+usage() {
+    cat <<'HELP'
+Usage: install [--dry-run | --apply] --node-ip ADDRESS --peer-interface IFACE
+       [--role first | server | vote] [--server https://ADDRESS:6443 --token-file PATH]
+Preview is the default. Apply runs as root on the target Linux host.
+Use server for the MemoWikis join and vote for the Web-VM join.
+HELP
+}
+
+die() { printf '%s\n' "$*" >&2; exit 1; }
+
+while (($#)); do
+    case "$1" in
+        --help) usage; exit 0 ;;
+        --dry-run|--apply)
+            [[ -z "$mode" ]] || die 'Choose one of --dry-run and --apply'
+            mode=${1#--}
+            shift
+            continue ;;
+        --node-ip|--peer-interface|--role|--server|--token-file)
+            (($# >= 2)) && [[ "$2" != --* ]] || die "Missing value for $1"
+            case "$1" in
+                --node-ip) node_ip=$2 ;;
+                --peer-interface) peer_interface=$2 ;;
+                --role) role=$2 ;;
+                --server) server=$2 ;;
+                --token-file) token_file=$2 ;;
+            esac
+            shift 2 ;;
+        *) die "Unknown option $1" ;;
+    esac
+done
+
+ipv4() {
+    local octet
+    [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || return 1
+    local IFS=.
+    for octet in $1; do
+        [[ "$octet" == 0 || "$octet" != 0* ]] && ((octet <= 255)) || return 1
+    done
+}
+
+ipv4 "$node_ip" || die 'Use a private IPv4 address for --node-ip'
+[[ "$peer_interface" =~ ^[a-zA-Z0-9_.-]+$ ]] || die 'Set --peer-interface to the private Linux interface name'
+case "$role" in
+    first) [[ -z "$server$token_file" ]] || die 'The first server initializes its own token' ;;
+    server|vote)
+        [[ "$server" == https://*:6443 ]] && ipv4 "${server:8:-5}" ||
+            die 'Use https://ADDRESS:6443 for --server'
+        [[ "$token_file" =~ ^/[a-zA-Z0-9_./-]+$ ]] || die 'Set --token-file to an absolute path'
+        ;;
+    *) die 'Use first, server, or vote for --role' ;;
+esac
+
+render_config() {
+    cat <<YAML
+node-ip: "$node_ip"
+flannel-iface: "$peer_interface"
+flannel-backend: vxlan
+cluster-cidr: 10.76.0.0/16
+service-cidr: 10.77.0.0/16
+cluster-dns: 10.77.0.10
+disable:
+  - servicelb
+secrets-encryption: true
+write-kubeconfig-mode: "0600"
+etcd-snapshot-name: hosting-etcd
+etcd-snapshot-schedule-cron: "0 */6 * * *"
+etcd-snapshot-retention: 14
+etcd-snapshot-compress: true
+kubelet-arg:
+  - "cgroup-driver=systemd"
+  - "system-reserved=cpu=1500m,memory=1Gi"
+  - "kube-reserved=cpu=500m,memory=512Mi"
+YAML
+    if [[ "$role" == first ]]; then
+        printf 'cluster-init: true\n'
+    else
+        printf 'server: "%s"\ntoken-file: "%s"\n' "$server" "$token_file"
+    fi
+    if [[ "$role" == vote ]]; then
+        printf 'node-taint:\n  - "hosting.studio.io/vote-only=true:NoSchedule"\n'
+    fi
+}
+
+render_slice() {
+    printf '[Slice]\nCPUQuota=200%%\n'
+}
+
+if [[ "${mode:-dry-run}" == dry-run ]]; then
+    printf 'Hosting plan (%s, k3s %s)\n\n%s\n' "$role" "$version" "$config"
+    render_config
+    printf '\n%s\n' "$slice"
+    render_slice
+    cat <<'PLAN'
+
+Enable k3s.service and hosting-etcd-backup.timer.
+Copy snapshots to gdrive:hosting/etcd and onedrive:hosting/etcd with rclone.
+After install, bootstrap Flux from clusters/hosting for Traefik and application quotas.
+Add hosted domains to the existing Caddy edge, upstream 10.77.0.80:80.
+Dry run complete. Files changed: 0. Services changed: 0.
+PLAN
+    exit 0
+fi
+
+[[ $EUID -eq 0 ]] || die 'Run --apply as root'
+for command in curl flock ip rclone systemctl unzip; do
+    command -v "$command" >/dev/null || die "Install $command before applying"
+done
+exec 9>>/run/hosting-install.lock
+flock -n 9 || die 'A hosting installation is already running on this node'
+[[ -f /sys/fs/cgroup/cgroup.controllers ]] || die 'Hosting requires cgroup v2'
+(( $(nproc) >= 4 )) || die 'Hosting requires at least four logical CPUs with these reservations'
+ip -4 -o addr show dev "$peer_interface" | awk -v ip="$node_ip" '
+    {split($4, address, "/"); if (address[1] == ip) found=1}
+    END {exit !found}
+' || die 'The node IP is missing from the peer interface'
+[[ ! -d /etc/rancher/k3s/config.yaml.d ]] || die 'Review existing k3s config overrides before applying'
+if [[ -e "$config" ]]; then
+    render_config | cmp -s "$config" - || die "Existing $config differs from the hosting plan"
+elif [[ -e /etc/systemd/system/k3s.service || -d /var/lib/rancher/k3s ]]; then
+    die 'Existing k3s installation found'
+fi
+if [[ "$role" != first ]]; then
+    [[ -s "$token_file" && $(stat -c '%u:%a' "$token_file") == 0:600 ]] ||
+        die 'Place the server token in a root-owned 0600 file'
+fi
+[[ -s /etc/rancher/k3s/hosting-rclone.conf &&
+   $(stat -c '%u:%a' /etc/rancher/k3s/hosting-rclone.conf) == 0:600 ]] ||
+    die 'Install the root-owned 0600 hosting-rclone.conf before applying'
+for remote in gdrive onedrive; do
+    rclone --config /etc/rancher/k3s/hosting-rclone.conf lsf "$remote:" >/dev/null
+done
+
+if [[ -e "$slice" ]]; then
+    render_slice | cmp -s "$slice" - || die "Existing $slice differs from the hosting plan"
+fi
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+curl -fsSL --retry 3 --connect-timeout 10 --max-time 60 https://get.k3s.io -o "$scratch/k3s-install"
+render_config > "$scratch/config"
+render_slice > "$scratch/slice"
+
+publish() {
+    local source=$1 target=$2 mode=$3 staged
+    install -d "$(dirname -- "$target")"
+    staged=$(mktemp "${target}.XXXXXX")
+    install -m "$mode" "$source" "$staged"
+    mv -T -- "$staged" "$target"
+}
+
+publish "$scratch/config" "$config" 0600
+publish "$scratch/slice" "$slice" 0644
+systemctl daemon-reload
+systemctl start kubepods.slice
+systemctl show -p CPUQuotaPerSecUSec --value kubepods.slice | grep -Fx 2s
+
+INSTALL_K3S_VERSION=$version INSTALL_K3S_EXEC=server sh "$scratch/k3s-install"
+# The upstream installer can skip a restart when its files already match.
+# A retry must still bring up a stopped or failed service.
+systemctl start k3s.service
+# Confirm the runtime limit survived kubelet's cgroup initialization.
+read -r quota period < /sys/fs/cgroup/kubepods.slice/cpu.max
+[[ "$quota" =~ ^[0-9]+$ && "$period" =~ ^[0-9]+$ ]] &&
+    ((quota == 2 * period)) || die 'The pod CPU cap is missing after k3s startup'
+publish "$bundle/backup/copy-hosting-etcd" /usr/local/sbin/copy-hosting-etcd 0755
+for unit in hosting-etcd-backup.service hosting-etcd-backup.timer; do
+    publish "$bundle/backup/$unit" "/etc/systemd/system/$unit" 0644
+done
+systemctl daemon-reload
+systemctl enable --now hosting-etcd-backup.timer
+printf 'Hosting k3s and snapshot timer installed. Check node readiness before proceeding.\n'
