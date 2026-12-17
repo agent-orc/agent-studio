@@ -1,6 +1,6 @@
 # Deploy Studio on Docker
 
-Run the chain on the Studio host after the owner's approval for this K3 deployment. The Release manager owns the release and the Deployment and hosting team member operates the installation. The installed Docker stack, gate release directories and review Compose project supply the configuration. The deploy uses the existing [deployment history API](../deploy-records.md) for a closed attempt. Studio run reporting will connect through the hooks below.
+Run the chain on the Studio host after the owner's approval for this K3 deployment. The Release manager owns the release and the Deployment and hosting team member operates the installation. The installed Docker stack, gate release directories and review Compose project supply the configuration. The deploy uses the existing [deployment history API](../deploy-records.md) for a closed attempt. The run-reporting hooks also report the open attempt and its completed steps to Studio.
 
 ## Configure the installation
 
@@ -27,7 +27,7 @@ deploy/compose/scripts/studio-deploy --commit "$commit" --dry-run
 deploy/compose/scripts/studio-deploy --commit "$commit"
 ```
 
-A dry run prints the plan and an example deploy record on standard output. It does not contact the hosts or write files. With fixture configuration it also evaluates supplied build, verification, batch and log observations with the same refusal predicates. `--skip-kori` marks steps 3 and 12 skipped, leaves those containers on their current image, and omits review-host readers from catalog collection. Gate build and verification still run. The same option works in dry and live runs.
+A dry run prints the plan and an example deploy record on standard output. It does not contact the hosts or write files. Fixture configurations may explicitly enable run reporting to a test server. With fixture configuration it also evaluates supplied build, verification, batch and log observations with the same refusal predicates. `--skip-kori` marks steps 3 and 12 skipped, leaves those containers on their current image, and omits review-host readers from catalog collection. Gate build and verification still run. The same option works in dry and live runs.
 
 To rehearse from the repository root:
 
@@ -65,4 +65,30 @@ The saved `deploy-record.json` is the upsert payload. Replay that exact closed s
 
 ## Run-reporting hooks
 
-The script calls `hook_start(record)` before step 1, `hook_step(record, step)` after saving each finished, failed or skipped step, and `hook_finish(record)` after attempting the final history POST. The arguments are JSON-compatible dictionaries shaped like the deploy-record contract. The record ID is stable across all three calls in an attempt. Hook implementations should consume snapshots without mutating the chain's record, and use the ID and step timestamps to deduplicate retries. The current hooks have no side effects.
+In Studio settings, the installation owner opens Access, selects **Deploy reporter tokens**, and creates a new token. Copy the secret when it is revealed. Save it as the sole content of `/etc/agent-studio/deploy-reporter-token` using a root-only editor or credential provisioning tool. The file must be a regular file owned by root with mode `0600`. Set `reporter_token_file` in the deploy configuration to its absolute path and set `studioUrl` to the installation HTTPS URL. Run the reporting-enabled script with an account that can read this root-only file (normally root), with the stack, Docker, SSH and API access described above. Keep the existing history API credential configured independently.
+
+Remove `reporter_token_file` or set it to null to disable reporting. The script prints `run reporting off` once. Ordinary dry runs stay offline even when reporting is configured. A dry run with fixture configuration can explicitly enable reporting for testing against a local HTTP server.
+
+Before step 1, the script POSTs to `/api/instance/deploy/runs` with the stable attempt ID, target commit, version, start timestamp and component versions. The components identify the target server, frontend and engine image tags, agent-host release (the published release ID when available, otherwise the target tag), gate worker commit and review image tag when KORI is included.
+
+After saving each finished, failed or skipped step, the script PUTs its state, kind, timestamps and message to `/api/instance/deploy/runs/{runId}/steps/{stepName}`. The following names and kinds match the procedure above.
+
+| Procedure step | Report name | Kind |
+| --- | --- | --- |
+| 1. Builds | `builds` | `build` |
+| 2. Full verification | `verification` | `build` |
+| 3. Review image | `review_image` | `review-host` |
+| 4. Runtime compatibility catalog before the switch | `catalog_before` | `other` |
+| 5. Switch window | `switch_window` | `other` |
+| 6. Idle integration lane | `idle_lane` | `other` |
+| 7. Preflight on production data | `preflight` | `other` |
+| 8. Compose override | `override` | `server-switch` |
+| 9. Server switch | `switch` | `server-switch` |
+| 10. Agent host install | `install` | `host` |
+| 11. Catalog after the host install | `catalog_after_install` | `other` |
+| 12. Review host rollout | `review_rollout` | `review-host` |
+| 13. Catalog after the rollout | `catalog_final` | `other` |
+
+After attempting the final history POST, the script POSTs to `/api/instance/deploy/runs/{runId}/finish` with the end timestamp and note. The run outcome is `succeeded` for a successful deploy and `failed` for stopped-before-switch, rolled-back or partial outcomes. Messages are limited to the API's 512-character maximum.
+
+Every report uses the reporter token as the bearer credential. A connection error, ten-second HTTP timeout or non-2xx response causes one retry after five seconds with the same run ID, step name and payload. After a second failure, the script prints one warning without the credential or response body. Reporting never changes the history record or the deploy exit code. An unreadable or incorrectly protected token file causes one warning and disables reporting for the attempt.

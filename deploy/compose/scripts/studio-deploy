@@ -5,6 +5,7 @@ import argparse
 from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 import fcntl
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -12,12 +13,13 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
 import time
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 import uuid
@@ -32,19 +34,19 @@ from remote_host import (CATALOG_ENTRY_POINTS, IMAGE_REVISION, archive_resolves,
 
 
 STEPS = (
-    ("Builds", "builds"),
-    ("Full verification", "verification"),
-    ("Review image", "review_image"),
-    ("Runtime compatibility catalog before the switch", "catalog_before"),
-    ("Switch window", "switch_window"),
-    ("Idle integration lane", "idle_lane"),
-    ("Preflight on production data", "preflight"),
-    ("Compose override", "override"),
-    ("Server switch", "switch"),
-    ("Agent host install", "install"),
-    ("Catalog after the host install", "catalog_after_install"),
-    ("Review host rollout", "review_rollout"),
-    ("Catalog after the rollout", "catalog_final"),
+    ("Builds", "builds", "build"),
+    ("Full verification", "verification", "build"),
+    ("Review image", "review_image", "review-host"),
+    ("Runtime compatibility catalog before the switch", "catalog_before", "other"),
+    ("Switch window", "switch_window", "other"),
+    ("Idle integration lane", "idle_lane", "other"),
+    ("Preflight on production data", "preflight", "other"),
+    ("Compose override", "override", "server-switch"),
+    ("Server switch", "switch", "server-switch"),
+    ("Agent host install", "install", "host"),
+    ("Catalog after the host install", "catalog_after_install", "other"),
+    ("Review host rollout", "review_rollout", "review-host"),
+    ("Catalog after the rollout", "catalog_final", "other"),
 )
 ERRORS = (RuntimeError, ValueError, OSError, TypeError, KeyError, subprocess.SubprocessError)
 VERIFY = Path(__file__).with_name("studio-deploy-verify.sh")
@@ -131,18 +133,6 @@ def build_result(status):
             raise Refusal(reason)
 
 
-def hook_start(record):
-    """Called with the open record before step 1."""
-
-
-def hook_step(record, step):
-    """Called with the record and each completed, failed or skipped step."""
-
-
-def hook_finish(record):
-    """Called with the closed record after the report attempt."""
-
-
 class DryRun:
     def __init__(self, fixture, commit):
         self.fixture = fixture
@@ -177,6 +167,102 @@ class DryRun:
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
+
+
+class RunReporter:
+    PATH = "/api/instance/deploy/runs"
+
+    def __init__(self, config, args):
+        self.token = None
+        path = config.get("reporter_token_file")
+        # A normal dry run remains offline. Fixtures can exercise reporting.
+        if not path or (args.dry_run and "fixture" not in config):
+            print("run reporting off", flush=True)
+            return
+        try:
+            if not isinstance(config["studioUrl"], str):
+                raise ValueError("invalid reporting URL")
+            url = urlsplit(config["studioUrl"])
+            fixture_http = (args.dry_run and "fixture" in config and url.scheme == "http"
+                            and url.hostname in ("127.0.0.1", "::1", "localhost"))
+            if ((url.scheme != "https" and not fixture_http) or not url.hostname
+                    or url.username or url.password or url.query or url.fragment):
+                raise ValueError("invalid reporting URL")
+            if not Path(path).is_absolute():
+                raise ValueError("expected an absolute token path")
+            with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)) as source:
+                info = os.fstat(source.fileno())
+                if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0
+                        or stat.S_IMODE(info.st_mode) != 0o600):
+                    raise ValueError("invalid reporting token file ownership or mode")
+                token = source.read(4096).strip()
+            if not token or not token.isascii() or any(char.isspace() for char in token):
+                raise ValueError("invalid reporting token")
+            self.origin = config["studioUrl"].rstrip("/")
+            self.http = build_opener(NoRedirect)
+            self.token = token
+        except (OSError, ValueError, TypeError, KeyError):
+            print("Warning: run reporting unavailable (check URL and root-owned token file)",
+                  file=sys.stderr, flush=True)
+
+    def send(self, method, path, body):
+        if self.token is None:
+            return
+        # The body and route stay identical across attempts. Never print HTTP
+        # exceptions or responses, which may contain the bearer credential.
+        for attempt in range(2):
+            try:
+                request = Request(self.origin + path, json.dumps(body).encode(),
+                                  {"Authorization": f"Bearer {self.token}",
+                                   "Content-Type": "application/json"}, method=method)
+                with self.http.open(request, timeout=10) as response:
+                    if 200 <= response.status < 300:
+                        return
+            except HTTPError as error:
+                error.close()
+            except (OSError, ValueError, HTTPException):
+                pass
+            if attempt == 0:
+                time.sleep(5)
+        print(f"Warning: run reporting failed ({method} {path})", file=sys.stderr, flush=True)
+
+    def message(self, note):
+        if note is None or self.token is None:
+            return note
+        # The API limits messages to 512 UTF-16 code units.
+        clean = note.replace(self.token, "[redacted]")
+        return clean.encode("utf-16-le", errors="replace")[:1024].decode("utf-16-le", errors="ignore")
+
+    def hook_start(self, record, driver, skip_review):
+        if self.token is None:
+            return
+        commit = record["toCommit"]
+        tag = f"v{record['version']}-{commit[:9]}"
+        components = {"server": tag, "frontend": tag, "orchestrator-engine": commit[:9],
+                      "agent-host": tag, "gate-worker": commit}
+        if isinstance(driver, Installation):
+            # The build may still be pending at start. Use the target tag when
+            # the producer has not yet published its timestamped release ID.
+            with suppress(OSError, Refusal, ValueError):
+                components["agent-host"] = driver.runner_release_id()
+        if not skip_review:
+            components["review-host"] = tag
+        self.send("POST", self.PATH, {
+            "runId": record["id"], "targetCommit": commit, "version": record["version"],
+            "components": components, "startedAtUtc": record["startedAtUtc"],
+        })
+
+    def hook_step(self, record, step, action, kind):
+        self.send("PUT", f"{self.PATH}/{quote(record['id'], safe='')}/steps/{action}", {
+            "state": step["outcome"], "kind": kind, "startedAtUtc": step["startedAtUtc"],
+            "finishedAtUtc": step["endedAtUtc"], "message": self.message(step.get("note")),
+        })
+
+    def hook_finish(self, record):
+        self.send("POST", f"{self.PATH}/{quote(record['id'], safe='')}/finish", {
+            "outcome": "succeeded" if record["outcome"] == "succeeded" else "failed",
+            "finishedAtUtc": record["endedAtUtc"], "message": self.message(record["note"]),
+        })
 
 
 class Installation:
@@ -960,11 +1046,11 @@ class Installation:
                                 Path(self.review["stack"]) / ".env", self.review_ref))
 
 
-def execute(driver, record, args):
+def execute(driver, record, args, reporter):
     notes = []
     error = None
-    hook_start(record)
-    for index, (name, action) in enumerate(STEPS, 1):
+    reporter.hook_start(record, driver, args.skip_kori)
+    for index, (name, action, kind) in enumerate(STEPS, 1):
         step = {"name": name, "startedAtUtc": timestamp()}
         print(f"{index:02}. {name}" + (" [skipped]" if args.skip_kori and index in (3, 12) else ""),
               flush=True)
@@ -988,7 +1074,7 @@ def execute(driver, record, args):
         record["steps"].append(step)
         record["fromCommit"] = driver.previous
         driver.save(record)
-        hook_step(record, step)
+        reporter.hook_step(record, step, action, kind)
         if error is not None:
             break
 
@@ -1002,7 +1088,7 @@ def execute(driver, record, args):
               file=sys.stderr)
         return 1
     finally:
-        hook_finish(record)
+        reporter.hook_finish(record)
     return int(error is not None)
 
 
@@ -1030,7 +1116,7 @@ def main():
         if args.dry_run:
             driver = DryRun(config.get("fixture"), commit)
             record.update(version=driver.version, fromCommit=driver.previous)
-            return execute(driver, record, args)
+            return execute(driver, record, args, RunReporter(config, args))
         if "fixture" in config:
             raise Refusal("fixture configuration requires --dry-run")
         driver = Installation(config, commit, args.skip_kori)
@@ -1039,7 +1125,7 @@ def main():
         with driver.attempt(record_id):
             record.update(version=driver.version, fromCommit=driver.previous)
             driver.save(record)
-            return execute(driver, record, args)
+            return execute(driver, record, args, RunReporter(config, args))
     except ERRORS as error:
         print(f"studio-deploy: {error}", file=sys.stderr)
         return 1
