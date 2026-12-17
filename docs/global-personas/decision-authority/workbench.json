@@ -238,5 +238,12 @@
       "decisionId": "D6"
     }
   ],
-  "key": "AGT-W3495"
+  "key": "AGT-W3495",
+  "tags": [
+    "dossiers-and-documentation",
+    "decision",
+    "guideline",
+    "evidence"
+  ],
+  "taggingStatus": "tagged"
 }
