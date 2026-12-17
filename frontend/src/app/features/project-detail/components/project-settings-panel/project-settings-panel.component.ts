@@ -47,6 +47,7 @@ import { WorkspaceQuotaComponent } from '../../../quota/components/workspace-quo
 import { QualityStudioConnectionSettingsComponent } from '../quality-studio-connection-settings/quality-studio-connection-settings.component';
 import { IncidentWebhookSettingsComponent } from '../incident-webhook-settings/incident-webhook-settings.component';
 import { WorkloadTrustSettingsComponent } from '../workload-trust-settings/workload-trust-settings.component';
+import { DeployClassSettingsComponent } from '../deploy-class-settings/deploy-class-settings';
 import { ServerCheckoutStore } from '../../../server-checkout';
 const STORAGE_DEFAULT_CLI = 'defaultCliType';
 const STORAGE_DEFAULT_MODEL_PREFIX = 'defaultModel:';
@@ -74,6 +75,7 @@ interface WorkspaceListItemLite {
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    DeployClassSettingsComponent,
     ProjectDetailComponent,
     CliModelSelectorComponent,
     TooltipDirective,

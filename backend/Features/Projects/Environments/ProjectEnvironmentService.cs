@@ -80,6 +80,7 @@ public sealed record DeployJob(string Id, string Project, string EnvironmentId, 
     IReadOnlyList<MissingSecretReference>? MissingSecretRefs = null,
     string? EnvironmentKind = null)
 {
+    public DeployJobAdmission? Admission { get; init; }
     public string? RunbookName { get; init; }
     public string? RunbookRunId { get; init; }
     public string? RunbookDefinitionCommit { get; init; }
@@ -814,7 +815,8 @@ public sealed partial class ProjectEnvironmentService
     public DeployJob? QueueReleaseJob(string project, string artifact, string commit,
         IReadOnlyList<EnvironmentDeclaration>? snapshot = null, string? releaseId = null,
         IReadOnlyDictionary<string, string>? variables = null,
-        IReadOnlyDictionary<string, string>? secretVariableRefs = null)
+        IReadOnlyDictionary<string, string>? secretVariableRefs = null, string? deployClass = null,
+        DeployResponsibleMember? responsible = null)
     {
         if (!Digest.IsMatch(artifact) || !Commit.IsMatch(commit) || !HasBuiltArtifact(project, artifact, commit))
             return null;
@@ -839,7 +841,11 @@ public sealed partial class ProjectEnvironmentService
                 actor: "release-gate", releaseId: releaseId) with
             { Variables = [], ResolvedVariables = variables ?? new Dictionary<string, string>(),
                 SecretVariableRefs = secretVariableRefs ?? new Dictionary<string, string>() };
-            job = job with { SecretRefs = job.SecretRefs.Concat(job.SecretVariableRefs.Values)
+            job = job with
+            {
+                Admission = deployClass is null ? null : new(job.Id, DeploymentTriggers.Deploy, deployClass, true,
+                    responsible?.Id, responsible?.Name),
+                SecretRefs = job.SecretRefs.Concat(job.SecretVariableRefs.Values)
                 .Distinct(StringComparer.Ordinal).ToArray() };
             state.Jobs[^1] = job;
             Save(project, state);
@@ -859,7 +865,8 @@ public sealed partial class ProjectEnvironmentService
     public DeployJob? QueueDeployment(string project, EnvironmentDeclaration target, string artifact, string actor,
         bool rollback, string? tenant = null, string? releaseId = null, string? retryStep = null,
         IReadOnlyDictionary<string, string>? variables = null,
-        IReadOnlyDictionary<string, string>? secretVariableRefs = null, string? promoteTo = null)
+        IReadOnlyDictionary<string, string>? secretVariableRefs = null, string? promoteTo = null,
+        DeployJobAdmission? admission = null)
     {
         if (!Digest.IsMatch(artifact)) return null;
         lock (_gate)
@@ -879,7 +886,7 @@ public sealed partial class ProjectEnvironmentService
                 routed = RouteTenant(routed, tenant, target.TenantTargets[tenant]);
             var job = Queue(project, routed, artifact, state, rollback, actor, tenant, releaseId,
                 retryStep: retryStep) with
-            { Variables = [], ResolvedVariables = variables ?? new Dictionary<string, string>(),
+            { Admission = admission, Variables = [], ResolvedVariables = variables ?? new Dictionary<string, string>(),
                 SecretVariableRefs = secretVariableRefs ?? new Dictionary<string, string>() };
             job = job with { SecretRefs = job.SecretRefs.Concat(job.SecretVariableRefs.Values)
                 .Distinct(StringComparer.Ordinal).ToArray() };
@@ -1158,7 +1165,7 @@ public sealed partial class ProjectEnvironmentService
     public (bool Decided, DeployJob? Job) DecidePromotion(string project, string artifact, bool approve, string actor,
         EnvironmentDeclaration? target = null, string? releaseId = null,
         IReadOnlyDictionary<string, string>? variables = null,
-        IReadOnlyDictionary<string, string>? secretVariableRefs = null)
+        IReadOnlyDictionary<string, string>? secretVariableRefs = null, DeployJobAdmission? admission = null)
     {
         lock (_gate)
         {
@@ -1177,7 +1184,7 @@ public sealed partial class ProjectEnvironmentService
             { Status = approve ? "production-queued" : "rejected", Actor = actor };
             var job = approve
                 ? Queue(project, target is null ? production : RouteToCurrentHost(target, declarations), artifact, state,
-                    actor: actor, releaseId: releaseId) with { Variables = releaseId is null
+                    actor: actor, releaseId: releaseId) with { Admission = admission, Variables = releaseId is null
                         ? (target ?? production).Variables : [],
                         ResolvedVariables = variables ?? new Dictionary<string, string>(),
                         SecretVariableRefs = secretVariableRefs ?? new Dictionary<string, string>() }

@@ -44,6 +44,26 @@ public sealed class HostedVolumeBackupService(
         finally { _gate.Release(); }
     }
 
+    /// <summary>Backup receipts are written only after the engine has archived and hashed the volume.</summary>
+    internal IReadOnlyList<string> ReadDeployBackupIds(string project, string environment,
+        IReadOnlyList<string> volumes, DateTime sinceUtc)
+    {
+        if (volumes.Count == 0) return [];
+        // State is replaced atomically. Readers see either the old or the complete new receipt.
+        var state = ReadState(project);
+        var ids = new List<string>(volumes.Count);
+        foreach (var volume in volumes)
+        {
+            var latest = state.Schedules.FirstOrDefault(item => item.Environment == environment && item.Volume == volume);
+            var backup = latest is { LastError: null } ? latest.Backups.LastOrDefault() : null;
+            if (backup is null || backup.CreatedAt.UtcDateTime < sinceUtc
+                || backup.Sha256.Length != 64 || !backup.Sha256.All(char.IsAsciiHexDigit))
+                return [];
+            ids.Add(backup.Id);
+        }
+        return ids;
+    }
+
     public async Task<HostedVolumeSchedule> SetScheduleAsync(string project, string environment, string volume,
         int? hourUtc, string actor, CancellationToken cancellationToken)
     {

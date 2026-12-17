@@ -118,6 +118,10 @@ public sealed record Deployment(
     public string? ResponsibleMemberId { get; init; }
     /// <summary>Display name of the responsible team member when the run was created.</summary>
     public string? ResponsibleMemberName { get; init; }
+    public string? DeployClass { get; init; }
+    public bool AutomaticApproval { get; init; }
+    public DateTime? ApprovedAtUtc { get; init; }
+    public DeployApprovalDetails? ApprovalRequest { get; init; }
 }
 
 public sealed record EnvironmentStatus(
@@ -177,7 +181,7 @@ public static class DeployActionKinds
 /// <summary>
 /// A deploy or redeploy a person may start in one environment, as the
 /// lifecycle decides it for the asking actor. <c>NeedsApproval</c> means the
-/// request waits for an Owner or Maintainer; otherwise it queues at once.
+/// request waits for the required approval role; otherwise it queues at once.
 /// A refused action carries the lifecycle's reason.
 /// </summary>
 public sealed record DeployActionOption(string EnvironmentId, string Action, string ReleaseId, string ReleaseVersion,
