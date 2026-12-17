@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Route, type TestInfo } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Route, type TestInfo } from '@playwright/test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { captureDecisionSurface, releaseDecision, stubDecisionDetail } from '../fixtures/decision-record';
@@ -82,6 +82,17 @@ const releaseManagerInstance = {
   ...qualityInstance('PROJ-002', 'AGT', 25, 'Rhea'),
   teamMemberId: 'prs_release', instanceId: 'prs_release', roleId: 'release-manager', displayName: 'Rhea',
   handle: '@rhea-agt', descriptor: releaseManagerRole.descriptor,
+};
+const platformDescriptor: typeof releaseManagerRole.descriptor = JSON.parse(readFileSync(
+  join(process.cwd(), '../backend/Policies/team-members/platform.team-member.json'), 'utf8'));
+const platformRole = {
+  ...makeEntry('platform', 'Platform', 'operations', 25),
+  source: 'catalogue', descriptor: platformDescriptor, activation: null,
+};
+const platformInstance = {
+  ...qualityInstance('PROJ-002', 'AGT', 25),
+  teamMemberId: 'prs_platform', instanceId: 'prs_platform', roleId: 'platform', displayName: 'Platform', name: 'Platform',
+  place: { kind: 'workspace', id: workspace.id }, handle: '@platform', descriptor: platformDescriptor,
 };
 const releaseKnowledgeContent = '# Release\n\n## How to deploy\n\nStart a stage run from Studio after a green check.\n\n'
   + '## What to watch for\n\nThe health check of the new digest.\n\n## How to verify\n\nOpen /healthz on stage.\n\n'
@@ -251,16 +262,25 @@ const exportedHtml = existsSync(exportFixture) ? readFileSync(exportFixture, 'ut
 
 interface Fixture { releaseStop(): void; releaseDecision(): void; decisions: { itemId: string; outcome: string }[] }
 
-async function setup(page: Page, options: { failStop?: boolean; holdDecision?: boolean; inactiveTeamMembers?: Set<string>; researchCatalogue?: boolean; reportIssues?: boolean; retiredTeamMember?: boolean; owner?: boolean; operator?: boolean; instanceTeam?: boolean; names?: boolean; releaseManager?: boolean } = {}): Promise<Fixture> {
+async function setup(page: Page, options: { failStop?: boolean; holdDecision?: boolean; inactiveTeamMembers?: Set<string>; researchCatalogue?: boolean; reportIssues?: boolean; retiredTeamMember?: boolean; owner?: boolean; operator?: boolean; instanceTeam?: boolean; names?: boolean; releaseManager?: boolean; platform?: boolean } = {}): Promise<Fixture> {
   await page.route(url => url.pathname === '/healthz', route => route.fulfill({ status: 200, contentType: 'text/plain', body: 'Healthy' }));
   let instances = options.names
     ? [qualityInstance('PROJ-002', 'AGT', 120, 'Quinn'), qualityInstance('PROJ-003', 'Website', 180, 'River', 'WEB')]
     : [qualityInstance('PROJ-002', 'AGT', 120), qualityInstance('PROJ-003', 'Website', 180)];
   if (options.releaseManager) instances = [...instances, releaseManagerInstance];
-  let items = options.instanceTeam ? [
+  if (options.platform) instances = [...instances, platformInstance];
+  let items: (ReturnType<typeof initialItems>[number] & { environmentPaths?: string[] })[] = options.instanceTeam ? [
     { ...initialItems()[0], teamMemberId: 'prs_proj-002', title: 'AGT review gap' },
     { ...initialItems()[1], teamMemberId: 'prs_proj-003', title: 'Website review gap' },
   ] : initialItems();
+  if (options.platform) items = [...items,
+    { ...baseItem, id: 'platform-upgrade', teamMemberId: 'prs_platform', roleId: 'platform', kind: 'proposal',
+      title: 'Update the hosting k3s plan', body: 'Pin the reviewed k3s version in the hosting upgrade plan.',
+      importance: 67, state: 'draft', environmentPaths: ['clusters/hosting/infrastructure/k3s/upgrade.yaml'] },
+    { ...baseItem, id: 'platform-family', teamMemberId: 'prs_platform', roleId: 'platform', kind: 'decision-request',
+      title: 'Approve the Family manifest change', body: 'Update the pinned Family release. Without approval, nothing changes.',
+      importance: 72, state: 'open', environmentPaths: ['clusters/hosting/apps/family/release.env'] },
+  ];
   let ratings: { reportId: string; rating: string }[] = [];
   let releaseStop: (() => void) | undefined;
   let releaseDecision: (() => void) | undefined;
@@ -434,7 +454,8 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
     });
     if (options.instanceTeam)
       return route.fulfill({ json: { workspaceId: workspace.id,
-        teamMembers: options.releaseManager ? [qualityRole, releaseManagerRole] : [qualityRole], instances } });
+        teamMembers: [qualityRole, ...(options.releaseManager ? [releaseManagerRole] : []),
+          ...(options.platform ? [platformRole] : [])], instances } });
     if (options.researchCatalogue) return route.fulfill({ json: { workspaceId: 'ws-demo', teamMembers: [
       { ...security, source: 'catalogue', activation: null },
       ...(options.retiredTeamMember ? [{ ...makeEntry('retired', 'Retired officer', 'security', 100), source: 'catalogue',
@@ -925,7 +946,7 @@ test('a resolved Critical item loses acute styling immediately, without a reload
   await critical.getByRole('button', { name: 'Resolve' }).click();
   // The decision response is still held: the acute tone must already be gone.
   await expect(critical).not.toHaveClass(/team-item--critical/);
-  await expect(critical).toContainText('resolved');
+  await expect(critical.getByTestId('status-indicator')).toHaveText('Resolved');
   fixture.releaseDecision();
   await expect.poll(() => fixture.decisions).toEqual([{ itemId: 'item-critical', outcome: 'resolved' }]);
   await page.getByRole('button', { name: '← Team' }).click();
@@ -939,7 +960,8 @@ test('a deferred proposal stays decidable and decisions post the scout outcome',
   await openTab(page, 'Proposals');
   await expect(page.getByTestId('team-member-tabs').getByRole('button', { name: 'Proposals' })).toHaveAttribute('aria-pressed', 'true');
   const deferred = page.getByRole('article').filter({ hasText: 'Rotate the deploy token monthly' });
-  await expect(deferred).toContainText('deferred until');
+  await expect(deferred.getByTestId('status-indicator')).toHaveText('Deferred');
+  await expect(deferred).toContainText('until');
   await expect(deferred.getByRole('button', { name: 'Accept' })).toBeEnabled();
   await deferred.getByRole('button', { name: 'Accept' }).click();
   await expect.poll(() => fixture.decisions).toEqual([{ itemId: 'prop-deferred', outcome: 'accepted' }]);
@@ -2033,5 +2055,77 @@ test('Release manager page shows the deploy knowledge file or the create hint, a
   await expect(section.getByTestId('release-knowledge-edit')).toBeVisible();
   await expect(section.getByTestId('release-knowledge-run-state').first()).toContainText('Awaiting approval');
   await capture('present');
+  expect(pageErrors).toEqual([]);
+});
+
+test('Platform shows its workspace duties and proposed environment repository changes', async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on('console', message => { if (message.type() === 'error') pageErrors.push(message.text()); });
+  page.on('pageerror', error => pageErrors.push(error.message));
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const fixture = await setup(page, { owner: true, instanceTeam: true, platform: true });
+  await page.route('**/api/workspaces/ws-demo/team-members/instances/prs_platform/profile', route => route.fulfill({
+    json: { ...profileFixture, memberSinceUtc: stamp, runs: 1, activeDays: 1, notes: 0, lessons: 0, weeks: [],
+      decisions: { count: 1, accepted: 1, overridden: 0, acceptancePercent: 100 }, models: [], lastContext: null,
+      names: [{ name: 'Platform', handle: '@platform', fromUtc: stamp, toUtc: null, actor: 'owner' }],
+      costs: { ...profileFixture.costs, thisWeekTokens: 1100, weeklyBudgetTokens: 25000 } },
+  }));
+  await page.route('**/api/versions/history/team-member/prs_platform', route => route.fulfill({
+    json: { kind: 'team-member', id: 'prs_platform', current: '1',
+      entries: [{ version: '1', number: 1, atUtc: stamp, change: null }] },
+  }));
+  await page.route('**/api/admin/instructions/team-members/platform', route => route.fulfill({
+    json: { teamMemberId: 'platform', title: 'Platform', owned: [], reads: [],
+      history: { state: 'ready', refreshedAt: null, reason: null, releasesKnown: true } },
+  }));
+  mkdirSync(resultDir, { recursive: true });
+  const capture = async (target: Locator, name: string) => {
+    for (const [size, width] of [['desktop', 1440], ['phone', 390]] as const) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        await target.evaluate(element => element.scrollIntoView({ block: 'center' }));
+        expect(await target.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+        await target.screenshot({ path: join(resultDir, `${name}-${size}-${theme}.png`) });
+        if (name === 'platform' && size === 'desktop') {
+          await page.screenshot({ path: join(resultDir, `platform-page-${theme}.png`) });
+        }
+      }
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await setTheme(page, 'light');
+  };
+  await openMembersList(page);
+  await page.getByTestId('team-members-list').getByRole('button', { name: /^Platform/ }).click();
+  await openMemberDetails(page);
+  const tabs = page.getByTestId('team-member-tabs');
+  await tabs.getByRole('button', { name: 'Feed', exact: true }).click();
+  const approval = page.getByTestId('team-member-item-platform-family');
+  await expect(approval.getByRole('list', { name: 'Environment repository paths' }))
+    .toContainText('clusters/hosting/apps/family/release.env');
+  await expect(approval.getByTestId('status-indicator')).toHaveAttribute('data-tone', 'warning');
+  await capture(approval, 'platform-approval');
+  await approval.getByRole('button', { name: 'Accept', exact: true }).click();
+  expect(fixture.decisions).toContainEqual({ itemId: 'platform-family', outcome: 'accepted' });
+  await page.getByLabel('State').selectOption('all');
+  await expect(approval.getByTestId('status-indicator')).toHaveText('Accepted');
+  await expect(approval.getByTestId('status-indicator')).toHaveAttribute('data-tone', 'neutral');
+
+  await tabs.getByRole('button', { name: 'Proposals', exact: true }).click();
+  const proposal = page.getByTestId('team-member-proposal-platform-upgrade');
+  await expect(proposal.getByRole('heading', { name: 'Update the hosting k3s plan' })).toBeVisible();
+  await expect(proposal.getByRole('list', { name: 'Environment repository paths' }))
+    .toContainText('clusters/hosting/infrastructure/k3s/upgrade.yaml');
+  await capture(proposal, 'platform-proposal');
+
+  await tabs.getByRole('button', { name: 'Charter', exact: true }).click();
+  const charter = page.getByTestId('platform-charter');
+  await expect(charter.getByRole('heading', { name: 'Infrastructure duties' })).toBeVisible();
+  await expect(charter).toContainText('Google Drive and OneDrive');
+  await expect(charter).toContainText('Report weekly to the Owner');
+  await expect(charter).toContainText('Update the hosting k3s plan');
+  await expect(page.getByTestId('team-member-instructions-owned')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Copy output', exact: true })).toHaveCount(0);
+  await capture(charter, 'platform');
   expect(pageErrors).toEqual([]);
 });

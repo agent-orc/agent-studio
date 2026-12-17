@@ -67,6 +67,9 @@ public sealed class TeamMemberProposalLifecycle
         var item = _items.Find(workspaceId, itemId) ?? throw new KeyNotFoundException("Team member item not found.");
         if (_activations?.FindByRecordKey(workspaceId, item.TeamMemberId)?.State == TeamMemberStates.Retired)
             throw new TeamMemberDecisionConflictException("team-member-retired", "A retired team member is read-only.");
+        if (item.RoleId == PlatformRole.Id && TeamMemberDecisionV1.Includes(item) &&
+            (managerId is not null || string.IsNullOrWhiteSpace(actor)))
+            throw new TeamMemberDecisionConflictException("platform-owner-approval-required", "Only the Owner decides Platform proposals and requests.");
         var outcome = request.Outcome?.Trim().ToLowerInvariant() ?? "";
         var valid = item.Kind switch
         {
@@ -93,12 +96,12 @@ public sealed class TeamMemberProposalLifecycle
                 // A recut is a coordination proposal over existing cards. Acceptance
                 // records the owner's choice; applying it still needs the recut API's
                 // live lease and bounded T1 checks, or a separate explicit T2 action.
-                if (item.Kind == TeamMemberItemKinds.Proposal && !item.Body.StartsWith("dispatch.recut.propose\n", StringComparison.Ordinal))
+                if (item.Kind == TeamMemberItemKinds.Proposal && item.EnvironmentPaths is null && !item.Body.StartsWith("dispatch.recut.propose\n", StringComparison.Ordinal))
                     promoted = Promote(item);
                 break;
             case Rejected:
                 var root = _configuration["TaskRepository"];
-                if (item.Kind == TeamMemberItemKinds.Proposal && !string.IsNullOrWhiteSpace(root))
+                if (item.Kind == TeamMemberItemKinds.Proposal && item.EnvironmentPaths is null && !string.IsNullOrWhiteSpace(root))
                     _suppressions.Suppress(root, item.Fingerprint, reason,
                         TimeSpan.FromDays(WatcherOptions.FromConfiguration(_configuration).SuppressionDays), now);
                 break;

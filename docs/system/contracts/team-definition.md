@@ -434,8 +434,8 @@ through Studio. It has no shell, no cluster-admin and no database access.
 Placed in a project it serves that project; placed at the workspace it serves
 the projects of its scope that have no project Release manager.
 
-Deployment and hosting operates: health, backups, certificates and repair
-cards. Its descriptor and grants hold no deploy-start operation.
+Deployment and hosting operates: application health, application backups, application certificates
+and repair cards. Its descriptor and grants hold no deploy-start operation.
 
 The Release manager's deploy knowledge lives in the application repository at
 `.agents/deploy/RELEASE.md`, a Markdown file of at most 64 KB with these
@@ -538,3 +538,33 @@ is published as the member's department report with occurrence key
 `organisation:<team>:<month>`, so the Departments view and the figure history
 show it.
 
+## Platform
+
+The Owner may place one Platform member in the workspace team. If the
+workspace has no team file, the Owner creates it in the team editor when
+placing the member. Platform publishes a weekly Owner report on k3s versions,
+Flux, operating system updates, cluster certificates, capacity, etcd
+snapshots and unowned workloads. Snapshot copies are limited to Google Drive
+and OneDrive. Platform drafts cluster and host repair cards through the
+existing Dossier proposal flow, using published infrastructure evidence and
+Owner acceptance. Deployment and hosting owns application
+health, backups, certificates and repairs.
+
+The Platform occurrence completion accepts an optional `environmentPaths`
+array on a proposal or approval request. The array lists every changed file
+relative to the workspace environment repository. A proposal may target
+`clusters/<env>/infrastructure/<file>`. Any target under
+`clusters/<env>/apps/<application>/<file>` or `clusters/<env>/studio/<file>`
+requires prior Owner approval, regardless of deployment class. This covers K2
+and K3 without relying on a class asserted by a member. Other paths and
+traversal are refused. The member has no deploy, shell, exec or cluster-admin
+grant and its runner lease carries evidence only.
+
+The Owner uses `POST /api/workspaces/{id}/team-members/items/{itemId}/decision`
+with `outcome: "accepted"` on the approval request. A later proposal is
+admitted only if its title, body, project and complete path set match that
+member's accepted request. An accepted commit proposal records the Owner's
+decision in Studio. Repository writes remain with the operator workflow.
+`GET /api/workspaces/{id}/team-members/items` returns the path array for
+these items so the member page can show it in the feed and proposal list.
+Existing Dossier proposals retain their current format and promotion behavior.
