@@ -4585,6 +4585,13 @@
           <td>Plan mode supplies the CLI's read-only intent. The process exited successfully after writing to the checkout.</td>
           <td>The worker checks Git after the turn, restores the baseline, and drops the completion output before it writes the failed result.</td>
         </tr>
+        <tr id="case-agt-5149-skill-extension-session-missing">
+          <td>2026-12-17</td>
+          <td><code>AGT-5141</code><br><span class="small">skill-extension-session-missing (fix <code>AGT-5149</code>)</span></td>
+          <td>Codex reported <code>TASK_DONE</code> and the runner secured result <code>63e0ad4db2</code>. The skill delivery check escalated the card to <code>5e-escalated</code> with <code>skill-extension-session-missing</code>.</td>
+          <td>The classification reads a bounded stdout tail, which can evict the initial <code>thread.started</code> event. The durable worker log retained the session ID.</td>
+          <td>The skill check recovers the captured session from the worker log using the existing evidence reader. Missing sessions still block delivery and the reason lists the checked sources.</td>
+        </tr>
       </tbody>
     </table>
 

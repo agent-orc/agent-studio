@@ -84,7 +84,11 @@ appear in the card's results and do not count as authored deliverables.
 
 Before review, the runner compares changed repository paths with the same
 mode and triggers. A miss adds one turn in the original CLI session with
-the missing skills and an instruction to check the diff. A completed
+the missing skills and an instruction to check the diff. The runner uses
+the captured provider session from the durable worker log when the result
+stdout tail no longer contains it. If the session is unavailable, the
+`skill-extension-session-missing` detail names the raw facts, slot input
+session and captured session as the checked sources. A completed
 extension writes `results/skill-selection-<attempt-hash>-r2.json` with
 `extension` on each added entry. The 6,000 estimated-token allowance
 covers the initial selection and extension together. An omitted required
