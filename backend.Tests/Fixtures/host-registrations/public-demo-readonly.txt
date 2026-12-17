@@ -63,6 +63,7 @@ AgentStudio.DecisionRecords.StudioDecisionStore | Singleton | AgentStudio.Decisi
 AgentStudio.DecisionRecords.StudioVersionCapture | Singleton | AgentStudio.DecisionRecords.StudioVersionCapture
 AgentStudio.DecisionRecords.StudioVersionReader | Singleton | AgentStudio.DecisionRecords.StudioVersionReader
 AgentStudio.Deploy.CardPreviewService | Singleton | AgentStudio.Deploy.CardPreviewService
+AgentStudio.Deploy.DeployClassEvidence | Singleton | AgentStudio.Deploy.DeployClassEvidence
 AgentStudio.Deploy.DeployRecordStore | Singleton | AgentStudio.Deploy.DeployRecordStore
 AgentStudio.Deploy.DeploySecretReadiness | Singleton | AgentStudio.Deploy.DeploySecretReadiness
 AgentStudio.Deploy.DeployService | Singleton | AgentStudio.Deploy.DeployService

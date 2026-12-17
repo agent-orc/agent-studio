@@ -334,7 +334,8 @@ public static class RoutePermissionCatalog
             "/api/projects/{}/deploy/release-pages/{}/changelog", "/api/projects/{}/deploy/changelog",
             "/api/projects/{}/deploy/runbooks", "/api/projects/{}/deploy/runbooks/runs",
             "/api/projects/{}/deploy/runbooks/runs/{}", "/api/projects/{}/deploy/runbooks/runs/{}/log",
-            "/api/projects/{}/deploy/release-knowledge");
+            "/api/projects/{}/deploy/release-knowledge", "/api/projects/{}/deploy/settings");
+        Add("PUT", IamPermissions.WorkspaceAdminister, "/api/projects/{}/deploy/settings");
         // Release notes are product copy, written like project documentation.
         Add("PUT", IamPermissions.ProjectDocsWrite, "/api/projects/{}/deploy/releases/{}/notes/{}");
         // AGT-5140: the deploy knowledge file is project documentation in the repository.

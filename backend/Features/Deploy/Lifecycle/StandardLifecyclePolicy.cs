@@ -24,6 +24,7 @@ public sealed record LifecycleRequest(
     bool OtherActiveRunForRelease,
     bool OtherRunOnHost)
 {
+    public DeployClassDecision? ClassDecision { get; init; }
     public IReadOnlyList<ProjectLifecyclePhase> Phases { get; init; } = [];
 }
 
@@ -35,8 +36,9 @@ public sealed record LifecycleDecision(LifecycleOutcome Outcome, string? Approve
 
 /// <summary>
 /// The P1 standard lifecycle (Dossier "Bereitstellung", section 2): Staging
-/// deploys automatically after integration; Production needs a successful
-/// Staging deploy of the same release and approval by an Owner or Maintainer.
+/// deploys automatically after integration. Class-based Production admission
+/// supplies its own decision from DeployClassPolicy; other protected phases
+/// follow their declared approval roles.
 /// One run at a time reaches the deploy host of an environment, a deploy only
 /// moves forward, and only a rollback moves back. Pure: no clock, storage or
 /// HTTP.
@@ -123,6 +125,8 @@ public static class StandardLifecyclePolicy
     public static LifecycleDecision Decide(LifecycleRequest request)
     {
         var environment = request.Environment;
+        if (request.ClassDecision is { Outcome: DeployClassOutcome.Refuse or DeployClassOutcome.Hold } refused)
+            return LifecycleDecision.Reject(refused.Reason!);
         var phase = request.Phases.Count == 0 ? null : PhaseFor(request.Phases, environment);
         if (request.Phases.Count > 0 && phase is null)
             return LifecycleDecision.Reject($"Channel lifecycle has no phase for {environment.Name}.");
@@ -138,7 +142,7 @@ public static class StandardLifecyclePolicy
             {
                 ReleasePosition.Current => $"The release is already current in {environment.Name}. Use redeploy.",
                 ReleasePosition.Older => $"The release is older than the current release in {environment.Name}. Use rollback.",
-                _ => (phase?.Requires is not null || phase is null && environment.Order > 0)
+                _ => request.ClassDecision is null && (phase?.Requires is not null || phase is null && environment.Order > 0)
                     && !request.ReleaseSucceededInPreviousEnvironment
                     ? $"{environment.Name} requires a successful deployment of this release to {phase?.Requires ?? "the previous environment"}."
                     : null,
@@ -149,6 +153,15 @@ public static class StandardLifecyclePolicy
                 ? null : $"Rollback runs only the release before the current one in {environment.Name}.",
         };
         if (rejection is not null) return LifecycleDecision.Reject(rejection);
+
+        if (request.ClassDecision is { } admission)
+        {
+            if (admission.Outcome == DeployClassOutcome.Start) return new(LifecycleOutcome.Queue, null, null);
+            if (!request.ApproveNow) return new(LifecycleOutcome.AwaitApproval, null, null);
+            return request.Actor is { IsApprover: true, ApprovalRole: "Owner" }
+                ? new(LifecycleOutcome.Queue, request.Actor.Id, null)
+                : new(LifecycleOutcome.Reject, null, "Deployment approval requires the Owner.", true);
+        }
 
         if (!(phase?.Approval.Count > 0 || phase is null && RequiresApproval(environment)))
             return new(LifecycleOutcome.Queue, null, null);

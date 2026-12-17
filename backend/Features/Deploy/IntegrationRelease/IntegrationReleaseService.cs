@@ -169,8 +169,8 @@ public sealed class IntegrationReleaseService
         if (current is null) return null;
         if (!HasLifecycle(project, current))
             return Stop(project, IntegrationReleaseStates.Unconfigured,
-                "This project declares no Staging and Production environments, so nothing is released.",
-                "Declare Staging and Production under docs/deployments/environments or in project.yml. "
+                "This project is missing the environments required for its deploy class, so nothing is released.",
+                "Declare Production and, for K2, Staging under docs/deployments/environments or in project.yml. "
                 + "Studio then creates a release after each green integration.");
         var repo = _git.ResolveRepoRootForProject(project);
         if (repo is null || !_git.IsGitRepo(repo))
@@ -202,7 +202,7 @@ public sealed class IntegrationReleaseService
         }
         if (atTip is null || !HasLifecycle(project, atTip))
             return Stop(project, IntegrationReleaseStates.Blocked,
-                $"Commit {Short(tip)} of {branch} does not declare Staging and Production.",
+                $"Commit {Short(tip)} of {branch} does not declare the environments required for its deploy class.",
                 "Integrate the environment declarations; Studio then releases that commit.", tip);
         var lifecycle = atTip.Where(item => item.Kind is "stage" or "production").ToArray();
         if (lifecycle.FirstOrDefault(item => ProjectEnvironmentService.ArtifactTemplate(item.Template, item.SshSteps)
@@ -398,11 +398,12 @@ public sealed class IntegrationReleaseService
         => _git.GetFileAtCommit(repo, tip, ProjectPreparationPaths.Definition) is { } yaml
             ? ProjectDefinitionReader.Parse(yaml).Definition : null;
 
-    private static bool HasLifecycle(string project, IReadOnlyList<EnvironmentDeclaration> declarations)
+    private bool HasLifecycle(string project, IReadOnlyList<EnvironmentDeclaration> declarations)
     {
         var environments = DeployService.MapEnvironments(project, declarations);
-        return environments.Any(item => item.Kind == EnvironmentKinds.Staging)
-            && environments.Any(item => item.Kind == EnvironmentKinds.Production);
+        return environments.Any(item => item.Kind == EnvironmentKinds.Production)
+            && (_deploy.DeploySettings(project)?.DeployClass is DeployClasses.K1 or DeployClasses.K3
+                || environments.Any(item => item.Kind == EnvironmentKinds.Staging));
     }
 
     /// <summary>The repository path the deploy host extracts, or null for the whole tree.</summary>

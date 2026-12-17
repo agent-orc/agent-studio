@@ -220,16 +220,58 @@ public sealed class DeployStore
         }
     }
 
-    /// <summary>Newest first.</summary>
+    private sealed record StoredDeploySettings(string DeployClass, bool HoldAutomatic, IReadOnlyList<DeployAuditEntry> Changes);
+
+    private StoredDeploySettings LoadSettings(string project)
+    {
+        var path = Path.Combine(ProjectRoot(project), "deploy-settings.json");
+        return File.Exists(path)
+            ? JsonSerializer.Deserialize<StoredDeploySettings>(File.ReadAllText(path), _json)
+                ?? throw new JsonException("Deploy settings are empty.")
+            : new(DeployClasses.K2, false, []);
+    }
+
+    internal DeploySettingsResponse ReadSettings(string project)
+    {
+        var settings = LoadSettings(project);
+        return new(DeployClasses.Effective(settings.DeployClass), settings.HoldAutomatic);
+    }
+
+    internal DeploySettingsResponse SaveSettings(string project, string deployClass, bool? hold,
+        string actor, DateTime now)
+    {
+        lock (_auditGate)
+        {
+            var old = LoadSettings(project);
+            var held = hold ?? old.HoldAutomatic;
+            var oldClass = DeployClasses.Effective(old.DeployClass);
+            if (oldClass == deployClass && old.HoldAutomatic == held) return new(deployClass, held);
+
+            var entry = new DeployAuditEntry(now, actor, "deploy-settings-changed", null, null, null,
+                $"Deploy class {oldClass} to {deployClass}. Automatic hold {old.HoldAutomatic} to {held}.");
+            var stored = new StoredDeploySettings(deployClass, held, [.. old.Changes, entry]);
+            var root = ProjectRoot(project);
+            Directory.CreateDirectory(root);
+            var path = Path.Combine(root, "deploy-settings.json");
+            var temporary = WriteFlushed(path, stored);
+            try { File.Move(temporary, path, overwrite: true); }
+            finally { File.Delete(temporary); }
+            return new(deployClass, held);
+        }
+    }
+
+    /// <summary>Newest first, including settings changes committed with the settings.</summary>
     public IReadOnlyList<DeployAuditEntry> ReadAudit(string project, int limit)
     {
         var path = Path.Combine(ProjectRoot(project), "audit.jsonl");
         lock (_auditGate)
         {
-            if (!File.Exists(path)) return [];
-            return File.ReadLines(path).Where(line => line.Length > 0)
-                .Select(line => JsonSerializer.Deserialize<DeployAuditEntry>(line, _line)!)
-                .Reverse().Take(limit).ToArray();
+            var settings = LoadSettings(project).Changes.Reverse();
+            var runs = File.Exists(path)
+                ? File.ReadLines(path).Where(line => line.Length > 0)
+                    .Select(line => JsonSerializer.Deserialize<DeployAuditEntry>(line, _line)!).Reverse()
+                : Enumerable.Empty<DeployAuditEntry>();
+            return runs.Concat(settings).OrderByDescending(entry => entry.AtUtc).Take(limit).ToArray();
         }
     }
 

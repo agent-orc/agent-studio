@@ -476,8 +476,19 @@ test.describe('Project Deploy area (mocked)', () => {
     const OWNER = 'usr_ecaff70110';
     const MAINTAINER = 'usr_0b1d2c3e4f';
     const deployments = deployDeploymentsFixture().map(item => item.id === 'run-a-production'
-      ? { ...item, requestedBy: MAINTAINER, approvedBy: OWNER } : item);
-    await openDeploy(page, fullMocks({ deployments }), 90_000);
+      ? { ...item, requestedBy: MAINTAINER, approvedBy: OWNER, deployClass: 'K2' as const,
+        responsibleMemberName: 'Release manager', approvedAtUtc: '2026-10-18T22:05:00Z',
+        approvalRequest: { commitSha: RELEASE_1.commitSha, cardKeys: RELEASE_1.cardKeys,
+          evidence: { greenCheck: 'gate-2026-10-18', stageRunId: 'run-a-stage', backupIds: ['backup-2026-10-18'] } } }
+      : item.id === 'run-c-production' ? { ...item, deployClass: 'K2' as const,
+        responsibleMemberName: 'Release manager',
+        approvalRequest: { commitSha: RELEASE_3.commitSha, cardKeys: RELEASE_3.cardKeys,
+          evidence: { greenCheck: 'gate-2026-10-19', stageRunId: 'run-c-stage', backupIds: ['backup-2026-10-19'] } } } : item);
+    const approvals: string[] = [];
+    await openDeploy(page, fullMocks({ deployments, act: (action, id) => {
+      approvals.push(`${action}:${id}`);
+      return deployments.find(item => item.id === id);
+    } }), 90_000);
     const person = (id: string, displayName: string) => ({
       id, displayName, emoji: null, colour: null, kind: 'human', registeredAt: '2026-10-01T00:00:00Z',
       lastSeenAt: null, tokenBudgetMonthly: null, notes: null,
@@ -505,6 +516,10 @@ test.describe('Project Deploy area (mocked)', () => {
     await page.getByTestId('deploy-run-open-run-a-production').click();
     const drawer = page.getByTestId('deploy-run-drawer');
     await expect(drawer.getByTestId('deploy-run-approval')).toHaveText('Approved by Ada Owner');
+    await expect(drawer.getByTestId('deploy-run-responsible')).toHaveText('Release manager');
+    await expect(drawer.getByTestId('deploy-run-class')).toHaveText('K2');
+    await expect(drawer.getByTestId('deploy-run-approved-at')).toHaveAttribute('datetime', '2026-10-18T22:05:00Z');
+    await expect(drawer.getByTestId('deploy-run-approval-evidence')).toContainText('backup-2026-10-18');
     await expect(drawer).not.toContainText('usr_');
     await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
     for (const theme of ['light', 'dark'] as const) {
@@ -513,12 +528,25 @@ test.describe('Project Deploy area (mocked)', () => {
       await page.screenshot({ path: path.join(results, `deploy-run-display-names-1280-${theme}--mocked.png`) });
     }
     await page.setViewportSize({ width: 390, height: 844 });
-    await setTheme(page, 'light');
-    await page.screenshot({ path: path.join(results, 'deploy-run-display-names-390--mocked.png') });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await page.screenshot({ path: path.join(results, `deploy-run-display-names-390-${theme}--mocked.png`) });
+    }
     await page.keyboard.press('Escape');
     await expect(drawer).toHaveCount(0);
 
     await page.setViewportSize({ width: 1280, height: 900 });
+    await page.getByTestId('deploy-run-open-run-c-production').click();
+    await expect(drawer.getByTestId('deploy-run-approval')).toHaveText('Waiting for the Owner');
+    await expect(drawer.getByTestId('deploy-run-approval-evidence')).toContainText('backup-2026-10-19');
+    await setTheme(page, 'light');
+    await page.screenshot({ path: path.join(results, 'deploy-run-owner-request-1280-light--mocked.png') });
+    let dialogs = 0;
+    page.on('dialog', () => dialogs++);
+    await drawer.getByTestId('deploy-run-approve').click();
+    await expect.poll(() => approvals).toEqual(['approve:run-c-production']);
+    expect(dialogs).toBe(0);
+    await page.keyboard.press('Escape');
     await page.getByTestId('deploy-tab-runbooks').click();
     const runbooks = page.getByTestId('project-deploy-area').getByTestId('environment-runbooks').first();
     await expect(runbooks).toContainText('requested by Sam Maintainer');

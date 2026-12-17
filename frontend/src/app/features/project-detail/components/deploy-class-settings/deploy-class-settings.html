@@ -1,0 +1,26 @@
+<section aria-labelledby="deploy-class-heading" data-testid="deploy-class-settings">
+  <h3 id="deploy-class-heading">Deploy approval</h3>
+  @if (settings(); as current) {
+    <label class="deploy-class__field">
+      Deploy class
+      <select #selected [value]="current.deployClass" [disabled]="!current.canEdit || saving()">
+        <option value="K1">K1 · Site without data</option>
+        <option value="K2">K2 · Application with user data</option>
+        <option value="K3">K3 · Platform</option>
+      </select>
+    </label>
+    <p>K1 deploys automatically after a green check. K2 requires Stage, a verified backup and Owner approval. K3 requires Owner approval.</p>
+    <label class="deploy-class__hold">
+      <input #hold type="checkbox" [checked]="current.holdAutomatic" [disabled]="!current.canEdit || saving()" />
+      Hold automatic K1 deployment
+    </label>
+    @if (current.canEdit) {
+      <button type="button" class="btn btn--primary" [disabled]="saving()"
+              (click)="save($any(selected.value), hold.checked)">{{ saving() ? 'Saving…' : 'Save deploy settings' }}</button>
+    }
+    @if (message()) { <p role="status">{{ message() }}</p> }
+  } @else if (!error()) {
+    <p role="status">Loading deploy settings…</p>
+  }
+  @if (error()) { <p role="alert">{{ error() }}</p> }
+</section>
