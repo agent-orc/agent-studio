@@ -35,6 +35,8 @@ public sealed record TeamMemberItemDraftV1(string Kind, string Title, string Bod
     public IReadOnlyList<DecisionCitationV1>? Citations { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DesignWalkProposalEvidence? DesignWalk { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? EnvironmentPaths { get; init; }
     public string? Summary { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? GoalKeys { get; init; }
@@ -62,6 +64,8 @@ public sealed record TeamMemberItemV1(string Id, string TeamMemberId, string Rol
     public string? InstanceId { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DesignWalkProposalEvidence? DesignWalk { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? EnvironmentPaths { get; init; }
     public string? Summary { get; init; }
     public int ActivationRevision { get; init; }
     public DateTime? FirstPublishedAtUtc { get; init; }
@@ -127,6 +131,9 @@ public static class TeamMemberFingerprint
 
     public static string Compute(TeamMemberItemDraftV1 draft, TeamMemberGroundsV1? grounds = null)
     {
+        if (draft.EnvironmentPaths is { } paths)
+            return WatcherFingerprint.Compute(TeamMemberDataNames.LegacyKind, draft.Project ?? "_workspace",
+                JsonSerializer.Serialize(new { draft.Kind, draft.Title, draft.Body, Paths = paths.Order(StringComparer.Ordinal) }));
         if (draft.FingerprintKey.StartsWith("ops:", StringComparison.Ordinal))
             return draft.FingerprintKey;
         var caseFingerprint = grounds?.Sources.FirstOrDefault(source =>
@@ -238,6 +245,7 @@ public sealed class TeamMemberItemStore
                 {
                     InstanceId = instanceId,
                     ActivationRevision = grounds?.ActivationRevision ?? 0,
+                    EnvironmentPaths = draft.EnvironmentPaths,
                     FirstPublishedAtUtc = now,
                     Summary = draft.Summary,
                     DesignWalk = draft.DesignWalk,
@@ -290,7 +298,7 @@ public sealed class TeamMemberItemStore
         DossierKey = draft.DossierKey, DossierSection = draft.DossierSection, DraftTitle = draft.DraftTitle,
         DraftPrompt = draft.DraftPrompt, Area = draft.Area, Summary = draft.Summary,
         DraftCard = draft.DraftCard, Options = draft.Options, RecommendedOption = draft.RecommendedOption,
-        DeadlineUtc = draft.DeadlineUtc, DesignWalk = draft.DesignWalk,
+        DeadlineUtc = draft.DeadlineUtc, DesignWalk = draft.DesignWalk, EnvironmentPaths = draft.EnvironmentPaths,
     };
 
     public TeamMemberItemV1? Find(string workspaceId, string itemId)

@@ -139,6 +139,8 @@ public static class TeamMemberGroundsPolicy
     private static readonly IReadOnlyDictionary<string, (string Area, string[] Terms)[]> Rules =
         new Dictionary<string, (string, string[])[]>(StringComparer.Ordinal)
         {
+            [PlatformRole.Id] = [(PlatformRole.Area,
+                ["hosting cluster", "k3s", "etcd", "kured", "system-upgrade-controller", "unattended-upgrades", "web-vm"])],
             ["security-officer"] = [("security.code", ["security", "vulnerab", "exploit"]),
                 ("security.dependencies", ["dependenc", "package"]), ("security.permissions", ["permission", "grant", "iam"]),
                 ("security.prompts", ["prompt", "injection"])],

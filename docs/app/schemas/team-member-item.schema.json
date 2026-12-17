@@ -25,6 +25,14 @@
     "createdAtUtc": {"type": "string", "format": "date-time"},
     "updatedAtUtc": {"type": "string", "format": "date-time"},
     "history": {"type": "array", "minItems": 1, "items": {"type": "object", "additionalProperties": false, "required": ["atUtc", "previousImportance", "importance", "reason", "occurrenceKey"], "properties": {"atUtc": {"type": "string", "format": "date-time"}, "previousImportance": {"type": "integer", "minimum": 0, "maximum": 100}, "importance": {"type": "integer", "minimum": 0, "maximum": 100}, "reason": {"type": "string"}, "occurrenceKey": {"type": "string"}}}},
+    "environmentPaths": {
+      "description": "Complete repository-relative path list for a Platform environment repository proposal or its prior Owner approval request.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 12,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1, "maxLength": 240 }
+    },
     "deadlineUtc": {"type": ["string", "null"], "format": "date-time"},
     "draftCard": {"type": "boolean"},
     "options": {"type": ["array", "null"], "minItems": 2, "maxItems": 4, "items": {"type": "string"}},
