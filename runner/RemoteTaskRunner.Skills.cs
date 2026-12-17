@@ -11,6 +11,21 @@ public sealed partial class RemoteTaskRunner
     {
         var selection = slot.RunSpec!.SkillSelection!;
         var results = ResultsDir(slot.TaskKey);
+        // The classified stdout is a bounded tail. The durable worker log retains
+        // the initial provider session event even when a long run evicts it.
+        var facts = result.Decision.RawFacts;
+        if (string.IsNullOrWhiteSpace(facts.SessionId)
+            && (slot.SkillExtension is not null
+                || selection.Receipt.Candidates.Any(candidate => candidate.Reason == "excluded-trigger")))
+        {
+            var captured = SessionContinuationEvidence.ReadWorkerEvidence(slot.WorkerDirectory).SessionId;
+            if (!string.IsNullOrWhiteSpace(captured))
+                result = result with { Decision = ExecutionOutcomeAdapter.WithUpdatedFacts(result.Decision, facts with
+                {
+                    SessionId = captured,
+                    SessionState = ExecutionSessionState.Resumable,
+                }) };
+        }
         if (slot.SkillExtension is { } completed)
         {
             if (result.Decision.RawFacts.SessionId is { } sessionId && sessionId != slot.InputSessionId)
@@ -43,9 +58,11 @@ public sealed partial class RemoteTaskRunner
         if (slot.SkillExtension is not null)
             return (null, BlockSkillDelivery(result, "skill-extension-changed-scope"));
 
-        var session = result.Decision.RawFacts.SessionId ?? slot.InputSessionId;
+        var session = string.IsNullOrWhiteSpace(result.Decision.RawFacts.SessionId)
+            ? slot.InputSessionId : result.Decision.RawFacts.SessionId;
         if (string.IsNullOrWhiteSpace(session))
-            return (null, BlockSkillDelivery(result, "skill-extension-session-missing"));
+            return (null, BlockSkillDelivery(result,
+                "skill-extension-session-missing: no session id in raw facts, slot input session, or captured session (worker log)."));
 
         // Persist the new worker location before spawn. The daemon can recover
         // the worker identity from that directory if it exits during handoff.

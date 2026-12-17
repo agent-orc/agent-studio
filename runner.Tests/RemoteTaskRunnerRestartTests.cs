@@ -16,12 +16,18 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
     // ends fails that test with its stack instead of hanging the test host.
     private readonly CancellationTokenSource _deadline = new(TimeSpan.FromSeconds(60));
 
-    [SkippableFact]
+    [SkippableTheory]
+    [InlineData("claude", true, false)]
+    [InlineData("codex", false, false)]
+    [InlineData("claude", false, false)]
+    [InlineData("codex", false, true)]
     [Trait("Category", "MachineBound")]
     [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
-    public async Task Missed_stylesheet_skill_runs_one_extension_in_the_same_session_before_completion()
+    public async Task Missed_stylesheet_skill_runs_one_extension_in_the_same_session_before_completion(
+        string cli, bool sessionInResult, bool missingSession)
     {
         PlatformGate.LinuxOnly("the detached CLI is a shell stub");
+        using var credential = ProviderAuthEnvironment.UseCandidateClaudeToken($"fixture-{Guid.NewGuid():N}");
         const string session = "cba0721e-3bec-4d09-8f25-71886ee2ce10";
         var origin = Path.Combine(_root, "origin.git");
         await CreateOriginAsync(origin, Path.Combine(_root, "seed"));
@@ -50,14 +56,17 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
         slot = store.Save(slot with
         {
             BaseSha = workspace.BaseSha,
-            RunSpec = new(ContextMode: "shared", SkillSelection: selection),
+            RunSpec = new(CliType: cli, ContextMode: "shared", SkillSelection: selection),
             Phase = "running",
         });
         var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
-        var firstTurn = $$"""
-            {"type":"system","subtype":"init","session_id":"{{session}}"}
-            [[TASK_DONE]]
-            """;
+        var sessionEvent = cli == "codex"
+            ? $$"""{"type":"thread.started","thread_id":"{{session}}"}"""
+            : $$"""{"type":"system","subtype":"init","session_id":"{{session}}"}""";
+        var firstTurn = sessionInResult ? sessionEvent + "\n[[TASK_DONE]]" : "[[TASK_DONE]]";
+        if (!missingSession)
+            await File.WriteAllTextAsync(Path.Combine(slot.WorkerDirectory, "output.jsonl"),
+                JsonSerializer.Serialize(new DetachedJobLogLine(1, lease.AcquiredAt, "stdout", sessionEvent), json) + "\n");
         await File.WriteAllTextAsync(Path.Combine(slot.WorkerDirectory, "result.json"),
             JsonSerializer.Serialize(new DetachedJobResult(0, firstTurn, "", false, lease.AcquiredAt), json));
 
@@ -68,10 +77,22 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
         var runner = new RemoteTaskRunner(options, client, logs.Add, store);
 
         var exitCode = await runner.ReattachAsync(slot, _deadline.Token);
-        Assert.True(exitCode == 0, $"Runner exit {exitCode}\n{string.Join("\n", logs)}\n{server.LogBodies}");
+        Assert.True(exitCode == (missingSession ? 1 : 0), $"Runner exit {exitCode}\n{string.Join("\n", logs)}\n{server.LogBodies}");
         var results = Path.Combine(work, "tasks", GitWorkspace.SafeSegment(lease.TaskKey), "results");
+        if (missingSession)
+        {
+            Assert.False(File.Exists(Path.Combine(results, "extension-arguments.txt")));
+            using var completion = JsonDocument.Parse(server.CompletionBodies.ToString());
+            Assert.Equal("Blocked", completion.RootElement.GetProperty("outcome").GetString());
+            Assert.Contains("skill-extension-session-missing", server.CompletionBodies.ToString());
+            Assert.Contains("raw facts, slot input session, or captured session", server.CompletionBodies.ToString());
+            return;
+        }
         var arguments = await File.ReadAllTextAsync(Path.Combine(results, "extension-arguments.txt"));
-        Assert.Contains(session, arguments);
+        var argv = arguments.Split('\n');
+        var resumeIndex = Array.IndexOf(argv, cli == "codex" ? "resume" : "-r");
+        Assert.True(resumeIndex >= 0);
+        Assert.Contains(session, argv.Skip(resumeIndex + 1));
         Assert.Equal(1, arguments.Split(session, StringSplitOptions.None).Length - 1);
         var file = Assert.Single(Directory.GetFiles(results, "skill-selection-*-r2.json"));
         var revised = JsonSerializer.Deserialize<RunSkillReceipt>(await File.ReadAllTextAsync(file), json)!;
@@ -525,6 +546,7 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
         ClaudeCliBin = customCli ?? (useCarStub
             ? CarStubCli.Write(stateRoot, "sleep 1; printf 'reattached-output\\n[[TASK_DONE]]\\n'")
             : "claude-not-started"),
+        CodexCliBin = customCli ?? "codex-not-started",
         TtlSeconds = 120,
         HeartbeatSeconds = 30,
         RunTimeoutSeconds = 10,
