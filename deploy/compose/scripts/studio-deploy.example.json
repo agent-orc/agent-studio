@@ -1,5 +1,6 @@
 {
   "studioUrl": "https://studio.example.com",
+  "reporter_token_file": null,
   "project": "Agent Studio",
   "journalDirectory": "/var/lib/agent-studio-deploy",
   "studio": {
