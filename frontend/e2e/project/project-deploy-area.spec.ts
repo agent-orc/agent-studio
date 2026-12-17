@@ -111,6 +111,18 @@ async function mockApp(page: Page, deploy: DeployMocks, missingCheckout = false)
   await page.route('**/api/cli/usage**', route => route.fulfill(json({ sessions: [] })));
   await page.route(url => url.pathname === '/api/v1/operations/structure', route => route.fulfill(json({ nodes: [], links: [] })));
   await page.route(url => url.pathname === '/api/v1/operations/structure/library', route => route.fulfill(json({ registries: [], consumers: [] })));
+  const observedAt = new Date(DEPLOY_FIXTURE_NOW).toISOString();
+  await page.route('**/api/v1/operations/structure/execution', route => route.fulfill(json({
+    sampledAt: null, asOf: observedAt, stepSeconds: 15, windowSeconds: 900, frames: [], currentWorkloads: null,
+  })));
+  await page.route('**/api/watcher/queue-evidence?*', route => route.fulfill(json({
+    observedAt, boardAvailable: true, waitingWork: [], stallEpisodes: [],
+    waitingWorkTruncated: false, stallEpisodesTruncated: false, reviewRounds: [],
+  })));
+  await page.route('**/api/cli/quota/history?*', route => route.fulfill(json({
+    cliType: new URL(route.request().url()).searchParams.get('cli'), hours: 3,
+    from: observedAt, to: observedAt, retentionDays: 2, rateLookbackHours: 3, windows: [],
+  })));
   await page.route('**/api/diagnostics/api-stalls**', route => route.fulfill(json({
     status: 'ok', intervalMs: 1000, maxDelayMs: 0, alarmThresholdMs: 1000, alarmWindowMinutes: 5, recent: [],
   })));
@@ -375,7 +387,7 @@ test.describe('Project Deploy area (mocked)', () => {
   });
 
   test('shows release card verdicts and opens the stored release range in both themes', async ({ page }) => {
-    const releases = deployReleasesFixture();
+    const releases = deployReleasesFixture().map(release => ({ ...release }));
     const release = releases[0];
     release.cardKeys = ['WEB-35', 'WEB-36', 'WEB-37'];
     release.quality = {
@@ -415,7 +427,7 @@ test.describe('Project Deploy area (mocked)', () => {
   });
 
   test('shows a stored release range verdict in both themes without starting a review', async ({ page }) => {
-    const releases = deployReleasesFixture();
+    const releases = deployReleasesFixture().map(release => ({ ...release }));
     releases[0].quality = {
       cards: [], pass: 0, concerns: 0, block: 0, notReviewed: 0,
       worstVerdict: 'not-reviewed', rangeVerdict: 'concerns',
@@ -439,7 +451,7 @@ test.describe('Project Deploy area (mocked)', () => {
   });
 
   test('shows the pre-delivery verdict and candidate SHA on the release header', async ({ page }) => {
-    const releases = deployReleasesFixture();
+    const releases = deployReleasesFixture().map(release => ({ ...release }));
     releases[0].preDeliveryVerdict = { project: PROJECT, commitSha: 'c'.repeat(40),
       commandDigest: 'd'.repeat(64), status: 'green', finishedAtUtc: '2026-10-19T12:00:00Z' };
     await openDeploy(page, fullMocks({ releases }));
