@@ -135,7 +135,7 @@ const SHA = (digit: string) => digit.repeat(40);
 const MOCK_RECORDS = {
   total: 2, offset: 0, limit: 25, items: [
     { id: 'deploy-82', startedAtUtc: '2026-12-13T10:33:00Z', endedAtUtc: '2026-12-13T11:33:00Z', fromCommit: SHA('a'), toCommit: SHA('b'),
-      version: '0.9.6', outcome: 'succeeded', outageSeconds: 47, cardsShipped: ['DEMO-1', 'DEMO-2'], note: 'Mocked record for layout review',
+      version: '0.9.6', responsible: 'Release manager', outcome: 'succeeded', outageSeconds: 47, cardsShipped: ['DEMO-1', 'DEMO-2'], note: 'Mocked record for layout review',
       steps: [
         { name: 'Build', startedAtUtc: '2026-12-13T10:33:00Z', endedAtUtc: '2026-12-13T10:39:00Z', outcome: 'succeeded' },
         { name: 'Full verification', startedAtUtc: '2026-12-13T10:33:00Z', endedAtUtc: '2026-12-13T10:47:00Z', outcome: 'failed', note: 'Six guards failed in verification' },
@@ -190,6 +190,29 @@ test('joins the running deploy to verification and shows observed installation e
   await expect(page.getByTestId('run-kpi-deploys-value')).toHaveText('2');
   await expect(page.getByTestId('run-kpi-duration')).toContainText('20 min');
 });
+
+for (const theme of THEMES) {
+  test(`shows deploy responsibility and missing-record warning in ${theme}`, async ({ page }) => {
+    await mockDeployReads(page);
+    await setTheme(page, theme);
+    await page.goto('/#/delivery/history');
+    await expect(page.getByRole('columnheader', { name: 'Responsible' })).toBeVisible();
+    await expect(page.getByTestId('run-history-row').first()).toContainText('Release manager');
+    await page.screenshot({ path: resolve(RESULTS, `deploy-history-${theme}.png`) });
+    await page.setViewportSize({ width: 390, height: 844 });
+    const history = page.getByTestId('run-delivery-history');
+    await history.getByRole('columnheader', { name: 'Responsible' }).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: resolve(RESULTS, `deploy-history-phone-${theme}.png`) });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.route('**/api/operations/deploy-records**', route =>
+      route.fulfill({ json: { ...MOCK_RECORDS, missingRecordVersion: '0.9.7' } }));
+    await page.goto('/#/operations');
+    await expect(page.getByRole('alert').filter({ hasText: 'Deploy without record' })).toContainText('0.9.7');
+    await page.screenshot({ path: resolve(RESULTS, `deploy-warning-${theme}.png`) });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({ path: resolve(RESULTS, `deploy-warning-phone-${theme}.png`) });
+  });
+}
 
 test('counts the whole deploy reporting window across history pages', async ({ page }) => {
   const recent = MOCK_RECORDS.items[0];

@@ -50,6 +50,7 @@ public sealed class DeployService
     private readonly TaskScannerService _scanner;
     private readonly TimeProvider _clock;
     private readonly IDeployResponsibleMembers? _responsibleMembers;
+    private readonly DeployRecordStore? _deployRecords;
     private readonly DeployClassEvidence? _classEvidence;
     private readonly ILogger<DeployService> _logger;
     private readonly TaskMutationService? _mutations;
@@ -94,9 +95,10 @@ public sealed class DeployService
         Action? deliveryVerificationCaptured = null,
         AgentStudio.Projects.HealthCheckStore? health = null,
         IncidentActions? incidentActions = null, TestQuarantineStore? postMergeQuarantines = null,
-        IDeployResponsibleMembers? responsibleMembers = null, DeployClassEvidence? classEvidence = null)
+        IDeployResponsibleMembers? responsibleMembers = null, DeployClassEvidence? classEvidence = null, DeployRecordStore? deployRecords = null)
     {
         _responsibleMembers = responsibleMembers;
+        _deployRecords = deployRecords;
         _classEvidence = classEvidence;
         _environments = environments;
         _store = store;
@@ -2251,6 +2253,32 @@ public sealed class DeployService
         }).ToArray();
         _store.AppendLog(project, log);
         _store.AppendAudit(project, audit);
+        if (_deployRecords is not null)
+        {
+            var releases = _store.ReadReleases(project).ToDictionary(item => item.Id, StringComparer.Ordinal);
+            foreach (var run in linkedRuns.Where(item => item.StartedAtUtc is not null && item.FinishedAtUtc is not null
+                && DeploymentStates.IsFinished(item.State)
+                && (!before.TryGetValue(item.Id, out var previous) || previous.State != item.State || previous.FinishedAtUtc != item.FinishedAtUtc)))
+            {
+                if (!releases.TryGetValue(run.ReleaseId, out var release)) continue;
+                var prior = before.Values.Where(item => item.EnvironmentId == run.EnvironmentId
+                    && item.State == DeploymentStates.Succeeded && item.FinishedAtUtc < run.StartedAtUtc)
+                    .OrderBy(item => item.FinishedAtUtc).LastOrDefault();
+                _deployRecords.RecordFinished(new DeployRecordReport
+                {
+                    Id = run.Id, Project = project, EnvironmentId = run.EnvironmentId,
+                    StartedAtUtc = run.CreatedAtUtc, EndedAtUtc = run.FinishedAtUtc,
+                    FromCommit = prior is null ? null : releases.GetValueOrDefault(prior.ReleaseId)?.CommitSha,
+                    ToCommit = release.CommitSha, Version = release.Version,
+                    Outcome = run.State == DeploymentStates.Succeeded
+                        && run.Trigger is DeploymentTriggers.Rollback or DeploymentTriggers.AutomaticRollback
+                        ? "rolled-back" : run.State == DeploymentStates.Cancelled ? "failed" : run.State,
+                    Responsible = run.ResponsibleMemberName ?? run.ResponsibleMemberId ?? run.RequestedBy,
+                    Steps = run.Steps.Select(step => new DeployRecordStep(step.Name, step.StartedAtUtc,
+                        step.FinishedAtUtc, step.State is "succeeded" or "failed" or "running" ? step.State : "skipped")).ToArray(),
+                }, run.RequestedBy ?? "studio");
+            }
+        }
         _store.SaveDeployments(project, linkedRuns);
         var changedLinkedRuns = linkedRuns.Where(item => item.IncidentId is not null
             && (!before.TryGetValue(item.Id, out var previous) || previous.State != item.State)).ToArray();

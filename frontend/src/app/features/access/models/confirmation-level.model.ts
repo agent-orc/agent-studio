@@ -71,6 +71,7 @@ const OPERATIONS: Readonly<Record<string, OperationText>> = {
   'host.certificate.revoke': { group: 'deploy-hosts', label: 'Revoke a host certificate', explanation: 'Revoke a host certificate so it stops working.' },
   'host.enrollment': { group: 'deploy-hosts', label: 'Enroll or remove a host', explanation: 'Add a host to Studio or remove one.' },
   'runner-capacity-trial': { group: 'deploy-hosts', label: 'Runner capacity trial', explanation: 'Try a different number of parallel runs on a runner.' },
+  'deploy.record': { group: 'deploy-hosts', label: 'Record deploy', explanation: 'Document a deploy attempt and its outcome.' },
   'stage.deploy': { group: 'deploy-hosts', label: 'Deploy to stage', explanation: 'Deploy a commit with full gate evidence to stage.' },
   'production.promote': { group: 'deploy-hosts', label: 'Promote to production', explanation: 'Promote a commit with full gate evidence to production.' },
   'deploy.blocker-override': { group: 'deploy-hosts', label: 'Override a deploy blocker', explanation: 'Deploy or restart although a preflight check blocks it.' },

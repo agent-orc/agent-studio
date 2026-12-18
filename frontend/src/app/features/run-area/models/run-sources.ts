@@ -63,6 +63,9 @@ export interface RunDeployRecord {
   readonly steps: readonly RunDeployStep[] | null;
   readonly cardsShipped: readonly string[] | null;
   readonly note: string | null;
+  readonly responsible?: string | null;
+  readonly project?: string | null;
+  readonly environmentId?: string | null;
 }
 
 interface RunDeployStep {
@@ -77,6 +80,7 @@ export interface RunDeployRecordPage {
   readonly items: readonly RunDeployRecord[];
   readonly total: number;
   readonly offset: number;
+  readonly missingRecordVersion?: string | null;
 }
 
 /** `GET /api/v1/operations/structure/execution` (`ExecutionSnapshot` in features/shell). */

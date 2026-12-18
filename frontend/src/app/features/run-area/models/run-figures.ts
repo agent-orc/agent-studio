@@ -121,7 +121,7 @@ export function liveDeploy(installation: RunInstallation | undefined, records: r
   const commit = installation?.commit?.toLowerCase();
   if (!commit) return null;
   const since = Date.parse(installation?.sinceUtc ?? '');
-  return records.find(record => record.outcome === 'succeeded' && record.toCommit.toLowerCase() === commit
+  return records.find(record => !record.project && record.outcome === 'succeeded' && record.toCommit.toLowerCase() === commit
     && (!Number.isFinite(since) || Date.parse(record.startedAtUtc) <= since)) ?? null;
 }
 

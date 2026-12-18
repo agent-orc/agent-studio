@@ -6,6 +6,10 @@
     <p class="run-head__meta">Production, hosts and the escalations they cause</p>
   </header>
 
+  @if (missingRecordVersion(); as version) {
+    <p role="alert"><app-status-indicator tone="warning" label="Deploy without record" /> {{ version }}</p>
+  }
+
   @switch (view()) {
     @case ('monitoring') {
       <div class="ops-embed" data-testid="run-operations-monitoring">

@@ -203,7 +203,7 @@
             </p>
           </section>
         } @else if (view() === 'flow') {
-          <app-run-deploy-flow [records]="records()" />
+          <app-run-deploy-flow [records]="installationRecords()" />
         } @else {
           <section class="run-panel run-panel--flush" data-testid="run-delivery-history">
             <header class="run-panel__head">
@@ -212,17 +212,18 @@
             </header>
             <div class="run-table-wrap">
               <table class="run-table">
-                <thead><tr><th scope="col">Deploy</th><th scope="col">Commit</th><th scope="col">Started</th><th scope="col">Outcome</th><th scope="col" class="run-num">Cards</th><th scope="col" class="run-num">Outage</th><th scope="col" class="run-num">Duration</th><th scope="col">Note</th></tr></thead>
+                <thead><tr><th scope="col">Deploy</th><th scope="col">Commit</th><th scope="col">Started</th><th scope="col">Outcome</th><th scope="col" class="run-num">Cards</th><th scope="col" class="run-num">Outage</th><th scope="col" class="run-num">Duration</th><th scope="col">Responsible</th><th scope="col">Note</th></tr></thead>
                 <tbody>
                   @for (record of records(); track record.id) {
                     <tr data-testid="run-history-row">
-                      <td class="run-strong run-mono">{{ record.version || record.id }}</td>
+                      <td class="run-strong run-mono">{{ record.version || record.id }} @if (record.project) { <span class="run-dim">{{ record.project }} / {{ record.environmentId }}</span> }</td>
                       <td class="run-mono">{{ sha(record.toCommit) }}</td>
                       <td class="run-dim run-nowrap">{{ utc(record.startedAtUtc) }}</td>
                       <td><app-status-indicator [tone]="outcomeTone(record.outcome)" [label]="outcomeLabel(record.outcome)" [compact]="true" /></td>
                       <td class="run-num">{{ record.cardsShipped?.length ?? '—' }}</td>
                       <td class="run-num">{{ record.outageSeconds !== null ? seconds(record.outageSeconds) : '—' }}</td>
                       <td class="run-num">{{ length(record) }}</td>
+                      <td>{{ record.responsible || "Unknown" }}</td>
                       <td class="run-dim">{{ record.note || '' }}</td>
                     </tr>
                   }

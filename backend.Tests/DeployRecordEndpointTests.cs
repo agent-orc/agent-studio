@@ -356,19 +356,51 @@ public sealed class DeployRecordEndpointTests : IDisposable
         Commit("Integrate DEMO-2: first delivery mentioning DEMO-8");
         Commit("docs: refer to DEMO-7");
         Commit("merge-recut(DEMO-2): retried delivery");
-        var to = Commit("merge(DEMO-3): other delivery");
+        Commit("merge(DEMO-3): other delivery");
+        Commit("Integrate DEMO-5: third delivery");
+        var to = Commit("Integrate DEMO-6: fourth delivery");
         Commit("Integrate DEMO-4: after target");
         await using var host = Factory(repository: repo.Root);
         using var client = LocalClient(host);
         var report = Open with { FromCommit = from, ToCommit = to, EndedAtUtc = _clock.GetUtcNow(), Outcome = "succeeded" };
-        using var post = await client.PostAsJsonAsync(Route, report);
+        var projectRoute = "/api/projects/demo/deploy/records";
+        report = report with { EnvironmentId = "stage" };
+        using var post = await client.PostAsJsonAsync(projectRoute, report);
         post.EnsureSuccessStatusCode();
         var shipped = Assert.Single((await Page(client)).Items).CardsShipped;
         Assert.NotNull(shipped);
-        Assert.Equal(["DEMO-2", "DEMO-3"], shipped);
-        using var unknown = await client.PostAsJsonAsync(Route, report with { FromCommit = new string('e', 40) });
+        Assert.Equal(["DEMO-2", "DEMO-3", "DEMO-5", "DEMO-6"], shipped);
+        using var correction = await client.PostAsJsonAsync(projectRoute, report with { Note = "Corrected" });
+        correction.EnsureSuccessStatusCode();
+        var corrected = Assert.Single((await Page(client)).Items);
+        Assert.Equal("Corrected", corrected.Note);
+        Assert.Equal(shipped, corrected.CardsInRange);
+        using var unknown = await client.PostAsJsonAsync(projectRoute, report with { FromCommit = new string('e', 40) });
         unknown.EnsureSuccessStatusCode();
         Assert.Null(Assert.Single((await Page(client)).Items).CardsShipped);
+    }
+
+    [Fact]
+    public async Task Missing_running_version_warning_appears_after_thirty_minutes_and_clears()
+    {
+        var artifact = new AgentStudio.Runtime.ReleaseArtifactIdentity("fixture", "1.2", "fixture", Open.ToCommit, "fixture");
+        var identity = new AgentStudio.Runtime.BuildIdentity(1, "Studio", "fixture", "1.2", Open.ToCommit,
+            false, _clock.GetUtcNow(), "fixture", artifact, artifact);
+        await using var host = Factory().WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<AgentStudio.Runtime.BuildIdentity>();
+            services.AddSingleton(identity);
+        }));
+        using var client = LocalClient(host);
+        Assert.Null((await Page(client)).MissingRecordVersion);
+        _clock.Advance(TimeSpan.FromMinutes(30));
+        Assert.Equal(identity.Version, (await Page(client)).MissingRecordVersion);
+        using var response = await client.PostAsJsonAsync(Route, Open with
+        {
+            Version = identity.Version, Outcome = "succeeded", EndedAtUtc = _clock.GetUtcNow(),
+        });
+        response.EnsureSuccessStatusCode();
+        Assert.Null((await Page(client)).MissingRecordVersion);
     }
 
     private static HttpClient LocalClient(WebApplicationFactory<Program> host)
