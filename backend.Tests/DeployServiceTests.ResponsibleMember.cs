@@ -1,4 +1,7 @@
 using AgentStudio.Deploy;
+using AgentStudio.Security;
+using AgentStudio.Infrastructure.Persistence;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -37,6 +40,36 @@ public sealed partial class DeployServiceTests
         Assert.Equal(DeployOutcomeKind.Ok, unnamed.Kind);
         Assert.Null(unnamed.Value!.ResponsibleMemberId);
         Assert.Null(unnamed.Value.ResponsibleMemberName);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public void Finished_project_deploys_record_success_failure_and_automatic_rollback()
+    {
+        var (_, environments, store) = Build();
+        var instance = new InstanceDeployService(new InstanceDeployStore(_configuration!), _git!, _scanner!,
+            new ReleaseCardAttributionSource(_scanner!), _configuration!, _clock, NullLogger<InstanceDeployService>.Instance);
+        var history = new DeployRecordStore(_configuration!, new AtomicJsonFileWriter(),
+            new ControlPlaneAuditLog(Path.Combine(_root, "audit"), _clock), instance, _git!, _clock);
+        var deploy = new DeployService(environments, store, _git!, _scanner!, _clock,
+            NullLogger<DeployService>.Instance, null, responsibleMembers: new ResponsibleMembers(), deployRecords: history);
+        var initial = CreateRelease(deploy, Artifact('a'), Head());
+        Report(deploy, environments, "stage-host", healthy: true);
+        CreateRelease(deploy, Artifact('b'), Commit("Integrate DEMO-12: second"));
+        Report(deploy, environments, "stage-host", healthy: false);
+        Report(deploy, environments, "stage-host", healthy: true);
+        deploy.SyncAfterHostCall("demo");
+
+        var page = history.Page(0, 25);
+        Assert.Equal(3, page.Total);
+        Assert.Equal(new[] { "failed", "rolled-back", "succeeded" }, page.Items.Select(row => row.Outcome).Order());
+        Assert.All(page.Items, row =>
+        {
+            Assert.Equal("demo", row.Project);
+            Assert.Equal("stage", row.EnvironmentId);
+            Assert.Equal("Rhea", row.Responsible);
+        });
+        Assert.Equal(initial.CommitSha, page.Items.Single(row => row.Outcome == "rolled-back").ToCommit);
     }
 
     private sealed class ResponsibleMembers : IDeployResponsibleMembers

@@ -147,8 +147,9 @@ public sealed class TeamMemberCatalogueTests
         var manager = catalogue.Find(ReleaseManagerRole.Id)!.Descriptor;
         Assert.Equal(("Release manager", 1, "destination"), (manager.Title, manager.MaxPerPlace, manager.ProjectPlacementScope));
         Assert.Contains(ReleaseManagerRole.KnowledgeArea, manager.Scope.Areas);
+        Assert.Contains("Document every deploy, also failed and rolled back ones, within 30 minutes after it ends", manager.Charter);
         Assert.NotNull(TeamMemberReportTemplates.Find(manager.Report.Template));
-        Assert.Equal([OperatorOperationIds.Observe, .. OperatorOperationIds.TeamMemberPublish, OperatorOperationIds.StageDeploy],
+        Assert.Equal([OperatorOperationIds.Observe, .. OperatorOperationIds.TeamMemberPublish, OperatorOperationIds.StageDeploy, OperatorOperationIds.DeployRecord],
             manager.Operations);
         Assert.Equal(manager.Operations, TeamMemberAutonomy.Grantable(manager, TeamMemberAutonomy.Propose));
         Assert.DoesNotContain(OperatorOperationIds.StageDeploy, TeamMemberAutonomy.Grantable(manager, TeamMemberAutonomy.Observe));

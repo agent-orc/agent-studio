@@ -106,7 +106,7 @@ step build:server running;   step build:server succeeded
 step server_switch running;  step server_switch succeeded   # the release is live from here
 step coding_install:host-a running; step coding_install:host-a failed "install exited 1"
 
-# End: succeeded or failed.
+# End: succeeded, failed or rolled-back.
 studio_report POST "/$RUN_ID/finish" '{"outcome":"succeeded"}'
 ```
 
@@ -120,6 +120,10 @@ can be sent unchanged:
 | `switch`, `server-switch`, `server_switch` | server switch; its success takes the release live |
 | `host`, `coding_install`, `coding_health`, `model_probe`, `host_drain`, `host_resume` | coding host |
 | `review-host`, `review_copy`, `review_build`, `review_idle`, `review_recreate`, `review_verify` | review host |
+
+A successful finish records the attempt in deploy history, using the run ID.
+Failed and rolled-back finishes also produce records. Pending history writes
+are retried by the instance worker.
 
 A body may also name `kind`, `startedAtUtc`, `finishedAtUtc` and a `message` of
 at most 512 characters.

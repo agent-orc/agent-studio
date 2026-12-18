@@ -107,7 +107,7 @@ public sealed class TeamMemberHistory(TeamMemberReportStore reports, ProjectRegi
         if (TeamMemberGroundsPolicy.AllowsArea(activation, "deploy.history"))
             foreach (var row in ReadDeploymentRecords())
             {
-                if (row.EndedAtUtc is not { } ended || ended < from || ended > to) continue;
+                if (row.Project is not null || row.EndedAtUtc is not { } ended || ended < from || ended > to) continue;
                 yield return new("deploy-record:" + row.Id, "deploy-record", studio.DisplayName, 70,
                     FormattableString.Invariant($"Studio deploy duration: {(ended - row.StartedAtUtc).TotalSeconds:0.#} seconds. Rollbacks: {(row.Outcome == "rolled-back" ? 1 : 0)}. Outcome: {row.Outcome}. Commit: {row.ToCommit}."),
                     true, ObservedAtUtc: ended.UtcDateTime) { Area = "deploy.history" };

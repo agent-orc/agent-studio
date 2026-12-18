@@ -260,7 +260,7 @@ class RunReporter:
 
     def hook_finish(self, record):
         self.send("POST", f"{self.PATH}/{quote(record['id'], safe='')}/finish", {
-            "outcome": "succeeded" if record["outcome"] == "succeeded" else "failed",
+            "outcome": record["outcome"] if record["outcome"] in ("succeeded", "rolled-back") else "failed",
             "finishedAtUtc": record["endedAtUtc"], "message": self.message(record["note"]),
         })
 

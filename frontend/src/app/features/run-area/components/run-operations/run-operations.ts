@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { map, timer } from 'rxjs';
+import { map, switchMap, timer } from 'rxjs';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import type { TaskInfo } from '../../../../models/task.model';
 import { laneAge } from '../../../../models/work-lanes';
@@ -42,7 +42,8 @@ export class RunOperationsComponent {
   protected readonly matrix = runRead(this.http.get<RunMatrix>('/api/deploy/matrix'));
   protected readonly backupRead = runRead(this.http.get<unknown>('/api/operator/backups'));
   protected readonly production = computed(() => studioInstallation(readValue(this.matrix())));
-  private readonly deployRecords = runRead(recentDeployRecords(this.http));
+  private readonly deployRecords = runRead(timer(0, 60_000).pipe(switchMap(() => recentDeployRecords(this.http))));
+  protected readonly missingRecordVersion = computed(() => readValue(this.deployRecords())?.missingRecordVersion);
   protected readonly productionNumber = computed(() =>
     deployNumber(liveDeploy(this.production()?.installation, readValue(this.deployRecords())?.items ?? [])));
   protected readonly backups = computed<BackupOverview | null>(() => {

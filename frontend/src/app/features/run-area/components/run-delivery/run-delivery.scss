@@ -16,3 +16,7 @@
   width: auto;
   max-width: 100%;
 }
+
+[data-testid="run-delivery-history"] .run-table {
+  min-width: 62rem;
+}

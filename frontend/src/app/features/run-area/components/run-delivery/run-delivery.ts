@@ -16,9 +16,9 @@ import { deployRecordsInWindow, recentDeployRecords } from '../../models/run-dep
 
 const HEALTH_TONE: Record<EnvironmentRow['health'], StatusTone> = { healthy: 'success', unhealthy: 'danger', unknown: 'neutral' };
 const HEALTH_LABEL: Record<EnvironmentRow['health'], string> = { healthy: 'Healthy', unhealthy: 'Unhealthy', unknown: 'Unknown' };
-const OUTCOME_TONE: Record<string, StatusTone> = { succeeded: 'success', 'rolled-back': 'danger', 'stopped-before-switch': 'warning', partial: 'warning' };
+const OUTCOME_TONE: Record<string, StatusTone> = { succeeded: 'success', failed: 'danger', 'rolled-back': 'danger', 'stopped-before-switch': 'warning', partial: 'warning' };
 const OUTCOME_LABEL: Record<string, string> = {
-  succeeded: 'Succeeded', 'rolled-back': 'Rolled back', 'stopped-before-switch': 'Stopped before switch', partial: 'Partial',
+  succeeded: 'Succeeded', failed: 'Failed', 'rolled-back': 'Rolled back', 'stopped-before-switch': 'Stopped before switch', partial: 'Partial',
 };
 
 interface DeliveryRunbook {
@@ -43,7 +43,7 @@ export class RunDeliveryComponent {
   readonly view = input.required<'environments' | 'flow' | 'history' | 'runbooks'>();
 
   private readonly http = inject(HttpClient);
-  /** AGT-5115: project environments and runbooks of the header's workspace; the deploy history is the Studio's own. */
+  /** AGT-5115: project environments and runbooks of the header's workspace; deploy history spans the installation. */
   private readonly scope = inject(WorkspaceScopeService);
   protected readonly matrix = runRead(this.http.get<RunMatrix>('/api/deploy/matrix'));
   protected readonly recordPage = runRead(recentDeployRecords(this.http));
@@ -75,10 +75,11 @@ export class RunDeliveryComponent {
   protected readonly projectSlug = studioProjectSlug;
   protected readonly records = computed<readonly RunDeployRecord[]>(() => (readValue(this.recordPage())?.items ?? []).slice()
     .sort((a, b) => Date.parse(b.startedAtUtc) - Date.parse(a.startedAtUtc)));
+  protected readonly installationRecords = computed(() => this.records().filter(record => !record.project));
   protected readonly recordTotal = computed(() => readValue(this.recordPage())?.total ?? 0);
-  protected readonly outages = computed(() => this.records().filter(record => typeof record.outageSeconds === 'number'));
+  protected readonly outages = computed(() => this.records().filter(record => !record.project && typeof record.outageSeconds === 'number'));
   protected readonly medianOutage = computed(() => median(this.outages().map(record => record.outageSeconds)));
-  protected readonly installDurations = computed(() => this.records().map(buildToHostSeconds).filter((value): value is number => value !== null));
+  protected readonly installDurations = computed(() => this.records().filter(record => !record.project).map(buildToHostSeconds).filter((value): value is number => value !== null));
   protected readonly medianInstallDuration = computed(() => median(this.installDurations()));
 
   protected readonly utc = formatUtc;

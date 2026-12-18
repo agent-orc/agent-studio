@@ -160,7 +160,7 @@ public static class TeamMemberAutonomy
         // AGT-5140: the Release manager starts deploy runs from A1 on; at A0 it only observes.
         if (descriptor.Id == ReleaseManagerRole.Id)
             return descriptor.Operations.Where(op => allowed.Contains(op)
-                || op == ReleaseManagerRole.StartDeploy && autonomy != Observe).ToList();
+                || (op == ReleaseManagerRole.StartDeploy || op == OperatorOperationIds.DeployRecord) && autonomy != Observe).ToList();
         return descriptor.Operations.Where(allowed.Contains).ToList();
     }
 }
@@ -271,7 +271,7 @@ public static partial class TeamMemberDescriptorValidator
               && d.Operations.All(op => TeamMemberAutonomy.AllOperations.Contains(op)
                   || (d.Id == CardStewardRole.Id && op == CardStewardRole.Object)
                   || (d.Id == SteeringPolicy.Id && SteeringPolicy.Operations.Contains(op))
-                  || (d.Id == ReleaseManagerRole.Id && op == ReleaseManagerRole.StartDeploy)
+                  || (d.Id == ReleaseManagerRole.Id && (op == ReleaseManagerRole.StartDeploy || op == OperatorOperationIds.DeployRecord))
                   || (d.Kind == TeamMemberKinds.Dispatcher && AgentStudio.Dispatch.DispatcherCapabilities.Operations.Contains(op))), "operations must be distinct catalogued team member operations.");
         Check(d.Id == ReleaseManagerRole.Id || d.Operations?.Any(ReleaseManagerRole.DeployStartOperations.Contains) != true,
             "only the Release manager starts deploy runs.");

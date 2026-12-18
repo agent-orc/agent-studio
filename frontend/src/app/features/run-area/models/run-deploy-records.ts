@@ -12,7 +12,7 @@ export function recentDeployRecords(http: HttpClient) {
 /** Keep reading until the oldest record is outside the prototype's reporting window. */
 export function deployRecordsInWindow(http: HttpClient, first: RunDeployRecordPage) {
   return deployPageSequence(http, first).pipe(
-    reduce((count, page) => count + page.items.filter(record => Date.parse(record.startedAtUtc) >= DEPLOY_WINDOW_START).length, 0),
+    reduce((count, page) => count + page.items.filter(record => !record.project && Date.parse(record.startedAtUtc) >= DEPLOY_WINDOW_START).length, 0),
   );
 }
 

@@ -420,6 +420,11 @@ return HTTP 503.
 
 ## Release manager and deploy knowledge
 
+The Release manager must document every deploy, also failed and rolled back
+ones, within 30 minutes after it ends. The role grants the routine operation
+`deploy.record` for its project. See the [deploy record contract](../../operations/deploy-records.md).
+
+
 Owner decisions of 16 December 2026 (E1, E4, E5) split deploying from
 operating. Each project has one Release manager
 (`backend/Policies/team-members/release-manager.team-member.json`, rights in

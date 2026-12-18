@@ -49,11 +49,11 @@ Use one stable `id` per attempt, its actual `startedAtUtc`, and the full target 
 
 Keep client impact apart from host work (AGT-4548). `externalAvailability` lists what the public path answered during each server window: `window`, `startedAtUtc`, `endedAtUtc`, `samples`, `failures` and `longestFailureSeconds`. `hostConvergence` lists how long the hosts took to switch and confirm each window: `window`, `startedAtUtc`, `endedAtUtc` and `seconds`. The networked deploy journal writes both arrays in this shape, so the chain can copy them unchanged, for example `jq -c '{externalAvailability, hostConvergence}' journal.json`. A long convergence with zero failures means the edge held clients through the switch.
 
-Close with `endedAtUtc` and one of `succeeded`, `rolled-back`, `stopped-before-switch` or `partial`. An open record reads as `running` until two hours from its reported start, then as `unknown-outcome`. Its end stays null until the chain reports one. A late close works. Reposting an open snapshot after a close returns HTTP 409.
+Close with `endedAtUtc` and one of `succeeded`, `rolled-back`, `stopped-before-switch`, `failed` or `partial`. An open record reads as `running` until two hours from its reported start, then as `unknown-outcome`. Its end stays null until the chain reports one. A late close works. Reposting an open snapshot after a close returns HTTP 409.
 
 ## Import historical attempts
 
-POST a JSON array of the same snapshots. Use the time the attempt actually started and its full target SHA. The importer compares start instants across UTC offsets and ignores SHA case. An existing pair is skipped, including duplicates within the array or an attempt already reported by the chain. A new pair that reuses an existing ID returns HTTP 409. A validation error returns HTTP 400. Either refusal leaves the entire batch unapplied.
+POST a JSON array of the same snapshots. Use the time the attempt actually started and its full target SHA. The importer compares start instants across UTC offsets and ignores SHA case. An existing project, environment, commit and start-time combination is skipped, including duplicates within the array or an attempt already reported by the chain. A new pair that reuses an existing ID returns HTTP 409. A validation error returns HTTP 400. Either refusal leaves the entire batch unapplied.
 
 ```sh
 history='[{"id":"example-archive-01","startedAtUtc":"2026-11-26T02:10:00Z",
@@ -84,3 +84,19 @@ idle review rolls, and fleet recovery receipts. `partial` is a closed outcome fo
 an attempt that reached a release-changing operation and stopped before the
 rollout completed. A successful rollout can still have pending fleet recovery.
 See the [networked deploy procedure](setup/networked-deploy.md#switch-and-observe).
+
+## Record deploy
+
+`deploy.record` is a routine T1 operation with free confirmation. POST the
+snapshot to `/api/projects/{projectName}/deploy/records` with an environmentId
+for a project environment. Use environmentId `studio-instance` on the Studio
+source project, or use the installation record route for Studio.
+The project route takes the project from the path and requires project run
+operation permission, plus the operation grant for team member principals.
+Use the deploy run ID for corrections. Studio calculates the range from the
+project repository, or the Studio source repository for installation records.
+The optional responsible field names the responsible member or principal.
+Studio records finished deploy runs and assigns their responsible member or
+reporting principal. A later snapshot with the same ID updates that record.
+The history page also returns missingRecordVersion when the running Studio
+version has no closed record after 30 minutes.
