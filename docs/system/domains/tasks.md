@@ -1568,7 +1568,24 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
 - `AcceptanceRailHostedService` is the platform-owned mover for routine
   post-integration progress. By default it runs immediately at backend startup
   and every 180 seconds. In guarded mode it leaves an integrated coding card
-  in `5-human-review` for a human acceptance decision. The temporary
+  in `5-human-review` for a human acceptance decision unless the project Owner
+  opts in through Settings, Automatic acceptance.
+  `GET /api/projects/{projectName}/acceptance-rail` returns `enabled` (default
+  false), `dailyCap` (default 10) and `canEdit`. A signed-in Owner may
+  `PUT` both `enabled` (boolean) and `dailyCap` (positive integer); missing
+  or invalid values return 400, unauthorised writes return 403 and unknown
+  projects return 404. The settings persist in project-settings.json and
+  apply on the next rail pass. In guarded mode only a coding delivery with
+  a current settled Pass review and verified published integration can be
+  accepted; the review must identify a coding change. Docs-only deliveries,
+  owner decisions and holds stay in Human Review. A routine Human Review
+  acceptance request is satisfied by the rail when it completes the card. Existing autonomy and completion admission checks still apply.
+  Each daily slot is reserved durably per project before the move, counted
+  by UTC date; a refused move still in Human Review releases it, and an
+  interrupted move conservatively consumes it. The cap refusal is logged
+  with the card identity. The acceptance-rail actor records reviewId and
+  integrationSha in the acceptance timeline action and the lane-change reason.
+  The temporary
   badge-only migration mode retains automatic acceptance when the Git-derived
   projection is `integrated` or `merged-locally`; concept and other no-code
   cards remain for human review. A recoverable `conflict-skipped` card

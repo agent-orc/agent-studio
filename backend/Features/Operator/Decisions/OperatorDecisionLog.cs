@@ -26,6 +26,10 @@ public sealed class OperatorDecisionLog
     public const string FactsFileName = "decision-facts.json";
     public static readonly TimeSpan MinimumRetention = TimeSpan.FromHours(24);
 
+    // RecordRequest uses a JSON identity array beginning with the fact key.
+    // These records request acceptance itself, which the opted-in rail can fulfil.
+    internal const string ReviewRequestSourcePrefix = "operator-request:[\"" + OperatorDecisionTypes.HumanReviewReady + "|";
+
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,

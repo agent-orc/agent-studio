@@ -21,6 +21,44 @@ public sealed class ProjectSettingsServiceTests : IDisposable
     }
 
     [Fact]
+    public void AcceptanceRailPersistenceFailureDoesNotPublishTheSettingOrSpendAReservation()
+    {
+        var writer = new ControllableAtomicJsonFileWriter();
+        var settings = Build(writer);
+        settings.SetAcceptanceRail("pilot", true, 10);
+        writer.ShouldFail = (_, _) => true;
+        Assert.Throws<ProjectPersistenceException>(() => settings.SetAcceptanceRail("pilot", false, 1));
+        Assert.True(settings.Get("pilot").AcceptanceRailMayAccept);
+        Assert.Equal(10, settings.Get("pilot").AcceptanceRailDailyCap);
+        var day = DateOnly.FromDayNumber(1);
+        Assert.Throws<ProjectPersistenceException>(() => settings.ReserveAcceptanceRailSlot("pilot", day));
+        Assert.Equal(0, settings.Get("pilot").AcceptanceRailUsedToday);
+        Assert.Equal(0, Build().Get("pilot").AcceptanceRailUsedToday);
+        writer.ShouldFail = null;
+        Assert.Null(settings.ReserveAcceptanceRailSlot("pilot", day));
+        Assert.Equal(1, Build().Get("pilot").AcceptanceRailUsedToday);
+    }
+
+    [Fact]
+    public void AcceptanceRailSettingsAndDailyUsagePersistPerProject()
+    {
+        var settings = Build();
+        Assert.False(settings.Get("new-project").AcceptanceRailMayAccept);
+        Assert.Equal(10, settings.Get("new-project").AcceptanceRailDailyCap);
+        settings.SetAcceptanceRail("pilot", true, 1);
+        var day = new DateOnly(2026, 12, 19); // clock-independent: explicit dates exercise the UTC allowance rollover.
+        Assert.Null(settings.ReserveAcceptanceRailSlot("pilot", day));
+        settings = Build();
+        Assert.Contains("Daily acceptance cap", settings.ReserveAcceptanceRailSlot("pilot", day));
+        Assert.False(settings.Get("other").AcceptanceRailMayAccept);
+        settings.ReleaseAcceptanceRailSlot("pilot", day);
+        Assert.Null(settings.ReserveAcceptanceRailSlot("pilot", day));
+        Assert.Null(settings.ReserveAcceptanceRailSlot("pilot", day.AddDays(1)));
+        settings.SetAcceptanceRail("pilot", false, 1);
+        Assert.Contains("off", settings.ReserveAcceptanceRailSlot("pilot", day.AddDays(1)));
+    }
+
+    [Fact]
     public void Get_UnconfiguredProject_DefaultsAutoCommitOn()
     {
         var svc = Build();
