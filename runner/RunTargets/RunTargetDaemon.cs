@@ -3,6 +3,8 @@ using System.Text.RegularExpressions;
 
 namespace AgentRunner.RunTargets;
 
+public sealed record RunTargetPreviewOptions(string BaseDomain, string EdgeMode, string BuildImage);
+
 /// <summary>Run-target settings read from the host environment (RUN_TARGET_*).</summary>
 public sealed partial record RunTargetOptions(
     string HostId,
@@ -10,7 +12,8 @@ public sealed partial record RunTargetOptions(
     string SecretDirectory,
     string SecretRuntimeDirectory,
     TimeSpan PollInterval,
-    RunTargetReconcilerSettings Reconciler)
+    RunTargetReconcilerSettings Reconciler,
+    RunTargetPreviewOptions? Preview = null)
 {
     /// <summary>Caddy 2.11 on Alpine (the caddy:2-alpine index on 2026-10-20), pinned like an app image.</summary>
     public const string DefaultEdgeImage =
@@ -56,6 +59,22 @@ public sealed partial record RunTargetOptions(
         var edgeImage = Value("RUN_TARGET_EDGE_IMAGE") ?? DefaultEdgeImage;
         if (!RunTargetNames.IsDigest(edgeImage))
             throw new ArgumentException("RUN_TARGET_EDGE_IMAGE must be pinned by sha256 digest.");
+        RunTargetPreviewOptions? preview = null;
+        if ((Value("Preview__BaseDomain") ?? Value("Preview:BaseDomain")) is { } previewDomain)
+        {
+            previewDomain = previewDomain.Trim('.').ToLowerInvariant();
+            if (!RunTargetNames.IsDomain(previewDomain))
+                throw new ArgumentException("Preview:BaseDomain must be a DNS name.");
+            var previewEdge = Value("RUN_TARGET_PREVIEW_EDGE") ?? "cloudflare";
+            if (previewEdge is not ("cloudflare" or "acme"))
+                throw new ArgumentException("RUN_TARGET_PREVIEW_EDGE must be cloudflare or acme.");
+            var buildImage = Value("RUN_TARGET_PREVIEW_BUILD_IMAGE") ?? RunTargetPreviewBuilder.DefaultBuildImage;
+            if (!RunTargetNames.IsDigest(buildImage))
+                throw new ArgumentException("RUN_TARGET_PREVIEW_BUILD_IMAGE must be pinned by sha256 digest.");
+            if (stateDirectory.IndexOfAny([',', '=', '\r', '\n', '\0']) >= 0)
+                throw new ArgumentException("Preview state directory must not contain commas, equals signs or line breaks.");
+            preview = new(previewDomain, previewEdge, buildImage);
+        }
         return new(
             runner.RunnerId,
             stateDirectory,
@@ -68,7 +87,7 @@ public sealed partial record RunTargetOptions(
                 certificates,
                 Port("RUN_TARGET_HTTP_PORT", 80),
                 Port("RUN_TARGET_HTTPS_PORT", 443),
-                BackupDirectory: backupDirectory));
+                BackupDirectory: backupDirectory), preview);
     }
 }
 
@@ -86,7 +105,9 @@ public sealed class RunTargetDaemon(
     RunTargetReconciler reconciler,
     TimeSpan pollInterval,
     Func<TimeSpan, CancellationToken, Task> delay,
-    Action<string> log)
+    Action<string> log,
+    Func<CancellationToken, Task>? pollPreview = null,
+    Func<CancellationToken, Task>? recoverPreviews = null)
 {
     private static readonly TimeSpan MaxBackoff = TimeSpan.FromMinutes(5);
 
@@ -114,6 +135,7 @@ public sealed class RunTargetDaemon(
 
     public async Task CycleAsync(CancellationToken ct)
     {
+        if (recoverPreviews is not null) await recoverPreviews(ct);
         RunTargetDesiredState desired;
         try
         {
@@ -131,6 +153,7 @@ public sealed class RunTargetDaemon(
                 log($"run-target: Studio no longer holds deploy job {report.JobId}; the next poll reconciles it");
         }
         await controlPlane.PostObservedStateAsync(new(result.Observations, result.Databases, result.Operations), ct);
+        if (pollPreview is not null) await pollPreview(ct);
     }
 
     private async Task SuperviseWithoutStudioAsync(string reason, CancellationToken ct)
@@ -150,17 +173,26 @@ public sealed class RunTargetDaemon(
     {
         static Task Delay(TimeSpan wait, CancellationToken ct) => Task.Delay(wait, TimeProvider.System, ct);
         var client = new RunTargetClient(http, options.HostId);
+        var docker = new DockerCliRunTarget();
+        var store = new RunTargetStateStore(options.StateDirectory, log);
         var reconciler = new RunTargetReconciler(
-            new DockerCliRunTarget(),
+            docker,
             new FileRunTargetSecretSource(options.SecretDirectory),
             new RunTargetSecretFiles(options.SecretRuntimeDirectory, RunTargetSecretFiles.ProcMountsIsMemoryBacked),
-            new RunTargetStateStore(options.StateDirectory, log),
+            store,
             options.Reconciler,
             TimeProvider.System,
             Delay,
             log,
             new CachedRunTargetCredentials(client, log),
             client);
-        return new(client, reconciler, options.PollInterval, Delay, log);
+        if (options.Preview is not { } preview)
+            return new(client, reconciler, options.PollInterval, Delay, log);
+        var zone = new RunTargetPreviewZone(docker, store, reconciler, options.Reconciler,
+            new RunTargetPreviewBuilder(preview.BuildImage, options.Reconciler.EdgeImage), preview.BaseDomain,
+            preview.EdgeMode, Delay, log);
+        return new(client, reconciler, options.PollInterval, Delay, log,
+            ct => DeployHostCommand.PollAsync(http, options.HostId, Path.Combine(options.StateDirectory, "artifacts"),
+                options.SecretDirectory, ct, previewZone: zone, previewOnly: true), zone.RecoverAsync);
     }
 }
