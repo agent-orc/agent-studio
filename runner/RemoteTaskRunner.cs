@@ -1557,15 +1557,17 @@ public sealed partial class RemoteTaskRunner
         string image, WorkContainerGrant grant, CancellationToken ct, Func<HostMemory>? readMemory = null,
         TimeProvider? clock = null, WorkContainerSourceLineage? sourceLineage = null, bool prepareProject = false)
     {
+        var source = GitHubRepositoryName.TryParse(repositoryUrl)?.CloneUrl
+            ?? (HostedRepositoryCredentials.IsRepositoryUrl(repositoryUrl) ? repositoryUrl : null);
         if (_options.Role != "coding" || slot.Lease.Hostname != _options.Hostname
-            || GitHubRepositoryName.TryParse(repositoryUrl) is not { } repository || exactSha is null)
-            throw new InvalidOperationException("The Git-read canary requires a coding claim, GitHub source and exact commit.");
+            || source is null || exactSha is null)
+            throw new InvalidOperationException("The Git-read canary requires a coding claim, repository source and exact commit.");
         // The checkout canary is a fixed command. The detached coding worker's
         // existing platform-owned result handoff retains publication authority.
         var attempt = new WorkContainerAttempt(_options.Hostname, _options.Role, slot.AttemptId,
             slot.Lease.LeaseId, slot.Lease.FencingToken,
             slot.Lease.AuthorityEpoch > 0 ? slot.Lease.AuthorityEpoch : slot.Lease.FencingToken,
-            RepositoryIdentityContract.FromUrl(repository.CloneUrl)!, repository.CloneUrl, exactSha, ["/bin/true"])
+            RepositoryIdentityContract.FromUrl(source)!, source, exactSha, ["/bin/true"])
         {
             SourceLineage = sourceLineage,
             PrepareProject = prepareProject,

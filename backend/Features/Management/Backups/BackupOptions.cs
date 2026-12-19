@@ -2,6 +2,7 @@ using AgentStudio.Secrets;
 using AgentStudio.Security;
 using AgentStudio.StudioData;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.TaskServer.Contracts.GitHubApp;
 
 namespace AgentStudio.Management;
 
@@ -93,6 +94,9 @@ public sealed record BackupOptions(
         if (File.Exists(Path.Combine(StudioDataGit.Root(configuration), ".git", "HEAD")) &&
             !SameDirectory(workspace, sources.Single(source => source.Name == WorkspaceSource).Path))
             throw new BackupException("backup-studio-data-missing", "The workspace backup source must include the Studio data Git repository.");
+        if (System.IO.Directory.Exists(Path.Combine(workspace, HostedRepositoryCredentials.DirectoryName)) &&
+            !SameDirectory(workspace, sources.Single(source => source.Name == WorkspaceSource).Path))
+            throw new BackupException("backup-hosted-git-missing", "The workspace backup source must include the hosted Git repositories.");
         return new BackupOptions(
             section.GetValue("Enabled", true),
             Path.GetFullPath(directory),

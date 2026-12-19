@@ -17,13 +17,18 @@ public interface IRepositoryTokenIssuer
 
 /// <summary>Requests a single-repository GitHub App installation token with contents:read.</summary>
 public sealed class GitHubAppTokenIssuer(
-    HttpClient http, IAttemptRootSecretStore roots, GitHubAppBroker? broker = null, TimeProvider? clock = null)
+    HttpClient http, IAttemptRootSecretStore roots, GitHubAppBroker? broker = null, TimeProvider? clock = null, HostedRepositoryCredentials? hosted = null)
     : IRepositoryTokenIssuer
 {
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     public async Task<IssuedRepositoryToken> IssueReadAsync(string repositoryKey, string repositoryUrl, CancellationToken ct)
     {
+        if (hosted?.Owns(repositoryUrl) == true)
+        {
+            var credential = hosted.Issue(repositoryUrl, HostedRepositoryCredentials.Coding);
+            return new IssuedRepositoryToken(credential.Token, credential.ExpiresAtUtc, 0);
+        }
         var rootName = "github-app-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(repositoryKey))).ToLowerInvariant();
         var rootJson = await roots.ReadAsync(rootName, ct);
         if (rootJson is null)
@@ -82,6 +87,7 @@ public sealed class GitHubAppTokenIssuer(
 
     public async Task<bool> RevokeAsync(string token, CancellationToken ct)
     {
+        if (HostedRepositoryCredentials.IsHostedToken(token)) return hosted?.Revoke(token) == true;
         using var request = new HttpRequestMessage(HttpMethod.Delete, "https://api.github.com/installation/token");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));

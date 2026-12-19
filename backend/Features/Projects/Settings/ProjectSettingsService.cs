@@ -797,6 +797,28 @@ public partial class ProjectSettingsService
         _logger.LogInformation("Integration branch set to {Branch} for project {Project}", value, projectName);
     }
 
+    internal void ConfigureHostedRepository(string projectName, string integrationBranch)
+    {
+        EnsureLoaded();
+        lock (_lock)
+        {
+            var key = ResolveAliasLocked(projectName);
+            var prior = _cache.GetValueOrDefault(key);
+            _cache[key] = (prior ?? new ProjectSettings()) with
+            {
+                IntegrationBranch = integrationBranch,
+                RepositoryVisibility = ReviewRepositoryAccessPolicy.PrivateVisibility,
+            };
+            try { Persist(requireDurability: true); }
+            catch
+            {
+                if (prior is null) _cache.Remove(key);
+                else _cache[key] = prior;
+                throw;
+            }
+        }
+    }
+
     /// <summary>
     /// ADR-0052: sets how a finished task branch is folded back into the
     /// integration branch. Unknown values normalize to <c>direct-merge</c>.

@@ -142,6 +142,44 @@ internal static class GitProcessBoundary
         }
     }
 
+    /// <summary>Runs a binary, bidirectional Git protocol exchange without buffering packs.</summary>
+    internal static async Task RunStreamingAsync(ProcessStartInfo startInfo, Stream input,
+        Func<Stream, CancellationToken, Task> consumeOutput, CancellationToken cancellationToken)
+    {
+        using var span = BeginIfGit(startInfo);
+        using var budget = await GitProcessBudget.AcquireAsync();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, GitProcessBudget.Token);
+        deadline.CancelAfter(LongOperationTimeout);
+        using var process = Process.Start(startInfo) ?? throw new IOException("Git did not start.");
+        Task inputTask = PumpInputAsync();
+        var errorTask = process.StandardError.ReadToEndAsync(deadline.Token);
+        try
+        {
+            await consumeOutput(process.StandardOutput.BaseStream, deadline.Token);
+            await inputTask;
+            await process.WaitForExitAsync(deadline.Token);
+            span?.Complete(process.ExitCode, GitProcessFailureKind.None, await errorTask);
+            if (process.ExitCode != 0) throw new IOException("Git protocol exchange failed.");
+        }
+        finally
+        {
+            if (!process.HasExited) process.Kill(entireProcessTree: true);
+            await process.WaitForExitAsync(CancellationToken.None);
+            deadline.Cancel();
+            try { await Task.WhenAll(inputTask, errorTask); }
+            catch (Exception exception) when (exception is IOException or OperationCanceledException)
+            {
+                SilentCatch.Note(exception, "Git protocol streams closed");
+            }
+        }
+
+        async Task PumpInputAsync()
+        {
+            try { await input.CopyToAsync(process.StandardInput.BaseStream, deadline.Token); }
+            finally { process.StandardInput.Close(); }
+        }
+    }
+
     /// <summary>
     /// Opens a span if the caller is about to start a Git executable. The span hardens
     /// <paramref name="startInfo"/>, applies the read-request guard, registers the
