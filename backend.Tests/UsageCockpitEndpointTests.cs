@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Security.Cryptography;
 using System.Net.Http.Json;
+using System.Reflection;
 using System.Text.Json;
 using AgentStudio.Bus;
 using AgentStudio.Registry;
@@ -280,7 +281,7 @@ public sealed class UsageCockpitEndpointTests : IDisposable
     private static UsageCostInputCache CountingCache(Dictionary<string, int> merges)
         => new((bus, project, entries) =>
         {
-            // MergeInto calls WithoutDuplicates once per attributed workspace row.
+            // Count attributed workspace rows processed by the merge.
             merges[project] = merges.GetValueOrDefault(project) + (bus.ByProject.GetValueOrDefault(project)?.Count ?? 0);
             return bus.MergeInto(project, entries);
         });
@@ -338,6 +339,68 @@ public sealed class UsageCockpitEndpointTests : IDisposable
             await File.WriteAllTextAsync(Path.Combine(output, "sha256.txt"),
                 Convert.ToHexStringLower(SHA256.HashData(first)));
         }
+    }
+
+    [Fact]
+    public async Task Warm_project_summary_route_returns_old_data_within_two_seconds_during_refresh()
+    {
+        var clock = new FixtureClock(new DateTime(2026, 12, 19, 13, 30, 0, DateTimeKind.Utc));
+        var aggregator = DispatchProxy.Create<ITokenAggregator, SummaryProxy>();
+        var proxy = (SummaryProxy)(object)aggregator;
+        var first = new ProjectTokenUsageSummary
+        {
+            Project = "Studio", HasData = true, LifetimeTotalTokens = 100,
+            FetchedAt = clock.Now.ToString("o"),
+            Freshness = new ProjectTokenDataFreshness { AsOf = clock.Now.AddHours(-1).ToString("o"), Sources = ["task-token-receipts"] },
+        };
+        var refresh = new TaskCompletionSource<ProjectTokenUsageSummary>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var refreshStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        proxy.Load = () =>
+        {
+            if (Interlocked.Increment(ref calls) == 1) return first;
+            refreshStarted.TrySetResult();
+            return refresh.Task.GetAwaiter().GetResult();
+        };
+        using var factory = BuildFactory(clock: clock).WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<ITokenAggregator>();
+                services.AddSingleton(aggregator);
+            }));
+        using var client = CreateLocalClient(factory);
+        CreateProject(factory, "Studio");
+        const string url = "/api/projects/Studio/token-usage/summary";
+        var initial = await client.GetFromJsonAsync<ProjectTokenUsageSummary>(url);
+        Assert.Equal(first.LifetimeTotalTokens, initial!.LifetimeTotalTokens);
+        clock.Now = clock.Now.AddSeconds(31);
+        try
+        {
+            var responses = await Task.WhenAll(
+                client.GetFromJsonAsync<ProjectTokenUsageSummary>(url),
+                client.GetFromJsonAsync<ProjectTokenUsageSummary>("/api/projects/studio/token-usage/summary"))
+                .WaitAsync(TimeSpan.FromSeconds(2));
+            await refreshStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(2, calls);
+            Assert.All(responses, response =>
+            {
+                Assert.Equal(first.LifetimeTotalTokens, response!.LifetimeTotalTokens);
+                Assert.Equal(first.FetchedAt, response.FetchedAt);
+                Assert.Equal(first.Freshness.AsOf, response.Freshness.AsOf);
+                Assert.Equal(first.Freshness.Sources, response.Freshness.Sources);
+                Assert.Contains("refresh is running", response.Freshness.Warning);
+            });
+        }
+        finally { refresh.TrySetResult(first with { LifetimeTotalTokens = 200 }); }
+    }
+
+    public class SummaryProxy : DispatchProxy
+    {
+        public Func<ProjectTokenUsageSummary> Load { get; set; } = null!;
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+            => targetMethod?.Name == nameof(ITokenAggregator.ProjectSummary)
+                ? Load() : throw new NotSupportedException(targetMethod?.Name);
     }
 
     private HttpClient CreateLocalClient(WebApplicationFactory<Program> factory)

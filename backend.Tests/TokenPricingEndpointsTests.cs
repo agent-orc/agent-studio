@@ -168,6 +168,31 @@ public class TokenPricingEndpointsTests
             TokenTestServices.Pricing(), calendar, sources)).TotalTokens);
     }
 
+    [Fact]
+    public void Workspace_merge_preserves_sequential_duplicate_and_timestamp_ordering()
+    {
+        var at = new DateTime(2026, 11, 18, 12, 0, 0, DateTimeKind.Utc);
+        var firstHistorical = Receipt("first", at, 10);
+        var secondHistorical = Receipt("second", at, 10);
+        var later = Receipt("later", at.AddMinutes(1), 20);
+        var historical = new[] { later, firstHistorical, secondHistorical };
+        var overlapping = Receipt("workspace-overlap", at, 10);
+        var newRow = Receipt("new", at, 15);
+        var repeated = Receipt("repeat", at, 15);
+        var earlier = Receipt("earlier", at.AddMinutes(-1), 10);
+        var withoutUsage = new OrchestratorLogEntry { Ts = at };
+        var workspace = new[] { overlapping, newRow, repeated, earlier, withoutUsage, withoutUsage };
+        var bus = new WorkspaceBusUsage(new Dictionary<string, IReadOnlyList<OrchestratorLogEntry>>
+        { ["P1"] = workspace }, []);
+        var expected = workspace.Aggregate((IReadOnlyList<OrchestratorLogEntry>)historical,
+            (current, row) => TokenLedgerMerge.WithoutDuplicates(current, [row]));
+
+        var actual = bus.MergeInto("P1", historical);
+        Assert.Equal(new[] { earlier, firstHistorical, secondHistorical, newRow, withoutUsage, withoutUsage, later }, actual);
+        Assert.Equal(expected, actual);
+        Assert.Same(historical, bus.MergeInto("other", historical));
+    }
+
     private static OrchestratorLogEntry Receipt(string model, DateTime at, int input)
         => new() { Ts = at, TokenUsage = new OrchestratorTokenUsage { Model = model, InputTokens = input } };
 
