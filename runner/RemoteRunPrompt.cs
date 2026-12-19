@@ -121,6 +121,10 @@ public static class RemoteRunPrompt
         "Consult `docs/start/contribution-and-style-guide.html` and treat it as the authoritative " +
         "source for contribution and style conventions.";
 
+    public const string WorkflowDeliveryInstruction =
+        "For GitHub repositories, files under `.github/workflows/` cannot be delivered because the Studio GitHub App lacks workflows permission. "
+        + "Leave those files unchanged. Put any needed workflow change as a unified diff with its reason under the heading `## Owner step` in `JOB_RESULTS_DIR/status.md`.";
+
     public const string CompletionProtocol =
         "Orchestrator note: your reply MUST end with exactly one of " +
         "`[[TASK_DONE]]`, `[[TASK_BLOCKED:missing-dependency-xyz]]`, " +
@@ -173,6 +177,8 @@ public static class RemoteRunPrompt
             + "(for example `JOB_RESULTS_DIR/status.md`). Do not create or commit a repository-root `status.md` "
             + "for a card result report; edit that path only when the task explicitly treats it as project content. "
             + "The runner records the immutable result SHA on the card after delivery."
+            + PromptText.NewLine + PromptText.NewLine
+            + WorkflowDeliveryInstruction
             + PromptText.NewLine + PromptText.NewLine
             + CompletionProtocol + PromptText.NewLine;
     }

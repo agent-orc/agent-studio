@@ -17,6 +17,106 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
     private readonly CancellationTokenSource _deadline = new(TimeSpan.FromSeconds(60));
 
     [SkippableTheory]
+    [InlineData("repair")]
+    [InlineData("repair-committed")]
+    [InlineData("refuse")]
+    [InlineData("clean")]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Workflow_delivery_feedback_is_bounded_and_only_clean_changes_are_published(string behavior)
+    {
+        PlatformGate.LinuxOnly("the fake CLI is a shell stub");
+        using var credential = ProviderAuthEnvironment.UseCandidateClaudeToken($"fixture-{Guid.NewGuid():N}");
+        var origin = Path.Combine(_root, "origin.git");
+        await CreateOriginAsync(origin, Path.Combine(_root, "seed"));
+        var pushObserved = Path.Combine(_root, "push-observed");
+        var hook = Path.Combine(origin, "hooks", "pre-receive");
+        await File.WriteAllTextAsync(hook, $"#!/bin/sh\ntouch '{pushObserved}'\n");
+        if (OperatingSystem.IsLinux())
+            File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var work = Path.Combine(_root, "runner-work");
+        var state = Path.Combine(_root, "state");
+        var stub = CarStubCli.Write(state, $$"""
+            if [ -f "$JOB_RESULTS_DIR/first-turn" ]; then
+                cat > "$JOB_RESULTS_DIR/feedback.txt"
+                if [ '{{behavior}}' != refuse ]; then
+                    rm .github/workflows/ci.yml
+                    if [ '{{behavior}}' = repair-committed ]; then
+                        git add -u .github/workflows/ci.yml
+                        git -c user.name=Test -c user.email=test@example.invalid commit -m 'Remove workflow edit'
+                    fi
+                    printf '## Owner step\n\nProposed CI change.\n' > "$JOB_RESULTS_DIR/status.md"
+                    printf 'delivery\n' > delivery.txt
+                fi
+            else
+                touch "$JOB_RESULTS_DIR/first-turn"
+                if [ '{{behavior}}' = clean ]; then
+                    printf 'delivery\n' > delivery.txt
+                else
+                    mkdir -p .github/workflows
+                    printf 'name: test\n' > .github/workflows/ci.yml
+                    if [ '{{behavior}}' = repair-committed ]; then
+                        git add .github/workflows/ci.yml
+                        git -c user.name=Test -c user.email=test@example.invalid commit -m 'Workflow edit'
+                    fi
+                fi
+            fi
+            printf '%s\n' '[[TASK_DONE]]'
+            """);
+        var options = Options(work, state, origin, customCli: stub);
+        var lease = Lease();
+        var workspace = new GitWorkspace(options, lease.TaskKey, _ => { });
+        await workspace.PrepareAsync(_deadline.Token);
+        var results = Path.Combine(work, "tasks", GitWorkspace.SafeSegment(lease.TaskKey), "results");
+        Directory.CreateDirectory(results);
+        var store = new RunnerStateStore(state);
+        var slot = store.Create(lease.TaskKey, lease, workspace.RepoPath);
+        var process = DurableAgentProcess.Start(options, slot.WorkerDirectory, workspace.RepoPath, "Implement task", results);
+        slot = store.Save(slot with
+        {
+            BaseSha = workspace.BaseSha,
+            ProcessId = process.ProcessId,
+            ProcessStartedAtUtc = process.ProcessStartedAtUtc,
+            Phase = "running",
+        });
+        var server = new RunnerApiHandler(lease);
+        using var http = new HttpClient(server) { BaseAddress = new Uri("http://task-server") };
+        using var client = new TaskServerClient(http, options.RunnerId);
+        var runner = new RemoteTaskRunner(options, client, _ => { }, store);
+
+        var exit = await runner.ReattachAsync(slot, _deadline.Token);
+        Assert.True(exit == (behavior == "refuse" ? 1 : 0), server.LogBodies.ToString());
+        var feedback = Path.Combine(results, "feedback.txt");
+        Assert.Equal(behavior != "clean", File.Exists(feedback));
+        if (behavior != "clean")
+        {
+            Assert.Contains(".github/workflows/ci.yml", await File.ReadAllTextAsync(feedback));
+            Assert.Contains("workflow delivery feedback", server.LogBodies.ToString());
+            Assert.Contains(".github/workflows/ci.yml",
+                await File.ReadAllTextAsync(Path.Combine(results, "workflow-delivery-feedback.md")));
+        }
+        if (behavior == "refuse")
+        {
+            Assert.Contains("Workflow delivery blocked", server.CompletionBodies.ToString());
+            Assert.Contains(".github/workflows/ci.yml", server.CompletionBodies.ToString());
+            Assert.Contains("Owner step", server.CompletionBodies.ToString());
+            Assert.Contains("+name: test", await File.ReadAllTextAsync(Path.Combine(results, "workflow-owner-step.md")));
+            var refs = await ProcessRunner.RunAsync("git", ["for-each-ref", "--format=%(refname)", "refs/heads/runner", "refs/heads/agent-studio"], origin);
+            Assert.Empty(refs.StdOut.Trim());
+            Assert.False(File.Exists(pushObserved));
+        }
+        else
+        {
+            var refs = await ProcessRunner.RunAsync("git", ["for-each-ref", "--format=%(refname)", "refs/heads/agent-studio/salvage"], origin);
+            var delivered = Assert.Single(refs.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+            var diff = await ProcessRunner.RunAsync("git", ["diff", "--name-only", "main", delivered.Trim()], origin);
+            Assert.True(diff.Success, diff.StdErr);
+            Assert.Equal("delivery.txt", diff.StdOut.Trim());
+            if (behavior.StartsWith("repair", StringComparison.Ordinal))
+                Assert.Contains("Owner step", await File.ReadAllTextAsync(Path.Combine(results, "owner-step.md")));
+        }
+    }
+
+    [SkippableTheory]
     [InlineData("claude", true, false)]
     [InlineData("codex", false, false)]
     [InlineData("claude", false, false)]
