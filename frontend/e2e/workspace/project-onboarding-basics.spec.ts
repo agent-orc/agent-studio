@@ -159,6 +159,10 @@ async function mockBootApis(page: Page, currentProject: () => ProjectFixture): P
   await page.route('**/api/projects/*/deploy/settings', route => fulfillJson(route, {
     deployClass: 'K1', holdAutomatic: false, canEdit: true,
   }));
+  await page.route('**/api/projects/*/acceptance-rail', route => {
+    if (route.request().method() !== 'GET') return route.continue();
+    return fulfillJson(route, { enabled: false, dailyCap: 10, canEdit: true });
+  });
   await page.route('**/api/projects/*/workload-identity/targets', route => fulfillJson(route, []));
   await page.route('**/api/projects/*/cli-modes', (route) => fulfillJson(route, {
     resolved: {}, overrides: {}, available: ['yolo', 'workspace-write'],
