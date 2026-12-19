@@ -4131,7 +4131,9 @@ integration branch can be deleted.
 
 The existing repository credential broker issues the hosted token independently
 of GitHub App coverage. The credentials are project-scoped, expire after one
-hour and use the same host refresh and fenced attempt exchange. For a separate
+hour and use the same host refresh and fenced attempt exchange. The fenced
+read exchange and renewal issue read-only hosted credentials, matching GitHub
+App `contents:read` scoping. For a separate
 Task Server configure the same `HostedGit:BaseUrl` and protected
 `HostedGit:KeyFile`, including write access to its adjacent revocation
 directory by the credential authority. Review plans treat these repositories

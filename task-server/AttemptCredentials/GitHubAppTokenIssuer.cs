@@ -26,7 +26,7 @@ public sealed class GitHubAppTokenIssuer(
     {
         if (hosted?.Owns(repositoryUrl) == true)
         {
-            var credential = hosted.Issue(repositoryUrl, HostedRepositoryCredentials.Coding);
+            var credential = hosted.Issue(repositoryUrl, HostedRepositoryCredentials.Review);
             return new IssuedRepositoryToken(credential.Token, credential.ExpiresAtUtc, 0);
         }
         var rootName = "github-app-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(repositoryKey))).ToLowerInvariant();

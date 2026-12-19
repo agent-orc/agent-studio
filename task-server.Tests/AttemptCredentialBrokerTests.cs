@@ -50,7 +50,7 @@ public sealed class AttemptCredentialBrokerTests
     }
 
     [Fact]
-    public async Task Hosted_token_exchange_and_completion_use_the_fenced_attempt_lifecycle()
+    public async Task Hosted_token_exchange_and_renewal_are_read_only_and_revoked_at_completion()
     {
         using var temp = new TempDirectory();
         var clock = new ManualTimeProvider(new DateTimeOffset(2026, 12, 19, 10, 0, 0, TimeSpan.Zero));
@@ -71,12 +71,17 @@ public sealed class AttemptCredentialBrokerTests
         var capability = await store.CreateAttemptCredentialCapabilityAsync(identity, default);
         var material = await store.ExchangeAttemptCredentialAsync(identity, capability.IssuanceId,
             capability.Capability, issuer, roots, default);
-        Assert.Equal(HostedRepositoryCredentials.Coding, authority.Validate(material.Token, repository)?.Role);
+        Assert.Equal(HostedRepositoryCredentials.Review, authority.Validate(material.Token, repository)?.Role);
         Assert.Null(authority.Validate(material.Token, wrong.RepositorySource!));
         Assert.Equal(clock.GetUtcNow().AddHours(1).UtcDateTime, material.ExpiresAtUtc);
+        await store.RenewLeaseAsync(claim.Run!.RunId, new LeaseRenewRequest(
+            "runner", "instance", claim.Lease!.LeaseId, claim.Lease.Fence, 240), "test", default);
+        var renewed = await store.RenewAttemptCredentialAsync(identity, material.IssuanceId, issuer, roots, default);
+        Assert.Equal(HostedRepositoryCredentials.Review, authority.Validate(renewed.Token, repository)?.Role);
+        Assert.Null(authority.Validate(material.Token, repository));
         await FinishAsync(store, claim);
         Assert.Equal(1, await store.RevokeFinishedAttemptCredentialsAsync(issuer, roots, default));
-        Assert.Null(authority.Validate(material.Token, repository));
+        Assert.Null(authority.Validate(renewed.Token, repository));
         Assert.Empty(roots.Values);
     }
 
