@@ -4,13 +4,16 @@ namespace AgentStudio.Tokens;
 /// Merges a later ledger source into an earlier one, counting a call that
 /// both sources hold once. Two entries are the same call when job, instant,
 /// and the four token counters match; each earlier entry absorbs at most one
-/// later twin. The result is ordered by timestamp.
+/// later twin. The result is ordered by timestamp. With collapseLaterDuplicates,
+/// any earlier matching row suppresses a later row, including rows already
+/// accepted from the later source.
 /// </summary>
 public static class TokenLedgerMerge
 {
     public static IReadOnlyList<OrchestratorLogEntry> WithoutDuplicates(
         IReadOnlyList<OrchestratorLogEntry> historical,
-        IReadOnlyList<OrchestratorLogEntry> receipts)
+        IReadOnlyList<OrchestratorLogEntry> receipts,
+        bool collapseLaterDuplicates = false)
     {
         var remainingHistoricalKeys = new Dictionary<TokenEntryKey, int>();
         foreach (var entry in historical)
@@ -30,9 +33,10 @@ public static class TokenLedgerMerge
                 var key = TokenEntryKey.From(receipt);
                 if (remainingHistoricalKeys.TryGetValue(key, out var count) && count > 0)
                 {
-                    remainingHistoricalKeys[key] = count - 1;
+                    if (!collapseLaterDuplicates) remainingHistoricalKeys[key] = count - 1;
                     continue;
                 }
+                if (collapseLaterDuplicates) remainingHistoricalKeys[key] = 1;
             }
             merged.Add(receipt);
         }
