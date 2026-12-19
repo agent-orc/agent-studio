@@ -43,6 +43,7 @@ Use this page as the first stop when you need the right document quickly.
 | [deployment-dashboard-charts/](../deployment-dashboard-charts/index.html) | Deployment dashboard chart designs and interactive prototypes. |
 | [deployment-structure-view/](../deployment-structure-view/index.html) | Graphical deployment inventory and topology across hosts, workloads and stores. |
 | [design/](../design/README.md) | Studio design prototypes Increment 2 and Increment 3 ([Increment 3 files](../design/prototype-inc3/README.md)), the owner's prototype review, the owner decisions E1 to E9 of 13 December 2026, and the Increment 3 shell mapping and token mapping (AGT-5019). |
+| [deploy-report-member/](../deploy-report-member/README.md) | Dossier for the frugal deployment report member, spend profiles and example. |
 | [dossier-review-round-2-2026-09/](../dossier-review-round-2-2026-09/index.html) | September Dossier review reconciliation and remaining metadata corrections. |
 | [economy-dial/](../economy-dial/index.html) | Proposed workspace control for model, reasoning level and quota use. |
 | [execution-patterns/](../execution-patterns/index.html) | Single-run execution, cross-family critique and escalation experiments. |
@@ -320,6 +321,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Wiki document companion schema | [schemas/wiki-document-companion.schema.json](../app/schemas/wiki-document-companion.schema.json) |
 | Team member descriptor schema, starter catalogue and workspace activation (PT-1) | [schemas/team-member.schema.json](../app/schemas/team-member.schema.json) · [tasks domain](../system/domains/tasks.md#team-member-catalogue-and-workspace-activation-pt-1) · [Dossier](../persona-team/index.html) |
 | People partner hiring, candidate cost, trial and Shadow probation (AGT-4970) | [hiring.md](../system/contracts/hiring.md) |
+| Benchmark runs: kit checksum, project and team variant provisioning, run states, token and time limits, and HTTP API (AGT-5170) | [bench-runs.md](../system/contracts/bench-runs.md) |
 | Project milestones: storage, code, UI and usage comparison with the previous confirmed milestone, decision trail, seen marks, course corrections, filters, summary and day rollup, propose, confirm and reject API (AGT-5024) | [milestones.md](../system/contracts/milestones.md) |
 | Chronicler role: release, approved concept and reached goal triggers, milestone story of at most 150 words, team lead confirmation through the team decision coordinator (AGT-5025) | [chronicler.md](../system/contracts/chronicler.md) |
 | People partner monthly review, proposals as open decisions, retirement with handover of notes, goals and relations (AGT-4984) | [people-partner-review.md](../system/contracts/people-partner-review.md) |

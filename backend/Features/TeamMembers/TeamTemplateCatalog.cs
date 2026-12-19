@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using AgentStudio.Bench;
 using AgentStudio.DecisionRecords;
 using AgentStudio.Registry;
 using AgentStudio.Security;
@@ -120,7 +121,23 @@ internal sealed class TeamTemplateCatalog(StudioDataRepository data, TeamMemberA
         lock (changeLog.Gate) return PlaceLocked(workspace, request, owner);
     }
 
-    private TeamEditorPublication PlaceLocked(string workspace, TeamTemplatePlacement request, HumanPrincipal owner)
+    internal void ValidateBenchmarkVariant(BenchVariant variant)
+    {
+        var template = Read(data.ReadSnapshot(refreshRemote: true), new(variant.TeamTemplateId, variant.TeamTemplateVersion));
+        if (!template.Shape.Members.Select(slot => slot.Id).ToHashSet(StringComparer.Ordinal).SetEquals(variant.Members.Keys))
+            throw Refusal(400, "invalid-bench-variant", "Specify settings for every member slot in the template.");
+    }
+
+    internal TeamEditorPublication PlaceBenchmark(string workspace, string project, Guid runId, BenchVariant variant,
+        HumanPrincipal actor)
+    {
+        lock (changeLog.Gate)
+            return PlaceLocked(workspace, new(new(variant.TeamTemplateId, variant.TeamTemplateVersion), project, runId),
+                actor, variant.Members);
+    }
+
+    private TeamEditorPublication PlaceLocked(string workspace, TeamTemplatePlacement request, HumanPrincipal owner,
+        IReadOnlyDictionary<string, BenchMember>? benchmark = null)
     {
         if (request.PlacementId == Guid.Empty)
             throw Refusal(400, "invalid-template-placement", "A placement ID is required.");
@@ -139,7 +156,7 @@ internal sealed class TeamTemplateCatalog(StudioDataRepository data, TeamMemberA
             throw Refusal(409, "team-version-exists", "This place already has a published team. Open its editor to make changes.");
         }
         return activations.WithTemplatePlan(scope, template.Shape.Members, owner.User, plan =>
-            Publish(scope, snapshot, template, Bind(scope, snapshot, template, plan), plan, owner, request.PlacementId));
+            Publish(scope, snapshot, template, Bind(scope, snapshot, template, plan), plan, owner, request.PlacementId, benchmark is not null), benchmark);
     }
 
     internal IReadOnlyList<TeamTemplateChange> Compare(string workspace, TeamTemplateCompare request)
@@ -171,7 +188,7 @@ internal sealed class TeamTemplateCatalog(StudioDataRepository data, TeamMemberA
             plan.Values.Select(member => new { member.InstanceId, member.Name, member.Handle, member.DescriptorDigest }), TeamDefinition.Json)));
 
     private TeamEditorPublication Publish(TeamScope scope, StudioDataSnapshot snapshot, TeamTemplate template,
-        TeamDefinition definition, IReadOnlyDictionary<string, TeamMemberActivationV1> plan, HumanPrincipal owner, Guid? placementId)
+        TeamDefinition definition, IReadOnlyDictionary<string, TeamMemberActivationV1> plan, HumanPrincipal owner, Guid? placementId, bool benchmark = false)
     {
         var selected = Selected(plan, definition);
         var issues = CheckDraft(scope, snapshot, definition, selected);
@@ -202,7 +219,7 @@ internal sealed class TeamTemplateCatalog(StudioDataRepository data, TeamMemberA
             changeLog.WeeklyCost(scope, definition, members) - changeLog.WeeklyCost(scope, before, members),
             BeforeVersion: version, PreviousTemplateOrigin: snapshot.Files.GetValueOrDefault(TeamTemplateOrigin.PathFor(scope))),
             $"Publish team for {scope.ProjectId ?? scope.WorkspaceId}", reason);
-        var commit = activations.PublishTemplatePlan(scope.WorkspaceId, selected, owner, data, snapshot, changes, reason);
+        var commit = activations.PublishTemplatePlan(scope.WorkspaceId, selected, owner, data, snapshot, changes, reason, benchmark);
         var published = data.FileVersion(scope.Path, commit!);
         changeLog.Finish(source, intent, intent.Change with { AfterVersion = published });
         return new(published, issues);

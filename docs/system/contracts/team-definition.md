@@ -394,6 +394,12 @@ the publication issues. A missing step-up returns HTTP 403 with
 `step-up-required`. Repository failures return HTTP 503 and can be retried
 using the same placement ID.
 
+The [benchmark run creation API](bench-runs.md) also uses template publication
+for a newly provisioned project. Its variant supplies a fixed CLI, model, level
+and skill declaration array per template slot. The member activation carries
+the optional `benchmark` field with these settings, and the published
+template origin still refers to the original immutable version.
+
 ### Template drafts in the editor
 
 The following operations extend the project and workspace editor routes. Loading

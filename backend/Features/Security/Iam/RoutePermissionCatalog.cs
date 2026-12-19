@@ -444,6 +444,7 @@ public static class RoutePermissionCatalog
         Add("PUT", IamPermissions.WorkspaceAdminister, "/api/workspaces/{}/systems/{}");
         Add("POST", IamPermissions.WorkspaceAdminister, "/api/projects/path-import");
         Add("POST", IamPermissions.WorkspaceSettingsWrite, "/api/projects");
+        Add("*", IamPermissions.WorkspaceSettingsWrite, "/api/bench/runs", "/api/bench/runs/{}");
         Add("R", IamPermissions.WorkspaceSettingsWrite, "/api/model-selection/policy/pace");
         // AGT-4746: preferring one provider for new and waiting cards is fleet operation, not an
         // installation setting; the operator sets and ends it, running cards are never re-routed.

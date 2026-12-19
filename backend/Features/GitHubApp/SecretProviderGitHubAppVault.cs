@@ -110,6 +110,8 @@ public sealed class ProjectRegistryRepositoryCatalog(ProjectRegistry projects, I
             repositories.Add(new RegisteredRepository("Workspace evidence", workspace, StudioOnly: true));
         if (configuration["StudioData:Remote"]?.Trim() is { Length: > 0 } dataRemote)
             repositories.Add(new RegisteredRepository("Studio data", dataRemote, StudioOnly: true));
+        if (configuration["Bench:KitRepository"]?.Trim() is { Length: > 0 } kitRemote)
+            repositories.Add(new RegisteredRepository("Benchmark kit", kitRemote, StudioOnly: true));
         return Task.FromResult<IReadOnlyList<RegisteredRepository>>(repositories);
     }
 

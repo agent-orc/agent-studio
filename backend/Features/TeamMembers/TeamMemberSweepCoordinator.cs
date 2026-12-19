@@ -246,7 +246,10 @@ public sealed class TeamMemberSweepCoordinator
         {
             Consumer = SelectionConsumers.TeamMember,
             Project = project,
-            Pins = activation.Hiring is { } hire
+            IsExplicitPin = activation.Benchmark is not null,
+            Pins = activation.Benchmark is { } benchmark
+                ? new SelectionPins(benchmark.Cli, benchmark.Model, benchmark.Level, SelectionPinMode.Hard)
+                : activation.Hiring is { } hire
                 ? new SelectionPins("codex", hire.Model, hire.Level, SelectionPinMode.Hard)
                 : new SelectionPins(null, null, activation.Descriptor.Model.Thinking),
         }, "team-member-occurrence", HostAccepts: accepts, Preview: true,

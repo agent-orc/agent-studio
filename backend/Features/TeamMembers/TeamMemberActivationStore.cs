@@ -127,6 +127,9 @@ public sealed record TeamMemberActivationV1(
     public TeamMemberHiring? Hiring { get; init; }
     public IReadOnlyList<string> PreviousHandles { get; init; } = [];
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AgentStudio.Bench.BenchMember? Benchmark { get; init; }
+
     internal bool OwnsRecord(string teamMemberId, string? instanceId)
         => InstanceId is not null && instanceId is not null ? InstanceId == instanceId : TeamMemberId == teamMemberId;
 }
@@ -280,7 +283,7 @@ public sealed partial class TeamMemberActivationStore
                 if (entry.Descriptor.Id == SteeringPolicy.Id && HasSteeringIdFork(state)) continue;
                 var activation = ActivationOf(state, entry.Descriptor.Id);
                 var adoptable = activation is not null && activation.State is not (TeamMemberStates.Inactive or TeamMemberStates.Retired)
-                                && activation.DescriptorDigest != entry.Digest ? entry.Descriptor.Revision : null;
+                                && activation.DescriptorDigest != DescriptorDigestFor(activation, entry.Descriptor, entry.Digest) ? entry.Descriptor.Revision : null;
                 entries.Add(Entry(entry.Descriptor, entry.Digest, TeamMemberSources.Catalogue, null, adoptable, activation, now));
             }
             foreach (var fork in state.Forks.OrderBy(fork => fork.Id, StringComparer.Ordinal))
@@ -290,7 +293,7 @@ public sealed partial class TeamMemberActivationStore
                 var activation = ActivationOf(state, fork.Id);
                 var adoptable = basis is not null && basis.Digest != latest.BasedOnDigest ? basis.Descriptor.Revision
                     : activation is { State: not (TeamMemberStates.Inactive or TeamMemberStates.Retired) } &&
-                        activation.DescriptorDigest != latest.Digest ? latest.Revision : null;
+                        activation.DescriptorDigest != DescriptorDigestFor(activation, latest.Descriptor, latest.Digest) ? latest.Revision : null;
                 entries.Add(Entry(latest.Descriptor, latest.Digest, TeamMemberSources.Fork, fork.ForkOf, adoptable,
                     activation, now));
             }
@@ -300,6 +303,9 @@ public sealed partial class TeamMemberActivationStore
             });
         }
     }
+
+    private static string DescriptorDigestFor(TeamMemberActivationV1 activation, TeamMemberDescriptorV1 descriptor, string digest) =>
+        activation.Benchmark is { } benchmark ? TeamMemberDescriptorDigest.Compute(benchmark.Apply(descriptor)) : digest;
 
     public TeamMemberActivationV1 Activate(string workspaceId, string teamMemberId, TeamMemberActivateRequest request, HumanPrincipal owner)
         => Activate(workspaceId, teamMemberId, request, owner.User.Id, () => _security.ConsumeTeamMemberActivationStepUp(owner));
@@ -338,9 +344,14 @@ public sealed partial class TeamMemberActivationStore
                 descriptor = hiring.Apply(descriptor);
                 digest = TeamMemberDescriptorDigest.Compute(descriptor);
             }
+            if (existing?.Benchmark is { } benchmark)
+            {
+                descriptor = benchmark.Apply(descriptor);
+                digest = TeamMemberDescriptorDigest.Compute(descriptor);
+            }
             var startsActive = hiring is null && descriptor.Id == "deployment-hosting" && descriptor.StartsActive == true;
             var activation = BuildActivation(state, request, ownerId, source, descriptor, digest, existing, steering, place, identity,
-                startsActive: startsActive);
+                startsActive: startsActive) with { Benchmark = existing?.Benchmark };
             if (hiring is not null)
                 activation = activation with { Hiring = hiring, ShadowUntil = hiring.IsShadow
                     ? DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Utc) : activation.ShadowUntil };
@@ -682,7 +693,8 @@ public sealed partial class TeamMemberActivationStore
                 var latest = fork.Revisions[^1];
                 if (latest.BasedOnDigest == basis.Digest)
                 {
-                    if (!live || activation!.DescriptorDigest == latest.Digest) throw AlreadyCurrent();
+                    if (!live || activation!.DescriptorDigest == DescriptorDigestFor(activation, latest.Descriptor, latest.Digest))
+                        throw AlreadyCurrent();
                     (descriptor, digest) = (latest.Descriptor, latest.Digest);
                 }
                 else
@@ -699,7 +711,8 @@ public sealed partial class TeamMemberActivationStore
             }
             else
             {
-                if (!live || activation!.DescriptorDigest == basis.Digest) throw AlreadyCurrent();
+                if (!live || activation!.DescriptorDigest == DescriptorDigestFor(activation, basis.Descriptor, basis.Digest))
+                    throw AlreadyCurrent();
                 (descriptor, digest) = (basis.Descriptor, basis.Digest);
             }
 
@@ -711,6 +724,11 @@ public sealed partial class TeamMemberActivationStore
                 if (activation.Hiring is { } hire)
                 {
                     descriptor = hire.Apply(descriptor);
+                    digest = TeamMemberDescriptorDigest.Compute(descriptor);
+                }
+                if (activation.Benchmark is { } benchmark)
+                {
+                    descriptor = benchmark.Apply(descriptor);
                     digest = TeamMemberDescriptorDigest.Compute(descriptor);
                 }
                 var settings = activation.Settings;

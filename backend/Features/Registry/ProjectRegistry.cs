@@ -1167,7 +1167,7 @@ public sealed partial class ProjectRegistry
             .ToArray();
 
     /// <summary>F45b hook: append a fully-formed record (used by the CRUD endpoints).</summary>
-    internal ProjectRecord Append(ProjectRecord record, StudioUser? actor = null)
+    internal ProjectRecord Append(ProjectRecord record, StudioUser? actor = null, bool benchmark = false)
     {
         ArgumentNullException.ThrowIfNull(record);
         if (!ProjIdFormat.IsMatch(record.Id))
@@ -1183,6 +1183,7 @@ public sealed partial class ProjectRegistry
                 throw new InvalidOperationException($"shortCode '{record.ShortCode}' is already used.");
             var repositoryUrl = RemoteProjectRepositoryResolver.ResolveRepositoryUrl(record);
             if (_networked && actor?.Role != StudioRoles.Owner
+                && !(benchmark && actor?.Role == StudioRoles.Operator)
                 && (repositoryUrl is not null || record.RepositoryPath is not null || record.RootPath is not null))
                 throw new UnauthorizedAccessException("owner-required");
             var audit = _state.RepositoryAudit.ToList();

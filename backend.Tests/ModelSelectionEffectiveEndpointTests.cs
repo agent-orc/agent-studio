@@ -144,6 +144,39 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
         Assert.True(decision.TeamMemberRouting.PricePerMillion > 0);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Explicit_team_member_pin_keeps_the_requested_variant_route(bool accepted)
+    {
+        var now = new DateTime(2026, 12, 9, 12, 0, 0, DateTimeKind.Utc);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["TaskRepository"] = _root }).Build();
+        var pricing = TokenTestServices.Pricing();
+        var service = new ModelSelectionService(
+            new QuotaService(NullLogger<QuotaService>.Instance, [], config,
+                new QuotaCacheStore(config, NullLogger<QuotaCacheStore>.Instance)),
+            new CliQuotaCapsService(NullLogger<CliQuotaCapsService>.Instance, config),
+            new CliQuotaFallbackService(config, NullLogger<CliQuotaFallbackService>.Instance, new ModelEquivalenceCatalog(pricing)),
+            new CliQuotaWaitPolicyService(NullLogger<CliQuotaWaitPolicyService>.Instance, config),
+            new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, config),
+            timeProvider: new MutableClock(now), pricing: pricing);
+        var decision = service.Select(new(new SelectionRequest
+        {
+            Consumer = SelectionConsumers.TeamMember,
+            IsExplicitPin = true,
+            Pins = new(CliTypes.Codex, ModelIds.Gpt55, "high", SelectionPinMode.Hard),
+        }, "test-team-member", Preview: true,
+            HostAccepts: (_, model) => model != ModelIds.Gpt55 || accepted,
+            SnapshotOverride: cli => new QuotaSnapshot { CliType = cli!, FetchedAt = now,
+                Windows = [new() { Label = "Weekly", UsedPct = 10, ResetAt = now.AddDays(1) }] }));
+
+        Assert.Equal(accepted, decision.Result.ShouldLaunch);
+        Assert.Equal(CliTypes.Codex, decision.Result.Route.CliType);
+        Assert.Equal(ModelIds.Gpt55, decision.Result.Route.Model);
+        Assert.Equal("high", decision.Result.Route.ThinkingLevel);
+    }
+
     [Fact]
     public async Task Pace_write_validates_audits_and_changes_the_next_claim_plan()
     {

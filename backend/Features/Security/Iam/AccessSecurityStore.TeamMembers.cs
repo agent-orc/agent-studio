@@ -44,6 +44,20 @@ public sealed partial class AccessSecurityStore
         }
     }
 
+    // A benchmark placement grants roles only inside its newly provisioned project.
+    internal void RequireBenchmarkOperator(string actorId)
+    {
+        lock (_gate) RequireBenchmarkOperatorLocked(StateLocked(), actorId);
+    }
+
+    private static void RequireBenchmarkOperatorLocked(SecurityState state, string actorId)
+    {
+        if (!state.Users.Any(user => user.Id == actorId && !user.Disabled)
+            || !EffectiveBindings(actorId, state.RoleBindings, state.Groups).Any(binding =>
+                binding.Scope.Kind == IamScopeKind.Workspace && binding.Role is IamRoles.Owner or IamRoles.Admin))
+            throw new SecurityOperationException(403, "bench-operator-required", "A workspace Owner or Operator is required.");
+    }
+
     internal void RequireActiveRouteApprover(string ownerId)
     {
         lock (_gate)

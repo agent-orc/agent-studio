@@ -7,7 +7,8 @@ internal sealed record TeamDelegation(string Right);
 internal sealed record TeamActor(string OwnerId, string Name, string? MemberId = null, HumanPrincipal? Human = null)
 {
     internal string Identity => MemberId is null ? "human:" + OwnerId : "team-member:" + MemberId;
-    internal string Kind => MemberId is null ? "owner" : "team-member";
+    internal string Kind => MemberId is not null ? "team-member"
+        : Human?.User.Role == StudioRoles.Operator ? "operator" : "owner";
 
     internal static TeamActor Owner(HumanPrincipal owner) => new(owner.User.Id, owner.User.DisplayName, Human: owner);
 }

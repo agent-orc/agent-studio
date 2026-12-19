@@ -13,6 +13,11 @@ readers and when a complete snapshot for the current watched project list is
 unavailable. An upgrade starts with a cache miss until the first complete
 refresh writes a snapshot with a recorded project scope.
 
+The [benchmark run](../contracts/bench-runs.md) limit worker uses a fresh
+ledger read through `ITokenAggregator.FreshProjectSummary` and the same summary
+fold as the project Token Usage panel. This avoids the presentation snapshot
+cache delaying a budget stop.
+
 ## Model Calls
 
 Token Usage also contains a project-scoped Model Calls explorer for response

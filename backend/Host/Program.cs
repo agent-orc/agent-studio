@@ -383,6 +383,7 @@ builder.Services.AddConfiguration();
 builder.Services.AddDeploy(builder.Environment, publicDemoExecutionProfile, registrationOrder);
 builder.Services.AddDesign();
 AgentStudio.Milestones.MilestonesRegistration.AddMilestones(builder.Services);
+AgentStudio.Bench.BenchRunEndpoints.AddBenchRuns(builder.Services, !publicDemoExecutionProfile, registrationOrder);
 builder.Services.AddDiagnostics(registrationOrder);
 builder.Services.AddDocs(underTestHost, publicDemoExecutionProfile, registrationOrder);
 builder.Services.AddSingleton<AgentStudio.FocusGraph.FocusGraphReader>();

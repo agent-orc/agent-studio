@@ -18,7 +18,7 @@ namespace AgentStudio.Tokens;
 ///
 /// Visibility, not enforcement (Critical Boundaries): these endpoints read a
 /// deduplicated union of historical bus telemetry and durable task token
-/// receipts; no token totals influence scheduling or job state.
+/// receipts. Benchmark limit enforcement reads the same summary through the token aggregator.
 /// </summary>
 public static class ProjectTokenUsageEndpoints
 {

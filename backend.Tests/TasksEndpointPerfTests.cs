@@ -766,6 +766,7 @@ internal sealed class FakeTokenAggregator : ITokenAggregator
 
     public TokenAggregateResponse ForProject(string project, DateTime? since = null, DateTime? until = null, CancellationToken ct = default) => throw new NotImplementedException();
     public ProjectTokenUsageSummary ProjectSummary(string projectName, string watchPath, DateTime? nowUtc = null) => throw new NotImplementedException();
+    public ProjectTokenUsageSummary FreshProjectSummary(string projectName, string watchPath, DateTime? nowUtc = null) => throw new NotImplementedException();
     public ProjectTokenHeatmap ProjectHeatmap(string projectName, string watchPath, int days, DateTime? nowUtc = null) => throw new NotImplementedException();
     public IReadOnlyList<ProjectExpensiveJob> ProjectExpensiveJobs(string projectName, string watchPath, int limit) => throw new NotImplementedException();
     public ProjectJobTokenDetail? ProjectJobDetail(string projectName, string watchPath, string jobId) => throw new NotImplementedException();

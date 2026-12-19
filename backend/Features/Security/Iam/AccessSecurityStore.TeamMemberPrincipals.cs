@@ -106,11 +106,19 @@ public sealed partial class AccessSecurityStore
 
     /// <summary>Activation's consumed step-up authorizes this one principal and its one T1 grant.</summary>
     public ServiceAccount ActivateTeamMemberPrincipal(string workspaceId, TeamMemberActivationV1 activation, string ownerId)
+        => ActivateTeamMemberPrincipal(workspaceId, activation, ownerId, benchmark: false);
+
+    internal ServiceAccount ActivateTeamMemberPrincipal(string workspaceId, TeamMemberActivationV1 activation,
+        string ownerId, bool benchmark)
     {
         lock (_gate)
         {
             var next = Copy(StateLocked());
-            RequireActiveOwnerLocked(next, ownerId);
+            if (benchmark && activation.Benchmark is not null && activation.Place?.Kind == TeamMemberPlaces.Project
+                && activation.Scope.Projects.SequenceEqual([activation.Place.Id]))
+                RequireBenchmarkOperatorLocked(next, ownerId);
+            else
+                RequireActiveOwnerLocked(next, ownerId);
             var existing = next.ServiceAccounts.FirstOrDefault(account => account.Origin == ServiceAccountOrigins.TeamMember
                 && account.TeamMemberWorkspaceId == workspaceId && MatchesTeamMember(account, activation.InstanceId ?? activation.TeamMemberId));
             var now = Now;

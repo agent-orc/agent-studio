@@ -20,6 +20,9 @@ public interface ITokenAggregator
     /// <summary>Lifetime + last-24h totals with Job/Supporting/Orchestrator split.</summary>
     ProjectTokenUsageSummary ProjectSummary(string projectName, string watchPath, DateTime? nowUtc = null);
 
+    /// <summary>The same summary from a fresh ledger read for budget enforcement.</summary>
+    ProjectTokenUsageSummary FreshProjectSummary(string projectName, string watchPath, DateTime? nowUtc = null);
+
     /// <summary>Per-job × per-day heatmap over the requested window.</summary>
     ProjectTokenHeatmap ProjectHeatmap(string projectName, string watchPath, int days, DateTime? nowUtc = null);
 

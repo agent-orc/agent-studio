@@ -1,3 +1,4 @@
+using AgentStudio.Bench;
 using AgentStudio.Git;
 using AgentStudio.Security;
 using AgentStudio.StudioData;
@@ -11,7 +12,8 @@ public sealed partial class TeamMemberActivationStore
     private string? _publishingTemplate;
 
     internal T WithTemplatePlan<T>(TeamScope scope, IReadOnlyList<TeamTemplateMember> slots, StudioUser owner,
-        Func<IReadOnlyDictionary<string, TeamMemberActivationV1>, T> action)
+        Func<IReadOnlyDictionary<string, TeamMemberActivationV1>, T> action,
+        IReadOnlyDictionary<string, BenchMember>? benchmark = null)
     {
         lock (_gate)
         {
@@ -25,9 +27,15 @@ public sealed partial class TeamMemberActivationStore
                 if (slot.RoleId == SteeringPolicy.Id)
                     throw new SecurityOperationException(409, "team-template-steering", "Steering requires its own activation preview.");
                 var (source, descriptor, digest) = Descriptor(state, slot.RoleId);
+                var profile = benchmark?.GetValueOrDefault(slot.Id);
+                if (profile is not null)
+                {
+                    descriptor = profile.Apply(descriptor);
+                    digest = TeamMemberDescriptorDigest.Compute(descriptor);
+                }
                 var settings = slot.Settings;
                 var member = BuildActivation(state, new(settings.Attributes, settings.Allowance, settings.Scope),
-                    owner.Id, source, descriptor, digest, null, null, place, null, preview: true, reservedHandles: handles);
+                    owner.Id, source, descriptor, digest, null, null, place, null, preview: true, reservedHandles: handles) with { Benchmark = profile };
                 plan.Add(slot.Id, member);
                 handles.Add(member.Handle!);
                 state = state with { Activations = [.. state.Activations, member] };
@@ -52,7 +60,7 @@ public sealed partial class TeamMemberActivationStore
 
     internal string? PublishTemplatePlan(string workspace, IReadOnlyList<TeamMemberActivationV1> members,
         HumanPrincipal owner, StudioDataRepository data, StudioDataSnapshot snapshot,
-        IReadOnlyDictionary<string, string?> changes, string message)
+        IReadOnlyDictionary<string, string?> changes, string message, bool benchmark = false)
     {
         lock (_gate)
         lock (data.Gate)
@@ -67,7 +75,10 @@ public sealed partial class TeamMemberActivationStore
             data.EnsureRepository();
             var reference = PublicationRef(workspace);
             var previousReceipt = ReadPublicationReceipt(data.Root, reference);
-            _security.ConsumeTeamMemberActivationStepUp(owner);
+            if (benchmark)
+                _security.RequireBenchmarkOperator(owner.User.Id);
+            else
+                _security.ConsumeTeamMemberActivationStepUp(owner);
             var receipt = StudioDataGit.Run(data.Root, ["hash-object", "-w", "--stdin"], Guid.NewGuid().ToString("N")).Trim();
             var updates = StudioDataGit.RefUpdate(reference, receipt, previousReceipt);
             SaveLocked(state with { PendingPublication = new(receipt, members) });
@@ -107,7 +118,7 @@ public sealed partial class TeamMemberActivationStore
             foreach (var member in pending.Members)
             {
                 if (_security.FindTeamMemberPrincipal(state.WorkspaceId, member.InstanceId!) is null)
-                    _security.ActivateTeamMemberPrincipal(state.WorkspaceId, member, member.ActivatedBy);
+                    _security.ActivateTeamMemberPrincipal(state.WorkspaceId, member, member.ActivatedBy, benchmark: member.Benchmark is not null);
             }
             next = next with { Activations = [.. state.Activations, .. pending.Members] };
         }
