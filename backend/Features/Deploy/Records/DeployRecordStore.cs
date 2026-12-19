@@ -8,15 +8,13 @@ public sealed class DeployRecordStore(IConfiguration configuration, IAtomicJsonF
     ControlPlaneAuditLog audit, InstanceDeployService instance, GitService git, TimeProvider clock, AgentStudio.Runtime.BuildIdentity? identity = null)
 {
     internal const string FileName = "deploy-records.json";
-    private readonly string _path = Path.Combine(configuration["TaskRepository"]
-        ?? throw new InvalidOperationException("TaskRepository is required."), "deployments", FileName);
     private readonly object _gate = new();
     private readonly DateTimeOffset _observedAt = clock.GetUtcNow();
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { IgnoreReadOnlyProperties = true };
 
     public DeployRecordPage Page(int offset, int limit)
     {
-        var records = Read();
+        var records = Read(RecordsPath());
         var now = clock.GetUtcNow();
         var items = records.OrderByDescending(row => row.StartedAtUtc).ThenBy(row => row.Id, StringComparer.Ordinal)
             .Skip(offset).Take(limit).Select(row => row.At(now)).ToArray();
@@ -31,7 +29,8 @@ public sealed class DeployRecordStore(IConfiguration configuration, IAtomicJsonF
         if (report.Validate() is { } error) return DeployOutcome<DeployRecord>.Invalid(error);
         lock (_gate)
         {
-            var records = Read();
+            var path = RecordsPath();
+            var records = Read(path);
             var index = records.FindIndex(item => item.Id == report.Id);
             if (automatic && index < 0) index = records.FindIndex(item => Identity(item) == Identity(report));
             if (automatic && index >= 0)
@@ -57,7 +56,7 @@ public sealed class DeployRecordStore(IConfiguration configuration, IAtomicJsonF
             var request = new ControlPlaneAuditRecord(ControlPlaneAuditStreams.Operator, actor, "deploy-record.upsert",
                 "requested", row.Id, Details: new { row.StartedAtUtc, row.ToCommit, row.Outcome });
             audit.Append(request);
-            writer.WriteJson(_path, records, Json);
+            writer.WriteJson(path, records, Json);
             audit.Append(request with { Outcome = "reported" });
             return DeployOutcome<DeployRecord>.Ok(row.At(clock.GetUtcNow()));
         }
@@ -79,7 +78,8 @@ public sealed class DeployRecordStore(IConfiguration configuration, IAtomicJsonF
         }
         lock (_gate)
         {
-            var records = Read();
+            var path = RecordsPath();
+            var records = Read(path);
             var identities = records.Select(Identity).ToHashSet();
             var ids = records.Select(row => row.Id).ToHashSet(StringComparer.Ordinal);
             var added = new List<DeployRecordReport>();
@@ -98,7 +98,7 @@ public sealed class DeployRecordStore(IConfiguration configuration, IAtomicJsonF
             if (added.Count > 0)
             {
                 audit.Append(request);
-                writer.WriteJson(_path, records, Json);
+                writer.WriteJson(path, records, Json);
             }
             audit.Append(request with { Outcome = "reported", Details = new { result.Imported, result.Skipped, Ids = idsToImport } });
             return DeployOutcome<DeployRecordImport>.Ok(result);
@@ -108,13 +108,16 @@ public sealed class DeployRecordStore(IConfiguration configuration, IAtomicJsonF
     private static (string?, string?, string, DateTimeOffset) Identity(DeployRecordReport row)
         => (row.Project, row.EnvironmentId, row.ToCommit.ToLowerInvariant(), row.StartedAtUtc);
 
+    private string RecordsPath() => Path.Combine(configuration["TaskRepository"]
+        ?? throw new InvalidOperationException("TaskRepository is required."), "deployments", FileName);
+
     // Readers can finish using the previous snapshot while an import computes ranges
     // and atomically replaces it. FileShare.Delete permits replacement on Windows.
-    private List<DeployRecord> Read()
+    private List<DeployRecord> Read(string path)
     {
         try
         {
-            using var file = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             var records = JsonSerializer.Deserialize<List<DeployRecord>>(file, Json)
                 ?? throw new JsonException("Expected an array of deploy records.");
             for (var i = 0; i < records.Count; i++)
