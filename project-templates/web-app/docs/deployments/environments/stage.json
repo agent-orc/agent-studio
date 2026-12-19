@@ -1,0 +1,19 @@
+{
+  "id": "stage",
+  "name": "Staging",
+  "kind": "stage",
+  "targetHostId": "runner-01",
+  "address": "https://web-app-stage.agent-orchestrator.dev",
+  "template": "container",
+  "destination": "edge",
+  "containerPort": 3000,
+  "healthUrl": "https://web-app-stage.agent-orchestrator.dev/readyz",
+  "domains": [
+    "web-app-stage.agent-orchestrator.dev"
+  ],
+  "edge": "cloudflare",
+  "healthPath": "/readyz",
+  "variables": {
+    "TRUST_EDGE_PROXY": "true"
+  }
+}

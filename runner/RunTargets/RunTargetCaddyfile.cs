@@ -78,7 +78,8 @@ public static class RunTargetCaddyfile
                     ? $"\ttls {OriginCertificate} {OriginKey}\n"
                     : "\ttls internal\n");
             }
-            text.Append("\tencode zstd gzip\n\treverse_proxy ").Append(route.Upstream).Append("\n}\n");
+            text.Append("\tencode zstd gzip\n\treverse_proxy ").Append(route.Upstream).Append(" {\n")
+                .Append("\t\theader_up X-Studio-Client-IP {http.request.client_ip}\n\t}\n}\n");
         }
         return new(text.ToString(), conflicts);
     }

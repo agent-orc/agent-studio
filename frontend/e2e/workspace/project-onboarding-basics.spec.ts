@@ -136,6 +136,30 @@ async function mockBootApis(page: Page, currentProject: () => ProjectFixture): P
     runnerPendingDecisions: [],
     queueHealth: null,
   }));
+  await page.route('**/api/projects/*/milestones*', route => fulfillJson(route, {
+    milestones: [], days: [], summary: { unreadCount: 0, openCourseCorrections: [], autonomyShare: null,
+      teamMemberDecisions: 0, ownerDecisions: 0, codeChangeByArea: [] },
+  }));
+  await page.route('**/api/projects/*/goals', route => fulfillJson(route, {
+    projectName: currentProject().displayName, folder: '', count: 0, items: [], invalid: [],
+  }));
+  await page.route('**/api/projects/*/environments', route => fulfillJson(route, {
+    project: currentProject().displayName, environments: [], promotions: [], failureCards: [],
+  }));
+  await page.route('**/api/projects/*/token-usage/summary', route => fulfillJson(route, {
+    project: currentProject().displayName, hasData: false,
+    lifetimeTotalTokens: 0, lifetimeJobTokens: 0, lifetimeSupportingTokens: 0, lifetimeOrchestratorTokens: 0, lifetimeCalls: 0,
+    last24hTotalTokens: 0, last24hJobTokens: 0, last24hSupportingTokens: 0, last24hOrchestratorTokens: 0, last24hCalls: 0,
+    last7dTotalTokens: 0, last7dJobTokens: 0, last7dSupportingTokens: 0, last7dOrchestratorTokens: 0, last7dCalls: 0,
+    firstActivity: null, lastActivity: null, fetchedAt: new Date().toISOString(), disclaimer: '',
+  }));
+  await page.route('**/api/projects/*/brief-check', route => fulfillJson(route, {
+    enabled: false, cliType: 'claude', model: '', thinkingLevel: '', configured: null,
+  }));
+  await page.route('**/api/projects/*/deploy/settings', route => fulfillJson(route, {
+    deployClass: 'K1', holdAutomatic: false, canEdit: true,
+  }));
+  await page.route('**/api/projects/*/workload-identity/targets', route => fulfillJson(route, []));
   await page.route('**/api/projects/*/cli-modes', (route) => fulfillJson(route, {
     resolved: {}, overrides: {}, available: ['yolo', 'workspace-write'],
   }));
@@ -567,17 +591,25 @@ test.describe('project onboarding and editable project basics', () => {
     await dialog.getByTestId('onboard-project-repository-owner').fill('my-org');
     await dialog.getByTestId('onboard-project-repository-name').fill('fresh-site');
     await dialog.getByTestId('onboard-project-repository-visibility').selectOption('public');
-    await dialog.getByTestId('onboard-project-repository-template').selectOption('container-service');
+    const templates = dialog.getByTestId('onboard-project-repository-template');
+    await expect(templates.locator('option')).toHaveText([
+      'Static web app', 'Container web service', 'Web app with login and database',
+    ]);
+    await templates.selectOption('web-app');
     await expect(dialog.getByTestId('onboard-project-submit')).toBeEnabled();
     for (const theme of ['dark', 'light'] satisfies Theme[]) {
       await setTheme(page, theme);
       await dialog.screenshot({ path: join(results, `onboarding-new-repository-${theme}--mocked.png`) });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await templates.scrollIntoViewIfNeeded();
+      await dialog.screenshot({ path: join(results, `onboarding-new-repository-${theme}-390px--mocked.png`) });
+      await page.setViewportSize({ width: 1440, height: 900 });
     }
     await dialog.getByTestId('onboard-project-submit').click();
     await expect.poll(() => submitted).not.toBeNull();
     expect(submitted).toMatchObject({
       createRepository: {
-        owner: 'my-org', name: 'fresh-site', visibility: 'public', template: 'container-service',
+        owner: 'my-org', name: 'fresh-site', visibility: 'public', template: 'web-app',
       },
     });
     expect(submitted).not.toHaveProperty('repositoryPath');
