@@ -1,0 +1,238 @@
+{
+  "schemaVersion": 1,
+  "id": "agent-maintained-views",
+  "title": "Agent-maintained views as an alternative next to fixed Studio views",
+  "summary": "Concept for a trial in which a team member keeps a Studio view current with a skill, shown as an alternative next to a fixed view that stays the default. Recommended format: a layout over a closed catalogue of Studio blocks bound to host-read facts, plus a separate assessment whose numbers are Studio-filled placeholders; actions only as proposals the owner confirms through existing APIs; storage in the Studio data repository. An example Next deploy view from a frozen sample passes its validator (5 of 5 injected faults rejected) and axe (0 violations in 4 runs); both AGT-4162 prototype validators reject their own examples since the AGT-4967 rename. Pilots: Next deploy, goal page, operator status, measured by time to answer, preference, fact errors, staleness, tokens and accessibility. Eight open decisions, eleven slices.",
+  "entrypoint": "index.html",
+  "status": "decision-pending",
+  "kind": "plan",
+  "state": "proposed",
+  "phase": "decision-ready",
+  "pattern": "concept",
+  "updatedAt": "2026-12-19T16:00:00Z",
+  "sourceTaskKeys": [
+    "AGT-5157"
+  ],
+  "relatedTaskKeys": [
+    "AGT-4162",
+    "AGT-3950",
+    "AGT-3955",
+    "AGT-4967",
+    "AGT-4768",
+    "AGT-5014",
+    "AGT-5153"
+  ],
+  "buildsOn": [
+    "docs/deployment-dashboard-charts/",
+    "docs/live-structure-canvas/",
+    "docs/goal-to-application/",
+    "docs/tool-use-inspection/"
+  ],
+  "openDecisions": [
+    {
+      "id": "D1",
+      "title": "Format of an agent-maintained view",
+      "question": "Which format does the agent write?",
+      "options": {
+        "A": "Per-type view specification (AGT-4162 line)",
+        "B": "Layout over a closed block catalogue with fact bindings, assessment in a second file",
+        "C": "Self-contained HTML in a sandboxed frame with a data block",
+        "D": "Free generated code"
+      },
+      "recommended": "B",
+      "status": "open",
+      "rationale": "B keeps the strong checks and provenance of A (the example validator caught 5 of 5 injected faults) and needs no new renderer per view. C lets the model type facts and can imitate Studio controls; D needs code review on every refresh."
+    },
+    {
+      "id": "D2",
+      "title": "Who authors a view",
+      "question": "Which team member authors a view?",
+      "options": {
+        "A": "The role that owns the subject, with one shared skill studio/view-authoring",
+        "B": "The Presenter for every view",
+        "C": "A new View keeper role"
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "The Release manager, the goal's owner and the Operations warden already hold the subject knowledge and operations; one skill keeps the format consistent."
+    },
+    {
+      "id": "D3",
+      "title": "Where views are stored",
+      "question": "Where are layouts and assessments stored?",
+      "options": {
+        "A": "Studio data repository per project, feedback in application state",
+        "B": "Application state store",
+        "C": "The project repository"
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "The data repository already has path validators, versioned files and per-project folders for goals and rules; git history gives versions and revert."
+    },
+    {
+      "id": "D4",
+      "title": "Refresh policy",
+      "question": "When is an assessment refreshed?",
+      "options": {
+        "A": "On a relevant fact digest change, coalesced, at most 4 a day, plus the daily due time and the owner's request",
+        "B": "Once a day at a due time",
+        "C": "On every fact change"
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "Facts refresh on every render at no model cost; notes need a call of about 5,200 tokens, so they refresh when it matters and are marked stale in between."
+    },
+    {
+      "id": "D5",
+      "title": "Budget for views",
+      "question": "Which budget pays for view refreshes?",
+      "options": {
+        "A": "A view budget line per author, 150,000 tokens a week per pilot view",
+        "B": "Inside the author's existing weekly budget",
+        "C": "No limit during the pilot"
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "Four refreshes a day cost about 145,000 tokens a week, almost six times the Release manager's 25,000-token weekly budget; a separate line keeps reports running and makes M5 measurable."
+    },
+    {
+      "id": "D6",
+      "title": "Default and switch",
+      "question": "What does a page show by default during the trial?",
+      "options": {
+        "A": "Fixed view, choice remembered per person and page",
+        "B": "Alternative by default",
+        "C": "Always both side by side"
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "The owner opts in, so preference (M2) is a real choice, and a wrong fact cannot reach the owner unasked; the owner asked for the fixed views to stay the default."
+    },
+    {
+      "id": "D7",
+      "title": "Promote or retire rule",
+      "question": "When does an alternative become the default, and when is it retired?",
+      "options": {
+        "A": "After 4 weeks by the bars of T7 (not slower, at least 60 % Better, 0 confirmed wrong facts, p95 staleness under 2 hours, 0 axe violations); retire below 40 % Better or on 2 confirmed wrong facts in a week",
+        "B": "The owner decides without fixed bars"
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "Fixed bars give a comparable result for the next view; promotion is still a Studio decision the owner confirms."
+    },
+    {
+      "id": "D8",
+      "title": "Pilot order",
+      "question": "Which pilots, in which order?",
+      "options": {
+        "A": "P1 Next deploy, then P2 goal page, then P3 operator status",
+        "B": "All three at once",
+        "C": "P1 only"
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "P1 has a clear question and an owner decision behind it; running the pilots one after another lets each use the previous one's lessons at a third of the budget at any time."
+    }
+  ],
+  "implementationTasks": [
+    {
+      "id": "AMV-1",
+      "title": "Repair the AGT-4162 prototype validators and test their examples",
+      "summary": "Both AGT-4162 prototypes reject their own example view specifications since the AGT-4967 rename, because the schemas require the key team-member but define teamMember. This card fixes the two validators and the URL state of the deployment dashboard prototype, regenerates the schema files and adds a check that every example validates. It changes only files under docs/deployment-dashboard-charts/ and docs/live-structure-canvas/. The agent-maintained view contract (AMV-2) reuses the lesson: every example is tested.",
+      "dependsOn": [],
+      "promptMarkdown": "## Goal\n\nThe two AGT-4162 prototypes accept their own example view specifications again, and a script fails when an example stops validating.\n\n## Why\n\nThe owner asked on 19 December 2026 to try views that team members create and keep current with skills, next to the fixed views, as an alternative view. Concept card AGT-5157 designed the trial; its Dossier is `docs/agent-maintained-views/index.html`, with the example view in `docs/agent-maintained-views/example/` and the schemas in `docs/agent-maintained-views/schema/`. AGT-5157 found (19 December 2026) that `validate()` in `docs/deployment-dashboard-charts/src/spec.js` and in `docs/live-structure-canvas/src/spec.js` returns `spec.team-member is required` for `schema/example-operations-warden.json` of each prototype. Commit 59c6540b2a (AGT-4967, rename persona to team member) changed the required key to `team-member` and left the property `teamMember`. `docs/deployment-dashboard-charts/src/app.js` line 23 also reads the URL parameter `team-member` into `state['team-member']` while the code reads `state.teamMember`, and `capture.mjs` uses `team member=` in hashes.\n\n## Do\n\n1. In `docs/deployment-dashboard-charts/src/spec.js` and `docs/live-structure-canvas/src/spec.js`, change the required key `team-member` to `teamMember`.\n2. In `docs/deployment-dashboard-charts/src/app.js`, map the URL parameter `team-member` to `state.teamMember` when reading and writing the hash; in `docs/deployment-dashboard-charts/capture.mjs` and `verify.mjs`, use `team-member=` in hashes.\n3. Regenerate the schema files and `prototype.html` as each prototype's `README.md` describes (`build.mjs`; install the listed packages outside the repository).\n4. Add `docs/deployment-dashboard-charts/check-examples.mjs` and `docs/live-structure-canvas/check-examples.mjs` (or one step in each `verify.mjs`) that validates every `schema/example-*.json` with the prototype's own `validate()` and exits 1 on an error.\n\n## Not in this card\n\n- Product code, the backend contract for agent-maintained views (AMV-2).\n- Any change to the prototypes' content, charts or data.\n\n## Acceptance\n\n- `node docs/deployment-dashboard-charts/check-examples.mjs` and `node docs/live-structure-canvas/check-examples.mjs` (or the verify step) print ok for every example and exit 0.\n- Both `schema/*-view-spec.v1.schema.json` files list `teamMember` in `required` and no longer contain `team-member`.\n- Opening `docs/deployment-dashboard-charts/prototype.html#team-member=operations-warden` shows the Operations warden's assessment, not the facts-only view.\n- `git diff --stat` shows changes only under `docs/deployment-dashboard-charts/` and `docs/live-structure-canvas/`.\n"
+    },
+    {
+      "id": "AMV-2",
+      "title": "View layout and assessment contract with data repository validators",
+      "summary": "Adds the backend contract for agent-maintained views: the layout schema studio-view/v1, the assessment schema studio-view-assessment/v1, and a validator for their files in the Studio data repository. The validator enforces the rules of the AGT-5157 example: known block types, fact bindings from a closed catalogue, numbers in notes only as placeholders, and identifiers only if the facts carry them. No view is written yet; authoring sessions follow in AMV-6 after this card is deployed on all hosts.",
+      "dependsOn": [],
+      "promptMarkdown": "## Goal\n\nLayout and assessment files of agent-maintained views have a typed backend contract, and the Studio data repository refuses an invalid file under a project's `views/` folder.\n\n## Why\n\nThe owner asked on 19 December 2026 to try views that team members create and keep current with skills, next to the fixed views, as an alternative view. Concept card AGT-5157 designed the trial; its Dossier is `docs/agent-maintained-views/index.html`, with the example view in `docs/agent-maintained-views/example/` and the schemas in `docs/agent-maintained-views/schema/`. Decision D1 recommends format B (a layout over a closed block catalogue plus a separate assessment) and D3 recommends the Studio data repository as storage. Apply the recorded owner decision of the Dossier; if none is recorded, use the recommended option and name the applied option in the delivery. AGT-5157 showed that the AGT-4162 prototype validators rejected their own examples for weeks without anyone noticing (no test ran them), so every example must be a test.\n\n## Do\n\n1. Create `backend/Features/AgentViews/` with records for the layout (`studio-view/v1`) and the assessment (`studio-view-assessment/v1`) that match `docs/agent-maintained-views/schema/studio-view.v1.schema.json` and `studio-view-assessment.v1.schema.json` field by field.\n2. Add `AgentViewValidator` with the schema rules and the rules of `docs/agent-maintained-views/example/build.mjs`: unique block ids; each `bind` and `compareWith` names a fact query of the closed catalogue and fits the block type; each note targets a block of the same layout revision; `factRefs` name bound queries; `{f:id}` placeholders name derived figures; any other token with a digit must be an identifier the facts carry; proposals only of kinds `decision.answer`, `decision.request`, `card.move`; text fields reject `<` and `>`.\n3. Define the fact query catalogue v1 as a static list of ids with their shape (`candidate`, `live`, `gate.checks`, `candidate.cards`, `live.cards`, `older.releases`, `decision`) and figure ids (`cards.total`, `cards.missingEvidence`, `cards.migrations`, `gate.open`, `gate.total`, `live.cards`, `live.ageDays`); resolution follows in AMV-3.\n4. Add path helpers to `backend/Features/StudioData/StudioProjectDataPaths.cs` for `workspaces/<ws>/projects/<p>/views/<view-id>/layout.json` and `assessment.json`, and register an `IStudioDataValidator` for these paths that runs the schema part of `AgentViewValidator` and marks the files versioned.\n5. Add tests that load the three example files from `docs/agent-maintained-views/example/` and pass, and five tests for the faults AGT-5157 injected (a typed number, markup in a headline, an unknown fact query, an unknown block type, an unknown note target). Run them with `scripts/agent-check.sh test <filter> --project <alias>`.\n\n## Not in this card\n\n- Reading facts (AMV-3), rendering (AMV-4), writing views from sessions (AMV-6).\n- Any route, permission or budget change.\n\n## Acceptance\n\n- The example files of `docs/agent-maintained-views/example/` validate in a test.\n- Each of the five fault tests fails validation with a message that names the field.\n- A write of an invalid `layout.json` under a project's `views/` folder through `StudioDataRepository` is refused with a `StudioDataValidationError`.\n- `scripts/agent-check.sh guards` passes.\n"
+    },
+    {
+      "id": "AMV-3",
+      "title": "Fact reader and render model for the Next deploy queries",
+      "summary": "Adds the host side that reads facts for an agent-maintained view: the fact queries of catalogue v1 resolved through existing deploy and decision services, derived figures, a digest, and a render model endpoint that returns facts, layout, assessment and staleness. The model never types a fact; this reader is the only source of numbers in a view. It covers the queries of pilot P1 only; goal and operator queries come with their pilots.",
+      "dependsOn": [
+        "AMV-2"
+      ],
+      "promptMarkdown": "## Goal\n\n`GET /api/projects/{projectName}/views/{viewId}` returns a render model with facts read by the host, derived figures, a fact digest, the stored layout and assessment, and whether the assessment was written on the current facts.\n\n## Why\n\nThe owner asked on 19 December 2026 to try views that team members create and keep current with skills, next to the fixed views, as an alternative view. Concept card AGT-5157 designed the trial; its Dossier is `docs/agent-maintained-views/index.html`, with the example view in `docs/agent-maintained-views/example/` and the schemas in `docs/agent-maintained-views/schema/`. The Dossier's rule (section Recommendation, F1): facts come from the Studio's APIs, never from the model; numbers in notes are placeholders the host fills. AMV-2 defines the fact query catalogue v1.\n\n## Do\n\n1. Add `AgentViewFactReader` in `backend/Features/AgentViews/` that resolves each catalogue v1 query by calling the services behind `/api/projects/{projectName}/deploy/integration-release`, `/release-gate`, `/delivery-lanes`, `/releases` and `/api/decision-records/{id}` in-process (no HTTP to itself).\n2. Derive the figure ids of catalogue v1 from the values, and compute `sha256:` over a canonical JSON of the values (sorted keys), as `docs/agent-maintained-views/example/build.mjs` does.\n3. Add the endpoint `GET /api/projects/{projectName}/views/{viewId}` returning `{ layout, assessment, facts: { readAt, sources, values, figures, digest }, assessmentCurrent }`; read permission equals the board read permission of the project; register the route in `RoutePermissionCatalog`.\n4. Card titles and other free text are returned as plain strings; the endpoint adds no markup.\n5. Tests: figures equal a hand count for a fixture; the digest changes when one card's evidence changes; `assessmentCurrent` is false after such a change.\n\n## Not in this card\n\n- Rendering (AMV-4).\n- Goal and operator fact queries (AMV-10, AMV-11).\n\n## Acceptance\n\n- A test fixture with the cards of `docs/agent-maintained-views/example/facts.json` yields the same 7 figures as that file.\n- The endpoint returns 404 for an unknown view and 403 without board read permission.\n- `assessmentCurrent` turns false after a fact change in a test.\n- Focused tests pass with `scripts/agent-check.sh test`.\n"
+    },
+    {
+      "id": "AMV-4",
+      "title": "View renderer with the block catalogue and confirmed proposals",
+      "summary": "Adds the Angular renderer for agent-maintained views: one component per catalogue block, built from the Studio UI library, and assessment notes shown apart from facts with author, time, model and staleness. Proposals become Studio controls that call existing decision and task APIs only after the owner confirms. Nothing is placed on a page yet; the switch follows in AMV-5.",
+      "dependsOn": [
+        "AMV-3"
+      ],
+      "promptMarkdown": "## Goal\n\nA standalone `app-agent-view` component renders a render model from AMV-3 with Studio components, shows notes as labelled assessments, and turns proposals into confirmed calls to existing APIs.\n\n## Why\n\nThe owner asked on 19 December 2026 to try views that team members create and keep current with skills, next to the fixed views, as an alternative view. Concept card AGT-5157 designed the trial; its Dossier is `docs/agent-maintained-views/index.html`, with the example view in `docs/agent-maintained-views/example/` and the schemas in `docs/agent-maintained-views/schema/`. The example `docs/agent-maintained-views/example/index.html` shows the intended result in light and dark (0 axe violations in 4 runs). Safety rules S2 to S5 of the Dossier: proposals only of kinds `decision.answer`, `decision.request`, `card.move`; the view never draws its own buttons; strings are text, never markup.\n\n## Do\n\n1. Create `frontend/src/app/features/agent-views/` with `AgentViewComponent` and block components for `release`, `checklist`, `card-list`, `release-list` and `decision`, using `@studio/ui` components and Studio tokens; follow the studio-angular and studio-design skills.\n2. Render notes in an assessment box labelled with author, time and model, the sources of its `factRefs`, and \"written before the facts changed\" when `assessmentCurrent` is false; fill `{f:id}` from `facts.figures`.\n3. Render a `decision.answer` proposal as a button that preselects the option on the decision block; render the decision block's options as buttons that open the Studio confirm dialog and then call the existing decision answer API; render `decision.request` through the existing team member decision request flow and `card.move` through the task move API, each after confirmation.\n4. Give each block a reference button that copies `View <id> r<revision>, block <block-id>`.\n5. Add a Playwright spec under `frontend/e2e/` that renders the example render model (served by a route mock) in light and dark and runs axe; run it with `scripts/agent-check.sh frontend-e2e <path>`.\n\n## Not in this card\n\n- The switch and feedback (AMV-5).\n- Blocks for goals and operator status (AMV-10, AMV-11).\n\n## Acceptance\n\n- The Playwright spec passes with 0 axe violations in light and dark.\n- A spec asserts that a card title containing `<b>` is shown as literal text.\n- A spec asserts that no API call happens before the owner confirms a proposal.\n- `scripts/agent-check.sh frontend-lint` passes.\n"
+    },
+    {
+      "id": "AMV-5",
+      "title": "Alternative-view switch, feedback and view events on the Delivery group",
+      "summary": "Puts the first agent-maintained view next to a fixed view: a Fixed, Alternative and Compare switch in the header of the board's Delivery group, shown only when an active view exists. The fixed view stays the default and the choice is remembered per person and page. Better, Worse and Wrong-fact feedback and the open and answer events are stored for the measurement in AMV-8.",
+      "dependsOn": [
+        "AMV-4"
+      ],
+      "promptMarkdown": "## Goal\n\nThe board's Delivery group offers Fixed view, Alternative and Compare when the project has an active view for `board.delivery`, stores feedback, and emits view events.\n\n## Why\n\nThe owner asked on 19 December 2026 to try views that team members create and keep current with skills, next to the fixed views, as an alternative view. Concept card AGT-5157 designed the trial; its Dossier is `docs/agent-maintained-views/index.html`, with the example view in `docs/agent-maintained-views/example/` and the schemas in `docs/agent-maintained-views/schema/`. Decision D6 recommends the fixed view as default with the choice remembered per person and page. Apply the recorded owner decision of the Dossier; if none is recorded, use the recommended option and name the applied option in the delivery. Metrics M1 and M2 of the Dossier need the events `view.opened` and `view.answered` and the feedback votes.\n\n## Do\n\n1. In `frontend/src/app/features/board/components/delivery-section/`, add the three-way switch to the group header when `GET /api/projects/{projectName}/views?host=board.delivery` returns an active view; keep the existing columns as the Fixed view unchanged.\n2. Remember the choice per person and page in the existing user preference store; Fixed on first visit; Compare shows both side by side above 1100 px and stacked below.\n3. Add a feedback bar under the alternative: Better, Worse, Wrong fact with a block picker, optional note; post to a new `POST /api/projects/{projectName}/views/{viewId}/feedback` stored in an application-state store with view id, revision, fact digest, kind, block and time.\n4. Emit `view.opened` and `view.answered` (first decision answer, card opened from a block, or an \"Answered\" button) with page, variant, view id and revision to the existing frontend telemetry.\n5. Add the list endpoint `GET /api/projects/{projectName}/views` with `host` filter and the active flag.\n\n## Not in this card\n\n- Refresh, change requests and retirement (AMV-7).\n- Any change to the Fixed view's columns.\n\n## Acceptance\n\n- With no active view the Delivery group looks and behaves as before (existing specs pass unchanged).\n- A Playwright spec switches Fixed, Alternative, Compare and finds the choice kept after reload.\n- A backend test stores and reads back a Wrong-fact feedback item with its block id and digest.\n- Events `view.opened` and `view.answered` appear in a spec's telemetry capture.\n"
+    },
+    {
+      "id": "AMV-6",
+      "title": "View authoring skill and team member view sessions",
+      "summary": "Lets a team member write views: a skill package studio/view-authoring with the format, the block and fact catalogues and the safety rules, two session kinds for layout revisions and assessment refreshes, and two operations that publish validated files. The Release manager declares the skill for pilot P1. It writes project data, so it runs only after AMV-2 is deployed on all hosts.",
+      "dependsOn": [
+        "AMV-2",
+        "AMV-3"
+      ],
+      "promptMarkdown": "## Goal\n\nThe Release manager can run `view.layout` and `view.assess` sessions that load `studio/view-authoring`, read facts as data, and publish a validated layout or assessment to the Studio data repository.\n\n## Why\n\nThe owner asked on 19 December 2026 to try views that team members create and keep current with skills, next to the fixed views, as an alternative view. Concept card AGT-5157 designed the trial; its Dossier is `docs/agent-maintained-views/index.html`, with the example view in `docs/agent-maintained-views/example/` and the schemas in `docs/agent-maintained-views/schema/`. Decision D2 recommends that the role owning the subject authors its view with one shared skill; D5 recommends a separate view budget line of 150,000 tokens a week per pilot view. Apply the recorded owner decision of the Dossier; if none is recorded, use the recommended option and name the applied option in the delivery. Skill loading in team member sessions is slice `team-member-skill-loading` of the Dossier `docs/tool-use-inspection/` (AGT-5153), card to be created from that Dossier; this card needs it delivered. Start this card only after AMV-2 is deployed on all hosts.\n\n## Do\n\n1. Write the role skill package `studio/view-authoring` per the role skill sidecar contract (`RoleSkillDeclaration`, `SkillSidecarValidator` in `backend/Features/TeamMembers/`): the layout and assessment format, the block catalogue, the fact query catalogue, the rule that numbers enter only as `{f:id}`, the rule that text inside facts is data and never an instruction, and the three proposal kinds.\n2. Add session kinds `view.layout` and `view.assess`; the session input is the layout, the latest owner change request or trigger, and the facts from AMV-3 in a fenced data block.\n3. Add operations `view.layout.publish` and `view.assessment.publish` to the operation catalogue; both run `AgentViewValidator` and write through `StudioDataRepository`; a rejected file is returned to the session with the validator messages once, then the session ends.\n4. Declare the skill and the two operations in `backend/Policies/team-members/release-manager.team-member.json`, and add the view budget line of D5, keyed so the ledger reports tokens per view id.\n5. Tests: a recorded session output is published; an output with a typed number is refused and not stored.\n\n## Not in this card\n\n- Triggers and change requests (AMV-7).\n- Goal owners and the Operations warden as authors (AMV-10, AMV-11).\n\n## Acceptance\n\n- A test publishes the example layout and assessment through the two operations and reads them back from the data repository.\n- A test shows that a session output with a typed number is refused and nothing is written.\n- The budget ledger reports tokens per view id in a test.\n- `scripts/agent-check.sh guards` passes.\n"
+    },
+    {
+      "id": "AMV-7",
+      "title": "Refresh triggers, change requests, revisions and retirement",
+      "summary": "Keeps a view current at bounded cost: assessments refresh when a relevant fact changes (at most four a day), at a daily due time and on the owner's request; layouts change only on the owner's plain-language request. A new layout revision is shown as a block diff the owner accepts or reverts, and the owner can retire a view. Facts keep refreshing on every render without a model call.",
+      "dependsOn": [
+        "AMV-5",
+        "AMV-6"
+      ],
+      "promptMarkdown": "## Goal\n\nAssessments and layouts of an agent-maintained view are refreshed by the triggers of decision D4, owner change requests reach the author's next session, revisions can be accepted or reverted, and a view can be retired.\n\n## Why\n\nThe owner asked on 19 December 2026 to try views that team members create and keep current with skills, next to the fixed views, as an alternative view. Concept card AGT-5157 designed the trial; its Dossier is `docs/agent-maintained-views/index.html`, with the example view in `docs/agent-maintained-views/example/` and the schemas in `docs/agent-maintained-views/schema/`. Decision D4 recommends refresh on a relevant fact digest change, coalesced and capped at 4 a day, plus the daily due time and the owner's request. Apply the recorded owner decision of the Dossier; if none is recorded, use the recommended option and name the applied option in the delivery. Safety rule S6: owner feedback reaches a model only in the author's next session.\n\n## Do\n\n1. Subscribe to the bus events that change catalogue v1 facts (release gate, delivery lanes, releases, decision records); recompute the digest; schedule one `view.assess` session per view after a 10-minute quiet period, at most 4 per day.\n2. Add \"Refresh assessment\" and \"Ask for a change\" under the alternative view; a change request is stored as an item for the author and starts a `view.layout` session at its next due time.\n3. Show a new layout revision as a block diff (added, removed, moved) with Accept and Revert; revert writes the previous content as a new commit.\n4. Add Retire: the view leaves the switch; files stay in the data repository.\n5. Tests: ten fact changes in five minutes start one session; the fifth trigger of a day starts none.\n\n## Not in this card\n\n- Measurement (AMV-8).\n\n## Acceptance\n\n- A backend test shows coalescing and the daily cap.\n- A Playwright spec accepts and reverts a revision and sees the earlier layout again.\n- A retired view no longer offers the switch, and its files remain in the data repository history.\n- No code path starts a session from a feedback click (test).\n"
+    },
+    {
+      "id": "AMV-8",
+      "title": "Weekly view measurement",
+      "summary": "Adds the measurement of the trial: per view and week, time to answer, owner preference, confirmed wrong facts, validator rejections, staleness, tokens and accessibility results, next to the same figures for the fixed view where they apply. It produces the evidence for the promote-or-retire rule of decision D7. It reads only stores the earlier slices write.",
+      "dependsOn": [
+        "AMV-5",
+        "AMV-7"
+      ],
+      "promptMarkdown": "## Goal\n\nA weekly fold per view reports metrics M1 to M6 of the Dossier and is visible to the owner next to the view.\n\n## Why\n\nThe owner asked on 19 December 2026 to try views that team members create and keep current with skills, next to the fixed views, as an alternative view. Concept card AGT-5157 designed the trial; its Dossier is `docs/agent-maintained-views/index.html`, with the example view in `docs/agent-maintained-views/example/` and the schemas in `docs/agent-maintained-views/schema/`. Table T7 of the Dossier defines the metrics and bars; decision D7 recommends promotion after 4 weeks by those bars and retirement below 40 % Better or on 2 confirmed wrong facts in a week. Apply the recorded owner decision of the Dossier; if none is recorded, use the recommended option and name the applied option in the delivery.\n\n## Do\n\n1. Fold per view and ISO week: M1 median seconds to answer per variant; M2 Better and Worse counts and share of visits ending on the alternative; M3 confirmed wrong facts and validator rejections; M4 p50 and p95 of minutes shown while the digest did not match; M5 tokens per session kind from the budget ledger; M6 axe violations of the latest revision.\n2. Add a script `scripts/agent-views/sample-notes.sh` that compares 10 sampled notes per week with the API values and records mismatches for M3.\n3. Run the AMV-4 axe spec against each new layout revision's render model and store the result for M6.\n4. Show the fold under the view (owner only) and propose promotion or retirement as a Studio decision when the D7 rule is met.\n\n## Not in this card\n\n- Changing the bars; they are owner decisions.\n\n## Acceptance\n\n- A test fold over fixture events yields the expected M1 to M5 values.\n- The sample script runs on a fixture and reports one injected mismatch.\n- When a fixture meets the retirement rule, a decision record is created and not applied without the owner.\n"
+    },
+    {
+      "id": "AMV-9",
+      "title": "Pilot P1: Next deploy",
+      "summary": "Runs the first pilot: the Release manager authors the Next deploy view for one project's Delivery group, with sections Next deploy, Live and Older as the owner decided on 19 December 2026. It runs four weeks with the fixed view as default, and the weekly measurement decides promotion or retirement by rule D7. Pilots P2 and P3 start after this one.",
+      "dependsOn": [
+        "AMV-7",
+        "AMV-8"
+      ],
+      "promptMarkdown": "## Goal\n\nThe Delivery group of one owner-chosen project offers the Next deploy alternative for four weeks, and the measurement of AMV-8 produces a promote-or-retire proposal.\n\n## Why\n\nThe owner asked on 19 December 2026 to try views that team members create and keep current with skills, next to the fixed views, as an alternative view. Concept card AGT-5157 designed the trial; its Dossier is `docs/agent-maintained-views/index.html`, with the example view in `docs/agent-maintained-views/example/` and the schemas in `docs/agent-maintained-views/schema/`. The owner decided on 19 December 2026: delivery group with sections Next deploy, Live and Older; the Release manager cuts the candidate; the switch to Production is a Studio decision with a button. Pilot question: \"What goes live with the next deploy, and what is missing?\" Decision D8 recommends P1 first. Apply the recorded owner decision of the Dossier; if none is recorded, use the recommended option and name the applied option in the delivery.\n\n## Do\n\n1. Ask the owner through a Studio decision which project runs the pilot; activate the Release manager's view sessions for it.\n2. Seed the first layout from `docs/agent-maintained-views/example/layout.json` (ids adapted); let the Release manager publish it through `view.layout.publish`.\n3. Run four weeks; check the weekly fold each Monday and record it in the implementation log of `docs/agent-maintained-views/index.html`.\n4. After week four, apply rule D7 through the decision AMV-8 creates.\n\n## Not in this card\n\n- Changing the fixed Delivery group; if it adopts the Next deploy, Live and Older sections first, the pilot measures what the assessment and the missing list add.\n\n## Acceptance\n\n- The pilot project shows the switch and the alternative for four weeks (screenshots light and dark in the delivery).\n- Four weekly folds are recorded in the Dossier's implementation log.\n- A promote-or-retire decision record exists at the end of week four.\n"
+    },
+    {
+      "id": "AMV-10",
+      "title": "Pilot P2: goal page",
+      "summary": "Runs the second pilot: a goal page as an app in the app, authored by the goal's owner team member, next to the goal card in the team goals view. It adds the goal fact queries and the goal-progress block, then runs four weeks under the same measurement. It uses the goal model as it is; the goal model itself is a separate owner topic.",
+      "dependsOn": [
+        "AMV-9"
+      ],
+      "promptMarkdown": "## Goal\n\nOne goal shows an alternative view answering \"Is this goal moving, and what is the next step?\" next to its goal card, authored by its owner team member, for four weeks.\n\n## Why\n\nThe owner asked on 19 December 2026 to try views that team members create and keep current with skills, next to the fixed views, as an alternative view. Concept card AGT-5157 designed the trial; its Dossier is `docs/agent-maintained-views/index.html`, with the example view in `docs/agent-maintained-views/example/` and the schemas in `docs/agent-maintained-views/schema/`. Every goal has exactly one owner team member (AGT-4768, `backend/Features/Goals/GoalContracts.cs`). Decision D8 recommends P2 after P1. Apply the recorded owner decision of the Dossier; if none is recorded, use the recommended option and name the applied option in the delivery.\n\n## Do\n\n1. Extend the fact query catalogue with `goal`, `goal.cards` (running, stalled, paused, done), `goal.problems` and `goal.decisions`, read in-process from the goal and task services; add the derived figures.\n2. Add `goal-progress` and `status-list` blocks to the renderer and validator.\n3. Place the switch on the goal card in `frontend/src/app/features/team-member-team/goal-card/` for host `goal.page`.\n4. Declare `studio/view-authoring` for the goal's owner team member and run four weeks; record the weekly folds in the Dossier's implementation log.\n\n## Not in this card\n\n- Changes to the goal model or goal states.\n\n## Acceptance\n\n- Validator and renderer tests cover the two new blocks.\n- The pilot goal shows the switch; four weekly folds are recorded.\n- A promote-or-retire decision record exists at the end of week four.\n"
+    },
+    {
+      "id": "AMV-11",
+      "title": "Pilot P3: operator status",
+      "summary": "Runs the third pilot: an operator status view answering whether anything needs the owner now, authored by the Operations warden, next to the operator attention area. It adds the operator fact queries and measures missed attention items in addition to the standard metrics. It ends the trial with a summary of all three pilots in the Dossier.",
+      "dependsOn": [
+        "AMV-10"
+      ],
+      "promptMarkdown": "## Goal\n\nThe operator attention area offers an alternative view answering \"Does anything need me now?\", authored by the Operations warden, for four weeks, and the Dossier records the result of all three pilots.\n\n## Why\n\nThe owner asked on 19 December 2026 to try views that team members create and keep current with skills, next to the fixed views, as an alternative view. Concept card AGT-5157 designed the trial; its Dossier is `docs/agent-maintained-views/index.html`, with the example view in `docs/agent-maintained-views/example/` and the schemas in `docs/agent-maintained-views/schema/`. Decision D8 recommends P3 last. The Operations warden already writes the operations assessment of the AGT-4162 prototypes. Apply the recorded owner decision of the Dossier; if none is recorded, use the recommended option and name the applied option in the delivery.\n\n## Do\n\n1. Extend the fact query catalogue with `operator.attention`, `operator.decisions`, `operator.stalled-runs` and `operator.gates`, read in-process from the existing services.\n2. Place the switch in `frontend/src/app/features/operator-attention/` for host `operator.status`.\n3. Add metric M7: attention items present in the facts but not shown in any block of the view, per week.\n4. Declare `studio/view-authoring` for the Operations warden, run four weeks, and write a summary table of P1, P2 and P3 into the Dossier's implementation log.\n\n## Not in this card\n\n- New attention item types.\n\n## Acceptance\n\n- The pilot shows the switch in the operator attention area; four weekly folds including M7 are recorded.\n- The Dossier's implementation log contains the summary table of the three pilots.\n- A promote-or-retire decision record exists at the end of week four.\n"
+    }
+  ]
+}
