@@ -147,6 +147,19 @@ internal static class TasksRegistration
         registrations.AddSingleton<AcceptedIntegrationInventorySweep>();
         registrations.AddSingleton<HistoricalIntegrationVerificationSweep>();
         registrations.AddSingleton<IntegrationGenerationReconcileSweep>();
+        registrations.AddSingleton<AcceptanceVerdictRunner>();
+        registrations.AddSingleton(sp => new AcceptanceTeamDecisions(
+            sp.GetRequiredService<TaskScannerService>(), sp.GetRequiredService<TaskIntegrationStatusService>(),
+            sp.GetRequiredService<TaskTransitionService>(), sp.GetRequiredService<AcceptanceReadinessService>(),
+            sp.GetRequiredService<AgentStudio.Runner.TaskRunnerService>(), sp.GetRequiredService<AgentStudio.Registry.ProjectRegistry>(),
+            sp.GetRequiredService<AgentStudio.TeamMembers.TeamDefinitionReader>(),
+            sp.GetRequiredService<AgentStudio.TeamMembers.TeamMemberActivationStore>(),
+            sp.GetRequiredService<AgentStudio.DecisionRecords.StudioDecisionStore>(),
+            sp.GetRequiredService<AgentStudio.TeamMembers.TeamDecisionCoordinator>(),
+            sp.GetRequiredService<AcceptanceVerdictRunner>(), sp.GetService<AttemptAuthorityService>(),
+            sp.GetRequiredService<AgentStudio.Security.AccessSecurityStore>(), sp.GetRequiredService<TimelineLog>(),
+            sp.GetRequiredService<PipelineExecutionLog>(), sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<ILogger<AcceptanceTeamDecisions>>()));
         registrations.AddSingleton<AcceptanceRailHostedService>();
         if (!publicDemoExecutionProfile)
             registrationOrder.Add(1120, () => registrations.AddHostedService(sp => sp.GetRequiredService<AcceptanceRailHostedService>()));

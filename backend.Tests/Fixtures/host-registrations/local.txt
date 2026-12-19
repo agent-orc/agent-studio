@@ -594,6 +594,7 @@ AgentStudio.Runner.OperatorSweepService | Singleton | AgentStudio.Runner.Operato
 AgentStudio.Runner.OrchestrationEngineReadiness | Singleton | AgentStudio.Runner.OrchestrationEngineReadiness
 AgentStudio.Runner.OrchestrationRolloutStore | Singleton | AgentStudio.Runner.OrchestrationRolloutStore
 AgentStudio.Runner.OrchestratorChat | Singleton | AgentStudio.Runner.OrchestratorChat
+AgentStudio.Runner.OrchestratorChatFollowUpStore | Singleton | AgentStudio.Runner.OrchestratorChatFollowUpStore
 AgentStudio.Runner.OrchestratorChatLog | Singleton | AgentStudio.Runner.OrchestratorChatLog
 AgentStudio.Runner.OrchestratorChatService | Singleton | AgentStudio.Runner.OrchestratorChatService
 AgentStudio.Runner.OrchestratorChatTurnGate | Singleton | factory -> AgentStudio.Runner.OrchestratorChatTurnGate
@@ -740,6 +741,8 @@ AgentStudio.Tasks.AcceptanceDispositionAdapter | Singleton | AgentStudio.Tasks.A
 AgentStudio.Tasks.AcceptanceEvidenceDetector | Singleton | AgentStudio.Tasks.AcceptanceEvidenceDetector
 AgentStudio.Tasks.AcceptanceRailHostedService | Singleton | AgentStudio.Tasks.AcceptanceRailHostedService
 AgentStudio.Tasks.AcceptanceReadinessService | Singleton | AgentStudio.Tasks.AcceptanceReadinessService
+AgentStudio.Tasks.AcceptanceTeamDecisions | Singleton | factory -> AgentStudio.Tasks.AcceptanceTeamDecisions
+AgentStudio.Tasks.AcceptanceVerdictRunner | Singleton | AgentStudio.Tasks.AcceptanceVerdictRunner
 AgentStudio.Tasks.AcceptedIntegrationInventorySweep | Singleton | AgentStudio.Tasks.AcceptedIntegrationInventorySweep
 AgentStudio.Tasks.AuditRunStore | Singleton | AgentStudio.Tasks.AuditRunStore
 AgentStudio.Tasks.BatchMoveJobCoordinator | Singleton | AgentStudio.Tasks.BatchMoveJobCoordinator

@@ -1988,18 +1988,19 @@ names the gate and the count, and the card lists which files and why from
 and projects `recallable` when a probe proves recovery. A condition without
 enough evidence reads `undeterminable`.
 
-The timer can restore the first unchanged Auto Review watchdog park for an
-immutable delivery. It requires a `review-retry-available` verdict, the
-exact intervention receipt, and a remaining infrastructure retry budget when
-applicable. The timer submits these facts through the AI Operator gateway.
-With `Orchestration:Transitions:OperatorDecision` set to `Engine`, the card
-stays parked until the engine returns a recall decision. The authority
-rechecks the blocker, receipt and delivery before applying it through Retry review.
-A pending intent, pickup hold, or explicit question keeps the park
-under its existing owner. Legacy ancestry and human-owned parks remain
-report-only, as does the GET route. The normal lane change and review attempt
-records audit a successful restore. Retry review and Undo remain available
-under their usual fences.
+The timer reads `ParkedCards:AutoRecall` on every pass (default `act`,
+with `off` and `observe` alternatives). A resolved `git-ancestor` condition
+can send a Continue round. A first unchanged `review-retry-available`
+watchdog park can receive Retry review for its immutable delivery, with the
+existing exact intervention receipt and retry-budget fences. The timer submits
+facts through the AI Operator gateway and rechecks them before applying the
+owning operation. Open owner decisions, active runs or reviews, pending intents,
+pickup holds and batch isolation suppress dispatch. Automatic dispatches are
+limited to five per project in a rolling hour and one per recorded park and
+condition. Each has a durable A1 card timeline receipt with actor
+`studio-recall`; observe writes a "would send" receipt. The GET route remains
+a probe and report surface. See [parked-card recall](../../concepts/parked-card-recall.md)
+for the receipt and recovery contract.
 
 An Auto Review watchdog park is typed `environmental` with the
 `auto-review-stranded` cause detail and a

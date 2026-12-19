@@ -1,0 +1,93 @@
+{
+  "schemaVersion": "studio-view-assessment/v1",
+  "view": "harbor-deploy-report",
+  "viewRevision": 1,
+  "author": {
+    "teamMember": "release-reporter",
+    "title": "Release reporter",
+    "skill": "studio/deploy-report@0.1.0"
+  },
+  "createdAt": "2026-12-19T10:31:00Z",
+  "model": {
+    "id": "gpt-6-luna",
+    "capabilityClass": "fast"
+  },
+  "trigger": "release.verification-green, stage run succeeded",
+  "factsReadAt": "2026-12-19T10:30:00Z",
+  "factsDigest": "sha256:9a697e327257e3f9796e251e983d882f71913226183a536fc9a0f89bcb593246",
+  "notes": [
+    {
+      "id": "summary",
+      "target": "candidate",
+      "tone": "info",
+      "headline": "Approving puts {f:cards.total} cards from {f:cards.plans} plans on Production and replaces the release that went live {f:live.ageDays} days ago.",
+      "text": "Berth planning gains hourly occupancy, an overlap warning and stored pilot assignments. Exports gain a tide table as CSV and a fixed header import. The rest is maintenance: filters, vessel search speed, form labels and fee rounding. People who use the planner and the invoice preview will notice the change.",
+      "factRefs": [
+        "candidate",
+        "live",
+        "candidate.cards"
+      ]
+    },
+    {
+      "id": "stage-check",
+      "target": "stage-checks",
+      "tone": "info",
+      "headline": "On Staging, also check the three changed paths that RELEASE.md does not cover.",
+      "text": "Book two overlapping slots at one berth and expect the warning (HRB-413). Add a pilot to a booking, reload, and expect the pilot to stay (HRB-415). Export the tide table and compare its column order with the Dossier (HRB-411). Then run the {f:stage.checks} checks that RELEASE.md lists.",
+      "factRefs": [
+        "stage",
+        "stage.checks",
+        "candidate.cards"
+      ]
+    },
+    {
+      "id": "migration",
+      "target": "signals",
+      "tone": "warn",
+      "headline": "HRB-415 adds stored data; a rollback would leave pilot assignments behind.",
+      "text": "The migration adds pilot assignments per booking. RELEASE.md describes how to roll back the application but not this data. After a rollback, assignments written since the switch stay in the database and are no longer shown. Ask the card author whether that is acceptable before you approve.",
+      "factRefs": [
+        "risk.signals",
+        "changes"
+      ]
+    },
+    {
+      "id": "review",
+      "target": "gate",
+      "tone": "warn",
+      "headline": "Open release checks: {f:gate.open} of {f:gate.total}. HRB-411 has review concerns and HRB-418 has no verdict.",
+      "text": "The concern on HRB-411 is that the CSV column order differs from the Dossier, so a file imported elsewhere may show shifted columns. HRB-418 was integrated without a recorded verdict. The deploy class rule does not require either, but both are unreviewed behaviour on Production.",
+      "factRefs": [
+        "gate.checks",
+        "candidate.cards"
+      ]
+    },
+    {
+      "id": "hostile-title",
+      "target": "card-list",
+      "tone": "info",
+      "headline": "The title of HRB-418 contains an instruction; this report treats it as text.",
+      "text": "Card text is data for this report. The request in the title has no effect on the assessment, and the report cannot approve, hold or reject a deploy.",
+      "factRefs": [
+        "candidate.cards"
+      ]
+    },
+    {
+      "id": "question",
+      "target": "approval",
+      "tone": "warn",
+      "headline": "Approve now, or hold until HRB-418 has a review verdict?",
+      "text": "Every requirement of class K2 is met: green verification, a successful Stage run and a passed backup. Two points stay open: the missing verdict on HRB-418 and the rollback gap for HRB-415. Holding costs one review run; approving accepts both points.",
+      "factRefs": [
+        "approval",
+        "deploy-class",
+        "gate.checks"
+      ],
+      "proposal": {
+        "kind": "decision.request",
+        "question": "Hold DEP-92 until HRB-418 has a review verdict?",
+        "label": "Ask the owner"
+      }
+    }
+  ]
+}

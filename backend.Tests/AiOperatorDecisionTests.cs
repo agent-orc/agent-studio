@@ -27,6 +27,26 @@ public sealed class AiOperatorDecisionTests : IDisposable
         "ai-operator-decisions-" + Guid.NewGuid().ToString("N"));
 
     [Theory]
+    [InlineData("git-ancestor", true, false, true, null, AiOperatorEffects.StartContinuation)]
+    [InlineData("review-retry-available", true, false, true, "park-receipt", AiOperatorEffects.ReturnToAutoReview)]
+    [InlineData("review-retry-available", true, false, true, null, AiOperatorEffects.None)]
+    [InlineData("manual", true, false, true, null, AiOperatorEffects.None)]
+    [InlineData("git-ancestor", false, false, true, null, AiOperatorEffects.None)]
+    [InlineData("git-ancestor", true, true, true, null, AiOperatorEffects.None)]
+    [InlineData("git-ancestor", true, false, false, null, AiOperatorEffects.None)]
+    public void Parked_recall_selects_the_owning_operation_only_for_eligible_facts(
+        string kind, bool resolved, bool hold, bool budget, string? parkReceipt, string effect)
+    {
+        var facts = new ParkedReviewRecallFacts("run", 1, 1, "sha", null, parkReceipt, resolved, hold, budget,
+            kind, "cause", TaskStates.Escalated, 1);
+        var decision = AiOperatorDecisionPolicy.Decide(new AiOperatorDecisionPayload(
+            AiOperatorDeciders.ParkedReviewRecall, "recall:card", ParkedReviewRecall: facts));
+        Assert.Equal(effect, decision.Effect);
+        Assert.Equal(effect == AiOperatorEffects.None ? AiOperatorDisposition.Hold : AiOperatorDisposition.Act,
+            decision.Disposition);
+    }
+
+    [Theory]
     [InlineData(true, false, 90, AiOperatorDisposition.Hold, AiOperatorEffects.None)]
     [InlineData(false, false, 10, AiOperatorDisposition.Hold, AiOperatorEffects.None)]
     [InlineData(false, false, 90, AiOperatorDisposition.Act, AiOperatorEffects.DemoteToReady)]

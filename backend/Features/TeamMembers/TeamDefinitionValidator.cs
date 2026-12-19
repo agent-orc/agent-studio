@@ -135,6 +135,15 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
                 || right.Right is not (TeamDecisionRight.Alone or TeamDecisionRight.WithSecondOpinion
                     or TeamDecisionRight.UpwardOnly or TeamDecisionRight.OwnerOnly))
                 issues.Add(ValidationError("right-format", $"Decision right '{right.DecisionKind}' for '{right.Holder}' has an invalid team, kind, holder or mode."));
+            if (right.DecisionKind == OperatorOperationIds.CardAcceptance)
+            {
+                if (right.Mode is not (null or TeamDecisionRight.Shadow or TeamDecisionRight.Act)
+                    || right.OwnerKeptCardKinds?.Any(string.IsNullOrWhiteSpace) == true
+                    || right.Right is not (TeamDecisionRight.WithSecondOpinion or TeamDecisionRight.OwnerOnly))
+                    issues.Add(ValidationError("acceptance-right-format", "Acceptance requires a second opinion or the Owner, a shadow or act mode, and nonempty card kind names."));
+            }
+            else if (right.Mode is not null || right.OwnerKeptCardKinds is not null)
+                issues.Add(ValidationError("right-format", "Acceptance mode and owner-kept card kinds apply only to card.acceptance."));
         }
         return issues;
     }
@@ -195,12 +204,19 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
             if (member is null || !CanDelegate(entry.DecisionKind))
                 issues.Add(ValidationError("owner-only-operation", $"'{entry.Holder}' cannot hold '{entry.Right}' for the owner-only operation '{entry.DecisionKind}'.", id));
             else if (entry.Right is TeamDecisionRight.Alone or TeamDecisionRight.WithSecondOpinion
-                && !TeamMemberAutonomy.Grantable(member.Descriptor, member.Attributes.Autonomy).Contains(entry.DecisionKind))
+                && !Grantable(member).Contains(entry.DecisionKind))
                 issues.Add(ValidationError("role-limit", $"'{entry.Holder}' ({id}) exceeds the Agent role limit for '{entry.DecisionKind}'.", id));
             if (entry.Right == TeamDecisionRight.WithSecondOpinion && !opinions.Contains(id))
                 issues.Add(new("warning", "missing-second-opinion",
                     $"'{entry.Holder}' ({id}) needs a second-opinion giver for '{entry.DecisionKind}'.", id));
         }
+    }
+
+    internal static IReadOnlyList<string> Grantable(TeamMemberActivationV1 member)
+    {
+        var operations = TeamMemberAutonomy.Grantable(member.Descriptor, member.Attributes.Autonomy);
+        return operations.Contains(OperatorOperationIds.TeamMemberDecisionRequest)
+            ? [.. operations, OperatorOperationIds.CardAcceptance] : operations;
     }
 
     internal static bool IsError(TeamDefinitionIssue issue) => issue.Severity == "error";

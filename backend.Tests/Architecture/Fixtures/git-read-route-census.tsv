@@ -460,14 +460,17 @@
 /api/runner/project-chat/status	free	-	-	-
 /api/runner/project-chat/usage	free	-	-	-
 /api/runner/project:{projectId}/orchestrator-chat	reachable	frozen	Orchestrator chat	Context from published Git facts
+/api/runner/project:{projectId}/orchestrator-chat/follow-ups	free	-	-	-
 /api/runner/project:{projectId}/orchestrator-chat/turns/{turnId}/events	free	-	-	-
 /api/runner/queue-starvation	free	-	-	-
 /api/runner/status	free	-	-	-
 /api/runner/task:{projectId}/{taskKey}/orchestrator-chat	reachable	frozen	Orchestrator chat	Context from published Git facts
+/api/runner/task:{projectId}/{taskKey}/orchestrator-chat/follow-ups	free	-	-	-
 /api/runner/task:{projectId}/{taskKey}/orchestrator-chat/turns/{turnId}/events	free	-	-	-
 /api/runner/token-summary-aggregate	free	-	-	-
 /api/runner/token-summary-aggregate/cached	free	-	-	-
 /api/runner/workbench:{projectId}/{workbenchKey}/orchestrator-chat	reachable	frozen	Orchestrator chat	Context from published Git facts
+/api/runner/workbench:{projectId}/{workbenchKey}/orchestrator-chat/follow-ups	free	-	-	-
 /api/runner/workbench:{projectId}/{workbenchKey}/orchestrator-chat/turns/{turnId}/events	free	-	-	-
 /api/runner/{projectName}/orchestrator-chat	reachable	gap	Orchestrator chat	Context from published Git facts
 /api/runner/{projectName}/orchestrator-chat/attachments/{fileName}	free	-	-	-

@@ -251,6 +251,12 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
             Assert.Equal(resumed.CurrentReviewAttempt?.AttemptId,
                 deps.Authority.GetTaskProjection(TaskKey).CurrentReviewAttempt?.AttemptId);
             Assert.False(Assert.Single(records.All()).Undoable);
+            var recalled = deps.Scanner.FindJob(Slug, _watchPath)!;
+            var receipt = Assert.Single(deps.Timeline.ReadAll(recalled.FolderPath), entry =>
+                entry.Actor == "studio-recall" && entry.Details?.GetValueOrDefault("status") == "sent");
+            Assert.Equal("review-retry-available", receipt.Details!["conditionKind"]);
+            Assert.Equal("A1", receipt.Details["autonomy"]);
+            Assert.Equal("return-to-auto-review", receipt.Details["action"]);
             return;
         }
 

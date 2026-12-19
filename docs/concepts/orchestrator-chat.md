@@ -401,6 +401,67 @@ Studio owns the turn transport and the Stopped marker.
   model answered still shows "Stopped before the model answered." Stored
   stopped replies carry `metadata.status` (see [TM-11](#codex-session-runtime-tm-11)).
 
+### Follow-up queue and Send now (CH-6)
+
+Slice CH-6 implements decision CH-D6 option A (owner release of
+13 December 2026): a message sent while a turn of the same context runs is
+queued as a follow-up, and Send now stops the running turn and continues
+with the new message. CH-D1 option A stays: every turn is one Codex exec.
+
+The queue lives server-side per context in
+`<watchPath>/.orchestrator/chat-follow-ups/<encoded context key>.json`
+(`OrchestratorChatFollowUpStore`, written with one atomic rename per
+change), so queued messages survive a page reload and a backend restart.
+A context keeps at most 20 queued messages. Each item is
+`{ id, queuedAt, request }`, where `request` is the send body the composer
+posted (`text`, `attachments`, `navigationContext`, `model`,
+`thinkingLevel`, `selectionSource`, `contextEnvelope`).
+
+Routes, for the same `{contextKey}` forms as the turn routes:
+
+- `GET /api/runner/{contextKey}/orchestrator-chat/follow-ups` answers
+  `{ contextKey, items }`, oldest first.
+- `POST /api/runner/{contextKey}/orchestrator-chat/follow-ups` takes the
+  turn send body and validates it like `POST .../turns` (public-demo
+  admission, envelope scope). It answers `200` with
+  `{ contextKey, item, startedTurnId }`. When no turn of the context runs,
+  the queue goes out at once and `startedTurnId` names the new turn, so a
+  message is never left waiting for a turn that already ended. Empty text
+  answers `400`; a full queue answers `409`.
+- `PUT /api/runner/{contextKey}/orchestrator-chat/follow-ups/{id}` takes
+  `{ text }` and answers the edited item.
+- `DELETE /api/runner/{contextKey}/orchestrator-chat/follow-ups/{id}`
+  removes a message before it is sent and answers `204`.
+- `POST /api/runner/{contextKey}/orchestrator-chat/follow-ups/{id}/send-now`
+  answers `202` with `{ contextKey, turnId, status, stoppedTurnId }`.
+
+Edit, remove and Send now answer `404` when the message was already sent
+or removed.
+
+When a turn ends with `turn.finished` or `turn.stopped`,
+`OrchestratorChatTurnService` takes every queued message of the context and
+starts one next turn: the texts joined by blank lines, all attachments, and
+the latest message's model, thinking level, navigation context and context
+envelope. A `turn.failed` leaves the queue as it is; the user removes the
+messages or sends one now. Host shutdown stops running turns without
+starting follow-ups; the stored queue waits for the next turn end, a new
+queued message or Send now.
+
+Send now stops the running turn through the CH-1 stop path (5 s wait),
+which stores the partial answer as that turn's reply. It then starts one
+turn whose text holds the stopped turn's answer text, its finished steps
+(`step.completed` labels, failed ones marked), the other messages still
+queued for the context and the chosen message, in that order. The stopped
+turn starts no follow-up turn of its own: Send now consumes the whole
+queue. The transcript therefore shows the stopped turn with its partial
+answer followed by the Send now turn. Without a running turn, Send now
+sends the queue with the chosen message last.
+
+The side sheet's composer side (input while a turn runs, the queued list
+and its edit, remove and Send now controls) needs `coding-agent-chat`
+0.6.0 (`allowInputWhilePending`, `followUpQueued`, `followUpEdited`,
+`followUpRemoved`, `followUpSendNow`, `queuedFollowUp` as a list).
+
 ## Execution Location and Checkout Context
 
 ### Chat execution readiness

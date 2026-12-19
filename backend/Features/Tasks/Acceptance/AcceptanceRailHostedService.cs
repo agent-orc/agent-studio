@@ -48,6 +48,7 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
     private readonly ProjectSettingsService? _projectSettings;
     private readonly StudioDecisionStore? _decisionRecords;
     private readonly IServiceProvider? _services;
+    private readonly AcceptanceTeamDecisions? _teamAcceptance;
     private readonly IntegrationGenerationReconcileSweep? _generationReconcile;
     private readonly AttemptAuthorityService? _attemptAuthority;
     private readonly TaskIntegrationStatusService _integrationStatus;
@@ -91,7 +92,8 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
         AgentStudio.Registry.OrchestratorDefaultsProvider? orchestratorDefaults = null,
         ProjectSettingsService? projectSettings = null,
         StudioDecisionStore? decisionRecords = null,
-        IServiceProvider? services = null)
+        IServiceProvider? services = null,
+        AcceptanceTeamDecisions? teamAcceptance = null)
     {
         _decisions = decisions ?? AiOperatorDecisionGateway.ForTestHost(configuration);
         _orchestratorDefaults = orchestratorDefaults;
@@ -99,6 +101,7 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
         _projectSettings = projectSettings;
         _decisionRecords = decisionRecords;
         _services = services;
+        _teamAcceptance = teamAcceptance;
         _generationReconcile = generationReconcile;
         _attemptAuthority = attemptAuthority;
         _integrationStatus = integrationStatus;
@@ -152,6 +155,11 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
     private async Task<AcceptanceRailSnapshot> RunCoreAsync(CancellationToken ct)
     {
         var options = AcceptanceRailOptions.FromConfiguration(_configuration);
+        try { _teamAcceptance?.ReconcilePending(); }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Team acceptance reconciliation failed.");
+        }
         var allJobs = _scanner.ScanAllAutomationJobs();
         foreach (var ready in allJobs.Where(job => job.State == TaskStates.Ready))
             ReconcileReadyBounce(ready);
@@ -327,6 +335,7 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
             tally.Held++;
             _logger.LogInformation("acceptance-rail-held project={Project} job={JobId} reason={Reason}",
                 job.ProjectName, job.Id, decision.Reason);
+            if (_teamAcceptance is not null) await _teamAcceptance.ConsiderAsync(job, decision.Reason, ct);
             return;
         }
         if (decision.Reason == AcceptanceRailReasons.DeliveryChainOwned)
@@ -349,6 +358,7 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
                 tally.BounceDeferred++;
             }
             tally.Held++;
+            if (_teamAcceptance is not null) await _teamAcceptance.ConsiderAsync(job, decision.Reason, ct);
             return;
         }
 
@@ -369,6 +379,7 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
                 tally.Held++;
                 _logger.LogInformation("acceptance-rail-held project={Project} job={JobId} reason={Reason}",
                     job.ProjectName, job.Id, refusal);
+                if (_teamAcceptance is not null) await _teamAcceptance.ConsiderAsync(job, refusal, ct);
             }
             return;
         }
@@ -383,6 +394,8 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
             && !AcceptanceRailAttemptPolicy.ShouldAttempt(fingerprint, LastRefusal(job)))
         {
             tally.Suppressed++;
+            if (decision.Action == AcceptanceRailAction.Accept && _teamAcceptance is not null)
+                await _teamAcceptance.ConsiderAsync(job, decision.Reason, ct);
             return;
         }
 
@@ -397,7 +410,11 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
                         job.ProjectName, job.Id, refusal);
                     tally.Failed++;
                     RememberRefusal(job, fingerprint);
+                    if (_teamAcceptance is not null) await _teamAcceptance.ConsiderAsync(job, refusal, ct);
                 }
+                break;
+            case AcceptanceRailAction.Ignore:
+                if (_teamAcceptance is not null) await _teamAcceptance.ConsiderAsync(job, decision.Reason, ct);
                 break;
             case AcceptanceRailAction.Requeue:
                 if (status is null) { tally.Failed++; RememberRefusal(job, fingerprint); break; }
@@ -594,7 +611,9 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
                 current.Id, TaskStates.Completed, current.WatchPath, ct,
                 cause: evidence is null ? TimelineActors.System : TaskIntegrationRecoveryService.AcceptanceRailSource,
                 reason: reason,
-                expectedSourceState: TaskStates.HumanReview, expectedSourceEnteredLaneAt: current.EnteredLaneAt,
+                expectedSourceState: TaskStates.HumanReview,
+                // The fallback was stamped above for legacy cards before staging the claim.
+                expectedSourceEnteredLaneAt: current.RecordedLaneEntryAt ?? current.EnteredLaneAt,
                 transitionCause: LaneChangeCauses.Accepted, transitionDetail: TaskIntegrationRecoveryService.AcceptanceRailSource,
                 automaticAcceptanceBy: acceptedBy,
                 operationId: evidence is null ? null : $"acceptance-rail:{generation}",

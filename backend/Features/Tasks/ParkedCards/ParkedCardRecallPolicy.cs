@@ -78,6 +78,9 @@ public static class ParkedCardRecallPolicy
             evaluation.Detail);
     }
 
+    internal static bool HasAutomaticCondition(ParkedBlockerRecord record)
+        => record.Condition.Kind == ParkedBlockerConditionKinds.GitAncestor || HasMachineRetryCondition(record);
+
     internal static bool HasMachineRetryCondition(ParkedBlockerRecord record)
         => record is { Lane: TaskStates.Escalated, BlockerType: HumanReviewEscalationCategories.Environmental,
             Cause: LaneChangeCauses.Escalated, CauseDetail: HumanReviewEscalationCategories.AutoReviewStranded,
