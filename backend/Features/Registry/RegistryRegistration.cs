@@ -12,6 +12,7 @@ internal static class RegistryRegistration
         // not yet load-bearing for the existing lane-folder code paths (F45c).
         registrations.AddSingleton<WorkspaceRegistry>();
         registrations.AddSingleton<ProjectRegistry>();
+        registrations.AddSingleton<ProjectCreationService>();
         registrationOrder.Add(220, () =>
         {
             registrations.AddHttpClient("github-project-provisioning", client => client.Timeout = TimeSpan.FromSeconds(30))

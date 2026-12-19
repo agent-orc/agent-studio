@@ -1,6 +1,10 @@
 AgentStudio.AdHoc.AdHocUsageRecorder | Singleton | AgentStudio.AdHoc.AdHocUsageRecorder
 AgentStudio.Analysis.RoadmapAlignmentReviewService | Singleton | AgentStudio.Analysis.RoadmapAlignmentReviewService
 AgentStudio.Analysis.SteeringDocsSummaryDriftService | Singleton | AgentStudio.Analysis.SteeringDocsSummaryDriftService
+AgentStudio.Benchmarks.BenchKitReader | Singleton | AgentStudio.Benchmarks.BenchKitReader
+AgentStudio.Benchmarks.BenchLimitEnforcer | Singleton | AgentStudio.Benchmarks.BenchLimitEnforcer
+AgentStudio.Benchmarks.BenchRunService | Singleton | AgentStudio.Benchmarks.BenchRunService
+AgentStudio.Benchmarks.BenchRunStore | Singleton | AgentStudio.Benchmarks.BenchRunStore
 AgentStudio.Bus.AgentMessageBusBridge | Singleton | AgentStudio.Bus.AgentMessageBusBridge
 AgentStudio.Bus.AgentMessageBusStore | Singleton | AgentStudio.Bus.AgentMessageBusStore
 AgentStudio.Bus.BusAggregationCache | Singleton | AgentStudio.Bus.BusAggregationCache
@@ -481,6 +485,7 @@ AgentStudio.Registry.IProvisioningCredentialSource | Singleton | AgentStudio.Reg
 AgentStudio.Registry.LocalFirstRunGitSetup | Singleton | AgentStudio.Registry.LocalFirstRunGitSetup
 AgentStudio.Registry.LocalFirstRunRepositoryProbe | Singleton | AgentStudio.Registry.LocalFirstRunRepositoryProbe
 AgentStudio.Registry.OrchestratorDefaultsProvider | Singleton | AgentStudio.Registry.OrchestratorDefaultsProvider
+AgentStudio.Registry.ProjectCreationService | Singleton | AgentStudio.Registry.ProjectCreationService
 AgentStudio.Registry.ProjectRegistry | Singleton | AgentStudio.Registry.ProjectRegistry
 AgentStudio.Registry.ProjectServerCheckoutService | Singleton | AgentStudio.Registry.ProjectServerCheckoutService
 AgentStudio.Registry.WorkspaceRegistry | Singleton | AgentStudio.Registry.WorkspaceRegistry

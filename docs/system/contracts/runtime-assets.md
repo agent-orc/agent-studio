@@ -1,6 +1,6 @@
 # Runtime asset compatibility
 
-[RuntimeAssetContracts](../../../contracts/TaskServer.Contracts/RuntimeAssetContracts.cs) lists the path pattern, reader role, source, revision rule, failure scope, readable format majors and reader capabilities for each governed family. Select the reader as well as the path. A project definition can come from the task worktree, a specified Git tree, or the Task Server's digest-approved host copy. Studio binds a named runbook step to the Git blob at the definition commit, and a capable deploy host checks its installed copy against that digest before starting the run. A built-in team member comes from the running Studio assembly.
+[RuntimeAssetContracts](../../../contracts/TaskServer.Contracts/RuntimeAssetContracts.cs) lists the path pattern, reader role, source, revision rule, failure scope, readable format majors and reader capabilities for each governed family. Select the reader as well as the path. A project definition can come from the task worktree, a specified Git tree, or the Task Server's digest-approved host copy. Studio binds a named runbook step to the Git blob at the definition commit, and a capable deploy host checks its installed copy against that digest before starting the run. A built-in team member comes from the running Studio assembly. Benchmark creation reads the manifest bytes from the resolved kit commit and checks their SHA-256 before provisioning the run (see [benchmark runs](bench-runs.md)).
 
 | Document | Readable form | Required semantics |
 | --- | --- | --- |

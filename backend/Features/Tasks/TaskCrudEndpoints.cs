@@ -1761,7 +1761,7 @@ public static partial class TaskCrudEndpoints
     /// pending has ended and does not. A runner may hold the lease under the
     /// card's key, task key or id, so each is read.
     /// </summary>
-    private static string? LiveRun(TaskInfo card, TaskRunnerService runner, RunLeaseService leases)
+    internal static string? LiveRun(TaskInfo card, TaskRunnerService runner, RunLeaseService leases)
     {
         if (runner.IsJobLive(card.Id, card.WatchPath)) return "local CLI run";
         return new[] { card.Key, card.TaskKey, card.Id }

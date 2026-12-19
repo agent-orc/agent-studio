@@ -167,6 +167,7 @@ public static class EndpointMapping
         app.MapStudioRevertProposalEndpoints();
         app.MapStudioVersionEndpoints();
         AgentStudio.Milestones.MilestoneEndpoints.MapMilestoneEndpoints(app);
+        AgentStudio.Benchmarks.BenchRunEndpoints.MapBenchRunEndpoints(app);
         AgentStudio.TeamMembers.DesignWalkEndpoints.MapDesignWalkEndpoints(app);
         AgentStudio.TeamMembers.ChangeImpactEndpoints.MapChangeImpactEndpoints(app);
         app.MapProjectProposalEndpoints();
