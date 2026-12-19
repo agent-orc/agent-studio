@@ -4,6 +4,7 @@ using System.Text.Json;
 using AgentStudio.Deploy;
 using AgentStudio.Registry;
 using AgentStudio.TeamMembers;
+using AgentStudio.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -17,6 +18,19 @@ namespace AgentStudio.Tests;
 /// </summary>
 public sealed partial class TeamMemberEndpointsTests
 {
+    [Fact]
+    public void Studio_deploy_knowledge_has_all_required_sections()
+    {
+        var knowledge = ReleaseKnowledgeFile.Read("agent-studio", RepositoryRoot.Find());
+
+        Assert.True(knowledge.Exists);
+        Assert.Null(knowledge.Error);
+        Assert.Null(knowledge.Hint);
+        Assert.Empty(knowledge.MissingSections);
+        Assert.Null(ReleaseKnowledgeFile.Refusal(knowledge.Content));
+        Assert.Contains("K3", knowledge.Content);
+    }
+
     [Fact]
     [Trait("Category", "MachineBound")]
     public async Task Release_manager_reads_the_projects_deploy_knowledge_and_names_itself_on_deploy_runs()
