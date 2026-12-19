@@ -2,14 +2,90 @@ using System.Text.Json;
 using AgentRunner;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Gates;
+using AgentStudio.Git;
+using AgentStudio.Prompts;
+using AgentStudio.Review;
+using AgentStudio.Tasks;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TestSupport;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
+using ProjectSettings = AgentStudio.Shared.ProjectSettings;
+using TaskInfo = AgentStudio.Shared.TaskInfo;
+using TaskModes = AgentStudio.Shared.TaskModes;
+using TaskStates = AgentStudio.Shared.TaskStates;
 
 namespace AgentRunner.Tests;
 
 public sealed partial class RemoteReviewWorkspaceTests : IDisposable
 {
+    [Fact]
+    public async Task Changed_node_library_spec_blocks_fast_review_when_its_assertion_fails()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        const string spec = "projects/library/src/conversation.spec.ts";
+        const string passing = "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\n"
+            + "test('shows first text', () => assert.equal('first', 'first'));\n";
+        await SeedOriginWithFilesAsync(new Dictionary<string, string>
+        {
+            ["package.json"] = """
+                {"name":"library-fixture","version":"1.0.0","type":"module",
+                 "scripts":{"build":"node --check projects/library/src/conversation.spec.ts",
+                            "test":"node --test projects/library/src/conversation.spec.ts"}}
+                """,
+            ["package-lock.json"] = """
+                {"name":"library-fixture","version":"1.0.0","lockfileVersion":3,
+                 "packages":{"":{"name":"library-fixture","version":"1.0.0"}}}
+                """,
+            [spec] = passing,
+        });
+        var seed = Path.Combine(_root, "seed");
+        const string resultRef = "refs/heads/task/new-failure";
+        await GitAsync(seed, "switch", "-c", "task/new-failure");
+        await File.WriteAllTextAsync(Path.Combine(seed, spec), passing.Replace("'first', 'first'", "'first', 'second'"));
+        await GitAsync(seed, "add", spec);
+        await GitAsync(seed, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "Failing spec");
+        var sha = (await GitAsync(seed, "rev-parse", "HEAD")).StdOut.Trim();
+        await GitAsync(seed, "push", "origin", "task/new-failure");
+        await GitAsync(seed, "switch", "main");
+
+        var folder = Path.Combine(_root, "task");
+        Directory.CreateDirectory(folder);
+        await File.WriteAllTextAsync(Path.Combine(folder, "prompt.md"), "Test the library conversation.");
+        var config = new ConfigurationBuilder().Build();
+        var summary = new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config);
+        var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance, summary);
+        var git = new GitService(NullLogger<GitService>.Instance, scanner, config);
+        var prompts = new RuntimePromptService(config, NullLogger<RuntimePromptService>.Instance);
+        var builder = new RemoteReviewPlanBuilder(new AspectRunnerService(prompts, NullLogger<AspectRunnerService>.Instance), config, git);
+        var plan = builder.Build(new TaskInfo
+        {
+            Id = "library", TaskKey = "library", ProjectName = "project", FolderPath = folder,
+            WatchPath = seed, State = TaskStates.AutoReview, Mode = TaskModes.Coding,
+        }, seed, new ProjectSettings(), "main", sha, [spec], resultRef);
+        var commands = plan.Commands.Where(command => command.Aspect == "build-tests").ToArray();
+        Assert.Contains(commands, command => command.Arguments.Contains("npm run build"));
+        var testCommand = Assert.Single(commands, command => command.Arguments.Contains("npm test"));
+        var (workspace, subject) = Workspace("library-failure", sha, commands, 26231,
+            resultRef: resultRef, integrationRef: "refs/heads/main", preparation: plan.Preparation);
+        await workspace.PrepareAsync(null!, default);
+
+        var evidence = await workspace.ExecutePlanAsync(default);
+
+        Assert.Equal("ProductFailure", evidence.Outcome);
+        Assert.Equal("ProductFailure", ReviewReportDiagnosisPolicy.Normalize(Report(evidence, workspace), subject.Plan).Outcome);
+        var run = Assert.Single(evidence.Commands, item => item.StepId == testCommand.StepId
+            && item.Phase == "verification" && item.WorkspaceRole == "candidate");
+        Assert.Equal(1, run.ExitCode);
+        Assert.Equal(0, run.BaselineExitCode);
+        Assert.Contains("shows first text", run.NewFailures!);
+        var verdict = Assert.Single(evidence.Verdicts, item => item.EvidenceChecked?.Contains($"command:{testCommand.StepId}", StringComparison.Ordinal) == true);
+        Assert.Equal("block", verdict.Status);
+        Assert.Equal(DeliveryFailureDiagnosis.Product, verdict.Classification);
+        Assert.Contains("shows first text", verdict.Summary);
+    }
+
     [Fact]
     public async Task Verify_definition_message_example_reaches_review_verdict_without_parsed_summary()
     {
