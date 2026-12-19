@@ -161,6 +161,14 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
         };
     }
 
+    internal IReadOnlyList<StudioDecisionRecord> PendingCardAcceptances() =>
+        ReadWhere("""
+            $key = '' AND EXISTS (SELECT 1 FROM decision_steps s WHERE s.id = d.id
+                AND json_type(s.body, '$.acceptanceGrounds') = 'object')
+            AND NOT EXISTS (SELECT 1 FROM decision_steps s WHERE s.id = d.id
+                AND json_extract(s.body, '$.kind') IN ('acceptance-applied', 'acceptance-human-outcome', 'acceptance-superseded'))
+            """, "");
+
     internal IReadOnlyList<StudioDecisionRecord> ListCiting(string kind, string key, string? project) =>
         ReadWhere("""
             EXISTS (SELECT 1 FROM decision_citations c WHERE c.id = d.id

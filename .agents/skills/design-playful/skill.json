@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "id": "design/playful",
+  "version": "1.0.0",
+  "kind": "area-best-practice",
+  "ownerRoleId": "design-lead",
+  "roles": [
+    "design-lead"
+  ],
+  "triggers": {
+    "anyOf": [
+      {
+        "paths": [
+          "**/*.html",
+          "**/*.css",
+          "**/*.scss",
+          "docs/design/**"
+        ]
+      }
+    ],
+    "modes": [
+      "coding",
+      "concept"
+    ]
+  },
+  "deliveryFiles": [
+    "references/check.html"
+  ]
+}

@@ -197,7 +197,7 @@ public sealed partial class TeamDecisionCoordinator : ITeamChatDecisionCoordinat
             if (!always && second is null && first?.IsSensitive == true) second = Opinion();
             var opinion = second is null ? null : await second.ConfigureAwait(false);
             if (first is null) return (null, null);
-            if (opinion is null) return (first, First);
+            if (opinion is null) return _plan.RequireAgreement ? (null, null) : (first, First);
 
             var agree = opinion.Outcome == first.Outcome;
             Write(Comparison, agree ? first.Outcome : null, agree
@@ -205,6 +205,7 @@ public sealed partial class TeamDecisionCoordinator : ITeamChatDecisionCoordinat
                 : $"First verdict '{first.Outcome}' and second opinion '{opinion.Outcome}' differ.", [],
                 comparison: agree ? "agree" : "split");
             if (agree) return (first, First);
+            if (_plan.RequireAgreement) return (null, null);
 
             var deciders = new List<string>();
             if (_plan.DisputeDecider is { } decider) deciders.Add(decider);
@@ -311,6 +312,9 @@ public sealed partial class TeamDecisionCoordinator : ITeamChatDecisionCoordinat
                     TeamDecisionRight.OwnerOnly => "The team reserves this decision for the owner.",
                     TeamDecisionRight.UpwardOnly when _steps.ContainsKey(Proposal) =>
                         "No member above the proposer could decide. The decision goes to the owner.",
+                    _ when _plan.RequireAgreement && _steps.ContainsKey(Comparison) =>
+                        "The two acceptance verdicts differ. The decision goes to the owner.",
+                    _ when _plan.RequireAgreement => "Both acceptance verdicts are required. The decision goes to the owner.",
                     _ when _steps.ContainsKey(Comparison) => "No third member could settle the split. The decision goes to the owner.",
                     _ => "The deciding member was unavailable. The decision goes to the owner.",
                 };
@@ -320,7 +324,7 @@ public sealed partial class TeamDecisionCoordinator : ITeamChatDecisionCoordinat
 
             var final = Step(Outcome, verdict.Outcome,
                 $"Decided by {verdict.MemberId} as {RoleName(role!).Replace('-', ' ')}: {verdict.Reason}", [],
-                _request.Shadow ? StudioDecisionStatuses.Open : StudioDecisionStatuses.Decided, verdict.MemberId) with { RuleId = verdict.RuleId };
+                _request.Shadow || _plan.AwaitApplication ? StudioDecisionStatuses.Open : StudioDecisionStatuses.Decided, verdict.MemberId) with { RuleId = verdict.RuleId };
             var result = new TeamDecisionResult(TeamDecisionOutcomes.Decided, verdict.Outcome, verdict.MemberId, final);
             if (_request.Shadow || effect is null) return Settle(final, result, members, null);
 
