@@ -11,7 +11,7 @@ namespace AgentRunner.Tests;
 
 public sealed class RunTargetPreviewZoneTests : IDisposable
 {
-    private const string Address = "https://agt-5172-demo.agent-orchestrator.dev";
+    private const string Address = "https://demo-v1.omgai.dev";
     private readonly TempWorkspace _workspace = new("run-target-preview");
     private readonly FakeRunTargetDocker _docker = new();
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 12, 19, 8, 0, 0, TimeSpan.Zero));
@@ -34,7 +34,7 @@ public sealed class RunTargetPreviewZoneTests : IDisposable
             _clock, (_, _) => Task.CompletedTask, _log.Add);
         _zone = new RunTargetPreviewZone(_docker, _store, _reconciler, settings,
             new RunTargetPreviewBuilder(RunTargetPreviewBuilder.DefaultBuildImage, settings.EdgeImage, ExecuteAsync),
-            "agent-orchestrator.dev", "cloudflare", (_, _) => Task.CompletedTask, _log.Add);
+            "omgai.dev", "cloudflare", (_, _) => Task.CompletedTask, _log.Add);
         _docker.ProbeOverride = url =>
         {
             var domain = new Uri(url).Host;
@@ -101,7 +101,7 @@ public sealed class RunTargetPreviewZoneTests : IDisposable
     public async Task Multiple_previews_have_independent_routes_and_networks()
     {
         var first = await JobAsync("container");
-        var second = first with { CardKey = "agt-5173", Address = "https://agt-5173-demo.agent-orchestrator.dev" };
+        var second = first with { CardKey = "agt-5173", Address = "https://demo-v2.omgai.dev" };
         Assert.True((await _zone.DeployAsync(first, CancellationToken.None)).Healthy);
         Assert.True((await _zone.DeployAsync(second, CancellationToken.None)).Healthy);
         var states = _store.Load().Previews;

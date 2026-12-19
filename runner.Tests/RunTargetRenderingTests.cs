@@ -330,9 +330,9 @@ public sealed class RunTargetRenderingTests
 
         Assert.True(RunTargetNames.IsDigest(options.Reconciler.EdgeImage));
         Assert.Null(options.Preview);
-        var preview = RunTargetOptions.From(runner, name => name == "Preview__BaseDomain" ? "agent-orchestrator.dev" : null).Preview;
+        var preview = RunTargetOptions.From(runner, name => name == "Preview__BaseDomain" ? "omgai.dev" : null).Preview;
         Assert.NotNull(preview);
-        Assert.Equal("agent-orchestrator.dev", preview.BaseDomain);
+        Assert.Equal("omgai.dev", preview.BaseDomain);
         Assert.Equal("cloudflare", preview.EdgeMode);
         Assert.True(RunTargetNames.IsDigest(preview.BuildImage));
         Assert.Throws<ArgumentException>(() => RunTargetOptions.From(runner,

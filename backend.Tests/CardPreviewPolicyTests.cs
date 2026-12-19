@@ -15,6 +15,8 @@ public sealed class CardPreviewPolicyTests
     {
         Assert.Equal("https://agt-3180-web-project-a9dbeb247f0b.preview.internal",
             CardPreviewPolicy.Address("AGT-3180", "Web Project", "preview.internal"));
+        Assert.Equal("https://agt-3180-web-project-a9dbeb247f0b.omgai.dev",
+            CardPreviewPolicy.Address("AGT-3180", "Web Project", "omgai.dev"));
         Assert.NotEqual(CardPreviewPolicy.Address("AGT-3180", "web-project", "preview.internal"),
             CardPreviewPolicy.Address("AGT-3181", "web-project", "preview.internal"));
         Assert.NotEqual(CardPreviewPolicy.Address("a-b", "c", "preview.internal"),
