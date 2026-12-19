@@ -106,6 +106,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Brief check before Ready: trigger, pickup hold, verdict and fail-open rules, model setting, run anyway and skip, evaluation endpoint (AGT-4727) | [system/contracts/brief-check.md](../system/contracts/brief-check.md) |
 | Manual Windows TPM and macOS Secure Enclave probe | [operator-elevated-session/hardware-probe.md](../operator-elevated-session/hardware-probe.md) |
 | Library release commands and branches | [operations/setup/library-releases.md](../operations/setup/library-releases.md) |
+| Offline explainer video tools in the work image, voice models, smoke test and size comparison | [operations/setup/images/work-container-media.md](../operations/setup/images/work-container-media.md) |
 | Product installer for Windows and Linux (for published releases; none exists yet) | [operations/setup/install.md](../operations/setup/install.md) |
 | Hosted app database binding, retained volumes, scheduled backups and restore (IP-D5 option A) | [operations/hosted-data/](../operations/hosted-data/README.md) |
 | Managed PostgreSQL databases for hosted apps: project.yml `databases`, run-zone provisioning, generated credentials, retention and owner deletion (IP-D5 option B, AGT-3877); backups, restore runbook, liveness, size and connection metrics (AGT-3878) | [operations/managed-databases/](../operations/managed-databases/README.md) |
