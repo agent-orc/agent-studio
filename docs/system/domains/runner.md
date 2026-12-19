@@ -9,6 +9,32 @@ compares the role's commit and image with Stable. An idle role still uses the
 host release watchdog's grace period. A fresh heartbeat reporting the expected
 commit and image clears the attention fact.
 
+## GitHub workflow delivery
+
+The Studio GitHub App has no workflows permission. Coding prompts require any
+proposed change under `.github/workflows/` to be recorded as a unified diff and
+reason in `JOB_RESULTS_DIR/status.md` under `## Owner step`. The detached runner
+checks committed, staged and working-tree paths before delivery and issues one
+feedback turn in the same attempt. Remaining workflow edits cause a blocked
+completion naming the paths. The optional `workflowDeliveryFailure` execution
+raw fact classifies the outcome as `ExplicitAgentBlocker` and survives completion
+replay. The feedback and blocker are retained in run logs and in
+`workflow-delivery-feedback.md`. A blocked attempt has no result delivery ref.
+The Owner proposal is copied into the card results as `owner-step.md`. An
+already-exported terminal container result uses the same refusal decision.
+Its closed execution boundary cannot launch another host CLI, so remaining
+workflow changes produce a blocker and are retained as an Owner proposal.
+
+Teardown, including salvage and quarantine, preserves workflow proposals in
+`workflow-owner-step.md` before restoring those paths to the run base. The
+runner captures the staged and working-tree versions using a private Git index
+where needed, keeps distinct proposals across retries, and retains the checkout
+if the complete proposal cannot be written. The
+runner may secure the remaining work, including on blocked attempts. New
+workflow-bearing commit history is collapsed onto the run base so the push
+does not contain forbidden commits. Only the Owner or operator applies the
+proposed workflow diff. Local repository mirrors use the same guard.
+
 ## Antigravity execution
 
 Coding and review runners advertise `cli-execution:gemini` when `agy --version`
@@ -1379,6 +1405,20 @@ last healthy job's snapshot. A rollback restores that earlier snapshot even
 if the declaration changed since approval. The legacy `deploy-loop` never claims an
 edge job. Studio writes a project's deploy state and the host's domain claims
 only when they changed.
+
+When the run-target service has `Preview__BaseDomain` set, it also polls
+`POST /api/deploy/jobs/claim` with `previewOnly: true` after reconciling apps,
+renews preview leases through the normal deploy queue and uses the same report
+route. All edge changes run in the daemon's serialized cycle. Preview state
+is stored alongside app state, with each card's checkout, compose file and
+capture under `<RUN_TARGET_STATE_DIR>/previews/<preview-key>/`. The reconciler
+includes preview routes when rendering Caddy and reattaches preview app networks
+when the edge restarts. Preview containers use Docker restart supervision
+through their bounded lifetime, including after a Docker daemon restart. The
+host persists cleanup intent before deployment,
+retries unfinished teardown after restart and confirms removal only after
+Docker and file cleanup succeed. See [preview setup](../../operations/setup/networked-deploy.md#enable-card-previews-on-a-run-target-host)
+for build, browser, DNS and TLS configuration.
 
 For a deployment with `runtimeIdentity: true`, desired state includes the
 flag and an empty `secretRefs` list. On startup and after half the token

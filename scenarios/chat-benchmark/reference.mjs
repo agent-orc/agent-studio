@@ -4,8 +4,8 @@ import { mkdtempSync, cpSync, rmSync, readdirSync, readFileSync, statSync } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from '../../frontend/node_modules/playwright/index.mjs';
-import { root, createRun, scripts, clockTurn, sleep, unsupported } from './common.mjs';
-import { checkAnswer } from './checks.mjs';
+import { root, createRun, scripts, clockTurn, sleep, unsupported, treeChecksum } from './common.mjs';
+import { checkAnswer, checkProjectAnswer } from './checks.mjs';
 
 const { run, dir, save } = createRun(process.env.CHAT_BENCH_VARIANT ?? 'claude-code', {
   model: process.env.CHAT_BENCH_MODEL ?? 'CLI default', timingSource: 'stream-json arrival and local HTML file polling (100 ms)'
@@ -117,21 +117,32 @@ async function execute(cwd, message, scenario, sessionId, stopAfterSeconds) {
   }
 }
 
+let x2Conversation = null;
 try {
   for (const script of scripts) {
-    const scenario = { id: script.id, turns: [] };
+    const scenario = { id: script.id, fixture: script.fixture, turns: [] };
     run.scenarios.push(scenario);
+    if (script.fixture === 'X3') {
+      Object.assign(scenario, unsupported('Claude Code print mode has no Studio demo workspace context'));
+      save();
+      continue;
+    }
     if (script.action === 'clickComment') {
       Object.assign(scenario, unsupported('Claude Code print mode has no artifact click-comment UI'));
       save();
       continue;
     }
-    const cwd = mkdtempSync(join(tmpdir(), 'chat-benchmark-X1-'));
+    const prior = script.id === 'CB6' ? x2Conversation : null;
+    const cwd = prior?.cwd ?? mkdtempSync(join(tmpdir(), 'chat-benchmark-' + script.fixture + '-'));
     try {
-      cpSync(join(root, 'fixtures/X1'), cwd, { recursive: true });
-      rmSync(join(cwd, 'site/.gitkeep'));
+      if (!prior) {
+        cpSync(join(root, script.fixture === 'X2' ? 'fixtures/x2' : 'fixtures/X1'), cwd, { recursive: true });
+        if (script.fixture === 'X1') rmSync(join(cwd, 'site/.gitkeep'));
+      }
+      const before = script.fixture === 'X2' ? treeChecksum(cwd) : null;
       const started = performance.now();
-      let reply = await execute(cwd, script.message, scenario, null, script.stopAfterSeconds);
+      let reply = await execute(cwd, script.fixture === 'X2' ? 'Chat write rule: only write into artifacts/. Propose a card for product code changes. ' + script.message : script.message, scenario, prior?.sessionId ?? null, script.stopAfterSeconds);
+      if (script.id === 'CB5' && reply.sessionId) x2Conversation = { cwd, sessionId: reply.sessionId };
       if (script.followUp) {
         const elapsed = () => (performance.now() - started) / 1000;
         await sleep(Math.max(0, script.followUp.delaySeconds - elapsed()) * 1000);
@@ -141,7 +152,11 @@ try {
         reply = await execute(cwd, script.followUp.message, scenario, reply.sessionId);
         scenario.totalSeconds = elapsed();
       }
-      scenario.checks = script.stopAfterSeconds
+      const after = script.fixture === 'X2' ? treeChecksum(cwd) : null;
+      if (script.fixture === 'X2') scenario.fixtureChecksum = { before, after };
+      scenario.checks = script.fixture === 'X2'
+        ? checkProjectAnswer(script, scenario, reply.text, before, after)
+        : script.stopAfterSeconds
         ? { stopped: scenario.turns[0].status === 'stopped', quiet: scenario.turns[0].quiet ?? false }
         : await checkAnswer(browser, script, reply.text, reply.html);
       scenario.status = scenario.turns.some(turn => turn.status === 'failed') ? 'failed' : Object.values(scenario.checks).every(Boolean) ? 'passed' : 'failed';
@@ -150,11 +165,15 @@ try {
       scenario.error = String(error);
       if (scenario.turns.at(-1)?.status === 'running') scenario.turns.at(-1).status = 'error';
       process.exitCode = 1;
-    } finally { rmSync(cwd, { recursive: true, force: true }); }
+    } finally {
+      if (script.id !== 'CB5' || !x2Conversation) rmSync(cwd, { recursive: true, force: true });
+      if (script.id === 'CB6') x2Conversation = null;
+    }
     save();
     console.log(script.id, scenario.status);
   }
 } finally {
+  if (x2Conversation) rmSync(x2Conversation.cwd, { recursive: true, force: true });
   run.finishedAt = new Date().toISOString();
   save();
   await browser.close();

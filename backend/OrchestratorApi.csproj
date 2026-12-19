@@ -164,12 +164,13 @@
     <Content Include="..\prompts\runtime\*.md" Link="prompts\runtime\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\prompts\runtime\*.md.meta.json" Link="prompts\runtime\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\build-manifest.json" Link="build-manifest.json" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\build-manifest.json')" />
-    <EmbeddedResource Include="../.agents/skills/studio-angular/skill.json;../.agents/skills/studio-angular/SKILL.md"
-                      LogicalName="RoleSkills.studio-angular.%(Filename)%(Extension)" />
-    <EmbeddedResource Include="../.agents/skills/studio-dotnet/skill.json;../.agents/skills/studio-dotnet/SKILL.md"
-                      LogicalName="RoleSkills.studio-dotnet.%(Filename)%(Extension)" />
-    <EmbeddedResource Include="../.agents/skills/studio-design/skill.json;../.agents/skills/studio-design/SKILL.md"
-                      LogicalName="RoleSkills.studio-design.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../.agents/skills/studio-angular/**/*"
+                      LogicalName="RoleSkills.studio-angular.%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../.agents/skills/studio-dotnet/**/*"
+                      LogicalName="RoleSkills.studio-dotnet.%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../.agents/skills/studio-design/**/*"
+                      LogicalName="RoleSkills.studio-design.%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../docs/quality/design/studio-design-rules.md" LogicalName="RoleSkills.DesignRules" />
     <EmbeddedResource Include="Policies/prompt-rules/*.md"
                       LogicalName="backend/Policies/prompt-rules/%(Filename)%(Extension)" />
     <EmbeddedResource Include="Policies\model-routing-policy.v1.json" />
@@ -200,4 +201,21 @@
   <ItemGroup>
     <ProjectReference Include="../orchestration-decisions/Orchestration.Decisions.csproj" />
   </ItemGroup>
+  <!-- The generated skill and rule source are shipped together. Record the file commit
+       when the build has Git history, and the source snapshot commit in packaged builds. -->
+  <Target Name="CaptureDesignRuleRevision" BeforeTargets="GetAssemblyAttributes" DependsOnTargets="InitializeSourceControlInformation">
+    <Exec Command="git log -1 --format=%H -- docs/quality/design/studio-design-rules.md"
+          WorkingDirectory="$(MSBuildProjectDirectory)/.." ConsoleToMSBuild="true"
+          IgnoreExitCode="true" StandardOutputImportance="Low" StandardErrorImportance="Low"
+          Condition="Exists('$(MSBuildProjectDirectory)/../.git')">
+      <Output TaskParameter="ConsoleOutput" PropertyName="DesignRuleRevision" />
+      <Output TaskParameter="ExitCode" PropertyName="DesignRuleGitExitCode" />
+    </Exec>
+    <PropertyGroup>
+      <DesignRuleRevision Condition="'$(DesignRuleRevision)' == '' Or '$(DesignRuleGitExitCode)' != '0'">$(SourceRevisionId)</DesignRuleRevision>
+    </PropertyGroup>
+    <ItemGroup>
+      <AssemblyMetadata Include="StudioDesignRuleRevision" Value="$(DesignRuleRevision)" />
+    </ItemGroup>
+  </Target>
 </Project>

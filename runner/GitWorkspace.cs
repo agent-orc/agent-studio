@@ -1399,6 +1399,7 @@ public sealed partial class GitWorkspace
                     new InvalidOperationException($"Unresolved integration conflict in {file}; worktree retained."));
         }
 
+        await PreserveWorkflowOwnerStepAsync(ct);
         var reportPathsEnabled = UsesLegacyRepositoryReports();
         if (reportPathsEnabled)
         {
@@ -1466,7 +1467,10 @@ public sealed partial class GitWorkspace
             }
         }
 
-        var mustPublishFence = hasWork || HasFencedGeneration || quarantine;
+        // A refused workflow delivery only secures remaining work. A clean
+        // blocked attempt needs no remote ref.
+        var skipDeliveryRef = WorkflowDeliveryBlocked && !immutableRefRequired;
+        var mustPublishFence = hasWork || (HasFencedGeneration && !skipDeliveryRef) || quarantine;
         if (mustPublishFence)
         {
             try
@@ -1500,7 +1504,7 @@ public sealed partial class GitWorkspace
 
         string? immutableResultRef = null;
         string? immutableResultFailure = null;
-        if (!quarantine && !string.IsNullOrWhiteSpace(sourceRunAttemptId))
+        if (!quarantine && !skipDeliveryRef && !string.IsNullOrWhiteSpace(sourceRunAttemptId))
         {
             var candidateRef = _fencingToken.HasValue
                 ? FencedGitRefs.ImmutableResult(

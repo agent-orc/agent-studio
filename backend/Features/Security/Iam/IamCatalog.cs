@@ -46,6 +46,7 @@ public static class IamPermissions
     /// <summary>AGT-4761: create Dossier drafts, publish their pages, set their fields and move their status.</summary>
     public const string ProjectDossiersWrite = "project.dossiers.write";
     public const string ProjectSettingsWrite = "project.settings.write";
+    public const string ProjectHostedGitCreate = "project.hosted-git.create";
     public const string ProjectPipelineWrite = "project.pipeline.write";
 
     public const string MagazineRead = "magazine.read";
@@ -87,6 +88,7 @@ public static class IamPermissions
         new(ProjectDossiersWrite, PermissionLevel.Project,
             "Create Dossier drafts, publish their pages, set kind, area, tags, title and summary, and move their status with a reason."),
         new(ProjectSettingsWrite, PermissionLevel.Project, "Change project settings, pipeline, checkout, and URLs."),
+        new(ProjectHostedGitCreate, PermissionLevel.Project, "Create a hosted repository and push its setup branches."),
         new(ProjectPipelineWrite, PermissionLevel.Project, "Change one pipeline step override of a project: enabled, mode, and model."),
         new(MagazineRead, PermissionLevel.Project,
             "Read magazine articles: a project's where the project is visible, a workspace's where one of its projects is, the installation's with a workspace binding."),
@@ -171,7 +173,7 @@ public static class IamRoles
     [
         .. DeveloperSet,
         IamPermissions.WorkspaceSettingsWrite, IamPermissions.WorkspaceOperate, IamPermissions.ProjectCardsOverride,
-        IamPermissions.ProjectSettingsWrite, IamPermissions.ProjectPipelineWrite, IamPermissions.EnvironmentProductionDeploy,
+        IamPermissions.ProjectSettingsWrite, IamPermissions.ProjectHostedGitCreate, IamPermissions.ProjectPipelineWrite, IamPermissions.EnvironmentProductionDeploy,
         IamPermissions.EnvironmentProductionDeployApprove, IamPermissions.SecretsWrite,
     ];
 
@@ -190,7 +192,7 @@ public static class IamRoles
     private static readonly string[] OperatorAgentSet =
     [
         IamPermissions.WorkspaceRead, IamPermissions.ProjectRead, IamPermissions.ProjectCardsWrite,
-        IamPermissions.ProjectRunsOperate, IamPermissions.ProjectPipelineWrite, IamPermissions.WorkspaceOperate,
+        IamPermissions.ProjectRunsOperate, IamPermissions.ProjectPipelineWrite, IamPermissions.ProjectHostedGitCreate, IamPermissions.WorkspaceOperate,
         IamPermissions.EnvironmentDeploy, IamPermissions.SecurityPostureRead,
         IamPermissions.MagazineRead, IamPermissions.MagazineWrite, IamPermissions.ProjectDossiersWrite,
     ];

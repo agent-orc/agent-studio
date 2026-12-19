@@ -797,6 +797,28 @@ public partial class ProjectSettingsService
         _logger.LogInformation("Integration branch set to {Branch} for project {Project}", value, projectName);
     }
 
+    internal void ConfigureHostedRepository(string projectName, string integrationBranch)
+    {
+        EnsureLoaded();
+        lock (_lock)
+        {
+            var key = ResolveAliasLocked(projectName);
+            var prior = _cache.GetValueOrDefault(key);
+            _cache[key] = (prior ?? new ProjectSettings()) with
+            {
+                IntegrationBranch = integrationBranch,
+                RepositoryVisibility = ReviewRepositoryAccessPolicy.PrivateVisibility,
+            };
+            try { Persist(requireDurability: true); }
+            catch
+            {
+                if (prior is null) _cache.Remove(key);
+                else _cache[key] = prior;
+                throw;
+            }
+        }
+    }
+
     /// <summary>
     /// ADR-0052: sets how a finished task branch is folded back into the
     /// integration branch. Unknown values normalize to <c>direct-merge</c>.
@@ -1245,6 +1267,65 @@ public partial class ProjectSettingsService
         }
         _logger.LogInformation("Dispatch overlap window set to {Window} for project {Project}",
             normalized ?? $"default ({OverlapWindows.Default})", projectName);
+    }
+
+    public void SetAcceptanceRail(string projectName, bool enabled, int dailyCap)
+    {
+        if (dailyCap < 1) throw new ArgumentOutOfRangeException(nameof(dailyCap));
+        UpdateAcceptanceRail(projectName, current => current with
+        {
+            AcceptanceRailMayAccept = enabled,
+            AcceptanceRailDailyCap = dailyCap,
+        });
+    }
+
+    // Reserve durably before moving a card. An interrupted or uncertain move
+    // conservatively consumes its slot for the day.
+    internal string? ReserveAcceptanceRailSlot(string projectName, DateOnly day)
+    {
+        string? refusal = null;
+        UpdateAcceptanceRail(projectName, current =>
+        {
+            var used = current.AcceptanceRailUsageDay == day ? current.AcceptanceRailUsedToday : 0;
+            if (!current.AcceptanceRailMayAccept)
+                refusal = "Project automatic acceptance is off.";
+            else if (used >= current.AcceptanceRailDailyCap)
+                refusal = $"Daily acceptance cap of {current.AcceptanceRailDailyCap} reached (UTC).";
+            return refusal is not null ? current : current with
+            {
+                AcceptanceRailUsageDay = day,
+                AcceptanceRailUsedToday = used + 1,
+            };
+        });
+        return refusal;
+    }
+
+    internal void ReleaseAcceptanceRailSlot(string projectName, DateOnly day)
+        => UpdateAcceptanceRail(projectName, current => current.AcceptanceRailUsageDay == day
+            && current.AcceptanceRailUsedToday > 0
+            ? current with { AcceptanceRailUsedToday = current.AcceptanceRailUsedToday - 1 }
+            : current);
+
+    private void UpdateAcceptanceRail(string projectName, Func<ProjectSettings, ProjectSettings> update)
+    {
+        EnsureLoaded();
+        lock (_lock)
+        {
+            var key = ResolveAliasLocked(projectName);
+            var existed = _cache.TryGetValue(key, out var previous);
+            var current = previous ?? new ProjectSettings();
+            var updated = update(current);
+            if (updated == current) return;
+            _cache[key] = updated;
+            try { PersistStrict(); }
+            catch
+            {
+                if (existed) _cache[key] = current;
+                else _cache.Remove(key);
+                throw;
+            }
+            _version++;
+        }
     }
 
     public void SetAutonomyLevel(string projectName, int? level)

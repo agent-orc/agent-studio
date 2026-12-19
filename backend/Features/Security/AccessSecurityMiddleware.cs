@@ -163,6 +163,12 @@ public sealed class AccessSecurityMiddleware
             return;
         }
 
+        // Smart HTTP authenticates Git Basic credentials at its own protocol boundary.
+        if (context.GetEndpoint()?.Metadata.GetMetadata<AgentStudio.Git.GitProtocolEndpoint>() is not null)
+        {
+            await _next(context);
+            return;
+        }
         // Module fetches from a CSP-sandboxed document have an opaque origin
         // and omit Studio's SameSite session cookie. The URL capability grants
         // only a GET under the registered preview asset route.

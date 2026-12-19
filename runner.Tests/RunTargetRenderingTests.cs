@@ -329,6 +329,14 @@ public sealed class RunTargetRenderingTests
         var options = RunTargetOptions.From(runner, _ => null);
 
         Assert.True(RunTargetNames.IsDigest(options.Reconciler.EdgeImage));
+        Assert.Null(options.Preview);
+        var preview = RunTargetOptions.From(runner, name => name == "Preview__BaseDomain" ? "omgai.dev" : null).Preview;
+        Assert.NotNull(preview);
+        Assert.Equal("omgai.dev", preview.BaseDomain);
+        Assert.Equal("cloudflare", preview.EdgeMode);
+        Assert.True(RunTargetNames.IsDigest(preview.BuildImage));
+        Assert.Throws<ArgumentException>(() => RunTargetOptions.From(runner,
+            name => name == "Preview__BaseDomain" ? "bad/domain" : null));
         Assert.Equal("/run/agent-host/run-target-secrets", options.SecretRuntimeDirectory);
         Assert.Throws<ArgumentException>(() => RunTargetOptions.From(runner,
             name => name == "RUN_TARGET_EDGE_IMAGE" ? "caddy:2-alpine" : null));

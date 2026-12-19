@@ -245,6 +245,7 @@
 /api/projects/{projectId}/completed-lane/report	free	-	-	-
 /api/projects/{projectId}/delivery-claims	reachable	measured-zero	-	-
 /api/projects/{projectId}/server-checkout	free	-	-	-
+/api/projects/{projectName}/acceptance-rail	free	-	-	-
 /api/projects/{projectName}/architecture	free	-	-	-
 /api/projects/{projectName}/architecture/decisions/{id}	free	-	-	-
 /api/projects/{projectName}/areas	free	-	-	-
@@ -667,6 +668,7 @@
 /api/workspaces/{workspaceId}/quota	free	-	-	-
 /api/workspaces/{workspaceId}/quota/admission	free	-	-	-
 /api/workspaces/{workspaceId}/quota/audit	free	-	-	-
+/git/{workspace}/{project}.git/info/refs	free	-	-	-
 /healthz	free	-	-	-
 /healthz/container	free	-	-	-
 /healthz/drain	free	-	-	-

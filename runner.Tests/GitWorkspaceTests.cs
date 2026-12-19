@@ -18,6 +18,67 @@ public sealed class GitWorkspaceTests : IDisposable
         _workDir = Path.Combine(_root, "runner");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Teardown_preserves_workflow_proposal_and_pushes_remaining_work(bool committed)
+    {
+        await SeedOriginAsync();
+        var workspace = new GitWorkspace(PreflightOptions(), "WORKFLOW-SALVAGE", _ => { }, "PROJ-A", _origin,
+            sourceRunAttemptId: "run_workflow", fencingToken: 1);
+        await workspace.PrepareAsync(CancellationToken.None);
+        var workflows = Path.Combine(workspace.RepoPath, ".github", "workflows");
+        Directory.CreateDirectory(workflows);
+        await File.WriteAllTextAsync(Path.Combine(workflows, "ci.yml"), "name: proposed\n");
+        await File.WriteAllTextAsync(Path.Combine(workspace.RepoPath, "delivery.txt"), "keep");
+        if (committed)
+        {
+            await GitAsync(workspace.RepoPath, "add", "--all");
+            await GitAsync(workspace.RepoPath, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                "commit", "-m", "Agent workflow change");
+        }
+        var result = await workspace.TeardownAsync("Stopped", "run_workflow", CancellationToken.None);
+        Assert.NotNull(result.ResultSha);
+        var diff = await ProcessRunner.RunAsync("git", ["diff", "--name-only", workspace.BaseSha!, result.ResultSha!], _origin);
+        Assert.True(diff.Success, diff.StdErr);
+        Assert.Equal("delivery.txt", diff.StdOut.Trim());
+        var history = await ProcessRunner.RunAsync("git", ["log", "--format=%H", workspace.BaseSha! + ".." + result.ResultSha, "--", ".github/workflows/"], _origin);
+        Assert.True(history.Success, history.StdErr);
+        Assert.Empty(history.StdOut.Trim());
+        var report = Path.Combine(_workDir, "tasks", "WORKFLOW-SALVAGE", "results", "workflow-owner-step.md");
+        Assert.Contains("## Owner step", await File.ReadAllTextAsync(report));
+        Assert.Contains("+name: proposed", await File.ReadAllTextAsync(report));
+    }
+
+    [Fact]
+    public async Task Workflow_salvage_preserves_index_and_worktree_until_owner_artifact_is_written()
+    {
+        await SeedOriginAsync();
+        var workspace = new GitWorkspace(PreflightOptions(), "WORKFLOW-RETRY", _ => { }, "PROJ-A", _origin,
+            sourceRunAttemptId: "run_workflow_retry", fencingToken: 1);
+        await workspace.PrepareAsync(CancellationToken.None);
+        var file = Path.Combine(workspace.RepoPath, ".github", "workflows", "ci.yml");
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        await File.WriteAllTextAsync(file, "name: staged\n");
+        await GitAsync(workspace.RepoPath, "add", ".github/workflows/ci.yml");
+        await File.WriteAllTextAsync(file, "name: working\n");
+        var report = Path.Combine(_workDir, "tasks", "WORKFLOW-RETRY", "results", "workflow-owner-step.md");
+        Directory.CreateDirectory(report); // Prevent atomic replacement.
+
+        await Assert.ThrowsAsync<WorktreeSalvageException>(() =>
+            workspace.TeardownAsync("Stopped", "run_workflow_retry", CancellationToken.None));
+        Assert.Equal("name: working\n", await File.ReadAllTextAsync(file));
+        var staged = await ProcessRunner.RunAsync("git", ["show", ":.github/workflows/ci.yml"], workspace.RepoPath);
+        Assert.True(staged.Success, staged.StdErr);
+        Assert.Equal("name: staged", staged.StdOut.Trim());
+
+        Directory.Delete(report);
+        await workspace.TeardownAsync("Stopped", "run_workflow_retry", CancellationToken.None);
+        var proposal = await File.ReadAllTextAsync(report);
+        Assert.Contains("+name: staged", proposal);
+        Assert.Contains("+name: working", proposal);
+    }
+
     [SkippableFact]
     [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
     public async Task Stalled_fetch_times_out_without_blocking_another_project_and_aliases_share_the_gate()

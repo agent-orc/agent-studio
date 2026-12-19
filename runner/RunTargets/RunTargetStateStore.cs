@@ -84,9 +84,22 @@ public sealed class RunTargetAppState
     public List<string> CrashOutput { get; set; } = [];
 }
 
+/// <summary>Durable preview cleanup and routing state, independent of desired app environments.</summary>
+public sealed class RunTargetPreviewState
+{
+    public string Domain { get; set; } = "";
+    public string Edge { get; set; } = "cloudflare";
+    public int Port { get; set; }
+    public bool Routed { get; set; }
+    /// <summary>Set before publishing a route and cleared after Caddy confirms its removal.</summary>
+    public bool NeedsRouteRemoval { get; set; }
+    public bool Ready { get; set; }
+}
+
 public sealed class RunTargetHostState
 {
     public Dictionary<string, RunTargetAppState> Apps { get; set; } = new(StringComparer.Ordinal);
+    public Dictionary<string, RunTargetPreviewState> Previews { get; set; } = new(StringComparer.Ordinal);
 
     /// <summary>Revisions whose Docker teardown failed after they stopped being an app slot.</summary>
     public List<RunTargetSlot> PendingCleanup { get; set; } = [];
@@ -120,6 +133,7 @@ public sealed class RunTargetStateStore(string stateDirectory, Action<string>? l
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
     public string Directory { get; } = stateDirectory;
+    public string PreviewsDirectory => Path.Combine(Directory, "previews");
     public string AppsDirectory => Path.Combine(Directory, "apps");
     public string DatabasesDirectory => Path.Combine(Directory, "databases");
     public string EdgeDirectory => Path.Combine(Directory, "edge");

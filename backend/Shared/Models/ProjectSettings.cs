@@ -16,6 +16,11 @@ public sealed record StackedIntegrationQueueSettings(bool Enabled = true, int Wi
 
 public record ProjectSettings
 {
+    public bool AcceptanceRailMayAccept { get; init; }
+    public int AcceptanceRailDailyCap { get; init; } = 10;
+    public DateOnly? AcceptanceRailUsageDay { get; init; }
+    public int AcceptanceRailUsedToday { get; init; }
+
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, ReviewRouteCanary>? ReviewRouteCanaries { get; init; }
 

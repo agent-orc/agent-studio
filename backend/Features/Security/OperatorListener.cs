@@ -30,6 +30,11 @@ public static class OperatorListener
         return app.Use(async (context, next) =>
         {
             var endpoint = context.GetEndpoint();
+            if (endpoint?.Metadata.GetMetadata<AgentStudio.Git.GitProtocolEndpoint>() is not null)
+            {
+                await next();
+                return;
+            }
             var known = endpoint is not null && !RoutePermissionCatalog.IsMethodRejection(endpoint);
             var refusal = Decide(
                 context.Request.Method,

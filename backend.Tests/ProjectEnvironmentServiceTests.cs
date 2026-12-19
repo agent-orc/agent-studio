@@ -716,7 +716,8 @@ public sealed class ProjectEnvironmentServiceTests : IDisposable
         var (quota, workspaceId) = QuotaFor(factory, new AgentStudio.Quota.QuotaLimits(null, null, 1));
         var (service, repo, _) = Build(quota: quota);
         var commit = Git(repo, "rev-parse", "HEAD").Trim();
-        var spec = new PreviewJobSpec("demo", "agt-3180", commit, "preview-host",
+        Assert.True(QueueGateRelease(service, _artifact, commit));
+        var spec = new PreviewJobSpec("demo", "agt-3180", commit, "stage-host",
             "https://agt-3180.demo.preview.internal", "static", "/srv/agent-studio/previews/demo/agt-3180",
             ["npm run build"], ["TEST_DATA"], 8080)
         { SourceRepository = repo, SourceRef = commit, ArtifactPath = "dist" };
@@ -724,7 +725,7 @@ public sealed class ProjectEnvironmentServiceTests : IDisposable
         Assert.Equal("preview", queued.Kind);
         Assert.Equal(commit, queued.SourceCommit);
         Assert.Equal(["TEST_DATA"], queued.SecretRefs);
-        var claimed = service.Claim("preview-host")!;
+        var claimed = service.Claim("stage-host", previewOnly: true)!;
         Assert.Equal(queued.Id, claimed.Id);
         Assert.False(service.Report("demo", claimed.Id, new DeployReportRequest(claimed.LeaseToken!, true, "health-ok")));
         Assert.False(service.Report("demo", claimed.Id, new DeployReportRequest(claimed.LeaseToken!, true, "health-ok",
@@ -742,14 +743,25 @@ public sealed class ProjectEnvironmentServiceTests : IDisposable
         _clock.Advance(TimeSpan.FromMinutes(1));
         service.ReconcileHostingSlots();
         Assert.Equal(1, quota.Snapshot(workspaceId).Usage.HostingSlots);
+        var update = service.QueuePreview(spec);
+        var updateClaim = service.Claim("stage-host", previewOnly: true)!;
+        Assert.Equal(update.Id, updateClaim.Id);
+        Assert.True(service.Report("demo", update.Id, new(updateClaim.LeaseToken!, true, "screenshot-unavailable")));
+        var updated = service.PreviewJob("demo", update.Id)!;
+        Assert.Equal("healthy", updated.Status);
+        Assert.Equal("screenshot-unavailable", updated.Evidence);
+        Assert.Null(updated.ScreenshotUrl);
+        Assert.Null(service.PreviewScreenshotPath("demo", spec.CardKey));
+        Assert.Null(service.Claim("stage-host", previewOnly: true));
         var removal = service.QueuePreviewRemoval(spec);
         Assert.Empty(removal.SecretRefs);
-        var removalClaim = service.Claim("preview-host")!;
+        var removalClaim = service.Claim("stage-host", previewOnly: true)!;
         Assert.Equal(removal.Id, removalClaim.Id);
         Assert.True(service.Report("demo", removal.Id,
             new DeployReportRequest(removalClaim.LeaseToken!, true, "health-ok")));
         Assert.Null(service.PreviewScreenshotPath("demo", "agt-3180"));
         Assert.Equal(0, quota.Snapshot(workspaceId).Usage.HostingSlots);
+        Assert.Equal("standard", service.Claim("stage-host")!.Kind);
     }
 
     [Fact]
@@ -775,6 +787,7 @@ public sealed class ProjectEnvironmentServiceTests : IDisposable
         var removal = service.Claim("preview-host")!;
         Assert.True(service.Report("demo", removal.Id,
             new DeployReportRequest(removal.LeaseToken!, true, "health-ok")));
+        Assert.Null(service.PreviewScreenshotPath("demo", spec.CardKey));
         service.ReconcileHostingSlots();
         Assert.Equal(0, quota.Snapshot(workspaceId).Usage.HostingSlots);
     }

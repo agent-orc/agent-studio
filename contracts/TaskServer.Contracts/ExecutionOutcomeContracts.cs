@@ -123,7 +123,9 @@ public sealed record ExecutionRawFacts(
     IReadOnlyList<string>? ObservedModels = null,
     int ModelCapacityRetryAttempts = 0,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    string? SkillDeliveryFailure = null);
+    string? SkillDeliveryFailure = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? WorkflowDeliveryFailure = null);
 
 /// <summary>
 /// Safe provider refusal evidence. The request and raw response are deliberately
@@ -242,6 +244,9 @@ public static class ExecutionOutcomeAdapter
             return Decide(facts, ExecutionOutcomeKind.OperatorCancellation, OutcomeConfidence.High, null, infrastructure: true);
         if (facts.TransportState == ExecutionTransportState.Lost)
             return Decide(facts, ExecutionOutcomeKind.TransportLoss, OutcomeConfidence.High, null, infrastructure: true);
+        if (facts.AttemptKind == ExecutionAttemptKind.Coding && facts.WorkflowDeliveryFailure is { } workflowFailure)
+            return Decide(facts, ExecutionOutcomeKind.ExplicitAgentBlocker, OutcomeConfidence.High,
+                null, infrastructure: false, detail: workflowFailure);
         if (facts.TimedOut)
             return Decide(facts, ExecutionOutcomeKind.Timeout, OutcomeConfidence.High, null, infrastructure: true);
         if (facts.OomKilled || (!honestTerminal && OutOfMemory.IsMatch(diagnostic)))

@@ -89,6 +89,7 @@ public static class OperatorConfirmationLevels
         [OperatorOperationIds.HostConfigurationApply] = Click,
         [OperatorOperationIds.HostCertificateIssue] = Click,
         [OperatorOperationIds.HostCertificateRevoke] = Click,
+        [OperatorOperationIds.HostedGitCreate] = Free,
         [OperatorOperationIds.ProjectTestingSet] = Click,
         [OperatorOperationIds.RunnerCapacityTrial] = Click,
         [OperatorOperationIds.PostMergeStopLift] = Click,

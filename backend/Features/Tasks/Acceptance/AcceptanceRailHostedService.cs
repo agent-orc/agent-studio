@@ -1,4 +1,9 @@
 using System.Collections.Concurrent;
+using AgentStudio.DecisionRecords;
+using AgentStudio.Integration;
+using AgentStudio.Operator;
+using AgentStudio.Projects;
+using AgentStudio.Runner;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Tasks;
@@ -40,6 +45,9 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
 {
     private static readonly object BounceClaimGate = new();
     private readonly TaskScannerService _scanner;
+    private readonly ProjectSettingsService? _projectSettings;
+    private readonly StudioDecisionStore? _decisionRecords;
+    private readonly IServiceProvider? _services;
     private readonly AcceptanceTeamDecisions? _teamAcceptance;
     private readonly IntegrationGenerationReconcileSweep? _generationReconcile;
     private readonly AttemptAuthorityService? _attemptAuthority;
@@ -82,11 +90,17 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
         AttemptAuthorityService? attemptAuthority = null,
         AiOperatorDecisionGateway? decisions = null,
         AgentStudio.Registry.OrchestratorDefaultsProvider? orchestratorDefaults = null,
+        ProjectSettingsService? projectSettings = null,
+        StudioDecisionStore? decisionRecords = null,
+        IServiceProvider? services = null,
         AcceptanceTeamDecisions? teamAcceptance = null)
     {
         _decisions = decisions ?? AiOperatorDecisionGateway.ForTestHost(configuration);
         _orchestratorDefaults = orchestratorDefaults;
         _scanner = scanner;
+        _projectSettings = projectSettings;
+        _decisionRecords = decisionRecords;
+        _services = services;
         _teamAcceptance = teamAcceptance;
         _generationReconcile = generationReconcile;
         _attemptAuthority = attemptAuthority;
@@ -180,14 +194,14 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
                 var recoveryBudget = CountConflictRequeues(job);
                 var infrastructureUsed = CountInfrastructureRequeues(job);
                 var facts = Facts(job, status, deliveryChainOwns, recoveryBudget, infrastructureUsed, options,
-                    AutonomyLevel(job));
+                    AutonomyLevel(job), ct);
                 var generation = AcceptanceReadinessService.GenerationFence(job, _attemptAuthority);
                 var submission = _decisions.Submit(new AiOperatorDecisionRequest(job.ProjectName, job.Id, job.State,
                     new AiOperatorDecisionPayload(Decider, SubjectKey(job, facts, generation), AcceptanceRail: facts),
                     Period: null));
                 if (submission.WaitsForEngine) { tally.WaitingForEngine++; continue; }
                 await ApplyDecisionAsync(job, status, RailDecision(submission.MonolithDecision!), recoveryBudget,
-                    infrastructureUsed, options, tally, generation, ct);
+                    infrastructureUsed, options, tally, generation, facts, ct);
             }
             catch (Exception ex)
             {
@@ -252,11 +266,11 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
             var recoveryBudget = CountConflictRequeues(job);
             var infrastructureUsed = CountInfrastructureRequeues(job);
             var facts = Facts(job, status, DeliveryChainOwns(job, status), recoveryBudget, infrastructureUsed, options,
-                AutonomyLevel(job));
+                AutonomyLevel(job), ct);
             var generation = AcceptanceReadinessService.GenerationFence(job, _attemptAuthority);
             if (SubjectKey(job, facts, generation) != application.Payload.SubjectKey) return;
             await ApplyDecisionAsync(job, status, RailDecision(application.Decision), recoveryBudget,
-                infrastructureUsed, options, new RailTally(), generation, ct);
+                infrastructureUsed, options, new RailTally(), generation, facts, ct);
         }
         finally { _runGate.Release(); }
     }
@@ -272,10 +286,10 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
         => _orchestratorDefaults?.ResolveAutonomyLevel(job.ProjectName, AutomaticAcceptancePolicy.DefaultAutonomyLevel)
            ?? AutomaticAcceptancePolicy.DefaultAutonomyLevel;
 
-    private static AcceptanceRailOperatorFacts Facts(TaskInfo job, TaskIntegrationStatus? status,
+    private AcceptanceRailOperatorFacts Facts(TaskInfo job, TaskIntegrationStatus? status,
         bool deliveryChainOwns, IntegrationRecoveryBudgetUsage recoveryBudget,
         (int Count, DateTimeOffset? LastAt) infrastructureUsed, AcceptanceRailOptions options,
-        int autonomyLevel)
+        int autonomyLevel, CancellationToken ct)
         => AcceptanceRailFacts.From(
             job,
             status,
@@ -289,7 +303,12 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
             // reset. The facts take the instant for the callers that know it.
             quotaResetAt: null,
             deliveryChainOwns: deliveryChainOwns,
-            autonomyLevel: autonomyLevel);
+            autonomyLevel: autonomyLevel) with
+        {
+            GuardedAcceptance = _configuration.GetValue("DeliveryChain:Guarded", true)
+                && job.State == TaskStates.HumanReview && IntegrationStatuses.IsMerged(status?.Status)
+                ? ReadGuardedAcceptance(job, ct) : null,
+        };
 
     private static string SubjectKey(TaskInfo job, AcceptanceRailOperatorFacts facts, string generation)
         => AiOperatorDecisionGateway.FactsSubjectKey("acceptance-rail", job.Id, new { facts, generation });
@@ -308,9 +327,17 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
     private async Task ApplyDecisionAsync(TaskInfo job, TaskIntegrationStatus? status,
         AcceptanceRailDecision decision, IntegrationRecoveryBudgetUsage recoveryBudget,
         (int Count, DateTimeOffset? LastAt) infrastructureUsed, AcceptanceRailOptions options,
-        RailTally tally, string generation, CancellationToken ct)
+        RailTally tally, string generation, AcceptanceRailOperatorFacts facts, CancellationToken ct)
     {
         var used = recoveryBudget.Used;
+        if (decision.Reason.StartsWith(AcceptanceRailReasons.GuardedHoldPrefix, StringComparison.Ordinal))
+        {
+            tally.Held++;
+            _logger.LogInformation("acceptance-rail-held project={Project} job={JobId} reason={Reason}",
+                job.ProjectName, job.Id, decision.Reason);
+            if (_teamAcceptance is not null) await _teamAcceptance.ConsiderAsync(job, decision.Reason, ct);
+            return;
+        }
         if (decision.Reason == AcceptanceRailReasons.DeliveryChainOwned)
         {
             tally.Held++;
@@ -335,6 +362,28 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
             return;
         }
 
+        // A guarded acceptance is revalidated under the claim gate on each
+        // pass, including receipts from the Engine. Settings and budget changes
+        // must not be hidden by the refusal cache.
+        if (decision.Action == AcceptanceRailAction.Accept
+            && _configuration.GetValue("DeliveryChain:Guarded", true))
+        {
+            // An older Engine can return the legacy Accept reason when it
+            // does not yet understand the guarded evidence payload.
+            var refusal = decision.Reason != AcceptanceRailReasons.GuardedIntegrated
+                ? "The decision did not establish guarded acceptance."
+                : await AcceptAsync(job, generation, facts.AutonomyLevel, facts, ct);
+            if (refusal is null) tally.Accepted++;
+            else
+            {
+                tally.Held++;
+                _logger.LogInformation("acceptance-rail-held project={Project} job={JobId} reason={Reason}",
+                    job.ProjectName, job.Id, refusal);
+                if (_teamAcceptance is not null) await _teamAcceptance.ConsiderAsync(job, refusal, ct);
+            }
+            return;
+        }
+
         // AGT-2856: the same facts always produce the same outcome, so a
         // refused attempt is not retried until a new fact arrives. This
         // is what keeps a card that cannot be accepted from re-running
@@ -353,21 +402,15 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
         switch (decision.Action)
         {
             case AcceptanceRailAction.Accept:
-                // In the guarded chain acceptance binds a human
-                // judgement to the already integrated result. The
-                // rail may diagnose and recover, but cannot supply
-                // that judgement on the operator's behalf.
-                if (_configuration.GetValue("DeliveryChain:Guarded", true))
-                {
-                    tally.Held++;
-                    if (_teamAcceptance is not null) await _teamAcceptance.ConsiderAsync(job, decision.Reason, ct);
-                }
-                else if (await AcceptAsync(job, generation, AutonomyLevel(job), ct)) tally.Accepted++;
+                var refusal = await AcceptAsync(job, generation, AutonomyLevel(job), null, ct);
+                if (refusal is null) tally.Accepted++;
                 else
                 {
+                    _logger.LogWarning("acceptance-rail-accept-refused project={Project} job={JobId} message={Message}",
+                        job.ProjectName, job.Id, refusal);
                     tally.Failed++;
                     RememberRefusal(job, fingerprint);
-                    if (_teamAcceptance is not null) await _teamAcceptance.ConsiderAsync(job, decision.Reason, ct);
+                    if (_teamAcceptance is not null) await _teamAcceptance.ConsiderAsync(job, refusal, ct);
                 }
                 break;
             case AcceptanceRailAction.Ignore:
@@ -464,56 +507,143 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
             if (!present.Contains(key)) _refusedAttempts.TryRemove(key, out _);
     }
 
-    private async Task<bool> AcceptAsync(TaskInfo job, string generation, int autonomyLevel, CancellationToken ct)
+    private GuardedAcceptanceFacts ReadGuardedAcceptance(TaskInfo current, CancellationToken ct)
+    {
+        var settings = _projectSettings?.Get(current.ProjectName);
+        if (settings?.AcceptanceRailMayAccept != true)
+            return new(false, false, false, false, false, false);
+        var day = DateOnly.FromDateTime(DateTime.UtcNow);
+        var used = settings.AcceptanceRailUsageDay == day ? settings.AcceptanceRailUsedToday : 0;
+        var projection = _attemptAuthority?.GetTaskProjection(TaskIdentity.AuthorityKey(current));
+        var review = AutoReviewStrandingWatchdog.ReviewForCurrentDelivery(
+            projection?.CurrentReviewAttempt, projection?.CurrentRunAttempt);
+        var settlement = review is null ? null : RemoteReviewSettlementPolicy.ReadAcceptedEntry(current.FolderPath, review);
+        var currentPass = review is { State: AttemptLifecycleState.Completed, Outcome: ReviewTerminalOutcome.Pass }
+            && settlement is not null;
+        var changeSize = settlement?.ChangeSize;
+        var docsOnly = changeSize is not null
+            && string.Equals(changeSize.ResultSha, review?.TestedResultSha, StringComparison.OrdinalIgnoreCase)
+            ? changeSize.DocsOnly : null;
+        var deliveryPaths = settlement?.Report.Workspace.DeliveryChangedPaths;
+        var codingDelivery = current.Mode == TaskModes.Coding
+            && !TaskKinds.IsDecision(current.Kind)
+            && (docsOnly == false || docsOnly is null && deliveryPaths is { Count: > 0 }
+                && !DocsOnlyDeliveryPolicy.IsDocsOnly(deliveryPaths));
+        var options = AcceptanceRailOptions.FromConfiguration(_configuration);
+        // The normal review handoff writes an operator-decision marker even
+        // when there is no question for the Owner. Keep genuine decision parks.
+        var park = current.ParkedBlocker;
+        var routineReviewPark = park is { BlockerType: ParkedBlockerCatalog.OperatorDecision }
+            && (park.Cause == LaneChangeCauses.ReviewVerdict
+                || park is { Cause: LaneChangeCauses.Promoted, CauseDetail: DeliveryChainReasons.Integrated }
+                || park is { Cause: LaneChangeCauses.Delivered, CauseDetail: nameof(TransitionAction.HumanReview) })
+            && current.NeedsInput is null
+            && string.IsNullOrWhiteSpace(park.Decision?.Question)
+            && (park.Decision?.Options.Count ?? 0) == 0
+            && string.IsNullOrWhiteSpace(park.Decision?.DecisionCardKey);
+        var decisionPark = routineReviewPark ? null : park;
+        var heldForOwner = AcceptanceRailFacts.IsHeld(current, options.HoldList)
+            || current.NeedsInput is not null
+            || decisionPark is { RequiresDecisionCard: true } or { Decision: not null }
+            || DecisionLaneGuard.Refusal(current, TaskStates.Ready, _scanner.GetReferenceIndex()) is not null
+            || _services?.GetService<MonolithOrchestrationStore>()?.OpenLaneDecisionIds(current.ProjectName, current.Id).Count > 0
+            || _decisionRecords?.ListCardExceptSourcePrefix(current.Key ?? current.Id, OperatorDecisionLog.ReviewRequestSourcePrefix)
+                .Any(record => record.Status == StudioDecisionStatuses.Open) == true;
+        var status = _integrationStatus.ReadForAcceptance(current);
+        var verified = status?.Status == IntegrationStatuses.Integrated
+            && IntegrationVerificationStates.PermitsCompletion(status.Verification)
+            && status.Verification?.Evidence != IntegrationVerificationEvidence.GateNotApplicable;
+        var admission = _transitions.PreviewCompletion(current, ct);
+        var ready = AcceptanceReadinessPolicy.Classify(new(admission, current.Mode, decisionPark)).Readiness
+            == AcceptanceReadinessClasses.Ready;
+        return new GuardedAcceptanceFacts(true, codingDelivery, currentPass, verified, heldForOwner, ready,
+            review?.AttemptId, status?.Verification?.Sha, settings.AcceptanceRailDailyCap, used, day);
+    }
+
+    /// <summary>Returns the refusal reason, or null once the completion move succeeds.</summary>
+    private async Task<string?> AcceptAsync(TaskInfo job, string generation, int autonomyLevel,
+        AcceptanceRailOperatorFacts? guarded, CancellationToken ct)
     {
         await LeaseEndpoints.ClaimGate.WaitAsync(ct);
         try
         {
-            // The decision already required this autonomy level; it only names it here.
-            var acceptedBy = AutomaticAcceptanceText.AcceptedBy(autonomyLevel);
             var current = _scanner.FindJob(job.Id, job.WatchPath);
             if (current is not null)
                 current = _scanner.ScanJobFolder(current.FolderPath,
                     new WatchPathEntry { Name = current.ProjectName, Path = current.WatchPath }, current.State, bypassMemo: true);
             if (current is null || AcceptanceReadinessService.GenerationFence(current, _attemptAuthority) != generation)
+                return "The delivery changed.";
+
+            GuardedAcceptanceFacts? evidence = null;
+            if (guarded is not null)
             {
-                _logger.LogWarning(
-                    "acceptance-rail-accept-stale project={Project} job={JobId} watchPath={WatchPath}",
-                    job.ProjectName,
-                    job.Id,
-                    job.WatchPath);
-                return false;
+                evidence = ReadGuardedAcceptance(current, ct);
+                if (evidence != guarded.GuardedAcceptance || evidence.UtcDay is null
+                    || AutonomyLevel(current) != autonomyLevel
+                    || !AcceptanceRailOptions.FromConfiguration(_configuration).Enabled)
+                    return "Acceptance evidence changed.";
             }
 
+            // A legacy card's lane-entry fallback changes when the completion
+            // claim is staged. Preserve the observed entry before that write.
+            if (current.RecordedLaneEntryAt is null)
+            {
+                lock (TaskJsonFile.SyncRoot(current.FolderPath))
+                {
+                    if (!TaskJsonFile.TryReadStringField(current.FolderPath, "enteredLaneAt", _logger, out var recorded)
+                        || recorded is not null
+                        || !TaskJsonFile.UpdateField(current.FolderPath, "enteredLaneAt", current.EnteredLaneAt, _logger))
+                        return "The lane entry could not be preserved.";
+                    _scanner.InvalidateCache();
+                }
+            }
+
+            var day = evidence?.UtcDay;
+            if (day is { } reservedDay
+                && _projectSettings!.ReserveAcceptanceRailSlot(current.ProjectName, reservedDay) is { } capRefusal)
+                return capRefusal;
+
+            var acceptedBy = AutomaticAcceptanceText.AcceptedBy(autonomyLevel);
+            var reason = evidence is null
+                ? $"Accepted automatically by {acceptedBy}: the delivery is integrated and its gate evidence permits completion."
+                : $"Accepted automatically by {acceptedBy}. Review {evidence.ReviewId}, integration {evidence.IntegrationSha}.";
             var outcome = await _transitions.MoveAsync(
-                current.Id,
-                TaskStates.Completed,
-                current.WatchPath,
-                ct,
-                cause: TimelineActors.System,
-                reason: $"Accepted automatically by {acceptedBy}: the delivery is integrated and its gate evidence permits completion.",
+                current.Id, TaskStates.Completed, current.WatchPath, ct,
+                cause: evidence is null ? TimelineActors.System : TaskIntegrationRecoveryService.AcceptanceRailSource,
+                reason: reason,
                 expectedSourceState: TaskStates.HumanReview,
-                // Legacy cards derive EnteredLaneAt from activity, which staging
-                // the completion claim can itself change.
-                expectedSourceEnteredLaneAt: current.RecordedLaneEntryAt,
-                transitionCause: LaneChangeCauses.Accepted,
-                transitionDetail: TaskIntegrationRecoveryService.AcceptanceRailSource,
-                automaticAcceptanceBy: acceptedBy);
+                // The fallback was stamped above for legacy cards before staging the claim.
+                expectedSourceEnteredLaneAt: current.RecordedLaneEntryAt ?? current.EnteredLaneAt,
+                transitionCause: LaneChangeCauses.Accepted, transitionDetail: TaskIntegrationRecoveryService.AcceptanceRailSource,
+                automaticAcceptanceBy: acceptedBy,
+                operationId: evidence is null ? null : $"acceptance-rail:{generation}",
+                requireVerifiedPublication: evidence is not null);
             if (outcome.Status != MoveJobStatus.Success)
             {
-                _logger.LogWarning(
-                    "acceptance-rail-accept-refused project={Project} job={JobId} status={Status} message={Message}",
-                    job.ProjectName,
-                    job.Id,
-                    outcome.Status,
-                    outcome.Message);
-                return false;
+                if (day is { } refusedDay && _scanner.FindJob(current.Id, current.WatchPath)?.State == TaskStates.HumanReview)
+                    _projectSettings!.ReleaseAcceptanceRailSlot(current.ProjectName, refusedDay);
+                return outcome.Message ?? $"Completion was refused ({outcome.Status}).";
             }
 
-            var moved = _scanner.FindJob(job.Id, job.WatchPath);
-            if (moved is not null)
-                AppendAction(moved, "accepted", $"Accepted automatically by {acceptedBy}.");
-            return true;
+            if (evidence is null)
+            {
+                var moved = _scanner.FindJob(job.Id, job.WatchPath);
+                if (moved is not null)
+                    AppendAction(moved, "accepted", $"Accepted automatically by {acceptedBy}.");
+            }
+            else
+            {
+                _timeline.Append(outcome.NewFolderPath!, TimelineEventKinds.AcceptanceRailActed,
+                    TaskIntegrationRecoveryService.AcceptanceRailSource, reason,
+                    details: new Dictionary<string, string>
+                    {
+                        ["action"] = "accepted",
+                        ["source"] = TaskIntegrationRecoveryService.AcceptanceRailSource,
+                        ["reviewId"] = evidence.ReviewId!,
+                        ["integrationSha"] = evidence.IntegrationSha!,
+                    });
+            }
+            return null;
         }
         finally { LeaseEndpoints.ClaimGate.Release(); }
     }

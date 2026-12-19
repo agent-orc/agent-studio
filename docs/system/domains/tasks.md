@@ -1568,7 +1568,24 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
 - `AcceptanceRailHostedService` is the platform-owned mover for routine
   post-integration progress. By default it runs immediately at backend startup
   and every 180 seconds. In guarded mode it leaves an integrated coding card
-  in `5-human-review` for a human acceptance decision. The temporary
+  in `5-human-review` for a human acceptance decision unless the project Owner
+  opts in through Settings, Automatic acceptance.
+  `GET /api/projects/{projectName}/acceptance-rail` returns `enabled` (default
+  false), `dailyCap` (default 10) and `canEdit`. A signed-in Owner may
+  `PUT` both `enabled` (boolean) and `dailyCap` (positive integer); missing
+  or invalid values return 400, unauthorised writes return 403 and unknown
+  projects return 404. The settings persist in project-settings.json and
+  apply on the next rail pass. In guarded mode only a coding delivery with
+  a current settled Pass review and verified published integration can be
+  accepted; the review must identify a coding change. Docs-only deliveries,
+  owner decisions and holds stay in Human Review. A routine Human Review
+  acceptance request is satisfied by the rail when it completes the card. Existing autonomy and completion admission checks still apply.
+  Each daily slot is reserved durably per project before the move, counted
+  by UTC date; a refused move still in Human Review releases it, and an
+  interrupted move conservatively consumes it. The cap refusal is logged
+  with the card identity. The acceptance-rail actor records reviewId and
+  integrationSha in the acceptance timeline action and the lane-change reason.
+  The temporary
   badge-only migration mode retains automatic acceptance when the Git-derived
   projection is `integrated` or `merged-locally`; concept and other no-code
   cards remain for human review. A recoverable `conflict-skipped` card
@@ -4100,3 +4117,42 @@ transitional Studio edge applies its IAM bindings before lending its own
 credential. Direct standalone callers use the installation's Studio session
 or management authority in addition to task-write authorization. A
 project-bound operator needs access to the card project and the target project.
+
+### Studio-hosted Git repositories
+
+Create a task-only project first, then call
+`POST /api/projects/{projectId}/hosted-repository` (Create hosted repository).
+The action requires `project.hosted-git.create` on that project, which the
+Owner, Admin and Operator agent roles hold. It refuses existing external
+repositories and local checkouts. Retrying returns the same repository and a
+fresh one-hour setup credential. The response has `repositoryUrl`,
+`defaultBranch`, `integrationBranch` and `setupCredential` (the established
+repository credential contract). The initial default branch is `main`. The
+configured integration branch must differ from main and defaults to
+`develop`. Both start at the initial commit, and the managed checkout tracks
+the integration branch. The project is registered as private.
+
+The repository URL is `<HostedGit:BaseUrl>/git/<workspaceId>/<projectId>.git`.
+Set the base URL to the Studio address reachable by all execution hosts. For
+large packs, use a directly reachable internal address or internal DNS routing
+to the Studio origin on the Studio host to avoid Cloudflare's request body
+limit. The API accepts Git smart HTTP only and checks Basic or Bearer
+credentials independently of browser authentication. A Git username of
+`x-access-token` and the issued token as password use the existing protected
+credential files. The setup credential, project-scoped operator API token and
+Owner session token can read and push branches for setup. Review credentials
+can only upload packs (clone/fetch). Coding credentials can push task branches.
+Only the integration role may update the integration branch, with protection
+also covering the originally seeded integration ref. Neither the default nor
+integration branch can be deleted.
+
+The existing repository credential broker issues the hosted token independently
+of GitHub App coverage. The credentials are project-scoped, expire after one
+hour and use the same host refresh and fenced attempt exchange. The fenced
+read exchange and renewal issue read-only hosted credentials, matching GitHub
+App `contents:read` scoping. For a separate
+Task Server configure the same `HostedGit:BaseUrl` and protected
+`HostedGit:KeyFile`, including write access to its adjacent revocation
+directory by the credential authority. Review plans treat these repositories
+as private. Server readiness uses the hosted repository's existence and a
+successful recent host preflight for its registered URL and integration branch.

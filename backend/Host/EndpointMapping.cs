@@ -5,6 +5,7 @@ using AgentStudio.Operator;
 using AgentStudio.Magazine;
 using AgentStudio.Deploy;
 using AgentStudio.GitHubApp;
+using AgentStudio.Projects.HostedGit;
 using AgentStudio.Management;
 using AgentStudio.Integration;
 using AgentStudio.Search;
@@ -128,6 +129,7 @@ public static class EndpointMapping
         app.MapDemoReplayEndpoints();
         app.MapArtifactIngestionEndpoints();
         app.MapRegistryEndpoints();
+        app.MapHostedGitEndpoints();
         if (SecurityProfiles.IsLocal(app.Configuration))
         {
             app.MapLocalFirstRunRepositoryEndpoints();

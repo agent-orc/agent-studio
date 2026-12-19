@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 using AgentStudio.Pipeline;
 
@@ -15,10 +17,14 @@ public static class CardPreviewPolicy
         var card = Slug(cardKey);
         var name = Slug(project);
         var baseDomain = domain.Trim().Trim('.').ToLowerInvariant();
-        if (baseDomain.Length > 190 || baseDomain.Split('.').Length < 2
+        if (baseDomain.Length > 189 || baseDomain.Split('.').Length < 2
             || baseDomain.Split('.').Any(label => !Label.IsMatch(label)))
             throw new ArgumentException("Preview base domain must be a DNS name.", nameof(domain));
-        return $"https://{card}.{name}.{baseDomain}";
+        // Keep the entire card/project identity in one DNS label so a single wildcard certificate covers it.
+        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(card + "\n" + name)))[..12];
+        var label = $"{card}-{name}";
+        if (label.Length > 50) label = label[..50].TrimEnd('-');
+        return $"https://{label}-{hash}.{baseDomain}";
     }
 
     public static string Slug(string value)

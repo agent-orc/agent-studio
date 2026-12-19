@@ -160,11 +160,12 @@ public static class GitHubAppEndpoints
             // SM-9: a host receives tokens only for the repositories of its bound projects.
             if (binding.Projects.IsEmpty) return Results.NoContent();
             var repositories = (await store.RunnerRepositoryUrlsAsync(binding.Projects, ct))
-                .Select(url => GitHubRepositoryName.TryParse(url)?.Canonical).OfType<string>()
+                .Select(url => GitHubRepositoryName.TryParse(url)?.Canonical
+                    ?? (HostedRepositoryCredentials.IsRepositoryUrl(url) ? url : null)).OfType<string>()
                 .ToHashSet(StringComparer.Ordinal);
             var credentials = await broker.IssueAllAsync(access, runnerId, ct,
-                admits: repository => GitHubRepositoryName.TryParse(repository.RepositoryUrl) is { } name
-                    && repositories.Contains(name.Canonical));
+                admits: repository => repositories.Contains(GitHubRepositoryName.TryParse(repository.RepositoryUrl)?.Canonical
+                    ?? repository.RepositoryUrl ?? ""), hostedIntegration: binding.Role == RunnerCredentialRoles.Integration);
             return credentials.Count == 0
                 ? Results.NoContent()
                 : Results.Ok(new RepositoryCredentialsResponse(credentials, GitHubAppBroker.HostRefreshSeconds));
