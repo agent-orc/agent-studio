@@ -48,7 +48,7 @@ public sealed partial class AttemptAuthorityService
 
     private static readonly JsonSerializerOptions SizeEstimateJsonOptions = new(JsonSerializerDefaults.Web);
     private static readonly IReadOnlyDictionary<string, ArchiveIndexEntry> EmptyArchiveIndex =
-        new Dictionary<string, ArchiveIndexEntry>(StringComparer.OrdinalIgnoreCase);
+        new Dictionary<string, ArchiveIndexEntry>(FileSystemPathComparer.Instance);
 
     private readonly ByteBudgetLruCache<ArchivedTaskHistory> _archiveCardCache;
     private readonly ByteBudgetLruCache<CachedArchiveShard> _archiveShardCache;
@@ -60,7 +60,7 @@ public sealed partial class AttemptAuthorityService
     /// </summary>
     private readonly object _archiveShardLoadGate = new();
 
-    /// <summary>Bumped after every <see cref="_archiveWrites"/> update.</summary>
+    /// <summary>Bumped after every archive write or expiry.</summary>
     private long _archiveWritesVersion;
     private MergedArchiveIndex? _mergedArchiveIndex;
 
@@ -88,6 +88,7 @@ public sealed partial class AttemptAuthorityService
     private ArchivedTaskHistory ArchivedHistory(
         string taskKey, IReadOnlyDictionary<string, ArchiveIndexEntry> index)
     {
+        var version = Interlocked.Read(ref _archiveWritesVersion);
         _archiveShardCache.RemoveIdle(_utcNow().Subtract(ArchiveShardCacheIdleLifetime).Ticks);
         var stamps = ArchiveShardStamps(taskKey, index);
         if (stamps.Count == 0)
@@ -103,13 +104,20 @@ public sealed partial class AttemptAuthorityService
         foreach (var stamp in stamps)
         {
             var archive = LoadArchiveShard(stamp);
+            if (archive is null) continue;
             foreach (var run in archive.RunAttempts)
                 if (Same(run.TaskKey, taskKey)) runs.Add(ToDto(run));
             foreach (var review in archive.ReviewAttempts)
                 if (Same(review.TaskKey, taskKey)) reviews.Add(ToDto(review));
         }
         var history = new ArchivedTaskHistory(stamps, runs, reviews);
-        _archiveCardCache.Set(taskKey, history, EstimateRetainedBytes(history));
+        var bytes = EstimateRetainedBytes(history);
+        lock (_archiveShardLoadGate)
+        {
+            // Expiry may have invalidated the cache during this card read.
+            if (version == Interlocked.Read(ref _archiveWritesVersion))
+                _archiveCardCache.Set(taskKey, history, bytes);
+        }
         return history;
     }
 
@@ -132,10 +140,11 @@ public sealed partial class AttemptAuthorityService
         return stamps;
     }
 
-    private AuthorityArchive LoadArchiveShard(ArchiveShardStamp stamp)
+    private AuthorityArchive? LoadArchiveShard(ArchiveShardStamp stamp)
     {
         lock (_archiveShardLoadGate)
         {
+            if (!File.Exists(stamp.Path)) return null;
             if (_archiveShardCache.TryGet(stamp.Path, cached => cached.Stamp.SameVersion(stamp), out var hit))
                 return hit.Archive;
             var archive = LoadArchive(stamp.Path, out var textLength);
@@ -182,16 +191,16 @@ public sealed partial class AttemptAuthorityService
     }
 
     /// <summary>
-    /// Drops cached reads a shard write makes stale: the whole shard, every
-    /// card history built from it, and every card the new shard holds, whose
+    /// Drops cached reads a shard write or expiry makes stale: the whole shard,
+    /// every card history built from it, and every card a new shard holds, whose
     /// history now spans one more shard. The per-read stamp check covers the
     /// same cases; dropping here releases the memory at once.
     /// </summary>
-    private void InvalidateArchiveShard(string path, ArchiveIndexEntry written)
+    private void InvalidateArchiveShard(string path, ArchiveIndexEntry? written = null)
     {
         _archiveShardCache.Remove(path);
         _archiveCardCache.RemoveWhere((taskKey, history) =>
-            history.Holds(path) || written.TaskKeys.Contains(taskKey));
+            history.Holds(path) || written?.TaskKeys.Contains(taskKey) == true);
     }
 
     /// <summary>
@@ -207,7 +216,7 @@ public sealed partial class AttemptAuthorityService
         if (Volatile.Read(ref _mergedArchiveIndex) is { } cached
             && ReferenceEquals(cached.FromDisk, fromDisk) && cached.WritesVersion == version)
             return cached.Merged;
-        var merged = new Dictionary<string, ArchiveIndexEntry>(fromDisk, StringComparer.OrdinalIgnoreCase);
+        var merged = new Dictionary<string, ArchiveIndexEntry>(fromDisk, FileSystemPathComparer.Instance);
         foreach (var (path, entry) in _archiveWrites)
             merged[path] = entry;
         // Entries written after the version read may already be included; the
@@ -241,7 +250,7 @@ public sealed partial class AttemptAuthorityService
     private sealed record ArchiveShardStamp(string Path, ArchiveIndexEntry Index, long Length, long LastWriteUtcTicks)
     {
         public bool SameVersion(ArchiveShardStamp other)
-            => string.Equals(Path, other.Path, StringComparison.OrdinalIgnoreCase)
+            => FileSystemPathComparer.Instance.Equals(Path, other.Path)
                && ReferenceEquals(Index, other.Index)
                && Length == other.Length
                && LastWriteUtcTicks == other.LastWriteUtcTicks;
@@ -267,7 +276,7 @@ public sealed partial class AttemptAuthorityService
         }
 
         public bool Holds(string path)
-            => Shards.Any(shard => string.Equals(shard.Path, path, StringComparison.OrdinalIgnoreCase));
+            => Shards.Any(shard => FileSystemPathComparer.Instance.Equals(shard.Path, path));
     }
 
     private sealed record CachedArchiveShard(ArchiveShardStamp Stamp, AuthorityArchive Archive);

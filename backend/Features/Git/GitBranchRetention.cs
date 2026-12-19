@@ -1185,12 +1185,18 @@ internal sealed class BranchRetentionBoundary(
         catch (DirectoryNotFoundException) { shards = []; }
         // The index can serve partial history after an unreadable shard. That
         // is useful for display, but an incomplete index cannot authorize GC.
-        var loaded = attempts.WarmArchiveIndex();
-        var onDisk = shards.Count(path => path.EndsWith(".json", StringComparison.Ordinal));
         var corrupt = shards.FirstOrDefault(path => path.Contains(".json.corrupt-", StringComparison.Ordinal));
         if (corrupt is not null)
-            return $"Archive index incomplete: {loaded} shards loaded, {onDisk} shard files on disk, quarantined shard {corrupt}.";
-        return loaded == onDisk ? null : $"Archive index incomplete: {loaded} shards loaded, {onDisk} shard files on disk.";
+            return $"Archive index incomplete: quarantined shard {corrupt}.";
+        var indexed = attempts.GetIndexedArchiveShardPaths().Select(Path.GetFullPath)
+            .ToHashSet(FileSystemPathComparer.Instance);
+        var onDisk = shards.Where(path => path.EndsWith(".json", StringComparison.Ordinal))
+            .Select(Path.GetFullPath).ToHashSet(FileSystemPathComparer.Instance);
+        var missing = indexed.Except(onDisk, FileSystemPathComparer.Instance).Order(StringComparer.Ordinal).FirstOrDefault();
+        if (missing is not null)
+            return $"Archive index incomplete: indexed shard {missing} is not on disk.";
+        var unindexed = onDisk.Except(indexed, FileSystemPathComparer.Instance).Order(StringComparer.Ordinal).FirstOrDefault();
+        return unindexed is null ? null : $"Archive index incomplete: shard {unindexed} is not indexed.";
     }
 
     private static void AddRef(HashSet<string> refs, string? value)

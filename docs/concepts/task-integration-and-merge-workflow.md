@@ -1147,12 +1147,16 @@ totals by class and decision, each candidate with its reason, and any deletions.
 The `authorityUnavailableReason` field in the JSON report and in the response
 from `GET /api/git/branch-sweep/plan` identifies the first failed ownership check
 (card folder, pending review subject, archive index, card index or board change).
+Archive completeness is checked against the indexed and on-disk shard paths.
+The reason identifies a missing, unindexed (including unreadable) or quarantined
+shard by path. Boot maintenance removes expired shards from the attempt authority
+index and read caches as it deletes them.
 A reclaim report also records an unavailable authority found during deletion
 rechecks. The field is null when authority is available, and older stored reports
 without it remain readable. The `branch-sweep-complete` log carries the same reason.
 Ordinary lease renewals and log receipts leave the retention authority version
 unchanged when history stays unchanged and persistence is healthy. New ownership
-facts, compaction and recovery advance the version.
+facts, compaction, archive expiry and recovery advance the version.
 The markdown carries the totals, tip-age histogram, decision distribution, and deletions. One
 Activity-feed line per run (`topic: branch-sweep`) carries the same totals. The report
 is the artifact the operator reads before switching a project to `reclaim`.
