@@ -35,6 +35,7 @@ Use this page as the first stop when you need the right document quickly.
 | Folder | What lives there |
 |---|---|
 | [.drift/](../.drift/) | Generated findings on documentation drift. |
+| [agent-maintained-views/](../agent-maintained-views/README.md) | Agent-maintained visual views and the example validation workflow. |
 | [backend-class-seams/](../backend-class-seams/index.html) | Refactoring seams for large backend classes, with extraction order and verification. |
 | [backend-cross-cutting-concepts/](../backend-cross-cutting-concepts/index.html) | Dossier proposing backend ownership for hosts, credentials, quota, usage and tokens, watchers, and atomic file writes. |
 | [backend-cut-plan/](../backend-cut-plan/index.html) | Measured backend dependency cycles and the proposed project boundaries. |

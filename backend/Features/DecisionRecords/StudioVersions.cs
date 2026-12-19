@@ -116,11 +116,11 @@ public static class StudioVersionIdentity
     /// </summary>
     public static IReadOnlyList<StudioDecisionVersion> Union(params IEnumerable<StudioDecisionVersion>?[] sets)
     {
-        var seen = new HashSet<StudioDecisionVersion>();
+        var seen = new HashSet<(string Kind, string Id, string Version)>();
         var result = new List<StudioDecisionVersion>();
         foreach (var set in sets)
             foreach (var entry in set ?? [])
-                if (entry is { Kind.Length: > 0, Id.Length: > 0, Version.Length: > 0 } && seen.Add(entry))
+                if (entry is { Kind.Length: > 0, Id.Length: > 0, Version.Length: > 0 } && seen.Add((entry.Kind, entry.Id, entry.Version)))
                     result.Add(entry);
         return result;
     }

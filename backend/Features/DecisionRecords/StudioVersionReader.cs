@@ -106,7 +106,7 @@ public sealed partial class StudioVersionReader(IServiceProvider services, Studi
     private string? ReadContent(string kind, string id, string version) => kind switch
     {
         StudioVersionKinds.Team or StudioVersionKinds.OwnerPreference when DataPath(kind, id) is null => null,
-        StudioVersionKinds.Skill or StudioVersionKinds.AgentDoc or StudioVersionKinds.Charter
+        StudioVersionKinds.AgentDoc or StudioVersionKinds.Charter
             when InstructionPath(kind, id) is null => null,
         _ => store.KeptVersion(kind, id, version)?.Content,
     };
@@ -117,6 +117,7 @@ public sealed partial class StudioVersionReader(IServiceProvider services, Studi
         {
             return kind switch
             {
+                StudioVersionKinds.Skill when InstructionPath(kind, id) is null => KeptHistory(kind, id),
                 StudioVersionKinds.Skill or StudioVersionKinds.AgentDoc or StudioVersionKinds.Charter =>
                     InstructionPath(kind, id) is { } path ? Latest(InstructionHistory(path)) : new([], null),
                 StudioVersionKinds.Platform => new([], services.GetService<BuildIdentity>()?.Commit),
@@ -153,6 +154,7 @@ public sealed partial class StudioVersionReader(IServiceProvider services, Studi
         var points = store.KeptVersions(kind, id).Select(row => new StudioVersionPoint(row.Version, row.Number, row.AtUtc)).ToArray();
         var current = kind switch
         {
+            StudioVersionKinds.Skill => store.CurrentVersion(kind, id),
             StudioVersionKinds.AgentRole => services.GetService<TeamMemberCatalogue>()?.Find(id)?.Descriptor.Revision,
             StudioVersionKinds.Prompt when !id.StartsWith(StudioVersionCapture.TeamMemberPrompt + ":", StringComparison.Ordinal) =>
                 services.GetService<RuntimePromptService>()?.TryGetEffectiveVersion(id),

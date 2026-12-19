@@ -213,6 +213,13 @@ public sealed partial class TeamMemberEndpointsTests
         Assert.Contains("Fewer reopenings", goal.GetProperty("content").GetString());
         Assert.Equal(1, goal.GetProperty("number").GetInt32());
 
+        var selection = AgentStudio.Runner.RunSkillSelector.Select("T-1", "coding", null, ["frontend/src/app/x.scss"]);
+        var skill = capture.DeliveredSkills(selection, at).Single(entry => entry.Id == "studio/design");
+        var keptSkill = await ReadOk(owner.GetAsync($"/api/versions/skill/{skill.Id}/{skill.Version}"));
+        Assert.True(keptSkill.GetProperty("retained").GetBoolean());
+        Assert.Equal(selection.Packages.Single(package => package.SkillId == skill.Id).Text,
+            keptSkill.GetProperty("content").GetString());
+
         var model = await ReadOk(owner.GetAsync("/api/versions/model/gpt-6-sol/codex:gpt-6-sol:high"));
         Assert.False(model.GetProperty("retained").GetBoolean());
         Assert.Equal(StudioVersionReader.NotRetained, model.GetProperty("reason").GetString());

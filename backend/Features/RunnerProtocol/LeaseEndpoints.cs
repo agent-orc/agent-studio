@@ -962,6 +962,7 @@ public static partial class LeaseEndpoints
                         {
                             FederatedProviderAuth = UsesProviderFederation(replayedTask.ProjectName, replayRunSpec.CliType)
                         };
+                        CaptureRemoteRunVersions(context.RequestServices, replayedTask, replayRunSpec, logger);
                         return Results.Ok(WithCapacity(new RunnerClaimResponse(
                             RunnerClaimStatus.Claimed,
                             replay.Lease.TaskKey,
@@ -1878,6 +1879,7 @@ public static partial class LeaseEndpoints
                         return Results.Ok(WithCapacity(new RunnerClaimResponse(
                             RunnerClaimStatus.Empty, Message: $"claim move refused: {move.Status} {move.Message}")));
                     }
+                    CaptureRemoteRunVersions(context.RequestServices, candidate, runSpec, logger);
                     // The claim immediately records and then projects its run.
                     // Publish the new lane synchronously instead of waiting for
                     // the filesystem watcher's debounce window.
@@ -4193,6 +4195,22 @@ public static partial class LeaseEndpoints
                     intent.Author,
                     claimId),
             };
+
+    private static void CaptureRemoteRunVersions(IServiceProvider services, TaskInfo task, RunSpecDto runSpec, ILogger logger)
+    {
+        if (runSpec.SkillSelection is not { } delivered
+            || services.GetService<AgentStudio.DecisionRecords.StudioDecisionStore>()?.Capture is not { } capture)
+            return;
+        try
+        {
+            capture.StartCodingRun(task.ProjectName, task.Id, delivered.Receipt.AttemptId,
+                null, runSpec.CliType, runSpec.Model, runSpec.ThinkingLevel, delivered, DateTime.UtcNow);
+        }
+        catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException)
+        {
+            logger.LogWarning(ex, "Coding run versions could not be stored for {Project}/{JobId}", task.ProjectName, task.Id);
+        }
+    }
 
     private static RunSpecDto AddPersistedPromptEnrichment(RunSpecDto runSpec, TaskInfo task, string? attemptId)
     {
