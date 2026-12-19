@@ -50,17 +50,22 @@ concatenate the clips and write WebVTT cues.
 
 ## Image gate and size
 
-The [Work image media smoke workflow](../../../../.github/workflows/work-media-smoke.yml)
-builds the original work-base stage and the media-enabled final image from
-the same checkout. It runs the smoke test as UID 10001 with networking
-disabled and reports both image sizes and their difference in bytes.
-The final Dockerfile stage also runs the smoke test with networking disabled,
-so a release image build fails if rendering fails.
-
-On a Docker-capable build host, the equivalent check is:
+Before approving a rollout, the operator runs the following command from
+the repository root of the candidate revision on a build host with access
+to Docker and Buildx:
 
 ```sh
 bash deploy/work-container/media-image.test.sh
 ```
 
-Rollout to the work hosts requires the owner's deployment decision.
+This builds the original `work-base` stage and the media-enabled final
+image from the same checkout. It runs the smoke test as UID 10001 with
+networking disabled and prints both uncompressed image sizes and their
+difference in bytes. Record the three size values and the successful smoke
+test output in the rollout evidence. A failed check exits with a nonzero
+status and must be resolved before rollout. Temporary image tags are
+removed on exit.
+
+The final Dockerfile stage also runs the smoke test with networking disabled,
+so the existing release image build fails if rendering fails. Rollout to the
+work hosts requires the owner's deployment decision.
