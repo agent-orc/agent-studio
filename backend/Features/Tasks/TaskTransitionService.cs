@@ -2123,6 +2123,9 @@ public sealed class TaskTransitionService
         };
     }
 
+    internal bool HasAcceptanceBatchGateRefusal(TaskInfo task, CancellationToken ct)
+        => BatchGateReleaseFailure(task, ct, out _, repairContainedFallback: false, preview: true) is not null;
+
     private string? BatchGateReleaseFailure(TaskInfo task, CancellationToken ct,
         out bool recordedContainment, bool repairContainedFallback, bool preview = false)
     {

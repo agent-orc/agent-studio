@@ -324,6 +324,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | People partner monthly review, proposals as open decisions, retirement with handover of notes, goals and relations (AGT-4984) | [people-partner-review.md](../system/contracts/people-partner-review.md) |
 | Team member project notes, daily Git batches, grounds and Owner operations (AGT-4907) | [team-member-notes.md](../system/contracts/team-member-notes.md) |
 | Studio data repository layout, validation, migration, backup and project Git write inventory (AGT-4961) | [system/contracts/studio-data-repository.md](../system/contracts/studio-data-repository.md) |
+| Agent-maintained views concept, schemas and example (AGT-5157) | [agent-maintained views](../agent-maintained-views/README.md) |
 | Versioned team files, validation, resolution and editor API | [system/contracts/team-definition.md](../system/contracts/team-definition.md) |
 | Team member grant manifest | [schemas/team-member-grants.schema.json](../app/schemas/team-member-grants.schema.json) |
 | Team member occurrence and item contract (PT-4) | [schemas/team-member-item.schema.json](../app/schemas/team-member-item.schema.json) · [runner domain](../system/domains/runner.md) · [Dossier](../persona-team/index.html) |

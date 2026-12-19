@@ -307,6 +307,26 @@ override, including the first member, the second-opinion giver and the dispute
 decider. A retry writes no second lesson. Older records have no team decision
 steps.
 
+### Held-card acceptance
+
+A `card.acceptance` record starts with `acceptance-grounds`, which binds
+the Human Review generation, the team plan and mode, and the same evidence
+for both blind reviewers. Its team plan requires agreement and awaits
+application. The `team-outcome` step is open while the card effect is
+pending, or while the Owner decides a split. The card receives both verdicts
+and reasons under `acceptance_rail_acted` with action `team-verdicts` and
+the linked decision ID.
+
+In Act, `acceptance-applied` settles the decision only after the correlated
+completion or follow-up is recorded. In Shadow or an open Owner decision,
+`acceptance-human-outcome` records the later actual acceptance or follow-up
+and compares each available team verdict with it. An unrelated departure
+from Human Review settles the observation as `acceptance-superseded`. The
+Owner answers on the linked card using the existing accept or continue
+operation. The generic decision-record override route refuses these
+records with `acceptance-card-decision` because changing the record alone
+cannot settle the delivery. Existing records omit `acceptanceGrounds`.
+
 ## Team changes
 
 The installation decision store writes one `team-change` record for each completed hire, retirement or team publication. The first timeline step holds `teamChange` with the workspace, project, operation, before and after evidence, weekly cost change in USD, and relevant member or team versions. The timeline step also carries the reason and the identity of the Owner or team top. Older records omit the team fields.

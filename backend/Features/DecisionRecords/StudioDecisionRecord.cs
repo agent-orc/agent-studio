@@ -73,6 +73,8 @@ public sealed record StudioDecisionStep(string Kind, DateTime AtUtc, string Stat
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public DesignDecisionGrounds? DesignGrounds { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public StudioAcceptanceGrounds? AcceptanceGrounds { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? RuleId { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public StudioTeamChange? TeamChange { get; init; }
@@ -134,7 +136,8 @@ public sealed record StudioTeamDecisionStep(string Flow, string Role, string Dec
 /// <summary>The rights and relations a team decision uses until it ends, read once from the team file.</summary>
 public sealed record StudioTeamDecisionPlan(string MemberId, string Right, string? SecondOpinionGiver,
     string? DisputeDecider, string? ReportsTo, IReadOnlyList<string> EscalationPath, IReadOnlyList<string> Outcomes,
-    string? WorkspaceTeamVersion = null, string? Note = null);
+    string? WorkspaceTeamVersion = null, string? Note = null,
+    bool RequireAgreement = false, bool AwaitApplication = false);
 
 public sealed record StudioChatProposal(string ContextKey, string ProposalId, string Kind, JsonElement Args,
     string Mode, string? LeadHandle);
@@ -172,6 +175,9 @@ public sealed record DesignDecisionGrounds(
     string DecisionKind, string ResultSha, bool Shadow, string? Verdict,
     IReadOnlyList<DesignReviewReferences.SoftRule> Rules, IReadOnlyList<string> Screenshots,
     IReadOnlyList<DesignReviewReferences.ReferenceImage> References, string? Diff);
+
+public sealed record StudioAcceptanceGrounds(string Revision, DateTime EnteredLaneAt, bool Shadow,
+    string TaskId, string WatchPath, string HoldReason, StudioTeamDecisionPlan Plan, string TeamVersion, string EvidenceJson);
 
 public sealed record StudioBriefHoldEvidence(string Revision, IReadOnlyList<string> FindingKeys);
 

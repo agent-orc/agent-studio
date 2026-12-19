@@ -18,7 +18,9 @@ internal sealed record TeamTemplatePreference(string Id, DateOnly Created, DateO
         new(note.Id, note.Created, note.Expires, note.Areas, note.Text);
 }
 
-internal sealed record TeamTemplateRight(string Holder, string DecisionKind, string Right);
+internal sealed record TeamTemplateRight(string Holder, string DecisionKind, string Right,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Mode = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? OwnerKeptCardKinds = null);
 internal sealed record TeamTemplateShape(IReadOnlyList<TeamTemplateMember> Members,
     IReadOnlyList<TeamRelation> Relations, IReadOnlyList<TeamTemplateRight> Rights);
 
@@ -98,7 +100,7 @@ internal sealed class TeamTemplateValidator : IStudioDataValidator
             return "A template member has multiple rights for one decision kind.";
         var scope = new TeamScope("template", "template");
         var team = new TeamDefinition(1, identifiers, shape.Relations,
-            shape.Rights.Select(right => new TeamDecisionRight(right.DecisionKind, right.Right, aliases[right.Holder], scope)).ToArray());
+            shape.Rights.Select(right => new TeamDecisionRight(right.DecisionKind, right.Right, aliases[right.Holder], scope, right.Mode, right.OwnerKeptCardKinds)).ToArray());
         return TeamDefinitionValidator.CheckStructure(scope, team).FirstOrDefault()?.Message;
     }
 

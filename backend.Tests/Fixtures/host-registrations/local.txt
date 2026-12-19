@@ -740,6 +740,8 @@ AgentStudio.Tasks.AcceptanceDispositionAdapter | Singleton | AgentStudio.Tasks.A
 AgentStudio.Tasks.AcceptanceEvidenceDetector | Singleton | AgentStudio.Tasks.AcceptanceEvidenceDetector
 AgentStudio.Tasks.AcceptanceRailHostedService | Singleton | AgentStudio.Tasks.AcceptanceRailHostedService
 AgentStudio.Tasks.AcceptanceReadinessService | Singleton | AgentStudio.Tasks.AcceptanceReadinessService
+AgentStudio.Tasks.AcceptanceTeamDecisions | Singleton | factory -> AgentStudio.Tasks.AcceptanceTeamDecisions
+AgentStudio.Tasks.AcceptanceVerdictRunner | Singleton | AgentStudio.Tasks.AcceptanceVerdictRunner
 AgentStudio.Tasks.AcceptedIntegrationInventorySweep | Singleton | AgentStudio.Tasks.AcceptedIntegrationInventorySweep
 AgentStudio.Tasks.AuditRunStore | Singleton | AgentStudio.Tasks.AuditRunStore
 AgentStudio.Tasks.BatchMoveJobCoordinator | Singleton | AgentStudio.Tasks.BatchMoveJobCoordinator

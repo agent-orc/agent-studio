@@ -68,8 +68,12 @@ internal sealed record TeamRelation(string Kind, string From, string To,
     internal bool IsWorkspaceEscalation => Kind == EscalatesTo && TargetTeam == "workspace";
 }
 
-internal sealed record TeamDecisionRight(string DecisionKind, string Right, string Holder, TeamScope Team)
+internal sealed record TeamDecisionRight(string DecisionKind, string Right, string Holder, TeamScope Team,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Mode = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? OwnerKeptCardKinds = null)
 {
+    internal const string Shadow = "shadow";
+    internal const string Act = "act";
     internal const string Alone = "alone";
     internal const string WithSecondOpinion = "with-second-opinion";
     internal const string UpwardOnly = "upward-only";

@@ -60,7 +60,7 @@ internal sealed class TeamDefinitionEditor(StudioDataRepository data, TeamMember
     internal static TeamEditorMember Member(TeamMemberActivationV1 member) =>
         new(member.InstanceId!, member.DisplayName!, member.Handle!, member.PreviousHandles, member.RoleId!,
             member.Descriptor.Title, member.DescriptorRevision, member.State, member.Place,
-            TeamMemberAutonomy.Grantable(member.Descriptor, member.Attributes.Autonomy));
+            TeamDefinitionValidator.Grantable(member));
 
     internal TeamEditorCheck Check(TeamScope scope, TeamDefinition definition)
     {
