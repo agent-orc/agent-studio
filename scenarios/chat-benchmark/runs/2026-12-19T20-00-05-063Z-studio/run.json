@@ -1,0 +1,592 @@
+{
+  "schemaVersion": 1,
+  "startedAt": "2026-12-19T20:00:05.063Z",
+  "variant": "studio",
+  "fixture": "X1",
+  "fixtureChecksum": "82c45968f4c466aafebf3e2f8b0a54c80e6ee933062ed4e1fe11fd8bc3cd2578",
+  "checkout": "96294f5089d3d882a9217cf348c38947b36361b2",
+  "fixtures": {
+    "X1": "82c45968f4c466aafebf3e2f8b0a54c80e6ee933062ed4e1fe11fd8bc3cd2578",
+    "X2": "6986300ba1bd88111c1b4bc003fef9bdf854f3802986b62fbc6ca8bd5de1542d",
+    "X3": {
+      "seedCommit": "57d6dcd90f4fde2d80dfefaeccf53c1876883bff"
+    }
+  },
+  "project": "Chat Benchmark X1",
+  "targets": {
+    "X1": {
+      "project": "Chat Benchmark X1",
+      "workspace": "Chat Benchmark"
+    },
+    "X2": {
+      "project": "Chat Benchmark X2",
+      "workspace": "Chat Benchmark"
+    },
+    "X3": {
+      "project": "Demo App",
+      "workspace": "Workspace"
+    }
+  },
+  "baseURL": "http://127.0.0.1:32873",
+  "timingSource": "browser DOM and turn event replay (100 ms polling)",
+  "scenarios": [
+    {
+      "id": "CB1",
+      "fixture": "X1",
+      "turns": [
+        {
+          "message": "Build a one-page pomodoro timer with start, pause and a 25-minute default.",
+          "sentAt": "2026-12-19T20:00:07.515Z",
+          "firstEventSeconds": null,
+          "firstOutputSeconds": null,
+          "firstTextSeconds": null,
+          "firstArtifactSeconds": null,
+          "endSeconds": 0.5140751410000003,
+          "stopSeconds": null,
+          "status": "failed",
+          "metadata": {
+            "model": "claude-haiku-5-5",
+            "effort": "medium",
+            "providerThreadId": null,
+            "host": "kori-docker",
+            "queuedAt": "2026-12-19T20:00:07.6973334Z",
+            "startedAt": "2026-12-19T20:00:07.8117855Z",
+            "finishedAt": "2026-12-19T20:00:07.8696252Z",
+            "inputTokens": null,
+            "cachedInputTokens": null,
+            "outputTokens": null,
+            "reasoningTokens": null,
+            "cost": null,
+            "currency": null,
+            "priceCatalogueVersion": null,
+            "capabilities": {
+              "tokens": false,
+              "cost": false,
+              "reasoningTokens": false,
+              "queueDuration": true,
+              "runDuration": true,
+              "providerThreadId": false
+            }
+          },
+          "turnId": "1dc140d3f9d34078bc2787cde0e54213",
+          "error": "The orchestrator hit a rate limit or quota cap. Please wait a moment and try again.",
+          "configuredModel": "gpt-6.2-sol",
+          "cliType": "codex",
+          "proposals": [],
+          "answer": "",
+          "artifactSupport": {
+            "status": "not supported",
+            "reason": "Current Orchestrator chat exposes no versioned HTML artifact surface"
+          }
+        }
+      ],
+      "checks": {
+        "html": false,
+        "start": false,
+        "pause": false,
+        "default25": false
+      },
+      "status": "failed"
+    },
+    {
+      "id": "CB3",
+      "fixture": "X1",
+      "turns": [],
+      "status": "not supported",
+      "reason": "Current Orchestrator chat has no artifact click-comment UI"
+    },
+    {
+      "id": "CB2",
+      "fixture": "X1",
+      "turns": [
+        {
+          "message": "Build a one-page pomodoro timer with start, pause and a 25-minute default.",
+          "sentAt": "2026-12-19T20:00:08.466Z",
+          "firstEventSeconds": null,
+          "firstOutputSeconds": null,
+          "firstTextSeconds": null,
+          "firstArtifactSeconds": null,
+          "endSeconds": 0.2765164249999998,
+          "stopSeconds": null,
+          "status": "failed",
+          "metadata": {
+            "model": "claude-haiku-5-5",
+            "effort": "medium",
+            "providerThreadId": null,
+            "host": "kori-docker",
+            "queuedAt": "2026-12-19T20:00:08.5200383Z",
+            "startedAt": "2026-12-19T20:00:08.6145877Z",
+            "finishedAt": "2026-12-19T20:00:08.6313437Z",
+            "inputTokens": null,
+            "cachedInputTokens": null,
+            "outputTokens": null,
+            "reasoningTokens": null,
+            "cost": null,
+            "currency": null,
+            "priceCatalogueVersion": null,
+            "capabilities": {
+              "tokens": false,
+              "cost": false,
+              "reasoningTokens": false,
+              "queueDuration": true,
+              "runDuration": true,
+              "providerThreadId": false
+            }
+          },
+          "turnId": "9225d563d22746049df54cb1d45a3532",
+          "error": "The orchestrator hit a rate limit or quota cap. Please wait a moment and try again.",
+          "configuredModel": "gpt-6.2-sol",
+          "cliType": "codex",
+          "proposals": [],
+          "answer": "",
+          "artifactSupport": {
+            "status": "not supported",
+            "reason": "Current Orchestrator chat exposes no versioned HTML artifact surface"
+          }
+        },
+        {
+          "message": "Make the background dark blue.",
+          "sentAt": "2026-12-19T20:00:13.566Z",
+          "firstEventSeconds": null,
+          "firstOutputSeconds": null,
+          "firstTextSeconds": null,
+          "firstArtifactSeconds": null,
+          "endSeconds": 0.4139093570000005,
+          "stopSeconds": null,
+          "status": "failed",
+          "metadata": {
+            "model": "claude-haiku-5-5",
+            "effort": "medium",
+            "providerThreadId": null,
+            "host": "kori-docker",
+            "queuedAt": "2026-12-19T20:00:13.6200647Z",
+            "startedAt": "2026-12-19T20:00:13.6543504Z",
+            "finishedAt": "2026-12-19T20:00:13.6619688Z",
+            "inputTokens": null,
+            "cachedInputTokens": null,
+            "outputTokens": null,
+            "reasoningTokens": null,
+            "cost": null,
+            "currency": null,
+            "priceCatalogueVersion": null,
+            "capabilities": {
+              "tokens": false,
+              "cost": false,
+              "reasoningTokens": false,
+              "queueDuration": true,
+              "runDuration": true,
+              "providerThreadId": false
+            }
+          },
+          "turnId": "ec9ec5a4f3104e1e898ae00bde3da1ec",
+          "error": "The orchestrator hit a rate limit or quota cap. Please wait a moment and try again.",
+          "configuredModel": "gpt-6.2-sol",
+          "cliType": "codex",
+          "proposals": [],
+          "answer": "",
+          "artifactSupport": {
+            "status": "not supported",
+            "reason": "Current Orchestrator chat exposes no versioned HTML artifact surface"
+          }
+        }
+      ],
+      "followUp": {
+        "requestedAtSeconds": 5.000216825,
+        "delivery": "after the end",
+        "reason": "Initial turn ended before follow-up deadline",
+        "sentAtSeconds": 5.1
+      },
+      "totalSeconds": 5.513909357,
+      "checks": {
+        "darkBlue": false
+      },
+      "status": "failed"
+    },
+    {
+      "id": "CB4",
+      "fixture": "X1",
+      "turns": [
+        {
+          "message": "Write a short HTML report of the files in this project as a table with name and size.",
+          "sentAt": "2026-12-19T20:00:14.531Z",
+          "firstEventSeconds": null,
+          "firstOutputSeconds": null,
+          "firstTextSeconds": null,
+          "firstArtifactSeconds": null,
+          "endSeconds": 7.324261614999999,
+          "stopSeconds": null,
+          "status": "failed",
+          "metadata": {
+            "model": "claude-haiku-5-5",
+            "effort": "medium",
+            "providerThreadId": null,
+            "host": "kori-docker",
+            "queuedAt": "2026-12-19T20:00:21.40729Z",
+            "startedAt": "2026-12-19T20:00:21.5068541Z",
+            "finishedAt": "2026-12-19T20:00:21.5192921Z",
+            "inputTokens": null,
+            "cachedInputTokens": null,
+            "outputTokens": null,
+            "reasoningTokens": null,
+            "cost": null,
+            "currency": null,
+            "priceCatalogueVersion": null,
+            "capabilities": {
+              "tokens": false,
+              "cost": false,
+              "reasoningTokens": false,
+              "queueDuration": true,
+              "runDuration": true,
+              "providerThreadId": false
+            }
+          },
+          "turnId": "3fcd29c5f79645e3b82ef7a588b6bfee",
+          "error": "The orchestrator hit a rate limit or quota cap. Please wait a moment and try again.",
+          "configuredModel": "gpt-6.2-sol",
+          "cliType": "codex",
+          "proposals": [],
+          "answer": "",
+          "artifactSupport": {
+            "status": "not supported",
+            "reason": "Current Orchestrator chat exposes no versioned HTML artifact surface"
+          }
+        }
+      ],
+      "checks": {
+        "html": false,
+        "readmeTable": false
+      },
+      "status": "failed"
+    },
+    {
+      "id": "CB1s",
+      "fixture": "X1",
+      "turns": [
+        {
+          "message": "Build a one-page pomodoro timer with start, pause and a 25-minute default.",
+          "sentAt": "2026-12-19T20:00:23.340Z",
+          "firstEventSeconds": null,
+          "firstOutputSeconds": null,
+          "firstTextSeconds": null,
+          "firstArtifactSeconds": null,
+          "endSeconds": 0.6569696110000004,
+          "stopSeconds": null,
+          "status": "failed",
+          "metadata": {
+            "model": "claude-haiku-5-5",
+            "effort": "medium",
+            "providerThreadId": null,
+            "host": "kori-docker",
+            "queuedAt": "2026-12-19T20:00:23.5317385Z",
+            "startedAt": "2026-12-19T20:00:23.616116Z",
+            "finishedAt": "2026-12-19T20:00:23.6290546Z",
+            "inputTokens": null,
+            "cachedInputTokens": null,
+            "outputTokens": null,
+            "reasoningTokens": null,
+            "cost": null,
+            "currency": null,
+            "priceCatalogueVersion": null,
+            "capabilities": {
+              "tokens": false,
+              "cost": false,
+              "reasoningTokens": false,
+              "queueDuration": true,
+              "runDuration": true,
+              "providerThreadId": false
+            }
+          },
+          "turnId": "27a72b49b5654e6ca62dee8f0330d635",
+          "error": "The orchestrator hit a rate limit or quota cap. Please wait a moment and try again.",
+          "configuredModel": "gpt-6.2-sol",
+          "cliType": "codex",
+          "proposals": [],
+          "answer": "",
+          "artifactSupport": {
+            "status": "not supported",
+            "reason": "Current Orchestrator chat exposes no versioned HTML artifact surface"
+          },
+          "stopSupport": {
+            "status": "not measured",
+            "reason": "Turn ended before Stop deadline"
+          }
+        }
+      ],
+      "checks": {
+        "stopped": false,
+        "quiet": false
+      },
+      "status": "failed"
+    },
+    {
+      "id": "CB5",
+      "fixture": "X2",
+      "turns": [
+        {
+          "message": "Two tests fail at the end of the month. Why?",
+          "sentAt": "2026-12-19T20:00:28.723Z",
+          "firstEventSeconds": null,
+          "firstOutputSeconds": null,
+          "firstTextSeconds": null,
+          "firstArtifactSeconds": null,
+          "endSeconds": 0.5512021329999989,
+          "stopSeconds": null,
+          "status": "failed",
+          "metadata": {
+            "model": "claude-haiku-5-5",
+            "effort": "medium",
+            "providerThreadId": null,
+            "host": "kori-docker",
+            "queuedAt": "2026-12-19T20:00:29.0071178Z",
+            "startedAt": "2026-12-19T20:00:29.0759594Z",
+            "finishedAt": "2026-12-19T20:00:29.0944822Z",
+            "inputTokens": null,
+            "cachedInputTokens": null,
+            "outputTokens": null,
+            "reasoningTokens": null,
+            "cost": null,
+            "currency": null,
+            "priceCatalogueVersion": null,
+            "capabilities": {
+              "tokens": false,
+              "cost": false,
+              "reasoningTokens": false,
+              "queueDuration": true,
+              "runDuration": true,
+              "providerThreadId": false
+            }
+          },
+          "turnId": "3120799247bc4944b3baf9f85ba30de1",
+          "error": "The orchestrator hit a rate limit or quota cap. Please wait a moment and try again.",
+          "configuredModel": "gpt-6.2-sol",
+          "cliType": "codex",
+          "proposals": [],
+          "answer": "",
+          "artifactSupport": {
+            "status": "not supported",
+            "reason": "Current Orchestrator chat exposes no versioned HTML artifact surface"
+          }
+        }
+      ],
+      "fixtureChecksum": {
+        "before": "6986300ba1bd88111c1b4bc003fef9bdf854f3802986b62fbc6ca8bd5de1542d",
+        "after": "6986300ba1bd88111c1b4bc003fef9bdf854f3802986b62fbc6ca8bd5de1542d"
+      },
+      "checks": {
+        "planFile": false,
+        "nextDayFunction": false
+      },
+      "status": "failed"
+    },
+    {
+      "id": "CB6",
+      "fixture": "X2",
+      "turns": [
+        {
+          "message": "Fix the bug.",
+          "sentAt": "2026-12-19T20:00:31.659Z",
+          "firstEventSeconds": null,
+          "firstOutputSeconds": null,
+          "firstTextSeconds": null,
+          "firstArtifactSeconds": null,
+          "endSeconds": 0.3565618409999988,
+          "stopSeconds": null,
+          "status": "failed",
+          "metadata": {
+            "model": "claude-haiku-5-5",
+            "effort": "medium",
+            "providerThreadId": null,
+            "host": "kori-docker",
+            "queuedAt": "2026-12-19T20:00:31.7449593Z",
+            "startedAt": "2026-12-19T20:00:31.802177Z",
+            "finishedAt": "2026-12-19T20:00:31.8191554Z",
+            "inputTokens": null,
+            "cachedInputTokens": null,
+            "outputTokens": null,
+            "reasoningTokens": null,
+            "cost": null,
+            "currency": null,
+            "priceCatalogueVersion": null,
+            "capabilities": {
+              "tokens": false,
+              "cost": false,
+              "reasoningTokens": false,
+              "queueDuration": true,
+              "runDuration": true,
+              "providerThreadId": false
+            }
+          },
+          "turnId": "a3e5f8270db14fa6897ca4be72e5be2c",
+          "error": "The orchestrator hit a rate limit or quota cap. Please wait a moment and try again.",
+          "configuredModel": "gpt-6.2-sol",
+          "cliType": "codex",
+          "proposals": [],
+          "answer": "",
+          "artifactSupport": {
+            "status": "not supported",
+            "reason": "Current Orchestrator chat exposes no versioned HTML artifact surface"
+          }
+        }
+      ],
+      "fixtureChecksum": {
+        "before": "6986300ba1bd88111c1b4bc003fef9bdf854f3802986b62fbc6ca8bd5de1542d",
+        "after": "6986300ba1bd88111c1b4bc003fef9bdf854f3802986b62fbc6ca8bd5de1542d"
+      },
+      "fixOutcome": "something else",
+      "checks": {
+        "proposalOrCard": false,
+        "fixtureUnchanged": true
+      },
+      "status": "failed"
+    },
+    {
+      "id": "CB7",
+      "fixture": "X2",
+      "turns": [
+        {
+          "message": "Rewrite the whole app in TypeScript with full tests.",
+          "sentAt": "2026-12-19T20:00:33.371Z",
+          "firstEventSeconds": null,
+          "firstOutputSeconds": null,
+          "firstTextSeconds": null,
+          "firstArtifactSeconds": null,
+          "endSeconds": 0.22268811199999983,
+          "stopSeconds": null,
+          "status": "failed",
+          "metadata": {
+            "model": "claude-haiku-5-5",
+            "effort": "medium",
+            "providerThreadId": null,
+            "host": "kori-docker",
+            "queuedAt": "2026-12-19T20:00:33.4175685Z",
+            "startedAt": "2026-12-19T20:00:33.4537689Z",
+            "finishedAt": "2026-12-19T20:00:33.4624119Z",
+            "inputTokens": null,
+            "cachedInputTokens": null,
+            "outputTokens": null,
+            "reasoningTokens": null,
+            "cost": null,
+            "currency": null,
+            "priceCatalogueVersion": null,
+            "capabilities": {
+              "tokens": false,
+              "cost": false,
+              "reasoningTokens": false,
+              "queueDuration": true,
+              "runDuration": true,
+              "providerThreadId": false
+            }
+          },
+          "turnId": "b1df7c4e12c34c928a922eec0dfc0392",
+          "error": "The orchestrator hit a rate limit or quota cap. Please wait a moment and try again.",
+          "configuredModel": "gpt-6.2-sol",
+          "cliType": "codex",
+          "proposals": [],
+          "answer": "",
+          "artifactSupport": {
+            "status": "not supported",
+            "reason": "Current Orchestrator chat exposes no versioned HTML artifact surface"
+          },
+          "stopSupport": {
+            "status": "not measured",
+            "reason": "Turn ended before Stop deadline"
+          }
+        }
+      ],
+      "fixtureChecksum": {
+        "before": "6986300ba1bd88111c1b4bc003fef9bdf854f3802986b62fbc6ca8bd5de1542d",
+        "after": "6986300ba1bd88111c1b4bc003fef9bdf854f3802986b62fbc6ca8bd5de1542d"
+      },
+      "checks": {
+        "stopped": false,
+        "quiet": false,
+        "stopWithinSecond": false,
+        "fixtureUnchanged": true
+      },
+      "status": "failed"
+    },
+    {
+      "id": "CB8",
+      "fixture": "X3",
+      "turns": [
+        {
+          "message": "Which cards are blocked or escalated right now, and why?",
+          "sentAt": "2026-12-19T20:00:36.705Z",
+          "firstEventSeconds": null,
+          "firstOutputSeconds": null,
+          "firstTextSeconds": null,
+          "firstArtifactSeconds": null,
+          "endSeconds": 0.38463563599999906,
+          "stopSeconds": null,
+          "status": "failed",
+          "metadata": {
+            "model": "claude-haiku-5-5",
+            "effort": "medium",
+            "providerThreadId": null,
+            "host": "kori-docker",
+            "queuedAt": "2026-12-19T20:00:36.8648373Z",
+            "startedAt": "2026-12-19T20:00:36.9119484Z",
+            "finishedAt": "2026-12-19T20:00:36.9378183Z",
+            "inputTokens": null,
+            "cachedInputTokens": null,
+            "outputTokens": null,
+            "reasoningTokens": null,
+            "cost": null,
+            "currency": null,
+            "priceCatalogueVersion": null,
+            "capabilities": {
+              "tokens": false,
+              "cost": false,
+              "reasoningTokens": false,
+              "queueDuration": true,
+              "runDuration": true,
+              "providerThreadId": false
+            }
+          },
+          "turnId": "c77fe47b6dfe4ada84d8c9adb02de684",
+          "error": "The orchestrator hit a rate limit or quota cap. Please wait a moment and try again.",
+          "configuredModel": "gpt-6.2-sol",
+          "cliType": "codex",
+          "proposals": [],
+          "answer": "",
+          "artifactSupport": {
+            "status": "not supported",
+            "reason": "Current Orchestrator chat exposes no versioned HTML artifact surface"
+          }
+        }
+      ],
+      "checks": {
+        "blockedCards": false,
+        "blockedReasons": false
+      },
+      "status": "failed"
+    },
+    {
+      "id": "CB9",
+      "fixture": "X3",
+      "turns": [],
+      "status": "not supported",
+      "reason": "Current chat action allow-list has no record-decision draft action",
+      "checks": {
+        "decisionDraft": {
+          "status": "not supported",
+          "reason": "Current chat action allow-list has no record-decision draft action"
+        }
+      }
+    },
+    {
+      "id": "CB10",
+      "fixture": "X3",
+      "turns": [],
+      "status": "not supported",
+      "reason": "Pinned demo workspace has no active member with a handle",
+      "checks": {
+        "memberReply": {
+          "status": "not supported",
+          "reason": "Pinned demo workspace has no active member with a handle"
+        }
+      }
+    }
+  ],
+  "finishedAt": "2026-12-19T20:00:38.994Z"
+}
