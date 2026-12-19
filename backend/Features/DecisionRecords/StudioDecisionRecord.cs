@@ -11,7 +11,11 @@ public static class StudioDecisionStatuses
 }
 
 public sealed record StudioDecisionOption(string Id, string Label, string? Description = null);
-public sealed record StudioDecisionVersion(string Kind, string Id, string Version);
+public sealed record StudioDecisionVersion(string Kind, string Id, string Version)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Number { get; init; }
+}
 public sealed record StudioDecisionDecider(string Kind, string Identity, string Verdict, DateTime AtUtc, bool Shadow = false)
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -63,6 +67,8 @@ public sealed record StudioDecisionStep(string Kind, DateTime AtUtc, string Stat
     string? Reasons, IReadOnlyList<StudioDecisionDecider> Deciders, string? Sensitivity = null,
     string? OverrideReference = null)
 {
+    internal IReadOnlyList<string> RelatedVersionRuns { get; init; } = [];
+
     public StudioDecisionReceiptEvidence? OrchestratorEvidence { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public StudioBriefHoldEvidence? BriefHold { get; init; }

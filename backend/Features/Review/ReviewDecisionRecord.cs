@@ -53,6 +53,9 @@ public sealed record ReviewDecisionRecord(
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? DecisionId { get; init; }
+
+    internal string? CodingVersionRun { get; init; }
+    internal string? VisualVersionRun { get; init; }
 }
 
 /// <summary>
@@ -102,8 +105,14 @@ public static class ReviewDecisionLog
         var source = StudioDecisionWriter.Source("review", decisions.ProjectKey(record.Project), record.JobId,
             record.AttemptChainId, record.GateId, record.CreatedAt.ToString("O"), choice);
         var step = StudioDecisionWriter.Step("review", record.CreatedAt, choice, record.Reason, "Review orchestrator", "engine");
-        if (AgentStudio.Pipeline.DecisionModelContext.Current is { } usage)
-            step = step with { Deciders = [step.Deciders[0].WithRun(usage.VersionRun)] };
+        var codingRun = record.CodingVersionRun;
+        if (codingRun is not null && decisions.RunVersions(codingRun).Count == 0) codingRun = null;
+        var decisionRun = AgentStudio.Pipeline.DecisionModelContext.Current?.VersionRun ?? codingRun;
+        step = step with
+        {
+            Deciders = [step.Deciders[0].WithRun(decisionRun)],
+            RelatedVersionRuns = new[] { codingRun, record.VisualVersionRun }.OfType<string>().ToArray(),
+        };
         if (!string.IsNullOrWhiteSpace(record.Prompt))
         {
             var prompt = StudioDecisionSource.Capture("prompt", "review-prompt", record.Prompt);

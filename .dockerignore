@@ -28,6 +28,10 @@ docs/**
 # OrchestratorApi embeds the reviewed route inventory as a compiled resource.
 !docs/studio-route-ownership/
 !docs/studio-route-ownership/routes.json
+# OrchestratorApi keeps the rules source alongside its packaged design skill.
+!docs/quality/
+!docs/quality/design/
+!docs/quality/design/studio-design-rules.md
 # Task Server embeds the versioned credential runbook catalogue.
 !docs/credentials-and-logins/
 !docs/credentials-and-logins/runbooks.json

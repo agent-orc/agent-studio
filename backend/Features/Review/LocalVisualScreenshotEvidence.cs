@@ -67,7 +67,8 @@ internal static class LocalVisualScreenshotEvidence
         }
     }
 
-    internal static string PromptSection(string jobFolderPath, string? repositoryPath = null)
+    internal static string PromptSection(string jobFolderPath, string? repositoryPath = null,
+        DesignReviewReferences.SoftRuleSet? rules = null)
     {
         var selection = Select(jobFolderPath, repositoryPath);
         var paths = selection.Delivered;
@@ -77,7 +78,7 @@ internal static class LocalVisualScreenshotEvidence
             text.AppendLf($"- Image {i + 1}: {Path.GetRelativePath(Path.Combine(jobFolderPath, "results"), paths[i])}");
         text.AppendLf("The numbered images above are attached to this model call in the same order. Inspect their pixels and cite each relevant filename and region.");
         if (repositoryPath is not null)
-            text.Append(DesignReviewReferences.PromptSection(DesignReviewReferences.LoadSoftRules(repositoryPath),
+            text.Append(DesignReviewReferences.PromptSection(rules ?? DesignReviewReferences.LoadSoftRules(repositoryPath),
                 selection.References, (i, _) => $"Image {paths.Length + i + 1} (reference)"));
         return text.ToString();
     }

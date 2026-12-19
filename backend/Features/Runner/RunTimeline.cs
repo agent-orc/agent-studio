@@ -21,6 +21,7 @@ namespace AgentStudio.Runner;
 public sealed record RunRecord
 {
     public string? DispatchDecisionId { get; init; }
+    internal string? AttemptId { get; init; }
     /// <summary>1-based chronological index in the session.</summary>
     public int Index { get; init; }
     /// <summary><c>start</c> | <c>continue</c> | <c>recovery</c> | <c>restart</c>.</summary>
@@ -721,6 +722,7 @@ public static class RunTimelineBuilder
                 TriggeredBy = evt.TriggeredBy,
                 TriggerReason = evt.TriggerReason,
                 DispatchDecisionId = evt.DispatchDecisionId,
+                AttemptId = evt.RunAttemptId,
                 TriggerSource = evt.TriggerSource,
                 ReviewFindingIds = evt.ReviewFindingIds,
                 StartedAt = evt.Ts,

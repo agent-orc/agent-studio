@@ -1,3 +1,9 @@
+using System.Net.Http.Json;
+using AgentStudio.Review;
+using AgentStudio.Runner;
+using AgentStudio.TaskServer.Contracts;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.TestHost;
 using AgentStudio.DecisionRecords;
 using AgentStudio.Registry;
 using AgentStudio.Runtime;
@@ -36,6 +42,94 @@ public sealed class StudioVersionSetTests : IDisposable
     }
 
     private static StudioDecisionVersion Team(string version) => new(StudioVersionKinds.Team, "ws:alpha", version);
+
+    [Fact]
+    public async Task Delivered_skills_and_rule_enter_the_coding_run_and_review_decision_and_open_by_qualified_id()
+    {
+        var store = Store(out var capture);
+        var selected = RunSkillSelector.Select("T-1", "coding", null, ["frontend/src/component.scss", "backend/Thing.cs"]);
+        var design = selected.Packages.Single(package => package.SkillId == "studio/design");
+        Assert.NotNull(design.RuleSource);
+        var run = StudioRunIds.Coding("alpha", "T-1", "attempt");
+        capture.StartCodingRun("alpha", "T-1", "attempt", null, null, null, null, selected, At);
+        capture.StartCodingRun("alpha", "T-1", "attempt", null, null, null, null,
+            RunSkillSelector.Select("T-1", "coding", null, []), At.AddMinutes(1));
+
+        var versions = store.RunVersions(run);
+        var skills = versions.Where(entry => entry.Kind == StudioVersionKinds.Skill).ToArray();
+        Assert.Equal(3, skills.Length);
+        Assert.All(skills, entry =>
+        {
+            var package = selected.Packages.Single(package => package.SkillId == entry.Id);
+            var expected = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(package.Text!)));
+            Assert.Equal("sha256:" + expected, entry.Version);
+            Assert.Equal("1.0.0", entry.Number);
+        });
+        Assert.Equal(StudioVersionIdentity.AgentRole("developer", selected.Receipt.RoleRevision),
+            Assert.Single(versions, entry => entry.Kind == StudioVersionKinds.AgentRole));
+        var rule = Assert.Single(versions, entry => entry.Kind == StudioVersionKinds.Rule);
+        Assert.Equal((DesignReviewReferences.RulesPath, design.RuleSource.Commit), (rule.Id, rule.Version));
+        Assert.Matches("^[0-9a-f]{40,64}$", rule.Version);
+        Assert.Equal(design.RuleSource.Text, store.KeptVersion(rule.Kind, rule.Id, rule.Version)?.Content);
+
+        capture.StartVisualReview("alpha", "T-1", "review-attempt", null, null, null, null, design.RuleSource, At);
+        var visual = StudioRunIds.VisualReview("alpha", "T-1", "review-attempt");
+        Assert.Equal(rule, Assert.Single(store.RunVersions(visual), entry => entry.Kind == StudioVersionKinds.Rule));
+        ReviewDecisionLog.Append(_root, new(At, "T-1", "alpha", ReviewDecisionKind.AcceptAsDone, "Passed", "Review the delivery.", "", "")
+        {
+            CodingVersionRun = run,
+            VisualVersionRun = visual,
+        }, store);
+        var journal = Assert.Single(ReviewDecisionLog.ReadAll(_root, "alpha"));
+        var decision = store.Read(journal.DecisionId!)!;
+        Assert.Equal(run, Assert.Single(decision.Deciders).RunId);
+        Assert.Equal(versions.ToArray(), decision.Versions.ToArray());
+        Assert.Equal(versions.ToArray(), store.RunVersions(run).ToArray());
+        Assert.NotEmpty(Assert.Single(decision.Deciders).ReadSources!);
+
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton(store);
+        builder.Services.AddSingleton(new ProjectRegistry(builder.Configuration, NullLogger<ProjectRegistry>.Instance));
+        builder.Services.AddSingleton<StudioVersionReader>();
+        await using var app = builder.Build();
+        app.MapStudioVersionEndpoints();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        var designVersion = skills.Single(entry => entry.Id == design.SkillId);
+        var kept = await client.GetFromJsonAsync<StudioVersionContent>($"/api/versions/skill/studio/design/{designVersion.Version}");
+        Assert.True(kept?.Retained);
+        Assert.Equal(design.Text, kept!.Content);
+        var encoded = await client.GetFromJsonAsync<StudioVersionContent>(
+            $"/api/versions/skill/studio/design/{Uri.EscapeDataString(designVersion.Version)}");
+        Assert.Equal(kept, encoded);
+    }
+
+    [Fact]
+    public void Reference_changes_create_one_skill_change_and_the_original_text_stays_readable()
+    {
+        var store = Store(out var capture);
+        var selected = RunSkillSelector.Select("T-1", "coding", null, ["backend/Thing.cs"]);
+        var dotnet = selected.Packages.Single(package => package.SkillId == "studio/dotnet");
+        RunSkillSelection WithReference(string reference) => selected with
+        {
+            Packages = selected.Packages.Select(package => package == dotnet
+                ? dotnet with { Text = RunSkillSelector.AppendDeliveryFiles(dotnet.Text!, ["references/project.md"], _ => reference) }
+                : package).ToArray(),
+        };
+        capture.StartCodingRun("alpha", "T-1", "first", null, null, null, null, WithReference("First text"), At);
+        capture.StartCodingRun("alpha", "T-1", "second", null, null, null, null, WithReference("New text"), At.AddMinutes(1));
+        capture.StartCodingRun("alpha", "T-1", "third", null, null, null, null, WithReference("New text"), At.AddMinutes(2));
+        var first = store.RunVersions(StudioRunIds.Coding("alpha", "T-1", "first"))
+            .Single(entry => entry.Kind == StudioVersionKinds.Skill);
+        var second = store.RunVersions(StudioRunIds.Coding("alpha", "T-1", "second"))
+            .Single(entry => entry.Kind == StudioVersionKinds.Skill);
+        var change = Assert.Single(store.ChangeHistory(StudioVersionKinds.Skill, dotnet.SkillId)).Change;
+        Assert.Equal((first.Version, second.Version), (change!.BeforeVersion, change.AfterVersion));
+        Assert.EndsWith("## Skill reference: references/project.md\n\nFirst text",
+            store.KeptVersion(first.Kind, first.Id, first.Version)?.Content);
+    }
 
     [Fact]
     public void A_restarted_run_keeps_its_first_capture_and_a_decision_takes_only_that_team_version()

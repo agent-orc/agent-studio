@@ -130,12 +130,13 @@ public sealed partial class StudioDecisionStore
     }
 
     /// <summary>True when this version is kept and is the object's current version.</summary>
-    internal bool IsCurrentVersion(string kind, string id, string version)
+    internal bool IsCurrentVersion(string kind, string id, string version) => CurrentVersion(kind, id) == version;
+
+    internal string? CurrentVersion(string kind, string id)
     {
-        if (_versionsPath is null || !File.Exists(_versionsPath)) return false;
+        if (_versionsPath is null || !File.Exists(_versionsPath)) return null;
         using var connection = OpenVersions();
-        if (KeptVersion(kind, id, version) is null) return false;
-        return (Head(connection, null, kind, id) ?? NewestVersion(connection, null, kind, id)) == version;
+        return Head(connection, null, kind, id) ?? NewestVersion(connection, null, kind, id);
     }
 
     /// <summary>Database settings change only through Studio code; repository files also by commit or deploy.</summary>

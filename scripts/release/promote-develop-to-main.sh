@@ -705,8 +705,14 @@ if [[ "$release_rc" == 0 && -n "$project" && -n "$deploy_token_file" && ( -n "$r
     [[ -f "$candidate_checkout/$deploy_dockerfile" ]] \
       || { log 'deploy Dockerfile is absent from gated checkout'; exit 9; }
     deploy_metadata="$evidence_dir/deploy-image-metadata.json"
+    deploy_build_args=(--build-arg "SHA=$candidate_sha")
+    if [[ "$deploy_dockerfile" == backend/Dockerfile ]]; then
+      design_rule_commit=$(git -C "$candidate_checkout" log -1 --format=%H -- docs/quality/design/studio-design-rules.md)
+      [[ -n "$design_rule_commit" ]] || { log 'design rule source commit is absent from gated checkout'; exit 9; }
+      deploy_build_args+=(--build-arg "DESIGN_RULE_COMMIT=$design_rule_commit")
+    fi
     docker buildx build --push --file "$candidate_checkout/$deploy_dockerfile" \
-      --tag "$deploy_image_ref" --build-arg "SHA=$candidate_sha" \
+      --tag "$deploy_image_ref" "${deploy_build_args[@]}" \
       --metadata-file "$deploy_metadata" "$candidate_checkout" \
       || { log 'deploy image build or push failed'; exit 9; }
     image_digest=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["containerimage.digest"])' "$deploy_metadata") \
