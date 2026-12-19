@@ -36,12 +36,13 @@ public static partial class DeterministicTestScope
         PackageVersionChanges? packageChanges = null)
     {
         var level = TestSelectionPlanner.ResolveLevel(policy, lane, requiredLevel);
-        if (packageChanges is { RequiresVerification: true }
-            && level is not (TestExecutionLevels.BatchPreCheck or TestExecutionLevels.Continuous))
-            return PlanPackageChanges(repositoryPath, verifyPlan, changedFiles ?? [], statuses, policy,
-                lane, level, generatedMap, referenceSelection, packageChanges);
-        return PlanOrdinary(repositoryPath, verifyPlan, changedFiles, statuses, policy, lane, level,
-            generatedMap, referenceSelection, requiredLevel: requiredLevel);
+        var selection = packageChanges is { RequiresVerification: true }
+            && level is not (TestExecutionLevels.BatchPreCheck or TestExecutionLevels.Continuous)
+            ? PlanPackageChanges(repositoryPath, verifyPlan, changedFiles ?? [], statuses, policy,
+                lane, level, generatedMap, referenceSelection, packageChanges)
+            : PlanOrdinary(repositoryPath, verifyPlan, changedFiles, statuses, policy, lane, level,
+                generatedMap, referenceSelection, requiredLevel: requiredLevel);
+        return HostStartGateCheck.Apply(repositoryPath, verifyPlan, selection, changedFiles, statuses);
     }
 
     private static StagedVerifyPlan PlanOrdinary(string repositoryPath, VerifyPlan verifyPlan,
