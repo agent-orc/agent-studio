@@ -6,17 +6,27 @@ named `app` per environment. Studio provisions it before starting the app,
 mounts a connection string as `DATABASE_URL_FILE`, and performs scheduled
 custom-format backups. The database has no published port.
 
-Before deploying, choose a unique hostname under your approved domain
-suffix for each environment. Update the host ID and health URLs in
-`.agent-studio/project.yml` and the matching address, domain, host ID and
+Before deploying, choose a unique run name and configure its approved domain
+suffix in Studio's project run-target settings. The examples use
+`omgai.dev` with run name `web-app`: Stage is `web-app.omgai.dev` and
+release 1 is `web-app-v1.omgai.dev`. Use `<run>.<domain>` for Stage and
+`<run>-v<n>.<domain>` for each numbered release. Update the host ID and
+health URLs in `.agent-studio/project.yml` and the matching address, domain, host ID and
 health URL in `docs/deployments/environments/stage.json` and
-`production.json`. The sample targets `runner-01` and uses
-`*.agent-orchestrator.dev` through the Cloudflare edge. Enable the project
-domain suffix in Studio's run-target settings. The run target needs the
+`production.json` before deploying a new release. The sample targets
+`runner-01` through the Cloudflare edge with a proxied `*.omgai.dev` DNS
+record configured by the operator. The run target needs the
 updated edge that overwrites `X-Studio-Client-IP` with Caddy's resolved
 client IP, with the Cloudflare trusted proxy list configured. The app opts
 into this trusted header via `TRUST_EDGE_PROXY=true`. Keep that variable
 disabled for direct access or older proxies.
+
+Under the configured `omgai.dev` suffix, the app and Studio are sibling hosts
+on the same site. The app uses a host-only `__Host-session` cookie and
+checks the exact request origin for browser mutations. Studio uses the
+host-only `__Host-agentstudio-session` and `__Host-agentstudio-csrf` cookies
+and requires the double-submit CSRF token and Origin for browser mutations.
+Keep cookies host-only and Studio CORS and CSP origin permissions exact.
 
 Publish the image through Studio and deploy Stage. The edge checks
 `/readyz` at container port 3000 before switching traffic. Production

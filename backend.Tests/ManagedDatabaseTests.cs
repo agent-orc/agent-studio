@@ -198,7 +198,7 @@ public sealed class ManagedDatabaseTests : IDisposable
     [Fact, Trait("Category", "MachineBound")]
     public void Web_app_template_produces_a_run_target_job_with_a_managed_database()
     {
-        var service = Build(Orders, suffix: "agent-orchestrator.dev");
+        var service = Build(Orders, suffix: "omgai.dev");
         var template = Path.Combine(AgentStudio.TestSupport.RepositoryRoot.Find(), "project-templates", "web-app");
         File.Copy(Path.Combine(template, ".agent-studio", "project.yml"),
             Path.Combine(Repository, ".agent-studio", "project.yml"), overwrite: true);
@@ -216,11 +216,13 @@ public sealed class ManagedDatabaseTests : IDisposable
             var database = Assert.Single(environment.Databases);
             Assert.Equal(("postgres", "small", "DATABASE_URL"), (database.Engine, database.Size, database.Variable));
         });
+        Assert.Equal(["web-app.omgai.dev"], declarations[0].Declaration!.Hosting!.Domains);
+        Assert.Equal(["web-app-v1.omgai.dev"], declarations[1].Declaration!.Hosting!.Domains);
         var stage = declarations[0].Declaration!;
         Queue(service, _artifact);
         var desired = Assert.Single(service.DesiredState(stage.TargetHostId).Environments, item => item.EnvironmentId == "stage");
         Assert.NotNull(desired.JobId);
-        Assert.Equal(["web-app-stage.agent-orchestrator.dev"], desired.Domains);
+        Assert.Equal(["web-app.omgai.dev"], desired.Domains);
         Assert.Equal("true", desired.Variables["TRUST_EDGE_PROXY"]);
         Assert.Equal("/readyz", desired.HealthPath);
         Assert.Equal("DATABASE_URL", Assert.Single(desired.Databases!).Variable);

@@ -162,7 +162,7 @@ test('throttle applies across usernames and clients, persists and expires', asyn
 });
 
 test('manifest has per-host identity, version, real icons and release worker', async () => {
-  for (const host of ['one.agent-orchestrator.dev', 'two.agent-orchestrator.dev']) {
+  for (const host of ['web-app.omgai.dev', 'web-app-v1.omgai.dev', 'another.example.com']) {
     const manifest = await new Promise((resolve, reject) => {
       http.get(base + '/manifest.webmanifest', { headers: { host } }, async response => {
         try {
@@ -187,6 +187,21 @@ test('manifest has per-host identity, version, real icons and release worker', a
   assert.match(worker, /1\.0\.0-[a-f0-9]{16}/);
   assert.doesNotMatch(worker, /OFFLINE_FILES|RELEASE|\/session|\/login/);
   assert.match(worker, /"\/app.js"/);
+});
+
+test('a sibling release hostname cannot submit mutations to the stage hostname', async () => {
+  const logout = origin => new Promise((resolve, reject) => {
+    const request = http.request(base + '/logout', {
+      method: 'POST', headers: { host: 'web-app.omgai.dev', origin },
+    }, response => {
+      response.resume();
+      resolve(response.statusCode);
+    });
+    request.on('error', reject);
+    request.end();
+  });
+  assert.equal(await logout('https://web-app-v1.omgai.dev'), 403);
+  assert.equal(await logout('https://web-app.omgai.dev'), 200);
 });
 
 test('restore check selects latest completed archive and exits nonzero after deletion', async () => {

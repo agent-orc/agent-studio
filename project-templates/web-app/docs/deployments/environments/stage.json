@@ -3,13 +3,13 @@
   "name": "Staging",
   "kind": "stage",
   "targetHostId": "runner-01",
-  "address": "https://web-app-stage.agent-orchestrator.dev",
+  "address": "https://web-app.omgai.dev",
   "template": "container",
   "destination": "edge",
   "containerPort": 3000,
-  "healthUrl": "https://web-app-stage.agent-orchestrator.dev/readyz",
+  "healthUrl": "https://web-app.omgai.dev/readyz",
   "domains": [
-    "web-app-stage.agent-orchestrator.dev"
+    "web-app.omgai.dev"
   ],
   "edge": "cloudflare",
   "healthPath": "/readyz",

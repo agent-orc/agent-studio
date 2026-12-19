@@ -51,7 +51,7 @@ deploy:
     target: runner-01
     composeFile: /srv/apps/web-app/staging/compose.yml
     service: app
-    healthUrl: https://web-app-stage.agent-orchestrator.dev/readyz
+    healthUrl: https://web-app.omgai.dev/readyz
     healthTimeoutSeconds: 120
     environments: [staging]
   - step: container
@@ -59,6 +59,6 @@ deploy:
     target: runner-01
     composeFile: /srv/apps/web-app/production/compose.yml
     service: app
-    healthUrl: https://web-app-prod.agent-orchestrator.dev/readyz
+    healthUrl: https://web-app-v1.omgai.dev/readyz
     healthTimeoutSeconds: 120
     environments: [production]
