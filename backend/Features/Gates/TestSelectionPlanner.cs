@@ -124,6 +124,12 @@ public static class TestSelectionPlanner
         string? lane,
         string? requiredLevel,
         DotNetReferenceSelection? referenceSelection = null)
+        => HostStartGateCheck.Apply(repositoryPath, verifyPlan,
+            PlanCore(repositoryPath, verifyPlan, changedFiles, policy, lane, requiredLevel, referenceSelection), changedFiles);
+
+    private static StagedVerifyPlan PlanCore(string repositoryPath, VerifyPlan verifyPlan,
+        IReadOnlyList<string>? changedFiles, TestExecutionPolicy? policy, string? lane,
+        string? requiredLevel, DotNetReferenceSelection? referenceSelection)
     {
         var startedAt = referenceSelection?.Time.GetTimestamp();
         var level = ResolveLevel(policy, lane, requiredLevel);
@@ -150,7 +156,7 @@ public static class TestSelectionPlanner
         if (level == TestExecutionLevels.CompileOnly)
         {
             const string compileOnlyReason =
-                "compile-only stage: build commands only, the lint and test commands are covered "
+                "compile-only stage: declared builds, with routine tests and lint covered "
                 + "by the reused remote review verdict";
             var lint = verifyPlan.Commands
                 .Where(command => command.Kind == VerifyCommandKind.Lint)
@@ -179,7 +185,7 @@ public static class TestSelectionPlanner
         if (level == TestExecutionLevels.BuildOnly)
         {
             const string buildOnlyReason =
-                "build-only stage: build commands only, the test suite stays with the auto-review gate";
+                "build-only stage: declared builds, the routine test suite stays with the auto-review gate";
             return new StagedVerifyPlan(nonTests, new TestSelectionAudit
             {
                 Level = level,

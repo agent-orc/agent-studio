@@ -404,7 +404,7 @@ the full suite, so every such project changes behaviour with this release.
 
 | Strategy | Per card, before integration | Integration | After integration |
 |---|---|---|---|
-| `fast` (default) | Build and affected tests (`testing.perCard` = `affected`) | Right after the review passed, through the post-merge integration gate below (`testing.mode` = `post-merge`): a conflict check and a compile of the merged tree, no test command; waiting cards compile together ([before and after the merge](#before-and-after-the-merge-agt-4020)) | Merge window: the shared affected selection (including base suites only on a full fallback). Nightly: the full routine suite. Production release: the release full suite (`delivery.fullSuite`) |
+| `fast` (default) | Build and affected tests (`testing.perCard` = `affected`) | Right after the review passed, through the post-merge integration gate below (`testing.mode` = `post-merge`): a conflict check and a compile of the merged tree, with a host-start test for Studio backend code changes. Waiting cards compile together ([before and after the merge](#before-and-after-the-merge-agt-4020)) | Merge window: the shared affected selection (including base suites only on a full fallback). Nightly: the full routine suite. Production release: the release full suite (`delivery.fullSuite`) |
 | `balanced` | As fast | As fast, plus a work-package run when develop moved over the card's paths or the merge is uncertain | Merge window: the base suite and every routine suite. Nightly and release as fast |
 | `strict` | Affected build and tests in review and batch gate when the repository declares `testSelection` (`pre-merge`); conservative full suite otherwise | After a green batch | None (the behaviour before AGT-3965) |
 
@@ -540,7 +540,7 @@ integration in every strategy.
 
 | Strategy | In front of the merge (integration gate) | After the merge |
 |---|---|---|
-| `fast` | Conflict check (the merge itself) and a compile of the merged tree: the build commands only, no lint, no test command. Waiting cards compile together in a post-merge train, below. | Merge-window run: the shared affected selection. Nightly routine suite, release full suite. |
+| `fast` | Conflict check (the merge itself) and a compile of the merged tree, with a host-start test for Studio backend code changes. Waiting cards compile together in a post-merge train, below. | Merge-window run: the shared affected selection. Nightly routine suite, release full suite. |
 | `balanced` | Conflict check and compile. A work-package run of the affected tests is added when develop moved over a path the card changed, the merge was replayed or resolved, or the review evidence cannot prove a disjoint merge (`PostMergeIntegrationPolicy.Level`). | Merge-window run: base suite and every routine suite. Nightly and release as fast. |
 | `strict` | The pre-merge integration gate and batch gate use the shared affected selection when declared, with full-suite fallback. | None. |
 
@@ -560,9 +560,9 @@ pinned at `refs/agent-studio/post-merge-train/<branch>`) and compiles the
 combined tip once at the `compile-only` level. When that compile is red, the
 cards are added one at a time, each compile on the last green tip; the card
 that turns the compile red is left out and the search continues with the rest
-(`PostMergeTrainSearch`). No test command runs for any of it. A delivery that
-conflicts leaves the train and keeps the normal conflict path; a delivery the
-train cannot resolve ends the train there.
+(`PostMergeTrainSearch`). The train also selects the host-start test for Studio
+backend code changes. A delivery that conflicts leaves the train and keeps the
+normal conflict path; a delivery the train cannot resolve ends the train there.
 
 Each member's decision is stored beside the card in `post-merge-train.json`
 (train id, position, members, base, planned merged tree, the compiled tip,
@@ -5878,6 +5878,13 @@ Restore still validates .NET lockfiles and project references. Shared pipeline
 and build-script changes retain the complete build because they can alter
 both build contracts. Cold workers and invalidated package/tool inputs also
 require preparation. Promotion retains its full verification.
+
+For Studio backend production changes (`backend/**/*.cs` or `backend/Policies/**`),
+scoped gate plans, including compile-only and batch admission, select the single
+host-start test `TaskArchiveEndpointTests.Host_starts_with_instance_deploy_worker_without_task_repository`.
+The selection audit records `host start test: backend code changed`. The test
+starts the application host with the instance deploy worker and no TaskRepository
+setting. Full-suite plans cover the test through the routine suite.
 
 When integration verification cannot fence a contained delivery's diff (no
 review subject, or no readable delivery range), scope recovery adds the

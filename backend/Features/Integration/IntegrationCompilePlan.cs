@@ -31,12 +31,13 @@ internal static class IntegrationCompilePlan
         }
         var builds = selected.SelectMany(row => row.Build).Distinct()
             .Select(index => definition.Commands.Build[index]).ToHashSet(StringComparer.Ordinal);
-        return new(plan.Commands.Where(command => command.Kind == VerifyCommandKind.Build
+        var selection = new StagedVerifyPlan(plan.Commands.Where(command => command.Kind == VerifyCommandKind.Build
             && builds.Contains(command.Command)).ToArray(), new TestSelectionAudit
         {
             Level = TestExecutionLevels.CompileOnly, Selector = "integration-build", DiffInput = paths,
             Reasons = ["Repository integration build scope selects build and preparation commands for the exact merge diff."],
         }) { PreparationCommands = selected.SelectMany(row => row.Prepare).Distinct(StringComparer.Ordinal).ToArray() };
+        return HostStartGateCheck.Apply(repository, plan, selection, paths);
     }
 
     // Until every run host understands integrationBuild, this repository ships without the field.
