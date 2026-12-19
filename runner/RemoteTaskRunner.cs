@@ -806,6 +806,15 @@ public sealed partial class RemoteTaskRunner
             outcomeDecision = execution.Decision;
             outputLines = execution.OutputLines;
             var latest = _state.LoadAll().FirstOrDefault(candidate => candidate.AttemptId == slot.AttemptId);
+            if (latest?.WorkflowDeliveryBlocker is { } recordedBlocker)
+            {
+                outcome = new RunOutcome(RunOutcomeKind.Blocked, recordedBlocker);
+                outcomeDecision = ExecutionOutcomeAdapter.Classify(outcomeDecision.RawFacts with
+                {
+                    WorkflowDeliveryFailure = recordedBlocker,
+                });
+            }
+            workspace.WorkflowDeliveryBlocked = outcomeDecision.RawFacts.WorkflowDeliveryFailure is not null;
             var legacyAlreadySettled = false;
             if (outbox is null && latest is not null && HasTerminalDelivery(latest))
             {
@@ -836,7 +845,8 @@ public sealed partial class RemoteTaskRunner
                 }
             }
             var resumedMechanical = latest is { InputSessionId: not null, MechanicalDelta: not null };
-            var mechanicalFallbackReason = outcome.Kind == RunOutcomeKind.MechanicalFallback
+            var mechanicalFallbackReason = workspace.WorkflowDeliveryBlocked ? null
+                : outcome.Kind == RunOutcomeKind.MechanicalFallback
                 ? outcomeDecision.Detail
                 : MechanicalRoundFallbackPolicy.Reason(
                     resumedMechanical, outcome.Kind, outcomeDecision.Outcome, outcomeDecision.RawFacts.StdErr);
@@ -854,6 +864,11 @@ public sealed partial class RemoteTaskRunner
                 lease.AttemptId ?? lease.LeaseId,
                 workspace.WorkBranch);
             await workspace.CaptureLegacyRepositoryReportsAsync(stopRun.Token);
+            if (securedTeardown is null && Directory.Exists(workspace.RepoPath))
+            {
+                await workspace.CaptureAgentOwnerStepAsync(stopRun.Token);
+                await workspace.PreserveWorkflowOwnerStepAsync(stopRun.Token);
+            }
             artifactPlan = await PrepareResultsSafeAsync(
                 taskKey, outbox?.Authority.RunId ?? lease.AttemptId ?? lease.LeaseId,
                 artifactLimits, outbox);
@@ -870,7 +885,7 @@ public sealed partial class RemoteTaskRunner
             ResultHandoffAck? handoffAcknowledgement = null;
             string? envelopeDigest = null;
             DurableCompletionPayload? completionDraft = null;
-            if (outbox is not null)
+            if (outbox is not null && !workspace.WorkflowDeliveryBlocked)
             {
                 teardown = securedTeardown ?? await SecureForHandoffWithRetryAsync(
                     taskKey,
@@ -947,6 +962,7 @@ public sealed partial class RemoteTaskRunner
             }
             else
             {
+                // Blocked workflow attempts secure only salvage, without a delivery ref.
                 // A re-driven finalization finds the worktree already removed by
                 // the attempt that failed afterwards. Reusing that attempt's
                 // secured delivery keeps the retry from recording a completion
@@ -971,6 +987,12 @@ public sealed partial class RemoteTaskRunner
                 securedTeardown = teardown;
             }
             outcomeDecision = WithDurableOutput(outcomeDecision, teardown);
+            if (outbox is not null && workspace.WorkflowDeliveryBlocked)
+            {
+                completionDraft = BuildDurableCompletion(outcome, outcomeDecision, teardown,
+                    workspace.BaseSha, null, _options.Hostname);
+                outbox.RecordCompletionDraft(completionDraft);
+            }
             var currentSlot = _state.LoadAll().FirstOrDefault(candidate =>
                 string.Equals(candidate.AttemptId, slot.AttemptId, StringComparison.Ordinal)) ?? slot;
             var continuationEntry = SessionContinuationEvidence.Build(
@@ -1030,6 +1052,8 @@ public sealed partial class RemoteTaskRunner
                         durableCompletion,
                         new JsonSerializerOptions(JsonSerializerDefaults.Web)));
                 await authority!.WaitForConfirmedAsync(stopRun.Token);
+                if (workspace.WorkflowDeliveryBlocked)
+                    await ReplayBeforeAsync(outbox, completion.Sequence, stopRun.Token);
                 await _client.SendOutboxItemAsync(
                     outbox.Authority,
                     completion,
@@ -1823,7 +1847,7 @@ public sealed partial class RemoteTaskRunner
                 _options.Hostname, shutdown);
             if (continuation.SessionId is not null)
             {
-                mechanicalPrompt = skillPreface + continuation.DeltaPrompt!;
+                mechanicalPrompt = skillPreface + continuation.DeltaPrompt! + "\n\n" + RemoteRunPrompt.WorkflowDeliveryInstruction;
                 slot = _state.Save(slot with
                 {
                     InputSessionId = continuation.SessionId,
@@ -2132,18 +2156,30 @@ public sealed partial class RemoteTaskRunner
             await workspace.ImportContainerChangesAsync(payload, ct);
 
         var results = ResultsDir(slot.TaskKey);
-        if (Directory.Exists(results)) Directory.Delete(results, recursive: true);
-        Directory.CreateDirectory(results);
-        foreach (var item in payload.Files)
+        if (slot.Finalization?.Teardown is null || !Directory.Exists(results))
         {
-            var path = Path.Combine(results, item.Path);
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            await File.WriteAllBytesAsync(path, item.Content, ct);
+            if (Directory.Exists(results)) Directory.Delete(results, recursive: true);
+            Directory.CreateDirectory(results);
+            foreach (var item in payload.Files)
+            {
+                var path = Path.Combine(results, item.Path);
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                await File.WriteAllBytesAsync(path, item.Content, ct);
+            }
         }
         var execution = result.TimedOut
             ? ClassifyTimedOutResult(slot.Lease, workspace, result, 0)
             : ClassifyProcessResult(slot.Lease, workspace, ProcessResultFrom(result), result.LaunchFailed, 0,
                 CliSelection.Describe(_options, slot.RunSpec));
+        // A terminal container export has already closed its execution
+        // boundary. It cannot safely launch a corrective host CLI. Apply the
+        // same refusal policy before the exported result can report success.
+        if (slot.WorkflowDeliveryBlocker is not null || slot.Finalization?.Teardown is null
+            && (execution.Outcome.Kind is RunOutcomeKind.Done or RunOutcomeKind.NoOp
+                || execution.Decision.Outcome == ExecutionOutcomeKind.ProtocolInconclusive
+                && execution.Decision.RawFacts.ExitCode == 0))
+            execution = (await CheckWorkflowDeliveryAsync(slot, workspace, shipper,
+                execution, ct, feedbackAvailable: false)).Result;
         outbox.Enqueue("run-context", JsonSerializer.Serialize(new DurableRunContextPayload(
             slot.ProjectId ?? throw new InvalidDataException("Container result has no repository identity."),
             workspace.RepositoryUrl, slot.DefaultBranch, slot.BaseSha!, slot.RunSpec?.TaskTitle,
@@ -2425,6 +2461,18 @@ public sealed partial class RemoteTaskRunner
                             operatorStopRequested);
                     }
 
+                    if (!stopped && slot.Finalization?.Teardown is null
+                        && (slot.WorkflowFeedbackIssued || classified.Outcome.Kind is RunOutcomeKind.Done or RunOutcomeKind.NoOp
+                            || classified.Decision.Outcome == ExecutionOutcomeKind.ProtocolInconclusive
+                            && classified.Decision.RawFacts.ExitCode == 0))
+                    {
+                        var workflowCheck = await CheckWorkflowDeliveryAsync(slot, workspace, shipper,
+                            classified, waitStop.Token);
+                        if (workflowCheck.Resume is { } workflowSlot)
+                            return await AwaitDetachedAsync(workflowSlot, workspace, shipper, outbox,
+                                stopRun, daemonShutdown, sameSessionResumeAttempts, operatorStopRequested);
+                        classified = workflowCheck.Result;
+                    }
                     if (!stopped && slot.Finalization?.Teardown is null
                         && (classified.Outcome.Kind is RunOutcomeKind.Done or RunOutcomeKind.NoOp
                             || classified.Decision.Outcome == ExecutionOutcomeKind.ProtocolInconclusive

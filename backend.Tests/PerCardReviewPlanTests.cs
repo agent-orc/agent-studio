@@ -17,7 +17,7 @@ namespace AgentStudio.Tests;
 /// <summary>
 /// AGT-3310: <c>testing.perCard</c> on the Remote Review plan, derived from
 /// <c>testing.strategy</c> since AGT-3965. Strict (full) and balanced T1 fallback
-/// keep the full plan; fast fallback keeps build and lint; fast and balanced (affected, the default) run
+/// keep the full plan; fast fallback without a fixed inventory keeps routine tests; fast and balanced run
 /// build, lint, the touched-area fast checks and the tests the generated
 /// project map selects.
 /// </summary>
@@ -50,6 +50,78 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
         foreach (var file in Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories))
             File.SetAttributes(file, FileAttributes.Normal);
         Directory.Delete(_root, recursive: true);
+    }
+
+    [Theory]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, true, true)]
+    public void Library_review_keeps_declared_or_discovered_tests_when_no_class_matches(
+        bool dotNet, bool node, bool explicitTest)
+    {
+        Git("rm", "-r", ".");
+        const string spec = "projects/library/src/conversation.component.spec.ts";
+        const string source = "src/Library/Feature.cs";
+        if (dotNet)
+        {
+            Write("Library.slnx", """
+                <Solution><Project Path="src/Library/Library.csproj" />
+                <Project Path="tests/Library.Tests/Library.Tests.csproj" /></Solution>
+                """);
+            Write("src/Library/Library.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+            Write(source, "public sealed class Feature { }");
+            Write("tests/Library.Tests/Library.Tests.csproj", """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup>
+                  <ItemGroup><ProjectReference Include="../../src/Library/Library.csproj" /></ItemGroup>
+                </Project>
+                """);
+            Write("tests/Library.Tests/OtherTests.cs", "public sealed class OtherTests { [Fact] public void Runs() { } }");
+        }
+        if (node)
+        {
+            Write("package.json", """{"scripts":{"build":"ng build library","test":"vitest run"}}""");
+            Write(spec, "it('renders conversation', () => expect(true).toBe(true));");
+        }
+        if (explicitTest)
+        {
+            Write(".agent-studio/prepare", "#!/bin/sh\nexit 0\n");
+            Write(".agent-studio/project.yml", """
+                schemaVersion: 1
+                stack: [node]
+                toolVersions:
+                commands:
+                  prepare: .agent-studio/prepare
+                  build: [npm run build]
+                  test: [npx ng test]
+                  lint: []
+                testSuites: []
+                cachePaths: []
+                capabilities: [git]
+                environment: {}
+                """);
+            Assert.True(Contract.ProjectDefinitionReader.ReadWorkspace(_repo).IsValid);
+        }
+        Git("add", ".");
+        Git("commit", "-qm", "library baseline");
+        var changed = node ? spec : source;
+        var plan = Build(Settings(TestingStrategies.Fast), Commit(changed), changed);
+        var shells = plan.Commands.Where(command => command.Aspect == "build-tests")
+            .Select(command => command.Arguments[1]).ToArray();
+        _output.WriteLine("Library review commands: " + string.Join(" | ", shells));
+
+        if (dotNet)
+        {
+            Assert.Contains(shells, command => command.StartsWith("dotnet build", StringComparison.Ordinal));
+            Assert.Contains(shells, command => command.StartsWith("dotnet test", StringComparison.Ordinal));
+        }
+        if (node)
+        {
+            Assert.Contains("npm run build", shells);
+            Assert.Contains(explicitTest ? "npx ng test" : "npm test", shells);
+        }
+        if (explicitTest) Assert.DoesNotContain("npm test", shells);
     }
 
     [Fact]
@@ -98,9 +170,9 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
             foreach (var settings in new[] { Settings(TestingStrategies.Fast), new ProjectSettings() })
             {
                 var plan = Build(settings, resultSha, changed);
-                Assert.Equal(TestExecutionLevels.BuildOnly, plan.TestLevel);
-                Assert.DoesNotContain(plan.Commands, command => command.Arguments.Contains(BackendTest)
-                    || command.Arguments.Contains(FrontendUnit));
+                Assert.Equal(TestExecutionLevels.Full, plan.TestLevel);
+                Assert.Contains(plan.Commands, command => command.Arguments.Contains(BackendTest));
+                Assert.Contains(plan.Commands, command => command.Arguments.Contains(FrontendUnit));
                 Assert.Contains(plan.Commands, command => command.Arguments.Contains("echo build"));
             }
         }
@@ -177,7 +249,7 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void Fast_defers_a_mapped_whole_test_project_command_to_after_integration(bool fixedChecks)
+    public void Fast_defers_a_mapped_whole_test_project_command_only_with_fixed_checks(bool fixedChecks)
     {
         if (fixedChecks)
         {
@@ -199,7 +271,7 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
             },
         };
         var plan = Build(settings, resultSha, "backend/FooService.cs");
-        Assert.DoesNotContain(plan.Commands, command => command.Arguments.Contains(BackendTest));
+        Assert.Equal(!fixedChecks, plan.Commands.Any(command => command.Arguments.Contains(BackendTest)));
         Assert.Contains(plan.Commands, command => command.Arguments.Contains("echo build"));
         Assert.Equal(fixedChecks, plan.Commands.Any(command => command.Arguments.Any(argument =>
             argument.Contains("Category=ReviewBase", StringComparison.Ordinal))));
@@ -810,13 +882,13 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
     }
 
     [Fact]
-    public void Unavailable_delivery_diff_keeps_the_fast_build_fallback()
+    public void Unavailable_delivery_diff_keeps_routine_tests_without_fixed_checks()
     {
         var plan = Build(Settings(TestingStrategies.Fast), new string('a', 40), null);
 
         Assert.Contains(plan.Commands, command => command.Arguments.Contains("echo build"));
-        Assert.DoesNotContain(plan.Commands, command => command.Arguments.Contains(BackendTest));
-        Assert.Equal(TestExecutionLevels.BuildOnly, plan.TestLevel);
+        Assert.Contains(plan.Commands, command => command.Arguments.Contains(BackendTest));
+        Assert.Equal(TestExecutionLevels.Full, plan.TestLevel);
     }
 
     [Theory]
@@ -1369,9 +1441,9 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
     }
 
     [Theory]
-    [InlineData("fast", false)]
-    [InlineData("strict", true)]
-    public void SharedTestHelperDefersFullProjectSuiteOnlyUnderFast(string strategy, bool fullBeforeMerge)
+    [InlineData("fast")]
+    [InlineData("strict")]
+    public void SharedTestHelperRunsFullProjectSuiteWithoutFixedChecks(string strategy)
     {
         Write("backend.Tests/SharedFixtureTests.cs", "namespace AgentStudio.Tests;\npublic sealed class SharedFixtureTests { }\n");
         Git("add", ".");
@@ -1381,14 +1453,14 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
         var plan = Build(Settings(strategy), sha,
             "backend.Tests/SharedFixtureTests.cs");
 
-        Assert.Equal(fullBeforeMerge, plan.Commands.Any(command => command.Arguments.Contains(BackendTest)));
+        Assert.Contains(plan.Commands, command => command.Arguments.Contains(BackendTest));
         Assert.Contains(plan.Commands, command => command.Arguments.Contains("echo build"));
     }
 
     [Theory]
     [InlineData("tests/TokenEconomy.Tests/WebsiteCostFrontierDataTests.cs")]
     [InlineData("tests/TokenEconomy.Tests/TokenEconomy.Tests.csproj")]
-    public void TokenEconomyTestDiffDefersFullProjectSuiteAndKeepsBuild(string changed)
+    public void LibraryTestDiffKeepsRoutineProjectSuiteAndBuild(string changed)
     {
         Write("src/TokenEconomy/TokenEconomy.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />\n");
         Write("tests/TokenEconomy.Tests/TokenEconomy.Tests.csproj",
@@ -1407,7 +1479,7 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
 
         var plan = Build(Settings(TestingStrategies.Fast), sha, changed);
 
-        Assert.DoesNotContain(plan.Commands, command => command.Arguments.Contains(
+        Assert.Contains(plan.Commands, command => command.Arguments.Contains(
             "dotnet test tests/TokenEconomy.Tests/TokenEconomy.Tests.csproj --no-build --filter Category!=MachineBound"));
         Assert.Contains(plan.Commands, command => command.Arguments.Any(argument =>
             argument.Contains("dotnet build", StringComparison.Ordinal)));
@@ -1428,7 +1500,7 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
     }
 
     [Fact]
-    public void AffectedFrontendDiffKeepsTypeCheckAndDefersUnnarrowedUnitSuite()
+    public void AffectedFrontendDiffKeepsTypeCheckAndUnnarrowedUnitSuite()
     {
         var resultSha = Commit("frontend/src/app.ts");
 
@@ -1438,7 +1510,7 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
             command.Arguments.Contains("bash scripts/npm-frontend.sh run typecheck"));
         Assert.Equal("lint", typecheck.Aspect);
         Assert.Equal(Contract.ReviewBaselineModes.ExitStatus, typecheck.BaselineMode);
-        Assert.DoesNotContain(plan.Commands, command => command.Arguments.Contains(FrontendUnit));
+        Assert.Contains(plan.Commands, command => command.Arguments.Contains(FrontendUnit));
         Assert.DoesNotContain(plan.Commands, command =>
             command.Arguments.Any(argument => argument.StartsWith("dotnet test", StringComparison.Ordinal)));
     }
