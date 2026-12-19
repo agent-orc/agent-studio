@@ -61,6 +61,10 @@ apply only under `frontend/`.
 - Do not commit, push, amend, or mutate remotes unless this exact interactive
   task asks for it. Managed task runs leave git ownership to the platform; see
   [docs/operations/git/commit-push-doctrine.md](./docs/operations/git/commit-push-doctrine.md).
+- For GitHub repositories, leave files under `.github/workflows/` unchanged.
+  The Studio GitHub App lacks workflows permission. Put any needed workflow
+  change as a unified diff with a reason under `## Owner step` in the card's
+  `results/status.md`.
 - Platform-owned commits are remote-durability boundaries: push them
   immediately by default in every managed repository. Keep network work off
   the run path, retry failures with bounded backoff, and surface final failures

@@ -422,6 +422,7 @@ AgentStudio.Projects.EnvironmentHealthService | Singleton | AgentStudio.Projects
 AgentStudio.Projects.HealthAlerts | Singleton | AgentStudio.Projects.HealthAlerts
 AgentStudio.Projects.HealthCheckConnector | Singleton | factory -> AgentStudio.Projects.HealthCheckConnector
 AgentStudio.Projects.HealthCheckStore | Singleton | AgentStudio.Projects.HealthCheckStore
+AgentStudio.Projects.HostedGit.HostedGitRepository | Singleton | AgentStudio.Projects.HostedGit.HostedGitRepository
 AgentStudio.Projects.HostedVolumeBackupService | Singleton | AgentStudio.Projects.HostedVolumeBackupService
 AgentStudio.Projects.IHealthCheckProbe | Singleton | AgentStudio.Projects.NetworkHealthCheckProbe
 AgentStudio.Projects.IHealthIncidentContext | Singleton | AgentStudio.Projects.HealthIncidentContextReader
@@ -730,6 +731,7 @@ AgentStudio.TaskAccess.ITaskAccessHost | Singleton | factory -> AgentStudio.Task
 AgentStudio.TaskAccess.TaskAccessService | Singleton | AgentStudio.TaskAccess.TaskAccessService
 AgentStudio.TaskServer.Contracts.DeviceLoginSessions | Singleton | factory -> AgentStudio.TaskServer.Contracts.DeviceLoginSessions
 AgentStudio.TaskServer.Contracts.GitHubApp.GitHubAppBroker | Singleton | factory -> AgentStudio.TaskServer.Contracts.GitHubApp.GitHubAppBroker
+AgentStudio.TaskServer.Contracts.GitHubApp.HostedRepositoryCredentials | Singleton | factory -> AgentStudio.TaskServer.Contracts.GitHubApp.HostedRepositoryCredentials
 AgentStudio.TaskServer.Contracts.GitHubApp.IGitHubAppVault | Singleton | factory -> AgentStudio.TaskServer.Contracts.GitHubApp.IGitHubAppVault
 AgentStudio.TaskServer.Contracts.GitHubApp.IRegisteredRepositoryCatalog | Singleton | AgentStudio.GitHubApp.ProjectRegistryRepositoryCatalog
 AgentStudio.TaskServer.Contracts.HostQuotaCoordinator | Singleton | AgentStudio.TaskServer.Contracts.HostQuotaCoordinator

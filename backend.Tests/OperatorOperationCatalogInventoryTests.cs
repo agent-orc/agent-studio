@@ -72,6 +72,7 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
         { OperatorOperationIds.StageDeploy, OperatorTier.T1 },
         { OperatorOperationIds.DeployRecord, OperatorTier.T1 },
         { OperatorOperationIds.ProductionPromote, OperatorTier.T1 },
+        { OperatorOperationIds.HostedGitCreate, OperatorTier.T1 },
         { "project.testing.set", OperatorTier.T2 },
         { OperatorOperationIds.RunnerCapacityTrial, OperatorTier.T2 },
         { OperatorOperationIds.SecretsChange, OperatorTier.T2 },

@@ -46,6 +46,7 @@ public sealed class GitHubAppBroker
     private readonly IGitHubAppVault _vault;
     private readonly IRegisteredRepositoryCatalog _catalog;
     private readonly TimeProvider _clock;
+    private readonly HostedRepositoryCredentials? _hosted;
     private readonly SemaphoreSlim _connectionWrites = new(1, 1);
     private readonly SemaphoreSlim _secretsRead = new(1, 1);
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _flights = new(StringComparer.Ordinal);
@@ -68,12 +69,13 @@ public sealed class GitHubAppBroker
         GitHubAppClient github,
         IGitHubAppVault vault,
         IRegisteredRepositoryCatalog catalog,
-        TimeProvider clock)
+        TimeProvider clock, HostedRepositoryCredentials? hosted = null)
     {
         _github = github;
         _vault = vault;
         _catalog = catalog;
         _clock = clock;
+        _hosted = hosted;
     }
 
     /// <summary>Raised after the connection or its installations changed, so a host-side store can refresh at once.</summary>
@@ -310,6 +312,7 @@ public sealed class GitHubAppBroker
     /// </summary>
     public bool? ReportedPrivate(string? repositoryUrl)
     {
+        if (_hosted?.Owns(repositoryUrl) == true) return true;
         if (GitHubRepositoryName.TryParse(repositoryUrl) is not { } repository) return null;
         lock (_cache) return _visibility.TryGetValue(repository.Canonical, out var known) ? known.Private : null;
     }
@@ -377,8 +380,8 @@ public sealed class GitHubAppBroker
     /// </summary>
     public async Task<IReadOnlyList<RepositoryCredential>> IssueAllAsync(
         string access, string? runnerId, CancellationToken ct, bool includeStudioOnly = false,
-        Func<RegisteredRepository, bool>? admits = null)
-        => (await IssueAllWithFailuresAsync(access, runnerId, ct, includeStudioOnly, admits)).Credentials;
+        Func<RegisteredRepository, bool>? admits = null, bool hostedIntegration = false)
+        => (await IssueAllWithFailuresAsync(access, runnerId, ct, includeStudioOnly, admits, hostedIntegration)).Credentials;
 
     /// <summary>
     /// <see cref="IssueAllAsync"/>, plus the repositories whose token GitHub did not
@@ -388,23 +391,30 @@ public sealed class GitHubAppBroker
     /// </summary>
     public async Task<GitHubAppIssueRound> IssueAllWithFailuresAsync(
         string access, string? runnerId, CancellationToken ct, bool includeStudioOnly = false,
-        Func<RegisteredRepository, bool>? admits = null)
+        Func<RegisteredRepository, bool>? admits = null, bool hostedIntegration = false)
     {
         var level = RepositoryAccess.Normalize(access)
             ?? throw new GitHubAppException("invalid-access", "Access must be 'read' or 'write'.");
         // Before anything is read: what this call learns belongs to this connection.
         var generation = CurrentGeneration();
-        var connection = await _vault.LoadConnectionAsync(ct);
-        if (connection is null) return GitHubAppIssueRound.Empty;
-        var repositories = (await _catalog.ListAsync(ct))
+        var registered = (await _catalog.ListAsync(ct))
             .Where(item => includeStudioOnly || !item.StudioOnly)
-            .Where(item => admits is null || admits(item))
+            .Where(item => admits is null || admits(item)).ToArray();
+        var hosted = registered.Where(item => _hosted?.Owns(item.RepositoryUrl) == true)
+            .Select(item => _hosted!.Issue(item.RepositoryUrl!, level == RepositoryAccess.Read
+                ? HostedRepositoryCredentials.Review : hostedIntegration
+                    ? HostedRepositoryCredentials.Integration : HostedRepositoryCredentials.Coding))
+            .DistinctBy(item => item.RepositoryUrl).ToArray();
+        var repositories = registered
             .Select(item => GitHubRepositoryName.TryParse(item.RepositoryUrl))
             .OfType<GitHubRepositoryName>()
             .DistinctBy(name => name.Canonical, StringComparer.Ordinal)
             .ToArray();
+        if (hosted.Length > 0 && repositories.Length == 0) return new(hosted, []);
+        var connection = await _vault.LoadConnectionAsync(ct);
+        if (connection is null) return new(hosted, []);
         var secrets = await ReadSecretsAsync(ct);
-        if (secrets is null) return GitHubAppIssueRound.Empty;
+        if (secrets is null) return new(hosted, []);
 
         var slots = new RepositoryCredential?[repositories.Length];
         var answered = new bool[repositories.Length];
@@ -444,8 +454,8 @@ public sealed class GitHubAppBroker
             }
         }
         // A disconnect during this round revoked what it minted, and the host list starts over.
-        if (CurrentGeneration() != generation) return GitHubAppIssueRound.Empty;
-        var credentials = slots.OfType<RepositoryCredential>().ToArray();
+        if (CurrentGeneration() != generation) return new(hosted, []);
+        var credentials = slots.OfType<RepositoryCredential>().Concat(hosted).ToArray();
         if (runnerId is not null)
             _hosts[runnerId + "|" + level] = new GitHubAppHostSync(runnerId, level, credentials.Length, Now);
         var failed = missing.Where(index => !answered[index]).Select(index => repositories[index].Canonical).ToArray();

@@ -102,8 +102,24 @@ public sealed class GitHubAppHostCredentialService : BackgroundService
         {
             RepositoryGitCredentialFiles.WriteProtected(_storePath, RepositoryGitCredentialFiles.RenderGitStore(credentials));
             RepositoryGitCredentialFiles.WriteProtected(_configPath, RepositoryGitCredentialFiles.RenderGitConfig(_storePath, credentials));
-            _earliestExpiryUtc = credentials.Min(item => item.ExpiresAtUtc);
-            GitHubAppGitRouting.Enable(_configPath);
+            var integration = credentials.Any(item => HostedRepositoryCredentials.IsRepositoryUrl(item.RepositoryUrl))
+                ? await _broker.IssueAllAsync(RepositoryAccess.Write, null, ct,
+                    admits: item => HostedRepositoryCredentials.IsRepositoryUrl(item.RepositoryUrl), hostedIntegration: true)
+                : [];
+            var integrationStore = _storePath + ".integration";
+            var integrationConfig = _configPath + ".integration";
+            if (integration.Count > 0)
+            {
+                RepositoryGitCredentialFiles.WriteProtected(integrationStore, RepositoryGitCredentialFiles.RenderGitStore(integration));
+                RepositoryGitCredentialFiles.WriteProtected(integrationConfig, RepositoryGitCredentialFiles.RenderGitConfig(integrationStore, integration));
+            }
+            else
+            {
+                File.Delete(integrationStore);
+                File.Delete(integrationConfig);
+            }
+            _earliestExpiryUtc = credentials.Concat(integration).Min(item => item.ExpiresAtUtc);
+            GitHubAppGitRouting.Enable(_configPath, integration.Count > 0 ? integrationConfig : null);
         }
         if (credentials.Count != _lastCount)
             _logger.LogInformation("github-app-host-credentials repositories={Count}", credentials.Count);
@@ -134,7 +150,7 @@ public sealed class GitHubAppHostCredentialService : BackgroundService
     private void Drop()
     {
         GitHubAppGitRouting.Disable();
-        foreach (var path in new[] { _configPath, _storePath })
+        foreach (var path in new[] { _configPath, _storePath, _configPath + ".integration", _storePath + ".integration" })
             if (File.Exists(path)) File.Delete(path);
         _earliestExpiryUtc = null;
     }
