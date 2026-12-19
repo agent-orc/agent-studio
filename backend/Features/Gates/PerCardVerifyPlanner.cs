@@ -18,7 +18,7 @@ public static class PerCardVerifyPlanner
 
     internal static StagedVerifyPlan WithDotNetReviewSelection(string repositoryPath, VerifyPlan declared,
         StagedVerifyPlan selection, IReadOnlyList<string>? changedFiles,
-        DotNetReferenceSelection? referenceSelection, bool useBudgetedScope)
+        DotNetReferenceSelection? referenceSelection, bool useBudgetedScope, bool keepWholeProjects = false)
     {
         if (changedFiles is not null && !DotNetWorkPackagePlanner.TouchesDotNet(changedFiles))
             return selection;
@@ -26,7 +26,7 @@ public static class PerCardVerifyPlanner
         var reasons = new List<string>();
         var candidates = DotNetReviewCandidates(repositoryPath, declared, changedFiles, referenceSelection, reasons);
         return WithDotNetReviewCandidates(declared, DotNetBuiltProjects.Read(repositoryPath, declared), selection,
-            changedFiles, candidates, reasons, useBudgetedScope);
+            changedFiles, candidates, reasons, useBudgetedScope, keepWholeProjects: keepWholeProjects);
     }
 
     internal static IReadOnlyList<DotNetFastReviewCandidates> DotNetReviewCandidates(string repositoryPath,
@@ -56,7 +56,7 @@ public static class PerCardVerifyPlanner
     internal static StagedVerifyPlan WithDotNetReviewCandidates(VerifyPlan declared, DotNetBuiltProjects built,
         StagedVerifyPlan selection,
         IReadOnlyList<string>? changedFiles, IReadOnlyList<DotNetFastReviewCandidates> candidates,
-        List<string> reasons, bool useBudgetedScope, bool measurement = false)
+        List<string> reasons, bool useBudgetedScope, bool measurement = false, bool keepWholeProjects = false)
     {
         var optionalFiles = candidates.SelectMany(project => project.OptionalClassFiles.Values)
             .SelectMany(paths => paths).Distinct(StringComparer.OrdinalIgnoreCase)
@@ -70,6 +70,16 @@ public static class PerCardVerifyPlanner
         var canReplace = useBudgetedScope && reasons.Count == 0;
         foreach (var project in candidates)
         {
+            // A selected whole-project invocation already exercises the classes
+            // in this candidate. This can occur for a mapped library review.
+            var whole = keepWholeProjects ? DeterministicTestScope.DotNetProjectCommand(declared, built,
+                project.TestProject, null, wholeProject: true) : null;
+            if (whole is not null && ReviewBaseChecks.HasWholeProjectFilter(whole.Command)
+                && commands.Any(command => command.Kind == VerifyCommandKind.Test
+                    && command.Command == whole.Command && command.WorkingSubdir == whole.WorkingSubdir
+                    && command.Shell == whole.Shell))
+                continue;
+
             var legacy = selection.Audit.ReferenceSelections.FirstOrDefault(entry =>
                 entry.TestProject == project.TestProject)?.SelectedClasses ?? [];
             var declaredLegacy = DeterministicTestScope.DotNetProjectCommand(declared, built, project.TestProject, legacy);

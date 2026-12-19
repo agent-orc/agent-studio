@@ -280,7 +280,8 @@ input), and a `category` trait value or `classes` list. Selector names accept
 only identifiers and dots, never filter operators or shell text. Each suite
 must also be present in `commands.test` as a single filterable `dotnet test`
 invocation. Invalid opt-in inventory refuses planning. No executable command
-is read from this file, and projects without it keep their existing behavior.
+is read from this file. Projects without the inventory keep their selected
+routine test commands, including whole-package and whole-project commands.
 
 The Studio inventory selects `Category=ReviewBase` on any .NET input: durable
 task mutations, every board mutation theory row, deferred actionable-concern
@@ -305,9 +306,12 @@ legacy generated-map path. Whole .NET routine invocations remain post-merge
 obligations in these opted-in fast reviews. Only an unfiltered invocation or
 one filtered solely by `Category!=MachineBound` is recognized as whole-project.
 Explicit class or trait selections and unrecognized filters remain selected
-even when they exactly match a declared command. This also applies to .NET
-commands selected through a folder map without a fixed-check inventory. The
-selection audit records the commands and their reasons. Execution receipts
+even when they exactly match a declared command. For ordinary code reviews
+without a fixed-check inventory, an empty affected-test selection falls back
+to the full declared or auto-discovered test inventory. This includes root
+solution tests and package test scripts. Repository-declared test commands
+take precedence over auto-discovery. The selection audit records the commands
+and their reasons. Execution receipts
 identify attempted commands and tests. Selected commands without receipts
 remain missing evidence. A narrowed check never claims a
 complete routine suite. Docs-only and report-only reviews, balanced and strict
