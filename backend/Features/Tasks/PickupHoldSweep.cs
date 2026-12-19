@@ -14,7 +14,7 @@ namespace AgentStudio.Tasks;
 /// <see cref="Sweep"/> is the same evaluation without the logging, for the read
 /// endpoint.</para>
 ///
-/// <para>Report-only, like <see cref="ParkedCardRecallSweep"/>. It never
+/// <para>Report-only. It never
 /// releases a gate, never drops an edge, never moves a card. Releasing a
 /// validation gate is an operator decision about whether the validation still
 /// has to happen, and a sweep is not entitled to make it.</para>
