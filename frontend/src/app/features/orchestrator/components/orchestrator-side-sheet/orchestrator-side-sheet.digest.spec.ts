@@ -34,6 +34,13 @@ describe('OrchestratorSideSheetComponent · ORCH-1 context digest', () => {
     return TestBed.createComponent(OrchestratorSideSheetComponent);
   }
 
+  // CH-6: opening a context and every turn end read its follow-up queue.
+  function flushFollowUps(http: HttpTestingController) {
+    for (const request of http.match(request => request.url.endsWith('/orchestrator-chat/follow-ups'))) {
+      request.flush({ contextKey: '', items: [], runningTurnId: null });
+    }
+  }
+
   // AGT-2970: the chat usage header reads the project's chat-metadata default.
   // Whether the header has rendered yet depends on scheduling, so flush any
   // pending read without requiring one. A read for an earlier project can only
@@ -147,6 +154,7 @@ describe('OrchestratorSideSheetComponent · ORCH-1 context digest', () => {
     expect(component.contextDigestState.digest()?.digest).toBe('lanes: progress=1');
     expect(component.contextDigestState.error()).toBeNull();
     flushChatMetadataDefault(http, 'Agent Studio');
+    flushFollowUps(http);
     http.verify();
     fixture.destroy();
   });
@@ -180,6 +188,7 @@ describe('OrchestratorSideSheetComponent · ORCH-1 context digest', () => {
     expect(component.contextDigestState.digest()).toBe(previous);
     expect(component.contextDigestState.error()).toBe('quota probe unavailable');
     expect(component.contextDigestState.statusText()).toContain('Refresh failed');
+    flushFollowUps(http);
     http.verify();
     fixture.destroy();
   });
@@ -220,6 +229,7 @@ describe('OrchestratorSideSheetComponent · ORCH-1 context digest', () => {
 
     expect(component.contextDigestState.digest()?.digest).toBe('new forced digest');
     flushChatMetadataDefault(http, 'demo-project');
+    flushFollowUps(http);
     http.verify();
     fixture.destroy();
   });
@@ -245,6 +255,7 @@ describe('OrchestratorSideSheetComponent · ORCH-1 context digest', () => {
     expect(fixture.nativeElement.querySelector('[data-testid="orchestrator-global-chat-empty"]'))
       .toBeTruthy();
     flushChatMetadataDefault(http, 'previous-project');
+    flushFollowUps(http);
     http.verify();
     fixture.destroy();
   });
@@ -307,6 +318,7 @@ describe('OrchestratorSideSheetComponent · ORCH-1 context digest', () => {
     activityReconciliation.flush({ sessions: [] });
 
     flushChatMetadataDefault(http, 'Agent Studio');
+    flushFollowUps(http);
     http.verify();
     fixture.destroy();
   });

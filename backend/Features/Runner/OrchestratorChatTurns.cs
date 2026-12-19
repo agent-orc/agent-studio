@@ -400,6 +400,9 @@ public sealed class OrchestratorChatTurnService : IDisposable
     public IReadOnlyList<OrchestratorChatFollowUp> FollowUps(string watchPath, OrchestratorContextKey context)
         => RequireFollowUps().List(watchPath, context);
 
+    /// <summary>Id of the context's running turn, or null when none runs.</summary>
+    public string? RunningTurnId(OrchestratorContextKey context) => RunningTurn(context.Value)?.TurnId;
+
     /// <summary>
     /// Queue a message for the context. The send is validated like a turn
     /// first. When no turn of the context runs, the queue goes out at once,

@@ -420,7 +420,10 @@ posted (`text`, `attachments`, `navigationContext`, `model`,
 Routes, for the same `{contextKey}` forms as the turn routes:
 
 - `GET /api/runner/{contextKey}/orchestrator-chat/follow-ups` answers
-  `{ contextKey, items }`, oldest first.
+  `{ contextKey, items, runningTurnId }`, items oldest first.
+  `runningTurnId` names the context's running turn or is `null`, so a
+  browser that did not start that turn (a reload, or a next turn the queue
+  started on its own) can follow it through the turn's events route.
 - `POST /api/runner/{contextKey}/orchestrator-chat/follow-ups` takes the
   turn send body and validates it like `POST .../turns` (public-demo
   admission, envelope scope). It answers `200` with
@@ -457,10 +460,25 @@ queue. The transcript therefore shows the stopped turn with its partial
 answer followed by the Send now turn. Without a running turn, Send now
 sends the queue with the chosen message last.
 
-The side sheet's composer side (input while a turn runs, the queued list
-and its edit, remove and Send now controls) needs `coding-agent-chat`
-0.6.0 (`allowInputWhilePending`, `followUpQueued`, `followUpEdited`,
-`followUpRemoved`, `followUpSendNow`, `queuedFollowUp` as a list).
+The side sheet wires this through `coding-agent-chat` 0.7.0 (0.6.0 added
+the follow-up API; 0.7.0 keeps it unchanged and adds delivery states and
+Send again). `<cac-chat>` sets `allowInputWhilePending`, so while a turn
+runs Enter or Queue emits `followUpQueued` instead of a send. The sheet
+posts that message with the same body a send carries (model, thinking
+level, navigation context, context envelope and the sources picked in the
+context picker, which stays usable during the turn). `followUpEdited`,
+`followUpRemoved` and `followUpSendNow` call the edit, remove and Send now
+routes. The queue shows in the composer (`queuedFollowUps`, with Send now,
+Edit and Remove) and below the feed (`<cac-conversation-view
+[queuedFollowUp]>`). A message the queue route has not answered yet shows
+as `waiting`; a refused one (for example `409` when the queue is full)
+shows as `not-delivered` with the reason and offers Send again
+(`followUpRetry`). Commands (`/assign`, `/bug`, `/grant`, `/revoke`) typed
+during a turn run at once as before. `OrchestratorChatFollowUpStore`
+(frontend) reads the list when a context opens and after every turn end,
+and follows `runningTurnId`, `startedTurnId` and the Send now `turnId`
+through the turn stream. Once such a turn reports its first event, the
+sheet reads the transcript again to show the question the backend stored.
 
 ## Execution Location and Checkout Context
 

@@ -724,7 +724,8 @@ public static class RunnerEndpoints
         static IResult ListFollowUps(HttpContext ctx, TaskScannerService scanner, OrchestratorChatTurnService turns)
         {
             if (ResolveFollowUpContext(ctx, scanner, out var key, out var watchPath) is { } refused) return refused;
-            return Results.Ok(new OrchestratorChatFollowUpList(key.Value, turns.FollowUps(watchPath, key)));
+            return Results.Ok(new OrchestratorChatFollowUpList(key.Value, turns.FollowUps(watchPath, key),
+                turns.RunningTurnId(key)));
         }
 
         static IResult QueueFollowUp(

@@ -24,9 +24,6 @@ import type {
   OrchestratorChatTurn,
   OrchestratorContextSourceOption,
 } from '../../../../features/orchestrator';
-import {
-  buildChatNavigationContext,
-} from '../../../../features/orchestrator';
 import { AssignmentPanelComponent } from '../../../team-member-team';
 import { OrchestratorThreadTimeline } from './orchestrator-thread-timeline';
 import type { ChatSessionRow } from '../../state/chat-session-list';
@@ -36,6 +33,7 @@ import {
   ChatContextAttachment,
   ChatEvent,
   ChatModelSelection,
+  ChatQueuedFollowUp,
   ChatSubmitEvent,
 } from 'coding-agent-chat/core';
 import { SidesheetComponent } from '@studio/ui/components/sidesheet/sidesheet.component';
@@ -53,6 +51,7 @@ import { OrchestratorChatSessionsStore } from '../../state/orchestrator-chat-ses
 import { OrchestratorContextDigestService } from '../../state/orchestrator-context-digest.service';
 import { OrchestratorComposerModelService } from '../../state/orchestrator-composer-model.service';
 import { OrchestratorChatTurnStreamStore, type LiveChatTurn } from '../../state/orchestrator-chat-turn-stream.store';
+import { OrchestratorChatFollowUpStore } from '../../state/orchestrator-chat-follow-ups.store';
 import {
   buildOrchestratorConversationEvents,
   contextFreshnessTone,
@@ -381,6 +380,9 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
   });
   readonly turnStream = inject(OrchestratorChatTurnStreamStore);
   readonly liveTurns = computed(() => this.turnStream.turnsFor(this.contextKey()));
+  /** CH-6: the context's server-side follow-up queue, shown by the composer and the conversation view. */
+  readonly followUps = inject(OrchestratorChatFollowUpStore);
+  readonly queuedFollowUps = computed(() => this.followUps.itemsFor(this.contextKey()));
   readonly errorMsg = signal<string | null>(null);
   readonly executionContext = signal<ChatExecutionContext | null>(null);
   readonly executionReadiness = signal<ChatExecutionReadiness | null>(null);
@@ -477,6 +479,9 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
   private readonly composerDrafts = new Map<string, string>();
   private transcriptRevision = 0;
   private readonly turnEnded = this.turnStream.ended.subscribe(turn => this.onTurnEnded(turn));
+  private readonly followUpQuestionStored = this.followUps.questionStored.subscribe(contextKey => {
+    if (this.contextKey() === contextKey) this.refreshChat(true, false);
+  });
   private previousProjectEntryRevision = 0;
   private pendingStandardProjectEntry = false;
 
@@ -567,6 +572,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
           if (this.embedded()) this.contextActionsOpen.set(false);
           this.contextDigestState.load(key, false);
           if (proj) this.refresh(false);
+          if (proj && key !== 'global') this.followUps.load(key);
         });
       }
     });
@@ -694,6 +700,8 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
     // appends a turn. 30s keeps the UI honest without burning quota; a running turn replays its events.
     this.pollTimer = setVisibleInterval(() => {
       this.turnStream.replayRunning();
+      const key = this.contextKey();
+      if (key && this.queuedFollowUps().length > 0) this.followUps.load(key);
       if (!this.sending() && this.open() && this.effectiveProject() && !this.loading()) {
         this.refresh(true);
       }
@@ -728,6 +736,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
     this.detachSessions = null;
     this.requestSubscription.unsubscribe();
     this.turnEnded.unsubscribe();
+    this.followUpQuestionStored.unsubscribe();
   }
 
   show(): void { this.panelState.setOpen(true); }
@@ -964,18 +973,6 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
       this.errorMsg.set('This chat context is unavailable. Return to a project or task, then try again.');
       return;
     }
-    const capturedAt = new Date();
-    const explicitReferenceSnapshot = this.contextAttachments().map(source => ({ ...source.reference }));
-    const navigationSnapshot = {
-      kind: this.contextKind(),
-      jobId: this.effectiveJobId(),
-      taskKey: this.effectiveJobKey(),
-      jobTitle: this.effectiveJobTitle(),
-      jobState: this.effectiveJobState(),
-      page: this.pageContext(),
-      surface: this.chatLocation()?.surface ?? null,
-    };
-    const contextIncludedSnapshot = this.automaticContextIncluded();
     const text = event.text.trim();
     if (!text) return;
 
@@ -1001,50 +998,14 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
       text,
       pending: true,
     };
+    const send = this.composeSend(contextKey, text);
     this.timeline.updateTurns(contextKey, current => [...current, localTurn]);
     this.chatActivity.start(contextKey);
-    const lazy = await import('./orchestrator-side-sheet.lazy');
+    const { body, accepted: sendAccepted } = await send;
 
-    // Task and Dossier scope are attached to every turn. Project scope is
-    // also attached by default, with one explicit one-message exclusion
-    // available in the menu.
-    const mandatoryScope = navigationSnapshot.kind !== 'project';
-    const contextPayload = contextIncludedSnapshot
-      ? buildChatNavigationContext({
-          activeJobId: navigationSnapshot.jobId,
-          activeTaskKey: navigationSnapshot.taskKey,
-          activeJobTitle: navigationSnapshot.jobTitle,
-          activeJobState: navigationSnapshot.jobState,
-          pageContext: navigationSnapshot.page,
-          observedSurface: navigationSnapshot.surface,
-          now: () => capturedAt,
-        })
-      : null;
-
-    // MC-2: route the send to the current context thread so a task page's
-    // turns accumulate in — and read back from — their own history. A
-    // project/board context falls through to the per-project route.
-    const sendBody = {
-      text,
-      navigationContext: contextPayload,
-      contextEnvelope: lazy.buildOrchestratorContextEnvelope(
-        contextKey,
-        contextPayload,
-        explicitReferenceSnapshot,
-        () => capturedAt,
-      ),
-      model: this.composerModel.effectiveSelection().model || null,
-      thinkingLevel: this.composerModel.effectiveSelection().thinkingLevel,
-      selectionSource: this.composerModel.selectionSource(),
-    };
-    this.jobService.sendOrchestratorChatByContext(contextKey, sendBody).subscribe({
+    this.jobService.sendOrchestratorChatByContext(contextKey, body).subscribe({
       next: (accepted) => {
-        const contextStillVisible = this.contextKey() === contextKey;
-        if (contextStillVisible && !mandatoryScope && !contextIncludedSnapshot) {
-          this.contextDismissed.set(false);
-        }
-        if (contextStillVisible) this.contextAttachments.set([]);
-        this.refreshContextSessions();
+        sendAccepted();
         this.turnStream.begin(contextKey, accepted.turnId);
       },
       error: (err) => {
@@ -1055,6 +1016,57 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
           turns.map(turn => turn.id === localId ? { ...turn, pending: false, errorMessage: message } : turn));
       }
     });
+  }
+
+  /**
+   * CH-6: a message typed while a turn runs goes to the context's server-side
+   * queue with the same body a send carries. Commands and directives need no
+   * turn, so they run at once as before.
+   */
+  async onFollowUpQueued(item: ChatQueuedFollowUp): Promise<void> {
+    const contextKey = this.contextKey();
+    const text = item.text.trim();
+    if (!contextKey || !text) return;
+    if (this.assignments()?.command(text)) return;
+    if (/^\/(bug|grant|revoke)(?:\s|$)/.test(text)) {
+      await this.onSubmit({ text, attachments: [] });
+      return;
+    }
+    const { body, accepted } = await this.composeSend(contextKey, text);
+    this.followUps.queue(contextKey, item, body);
+    accepted();
+  }
+
+  /**
+   * Snapshot the composer's context (navigation, explicit sources, model)
+   * into one send body before any await. Task and Dossier scope ride on every
+   * turn; project scope may leave it out once. `accepted` clears those
+   * one-message choices once the body has gone out.
+   */
+  private async composeSend(contextKey: string, text: string) {
+    const included = this.automaticContextIncluded();
+    const selection = this.composerModel.effectiveSelection();
+    const snapshot = {
+      contextKey, text, capturedAt: new Date(),
+      navigation: included ? {
+        activeJobId: this.effectiveJobId(), activeTaskKey: this.effectiveJobKey(),
+        activeJobTitle: this.effectiveJobTitle(), activeJobState: this.effectiveJobState(),
+        pageContext: this.pageContext(), observedSurface: this.chatLocation()?.surface ?? null,
+      } : null,
+      explicitReferences: this.contextAttachments().map(source => ({ ...source.reference })),
+      model: selection.model || null, thinkingLevel: selection.thinkingLevel,
+      selectionSource: this.composerModel.selectionSource(),
+    };
+    const resetsInclusion = this.contextKind() === 'project' && !included;
+    const body = (await import('./orchestrator-side-sheet.lazy')).buildChatSendBody(snapshot);
+    const accepted = () => {
+      if (this.contextKey() === contextKey) {
+        if (resetsInclusion) this.contextDismissed.set(false);
+        this.contextAttachments.set([]);
+      }
+      this.refreshContextSessions();
+    };
+    return { body, accepted };
   }
 
   /** A streamed turn ended: its stored reply replaces the streamed text (CH-3). */

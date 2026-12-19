@@ -223,12 +223,15 @@ public sealed class OrchestratorChatFollowUpQueueTests : IDisposable
         Assert.Equal("project:" + Project, list.GetProperty("contextKey").GetString());
         var item = Assert.Single(list.GetProperty("items").EnumerateArray());
         Assert.Equal("Edited by route", item.GetProperty("request").GetProperty("text").GetString());
+        // A browser that did not start the turn (a reload) learns which one runs.
+        Assert.Equal(runningTurnId, list.GetProperty("runningTurnId").GetString());
 
         // Queues are per context: the task context of the same project is empty.
         var taskList = JsonDocument.Parse(await client.GetStringAsync(
             $"/api/runner/task:{Project}/DEMO-1/orchestrator-chat/follow-ups")).RootElement;
         Assert.Equal($"task:{Project}/DEMO-1", taskList.GetProperty("contextKey").GetString());
         Assert.Empty(taskList.GetProperty("items").EnumerateArray());
+        Assert.Equal(JsonValueKind.Null, taskList.GetProperty("runningTurnId").ValueKind);
 
         using var sendNow = await client.PostAsync($"{basePath}/follow-ups/{id}/send-now", null);
         Assert.Equal(HttpStatusCode.Accepted, sendNow.StatusCode);
