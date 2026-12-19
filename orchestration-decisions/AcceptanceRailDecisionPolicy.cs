@@ -39,7 +39,14 @@ public sealed record AcceptanceRailOperatorFacts(
     int MaxInfrastructureRequeues,
     bool InfrastructureReplayDue,
     bool DeliveryChainOwns = false,
-    int AutonomyLevel = AutomaticAcceptancePolicy.DefaultAutonomyLevel);
+    int AutonomyLevel = AutomaticAcceptancePolicy.DefaultAutonomyLevel,
+    GuardedAcceptanceFacts? GuardedAcceptance = null);
+
+/// <summary>Current delivery and owner-policy evidence for a guarded Accept decision.</summary>
+public sealed record GuardedAcceptanceFacts(bool Enabled, bool CodingDelivery, bool CurrentPass,
+    bool IntegratedVerified, bool HeldForOwner, bool AdmissionPassed,
+    string? ReviewId = null, string? IntegrationSha = null,
+    int DailyCap = 10, int UsedToday = 0, DateOnly? UtcDay = null);
 
 public enum AcceptanceRailVerdictAction
 {
@@ -59,6 +66,8 @@ public sealed record AcceptanceRailVerdict(AcceptanceRailVerdictAction Action, s
 
 public static class AcceptanceRailReasons
 {
+    public const string GuardedIntegrated = "guarded-integrated-pass";
+    public const string GuardedHoldPrefix = "guarded-acceptance: ";
     public const string DeliveryChainOwned = "delivery-chain-owned";
     public const string OutsideRailLanes = "outside-rail-lanes";
     public const string OperatorHold = "operator-hold";
@@ -99,11 +108,17 @@ public static class AcceptanceRailDecisionPolicy
         // AGT-3621: the system accepts a Human Review card only where the
         // project's autonomy setting hands that verdict to it.
         if (facts.State == TaskStates.HumanReview && facts.Merged)
-            return !facts.VerificationPermitsCompletion
-                ? Ignore(AcceptanceRailReasons.IntegratedUnverified)
-                : AutomaticAcceptancePolicy.Permits(facts.AutonomyLevel)
-                ? new(AcceptanceRailVerdictAction.Accept, AcceptanceRailReasons.GitDerivedIntegrated)
-                : Ignore(AcceptanceRailReasons.AutonomyRequiresPerson);
+        {
+            if (!facts.VerificationPermitsCompletion)
+                return Ignore(AcceptanceRailReasons.IntegratedUnverified);
+            if (!AutomaticAcceptancePolicy.Permits(facts.AutonomyLevel))
+                return Ignore(AcceptanceRailReasons.AutonomyRequiresPerson);
+            if (facts.GuardedAcceptance is { } guarded)
+                return GuardedAcceptanceHold(guarded) is { } reason
+                    ? Ignore(AcceptanceRailReasons.GuardedHoldPrefix + reason)
+                    : new(AcceptanceRailVerdictAction.Accept, AcceptanceRailReasons.GuardedIntegrated);
+            return new(AcceptanceRailVerdictAction.Accept, AcceptanceRailReasons.GitDerivedIntegrated);
+        }
 
         if (facts.RebaseRecoveryAvailable)
         {
@@ -134,6 +149,19 @@ public static class AcceptanceRailDecisionPolicy
         }
 
         return Ignore(AcceptanceRailReasons.NotRecoverable);
+    }
+
+    /// <summary>Additional authority required to apply an Accept decision in the guarded chain.</summary>
+    private static string? GuardedAcceptanceHold(GuardedAcceptanceFacts facts)
+    {
+        if (!facts.Enabled) return "Project automatic acceptance is off.";
+        if (!facts.CurrentPass) return "The current delivery needs a Pass review verdict.";
+        if (!facts.CodingDelivery) return "Automatic acceptance requires a coding delivery.";
+        if (!facts.IntegratedVerified) return "The delivery needs verified integration.";
+        if (facts.HeldForOwner) return "The card is held for an owner decision.";
+        if (!facts.AdmissionPassed) return "The completion admission checks must pass.";
+        if (facts.UsedToday >= facts.DailyCap) return $"Daily acceptance cap of {facts.DailyCap} reached (UTC).";
+        return null;
     }
 
     private static AcceptanceRailVerdict Ignore(string reason) => new(AcceptanceRailVerdictAction.Ignore, reason);

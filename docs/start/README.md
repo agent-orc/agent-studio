@@ -130,6 +130,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Pipeline, including post-merge gate placement, window deadlines and measurement coverage (AGT-4075) | [domains/pipeline.md](../system/domains/pipeline.md) |
 | After-merge host API, including project discovery, window grants, placement and run history (AGT-4433) | [contracts/post-merge-api.md](../system/contracts/post-merge-api.md) |
 | Host enrollment by Owner approval, including host proof, project grants, and one-time credential redemption (AGT-4482) | [contracts/host-enrollment-api.md](../system/contracts/host-enrollment-api.md) |
+| Agent-maintained views concept, decision page and pilot example (AGT-5157) | [agent-maintained-views/README.md](../agent-maintained-views/README.md) |
 | Dispatcher team members: admission role, replay evidence and testing strategy boundaries | [decision Dossier](../dispatcher-personas/index.html) |
 | Project data boundary: ranked inventory and proposed follow-up cards for the Owner (AGT-4890) | [global-team-members/boundary-inventory/index.html](../global-personas/boundary-inventory/index.html) |
 | Steering frontend pilot: Owner readiness, frontend cap and esbuild service-death card briefs, GP-D9 B plan and canary dry run (AGT-4718) | [global-team-members/frontend-pilot/README.md](../global-personas/frontend-pilot/README.md) |

@@ -132,7 +132,16 @@ through `AiOperatorDecisionGateway`, whose profile is `OperatorDecision`. On
 `Monolith` the gateway returns this library's decision at once; on `Engine` it
 records an `OperatorDecision` occurrence, the engine's `AiOperatorDecisionLoop`
 returns the receipt, and the decider's `IAiOperatorEffect` applies it after
-checking the lane and the frozen facts again. One active occurrence exists per
+checking the lane and the frozen facts again. For a merged Human Review delivery
+in the guarded chain, the acceptance-rail payload includes optional
+`guardedAcceptance` facts (project opt-in, coding delivery, current Pass
+review, verified integration, owner hold, completion admission, review ID,
+integration SHA, cap, usage, and UTC date). The library returns
+`guarded-integrated-pass` for an eligible Accept effect. A guarded hold reason
+starts with `guarded-acceptance: `, including the daily cap when exhausted.
+An older engine's legacy Accept reason cannot apply a guarded acceptance.
+The monolith rechecks the facts under the claim gate and reserves the daily
+slot before applying the existing completion transition. One active occurrence exists per
 card and decider; a periodic decider keys each period bucket, an event-triggered
 one keys its subject, and the residual deciders key a hash of their facts. The
 inventory of every hosted service and its owner is
