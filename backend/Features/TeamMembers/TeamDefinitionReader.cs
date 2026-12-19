@@ -42,11 +42,17 @@ internal sealed class TeamDefinitionReader(StudioDataRepository data, TeamMember
         try
         {
             var (sha, team, workspaceTeam) = ReadTeam(scope, refreshRemote: false);
+            if (decisionKind == OperatorOperationIds.CardAcceptance
+                && TeamDefinitionValidator.CheckStructure(scope, team).FirstOrDefault(TeamDefinitionValidator.IsError) is { } error)
+                throw new SecurityOperationException(409, "team-definition-invalid", error.Message);
             var checks = Check(team, TeamDefinitionValidator.Members(activations, scope.WorkspaceId), workspaceTeam);
             var holders = team.Rights.Where(right => right.DecisionKind == decisionKind)
                 .Select(right => checks.Holders.GetValueOrDefault(right.Holder))
                 .OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
-            if (holders.Length == 1) return Resolve(scope, holders[0], decisionKind, sha, team, workspaceTeam);
+            var ownerReserved = decisionKind == OperatorOperationIds.CardAcceptance
+                && team.Rights.Any(right => right.DecisionKind == decisionKind && right.Holder == TeamDecisionRight.Owner);
+            if (holders.Length == 1 && !ownerReserved)
+                return Resolve(scope, holders[0], decisionKind, sha, team, workspaceTeam);
             var owner = TeamDecisionRight.Owner;
             return new(owner, data.FileVersion(scope.Path, sha), sha, null, null, [new(owner, null)], null, null,
                 new(decisionKind, TeamDecisionRight.OwnerOnly, owner, scope), checks.Issues);

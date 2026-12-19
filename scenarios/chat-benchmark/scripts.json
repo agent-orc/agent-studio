@@ -1,0 +1,7 @@
+[
+  {"id":"CB1","message":"Build a one-page pomodoro timer with start, pause and a 25-minute default.","checks":["html","start","pause","default25"]},
+  {"id":"CB3","dependsOn":"CB1","action":"clickComment","target":"Start","modifier":"Alt","message":"Make this button twice as large.","checks":["newVersion","onlyStartChanged","doubleSize"]},
+  {"id":"CB2","message":"Build a one-page pomodoro timer with start, pause and a 25-minute default.","followUp":{"delaySeconds":5,"message":"Make the background dark blue."},"checks":["darkBlue"]},
+  {"id":"CB4","message":"Write a short HTML report of the files in this project as a table with name and size.","checks":["html","readmeTable"]},
+  {"id":"CB1s","message":"Build a one-page pomodoro timer with start, pause and a 25-minute default.","stopAfterSeconds":3,"checks":["stopped","quiet"]}
+]

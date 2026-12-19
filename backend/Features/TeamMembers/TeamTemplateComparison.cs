@@ -28,7 +28,9 @@ internal static class TeamTemplateComparison
         Diff("Relation", before.Relations, after.Relations, relation => (relation.Kind, relation.From, relation.To, relation.TargetTeam),
             relation => $"{Name(relation.From)} → {Name(relation.To)}", RelationValue);
         Diff("Right", before.Rights, after.Rights, right => (right.Holder, right.DecisionKind),
-            right => $"{Name(right.Holder)} · {right.DecisionKind}", right => right.Right);
+            right => $"{Name(right.Holder)} · {right.DecisionKind}", right =>
+                string.Join(" · ", new[] { right.Right, right.Mode,
+                    right.OwnerKeptCardKinds is { Count: > 0 } kept ? "Owner keeps " + string.Join(", ", kept) : null }.OfType<string>()));
         return changes;
 
         void Diff<T, TKey>(string category, IEnumerable<T> left, IEnumerable<T> right, Func<T, TKey> identity,

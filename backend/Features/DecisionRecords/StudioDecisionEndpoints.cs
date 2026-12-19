@@ -146,6 +146,10 @@ internal static class StudioDecisionEndpoints
             return Results.BadRequest(new { error = "revert-proposal-route",
                 message = "Answer a revert proposal with revert or keep on the proposal." });
 
+        if (record.Timeline[0].AcceptanceGrounds is not null)
+            return Results.Conflict(new { error = "acceptance-card-decision",
+                message = "Decide acceptance on the linked card so the recorded outcome follows the actual delivery." });
+
         var choice = request.Choice?.Trim();
         var reason = request.Reason?.Trim().ReplaceLineEndings("\n");
         if (request.ExpectedSteps < 1 || string.IsNullOrEmpty(choice) || choice.Length > 300 || choice.Any(char.IsControl)
