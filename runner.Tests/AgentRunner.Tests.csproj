@@ -44,4 +44,15 @@
     <None Update="Fixtures\naming-baseline\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- The detached worker runs with its own deps.json, outside the test host's
+       ASP.NET shared framework. Copy the runner's private runtime dependencies
+       that the test project's framework reference otherwise excludes. -->
+  <Target Name="CopyDetachedWorkerDependencies" AfterTargets="Build">
+    <ItemGroup>
+      <DetachedWorkerDependency Include="../runner/bin/$(Configuration)/$(TargetFramework)/Microsoft.Extensions.Logging.Abstractions.dll" />
+      <DetachedWorkerDependency Include="../runner/bin/$(Configuration)/$(TargetFramework)/Microsoft.Extensions.DependencyInjection.Abstractions.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(DetachedWorkerDependency)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+
 </Project>
