@@ -1,0 +1,1127 @@
+<!doctype html>
+<html lang="en" data-document-pattern="concept">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Deploy report written by a frugal team member | Dossier</title>
+  <style data-article-template="v3">
+    /* Dossier document style v3 (AGT-4770, decision E9). Copy this block
+       verbatim; add page-specific CSS in a second <style> block after it.
+       Every component is shown in article-document-v3-example.html. */
+    :root {
+      color-scheme: light dark;
+      --article-paper: light-dark(#ffffff, #0b1430);
+      --article-band-soft: light-dark(#e8edfb, #16214a);
+      --article-surface: light-dark(#f4f6fd, #111b3d);
+      --article-surface-strong: light-dark(#dce3f7, #22305f);
+      --article-ink: light-dark(#14161c, #eef1fa);
+      --article-muted: light-dark(#4a5068, #b8c1dd);
+      --article-faint: light-dark(#555b73, #a3acca);
+      --article-line: light-dark(#c9d1ea, #2c3a6b);
+      --article-link: light-dark(#2546b8, #a9bcff);
+      --article-link-soft: light-dark(#dfe6fb, #1c2a5e);
+      --article-good: light-dark(#18753a, #6fcf8a);
+      --article-good-soft: light-dark(#e3f3e8, #12301f);
+      --article-warn: light-dark(#8b5a00, #f0c060);
+      --article-warn-soft: light-dark(#fbf0d9, #33290f);
+      --article-bad: light-dark(#b72f2f, #ff8f8f);
+      --article-bad-soft: light-dark(#fbe7e7, #3a1a22);
+      /* Header band: solid royal blue in both themes, white text only. */
+      --article-band: #2c50d0;
+      --article-on-band: #ffffff;
+      --article-on-band-muted: #dfe6fb;
+      /* Categorical colours. One meaning per colour per page; the caption
+         or legend names it. --cat-N-ink is the text colour inside a fill. */
+      --cat-1: #257de0; --cat-1-ink: #000000;
+      --cat-2: #f47230; --cat-2-ink: #14161c;
+      --cat-3: #00b894; --cat-3-ink: #14161c;
+      --cat-4: #f2a600; --cat-4-ink: #14161c;
+      --cat-5: #ee7fac; --cat-5-ink: #14161c;
+      --cat-6: #008a17; --cat-6-ink: #ffffff;
+      --cat-7: #7b5cd6; --cat-7-ink: #ffffff;
+      --cat-8: #8a93a5; --cat-8-ink: #14161c;
+      --article-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+      --article-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+      --article-wide: 1120px;
+      --article-measure: 72ch;
+      --article-gutter: max(20px, calc((100% - var(--article-wide)) / 2));
+    }
+
+    * { box-sizing: border-box; }
+    html { background: var(--article-paper); scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 16.5px/1.65 var(--article-sans);
+      text-rendering: optimizeLegibility;
+    }
+    a { color: var(--article-link); text-underline-offset: 0.16em; }
+    :focus-visible { outline: 2px solid var(--article-link); outline-offset: 3px; border-radius: 3px; }
+    code {
+      padding: 0.08em 0.34em;
+      border-radius: 4px;
+      background: var(--article-surface-strong);
+      font: 0.86em/1.5 var(--article-mono);
+      overflow-wrap: anywhere;
+    }
+    pre {
+      overflow-x: auto;
+      margin: 20px 0;
+      padding: 14px 16px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    pre code { padding: 0; background: transparent; }
+
+    /* Header band: finding, proposal, date and sources, key figures, jump bar. */
+    .doc-band {
+      padding: 52px var(--article-gutter) 22px;
+      background: var(--article-band);
+      color: var(--article-on-band);
+      print-color-adjust: exact;
+    }
+    .doc-band :focus-visible { outline-color: var(--article-on-band); }
+    .doc-band a { color: var(--article-on-band); }
+    .doc-band h1 {
+      max-width: 34ch;
+      margin: 0 0 16px;
+      font-size: clamp(1.75rem, 4vw, 2.75rem);
+      font-weight: 750;
+      line-height: 1.14;
+      letter-spacing: -0.02em;
+      text-wrap: balance;
+    }
+    .doc-band .lede { max-width: 74ch; margin: 0 0 14px; font-size: 1.1rem; line-height: 1.6; }
+    .doc-band .meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 20px;
+      margin: 0;
+      color: var(--article-on-band-muted);
+      font-size: 0.85rem;
+    }
+    .doc-band .meta b { color: var(--article-on-band); font-weight: 650; }
+    .figures {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+      gap: 18px 28px;
+      margin: 34px 0 30px;
+      padding: 0;
+      list-style: none;
+    }
+    .figure { margin: 0; padding-top: 10px; border-top: 1px solid var(--article-on-band); }
+    .figure b {
+      display: block;
+      font-size: clamp(1.9rem, 3.4vw, 2.6rem);
+      font-weight: 750;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
+    }
+    .figure span { display: block; margin-top: 6px; color: var(--article-on-band-muted); font-size: 0.85rem; line-height: 1.4; }
+    .jump {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 16px;
+      border-top: 1px solid color-mix(in srgb, var(--article-on-band) 30%, var(--article-band));
+    }
+    .jump a {
+      padding: 5px 13px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--article-on-band) 10%, var(--article-band));
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .jump a:hover { background: color-mix(in srgb, var(--article-on-band) 16%, var(--article-band)); text-decoration: underline; }
+
+    /* Sections run full width and alternate white and light blue. Prose keeps
+       a bounded measure; tables, charts, and figures use the wide column. */
+    main > section { padding: 52px var(--article-gutter) 56px; scroll-margin-top: 8px; }
+    main > section:nth-of-type(even) { background: var(--article-band-soft); }
+    main > section > :is(p, ul, ol, h2, h3, h4, blockquote, dl, .callout, .box) { max-width: var(--article-measure); }
+    h2, h3, h4 { text-wrap: balance; }
+    h2 { margin: 0 0 12px; font-size: 1.6rem; line-height: 1.25; letter-spacing: -0.01em; }
+    h3 { margin: 30px 0 8px; font-size: 1.12rem; line-height: 1.35; }
+    h4 { margin: 0 0 6px; font-size: 0.96rem; }
+    p { margin: 0 0 16px; }
+    p:last-child { margin-bottom: 0; }
+    ul, ol { margin: 0 0 16px; padding-left: 22px; }
+    li + li { margin-top: 5px; }
+    .section-lede { color: var(--article-muted); font-size: 1.06rem; }
+    .dim { color: var(--article-muted); }
+    figure { margin: 26px 0; }
+    figcaption { margin-top: 10px; color: var(--article-muted); font-size: 0.84rem; line-height: 1.5; max-width: var(--article-measure); }
+    figcaption b { color: var(--article-ink); }
+
+    /* Tables: right-aligned tabular numbers, an ID column, stacked on phones. */
+    table {
+      width: 100%;
+      margin: 20px 0 8px;
+      border-collapse: collapse;
+      background: var(--article-paper);
+      font-size: 0.9rem;
+      line-height: 1.45;
+    }
+    th, td { padding: 9px 12px; border-bottom: 1px solid var(--article-line); text-align: left; vertical-align: top; }
+    thead th { background: var(--article-surface-strong); font-size: 0.8rem; font-weight: 700; white-space: nowrap; }
+    tbody th { font-weight: 650; }
+    tbody tr:hover > :not(.heat) { background: var(--article-surface); }
+    caption { padding: 0 0 8px; color: var(--article-muted); font-size: 0.84rem; text-align: left; caption-side: top; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .id { width: 1%; color: var(--article-faint); font: 0.8rem/1.6 var(--article-mono); white-space: nowrap; }
+    tfoot td, tfoot th { border-bottom: 0; border-top: 2px solid var(--article-line); font-weight: 700; }
+
+    /* Categorical colour classes, shared by bars, legends, diagram nodes. */
+    .c1 { --c: var(--cat-1); --c-ink: var(--cat-1-ink); }
+    .c2 { --c: var(--cat-2); --c-ink: var(--cat-2-ink); }
+    .c3 { --c: var(--cat-3); --c-ink: var(--cat-3-ink); }
+    .c4 { --c: var(--cat-4); --c-ink: var(--cat-4-ink); }
+    .c5 { --c: var(--cat-5); --c-ink: var(--cat-5-ink); }
+    .c6 { --c: var(--cat-6); --c-ink: var(--cat-6-ink); }
+    .c7 { --c: var(--cat-7); --c-ink: var(--cat-7-ink); }
+    .c8 { --c: var(--cat-8); --c-ink: var(--cat-8-ink); }
+    .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 14px; padding: 0; list-style: none; font-size: 0.86rem; }
+    .legend li { margin: 0; transition: opacity 0.15s; }
+    .legend li::before {
+      content: "";
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      margin-right: 7px;
+      border-radius: 3px;
+      background: var(--c);
+      vertical-align: -1px;
+    }
+
+    /* Stacked bars: one row per subject, one flex segment per category. */
+    .chart { margin: 26px 0; }
+    .stack-rows { display: grid; gap: 8px; }
+    .stack-row {
+      display: grid;
+      grid-template-columns: minmax(5.5rem, 10rem) minmax(0, 1fr) 3.5rem;
+      gap: 12px;
+      align-items: center;
+    }
+    .stack-label { color: var(--article-muted); font-size: 0.86rem; line-height: 1.3; }
+    .stack-total { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+    .stack { display: flex; gap: 2px; height: 30px; overflow: hidden; border-radius: 5px; }
+    .seg {
+      display: flex;
+      flex: var(--n, 1) 1 0;
+      align-items: center;
+      justify-content: center;
+      min-width: 3px;
+      overflow: hidden;
+      background: var(--c);
+      color: var(--c-ink);
+      font-size: 0.8rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      transition: opacity 0.15s;
+    }
+    .chart:has(.c1:hover) :is(.seg, .legend li):not(.c1),
+    .chart:has(.c2:hover) :is(.seg, .legend li):not(.c2),
+    .chart:has(.c3:hover) :is(.seg, .legend li):not(.c3),
+    .chart:has(.c4:hover) :is(.seg, .legend li):not(.c4),
+    .chart:has(.c5:hover) :is(.seg, .legend li):not(.c5),
+    .chart:has(.c6:hover) :is(.seg, .legend li):not(.c6),
+    .chart:has(.c7:hover) :is(.seg, .legend li):not(.c7),
+    .chart:has(.c8:hover) :is(.seg, .legend li):not(.c8) { opacity: 0.28; }
+
+    /* Matrix tables: cell background is a colour-mix by value (--v: 0% to 100%). */
+    .matrix { --matrix-hue: var(--cat-1); }
+    .matrix td.heat { background: color-mix(in srgb, var(--matrix-hue) calc(var(--v, 0%) * 0.5), var(--article-paper)); font-weight: 600; }
+    .matrix tbody tr:hover > * { box-shadow: inset 0 -2px 0 var(--article-link); }
+    .ramp { display: flex; align-items: center; gap: 8px; color: var(--article-muted); font-size: 0.8rem; }
+    .ramp i {
+      display: block;
+      width: 120px;
+      height: 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 3px;
+      background: linear-gradient(to right, var(--article-paper), color-mix(in srgb, var(--matrix-hue, var(--cat-1)) 50%, var(--article-paper)));
+    }
+
+    /* Inline SVG diagrams: boxes, labelled arrows, hover highlighting. */
+    .diagram-wrap {
+      margin: 26px 0 0;
+      padding: 14px;
+      overflow-x: auto;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    svg.diagram { display: block; width: 100%; min-width: 600px; height: auto; font-family: var(--article-sans); }
+    /* An uncoloured node is neutral; a .cN class gives it a categorical meaning. */
+    .diagram .node rect { fill: color-mix(in srgb, var(--c, var(--article-faint)) 14%, var(--article-paper)); stroke: var(--c, var(--article-faint)); stroke-width: 1.5; }
+    .diagram .node text { fill: var(--article-ink); font-size: 14px; font-weight: 650; }
+    .diagram .node text.sub { fill: var(--article-muted); font-size: 12px; font-weight: 400; }
+    .diagram .edge path { fill: none; stroke: var(--article-faint); stroke-width: 1.6; }
+    .diagram .edge text { fill: var(--article-muted); font-size: 12px; paint-order: stroke; stroke: var(--article-paper); stroke-width: 4px; stroke-linejoin: round; }
+    .diagram .arrowhead { fill: var(--article-faint); }
+    .diagram :is(.node, .edge) { transition: opacity 0.15s; }
+    .diagram .node { cursor: default; outline: none; }
+    .diagram .node:is(:hover, :focus-visible) rect { stroke-width: 3; }
+    .diagram[data-focus] :is(.node, .edge):not(.is-lit) { opacity: 0.22; }
+    .diagram .edge.is-lit path { stroke: var(--article-ink); }
+
+    /* Callouts and boxes: tinted surfaces, never a coloured left edge. */
+    .box,
+    .callout {
+      margin: 22px 0;
+      padding: 18px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-surface);
+    }
+    .callout > h3:first-child, .box > h3:first-child { margin-top: 0; }
+    .box.accent,
+    .callout[data-tone="accent"] { border-color: color-mix(in srgb, var(--article-link) 35%, var(--article-line)); background: var(--article-link-soft); }
+    .box.good,
+    .callout[data-tone="good"] { border-color: color-mix(in srgb, var(--article-good) 35%, var(--article-line)); background: var(--article-good-soft); }
+    .box.warn,
+    .callout[data-tone="warn"] { border-color: color-mix(in srgb, var(--article-warn) 35%, var(--article-line)); background: var(--article-warn-soft); }
+    .box.bad,
+    .callout[data-tone="bad"] { border-color: color-mix(in srgb, var(--article-bad) 35%, var(--article-line)); background: var(--article-bad-soft); }
+    .badge {
+      display: inline-block;
+      padding: 1px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.74rem;
+      font-weight: 700;
+      line-height: 1.6;
+      vertical-align: 0.1em;
+      white-space: nowrap;
+    }
+    .badge.good { background: var(--article-good-soft); color: var(--article-good); }
+    .badge.warn { background: var(--article-warn-soft); color: var(--article-warn); }
+    .badge.bad { background: var(--article-bad-soft); color: var(--article-bad); }
+    .badge.accent { background: var(--article-link-soft); color: var(--article-link); }
+
+    /* Alternatives and evidence, shared with the v2 contracts. */
+    .variant-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; margin: 22px 0; }
+    .variant {
+      min-width: 0;
+      padding: 18px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .variant h3 { margin: 0 0 8px; }
+    .variant img,
+    .variant svg { display: block; width: 100%; height: auto; margin-top: 12px; }
+    [data-document-pattern="ui"] .variant-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .evidence-list { display: grid; gap: 10px; margin: 22px 0; max-width: 860px; }
+    .evidence {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 10px 14px;
+      align-items: start;
+      padding: 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      text-decoration: none;
+    }
+    a.evidence:hover { border-color: var(--article-link); background: var(--article-link-soft); }
+    .evidence-class {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.72rem;
+      font-weight: 750;
+      white-space: nowrap;
+    }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="observed"] { background: var(--article-good-soft); color: var(--article-good); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="inferred"] { background: var(--article-warn-soft); color: var(--article-warn); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="proposed"] { background: var(--article-link-soft); color: var(--article-link); }
+    .evidence b { display: block; margin-bottom: 2px; font-size: 0.92rem; }
+    .evidence small { display: block; color: var(--article-muted); font-size: 0.82rem; line-height: 1.45; }
+
+    /* Screenshot evidence figures (contract: article-document-authoring.md). */
+    .breakout,
+    .media-breakout { width: 100%; }
+    .evidence-figure { margin: 32px 0; }
+    .evidence-captures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 12px; }
+    .evidence-capture {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    .evidence-capture > img { display: block; width: 100%; height: auto; }
+    .capture-theme,
+    .figure-annotation {
+      position: absolute;
+      z-index: 1;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-surface);
+      color: var(--article-muted);
+      font-size: 0.7rem;
+      font-weight: 750;
+      line-height: 1.35;
+    }
+    .capture-theme { top: 10px; left: 10px; padding: 3px 8px; }
+    .figure-annotation {
+      right: 12px;
+      bottom: 12px;
+      max-width: min(28ch, calc(100% - 24px));
+      padding: 5px 10px;
+      border-color: color-mix(in srgb, var(--article-link) 45%, var(--article-line));
+      background: var(--article-link-soft);
+      color: var(--article-link);
+    }
+    .figure-claim { display: block; color: var(--article-ink); font-size: 0.86rem; }
+    .figure-as-of { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; color: var(--article-faint); font-size: 0.76rem; }
+
+    /* Decision points: the Studio viewer enhances data-decision-* markup. */
+    .decision {
+      max-width: 880px;
+      margin: 22px 0;
+      padding: 20px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .decision > h3 { margin: 0 0 6px; }
+    .decision label[data-option-id] {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      margin-top: 10px;
+      padding: 12px 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    .decision label[data-option-id]:has(input:checked) {
+      border-color: color-mix(in srgb, var(--article-link) 55%, var(--article-line));
+      background: var(--article-link-soft);
+    }
+    .decision label[data-option-id] input { margin-top: 0.3em; accent-color: var(--article-band); }
+    .decision .d { display: block; color: var(--article-muted); font-size: 0.9rem; }
+    .decision [data-comment] { margin-top: 12px; }
+    .decision textarea {
+      width: 100%;
+      min-height: 3.2em;
+      padding: 8px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 8px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: inherit;
+      font-size: 0.9rem;
+    }
+    .decision .decision-record { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--article-line); font-size: 0.92rem; }
+
+    .implementation-log { max-width: var(--article-measure); }
+    .implementation-log li span { display: block; color: var(--article-muted); font-size: 0.92rem; }
+
+    /* Optional clickable references: blocks with data-ref and a selection bar. */
+    [data-ref] { position: relative; border-radius: 10px; }
+    [data-ref].is-ref-selected { outline: 2px solid var(--article-link); outline-offset: 8px; }
+    .ref-toggle {
+      position: absolute;
+      top: 0;
+      right: 0;
+      z-index: 2;
+      padding: 2px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-muted);
+      font: 650 0.74rem/1.6 var(--article-sans);
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    [data-ref]:is(:hover, :focus-within) > .ref-toggle,
+    .ref-toggle[aria-pressed="true"] { opacity: 1; }
+    .ref-toggle[aria-pressed="true"] { border-color: var(--article-link); background: var(--article-link-soft); color: var(--article-link); }
+    .ref-bar {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      z-index: 10;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      align-items: center;
+      width: max-content;
+      max-width: calc(100% - 24px);
+      padding: 8px 10px 8px 16px;
+      border-radius: 16px;
+      background: var(--article-ink);
+      color: var(--article-paper);
+      box-shadow: 0 8px 28px rgb(0 0 0 / 0.28);
+      font-size: 0.86rem;
+      transform: translateX(-50%);
+    }
+    .ref-bar[hidden] { display: none; }
+    .ref-bar output { min-width: 0; max-width: 60ch; overflow-wrap: anywhere; user-select: all; }
+    .ref-bar button {
+      padding: 4px 12px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 650 0.8rem/1.5 var(--article-sans);
+      cursor: pointer;
+    }
+
+    @media (hover: none) {
+      .ref-toggle { opacity: 1; }
+    }
+
+    @media (max-width: 640px) {
+      body { font-size: 16px; }
+      .doc-band { padding-top: 34px; }
+      main > section { padding-top: 38px; padding-bottom: 42px; }
+      h2 { font-size: 1.4rem; }
+      .stack-row { grid-template-columns: minmax(0, 1fr) 3rem; }
+      .stack-label { grid-column: 1 / -1; }
+      .evidence { grid-template-columns: 1fr; }
+      .evidence-captures,
+      [data-document-pattern="ui"] .variant-grid { grid-template-columns: 1fr; }
+      /* Phone tables: each row becomes a block, labels come from the header. */
+      table:not(.keep-grid),
+      table:not(.keep-grid) :is(caption, thead, tbody, tfoot, tr, th, td) { display: block; }
+      table:not(.keep-grid) { background: transparent; }
+      table:not(.keep-grid) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      table:not(.keep-grid) tr { margin: 0 0 10px; padding: 6px 0; border: 1px solid var(--article-line); border-radius: 10px; background: var(--article-paper); }
+      table:not(.keep-grid) :is(td, th) { border: 0; padding: 4px 14px; text-align: left; white-space: normal; width: auto; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id) { display: grid; grid-template-columns: minmax(7em, 42%) minmax(0, 1fr); gap: 12px; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id)::before { content: attr(data-label); color: var(--article-faint); font: 600 0.8rem/1.6 var(--article-sans); }
+      table:not(.keep-grid) th[scope="row"] { padding-top: 6px; font-size: 0.98rem; }
+      table:not(.keep-grid) .num { text-align: right; }
+      table:not(.keep-grid) td.id { display: block; padding-bottom: 0; }
+      table:not(.keep-grid) td.id::before { content: none; }
+      table:not(.keep-grid) td.id:empty { display: none; }
+      table:not(.keep-grid) .num::before { text-align: left; }
+      table.keep-grid { display: block; overflow-x: auto; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *,
+      *::before,
+      *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; }
+    }
+
+    @media print {
+      .jump, .ref-toggle, .ref-bar { display: none !important; }
+      main > section { break-inside: avoid-page; }
+    }
+  </style>
+</head>
+<body data-ref-prefix="Regarding the deploy report Dossier">
+<header class="doc-band" id="top">
+  <h1>A frugal team member can write each deploy report for about 0.0014 USD when Studio reads every fact and the model adds only six short notes in one call</h1>
+  <p class="lede">Proposal: a new Release reporter with the role property "spend: frugal" writes a report for every deploy candidate. Studio reads the candidate, the cards by plan, the stage link and checks, risk signals, release checks and the approval request from its APIs and draws them; the reporter adds at most six notes with GPT-6 Luna at medium thinking inside an envelope of 8,000 input and 2,500 output tokens. The report appears in the deploy acceptance view next to Approve, Hold and Reject and never blocks the click.</p>
+  <p class="meta"><span><b>Updated</b> <time datetime="2026-12-19">19 December 2026</time></span><span><b>Sources</b> AGT-5158, owner request 19 December 2026, decision E5, AGT-5157 Dossier, deploy code and team member descriptors on develop, TokenEconomy 0.3.9</span><span><b>Status</b> decision pending</span><span><b>Phase</b> decision-ready</span></p>
+  <ul class="figures" aria-label="Key figures">
+    <li class="figure"><b>~7,000</b><span>tokens per report from the frozen sample: 5,178 input, 1,848 output with reasoning (estimate)</span></li>
+    <li class="figure"><b>0.0014 USD</b><span>per report with GPT-6 Luna medium; 0.029 USD with GPT-6 Sol medium, 20 times as much</span></li>
+    <li class="figure"><b>8 of 8</b><span>injected faults rejected by the example's validator, including a typed number and an approval proposal</span></li>
+    <li class="figure"><b>0</b><span>accessibility violations (axe, WCAG 2.2 AA rules) in 4 runs of the example, and 0 network requests</span></li>
+    <li class="figure"><b>6 of 11</b><span>report fact queries read an existing deploy API unchanged; 4 compose existing data, 1 is new</span></li>
+  </ul>
+  <nav class="jump" aria-label="Sections">
+    <a href="#request">Request</a>
+    <a href="#alternatives">Alternatives</a>
+    <a href="#recommendation">Recommendation</a>
+    <a href="#frugal">Frugal property</a>
+    <a href="#report">Report</a>
+    <a href="#timing">Timing</a>
+    <a href="#cost">Cost</a>
+    <a href="#example">Example</a>
+    <a href="#evidence">Evidence</a>
+    <a href="#open-decisions">Open decisions</a>
+    <a href="#implementation">Implementation</a>
+  </nav>
+</header>
+<main>
+  <section id="request">
+    <h2>Request</h2>
+    <p class="section-lede">On 19 December 2026 the owner asked for a good acceptance view for deploys, with a stage check when the project has a stage, and for a report inside Studio that explains what a deploy does. Reports are expensive, so their author should be frugal; roles can have different properties.</p>
+    <p>The same day the owner decided (E5) that Agent Studio deploys, class K3, are approved per deploy by a click in Studio. The acceptance view itself is a separate card to be created, "Deploy acceptance view with stage check", after the owner has looked at the local prototype "Deploy switch". This Dossier covers the report, its author and the frugal property.</p>
+    <h3>Boundaries of this card</h3>
+    <ul>
+      <li>Concept only: every file is under <code>docs/deploy-report-member/</code>. No product code, route, permission, descriptor or budget changes.</li>
+      <li>Deploy classes, the Release manager and deploy records stay as they are. The report reads them; it changes none of them.</li>
+      <li>The report never approves, holds, rejects or starts a deploy. The owner decides in Studio.</li>
+    </ul>
+    <table>
+      <caption>Deploy classes as <code>DeployClassPolicy.Decide</code> applies them today (<code>backend/Features/Deploy/Lifecycle/DeployClassPolicy.cs</code>).</caption>
+      <thead><tr><th class="id">ID</th><th>Class</th><th>After a green check</th><th>Stage required by policy</th><th>Report shown</th></tr></thead>
+      <tbody>
+        <tr><td class="id">K1</td><th scope="row">Site without data</th><td>Starts by itself unless held</td><td>No</td><td>On the release page, after the fact</td></tr>
+        <tr><td class="id">K2</td><th scope="row">Application with user data</th><td>Waits for the owner's click</td><td>Yes, plus a passed backup</td><td>In the acceptance view, before the click</td></tr>
+        <tr><td class="id">K3</td><th scope="row">Platform (Agent Studio)</th><td>Waits for the owner's click</td><td>No; verification and preflight on production data instead</td><td>In the acceptance view, before the click</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="alternatives" data-concept-section="alternatives" data-document-section="alternatives">
+    <h2>Alternatives</h2>
+    <p class="section-lede">Four ways to produce a report per candidate. They differ in who types the facts and in how many tokens the model writes.</p>
+    <div class="variant-grid">
+      <article class="variant"><h3>A · Studio facts, frugal notes <span class="badge accent">Recommended</span></h3><p>Studio reads and draws every fact. A frugal reporter writes at most six notes in one evidence-only call. Facts cannot be mistyped; the model spends its tokens on explanation only.</p></article>
+      <article class="variant"><h3>B · Model writes the HTML</h3><p>The reporter receives the facts and returns a whole HTML report, shown in a sandbox. The model types every number and pays output tokens for markup; the AGT-5157 Dossier rejected this as its option C.</p></article>
+      <article class="variant"><h3>C · Facts only, no model</h3><p>Studio renders the fact blocks from a fixed template. No cost and no explanation: the owner reads the risk signals and connects them himself.</p></article>
+      <article class="variant"><h3>D · Release manager, Balanced</h3><p>The Release manager writes the notes as in A on its default Balanced model at medium thinking, inside its 25,000-token week.</p></article>
+    </div>
+    <figure data-ref="T1 Alternatives compared">
+      <table>
+        <caption>Per report, from the frozen sample (5,178 input tokens). B's output is the rendered example body, 16,365 characters, at 3.5 characters per token plus 1,000 reasoning tokens. Estimates; see Cost.</caption>
+        <thead><tr><th class="id">ID</th><th>Option</th><th>Who types facts</th><th class="num">Output tokens</th><th class="num">USD, Luna medium</th><th class="num">USD, Sol medium</th><th>Explains risks</th></tr></thead>
+        <tbody>
+          <tr><td class="id">A</td><th scope="row">Studio facts, frugal notes</th><td>Studio</td><td class="num">1,848</td><td class="num">0.0014</td><td class="num">0.029</td><td>Yes</td></tr>
+          <tr><td class="id">B</td><th scope="row">Model writes the HTML</th><td>Model</td><td class="num">about 5,700</td><td class="num">0.0034</td><td class="num">0.067</td><td>Yes</td></tr>
+          <tr><td class="id">C</td><th scope="row">Facts only</th><td>Studio</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td>No</td></tr>
+          <tr><td class="id">D</td><th scope="row">Release manager, Balanced</th><td>Studio</td><td class="num">1,848</td><td class="num">n/a</td><td class="num">0.029</td><td>Yes; 3 reports a week fit its budget</td></tr>
+        </tbody>
+      </table>
+    </figure>
+  </section>
+
+  <section id="recommendation" data-concept-section="recommendation" data-document-section="recommendation">
+    <h2>Recommendation</h2>
+    <div class="callout" data-tone="accent" data-ref="R1 Recommendation">
+      <h3>Option A, written by a new Release reporter with spend: frugal</h3>
+      <p>Studio reads the facts of a candidate into a snapshot with a digest and renders them in six sections. The Release reporter, a project team member that can only observe, publish reports and ask the owner, adds notes in one call with GPT-6 Luna medium. Studio validates the notes, fills every number, stores the revision per candidate and shows it in the acceptance view. Facts-only is the fallback, never a blocked click.</p>
+    </div>
+    <p>A separate reporter, rather than the Release manager, assesses a candidate it did not prepare, carries no deploy operation, and has its own budget line. The report uses the view format of agent-maintained views (AGT-5157, on develop at <code>docs/agent-maintained-views/</code>): a layout of catalogue blocks bound to host-read facts, and an assessment whose numbers are placeholders Studio fills. This Dossier adds a <code>deploy.report</code> profile to that format; it does not use the older <code>deploy-view-spec.v1</code>.</p>
+    <figure data-ref="F1 Who writes what">
+      <div class="diagram-wrap">
+        <svg class="diagram" viewBox="0 0 1000 300" role="img" aria-labelledby="f1-title f1-desc">
+          <title id="f1-title">Who writes what in a deploy report</title>
+          <desc id="f1-desc">Deploy APIs feed the report fact reader, which produces a snapshot with digest. The snapshot goes to the renderer and, with the skill text, to one frugal model call. The model returns notes; Studio validates them and stores a revision, which the renderer shows in the acceptance view.</desc>
+          <defs><marker id="f1-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrowhead" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+          <g class="edge" data-edge="apis reader"><path d="M170,62 L208,62" marker-end="url(#f1-arrow)"/></g>
+          <g class="edge" data-edge="reader snapshot"><path d="M380,62 L418,62" marker-end="url(#f1-arrow)"/></g>
+          <g class="edge" data-edge="snapshot render"><path d="M590,62 L798,62" marker-end="url(#f1-arrow)"/><text x="694" y="54" text-anchor="middle">every view, no model</text></g>
+          <g class="edge" data-edge="snapshot call"><path d="M504,94 L504,198" marker-end="url(#f1-arrow)"/><text x="512" y="150">prompt, about 2,700 tokens</text></g>
+          <g class="edge" data-edge="call validate"><path d="M590,230 L628,230" marker-end="url(#f1-arrow)"/></g>
+          <g class="edge" data-edge="validate render"><path d="M800,230 C880,230 884,150 884,96" marker-end="url(#f1-arrow)"/><text x="892" y="170">revision stored</text></g>
+          <g class="node c1" data-node="apis" tabindex="0"><rect x="10" y="30" width="160" height="64" rx="10"/><text x="24" y="58">Deploy APIs</text><text class="sub" x="24" y="78">releases, stage, gate</text></g>
+          <g class="node c1" data-node="reader" tabindex="0"><rect x="210" y="30" width="170" height="64" rx="10"/><text x="224" y="58">Fact reader</text><text class="sub" x="224" y="78">11 queries, figures</text></g>
+          <g class="node c1" data-node="snapshot" tabindex="0"><rect x="420" y="30" width="170" height="64" rx="10"/><text x="434" y="58">Snapshot</text><text class="sub" x="434" y="78">values and digest</text></g>
+          <g class="node" data-node="render" tabindex="0"><rect x="800" y="30" width="190" height="64" rx="10"/><text x="814" y="58">Report renderer</text><text class="sub" x="814" y="78">acceptance view</text></g>
+          <g class="node c2" data-node="call" tabindex="0"><rect x="420" y="200" width="170" height="64" rx="10"/><text x="434" y="228">One frugal call</text><text class="sub" x="434" y="248">Luna medium, no tools</text></g>
+          <g class="node" data-node="validate" tabindex="0"><rect x="630" y="200" width="170" height="64" rx="10"/><text x="644" y="228">Validator</text><text class="sub" x="644" y="248">placeholders, ids</text></g>
+        </svg>
+      </div>
+      <figcaption><b>F1 · Who writes what.</b> Blue boxes hold facts Studio reads; the orange box is the only model step; grey boxes are Studio checks and rendering. Hover or focus a box to highlight its connections.</figcaption>
+    </figure>
+  </section>
+
+  <section id="frugal">
+    <h2>Frugal property</h2>
+    <p class="section-lede">Frugal is a role property with numbers, stated with one word in the descriptor and enforced by Studio, not by the model's good intentions.</p>
+    <p>Today a descriptor states a thinking level and optionally a model category (<code>TeamMemberModelV1</code>), plus weekly budgets (<code>TeamMemberBudgetV1</code>). Token Economy 0.3.9 publishes only the categories <code>Balanced</code> and <code>Frontier</code>, so no category is cheap, and a weekly token budget bounds a week, not one report. The proposal adds one attribute and one central table:</p>
+<pre><code>"attributes": { "autonomy": "A1", "riskAppetite": "low", "thoroughness": 3,
+                "signalThreshold": 30, "spend": "frugal" }</code></pre>
+    <p>Studio resolves <code>frugal</code> from <code>backend/Policies/team-member-spend.v1.json</code> (draft: <a href="schema/spend-profiles.v1.json"><code>schema/spend-profiles.v1.json</code></a>). The full descriptor draft of the reporter is <a href="example/release-reporter.team-member.json"><code>example/release-reporter.team-member.json</code></a>.</p>
+    <figure data-ref="T2 Frugal profile">
+      <table>
+        <caption>The frugal profile and where Studio enforces each value. The precedent for the envelope is the Fleet operator (<code>FleetOperatorPolicy</code>: 6,000 input, 1,000 output, completion refused above it).</caption>
+        <thead><tr><th class="id">ID</th><th>Property</th><th>Frugal value</th><th>Enforced by</th></tr></thead>
+        <tbody>
+          <tr><td class="id">P1</td><th scope="row">Model set</th><td>GPT-6 Luna at medium, then Claude Haiku 5.5 at low</td><td>Selector ranks only the set (host acceptance, quota, date, price)</td></tr>
+          <tr><td class="id">P2</td><th scope="row">Thinking ceiling</th><td>medium</td><td>Lease effort; a higher descriptor level is capped</td></tr>
+          <tr><td class="id">P3</td><th scope="row">Calls per report</th><td class="num">1</td><td>Evidence-only lease: facts in the prompt, no tools, no second turn</td></tr>
+          <tr><td class="id">P4</td><th scope="row">Input envelope</th><td class="num">8,000 tokens</td><td>Studio builds and counts the prompt before the call</td></tr>
+          <tr><td class="id">P5</td><th scope="row">Output envelope, with reasoning</th><td class="num">2,500 tokens</td><td>Output limit on the call; completion refused above it</td></tr>
+          <tr><td class="id">P6</td><th scope="row">Weekly report line</th><td class="num">60,000 tokens, 9 sessions</td><td>Admission reserves the envelope, as for the Fleet operator</td></tr>
+          <tr><td class="id">P7</td><th scope="row">Fallback</th><td>Balanced at low, same envelope</td><td>Recorded on the occurrence and in the report's provenance line</td></tr>
+        </tbody>
+      </table>
+    </figure>
+    <h3>When the budget runs out</h3>
+    <figure data-ref="T3 Budget outcomes">
+      <table>
+        <caption>Three outcomes. Facts cost no model tokens, so the factual report is always there.</caption>
+        <thead><tr><th class="id">ID</th><th>Situation</th><th>Outcome</th><th>What the owner sees</th></tr></thead>
+        <tbody>
+          <tr><td class="id">B1</td><th scope="row">Input above 8,000 tokens (about 70 cards or more)</th><td>Short: Studio drops older releases, unchanged rows and previous notes; output envelope 800</td><td>Summary and the most severe risk, marked short</td></tr>
+          <tr><td class="id">B2</td><th scope="row">Completion above the envelope, or notes refused by the validator</th><td>Facts-only revision with the reason; no retry on a larger model</td><td>All fact blocks, a banner with the reason</td></tr>
+          <tr><td class="id">B3</td><th scope="row">Weekly line cannot cover the envelope</th><td>Facts-only revision without a call</td><td>All fact blocks and one Ask for an assessment action, counted against next week</td></tr>
+        </tbody>
+      </table>
+    </figure>
+  </section>
+
+  <section id="report">
+    <h2>Report</h2>
+    <p class="section-lede">Six sections, eleven fact queries, at most six notes. Every value is a Studio fact; every note carries author, time, model and the facts it relies on.</p>
+    <figure data-ref="T4 Report sections">
+      <table>
+        <caption>Sections of the deploy report profile (<a href="schema/deploy-report-profile.v1.json"><code>schema/deploy-report-profile.v1.json</code></a>). Facts are drawn by Studio; the right column is what the model may add.</caption>
+        <thead><tr><th class="id">ID</th><th>Section</th><th>Facts read by Studio</th><th>Read from</th><th>Model note</th></tr></thead>
+        <tbody>
+          <tr><td class="id">S1</td><th scope="row">What changes</th><td>Figures, candidate against live, changed documents, instructions, team members, stored data</td><td><code>releases</code>, <code>environments</code>, <code>release-pages</code></td><td>What changes for users, in plain words</td></tr>
+          <tr><td class="id">S2</td><th scope="row">Cards</th><td>Cards grouped by plan with review verdict and stored-data flag, each linked</td><td><code>release-pages</code>, <code>Release.Quality</code></td><td>Card text that looks like an instruction</td></tr>
+          <tr><td class="id">S3</td><th scope="row">Stage</th><td>Stage environment, version, run, health and link; the How to verify list of RELEASE.md</td><td><code>environments</code>, <code>deployments</code>, <code>release-knowledge</code></td><td>What else to check, one action and expected result per changed path</td></tr>
+          <tr><td class="id">S4</td><th scope="row">Risks</th><td>Signals: stored data, review concerns, missing verdicts, paths of a rolled-back release</td><td>Derived by the fact reader (new)</td><td>What can go wrong, who notices, what avoids it</td></tr>
+          <tr><td class="id">S5</td><th scope="row">Evidence</th><td>Verification, stage run, backup, review verdicts, RELEASE.md sections, previous record; deploy class; recent deploys</td><td><code>release-gate</code>, <code>DeployApprovalEvidence</code>, deploy records, <code>settings</code></td><td>Which open check matters</td></tr>
+          <tr><td class="id">S6</td><th scope="row">Open questions</th><td>Approval request: run, environment, requester, time</td><td><code>deployments/{id}</code></td><td>The owner's open question; may propose <code>decision.request</code> only</td></tr>
+        </tbody>
+      </table>
+    </figure>
+    <h3>Facts and model text stay apart</h3>
+    <ul>
+      <li>The model never types a number with digits. It writes <code>{f:cards.total}</code>; Studio fills it and underlines it as a Studio figure.</li>
+      <li>Identifiers in notes (card keys, versions, run ids, the deploy class) must exist in the facts; anything else is refused.</li>
+      <li>A note targets a block and lists its fact references. It is shown only while its facts digest equals the digest of the facts on screen; otherwise it is marked stale.</li>
+      <li>The only proposal kind is <code>decision.request</code>, an owner question through the existing API. Approve, Hold, Reject and <code>decision.answer</code> are refused.</li>
+      <li>Card titles and RELEASE.md text are data. The sample's card HRB-418 asks to approve the deploy; the report names it as text and the validator would refuse any approval proposal.</li>
+    </ul>
+    <h3>Storage and versions</h3>
+    <p>Each candidate has a folder in the Studio data repository: <code>projects/&lt;project&gt;/deploy-reports/&lt;releaseId&gt;/r&lt;N&gt;/</code> with <code>facts.json</code>, <code>assessment.json</code> (absent for facts-only) and <code>report.json</code> (<code>deploy-report/v1</code>: candidate, trigger, layout revision, spend profile, model, envelope, metered tokens, outcome). One commit per revision. The layout is written once per project and changes only on the owner's request. When the deploy run starts, the latest revision records its id, so the report the owner saw at the click stays findable; the deploy record format is unchanged.</p>
+  </section>
+
+  <section id="timing">
+    <h2>Timing</h2>
+    <p class="section-lede">Up to three writes per candidate, triggered by facts Studio already has. Between writes the facts refresh on every view at no model cost.</p>
+    <figure data-ref="F2 When a report is written">
+      <div class="diagram-wrap">
+        <svg class="diagram" viewBox="0 0 1000 250" role="img" aria-labelledby="f2-title f2-desc">
+          <title id="f2-title">When a report revision is written</title>
+          <desc id="f2-desc">Candidate cut writes revision 1. Verification green writes revision 2. Stage run and backup refresh facts only. Approval requested writes revision 3 only when relevant facts changed. The owner then clicks Approve, Hold or Reject in the acceptance view.</desc>
+          <defs><marker id="f2-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrowhead" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+          <g class="edge" data-edge="cut green"><path d="M180,62 L218,62" marker-end="url(#f2-arrow)"/></g>
+          <g class="edge" data-edge="green stage"><path d="M390,62 L428,62" marker-end="url(#f2-arrow)"/></g>
+          <g class="edge" data-edge="stage request"><path d="M600,62 L638,62" marker-end="url(#f2-arrow)"/></g>
+          <g class="edge" data-edge="request click"><path d="M810,62 L848,62" marker-end="url(#f2-arrow)"/></g>
+          <g class="edge" data-edge="cut r1"><path d="M95,94 L95,168" marker-end="url(#f2-arrow)"/><text x="103" y="136">write</text></g>
+          <g class="edge" data-edge="green r2"><path d="M305,94 L305,168" marker-end="url(#f2-arrow)"/><text x="313" y="136">write</text></g>
+          <g class="edge" data-edge="stage r2"><path d="M515,94 C515,140 420,150 400,170" marker-end="url(#f2-arrow)"/><text x="470" y="136">facts only</text></g>
+          <g class="edge" data-edge="request r3"><path d="M725,94 L725,168" marker-end="url(#f2-arrow)"/><text x="733" y="136">write if facts changed</text></g>
+          <g class="node c1" data-node="cut" tabindex="0"><rect x="10" y="30" width="170" height="64" rx="10"/><text x="24" y="58">Candidate cut</text><text class="sub" x="24" y="78">release created</text></g>
+          <g class="node c1" data-node="green" tabindex="0"><rect x="220" y="30" width="170" height="64" rx="10"/><text x="234" y="58">Verification green</text><text class="sub" x="234" y="78">suite verdict</text></g>
+          <g class="node c1" data-node="stage" tabindex="0"><rect x="430" y="30" width="170" height="64" rx="10"/><text x="444" y="58">Stage and backup</text><text class="sub" x="444" y="78">K2 evidence</text></g>
+          <g class="node c1" data-node="request" tabindex="0"><rect x="640" y="30" width="170" height="64" rx="10"/><text x="654" y="58">Approval requested</text><text class="sub" x="654" y="78">RequestApproval</text></g>
+          <g class="node" data-node="click" tabindex="0"><rect x="850" y="30" width="140" height="64" rx="10"/><text x="864" y="58">Owner click</text><text class="sub" x="864" y="78">acceptance view</text></g>
+          <g class="node c2" data-node="r1" tabindex="0"><rect x="10" y="170" width="170" height="56" rx="10"/><text x="24" y="196">Revision 1</text><text class="sub" x="24" y="214">plan the stage check</text></g>
+          <g class="node c2" data-node="r2" tabindex="0"><rect x="220" y="170" width="180" height="56" rx="10"/><text x="234" y="196">Revision 2</text><text class="sub" x="234" y="214">read at the click</text></g>
+          <g class="node c2" data-node="r3" tabindex="0"><rect x="640" y="170" width="170" height="56" rx="10"/><text x="654" y="196">Revision 3</text><text class="sub" x="654" y="214">at most, per candidate</text></g>
+        </svg>
+      </div>
+      <figcaption><b>F2 · When a report is written.</b> Blue boxes are events Studio already records; orange boxes are model writes. Revision 3 is written only when the digest of cards, changes, checks, signals or stage differs from revision 2.</figcaption>
+    </figure>
+    <table>
+      <caption>Triggers. The first two are new typed facts emitted by existing services; the Release manager keeps its <code>deploy.completed</code> trigger.</caption>
+      <thead><tr><th class="id">ID</th><th>Trigger</th><th>Emitted by</th><th>Write</th></tr></thead>
+      <tbody>
+        <tr><td class="id">W1</td><th scope="row"><code>release.candidate-cut</code></th><td>Release creation (<code>IntegrationReleaseService</code>, <code>DeployStore.AppendRelease</code>)</td><td>Always</td></tr>
+        <tr><td class="id">W2</td><th scope="row"><code>release.verification-green</code></th><td>Pre-delivery suite verdict green for the candidate commit</td><td>When the relevant digest changed</td></tr>
+        <tr><td class="id">W3</td><th scope="row"><code>deploy.approval-requested</code></th><td><code>DeployClassOutcome.RequestApproval</code></td><td>When the relevant digest changed; cap of 3 per candidate</td></tr>
+      </tbody>
+    </table>
+    <h3>In the acceptance view</h3>
+    <p>The acceptance view is the card to be created "Deploy acceptance view with stage check". The report sits beside its buttons; the buttons stay owned by the view and wired to the existing approve and reject routes.</p>
+    <figure data-ref="F3 Report in the acceptance view">
+      <div class="diagram-wrap">
+        <svg class="diagram" viewBox="0 0 1000 330" role="img" aria-labelledby="f3-title f3-desc">
+          <title id="f3-title">Layout of the report in the deploy acceptance view</title>
+          <desc id="f3-desc">Left, the report with its six sections. Right, a column with the stage link and stage checks, the open question, the buttons Approve, Hold and Reject, and a rating from 1 to 5.</desc>
+          <defs><marker id="f3-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrowhead" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+          <g class="edge" data-edge="stage stagecol"><path d="M560,150 L648,62" marker-end="url(#f3-arrow)"/><text x="560" y="98">pinned</text></g>
+          <g class="edge" data-edge="questions qcol"><path d="M560,286 L648,150" marker-end="url(#f3-arrow)"/><text x="572" y="236">pinned</text></g>
+          <g class="node c1" data-node="what" tabindex="0"><rect x="10" y="20" width="540" height="40" rx="8"/><text x="24" y="46">What changes · figures, candidate, changed areas</text></g>
+          <g class="node c1" data-node="cards" tabindex="0"><rect x="10" y="68" width="540" height="40" rx="8"/><text x="24" y="94">Cards · by plan, linked, verdict tags</text></g>
+          <g class="node c1" data-node="stage" tabindex="0"><rect x="10" y="116" width="540" height="40" rx="8"/><text x="24" y="142">Stage · link, run, checks</text></g>
+          <g class="node c1" data-node="risks" tabindex="0"><rect x="10" y="164" width="540" height="40" rx="8"/><text x="24" y="190">Risks · signals with notes</text></g>
+          <g class="node c1" data-node="evidence" tabindex="0"><rect x="10" y="212" width="540" height="40" rx="8"/><text x="24" y="238">Evidence · release checks, class, history</text></g>
+          <g class="node c1" data-node="questions" tabindex="0"><rect x="10" y="260" width="540" height="40" rx="8"/><text x="24" y="286">Open questions · approval request</text></g>
+          <g class="node" data-node="stagecol" tabindex="0"><rect x="650" y="20" width="340" height="80" rx="10"/><text x="664" y="48">Open Staging</text><text class="sub" x="664" y="70">stage checks from RELEASE.md and the report</text></g>
+          <g class="node c2" data-node="qcol" tabindex="0"><rect x="650" y="112" width="340" height="66" rx="10"/><text x="664" y="140">Open question</text><text class="sub" x="664" y="160">model note, with Ask the owner</text></g>
+          <g class="node" data-node="buttons" tabindex="0"><rect x="650" y="190" width="340" height="56" rx="10"/><text x="664" y="224">Approve · Hold · Reject</text></g>
+          <g class="node" data-node="rating" tabindex="0"><rect x="650" y="258" width="340" height="56" rx="10"/><text x="664" y="284">Rate this report 1 to 5</text><text class="sub" x="664" y="302">sent with the decision</text></g>
+        </svg>
+      </div>
+      <figcaption><b>F3 · Report in the acceptance view.</b> Blue: report sections Studio draws from facts; orange: model-written open question; grey: controls the acceptance view owns. A stale or facts-only report never disables the buttons.</figcaption>
+    </figure>
+  </section>
+
+  <section id="cost">
+    <h2>Cost</h2>
+    <p class="section-lede">From the frozen sample, a report needs about 7,000 tokens. The token count is the same on every model; the price is not: GPT-6 Luna costs a twentieth of GPT-6 Sol.</p>
+    <p>Method (inferred, to be replaced by metered values in M1): the prompt Studio would send (<a href="example/prompt.txt"><code>example/prompt.txt</code></a>, 8,684 characters) counted at 4 characters per token for prose and 3 for JSON; 2,500 tokens of platform overhead for charter, shared rules and the CLI's own instructions; the notes at 3.5 characters per token; 1,000 reasoning tokens at medium and 300 at low. Prices are TokenEconomy 0.3.9, read on 19 December 2026 through <code>ModelPriceCatalog.Default.ResolvePrice</code>: Luna and Haiku 5.5 at 0.10 and 0.50 USD per million input and output tokens, GPT-6 Sol and Sonnet 5.5 at 2 and 10. Computed by <a href="example/build.mjs"><code>example/build.mjs</code></a> into <a href="example/cost.json"><code>example/cost.json</code></a>.</p>
+    <figure class="chart" data-ref="F4 Tokens per report">
+      <ul class="legend" aria-label="Token parts">
+        <li class="c7">Skill text</li>
+        <li class="c1">Layout and facts (JSON)</li>
+        <li class="c8">Platform overhead (assumed)</li>
+        <li class="c2">Notes written</li>
+        <li class="c5">Reasoning (assumed)</li>
+      </ul>
+      <div class="stack-rows">
+        <div class="stack-row">
+          <span class="stack-label">Luna medium, sample (9 cards)</span>
+          <div class="stack" role="img" aria-label="Luna medium, 9 cards: 652 skill, 2,026 facts, 2,500 overhead, 848 notes, 1,000 reasoning">
+            <span class="seg c7" style="--n:652" title="Skill text: 652">652</span><span class="seg c1" style="--n:2026" title="Layout and facts: 2,026">2,026</span><span class="seg c8" style="--n:2500" title="Platform overhead: 2,500">2,500</span><span class="seg c2" style="--n:848" title="Notes: 848">848</span><span class="seg c5" style="--n:1000" title="Reasoning: 1,000">1,000</span>
+          </div>
+          <span class="stack-total">7,026</span>
+        </div>
+        <div class="stack-row">
+          <span class="stack-label">Haiku 5.5 low, sample</span>
+          <div class="stack" role="img" aria-label="Haiku 5.5 low, 9 cards: 652 skill, 2,026 facts, 2,500 overhead, 848 notes, 300 reasoning">
+            <span class="seg c7" style="--n:652" title="Skill text: 652">652</span><span class="seg c1" style="--n:2026" title="Layout and facts: 2,026">2,026</span><span class="seg c8" style="--n:2500" title="Platform overhead: 2,500">2,500</span><span class="seg c2" style="--n:848" title="Notes: 848">848</span><span class="seg c5" style="--n:300" title="Reasoning: 300">300</span>
+          </div>
+          <span class="stack-total">6,326</span>
+        </div>
+        <div class="stack-row">
+          <span class="stack-label">Luna medium, 40 cards</span>
+          <div class="stack" role="img" aria-label="Luna medium, 40 cards: 652 skill, 3,359 facts, 2,500 overhead, 848 notes, 1,000 reasoning">
+            <span class="seg c7" style="--n:652" title="Skill text: 652">652</span><span class="seg c1" style="--n:3359" title="Layout and facts: 3,359">3,359</span><span class="seg c8" style="--n:2500" title="Platform overhead: 2,500">2,500</span><span class="seg c2" style="--n:848" title="Notes: 848">848</span><span class="seg c5" style="--n:1000" title="Reasoning: 1,000">1,000</span>
+          </div>
+          <span class="stack-total">8,359</span>
+        </div>
+        <div class="stack-row">
+          <span class="stack-label">Frugal envelope</span>
+          <div class="stack" role="img" aria-label="Envelope: 8,000 input, 2,500 output">
+            <span class="seg c8" style="--n:8000" title="Input envelope: 8,000">8,000 input</span><span class="seg c2" style="--n:2500" title="Output envelope: 2,500">2,500 output</span>
+          </div>
+          <span class="stack-total">10,500</span>
+        </div>
+      </div>
+      <figcaption><b>F4 · Tokens per report.</b> One bar per case, one segment per token part; GPT-6 Sol and Sonnet 5.5 at medium have the same counts as Luna. The 40-card case adds 43 tokens per card. In the envelope bar, grey is the input limit and orange the output limit. Estimate.</figcaption>
+    </figure>
+    <figure data-ref="T5 Cost per report and week">
+      <table class="matrix" style="--matrix-hue: var(--cat-4)">
+        <caption>USD per report, per candidate (2 writes typical, 3 at most) and per week at four candidates with two writes each. Cell colour grows with the cost.</caption>
+        <thead><tr><th class="id">ID</th><th>Model, thinking</th><th class="num">Tokens per report</th><th class="num">USD per report</th><th class="num">USD per candidate, typical</th><th class="num">USD per candidate, max</th><th class="num">USD per week</th></tr></thead>
+        <tbody>
+          <tr><td class="id">C1</td><th scope="row">GPT-6 Luna, medium (recommended)</th><td class="num">7,026</td><td class="num heat" style="--v:5%">0.0014</td><td class="num heat" style="--v:5%">0.0029</td><td class="num heat" style="--v:5%">0.0043</td><td class="num heat" style="--v:5%">0.012</td></tr>
+          <tr><td class="id">C2</td><th scope="row">Claude Haiku 5.5, low</th><td class="num">6,326</td><td class="num heat" style="--v:4%">0.0011</td><td class="num heat" style="--v:4%">0.0022</td><td class="num heat" style="--v:4%">0.0033</td><td class="num heat" style="--v:4%">0.009</td></tr>
+          <tr><td class="id">C3</td><th scope="row">GPT-6 Sol, medium (Balanced)</th><td class="num">7,026</td><td class="num heat" style="--v:100%">0.029</td><td class="num heat" style="--v:100%">0.058</td><td class="num heat" style="--v:100%">0.087</td><td class="num heat" style="--v:100%">0.231</td></tr>
+          <tr><td class="id">C4</td><th scope="row">Claude Sonnet 5.5, medium (Balanced)</th><td class="num">7,026</td><td class="num heat" style="--v:100%">0.029</td><td class="num heat" style="--v:100%">0.058</td><td class="num heat" style="--v:100%">0.087</td><td class="num heat" style="--v:100%">0.231</td></tr>
+        </tbody>
+      </table>
+      <figcaption><span class="ramp" style="--matrix-hue: var(--cat-4)"><span>0</span><i></i><span>max per column</span></span><b>T5 · Cost per report and week.</b> Amber intensity encodes cost relative to the largest value in each column. Studio budgets count tokens, not USD: four candidates a week need about 56,000 tokens on any model, which is why the reporter gets its own 60,000-token line (D8). Estimate.</figcaption>
+    </figure>
+    <h3>Measurement plan for the first ten reports</h3>
+    <figure data-ref="T6 Measurement plan">
+      <table>
+        <caption>What Studio records per report (slice DRM-7) and the bar each measure must meet after report ten (D9).</caption>
+        <thead><tr><th class="id">ID</th><th>Measure</th><th>Recorded from</th><th>Bar after ten reports</th></tr></thead>
+        <tbody>
+          <tr><td class="id">M1</td><th scope="row">Tokens per report</th><td>Metered input, output and reasoning on the receipt</td><td>Median at most 7,000; none above the envelope</td></tr>
+          <tr><td class="id">M2</td><th scope="row">Cost per report</th><td>TokenEconomy price at run time</td><td>Median at most 0.003 USD</td></tr>
+          <tr><td class="id">M3</td><th scope="row">Length</th><td>Words and notes of model text</td><td>At most 450 words and 6 notes</td></tr>
+          <tr><td class="id">M4</td><th scope="row">Owner rating</th><td>Rating 1 to 5 sent with Approve, Hold or Reject</td><td>Median at least 4</td></tr>
+          <tr><td class="id">M5</td><th scope="row">Wrong statements</th><td>Wrong statement flag per note, confirmed by the owner</td><td>0 confirmed</td></tr>
+          <tr><td class="id">M6</td><th scope="row">Outcome mix</th><td>full, short, facts-only, validator refusals</td><td>At least 8 of 10 full</td></tr>
+          <tr><td class="id">M7</td><th scope="row">Shadow pairs</th><td>Reports 4, 7 and 10 also written with GPT-6 Sol medium, shown after the click</td><td>Informs D9; about 0.09 USD and 21,000 tokens in total</td></tr>
+        </tbody>
+      </table>
+    </figure>
+  </section>
+
+  <section id="example">
+    <h2>Example</h2>
+    <p class="section-lede">One report from a frozen sample: project harbor, class K2 with a Staging stage, candidate 2026.12.19-2 with nine cards in three plans, revision 2 written at verification green.</p>
+    <p>The sample is invented and contains no users, secrets or private host names; the stage address uses the reserved <code>.example</code> domain. The notes were written by hand in the form the reporter returns; no model call was made, so <code>report.json</code> marks its tokens as not metered. Files: <a href="example/index.html">report</a>, <a href="example/facts-only.html">facts-only variant</a>, <a href="example/facts.json"><code>facts.json</code></a>, <a href="example/layout.json"><code>layout.json</code></a>, <a href="example/assessment.json"><code>assessment.json</code></a>, <a href="example/report.json"><code>report.json</code></a>, skill draft <a href="skill/SKILL.md"><code>skill/SKILL.md</code></a>.</p>
+<pre><code>node docs/deploy-report-member/example/build.mjs           # validate, exit 1 on a finding
+node docs/deploy-report-member/example/build.mjs --write   # figures, digest, prompt, cost, both pages
+node docs/deploy-report-member/example/faults.mjs          # 8 injected faults, all must be rejected
+node docs/deploy-report-member/example/capture.mjs         # captures and axe results in assets/</code></pre>
+    <figure class="evidence-figure media-breakout" data-ref="F5 Example report">
+      <div class="evidence-captures">
+        <div class="evidence-capture">
+          <span class="capture-theme">Light</span>
+          <img src="assets/example-report-full-light.png" alt="Full deploy report for harbor 2026.12.19-2 in the light theme: six sections with plain fact blocks and dashed assessment notes under the candidate, the cards, the stage checks, the risk signals, the release checks and the approval request." loading="lazy">
+          <span class="figure-annotation">Notes in dashed boxes, facts in plain blocks</span>
+        </div>
+        <div class="evidence-capture">
+          <span class="capture-theme">Dark</span>
+          <img src="assets/example-report-full-dark.png" alt="The same deploy report in the dark theme." loading="lazy">
+        </div>
+      </div>
+      <figcaption>
+        <span class="figure-claim"><b>F5 · Evidence.</b> The example report shows the six sections, nine cards in three plans with verdict tags, the Open Staging link from the stage fact, and six notes, each labelled Assessment with author, model and time; every number inside a note is a Studio-filled figure.</span>
+        <span class="figure-as-of">
+          <span><b>Light:</b> captured <time datetime="2026-12-19">19 December 2026</time> from <code>example/index.html</code> by <code>example/capture.mjs</code> (Chromium, 1280 px, full page).</span>
+          <span><b>Dark:</b> captured <time datetime="2026-12-19">19 December 2026</time>, same page and script, dark colour scheme.</span>
+        </span>
+      </figcaption>
+    </figure>
+    <figure class="evidence-figure media-breakout" data-ref="F6 Facts-only report">
+      <div class="evidence-captures">
+        <div class="evidence-capture">
+          <span class="capture-theme">Light</span>
+          <img src="assets/example-report-facts-only-light.png" alt="Facts-only deploy report in the light theme with an amber-edged banner saying the report budget for this week is used up; figures, candidate, changes and cards are shown without notes." loading="lazy">
+          <span class="figure-annotation">Budget used up: facts stay</span>
+        </div>
+        <div class="evidence-capture">
+          <span class="capture-theme">Dark</span>
+          <img src="assets/example-report-facts-only-dark.png" alt="The same facts-only report in the dark theme." loading="lazy">
+        </div>
+      </div>
+      <figcaption>
+        <span class="figure-claim"><b>F6 · Evidence.</b> With the weekly line used up (outcome B3), the same sample renders every fact block without notes and states why; the figures 9 cards, 3 plans and 1 of 6 open checks are unchanged.</span>
+        <span class="figure-as-of">
+          <span><b>Light:</b> captured <time datetime="2026-12-19">19 December 2026</time> from <code>example/facts-only.html</code> by <code>example/capture.mjs</code> (Chromium, 1280 by 1100 px).</span>
+          <span><b>Dark:</b> captured <time datetime="2026-12-19">19 December 2026</time>, same page and script, dark colour scheme.</span>
+        </span>
+      </figcaption>
+    </figure>
+    <p class="dim">Phone captures at 390 px are in <a href="assets/example-report-phone-light.png"><code>assets/example-report-phone-light.png</code></a> and <a href="assets/example-report-phone-dark.png"><code>assets/example-report-phone-dark.png</code></a>.</p>
+  </section>
+
+  <section id="evidence" data-concept-section="evidence" data-document-section="evidence">
+    <h2>Evidence</h2>
+    <p>Observations come from the code and policy files on develop at commit 8071700d04 and from running the example scripts on 19 December 2026. Inferences are marked; the proposal is the spend table.</p>
+    <div class="evidence-list">
+      <a class="evidence" href="#e1"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e1">E1 · Release manager descriptor</b><small><code>backend/Policies/team-members/release-manager.team-member.json</code>: thinking medium, no model category (Balanced default), 25,000 tokens and 4 sessions a week, operations include <code>stage.deploy</code> and <code>team-member.decision.request</code>.</small></span></a>
+      <a class="evidence" href="#e2"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e2">E2 · Model categories</b><small><code>TeamMemberModelCategory.Categories</code> are the Token Economy tiers; TokenEconomy 0.3.9 has <code>Balanced</code> and <code>Frontier</code> only. Three descriptors set a category: Chief of staff and Security officer Frontier, Fleet operator Balanced.</small></span></a>
+      <a class="evidence" href="#e3"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e3">E3 · Envelope precedent</b><small><code>FleetOperatorPolicy</code>: input 6,000 and output 1,000 tokens (8,000 and 2,000 for an investigation); <code>TeamMemberOccurrence</code> refuses a larger completion with <code>team-member-token-envelope-exceeded</code>; leases carry <code>EvidenceOnly: true</code>.</small></span></a>
+      <a class="evidence" href="#e4"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e4">E4 · Prices</b><small>TokenEconomy 0.3.9 <code>ResolvePrice</code> on 19 December 2026: gpt-6-luna 0.10/0.50, claude-haiku-5-5 0.10/0.50, gpt-6-sol 2/10, claude-sonnet-5-5 2/10 USD per million input/output tokens.</small></span></a>
+      <a class="evidence" href="#e5"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e5">E5 · Deploy facts available</b><small>Deploy routes <code>releases</code>, <code>release-pages/{version}</code>, <code>environments</code>, <code>deployments</code>, <code>release-gate</code>, <code>release-knowledge</code>, <code>settings</code>; records <code>Release.Quality</code>, <code>PreDeliveryVerdict</code>, <code>DeployApprovalEvidence</code> (green check, stage run, backups). <code>ReleaseChangeClassifier</code> has no stored-data class.</small></span></a>
+      <a class="evidence" href="#e6"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e6">E6 · Example checks</b><small><code>build.mjs</code>: 6 sections, 11 blocks, 12 fact bindings, 0 typed numbers. <code>faults.mjs</code>: 8 of 8 faults rejected. <code>capture.mjs</code>: 0 axe violations in 4 runs, 0 requests, 0 page errors (<a href="assets/example-checks.json"><code>assets/example-checks.json</code></a>, <a href="assets/fault-checks.json"><code>assets/fault-checks.json</code></a>).</small></span></a>
+      <a class="evidence" href="#e7"><span class="evidence-class" data-evidence-class="inferred">Inferred</span><span><b id="e7">E7 · Token estimate</b><small>Characters per token, the 2,500-token overhead and the reasoning tokens are assumptions; M1 replaces them with metered counts from report 1.</small></span></a>
+      <a class="evidence" href="#e8"><span class="evidence-class" data-evidence-class="inferred">Inferred</span><span><b id="e8">E8 · Luna is enough for this text</b><small>Voice Lint card VL-1, not yet accepted and provisional: GPT-6 Luna medium 0.905 at about 0.0016 USD per sample, GPT-6 Sol medium 0.929; Luna enough for short operator text, weaker for public copy. A deploy report is operator text.</small></span></a>
+      <a class="evidence" href="#e9"><span class="evidence-class" data-evidence-class="proposed">Proposed</span><span><b id="e9">E9 · Spend table</b><small><a href="schema/spend-profiles.v1.json"><code>schema/spend-profiles.v1.json</code></a>, the descriptor draft and the report profile in <code>schema/</code>.</small></span></a>
+    </div>
+    <table>
+      <caption>Sources behind the key figures.</caption>
+      <thead><tr><th class="id">ID</th><th>Figure</th><th>Source</th><th class="num">Value</th></tr></thead>
+      <tbody>
+        <tr><td class="id">E7</td><td>Tokens per report, Luna medium</td><td><code>example/cost.json</code></td><td class="num">7,026</td></tr>
+        <tr><td class="id">E4</td><td>USD per report, Luna medium</td><td><code>example/cost.json</code>, TokenEconomy 0.3.9</td><td class="num">0.00144</td></tr>
+        <tr><td class="id">E4</td><td>USD per report, Sol medium</td><td>same</td><td class="num">0.02884</td></tr>
+        <tr><td class="id">E6</td><td>Injected faults rejected</td><td><code>assets/fault-checks.json</code></td><td class="num">8 of 8</td></tr>
+        <tr><td class="id">E6</td><td>Axe violations</td><td><code>assets/example-checks.json</code></td><td class="num">0 in 4 runs</td></tr>
+        <tr><td class="id">E5</td><td>Fact queries on existing APIs unchanged</td><td><code>schema/deploy-report-profile.v1.json</code></td><td class="num">6 of 11</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="open-decisions" data-concept-section="open-decisions" data-document-section="open-decisions">
+    <h2>Open decisions</h2>
+    <p>Nine choices for the owner. Each has a recommended option; the slices use it as the working decision unless the owner records another.</p>
+    <div class="decision" data-decision-id="drm-d1-author-of-the-report" data-decision-kind="single" data-decision-label="Author of the report">
+      <h3>D1 &middot; Which team member writes the deploy report?</h3>
+      <label data-option-id="option-a" data-option-label="A &middot; A new Release reporter: frugal, observe, publish reports and ask the owner only (recommendation)"><input type="radio" name="drm-d1-author-of-the-report" value="option-a" checked><span><b>A</b> <span class="badge accent">Recommended</span><span class="d">A new Release reporter: frugal, observe, publish reports and ask the owner only</span></span></label>
+      <label data-option-id="option-b" data-option-label="B &middot; The Release manager, with the spend profile frugal for its reports"><input type="radio" name="drm-d1-author-of-the-report" value="option-b"><span><b>B</b><span class="d">The Release manager, with the spend profile frugal for its reports</span></span></label>
+      <label data-option-id="option-c" data-option-label="C &middot; The Presenter"><input type="radio" name="drm-d1-author-of-the-report" value="option-c"><span><b>C</b><span class="d">The Presenter</span></span></label>
+      <p class="dim">Why A: The Release manager prepares the candidate and requests the approval; a separate reporter assesses it without that stake, carries no deploy operation, and gets its own budget line. The Release manager&#x27;s 25,000-token week would cover only three reports.</p>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)" aria-label="Note on D1"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="drm-d2-how-a-role-states-frugal" data-decision-kind="single" data-decision-label="How a role states frugal">
+      <h3>D2 &middot; How does a descriptor state that a role is frugal?</h3>
+      <label data-option-id="option-a" data-option-label="A &middot; Attribute spend: frugal, resolved by a central spend table to model set, thinking ceiling and envelopes (recommendation)"><input type="radio" name="drm-d2-how-a-role-states-frugal" value="option-a" checked><span><b>A</b> <span class="badge accent">Recommended</span><span class="d">Attribute spend: frugal, resolved by a central spend table to model set, thinking ceiling and envelopes</span></span></label>
+      <label data-option-id="option-b" data-option-label="B &middot; Explicit numbers in each descriptor (model, level, tokens per output)"><input type="radio" name="drm-d2-how-a-role-states-frugal" value="option-b"><span><b>B</b><span class="d">Explicit numbers in each descriptor (model, level, tokens per output)</span></span></label>
+      <label data-option-id="option-c" data-option-label="C &middot; No new property: lower thinking and a smaller weekly budget"><input type="radio" name="drm-d2-how-a-role-states-frugal" value="option-c"><span><b>C</b><span class="d">No new property: lower thinking and a smaller weekly budget</span></span></label>
+      <p class="dim">Why A: One word per descriptor, numbers in one place that the owner can change; option C bounds the week but not one report and keeps the Balanced model at 20 times the price.</p>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)" aria-label="Note on D2"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="drm-d3-cheap-model" data-decision-kind="single" data-decision-label="Cheap model">
+      <h3>D3 &middot; Which model writes a frugal report?</h3>
+      <label data-option-id="option-a" data-option-label="A &middot; Model set in the spend table: GPT-6 Luna medium, then Claude Haiku 5.5 low; fallback Balanced at low thinking with the same envelope (recommendation)"><input type="radio" name="drm-d3-cheap-model" value="option-a" checked><span><b>A</b> <span class="badge accent">Recommended</span><span class="d">Model set in the spend table: GPT-6 Luna medium, then Claude Haiku 5.5 low; fallback Balanced at low thinking with the same envelope</span></span></label>
+      <label data-option-id="option-b" data-option-label="B &middot; A new Economy tier in the Token Economy package"><input type="radio" name="drm-d3-cheap-model" value="option-b"><span><b>B</b><span class="d">A new Economy tier in the Token Economy package</span></span></label>
+      <label data-option-id="option-c" data-option-label="C &middot; The Balanced default (GPT-6 Sol or Claude Sonnet 5.5, medium) with the envelope only"><input type="radio" name="drm-d3-cheap-model" value="option-c"><span><b>C</b><span class="d">The Balanced default (GPT-6 Sol or Claude Sonnet 5.5, medium) with the envelope only</span></span></label>
+      <p class="dim">Why A: 0.0014 USD per report against 0.029 with option C at the same token count; VL-1 (provisional) found Luna enough for short operator text. B needs a package release and changes every category consumer.</p>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)" aria-label="Note on D3"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="drm-d4-when-the-budget-runs-out" data-decision-kind="single" data-decision-label="When the budget runs out">
+      <h3>D4 &middot; What happens when a report does not fit its budget?</h3>
+      <label data-option-id="option-a" data-option-label="A &middot; Graded: input over the envelope gives a short report (summary and the most severe risk); a used-up weekly line gives a facts-only report with one Ask for an assessment action; the click is never blocked (recommendation)"><input type="radio" name="drm-d4-when-the-budget-runs-out" value="option-a" checked><span><b>A</b> <span class="badge accent">Recommended</span><span class="d">Graded: input over the envelope gives a short report (summary and the most severe risk); a used-up weekly line gives a facts-only report with one Ask for an assessment action; the click is never blocked</span></span></label>
+      <label data-option-id="option-b" data-option-label="B &middot; Always ask the owner before writing over budget"><input type="radio" name="drm-d4-when-the-budget-runs-out" value="option-b"><span><b>B</b><span class="d">Always ask the owner before writing over budget</span></span></label>
+      <label data-option-id="option-c" data-option-label="C &middot; No report"><input type="radio" name="drm-d4-when-the-budget-runs-out" value="option-c"><span><b>C</b><span class="d">No report</span></span></label>
+      <p class="dim">Why A: Facts are free to read and render, so the owner always gets the factual report; the model part degrades in steps and never delays a deploy.</p>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)" aria-label="Note on D4"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="drm-d5-report-format" data-decision-kind="single" data-decision-label="Report format">
+      <h3>D5 &middot; In which format is the report written?</h3>
+      <label data-option-id="option-a" data-option-label="A &middot; The AGT-5157 view format with the deploy.report profile: layout, host facts, assessment notes; Studio renders the HTML (recommendation)"><input type="radio" name="drm-d5-report-format" value="option-a" checked><span><b>A</b> <span class="badge accent">Recommended</span><span class="d">The AGT-5157 view format with the deploy.report profile: layout, host facts, assessment notes; Studio renders the HTML</span></span></label>
+      <label data-option-id="option-b" data-option-label="B &middot; Self-contained HTML written by the model and shown in a sandbox"><input type="radio" name="drm-d5-report-format" value="option-b"><span><b>B</b><span class="d">Self-contained HTML written by the model and shown in a sandbox</span></span></label>
+      <label data-option-id="option-c" data-option-label="C &middot; The AGT-4162 deploy-view-spec.v1 format"><input type="radio" name="drm-d5-report-format" value="option-c"><span><b>C</b><span class="d">The AGT-4162 deploy-view-spec.v1 format</span></span></label>
+      <p class="dim">Why A: The AGT-5157 Dossier is on develop and recommends this format (its D1 option B); the example validator rejected 8 of 8 injected faults. B lets the model type facts and costs more output tokens; C&#x27;s validators reject their own examples since the AGT-4967 rename.</p>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)" aria-label="Note on D5"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="drm-d6-when-a-report-is-written" data-decision-kind="single" data-decision-label="When a report is written">
+      <h3>D6 &middot; At which points is a report revision written?</h3>
+      <label data-option-id="option-a" data-option-label="A &middot; Candidate cut, verification green, and approval requested only when relevant facts changed; at most three writes per candidate (recommendation)"><input type="radio" name="drm-d6-when-a-report-is-written" value="option-a" checked><span><b>A</b> <span class="badge accent">Recommended</span><span class="d">Candidate cut, verification green, and approval requested only when relevant facts changed; at most three writes per candidate</span></span></label>
+      <label data-option-id="option-b" data-option-label="B &middot; Once, at verification green"><input type="radio" name="drm-d6-when-a-report-is-written" value="option-b"><span><b>B</b><span class="d">Once, at verification green</span></span></label>
+      <label data-option-id="option-c" data-option-label="C &middot; On every fact change"><input type="radio" name="drm-d6-when-a-report-is-written" value="option-c"><span><b>C</b><span class="d">On every fact change</span></span></label>
+      <p class="dim">Why A: The cut report lets the owner plan the stage check early; the green report is the one he reads at the click. Facts are re-read on every view at no model cost; notes are marked stale in between.</p>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)" aria-label="Note on D6"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="drm-d7-storage" data-decision-kind="single" data-decision-label="Storage">
+      <h3>D7 &middot; Where are report revisions kept?</h3>
+      <label data-option-id="option-a" data-option-label="A &middot; Studio data repository per project, deploy-reports/&lt;releaseId&gt;/r&lt;N&gt;/, opened from the release page; the last revision names the deploy run it preceded (recommendation)"><input type="radio" name="drm-d7-storage" value="option-a" checked><span><b>A</b> <span class="badge accent">Recommended</span><span class="d">Studio data repository per project, deploy-reports/&lt;releaseId&gt;/r&lt;N&gt;/, opened from the release page; the last revision names the deploy run it preceded</span></span></label>
+      <label data-option-id="option-b" data-option-label="B &middot; Application state store"><input type="radio" name="drm-d7-storage" value="option-b"><span><b>B</b><span class="d">Application state store</span></span></label>
+      <label data-option-id="option-c" data-option-label="C &middot; The project repository"><input type="radio" name="drm-d7-storage" value="option-c"><span><b>C</b><span class="d">The project repository</span></span></label>
+      <p class="dim">Why A: Same place the AGT-5157 Dossier recommends for views (its D3); git history gives versions, and the revision the owner saw at the click stays findable without changing deploy records.</p>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)" aria-label="Note on D7"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="drm-d8-budget-line" data-decision-kind="single" data-decision-label="Budget line">
+      <h3>D8 &middot; Which budget pays for reports?</h3>
+      <label data-option-id="option-a" data-option-label="A &middot; The Release reporter&#x27;s own weekly line: 60,000 tokens and 9 sessions (recommendation)"><input type="radio" name="drm-d8-budget-line" value="option-a" checked><span><b>A</b> <span class="badge accent">Recommended</span><span class="d">The Release reporter&#x27;s own weekly line: 60,000 tokens and 9 sessions</span></span></label>
+      <label data-option-id="option-b" data-option-label="B &middot; Inside the Release manager&#x27;s 25,000-token week"><input type="radio" name="drm-d8-budget-line" value="option-b"><span><b>B</b><span class="d">Inside the Release manager&#x27;s 25,000-token week</span></span></label>
+      <label data-option-id="option-c" data-option-label="C &middot; No limit during the first ten reports"><input type="radio" name="drm-d8-budget-line" value="option-c"><span><b>C</b><span class="d">No limit during the first ten reports</span></span></label>
+      <p class="dim">Why A: About 7,000 tokens per report and two to three writes per candidate: 60,000 tokens cover four candidates a week at the typical two writes, or eight full reports; even at the full envelope of 10,500 tokens five reports fit.</p>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)" aria-label="Note on D8"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="drm-d9-after-ten-reports" data-decision-kind="single" data-decision-label="After ten reports">
+      <h3>D9 &middot; What decides whether Luna stays after the first ten reports?</h3>
+      <label data-option-id="option-a" data-option-label="A &middot; Bars: median at most 7,000 tokens and 0.003 USD, at most 450 words, median rating at least 4 of 5, 0 confirmed wrong statements, at least 8 of 10 full; if the rating bar fails and the Sol shadow pairs are preferred, switch the reporter to GPT-6 Sol low (recommendation)"><input type="radio" name="drm-d9-after-ten-reports" value="option-a" checked><span><b>A</b> <span class="badge accent">Recommended</span><span class="d">Bars: median at most 7,000 tokens and 0.003 USD, at most 450 words, median rating at least 4 of 5, 0 confirmed wrong statements, at least 8 of 10 full; if the rating bar fails and the Sol shadow pairs are preferred, switch the reporter to GPT-6 Sol low</span></span></label>
+      <label data-option-id="option-b" data-option-label="B &middot; The owner decides without fixed bars"><input type="radio" name="drm-d9-after-ten-reports" value="option-b"><span><b>B</b><span class="d">The owner decides without fixed bars</span></span></label>
+      <p class="dim">Why A: Fixed bars make the first ten reports a measurement; the shadow pairs on reports 4, 7 and 10 cost about 0.09 USD and 21,000 tokens and answer whether the dearer model is worth it.</p>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)" aria-label="Note on D9"></textarea></div>
+    </div>
+  </section>
+  <!-- agent-studio:implementation-section:start -->
+  <section id="implementation" data-document-section="implementation">
+    <h2>Implementation</h2>
+    <p>Eight slices in <code>workbench.json</code>, in delivery order. Dependencies on cards outside this Dossier are named in each brief and listed here; the scheduler enforces only the ids in <code>dependsOn</code>.</p>
+    <table>
+      <caption>Slices, dependencies inside this Dossier, and dependencies on existing or planned cards.</caption>
+      <thead><tr><th class="id">ID</th><th>Slice</th><th>Depends on</th><th>Outside this Dossier</th></tr></thead>
+      <tbody><tr><td class="id">DRM-1</td><th scope="row">Spend profile attribute frugal for team members</th><td>none</td><td>TeamMemberModelCategory, FleetOperatorPolicy (existing code)</td></tr><tr><td class="id">DRM-2</td><th scope="row">Deploy report fact reader</th><td>none</td><td>AGT-5157 slice AMV-3 (card to be created), extend if delivered</td></tr><tr><td class="id">DRM-3</td><th scope="row">Deploy report contract, storage and read API</th><td>DRM-2</td><td>AGT-5157 slice AMV-2 (card to be created), reuse if delivered</td></tr><tr><td class="id">DRM-4</td><th scope="row">Release reporter team member and deploy-report skill</th><td>DRM-1, DRM-3</td><td>Release manager unchanged; AGT-5140 release knowledge (delivered)</td></tr><tr><td class="id">DRM-5</td><th scope="row">Deploy report renderer in Studio</th><td>DRM-3</td><td>AGT-5157 slice AMV-4 (card to be created), reuse if delivered</td></tr><tr><td class="id">DRM-6</td><th scope="row">Deploy report in the deploy acceptance view</th><td>DRM-5</td><td>Card to be created: Deploy acceptance view with stage check (required)</td></tr><tr><td class="id">DRM-7</td><th scope="row">Measurement of the first ten deploy reports</th><td>DRM-4, DRM-6</td><td>n/a</td></tr><tr><td class="id">DRM-8</td><th scope="row">Project setting for migration path patterns</th><td>DRM-2</td><td>DRM-2 deployed on all hosts</td></tr></tbody>
+    </table>
+    <ol class="implementation-log">
+<!-- agent-studio:implementation-log:start -->
+<!-- agent-studio:implementation-log:end -->
+    </ol>
+  </section>
+  <!-- agent-studio:implementation-section:end -->
+</main>
+<script data-article-template="v3">
+  // Dossier v3 behaviour. Inline only; it loads nothing and does nothing on a
+  // page without tables, diagrams, or data-ref blocks.
+  (function () {
+    var each = function (list, fn) { Array.prototype.forEach.call(list, fn); };
+
+    // Phone tables read their cell labels from the header row.
+    each(document.querySelectorAll('table'), function (table) {
+      var labels = [];
+      each(table.querySelectorAll('thead tr:last-child th'), function (th) {
+        for (var span = th.colSpan || 1; span > 0; span -= 1) labels.push(th.textContent.trim());
+      });
+      if (!labels.length) return;
+      each(table.querySelectorAll('tbody tr, tfoot tr'), function (row) {
+        var column = 0;
+        each(row.children, function (cell) {
+          if (!cell.hasAttribute('data-label') && labels[column]) cell.setAttribute('data-label', labels[column]);
+          column += cell.colSpan || 1;
+        });
+      });
+    });
+
+    // Diagrams light a hovered or focused node, its edges, and its neighbours.
+    each(document.querySelectorAll('svg.diagram'), function (svg) {
+      var nodes = svg.querySelectorAll('[data-node]');
+      var edges = svg.querySelectorAll('[data-edge]');
+      var clear = function () {
+        svg.removeAttribute('data-focus');
+        each(svg.querySelectorAll('.is-lit'), function (el) { el.classList.remove('is-lit'); });
+      };
+      var light = function (id) {
+        clear();
+        var lit = [id];
+        each(edges, function (edge) {
+          var ends = (edge.getAttribute('data-edge') || '').split(/\s+/);
+          if (ends.indexOf(id) < 0) return;
+          edge.classList.add('is-lit');
+          lit = lit.concat(ends);
+        });
+        each(nodes, function (node) {
+          if (lit.indexOf(node.getAttribute('data-node')) >= 0) node.classList.add('is-lit');
+        });
+        svg.setAttribute('data-focus', id);
+      };
+      each(nodes, function (node) {
+        var id = node.getAttribute('data-node');
+        node.addEventListener('pointerenter', function () { light(id); });
+        node.addEventListener('pointerleave', clear);
+        node.addEventListener('focus', function () { light(id); });
+        node.addEventListener('blur', clear);
+      });
+    });
+
+    // Optional references: select data-ref blocks, copy one reference line.
+    var refs = document.querySelectorAll('[data-ref]');
+    if (!refs.length) return;
+    var prefix = document.body.getAttribute('data-ref-prefix') || 'Regarding';
+    var documentName = document.title.split(' | ')[0];
+    var bar = document.createElement('div');
+    bar.className = 'ref-bar';
+    bar.setAttribute('role', 'region');
+    bar.setAttribute('aria-label', 'Selected references');
+    bar.hidden = true;
+    var text = document.createElement('output');
+    var copy = document.createElement('button');
+    var reset = document.createElement('button');
+    copy.type = reset.type = 'button';
+    copy.textContent = 'Copy';
+    reset.textContent = 'Clear';
+    bar.append(text, copy, reset);
+    document.body.append(bar);
+    var selected = [];
+    var render = function () {
+      bar.hidden = selected.length === 0;
+      text.value = prefix + ' ' + documentName + ': ' + selected.join('; ');
+      copy.textContent = 'Copy';
+    };
+    each(refs, function (block) {
+      var label = block.getAttribute('data-ref');
+      var toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'ref-toggle';
+      toggle.textContent = label.split(' ')[0];
+      toggle.setAttribute('aria-pressed', 'false');
+      toggle.setAttribute('aria-label', 'Select reference ' + label);
+      toggle.addEventListener('click', function () {
+        var on = selected.indexOf(label) < 0;
+        selected = on ? selected.concat([label]) : selected.filter(function (item) { return item !== label; });
+        toggle.setAttribute('aria-pressed', String(on));
+        block.classList.toggle('is-ref-selected', on);
+        render();
+      });
+      block.append(toggle);
+    });
+    var copied = function () { copy.textContent = 'Copied'; };
+    var fallback = function () {
+      var area = document.createElement('textarea');
+      area.value = text.value;
+      document.body.append(area);
+      area.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+      area.remove();
+      if (ok) copied(); else copy.textContent = 'Select the text to copy';
+    };
+    copy.addEventListener('click', function () {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text.value).then(copied, fallback);
+      else fallback();
+    });
+    reset.addEventListener('click', function () {
+      selected = [];
+      each(document.querySelectorAll('.ref-toggle'), function (toggle) { toggle.setAttribute('aria-pressed', 'false'); });
+      each(refs, function (block) { block.classList.remove('is-ref-selected'); });
+      render();
+    });
+  })();
+</script>
+</body>
+</html>

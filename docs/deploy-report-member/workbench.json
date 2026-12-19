@@ -1,0 +1,218 @@
+{
+ "schemaVersion": 1,
+ "id": "deploy-report-member",
+ "title": "Deploy report written by a frugal team member",
+ "summary": "Concept for a report per deploy candidate inside Studio, written by a new Release reporter with the role property spend: frugal. Studio reads every fact (candidate, cards by plan, stage link and checks, risk signals, release checks, approval request); the reporter adds at most six notes in one evidence-only call with GPT-6 Luna medium inside an envelope of 8,000 input and 2,500 output tokens. Estimate from a frozen sample: about 7,000 tokens and 0.0014 USD per report, against 0.029 USD with GPT-6 Sol medium. Format: the AGT-5157 view format with a deploy.report profile; the example passes its validator (8 of 8 injected faults rejected) and axe (0 violations in 4 runs). Nine open decisions, eight slices.",
+ "entrypoint": "index.html",
+ "status": "decision-pending",
+ "kind": "plan",
+ "state": "proposed",
+ "phase": "decision-ready",
+ "pattern": "concept",
+ "updatedAt": "2026-12-19T19:00:00Z",
+ "sourceTaskKeys": [
+  "AGT-5158"
+ ],
+ "relatedTaskKeys": [
+  "AGT-5157",
+  "AGT-5140",
+  "AGT-4162",
+  "AGT-4967"
+ ],
+ "buildsOn": [
+  "docs/agent-maintained-views/index.html",
+  "docs/operations/setup/studio-deploy.md",
+  "docs/operations/deploy-records.md",
+  "backend/Policies/team-members/release-manager.team-member.json"
+ ],
+ "openDecisions": [
+  {
+   "id": "D1",
+   "title": "Author of the report",
+   "question": "Which team member writes the deploy report?",
+   "options": {
+    "A": "A new Release reporter: frugal, observe, publish reports and ask the owner only",
+    "B": "The Release manager, with the spend profile frugal for its reports",
+    "C": "The Presenter"
+   },
+   "recommended": "A",
+   "status": "open",
+   "rationale": "The Release manager prepares the candidate and requests the approval; a separate reporter assesses it without that stake, carries no deploy operation, and gets its own budget line. The Release manager's 25,000-token week would cover only three reports."
+  },
+  {
+   "id": "D2",
+   "title": "How a role states frugal",
+   "question": "How does a descriptor state that a role is frugal?",
+   "options": {
+    "A": "Attribute spend: frugal, resolved by a central spend table to model set, thinking ceiling and envelopes",
+    "B": "Explicit numbers in each descriptor (model, level, tokens per output)",
+    "C": "No new property: lower thinking and a smaller weekly budget"
+   },
+   "recommended": "A",
+   "status": "open",
+   "rationale": "One word per descriptor, numbers in one place that the owner can change; option C bounds the week but not one report and keeps the Balanced model at 20 times the price."
+  },
+  {
+   "id": "D3",
+   "title": "Cheap model",
+   "question": "Which model writes a frugal report?",
+   "options": {
+    "A": "Model set in the spend table: GPT-6 Luna medium, then Claude Haiku 5.5 low; fallback Balanced at low thinking with the same envelope",
+    "B": "A new Economy tier in the Token Economy package",
+    "C": "The Balanced default (GPT-6 Sol or Claude Sonnet 5.5, medium) with the envelope only"
+   },
+   "recommended": "A",
+   "status": "open",
+   "rationale": "0.0014 USD per report against 0.029 with option C at the same token count; VL-1 (provisional) found Luna enough for short operator text. B needs a package release and changes every category consumer."
+  },
+  {
+   "id": "D4",
+   "title": "When the budget runs out",
+   "question": "What happens when a report does not fit its budget?",
+   "options": {
+    "A": "Graded: input over the envelope gives a short report (summary and the most severe risk); a used-up weekly line gives a facts-only report with one Ask for an assessment action; the click is never blocked",
+    "B": "Always ask the owner before writing over budget",
+    "C": "No report"
+   },
+   "recommended": "A",
+   "status": "open",
+   "rationale": "Facts are free to read and render, so the owner always gets the factual report; the model part degrades in steps and never delays a deploy."
+  },
+  {
+   "id": "D5",
+   "title": "Report format",
+   "question": "In which format is the report written?",
+   "options": {
+    "A": "The AGT-5157 view format with the deploy.report profile: layout, host facts, assessment notes; Studio renders the HTML",
+    "B": "Self-contained HTML written by the model and shown in a sandbox",
+    "C": "The AGT-4162 deploy-view-spec.v1 format"
+   },
+   "recommended": "A",
+   "status": "open",
+   "rationale": "The AGT-5157 Dossier is on develop and recommends this format (its D1 option B); the example validator rejected 8 of 8 injected faults. B lets the model type facts and costs more output tokens; C's validators reject their own examples since the AGT-4967 rename."
+  },
+  {
+   "id": "D6",
+   "title": "When a report is written",
+   "question": "At which points is a report revision written?",
+   "options": {
+    "A": "Candidate cut, verification green, and approval requested only when relevant facts changed; at most three writes per candidate",
+    "B": "Once, at verification green",
+    "C": "On every fact change"
+   },
+   "recommended": "A",
+   "status": "open",
+   "rationale": "The cut report lets the owner plan the stage check early; the green report is the one he reads at the click. Facts are re-read on every view at no model cost; notes are marked stale in between."
+  },
+  {
+   "id": "D7",
+   "title": "Storage",
+   "question": "Where are report revisions kept?",
+   "options": {
+    "A": "Studio data repository per project, deploy-reports/<releaseId>/r<N>/, opened from the release page; the last revision names the deploy run it preceded",
+    "B": "Application state store",
+    "C": "The project repository"
+   },
+   "recommended": "A",
+   "status": "open",
+   "rationale": "Same place the AGT-5157 Dossier recommends for views (its D3); git history gives versions, and the revision the owner saw at the click stays findable without changing deploy records."
+  },
+  {
+   "id": "D8",
+   "title": "Budget line",
+   "question": "Which budget pays for reports?",
+   "options": {
+    "A": "The Release reporter's own weekly line: 60,000 tokens and 9 sessions",
+    "B": "Inside the Release manager's 25,000-token week",
+    "C": "No limit during the first ten reports"
+   },
+   "recommended": "A",
+   "status": "open",
+   "rationale": "About 7,000 tokens per report and two to three writes per candidate: 60,000 tokens cover four candidates a week at the typical two writes, or eight full reports; even at the full envelope of 10,500 tokens five reports fit."
+  },
+  {
+   "id": "D9",
+   "title": "After ten reports",
+   "question": "What decides whether Luna stays after the first ten reports?",
+   "options": {
+    "A": "Bars: median at most 7,000 tokens and 0.003 USD, at most 450 words, median rating at least 4 of 5, 0 confirmed wrong statements, at least 8 of 10 full; if the rating bar fails and the Sol shadow pairs are preferred, switch the reporter to GPT-6 Sol low",
+    "B": "The owner decides without fixed bars"
+   },
+   "recommended": "A",
+   "status": "open",
+   "rationale": "Fixed bars make the first ten reports a measurement; the shadow pairs on reports 4, 7 and 10 cost about 0.09 USD and 21,000 tokens and answer whether the dearer model is worth it."
+  }
+ ],
+ "implementationTasks": [
+  {
+   "id": "DRM-1",
+   "title": "Spend profile attribute frugal for team members",
+   "summary": "Team member descriptors get the attribute spend with the values frugal and standard. Studio resolves frugal from a central table to a model set (GPT-6 Luna medium, Claude Haiku 5.5 low), a thinking ceiling and a token envelope per output kind, and enforces it when it builds the call and when it accepts the completion. Standard keeps today's behaviour. The Release reporter (DRM-4) is the first frugal member; other roles can opt in later.",
+   "dependsOn": [],
+   "promptMarkdown": "## Goal\n\nA team member descriptor can state `attributes.spend: \"frugal\"`, and Studio then runs that member's outputs on a cheap model inside a fixed token envelope, rejecting completions that exceed it.\n\n## Why\n\nThe owner asked on 19 December 2026 for a report inside Studio for every deploy candidate: what changes, which cards, the stage link and what to check there, risks, and evidence, written by a team member that is frugal because reports are expensive. Concept card AGT-5158 designed it; its Dossier is `docs/deploy-report-member/index.html` with the example report in `docs/deploy-report-member/example/` and the proposed spend table in `docs/deploy-report-member/schema/spend-profiles.v1.json`. The owner decided the same day (decision E5) that Agent Studio deploys (class K3) are approved per deploy by a click in Studio. The Dossier's cost estimate from a frozen sample: about 5,200 input and 1,850 output tokens per report; 0.0014 USD with GPT-6 Luna medium and 0.029 USD with GPT-6 Sol medium (TokenEconomy 0.3.9 prices: Luna 0.10/0.50, Sol 2/10 USD per million input/output tokens). Today Token Economy publishes only the categories `Balanced` and `Frontier` (`backend/Features/Cli/Selection/TeamMemberModelCategory.cs`), so no category is cheap. `FleetOperatorPolicy` (`backend/Features/TeamMembers/FleetOperatorPolicy.cs`) already bounds one evidence-only call with `InputLimit` 6,000 and `OutputLimit` 1,000, and `TeamMemberOccurrence` rejects a larger completion with `team-member-token-envelope-exceeded`; this card generalises that precedent. Voice Lint card VL-1 (not yet accepted, provisional) scored GPT-6 Luna medium 0.905 and GPT-6 Sol medium 0.929 on plain text and found Luna enough for short operator text.\n\n## Do\n\n1. Add `backend/Policies/team-member-spend.v1.json` with the profiles `frugal` and `standard` as in `docs/deploy-report-member/schema/spend-profiles.v1.json`: frugal model set `gpt-6-luna` at `medium` and `claude-haiku-5-5` at `low`, thinking ceiling `medium`, one call per output, no tools, envelopes `deploy-report` 8,000 input and 2,500 output tokens, `short` 5,000 and 800, `default` 6,000 and 1,000; fallback category `Balanced` at `low` with the same envelope.\n2. Add the optional `Spend` property to `TeamMemberAttributesV1` (`backend/Features/TeamMembers/TeamMemberDescriptor.cs`); validate it against the table; absent means `standard`. Keep the descriptor digest stable for descriptors without the field.\n3. In model selection for a frugal member, rank only the profile's model set with the existing selector (host acceptance, quota, release date, price); use the fallback when no model of the set is eligible and record the fallback on the occurrence.\n4. Build the lease with `InputLimit` and `OutputLimit` from the envelope of the output kind, `EvidenceOnly: true`, and reserve the envelope against the weekly allowance at admission, as `TeamMemberSchedulingService` does for the Fleet operator.\n5. On completion, reject a usage above the envelope with `team-member-token-envelope-exceeded`; record metered input, output and reasoning tokens and the TokenEconomy price on the receipt.\n6. Show the spend profile on the team member page next to model category and thinking.\n7. Tests: descriptor validation, model ranking restricted to the set, fallback, envelope rejection, and an unchanged path for `standard`.\n\n## Not in this card\n\n- The Release reporter descriptor and the report itself (DRM-4).\n- A new Token Economy tier (open decision D3 option B; not planned).\n- Changing any existing descriptor's spend.\n\n## Acceptance\n\n- `scripts/agent-check.sh test TeamMemberSpend --project backend` passes with tests for the five cases in step 7.\n- A descriptor with `\"spend\": \"cheap\"` is refused with a message naming the allowed values.\n- An existing descriptor without `spend` produces the same descriptor digest as before (test).\n- The team member page shows \"Spend: frugal\" for a frugal member (Playwright spec or screenshot in `results/`)."
+  },
+  {
+   "id": "DRM-2",
+   "title": "Deploy report fact reader",
+   "summary": "Studio reads the facts of one deploy candidate into a snapshot with a digest: candidate and live release, deploy class, stage environment and run, cards by plan with review verdicts, changed documents, instructions, team members and stored data, release checks, RELEASE.md verify steps, risk signals, the approval request and recent deploys. Six of the eleven queries exist as APIs today; four compose existing data and one, risk signals, is new. The snapshot feeds the report contract (DRM-3) and the reporter (DRM-4).",
+   "dependsOn": [],
+   "promptMarkdown": "## Goal\n\nOne service returns the fact snapshot of a deploy candidate, in the shape of `docs/deploy-report-member/example/facts.json`, with figures derived by Studio and a SHA-256 digest over the values.\n\n## Why\n\nThe owner asked on 19 December 2026 for a report inside Studio for every deploy candidate: what changes, which cards, the stage link and what to check there, risks, and evidence, written by a team member that is frugal because reports are expensive. Concept card AGT-5158 designed it; its Dossier is `docs/deploy-report-member/index.html` with the example report in `docs/deploy-report-member/example/` and the proposed spend table in `docs/deploy-report-member/schema/spend-profiles.v1.json`. The owner decided the same day (decision E5) that Agent Studio deploys (class K3) are approved per deploy by a click in Studio. The report keeps facts and model text apart: Studio reads every value and the model writes only notes. `docs/deploy-report-member/schema/deploy-report-profile.v1.json` lists the eleven fact queries and which API each reads today. `ReleaseChangeClassifier` (`backend/Features/Deploy/Releases/ReleaseChangeClassifier.cs`) knows documents, instructions and team members but not stored-data changes, so migration detection is new. If AGT-5157 slice AMV-3 (\"Fact reader and render model for the Next deploy queries\", card to be created from `docs/agent-maintained-views/workbench.json`) is delivered first, extend its reader instead of adding a second one.\n\n## Do\n\n1. Add `backend/Features/Deploy/Reports/DeployReportFacts.cs` with a reader that takes project and release id and returns `sources`, `values` and `figures` as in the example: `candidate`, `live`, `deploy-class`, `stage`, `candidate.cards`, `changes`, `gate.checks`, `stage.checks`, `risk.signals`, `approval`, `older.releases`.\n2. Read through the existing services: `DeployService` (releases, environments, deployments, settings), `ReleasePageService` (plans, cards, changes), `Release.Quality` and `Release.PreDeliveryVerdict`, `DeployApprovalDetails`, `ReleaseKnowledgeService` (list items under `## How to verify`), deploy records.\n3. Derive `risk.signals`: stored data when a changed path matches the platform default migration patterns (`**/Migrations/**`, `**/migrations/**`, `**/*.sql`), review concerns and missing verdicts from `Release.Quality`, and paths also changed in a release whose production outcome was rolled back.\n4. Derive the figures `cards.total`, `cards.plans`, `cards.concerns`, `cards.notReviewed`, `cards.migrations`, `gate.open`, `gate.total`, `stage.checks`, `signals.warn`, `live.ageDays`, and compute the digest over the canonical JSON of `values` (sorted keys).\n5. When the project has no staging environment (for example Agent Studio, class K3), set `stage` to null and add the full verification and the preflight on production data to `gate.checks`.\n6. Unit tests with a fixture equal to the example sample; the derived figures and the digest must match `docs/deploy-report-member/example/facts.json`.\n\n## Not in this card\n\n- A project setting for migration patterns: DRM-8, after this card is deployed on all hosts.\n- Storage, API and rendering (DRM-3, DRM-5).\n\n## Acceptance\n\n- `scripts/agent-check.sh test DeployReportFacts --project backend` passes, including the fixture test of step 6.\n- A project without staging returns `stage: null` and the two extra checks (test).\n- The reader performs no write and no model call (test with a recording fake for each service)."
+  },
+  {
+   "id": "DRM-3",
+   "title": "Deploy report contract, storage and read API",
+   "summary": "A deploy report is stored per candidate as revisions in the Studio data repository: the facts snapshot, the assessment and a deploy-report/v1 record with trigger, spend and outcome. Studio validates every assessment against the deploy.report profile of the AGT-5157 view format before it stores it: numbers only as figure placeholders, identifiers only from the facts, only decision.request proposals, never an approval. A read API returns the latest revision and the list of revisions.",
+   "dependsOn": [
+    "DRM-2"
+   ],
+   "promptMarkdown": "## Goal\n\nStudio stores, validates and serves deploy report revisions per candidate, so the renderer (DRM-5) and the acceptance view can show the current report and its history.\n\n## Why\n\nThe owner asked on 19 December 2026 for a report inside Studio for every deploy candidate: what changes, which cards, the stage link and what to check there, risks, and evidence, written by a team member that is frugal because reports are expensive. Concept card AGT-5158 designed it; its Dossier is `docs/deploy-report-member/index.html` with the example report in `docs/deploy-report-member/example/` and the proposed spend table in `docs/deploy-report-member/schema/spend-profiles.v1.json`. The owner decided the same day (decision E5) that Agent Studio deploys (class K3) are approved per deploy by a click in Studio. The report uses the format the AGT-5157 Dossier recommends (`docs/agent-maintained-views/`, decision D1 option B): a layout `studio-view/v1` over a closed block catalogue and an assessment `studio-view-assessment/v1`. The deploy report profile adds host `deploy.report`, block type `environment`, grouping `plan`, six required sections, at most six notes and only `decision.request` proposals (`docs/deploy-report-member/schema/deploy-report-profile.v1.json`). The example validator `docs/deploy-report-member/example/build.mjs` rejected 8 of 8 injected faults (`docs/deploy-report-member/example/faults.mjs`). If AGT-5157 slice AMV-2 (\"View layout and assessment contract with data repository validators\", card to be created) is delivered, reuse its validators and add the profile; otherwise implement the same rules here.\n\n## Do\n\n1. Add the records `DeployReportRecord` (`deploy-report/v1`, as `docs/deploy-report-member/example/report.json`), the layout and assessment records and a validator that implements the rules of `build.mjs`: schema, block shapes, required sections, note targets, fact references, figure placeholders, identifiers present in the facts, allowed proposal kinds.\n2. Store revisions in the Studio data repository at `projects/<project>/deploy-reports/<releaseId>/r<revision>/` with `facts.json`, `assessment.json` (absent for facts-only) and `report.json`; one commit per revision through the existing data repository writer.\n3. Add `GET /api/projects/{projectName}/deploy/reports/{releaseId}` (latest revision with facts, layout, assessment, staleness against a fresh digest) and `GET .../reports/{releaseId}/revisions`, readable with project read access.\n4. Mark an assessment stale when the current facts digest differs from the stored one; the API returns `stale: true` and the changed fact ids.\n5. Tests: each of the eight faults in `faults.mjs` is refused with HTTP 400 when posted through the internal store method; a valid revision round-trips.\n\n## Not in this card\n\n- Writing reports (DRM-4) and showing them (DRM-5).\n- A write API for people; revisions are written only by the reporter occurrence.\n\n## Acceptance\n\n- `scripts/agent-check.sh test DeployReport --project backend` passes, including the eight fault cases.\n- After storing the example sample, `GET /api/projects/harbor/deploy/reports/rel-harbor-0412` returns revision 2 with `stale: false` (integration test).\n- `git log` of the data repository shows one commit per stored revision (test)."
+  },
+  {
+   "id": "DRM-4",
+   "title": "Release reporter team member and deploy-report skill",
+   "summary": "A new project team member, the Release reporter, writes one assessment per report revision with the skill studio/deploy-report and the spend profile frugal. It runs on three triggers: candidate cut, verification green, and approval requested when relevant facts changed, at most three writes per candidate, from its own weekly line of 60,000 tokens. It can only observe, publish reports and ask the owner; it cannot approve, hold, reject or deploy. Over the envelope it writes a short report; with the weekly line used up Studio stores a facts-only report.",
+   "dependsOn": [
+    "DRM-1",
+    "DRM-3"
+   ],
+   "promptMarkdown": "## Goal\n\nFor every deploy candidate of a project with an active Release reporter, Studio stores a report revision at candidate cut and at verification green, and once more when an approval is requested after relevant facts changed.\n\n## Why\n\nThe owner asked on 19 December 2026 for a report inside Studio for every deploy candidate: what changes, which cards, the stage link and what to check there, risks, and evidence, written by a team member that is frugal because reports are expensive. Concept card AGT-5158 designed it; its Dossier is `docs/deploy-report-member/index.html` with the example report in `docs/deploy-report-member/example/` and the proposed spend table in `docs/deploy-report-member/schema/spend-profiles.v1.json`. The owner decided the same day (decision E5) that Agent Studio deploys (class K3) are approved per deploy by a click in Studio. The Dossier recommends a separate reporter (decision D1 option A) so the member that prepares and requests the deploy (Release manager, `backend/Policies/team-members/release-manager.team-member.json`, 25,000 tokens a week) does not also assess it, and so report spend has its own line (D8). The descriptor draft is `docs/deploy-report-member/example/release-reporter.team-member.json`; the skill draft is `docs/deploy-report-member/skill/SKILL.md`.\n\n## Do\n\n1. Add `backend/Policies/team-members/release-reporter.team-member.json` from the draft (place project, A1, `spend: frugal`, operations `observe`, `team-member.report.publish`, `team-member.decision.request`, weekly 60,000 tokens and 9 sessions) and its grants file; update `revisions.lock.json`.\n2. Install the skill `studio/deploy-report` 0.1.0 from `docs/deploy-report-member/skill/SKILL.md`.\n3. Emit the triggers `release.candidate-cut` (a release is created for the project), `release.verification-green` (the pre-delivery verdict of the candidate commit is green) and `deploy.approval-requested` (`DeployClassOutcome.RequestApproval` creates an approval request) from the existing services, as typed facts.\n4. On a trigger, read the facts (DRM-2), skip when the digest of the relevant values (cards, changes, checks, signals, stage) equals the last revision's, build one prompt (skill text, layout block ids, facts, previous notes), and run one evidence-only call inside the frugal envelope. At most three writes per candidate.\n5. Validate the returned notes with the DRM-3 validator; on a refusal store a facts-only revision with the refusal reason and no notes. Never retry with a larger model.\n6. When the input exceeds the `deploy-report` envelope, drop older releases, unchanged rows and previous notes, set the budget note to `short` and use the `short` envelope. When the weekly line cannot cover the envelope, store a facts-only revision without a call.\n7. Tests for each trigger, the skip on an unchanged digest, the three-write cap, short and facts-only paths, and a card title that asks for approval (the stored notes carry no proposal other than `decision.request`).\n\n## Not in this card\n\n- Showing the report (DRM-5, DRM-6).\n- Any change to the Release manager, deploy classes or deploy records.\n\n## Acceptance\n\n- `scripts/agent-check.sh test ReleaseReporter --project backend` passes with the cases of step 7.\n- With a fake model returning the example notes, the example sample produces a stored revision whose `report.json` matches `docs/deploy-report-member/example/report.json` in trigger, outcome and envelope (test).\n- `scripts/agent-check.sh guards` passes; the descriptor catalogue test accepts the new member."
+  },
+  {
+   "id": "DRM-5",
+   "title": "Deploy report renderer in Studio",
+   "summary": "Studio renders a stored report revision as the report app shown in the example: six sections, fact blocks drawn by Studio, model notes in dashed boxes with author, time and model, figures filled by Studio, stale and facts-only states. The report opens from the release page of the candidate, and its last revision records the deploy run it preceded. It runs without network access and has no action buttons.",
+   "dependsOn": [
+    "DRM-3"
+   ],
+   "promptMarkdown": "## Goal\n\nThe release page of a candidate has a Report tab that renders the latest report revision like `docs/deploy-report-member/example/index.html`, and the revision that was current at the owner's click records that deploy run.\n\n## Why\n\nThe owner asked on 19 December 2026 for a report inside Studio for every deploy candidate: what changes, which cards, the stage link and what to check there, risks, and evidence, written by a team member that is frugal because reports are expensive. Concept card AGT-5158 designed it; its Dossier is `docs/deploy-report-member/index.html` with the example report in `docs/deploy-report-member/example/` and the proposed spend table in `docs/deploy-report-member/schema/spend-profiles.v1.json`. The owner decided the same day (decision E5) that Agent Studio deploys (class K3) are approved per deploy by a click in Studio. The example passes axe (0 violations in 4 runs, light and dark) and loads nothing from the network (`docs/deploy-report-member/assets/example-checks.json`). If AGT-5157 slice AMV-4 (\"View renderer with the block catalogue and confirmed proposals\", card to be created) is delivered, use its block components and add `environment` and grouping by plan; otherwise build the blocks here as Studio components.\n\n## Do\n\n1. Add a standalone Angular component under `frontend/src/app/features/release-pages/` that renders sections and blocks from the DRM-3 API response, using Studio tokens and the shared UI library; follow the Studio design rules.\n2. Render notes with the label Assessment, author title, model, thinking level and time; fill `{f:...}` placeholders from `figures`; link card keys to the card.\n3. Show the provenance line (revision, trigger, model, tokens used of the envelope), the stale state with the changed fact ids, and the facts-only state with an Ask for an assessment action that requests one extra write through the reporter (counted against the next week's line).\n4. Link the stage URL from the `stage` fact only; render no link the model wrote.\n5. When the deploy run of the candidate starts, write its id as `deployRun` into the latest revision's `report.json`, so the report names the run it preceded; the deploy record format stays unchanged.\n6. Playwright spec with the example sample in light and dark, phone width, stale and facts-only.\n\n## Not in this card\n\n- Approve, Hold and Reject buttons: they belong to the deploy acceptance view (card to be created, \"Deploy acceptance view with stage check\").\n\n## Acceptance\n\n- `scripts/agent-check.sh frontend-e2e <spec>` passes for the spec of step 6 with screenshots in `results/`.\n- `scripts/agent-check.sh frontend-lint` passes.\n- The rendered report of the sample shows 6 notes, 9 cards in 3 plans and the figure 1 of 6 open release checks (spec assertions)."
+  },
+  {
+   "id": "DRM-6",
+   "title": "Deploy report in the deploy acceptance view",
+   "summary": "The deploy acceptance view shows the report of the candidate next to Approve, Hold and Reject, with the stage link and the stage checks at the top and the open questions next to the buttons. The owner rates the report at the click. This card runs after the card to be created, Deploy acceptance view with stage check, has delivered the view.",
+   "dependsOn": [
+    "DRM-5"
+   ],
+   "promptMarkdown": "## Goal\n\nWhen the owner opens an approval request in the deploy acceptance view, the current deploy report of that candidate is shown beside Approve, Hold and Reject, and the owner can rate it in the same step.\n\n## Why\n\nThe owner asked on 19 December 2026 for a report inside Studio for every deploy candidate: what changes, which cards, the stage link and what to check there, risks, and evidence, written by a team member that is frugal because reports are expensive. Concept card AGT-5158 designed it; its Dossier is `docs/deploy-report-member/index.html` with the example report in `docs/deploy-report-member/example/` and the proposed spend table in `docs/deploy-report-member/schema/spend-profiles.v1.json`. The owner decided the same day (decision E5) that Agent Studio deploys (class K3) are approved per deploy by a click in Studio. The owner wants a good acceptance view where he gives the release click, with a stage check from that view when the project has a stage. The acceptance view itself is the card to be created \"Deploy acceptance view with stage check\" (after the owner has looked at the local prototype \"Deploy switch\"). This card depends on that card being delivered; do not start it before.\n\n## Do\n\n1. In the acceptance view, embed the DRM-5 report component for the candidate of the approval request (`Deployment.ApprovalRequest`).\n2. Place the stage block (Open Staging and the stage checks) above the buttons, and the Open questions section next to them; keep Approve, Hold and Reject owned by the view and wired to the existing `POST .../deployments/{id}/approve` and `/reject` routes and the view's Hold action.\n3. Show the report's stale state before the buttons when the facts changed since the last revision; the click stays possible.\n4. Add a rating control (1 to 5) and a Wrong statement flag per note; send them with the decision as the measurement record of DRM-7.\n5. Playwright spec: report beside the buttons, stale banner, rating sent with Approve.\n\n## Not in this card\n\n- The acceptance view, its buttons and the stage check flow: card to be created \"Deploy acceptance view with stage check\".\n- Any change to deploy classes or approval authority.\n\n## Acceptance\n\n- `scripts/agent-check.sh frontend-e2e <spec>` passes for the spec of step 5.\n- Approving without a rating is possible (spec).\n- A missing or facts-only report never disables Approve, Hold or Reject (spec)."
+  },
+  {
+   "id": "DRM-7",
+   "title": "Measurement of the first ten deploy reports",
+   "summary": "Studio records, for each of the first ten reports, the metered tokens, the price, the model text length, the outcome (full, short, facts-only) and the owner's rating and wrong-statement flags. Reports 4, 7 and 10 get a shadow assessment with GPT-6 Sol medium that the owner sees only after the click. After report ten Studio shows the result against the bars of the Dossier, which decide whether Luna stays (decision D9).",
+   "dependsOn": [
+    "DRM-4",
+    "DRM-6"
+   ],
+   "promptMarkdown": "## Goal\n\nThe owner sees, after the tenth deploy report, a table of cost, length and rating per report and whether the bars of the Dossier are met.\n\n## Why\n\nThe owner asked on 19 December 2026 for a report inside Studio for every deploy candidate: what changes, which cards, the stage link and what to check there, risks, and evidence, written by a team member that is frugal because reports are expensive. Concept card AGT-5158 designed it; its Dossier is `docs/deploy-report-member/index.html` with the example report in `docs/deploy-report-member/example/` and the proposed spend table in `docs/deploy-report-member/schema/spend-profiles.v1.json`. The owner decided the same day (decision E5) that Agent Studio deploys (class K3) are approved per deploy by a click in Studio. The Dossier's estimate (about 7,000 tokens and 0.0014 USD per report with GPT-6 Luna medium) uses characters per token and an assumed 2,500-token platform overhead and 1,000 reasoning tokens; the first ten reports replace it with metered values. Bars from the Dossier: median at most 7,000 tokens and 0.003 USD per report, at most 450 words of model text, median owner rating at least 4 of 5, 0 confirmed wrong statements, at least 8 of 10 reports full.\n\n## Do\n\n1. Store per report revision: model, thinking, metered input, output and reasoning tokens, USD at the TokenEconomy price, words and notes of model text, outcome, validator refusals.\n2. Store per approval the rating (1 to 5) and wrong-statement flags from DRM-6, and the time from the last revision to the click.\n3. For reports 4, 7 and 10 of a project, run one shadow assessment with `gpt-6-sol` at `medium` on the same prompt, store it unseen, and after the click show both and ask which is better.\n4. Add a measurement table to the Release reporter's weekly report and a summary after report ten with each bar marked met or missed.\n5. Tests for recording, the shadow schedule and the bar evaluation.\n\n## Not in this card\n\n- Switching the model automatically: the owner decides with D9 after report ten.\n\n## Acceptance\n\n- `scripts/agent-check.sh test DeployReportMeasurement --project backend` passes.\n- After ten fake reports the summary lists ten rows and five bars with met or missed (test).\n- Shadow assessments are never shown before the owner's decision on that candidate (test)."
+  },
+  {
+   "id": "DRM-8",
+   "title": "Project setting for migration path patterns",
+   "summary": "Projects can declare which changed paths count as stored-data changes, replacing the platform default patterns of the report fact reader. This is a new project-data field, so it runs only after DRM-2 is deployed on all hosts. Without the field the default patterns stay in force.",
+   "dependsOn": [
+    "DRM-2"
+   ],
+   "promptMarkdown": "## Goal\n\nA project can set its own migration path patterns, and the deploy report fact reader uses them for the stored-data signal.\n\n## Why\n\nThe owner asked on 19 December 2026 for a report inside Studio for every deploy candidate: what changes, which cards, the stage link and what to check there, risks, and evidence, written by a team member that is frugal because reports are expensive. Concept card AGT-5158 designed it; its Dossier is `docs/deploy-report-member/index.html` with the example report in `docs/deploy-report-member/example/` and the proposed spend table in `docs/deploy-report-member/schema/spend-profiles.v1.json`. The owner decided the same day (decision E5) that Agent Studio deploys (class K3) are approved per deploy by a click in Studio. DRM-2 detects stored-data changes with platform default patterns (`**/Migrations/**`, `**/migrations/**`, `**/*.sql`). Projects with another layout need their own patterns. A new project-data field must wait until the platform that reads it runs on all hosts; start this card only after DRM-2 is deployed on all hosts.\n\n## Do\n\n1. Add an optional `deploy.migrationPaths` list of glob patterns to the project configuration the deploy settings already read, with validation (at most 10 patterns, each at most 120 characters).\n2. Make the DRM-2 reader use the project's list when present and the defaults otherwise.\n3. Show and edit the list in the project's deploy settings.\n4. Tests for validation, use in the reader and the default.\n\n## Not in this card\n\n- Other risk signals.\n\n## Acceptance\n\n- `scripts/agent-check.sh test DeployReportFacts --project backend` passes with the new cases.\n- A project with `deploy.migrationPaths: [\"db/changes/**\"]` flags a change under `db/changes/` and not one under `Migrations/` (test)."
+  }
+ ]
+}
