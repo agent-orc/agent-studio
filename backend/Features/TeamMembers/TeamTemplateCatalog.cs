@@ -274,7 +274,7 @@ internal sealed class TeamTemplateCatalog(StudioDataRepository data, TeamMemberA
         }).ToArray();
         var rights = definition.Rights.Where(right => !TeamAuthority.IsDelegated(right.DecisionKind))
             .Select(right => new TeamTemplateRight(holders.GetValueOrDefault(right.Holder, right.Holder),
-            right.DecisionKind, right.Right)).ToArray();
+            right.DecisionKind, right.Right, right.Mode, right.OwnerKeptCardKinds)).ToArray();
         return new(slots, relations, rights);
     }
 
@@ -299,7 +299,7 @@ internal sealed class TeamTemplateCatalog(StudioDataRepository data, TeamMemberA
                 TargetTeam = scope.ProjectId is null ? null : relation.TargetTeam,
             }).ToArray(),
             template.Shape.Rights.Select(right => new TeamDecisionRight(right.DecisionKind, right.Right,
-                right.Holder == TeamDecisionRight.Owner ? TeamDecisionRight.Owner : plan[right.Holder].Handle!, scope)).ToArray(),
+                right.Holder == TeamDecisionRight.Owner ? TeamDecisionRight.Owner : plan[right.Holder].Handle!, scope, right.Mode, right.OwnerKeptCardKinds)).ToArray(),
             TeamDefinitionEditor.Definition(snapshot, scope)?.NamingStrategy,
             TeamDefinitionEditor.Definition(snapshot, scope)?.WeeklyBudgetUsd);
     }

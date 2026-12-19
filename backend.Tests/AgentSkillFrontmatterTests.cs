@@ -117,13 +117,16 @@ public class AgentSkillFrontmatterTests
     [InlineData("studio-angular", "studio/angular")]
     [InlineData("studio-dotnet", "studio/dotnet")]
     [InlineData("studio-design", "studio/design")]
-    public void StudioPackage_HasAValidSidecarAndFitsTheTokenBudget(string slug, string expectedId)
+    [InlineData("design-editorial", "design/editorial")]
+    [InlineData("design-playful", "design/playful")]
+    public void SkillPackage_HasAValidSidecarAndFitsTheTokenBudget(string slug, string expectedId)
     {
         var folder = Path.Combine(SkillsRoot(), slug);
         var sidecar = SkillSidecarValidator.Parse(File.ReadAllText(Path.Combine(folder, "skill.json")));
         var skill = File.ReadAllText(Path.Combine(folder, "SKILL.md"));
 
         Assert.Equal(expectedId, sidecar.Id);
+        Assert.All(sidecar.DeliveryFiles, file => Assert.True(File.Exists(Path.Combine(folder, file)), file));
         Assert.InRange(IntakeRunner.EstimateTokens(skill.Length), 1, 2000);
     }
 }

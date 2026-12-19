@@ -39,10 +39,13 @@ internal static class TeamAuthority
         var current = prior!;
         var ownHandles = top.PreviousHandles.Append(top.Handle).ToHashSet(StringComparer.Ordinal);
         bool Protected(TeamDecisionRight entry) => IsDelegated(entry.DecisionKind)
+            || entry.DecisionKind == OperatorOperationIds.CardAcceptance
             || ownHandles.Contains(entry.Holder) || entry.Holder == TeamDecisionRight.Owner;
+        static string RightValue(TeamDecisionRight entry) => System.Text.Json.JsonSerializer.Serialize(entry, TeamDefinition.Json);
+        var priorRights = current.Rights.Select(RightValue).ToHashSet(StringComparer.Ordinal);
         if (current.WeeklyBudgetUsd != draft.WeeklyBudgetUsd || draft.Top() != actor.MemberId
-            || !current.Rights.Where(Protected).ToHashSet().SetEquals(draft.Rights.Where(Protected))
-            || draft.Rights.Except(current.Rights).Any(entry => entry.Right != TeamDecisionRight.OwnerOnly &&
+            || !current.Rights.Where(Protected).Select(RightValue).ToHashSet().SetEquals(draft.Rights.Where(Protected).Select(RightValue))
+            || draft.Rights.Where(entry => !priorRights.Contains(RightValue(entry))).Any(entry => entry.Right != TeamDecisionRight.OwnerOnly &&
                 entry.Right != TeamDecisionRight.UpwardOnly && !Holds(current, top, entry.DecisionKind)))
             throw new SecurityOperationException(403, "team-edit-limits", "A team top must preserve its position, rights, and the Owner's grants and budget.");
     }

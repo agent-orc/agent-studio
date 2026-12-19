@@ -17,11 +17,13 @@ add `scripts/`, `references/`, and `tests/` siblings.
 | **Regenerate README** | Rewrite `README.md` from current product reality (after a load-bearing change). | [`regenerate-readme/`](regenerate-readme/SKILL.md) |
 | **Runtime log analysis** | Inspect backend / runner / CLI logs after an incident. | [`runtime-log-analysis/`](runtime-log-analysis/SKILL.md) |
 | **Visual design** | UI work whose acceptance is visual quality: dashboards and charts, structure and topology canvases, interactive 3D scenes, small games, landing pages, Dossier document pages. Content first for technical views, Studio style tokens only, direction first, desktop and phone screenshots in both themes, rubric critique, at least one iteration. | [`visual-design/`](visual-design/SKILL.md) |
+| **Design: editorial** (`design/editorial`) | Design lead direction for a whole product: typography-led, calm, reading first. One accent colour, strict type scale, long-form layout, illustrations only where they explain. Check page: [`references/check.html`](design-editorial/references/check.html). | [`design-editorial/`](design-editorial/SKILL.md) |
+| **Design: playful** (`design/playful`) | Design lead direction for a whole product: bold colour roles, a recurring character, purposeful motion, still AA-accessible and fast. Check page: [`references/check.html`](design-playful/references/check.html). | [`design-playful/`](design-playful/SKILL.md) |
 | **Studio Angular** (`studio/angular`) | Angular coding in Studio. Component structure, rendering, shared UI and focused frontend verification. | [`studio-angular/`](studio-angular/SKILL.md) |
 | **Studio .NET** (`studio/dotnet`) | C# and .NET coding in Studio. Feature ownership, policy and reliable mutation ordering. | [`studio-dotnet/`](studio-dotnet/SKILL.md) |
 | **Studio design** (`studio/design`) | Studio visual implementation and concept work. Hard lint rules, soft review rules and visual evidence. | [`studio-design/`](studio-design/SKILL.md) |
 
-The Studio packages use the [role skills sidecar contract](../../docs/system/contracts/role-skills.md#package-sidecar).
+The Studio and design-direction packages use the [role skills sidecar contract](../../docs/system/contracts/role-skills.md#package-sidecar).
 After an approved edit to the machine-readable design rules, run
 `node frontend/scripts/generate-design-skill.mjs` from the repository root.
 The design rule tests in frontend lint check the generated section. Run

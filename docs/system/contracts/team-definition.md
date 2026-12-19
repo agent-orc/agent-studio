@@ -110,6 +110,52 @@ The Owner can publish or revoke two additional rights, `team.hire` and `team.edi
 
 Hand edits and Studio changes use the same validator. Incoming errors keep the last validated snapshot active and produce an Activity item. Studio writes are held while the branch tip is invalid. The resolution query rechecks the relevant files against current member settings so a later role change can make a previously published right unavailable. A file’s version is the full commit SHA of its latest path change in the validated snapshot. An unrelated commit advances the snapshot SHA and preserves the file version.
 
+## Held-card acceptance right
+
+The Owner may grant the project team decision kind `card.acceptance` to a
+member whose role and effective autonomy permit `team-member.decision.request`.
+Use the `with-second-opinion` right and a distinct `second-opinion-for`
+relation. No shipped template assigns this right automatically. The Owner
+may instead reserve it with `owner-only`. More than one holder leaves the
+decision with the Owner. The right has two optional fields.
+
+- `mode` is `shadow` (the default when omitted) or `act`.
+- `ownerKeptCardKinds` is an array of card kind, execution mode or structural
+  task type names matched case-insensitively. Omission or an empty array
+  reserves no additional kinds.
+
+For example, the following right is initially advisory and reserves research
+and decision cards.
+
+```json
+{
+  "decisionKind": "card.acceptance",
+  "right": "with-second-opinion",
+  "holder": "@reviewer",
+  "team": { "workspaceId": "WS-001", "projectId": "PROJ-001" },
+  "mode": "shadow",
+  "ownerKeptCardKinds": ["research", "decision"]
+}
+```
+
+The acceptance rail raises this decision for held Human Review cards when the
+right has two available members. Act requires both members to be Active.
+Failed build/test or batch gates, missing integration of a code delivery,
+and owner-kept kinds exclude the card. The same conditions are checked
+again before an effect, together with the delivery revision and current
+published delegation. Both verdicts are required, even if a member rates
+the decision as routine. A split or unavailable verdict stays with the
+Owner, irrespective of the team's ordinary dispute relations.
+
+In Act, agreement on accept applies the existing completion admission with
+a written reason and actor `team-member:<instanceId>`. Agreement on reject
+queues a continuation with both reasons. The ordinary Owner-confirmed
+override remains available on the card. In Shadow, both reviews are
+advisory and a later human acceptance or follow-up is compared against
+both verdicts. The card's decision record and timeline expose the reasons.
+One record is keyed to the Human Review delivery revision. Changing the mode
+takes effect for new decision revisions. No project configuration is added.
+
 ## Design decision rights
 
 The Design lead descriptor includes both operations starting at revision

@@ -46,6 +46,7 @@ public static class OperatorOperationIds
     /// review content verdict and, where required, the integration.
     /// </summary>
     public const string CardAccept = "card.accept";
+    public const string CardAcceptance = "card.acceptance";
     /// <summary>AGT-4746: set the route (CLI, model, thinking level, pin) of a card that is not running.</summary>
     public const string CardRoute = "card.route";
     /// <summary>AGT-5029: mark a card to run alone in its project with a reason, or clear the mark.</summary>
@@ -211,7 +212,7 @@ public static class OperatorOperationCatalog
     /// <summary>Scoped team member operations with no generic operator route.</summary>
     internal static IReadOnlyList<string> ScopedTeamMemberOperations { get; } =
         [.. SteeringPolicy.Operations, OperatorOperationIds.CardObject, OperatorOperationIds.GoalDraft,
-            OperatorOperationIds.DesignRuleChange, OperatorOperationIds.DesignReviewUi];
+            OperatorOperationIds.DesignRuleChange, OperatorOperationIds.DesignReviewUi, OperatorOperationIds.CardAcceptance];
 
     public static readonly IReadOnlyList<OperatorOperation> Operations =
     [
@@ -230,6 +231,11 @@ public static class OperatorOperationCatalog
             "Archive a card without unintegrated delivery, with a written reason"),
         new(OperatorOperationIds.CardAccept, OperatorTier.T1, OperatorScopeKinds.Project,
             "Accept a card in Human Review whose evidence the completion check admits"),
+        new(OperatorOperationIds.CardAcceptance, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Decide acceptance of a held card with a blind second opinion")
+        {
+            TeamDecision = new([], "held Human Review card", [new("accept"), new("reject")]),
+        },
         new(OperatorOperationIds.CardRoute, OperatorTier.T1, OperatorScopeKinds.Project,
             "Set the route of a card that is not running"),
         new(OperatorOperationIds.CardExclusive, OperatorTier.T1, OperatorScopeKinds.Project,

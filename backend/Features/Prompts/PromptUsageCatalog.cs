@@ -261,6 +261,10 @@ internal static class PromptUsageCatalog
         {
             new PromptUsageRef("HiringTrials", "RenderPrompt", "Asks a hiring candidate for one sample status report as the optional trial task."),
         },
+        [AgentStudio.Tasks.AcceptanceVerdictRunner.PromptTemplate] = new[]
+        {
+            new PromptUsageRef("AcceptanceVerdictRunner", "ReadAsync", "Asks a team member for an independent held-card acceptance verdict."),
+        },
         [AgentStudio.Review.DesignVerdictRunner.PromptTemplate] = new[]
         {
             new PromptUsageRef("DesignVerdictRunner", "RenderPrompt", "Asks a team member for a verdict on visual review concerns or design rule changes."),

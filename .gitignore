@@ -166,6 +166,7 @@ frontend/.frontend-dev.log
 /presentation/
 /scenarios/*
 !/scenarios/application-lifecycle/
+!/scenarios/chat-benchmark/
 /results/*
 !/results/evidence.md
 

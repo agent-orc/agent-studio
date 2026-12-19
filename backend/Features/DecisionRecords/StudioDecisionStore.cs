@@ -161,6 +161,20 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
         };
     }
 
+    internal IReadOnlyList<StudioDecisionRecord> ListCardExceptSourcePrefix(string key, string excludedSourcePrefix)
+        => ReadWhere("""
+            EXISTS (SELECT 1 FROM json_each(d.places, '$.cardKeys') WHERE value = $key COLLATE NOCASE)
+            AND substr(d.source, 1, length($excludedSourcePrefix)) != $excludedSourcePrefix
+            """, key, excludedSourcePrefix: excludedSourcePrefix);
+
+    internal IReadOnlyList<StudioDecisionRecord> PendingCardAcceptances() =>
+        ReadWhere("""
+            $key = '' AND EXISTS (SELECT 1 FROM decision_steps s WHERE s.id = d.id
+                AND json_type(s.body, '$.acceptanceGrounds') = 'object')
+            AND NOT EXISTS (SELECT 1 FROM decision_steps s WHERE s.id = d.id
+                AND json_extract(s.body, '$.kind') IN ('acceptance-applied', 'acceptance-human-outcome', 'acceptance-superseded'))
+            """, "");
+
     internal IReadOnlyList<StudioDecisionRecord> ListCiting(string kind, string key, string? project) =>
         ReadWhere("""
             EXISTS (SELECT 1 FROM decision_citations c WHERE c.id = d.id
@@ -168,7 +182,7 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
             """, key, project: ProjectKey(project) ?? "", sourceKind: kind);
 
     private IReadOnlyList<StudioDecisionRecord> ReadWhere(string filter, string key,
-        string? entryId = null, string? project = null, string? sourceKind = null)
+        string? entryId = null, string? project = null, string? sourceKind = null, string? excludedSourcePrefix = null)
     {
         if (_path is null || !File.Exists(_path)) return [];
         using var connection = Open();
@@ -189,6 +203,8 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
             command.Parameters.AddWithValue("$kind", sourceKind);
             command.Parameters.AddWithValue("$project", project!);
         }
+        if (excludedSourcePrefix is not null)
+            command.Parameters.AddWithValue("$excludedSourcePrefix", excludedSourcePrefix);
         using var reader = command.ExecuteReader();
         var rows = new List<StudioDecisionRecord>();
         while (reader.Read())
