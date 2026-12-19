@@ -463,9 +463,12 @@ public sealed class BranchSweepReportStoreTests : IDisposable
         var path = store.Write(Sample(DateTimeOffset.Parse("2026-09-14T12:00:00Z")))!;
         var json = JsonNode.Parse(File.ReadAllText(path))!;
         Assert.True(json["windows"]!.AsObject().Remove("resultDays"));
+        Assert.True(json.AsObject().Remove("authorityUnavailableReason"));
         File.WriteAllText(path, json.ToJsonString());
 
-        Assert.Equal(30, store.Latest("Demo")!.Windows.ResultDays);
+        var restored = store.Latest("Demo")!;
+        Assert.Equal(30, restored.Windows.ResultDays);
+        Assert.Null(restored.AuthorityUnavailableReason);
     }
 
     [Fact]

@@ -174,6 +174,26 @@ public sealed class AttemptArchiveIndexReadBudgetTests : IDisposable
     }
 
     [Fact]
+    public void RenewalThatCompactsHistoryAdvancesBranchRetentionVersion()
+    {
+        var service = NewService();
+        var superseded = SupersededRun(service, "AGT-1");
+        Assert.Equal(0, service.WarmArchiveIndex());
+        _time.Advance(TimeSpan.FromHours(23) + TimeSpan.FromMinutes(57));
+        var active = service.AcquireRun("AGT-2", "PROJ-1", null, "runner", "host", 300, "active").RunAttempt!;
+        Assert.Equal(0, service.WarmArchiveIndex());
+        var before = service.ReadBoardAuthoritySnapshot();
+        _time.Advance(TimeSpan.FromMinutes(2));
+
+        Assert.Equal(AttemptWriteStatus.Accepted, service.RenewRun(new AttemptWriteReference(
+            active.AttemptId, active.LastFence, active.AuthorityEpoch, "renew"), "runner", 300).Status);
+
+        Assert.Equal(1, service.WarmArchiveIndex());
+        Assert.Contains(superseded, service.GetIndexedRunTaskKeys().Keys);
+        Assert.True(service.ReadBoardAuthoritySnapshot().BranchRetentionVersion > before.BranchRetentionVersion);
+    }
+
+    [Fact]
     public void A_failed_shard_keeps_good_entries_and_is_retried_once_per_backoff_window()
     {
         WriteShard("01", Run("run-a1", "AGT-A"));

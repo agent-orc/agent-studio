@@ -152,7 +152,8 @@ public static class LogIngestionEndpoints
                 req.AttemptId, req.Fence.Value, req.AuthorityEpoch.Value, req.IdempotencyKey),
             "log",
             req.TaskKey,
-            append);
+            append,
+            branchRetentionFactsUnchanged: true);
     }
 
     private static string? DeliveryReceipt(LogIngestRequest req)

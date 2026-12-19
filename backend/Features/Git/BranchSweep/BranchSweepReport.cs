@@ -42,7 +42,8 @@ public sealed record BranchSweepReport(
     IReadOnlyList<BranchSweepAgeBucket> AgeHistogram,
     IReadOnlyList<BranchSweepCandidate> Candidates,
     IReadOnlyList<BranchSweepDeletion> Deletions,
-    string? Error)
+    string? Error,
+    string? AuthorityUnavailableReason = null)
 {
     public int TotalRefs => Candidates.Count;
     public int EligibleCount => Candidates.Count(candidate => candidate.Eligible);
@@ -126,6 +127,8 @@ public static class BranchSweepReportBuilder
             .Append(", abandoned ").AppendLine(report.Windows.AbandonedDays.ToString(CultureInfo.InvariantCulture));
         if (!string.IsNullOrWhiteSpace(report.Error))
             text.Append("- Error: ").AppendLine(report.Error);
+        if (report.AuthorityUnavailableReason is { } reason)
+            text.Append("- Authority unavailable: ").AppendLine(reason);
 
         text.AppendLine();
         text.AppendLine("## Refs by class");

@@ -939,10 +939,12 @@ internal sealed class BranchRetentionBoundary(
         HashSet<string> ReviewShas,
         IReadOnlyDictionary<string, string> RunTaskKeys,
         IReadOnlyDictionary<string, TaskInfo> PendingCompletedDeliveries,
-        bool Available = true)
+        string? AuthorityUnavailableReason = null)
     {
-        internal static readonly Snapshot Unavailable = new([], [], [], [], [], [],
-            new Dictionary<string, string>(), new Dictionary<string, TaskInfo>(), false);
+        internal bool Available => AuthorityUnavailableReason is null;
+
+        internal static Snapshot Unavailable(string reason) => new([], [], [], [], [], [],
+            new Dictionary<string, string>(), new Dictionary<string, TaskInfo>(), reason);
 
         internal string? TaskKeyFor(string branch)
             => BranchRetentionPolicy.ResultRunId(branch) is { } runId
@@ -980,19 +982,24 @@ internal sealed class BranchRetentionBoundary(
     {
         try
         {
-            if (tasks is null || attempts is null || configuration is null
-                || configuration["TaskRepository"] is not { Length: > 0 } workspace
-                || !Directory.Exists(workspace) || attempts.RecoverySource is not null
-                || TaskServerPlaneProxy.IsConfigured(configuration))
-                return Snapshot.Unavailable;
+            if (tasks is null || attempts is null || configuration is null)
+                return Snapshot.Unavailable("Local task or attempt authority is not configured.");
+            if (configuration["TaskRepository"] is not { Length: > 0 } workspace || !Directory.Exists(workspace))
+                return Snapshot.Unavailable("Task workspace is unavailable.");
+            if (attempts.RecoverySource is { } recovery)
+                return Snapshot.Unavailable($"Attempt authority recovered from {recovery}.");
+            if (TaskServerPlaneProxy.IsConfigured(configuration))
+                return Snapshot.Unavailable("Task Server owns task and attempt authority.");
 
             var watchPaths = tasks.GetWatchPaths()
                 .Where(path => string.Equals(path.Name, project, StringComparison.OrdinalIgnoreCase)
                     || WatchPathComparison.PathsEqual(
                         string.IsNullOrWhiteSpace(path.RepositoryPath) ? path.RootPath : path.RepositoryPath, root))
                 .ToList();
-            if (watchPaths.Count == 0 || watchPaths.Any(path => !Directory.Exists(path.Path)))
-                return Snapshot.Unavailable;
+            if (watchPaths.Count == 0)
+                return Snapshot.Unavailable($"No card index watch path for {project}.");
+            if (watchPaths.FirstOrDefault(path => !Directory.Exists(path.Path)) is { } missingPath)
+                return Snapshot.Unavailable($"Card index watch path is missing: {missingPath.Path}.");
 
             var projects = watchPaths.Select(path => path.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var cards = tasks.ScanAllJobsWithArchiveForBackgroundIndex()
@@ -1036,7 +1043,8 @@ internal sealed class BranchRetentionBoundary(
                 }
 
                 if (card.State == TaskStates.Archive) continue;
-                if (!Directory.Exists(card.FolderPath)) return snapshot with { Available = false };
+                if (!Directory.Exists(card.FolderPath))
+                    return snapshot with { AuthorityUnavailableReason = $"Missing card folder for {card.Key ?? card.TaskKey}." };
 
                 var continuation = ReadCardRecord(
                     Path.Combine(card.FolderPath, ContinuationBaseStore.FileName),
@@ -1064,9 +1072,24 @@ internal sealed class BranchRetentionBoundary(
                 if (review.State is not (AttemptLifecycleState.Pending or AttemptLifecycleState.Leased)
                     && review.PendingInfrastructureRetryAt is null)
                     continue;
-                var subject = review.AttemptId is { } id ? attempts.GetReview(id)?.Subject : null;
+                ReviewSubjectDto? subject;
+                try
+                {
+                    subject = review.AttemptId is { } id ? attempts.GetReview(id)?.Subject : null;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogWarning(ex, "Branch retention review subject could not be read for {AttemptId}", review.AttemptId);
+                    return snapshot with
+                    {
+                        AuthorityUnavailableReason = $"Unreadable pending-review subject for attempt {review.AttemptId}.",
+                    };
+                }
                 if (subject is null || !ReviewSubjectStore.IsValidResultSha(subject.ExpectedResultSha))
-                    return snapshot with { Available = false };
+                    return snapshot with
+                    {
+                        AuthorityUnavailableReason = $"Unreadable pending-review subject for attempt {review.AttemptId}.",
+                    };
                 AddRef(snapshot.ReviewRefs, subject.ResultRef);
                 snapshot.ReviewShas.Add(subject.ExpectedResultSha);
             }
@@ -1098,24 +1121,29 @@ internal sealed class BranchRetentionBoundary(
 
             // A move can hide a sidecar at its former path or make an archived
             // card live again while the attempt snapshot stays unchanged.
-            var available = ArchiveIndexComplete(workspace, attempts)
-                && CardIndexMatches(watchPaths, cards)
-                && ReferenceEquals(board, attempts.ReadBoardAuthoritySnapshot());
-            return snapshot with { Available = available };
+            var reason = ArchiveIndexUnavailableReason(workspace, attempts)
+                ?? CardIndexUnavailableReason(watchPaths, cards);
+            // Every committed ownership change advances this version, including
+            // changes that are reversed during collection. Board snapshots also
+            // publish heartbeat and log receipt writes, which leave ref ownership
+            // and the pending-delivery decision unchanged.
+            if (reason is null && board.BranchRetentionVersion != attempts.ReadBoardAuthoritySnapshot().BranchRetentionVersion)
+                reason = "Board snapshot changed during collection.";
+            return snapshot with { AuthorityUnavailableReason = reason };
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger.LogWarning(ex, "Branch retention authority could not be read for {Project}", project);
-            return Snapshot.Unavailable;
+            return Snapshot.Unavailable($"Authority read failed: {ex.Message}");
         }
     }
 
-    private static bool CardIndexMatches(IReadOnlyList<WatchPathEntry> paths, IReadOnlyList<TaskInfo> cards)
+    private static string? CardIndexUnavailableReason(IReadOnlyList<WatchPathEntry> paths, IReadOnlyList<TaskInfo> cards)
     {
         var folders = new HashSet<string>(FileSystemPathComparer.Instance);
         foreach (var path in paths)
         {
-            if (!Directory.Exists(path.Path)) return false;
+            if (!Directory.Exists(path.Path)) return $"Card index watch path is missing: {path.Path}.";
             var flat = TaskStorageLayout.EnumerateJobDirs(path.Path).ToList();
             var expected = flat.Count > 0
                 ? flat
@@ -1126,13 +1154,18 @@ internal sealed class BranchRetentionBoundary(
             folders.UnionWith(expected);
         }
 
-        if (!folders.SetEquals(cards.Select(card => card.FolderPath))) return false;
-        return cards.All(card =>
+        foreach (var card in cards)
         {
+            if (!folders.Contains(card.FolderPath))
+                return $"Card index folder differs for {card.Key ?? card.TaskKey}: {card.FolderPath}.";
             var taskJson = new FileInfo(Path.Combine(card.FolderPath, "task.json"));
-            return taskJson.Exists && taskJson.Length == card.TaskJsonLength
-                && taskJson.LastWriteTimeUtc.Ticks == card.TaskJsonWriteTicks;
-        });
+            if (!taskJson.Exists || taskJson.Length != card.TaskJsonLength
+                || taskJson.LastWriteTimeUtc.Ticks != card.TaskJsonWriteTicks)
+                return $"Card index task.json differs for {card.Key ?? card.TaskKey}: {taskJson.FullName}.";
+        }
+        var indexedFolders = cards.Select(card => card.FolderPath).ToHashSet(FileSystemPathComparer.Instance);
+        var unindexed = folders.FirstOrDefault(folder => !indexedFolders.Contains(folder));
+        return unindexed is null ? null : $"Card index is missing folder {unindexed}.";
     }
 
     private static T? ReadCardRecord<T>(string path, Func<T?> read) where T : class
@@ -1144,16 +1177,20 @@ internal sealed class BranchRetentionBoundary(
         return read() ?? throw new InvalidDataException($"Branch retention could not read {path}.");
     }
 
-    private static bool ArchiveIndexComplete(string workspace, AttemptAuthorityService attempts)
+    private static string? ArchiveIndexUnavailableReason(string workspace, AttemptAuthorityService attempts)
     {
         var metadata = Path.GetDirectoryName(Path.Combine(workspace, AttemptAuthorityService.RelativePath))!;
         string[] shards;
         try { shards = Directory.GetFiles(metadata, "attempt-authority.archive-*.json*"); }
-        catch (DirectoryNotFoundException) { return attempts.WarmArchiveIndex() == 0; }
+        catch (DirectoryNotFoundException) { shards = []; }
         // The index can serve partial history after an unreadable shard. That
         // is useful for display, but an incomplete index cannot authorize GC.
-        return !shards.Any(path => path.Contains(".json.corrupt-", StringComparison.Ordinal))
-            && attempts.WarmArchiveIndex() == shards.Count(path => path.EndsWith(".json", StringComparison.Ordinal));
+        var loaded = attempts.WarmArchiveIndex();
+        var onDisk = shards.Count(path => path.EndsWith(".json", StringComparison.Ordinal));
+        var corrupt = shards.FirstOrDefault(path => path.Contains(".json.corrupt-", StringComparison.Ordinal));
+        if (corrupt is not null)
+            return $"Archive index incomplete: {loaded} shards loaded, {onDisk} shard files on disk, quarantined shard {corrupt}.";
+        return loaded == onDisk ? null : $"Archive index incomplete: {loaded} shards loaded, {onDisk} shard files on disk.";
     }
 
     private static void AddRef(HashSet<string> refs, string? value)
@@ -1173,7 +1210,8 @@ internal sealed class BranchRetentionBoundary(
         return branch;
     }
 
-    internal sealed record Deletion(string Branch, bool Deleted, BranchRetentionDecision? KeepDecision, string? Reason);
+    internal sealed record Deletion(string Branch, bool Deleted, BranchRetentionDecision? KeepDecision, string? Reason,
+        string? AuthorityUnavailableReason = null);
 
     internal IReadOnlyList<Deletion> DeleteAtTip(
         string project,
@@ -1201,7 +1239,8 @@ internal sealed class BranchRetentionBoundary(
                 if (protection is null && checkedOut.Contains(candidate.Branch))
                     protection = BranchRetentionDecision.CheckedOut;
                 if (protection is { } keep)
-                    outcomes.Add(new Deletion(candidate.Branch, false, keep, BranchRetentionPolicy.ReasonFor(keep)));
+                    outcomes.Add(new Deletion(candidate.Branch, false, keep, BranchRetentionPolicy.ReasonFor(keep),
+                        authority.AuthorityUnavailableReason));
                 else if (sweepRefusal?.Invoke(authority, candidate.Branch) is { } reason)
                     outcomes.Add(new Deletion(candidate.Branch, false, null, reason));
                 else if (dryRun)
