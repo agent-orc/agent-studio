@@ -20,7 +20,8 @@ public static class RunTargetComposeFile
 {
     private static readonly JsonSerializerOptions Quote = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
-    public static string App(RunTargetEnvironmentSpec spec, string appKey, string revision, string secretDirectory)
+    public static string App(RunTargetEnvironmentSpec spec, string appKey, string revision, string secretDirectory,
+        bool restartOnDaemonStartup = false)
     {
         var project = appKey + "-" + revision;
         var text = new StringBuilder();
@@ -29,9 +30,9 @@ public static class RunTargetComposeFile
         text.Append("services:\n  app:\n");
         text.Append("    image: ").Append(Literal(spec.Artifact!)).Append('\n');
         text.Append("    container_name: ").Append(Q(project)).Append('\n');
-        // Docker restarts a crash a few times; the host agent then takes over
-        // with its own backoff and reports a crash loop (RunTargetCrashPolicy).
-        text.Append("    restart: \"on-failure:3\"\n");
+        // Docker restarts ordinary apps a few times before host crash supervision takes over.
+        // Previews use Docker supervision for their bounded lifetime, including after a daemon restart.
+        text.Append(restartOnDaemonStartup ? "    restart: \"unless-stopped\"\n" : "    restart: \"on-failure:3\"\n");
         text.Append("    cpus: ").Append(spec.Resources.Cpus.ToString("0.0#", CultureInfo.InvariantCulture)).Append('\n');
         text.Append("    mem_limit: \"").Append(spec.Resources.MemoryMb).Append("m\"\n");
         text.Append("    memswap_limit: \"").Append(spec.Resources.MemoryMb).Append("m\"\n");

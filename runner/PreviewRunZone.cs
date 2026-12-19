@@ -16,4 +16,5 @@ public sealed record PreviewRunZoneJob(string Project, string CardKey, string So
     string? ArtifactPath, string? Dockerfile, IReadOnlyList<string> BuildCommands,
     IReadOnlyList<string> SecretRefs, int ContainerPort);
 
+/// <summary>A healthy preview can omit the PNG when host browser capture is unavailable.</summary>
 public sealed record PreviewRunZoneResult(bool Healthy, byte[]? ScreenshotPng);
