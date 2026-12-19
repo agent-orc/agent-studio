@@ -198,11 +198,11 @@ public sealed partial class AttemptAuthorityService
     private readonly object _archiveIndexBuildGate = new();
     private IReadOnlyDictionary<string, ArchiveIndexEntry>? _archiveIndexFromDisk;
     private static readonly TimeSpan ArchiveIndexRetryDelay = TimeSpan.FromMinutes(5);
-    private readonly Dictionary<string, DateTime> _archiveIndexFailedShards = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _archiveIndexReportedShards = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DateTime> _archiveIndexFailedShards = new(FileSystemPathComparer.Instance);
+    private readonly HashSet<string> _archiveIndexReportedShards = new(FileSystemPathComparer.Instance);
     private long _archiveIndexNextRetryTicks = long.MaxValue;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, ArchiveIndexEntry> _archiveWrites =
-        new(StringComparer.OrdinalIgnoreCase);
+        new(FileSystemPathComparer.Instance);
 
     /// <summary>
     /// Latest UTC time of a ReviewAttempt claim that can no longer be deferred:
@@ -304,7 +304,7 @@ public sealed partial class AttemptAuthorityService
             StringComparer.OrdinalIgnoreCase);
         _archiveShardCache = new ByteBudgetLruCache<CachedArchiveShard>(
             ArchiveCacheBudget(configuration, ArchiveShardCacheBytesKey, DefaultArchiveShardCacheBytes),
-            StringComparer.OrdinalIgnoreCase,
+            FileSystemPathComparer.Instance,
             () => _utcNow().Ticks);
         _subjectCache = new ByteBudgetLruCache<ReviewSubjectPayload>(
             ArchiveCacheBudget(configuration, SubjectCacheBytesKey, DefaultSubjectCacheBytes),
@@ -4554,6 +4554,59 @@ public sealed partial class AttemptAuthorityService
     /// </summary>
     public int WarmArchiveIndex() => ArchiveIndex("warmup").Count;
 
+    internal IReadOnlyList<string> GetIndexedArchiveShardPaths()
+    {
+        lock (_archiveIndexBuildGate)
+            return ArchiveIndex("branch-retention").Keys.ToArray();
+    }
+
+    /// <summary>
+    /// Expires shards together with their process-local index and read caches.
+    /// Wait for a running index build before taking the authority gate, so
+    /// warmup does not block unrelated lease and report writes.
+    /// </summary>
+    internal int DeleteExpiredArchiveShards(DateTimeOffset cutoff)
+    {
+        var directory = Path.GetDirectoryName(_path);
+        if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory)) return 0;
+
+        lock (_archiveIndexBuildGate)
+        lock (_gate)
+        {
+            var deleted = 0;
+            foreach (var path in Directory.EnumerateFiles(directory, ArchiveFilePattern))
+            {
+                if (File.GetLastWriteTimeUtc(path) >= cutoff.UtcDateTime) continue;
+
+                lock (_archiveShardLoadGate)
+                {
+                    File.Delete(path);
+                    if (_archiveIndexFromDisk is { } fromDisk && fromDisk.ContainsKey(path))
+                    {
+                        var remaining = new Dictionary<string, ArchiveIndexEntry>(fromDisk, FileSystemPathComparer.Instance);
+                        remaining.Remove(path);
+                        Volatile.Write(ref _archiveIndexFromDisk, remaining);
+                    }
+                    _archiveWrites.TryRemove(path, out _);
+                    Interlocked.Increment(ref _archiveWritesVersion);
+                    Volatile.Write(ref _mergedArchiveIndex, null);
+                    _archiveIndexFailedShards.Remove(path);
+                    _archiveIndexReportedShards.Remove(path);
+                    UpdateArchiveIndexRetryTime();
+                    InvalidateArchiveShard(path);
+                    // A sweep collecting ownership across expiry must retry
+                    // against the new archive contents.
+                    Volatile.Write(ref _boardSnapshot, _boardSnapshot with
+                    {
+                        BranchRetentionVersion = _boardSnapshot.BranchRetentionVersion + 1,
+                    });
+                    deleted++;
+                }
+            }
+            return deleted;
+        }
+    }
+
     private IReadOnlyDictionary<string, ArchiveIndexEntry> ArchiveIndex(
         string trigger = "history-read", bool allowBuild = true, bool waitForBuild = true)
     {
@@ -4595,8 +4648,8 @@ public sealed partial class AttemptAuthorityService
         IReadOnlyDictionary<string, ArchiveIndexEntry>? previous)
     {
         var index = previous is null
-            ? new Dictionary<string, ArchiveIndexEntry>(StringComparer.OrdinalIgnoreCase)
-            : new Dictionary<string, ArchiveIndexEntry>(previous, StringComparer.OrdinalIgnoreCase);
+            ? new Dictionary<string, ArchiveIndexEntry>(FileSystemPathComparer.Instance)
+            : new Dictionary<string, ArchiveIndexEntry>(previous, FileSystemPathComparer.Instance);
         if (_path is null)
             return index;
         var directory = Path.GetDirectoryName(_path);
@@ -4629,11 +4682,16 @@ public sealed partial class AttemptAuthorityService
                         path, ex.Message);
             }
         }
+        UpdateArchiveIndexRetryTime();
+        return index;
+    }
+
+    private void UpdateArchiveIndexRetryTime()
+    {
         Volatile.Write(ref _archiveIndexNextRetryTicks,
             _archiveIndexFailedShards.Count == 0
                 ? long.MaxValue
                 : _archiveIndexFailedShards.Values.Min().Ticks);
-        return index;
     }
 
     private static ArchiveIndexEntry IndexArchive(AuthorityArchive archive)

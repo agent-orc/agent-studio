@@ -580,7 +580,7 @@ public sealed class BranchSweepServiceBareRemoteTests : IDisposable
         Assert.Equal(TaskStates.Completed, candidate.TaskState);
         Assert.Equal(expected.ToString(), candidate.Decision);
         Assert.Equal(expected == BranchRetentionDecision.AuthorityUnavailable
-            ? "Archive index incomplete: 0 shards loaded, 1 shard files on disk."
+            ? $"Archive index incomplete: shard {Path.Combine(workspace, ".metadata", "attempt-authority.archive-broken.json")} is not indexed."
             : null, report.AuthorityUnavailableReason);
         Assert.False(candidate.Eligible);
         Assert.Contains(result, RemoteBranches(fixture.Bare));
@@ -607,7 +607,9 @@ public sealed class BranchSweepServiceBareRemoteTests : IDisposable
             var shard = Directory.GetFiles(Path.Combine(workspace, ".metadata"), "attempt-authority.archive-*.json").Single();
             File.Copy(shard, shard + ".bak");
         }
-        var expected = unavailable ? "Archive index incomplete: 0 shards loaded, 1 shard files on disk." : null;
+        var expected = unavailable
+            ? $"Archive index incomplete: shard {Path.Combine(workspace, ".metadata", "attempt-authority.archive-broken.json")} is not indexed."
+            : null;
         var store = new BranchSweepReportStore(fixture.Configuration, NullLogger<BranchSweepReportStore>.Instance);
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
