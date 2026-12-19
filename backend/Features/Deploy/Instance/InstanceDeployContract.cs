@@ -85,6 +85,7 @@ public sealed record InstanceDeployRun
     public string? Outcome { get; init; }
     public string? Message { get; init; }
     public string? ReportedBy { get; init; }
+    public bool HistoryRecordPending { get; init; }
     /// <summary>True for the run recorded from the version route on first start (AGT-3879 item 4).</summary>
     public bool FromVersionRoute { get; init; }
     public List<InstanceDeployStep> Steps { get; init; } = [];

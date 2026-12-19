@@ -1,4 +1,5 @@
 import { test, expect, Page } from '@playwright/test';
+import { selectWorkspaceSettingsSection } from '../helpers/studio-nav';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
@@ -98,7 +99,7 @@ test.describe('Task Server settings section', () => {
       }) });
     });
     await page.getByTestId('studio-nav-settings').click();
-    await page.getByTestId('workspace-settings-rail-task-server').click();
+    await selectWorkspaceSettingsSection(page, 'security', 'task-server');
     await expect(page.getByTestId('task-server-querying')).toBeVisible();
     await expect(page.getByTestId('task-server-unavailable')).toHaveCount(0);
     await page.screenshot({ path: join(SHOT_DIR, 'task-server-querying.png') });
@@ -109,18 +110,18 @@ test.describe('Task Server settings section', () => {
     await page.screenshot({ path: join(SHOT_DIR, 'task-server-statistics-pending.png') });
   });
 
-  test('rail + overview expose the Task Server section', async ({ page }) => {
+  test('Security and T2 exposes the Task Server section', async ({ page }) => {
     await page.getByTestId('studio-nav-settings').click();
     await expect(settingsHome(page)).toBeVisible();
+    await page.getByTestId('workspace-settings-group-security').click();
     await expect(page.getByTestId('workspace-settings-rail-task-server')).toBeVisible();
     await expect(page.getByTestId('workspace-settings-rail-task-server')).toContainText('Task Server');
-    await expect(page.getByTestId('workspace-settings-card-task-server')).toBeVisible();
   });
 
   test('section renders connection, store, evidence, clients, and management', async ({ page }) => {
     await page.getByTestId('studio-nav-settings').click();
     await dismissDevErrorDialog(page);
-    await page.getByTestId('workspace-settings-rail-task-server').click();
+    await selectWorkspaceSettingsSection(page, 'security', 'task-server');
 
     await expect(page.getByTestId('workspace-task-server-overlay')).toBeVisible();
     await expect(page.getByTestId('task-server-panel')).toBeVisible();
@@ -213,7 +214,7 @@ test.describe('Task Server settings section', () => {
 
     await expect(page.getByTestId('auth-gate')).toBeVisible({ timeout: 5_000 });
     await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
   });
 
   test('renders on the light theme too (R5)', async ({ page }) => {

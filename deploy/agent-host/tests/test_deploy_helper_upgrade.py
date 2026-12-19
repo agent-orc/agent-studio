@@ -16,6 +16,7 @@ class DeployHelperUpgradeTests(unittest.TestCase):
             checkout = root / 'release'
             (checkout / 'scripts').mkdir(parents=True)
             shutil.copytree(ROOT / 'deploy/agent-host', checkout / 'deploy/agent-host')
+            shutil.copytree(ROOT / 'deploy/agy', checkout / 'deploy/agy')
             host = root / 'host'
             installed = host / 'usr/local/sbin/agent-runner-deploy'
             installed.parent.mkdir(parents=True)
@@ -36,7 +37,11 @@ class DeployHelperUpgradeTests(unittest.TestCase):
             script.write_text(source)
             result = subprocess.run(['bash', str(script), '--apply'], text=True, capture_output=True,
                                     env={**os.environ, 'PATH': f'{fake_bin}:' + os.environ['PATH']})
+            pin = host / 'etc/agent-host/agy-release.json'
+            drop_in = host / 'etc/systemd/system/agent-runner-review.service.d/30-agent-runner-agy.conf'
             if reject_final_policy:
+                self.assertFalse(pin.exists())
+                self.assertFalse(drop_in.exists())
                 self.assertNotEqual(0, result.returncode)
                 self.assertEqual('old helper without update-clis', installed.read_text())
                 self.assertEqual('old sudo policy', policy.read_text())
@@ -44,7 +49,9 @@ class DeployHelperUpgradeTests(unittest.TestCase):
             else:
                 self.assertEqual(0, result.returncode, result.stderr)
                 self.assertIn('update-clis', installed.read_text())
-                self.assertIn('update-clis 0.177.4 2.1.332', policy.read_text())
+                self.assertIn('update-clis 0.177.4 2.1.332 agy=1.5.30', policy.read_text())
+                self.assertEqual((ROOT / 'deploy/agy/agy-release.json').read_bytes(), pin.read_bytes())
+                self.assertIn('AGY_CLI_DISABLE_AUTO_UPDATE=true', drop_in.read_text())
                 self.assertEqual(0o440, policy.stat().st_mode & 0o777)
                 rollback = next((host / 'var/backups/agent-runner-deploy').glob('*/rollback.sh'))
                 self.assertEqual(0o600, rollback.stat().st_mode & 0o777)

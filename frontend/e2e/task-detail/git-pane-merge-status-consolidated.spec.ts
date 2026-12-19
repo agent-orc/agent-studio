@@ -1,5 +1,6 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
 import * as path from 'path';
+import { openPane } from '../helpers/task-panes';
 
 /**
  * Task-Review merge-status de-duplication (UI-feedback 2026-07-09).
@@ -162,6 +163,7 @@ test.describe('Task-Review merge-status shown once', () => {
   test('git pane shows the landed ladder once, without the develop pill or membership chip', async ({ page }) => {
     await installRoutes(page);
     await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
+    await openPane(page, 'changes');
     await expect(page.getByTestId('pane-git')).toBeVisible({ timeout: 10_000 });
 
     // The single on-develop status line survives — and, crucially for a

@@ -20,7 +20,8 @@ Cmnd_Alias AGENT_RUNNER_DEPLOY = \
     /usr/local/sbin/agent-runner-deploy drain, \
     /usr/local/sbin/agent-runner-deploy restart-review, \
     /usr/local/sbin/agent-runner-deploy verify-completions, \
-    /usr/local/sbin/agent-runner-deploy update-clis 0.177.4 2.1.332
+    /usr/local/sbin/agent-runner-deploy update-clis 0.177.4 2.1.332, \
+    /usr/local/sbin/agent-runner-deploy update-clis 0.177.4 2.1.332 agy=1.5.30
 
 Cmnd_Alias AGENT_RUNNER_RESULTS = /usr/local/sbin/agent-runner-deploy chown-results
 

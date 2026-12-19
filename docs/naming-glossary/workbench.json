@@ -155,5 +155,14 @@
       ]
     }
   ],
-  "key": "AGT-W3492"
+  "key": "AGT-W3492",
+  "tags": [
+    "dossiers-and-documentation",
+    "migration",
+    "architecture",
+    "decision",
+    "docs",
+    "guideline"
+  ],
+  "taggingStatus": "tagged"
 }

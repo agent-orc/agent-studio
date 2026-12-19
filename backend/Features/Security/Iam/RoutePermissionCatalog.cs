@@ -304,6 +304,7 @@ public static class RoutePermissionCatalog
         Add("R", IamPermissions.WorkspaceRead, "/api/deploy/matrix", "/api/deploy/cards");
         // AGT-4785: the product-state read names its project in the query and checks access to it.
         AddProjectChecked("R", IamPermissions.ProjectRead, "/api/product-state");
+        Add("POST", IamPermissions.ProjectRunsOperate, "/api/projects/{}/deploy/records");
         const string records = AgentStudio.Deploy.DeployRecordEndpoints.Path;
         Add("GET", IamPermissions.WorkspaceOperate, records);
         foreach (var path in new[] { records, records + "/import" })
@@ -333,9 +334,13 @@ public static class RoutePermissionCatalog
             "/api/projects/{}/deploy/release-pages", "/api/projects/{}/deploy/release-pages/{}",
             "/api/projects/{}/deploy/release-pages/{}/changelog", "/api/projects/{}/deploy/changelog",
             "/api/projects/{}/deploy/runbooks", "/api/projects/{}/deploy/runbooks/runs",
-            "/api/projects/{}/deploy/runbooks/runs/{}", "/api/projects/{}/deploy/runbooks/runs/{}/log");
+            "/api/projects/{}/deploy/runbooks/runs/{}", "/api/projects/{}/deploy/runbooks/runs/{}/log",
+            "/api/projects/{}/deploy/release-knowledge", "/api/projects/{}/deploy/settings");
+        Add("PUT", IamPermissions.WorkspaceAdminister, "/api/projects/{}/deploy/settings");
         // Release notes are product copy, written like project documentation.
         Add("PUT", IamPermissions.ProjectDocsWrite, "/api/projects/{}/deploy/releases/{}/notes/{}");
+        // AGT-5140: the deploy knowledge file is project documentation in the repository.
+        Add("PUT", IamPermissions.ProjectDocsWrite, "/api/projects/{}/deploy/release-knowledge");
         Environment("POST", IamPermissions.EnvironmentDeploy,
             "/api/projects/{}/deploy/environments/{}/runbooks/{}/runs", null, "environmentId");
         Environment("POST", IamPermissions.EnvironmentProductionDeployApprove,
@@ -371,6 +376,8 @@ public static class RoutePermissionCatalog
         // configuration and is reserved to a project administrator.
         Add("POST", IamPermissions.Anonymous,
             "/api/telemetry/otlp/v1/metrics", "/api/telemetry/otlp/v1/logs", "/api/telemetry/otlp/v1/traces");
+        Add("*", IamPermissions.WorkspaceAdminister, "/api/telemetry/collectors",
+            "/api/telemetry/collectors/{}/credential", "/api/telemetry/collectors/{}/namespaces/{}");
         Add("R", IamPermissions.ProjectRead, "/api/projects/{}/environments/{}/telemetry/**");
         Add("W", IamPermissions.ProjectSettingsWrite,
             "/api/projects/{}/environments/{}/telemetry/tokens",
@@ -512,6 +519,14 @@ public static class RoutePermissionCatalog
             "/api/runner/workbench:{}/{}/orchestrator-chat/turns/**",
             "/api/runner/project:{}/orchestrator-chat/follow-ups/**", "/api/runner/task:{}/{}/orchestrator-chat/follow-ups/**",
             "/api/runner/workbench:{}/{}/orchestrator-chat/follow-ups/**",
+            "/api/runner/project:{}/orchestrator-chat/recipient", "/api/runner/task:{}/{}/orchestrator-chat/recipient",
+            "/api/runner/workbench:{}/{}/orchestrator-chat/recipient",
+            // CH-7: chat proposals and the /bug directive; the handler also
+            // checks the permission of the board route each action runs through.
+            "/api/runner/project:{}/orchestrator-chat/proposals/**", "/api/runner/task:{}/{}/orchestrator-chat/proposals/**",
+            "/api/runner/workbench:{}/{}/orchestrator-chat/proposals/**",
+            "/api/runner/project:{}/orchestrator-chat/actions", "/api/runner/task:{}/{}/orchestrator-chat/actions",
+            "/api/runner/workbench:{}/{}/orchestrator-chat/actions",
             "/api/orchestrator/**");
 
         // --- Cards ---------------------------------------------------------

@@ -381,6 +381,18 @@ with a Ready card and failed cached preflights on all eligible coding hosts.
 The notice gives the host names, first failure time and Git rejection. A
 ready preflight on an eligible host clears the notice on the next Watcher sweep.
 
+On a networked installation, the server checkout sweep runs at startup and once
+per minute. It fast-forwards to the published integration branch when Git can
+preserve the working tree edits. It can also move a clean checkout when Git
+proves that its local changes already exist on origin.
+`GET /api/admin/git-telemetry` includes current checkout warnings in its
+existing `warnings` array. The operator Attention list shows the same warnings
+as `server-checkout.behind` notices, scoped to the project. A divergence or
+failed sync is visible after the sweep. An ahead-only checkout warns when its
+oldest unpublished commit is more than one hour old. Both views include the
+repository path, local commit count, and oldest commit age where Git can read
+them. The notice clears when the checkout follows origin.
+
 Send `POST /api/operator/attention/dismiss` with a group of current IDs and
 a written reason, for example `{"ids":["<occurrence-id>"],"reason":"Tracked in the handover"}`.
 The handler checks run-operation permission for every affected project.

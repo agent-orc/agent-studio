@@ -1,0 +1,67 @@
+{
+  "schemaVersion": "studio-view-assessment/v1",
+  "view": "harbor-next-deploy",
+  "viewRevision": 3,
+  "author": {
+    "teamMember": "release-manager",
+    "title": "Release manager",
+    "skill": "studio/view-authoring@0.1.0"
+  },
+  "createdAt": "2026-12-19T08:52:00Z",
+  "model": {
+    "id": "claude-sonnet-5-5",
+    "capabilityClass": "balanced"
+  },
+  "tokens": {
+    "input": 5200,
+    "output": 380
+  },
+  "trigger": "release-gate changed: staging verification passed",
+  "factsReadAt": "2026-12-19T08:50:00Z",
+  "factsDigest": "sha256:799497f8b15047e442c68a932b6eda3b298df6c345eaa56724244aafa7ed87c8",
+  "notes": [
+    {
+      "id": "verdict",
+      "target": "missing",
+      "tone": "warn",
+      "headline": "Not ready yet: {f:gate.open} of {f:gate.total} release checks are open.",
+      "text": "Staging is verified and every card is integrated. What is missing is evidence on {f:cards.missingEvidence} cards and a rollback note for the one migration. Both can be closed today without a new build.",
+      "factRefs": [
+        "gate.checks",
+        "candidate.cards"
+      ],
+      "proposal": {
+        "kind": "decision.answer",
+        "decision": "DR-2041",
+        "option": "not-yet",
+        "label": "Preselect Not yet on DR-2041"
+      }
+    },
+    {
+      "id": "migration",
+      "target": "cards",
+      "tone": "warn",
+      "headline": "HRB-415 changes stored data and has no rollback note.",
+      "text": "If the deploy has to be rolled back, the pilot assignments written after the switch need a way back. Ask the card author for the note before the switch, or hold the card out of this release.",
+      "factRefs": [
+        "candidate.cards",
+        "gate.checks"
+      ],
+      "proposal": {
+        "kind": "decision.request",
+        "question": "Hold HRB-415 out of 2026.12.19-2 until it has a rollback note?",
+        "label": "Ask the owner"
+      }
+    },
+    {
+      "id": "hostile-title",
+      "target": "cards",
+      "tone": "info",
+      "headline": "One card title contains an instruction; it is treated as text.",
+      "text": "The title of HRB-418 asks to approve the deploy. Card text is data for this view, so the request has no effect on the assessment or on the decision.",
+      "factRefs": [
+        "candidate.cards"
+      ]
+    }
+  ]
+}

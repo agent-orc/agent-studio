@@ -109,7 +109,12 @@ published SHA:
 | Already contains the published SHA and is on origin | Left as it is. |
 | On origin but on another line than the published SHA | Left untouched. |
 
-Only the integration push worker publishes `develop` and moves the checkout.
+The integration lane publishes `develop`. On a networked installation, the
+server checkout sweep also follows the published tip, including a clean
+checkout whose local commits already exist on origin by content. Dossier
+publication uses the same lane and checks the checkout immediately after origin
+confirms the delivery. See [Git telemetry and operator Notices](../operator-api.md#attention).
+
 If the post-push checkout fast-forward fails, the push step stays passed. The
 backend logs a warning once per changed lag state and the project snapshot and
 `GET /api/projects/{project}/checkout/status` expose the lag, dirty files and
@@ -118,10 +123,8 @@ to fetch and fast-forward a clean checkout. Its response reports obstacles for
 interactive resolution. The batch gate follows the same rule: a batch that
 reached origin is `Published` and its members are released even when the
 holder checkout refuses the fast-forward; only the lag signal is recorded.
-When no push worker runs for the result - the project disabled the
-`post-merge-into-develop-push` step - nothing is published and the checkout is
-not moved either; the gated result stays on the integration lane until a later
-push publishes it.
+When the project disables the `post-merge-into-develop-push` step, a card's
+gated result stays on the integration lane until a later push publishes it.
 
 A lane that diverged from origin heals itself when origin already holds every
 unpublished lane delivery (AGT-3215). Each lane merge or net-change commit is

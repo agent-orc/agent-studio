@@ -1,0 +1,195 @@
+<header class="td-header" data-testid="task-header">
+  <div class="td-header__top">
+    <div class="td-header__nav">
+      <button type="button" class="td-btn" data-testid="task-header-back" (click)="back.emit()">
+        <span aria-hidden="true">←</span> Taskboard
+      </button>
+      @if (toolbar(); as bar) {
+        <div class="td-pager" role="group" aria-label="Lane pager" data-testid="task-header-pager">
+          <button type="button" class="td-pager__step" data-testid="studio-task-prev"
+                  aria-label="Previous task in lane" [cacTooltip]="'Previous task in lane (k)'"
+                  (click)="previousTask.emit()">‹</button>
+          @if (bar.pager.total > 0) {
+            <span class="td-pager__position" data-testid="studio-task-pager-position"
+                  aria-live="polite">{{ bar.pager.position > 0 ? bar.pager.position : '—' }} / {{ bar.pager.total }}</span>
+          }
+          <button type="button" class="td-pager__step" data-testid="studio-task-next"
+                  aria-label="Next task in lane" [cacTooltip]="'Next task in lane (j)'"
+                  (click)="nextTask.emit()">›</button>
+        </div>
+        <select class="td-lane-select"
+                [attr.data-lane-tone]="laneTone(bar.pager.laneState)"
+                [value]="bar.pager.laneState"
+                data-testid="studio-lane-select"
+                aria-label="Page through lane"
+                [cacTooltip]="'Select which lane to page through'"
+                (change)="laneChange.emit($event)">
+          @for (lane of bar.laneOptions; track lane.state) {
+            <option [value]="lane.state" [selected]="lane.state === bar.pager.laneState">{{ lane.label }}</option>
+          }
+          @if (!isStandardLane(bar.pager.laneState)) {
+            <option [value]="bar.pager.laneState" [selected]="true">{{ stateLabel(bar.pager.laneState) }}</option>
+          }
+        </select>
+      }
+    </div>
+
+    <div class="td-header__actions">
+      @if (toolbar()?.runActivity; as ra) {
+        <span class="td-header__run-activity" data-testid="studio-run-activity"
+              [attr.data-run-activity-kind]="ra.kind" [cacTooltip]="ra.tooltip">
+          <app-status-indicator [tone]="runActivityTone(ra.kind)" [label]="ra.label" testId="studio-run-activity-state" />
+        </span>
+      }
+      @if (executionLocation(); as execution) {
+        <app-execution-location-badge data-testid="studio-execution-location" [execution]="execution" />
+      }
+      @if (info().attentionHolder; as holder) {
+        <span class="td-chip" data-testid="studio-attention-holder">Attention: {{ holder }}</span>
+      }
+      @if (toolbar()?.triage; as triage) {
+        @if (triage.hasActions) {
+          <div class="td-header__triage" data-testid="studio-triage-panel" data-triage-root [appDecisionFocus]="info()">
+            @if (!phone() && triage.refusal; as refusal) {
+              <app-acceptance-refusal [refusal]="refusal" [job]="info()" [disabled]="mutationsBlocked()" />
+            }
+            @if (triage.refusal?.replacesAccept) {
+              <!-- AGT-3830: the refusal's actions above are the primary; Accept could only be refused again. -->
+            } @else if (triage.primaryId; as primaryId) {
+              <button type="button"
+                      class="td-btn td-btn--primary"
+                      [class.td-btn--git-loading]="triage.awaitingGit"
+                      [attr.data-testid]="'studio-triage-action-' + primaryId"
+                      [attr.data-action-id]="primaryId"
+                      [attr.data-git-loading]="triage.awaitingGit ? 'true' : null"
+                      [disabled]="mutationsBlocked() || triage.awaitingGit || triage.blockedByIntegration || !!triage.blockedByDecision || triage.actingId !== null"
+                      [appPendingButton]="triage.actingId === primaryId"
+                      [pendingLabel]="triage.primaryLabel + '…'"
+                      [cacTooltip]="triage.primaryTooltip"
+                      [attr.aria-keyshortcuts]="primaryShortcut.keys"
+                      [attr.aria-description]="primaryShortcut.description"
+                      (click)="triagePrimary.emit()">
+                @if (triage.awaitingGit) {
+                  <span class="td-btn__skeleton" aria-hidden="true"></span>
+                  <span class="visually-hidden">Checking git status…</span>
+                } @else {
+                  {{ triage.primaryLabel }}
+                }
+              </button>
+            }
+          </div>
+        }
+      }
+      @if (runControl(); as control) {
+        @if (control.disabledReason; as reason) {
+          <!-- A disabled button takes no focus or reliable hover: the reason is text. -->
+          <span class="td-header__run-reason" id="task-header-run-reason"
+                data-testid="task-header-run-disabled-reason">{{ reason }}</span>
+        }
+        <button type="button" class="td-btn"
+                [attr.data-testid]="control.kind === 'run' ? 'task-header-run' : 'task-header-stop'"
+                [attr.aria-describedby]="control.disabledReason ? 'task-header-run-reason' : null"
+                [disabled]="control.busy || !!control.disabledReason || mutationsBlocked()"
+                [cacTooltip]="control.disabledReason ?? (control.kind === 'run' ? 'Start a run with the model in the deck' : 'Stop the running agent')"
+                (click)="onRunControl(control)">
+          <span aria-hidden="true">{{ control.kind === 'run' ? '▶' : '■' }}</span>
+          {{ control.kind === 'run' ? (control.busy ? 'Starting…' : 'Run') : 'Stop' }}
+        </button>
+      }
+      @if (toolbar()?.triage?.hasActions) {
+        <button type="button"
+                class="td-btn td-btn--icon"
+                data-testid="studio-triage-overflow-btn"
+                aria-haspopup="menu"
+                aria-label="More task actions"
+                [attr.aria-expanded]="overflowOpen()"
+                [disabled]="mutationsBlocked()"
+                [cacTooltip]="'More task actions'"
+                (click)="onToggleOverflow($event)">⋯</button>
+        <app-menu
+          [items]="toolbar()!.triage.menuItems"
+          [open]="overflowOpen()"
+          [anchorEl]="overflowAnchor()"
+          placement="below"
+          testIdPrefix="studio-triage-overflow"
+          ariaLabel="Lane actions"
+          [minWidth]="220"
+          (itemClick)="onOverflowItemClick($event)"
+          (closeRequest)="closeOverflow()" />
+      }
+    </div>
+  </div>
+
+  <div class="td-header__title-row">
+    <div class="td-header__identity">
+      @if (editingTitle()) {
+        <input #titleInput class="td-title-edit" type="text" maxlength="200" placeholder="Task title"
+               data-testid="task-header-title-input" aria-label="Task title"
+               [value]="titleDraft()"
+               (input)="titleDraft.set($any($event.target).value)"
+               (keydown.enter)="saveTitle(); $event.stopPropagation()"
+               (keydown.escape)="endTitleEdit(); $event.stopPropagation()"
+               (blur)="saveTitle()" />
+      } @else {
+        <h1 class="td-title" data-testid="studio-view-title">
+          @if (info().key; as taskKey) {
+            <app-copyable-task-key class="td-title__key" variant="detail" [key]="taskKey" testId="task-header-key" />
+          }
+          <button type="button" class="td-title__text" data-testid="task-header-title"
+                  [cacTooltip]="'Click to rename'" (click)="startTitleEdit()">{{ title() }}</button>
+        </h1>
+      }
+      <span class="td-project" data-testid="task-header-project"
+            [style.--project-color]="identity().color">
+        <span class="td-project__disk" aria-hidden="true">{{ identity().initial }}</span>{{ info().projectName }}
+        <app-project-hygiene-badge [projectName]="info().projectName" />
+      </span>
+      @if (modeBadge(); as badge) {
+        <span class="td-chip" data-testid="detail-mode-badge" [attr.data-mode]="badge.mode">
+          <span aria-hidden="true">{{ badge.icon }}</span> {{ badge.label }}
+        </span>
+      }
+    </div>
+
+    <div class="td-header__telemetry" data-testid="task-header-telemetry">
+      @if (model(); as currentModel) {
+        <span class="td-chip td-chip--model">
+          <app-model-level-indicator
+            [model]="currentModel"
+            [cliType]="info().cliType"
+            [thinkingLevel]="thinkingLevel()?.effective ?? null"
+            [thinkingLevelOverride]="(thinkingLevel()?.differsFromDefault || thinkingLevel()?.differsFromConfigured) ?? false"
+            [tooltip]="modelTooltip()"
+            [source]="info().execution?.model ? 'run' : 'explicit'"
+            testId="detail-model-chip"
+            levelTestId="detail-thinking-level" />
+          <app-model-migration-badge
+            [model]="info().model" [cliType]="info().cliType ?? null" [thinkingLevel]="info().thinkingLevel ?? null"
+            [explicit]="info().modelExplicit === true" [jobId]="info().id" [project]="info().projectName"
+            [watchPath]="info().watchPath" [pinMode]="info().pinMode" testId="detail-model-migration" />
+        </span>
+      }
+      @if (pipelineAttempt(); as attempt) {
+        <span class="td-chip td-chip--numeric" data-testid="task-header-attempt">Attempt {{ attempt }}</span>
+      }
+      @if (runDuration(); as duration) {
+        <span class="td-chip td-chip--numeric" data-testid="task-header-duration">Run {{ duration }}</span>
+      }
+      @if (reviewRound(); as budget) {
+        <span class="td-chip td-chip--numeric" data-testid="task-detail-review-round-budget">
+          Review round {{ budget.delivered }} of {{ budget.maximum }}@if (budget.spentBy) { · {{ budget.spentBy }} spent the budget }
+        </span>
+      }
+      @if (usage(); as spent) {
+        <span class="td-chip td-chip--numeric td-chip--inspect" data-testid="task-header-usage" tabindex="0"
+              [attr.aria-label]="spent.label" [appHoverInspector]="usageInspector()">
+          {{ spent.tokens }}@if (spent.cost) { · <strong>{{ spent.cost }}</strong> }
+        </span>
+      }
+      @if (created(); as made) {
+        <span class="td-chip" data-testid="detail-created-at" [cacTooltip]="made.tooltip">{{ made.label }}</span>
+      }
+    </div>
+  </div>
+  <app-remote-dispatch-rejection [execution]="info().executionLocation" />
+</header>

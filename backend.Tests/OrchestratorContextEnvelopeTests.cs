@@ -430,6 +430,26 @@ public sealed class OrchestratorContextEnvelopeTests : IDisposable
     }
 
     [Fact]
+    public async Task TaskServerPersistence_PreservesMemberFieldsInTranscriptReads()
+    {
+        using var handler = new TranscriptHandler();
+        var persistence = new TaskServerOrchestratorChatPersistence(new TestHttpClientFactory(handler));
+
+        var turns = await persistence.ReadAsync("project-a", _watchPath, null, 20, default);
+
+        var turn = Assert.Single(turns);
+        Assert.Equal("member-1", turn.MemberInstanceId);
+        Assert.Equal("@avery", turn.MemberHandle);
+        Assert.Equal("Avery", turn.MemberName);
+        Assert.Equal("Reviewer", turn.MemberRole);
+        Assert.Equal("Review scope", turn.RecipientReason);
+        Assert.Equal("run-1", turn.RunId);
+        Assert.Equal(
+            new OrchestratorChatHandoverDto("member-1", "member-2", "Needs design input", "Reviewed the proposal."),
+            turn.Handover);
+    }
+
+    [Fact]
     public async Task LocalPersistence_RoundTripsProjectAndTaskContextsWithoutHTTP()
     {
         var configuration = new ConfigurationBuilder()
@@ -628,6 +648,43 @@ public sealed class OrchestratorContextEnvelopeTests : IDisposable
             {
                 BaseAddress = new Uri("http://task-server.test"),
             };
+    }
+
+    private sealed class TranscriptHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Assert.Equal(HttpMethod.Get, request.Method);
+            Assert.Equal("/api/v1/orchestrator-contexts/projects/project-a/turns?limit=20",
+                request.RequestUri!.PathAndQuery);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""
+                    {
+                        "context": {},
+                        "turns": [{
+                            "turnId": "member_reply",
+                            "createdAt": "2026-12-15T10:01:00Z",
+                            "role": "orchestrator",
+                            "body": "Member reply",
+                            "memberInstanceId": "member-1",
+                            "memberHandle": "@avery",
+                            "memberName": "Avery",
+                            "memberRole": "Reviewer",
+                            "recipientReason": "Review scope",
+                            "runId": "run-1",
+                            "handover": {
+                                "fromInstanceId": "member-1",
+                                "toInstanceId": "member-2",
+                                "reason": "Needs design input",
+                                "summary": "Reviewed the proposal."
+                            }
+                        }]
+                    }
+                    """),
+            });
+        }
     }
 
     private sealed class LegacyImportHandler : HttpMessageHandler

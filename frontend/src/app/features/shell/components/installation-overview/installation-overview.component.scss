@@ -1,0 +1,93 @@
+:host { display: block; }
+
+.installation {
+  display: grid;
+  gap: var(--studio-spacing-4);
+}
+
+.installation__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-2);
+}
+
+.installation__metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  margin: 0;
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-card-compact-radius);
+  background: var(--studio-bg-surface);
+}
+
+.installation__metrics > div {
+  padding: var(--studio-spacing-3) var(--studio-spacing-4);
+}
+
+dt,
+small {
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+}
+
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.installation__metrics dt { margin-bottom: var(--studio-spacing-2); }
+
+.installation__metric-value {
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-xl);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.installation__body {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: var(--studio-spacing-4);
+}
+
+h2 {
+  margin: 0;
+  padding: var(--studio-spacing-3) 0;
+  border-bottom: 1px solid var(--studio-border);
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-md);
+}
+
+.installation__table-scroll { overflow: auto; }
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: var(--studio-font-size-sm);
+}
+
+th, td {
+  padding: var(--studio-spacing-2);
+  border-bottom: 1px solid var(--studio-border);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+thead { color: var(--studio-fg-muted); }
+tbody th { color: var(--studio-fg-strong); }
+td:nth-child(3) { font-variant-numeric: tabular-nums; }
+
+.installation__access {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--studio-spacing-3);
+  margin: 0;
+  padding: var(--studio-spacing-3) 0;
+  font-size: var(--studio-font-size-sm);
+}
+
+@media (max-width: 900px) {
+  .installation__body { grid-template-columns: minmax(0, 1fr); }
+}

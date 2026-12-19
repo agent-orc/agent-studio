@@ -1,4 +1,5 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
+import type { TeamFigureValue } from '../../models/team-template.model';
 
 /** Figures per team version (AGT-4965). Mirrors TeamEvaluationService in the backend. */
 export interface TeamFigureDefinition {
@@ -7,12 +8,6 @@ export interface TeamFigureDefinition {
   label: string;
   unit: string;
   lowerIsBetter: boolean;
-}
-
-export interface TeamFigureValue {
-  figure: string;
-  value: number | null;
-  basis: number;
 }
 
 export type FigureDirection = 'better' | 'worse' | 'same';
@@ -74,6 +69,18 @@ interface TeamAssessment {
   versionNumber: number | null;
   authorInstanceId: string;
   writtenAtUtc: string;
+  /** AGT-4980: the section "Changes this month"; absent on assessments written before it. */
+  changes?: TeamMonthChanges | null;
+}
+
+interface TeamMonthCount { id: string; label: string; count: number }
+
+export interface TeamMonthChanges {
+  total: number;
+  kinds: TeamMonthCount[];
+  outcomes: TeamMonthCount[];
+  openReverts: { decisionId: string; question: string; changeDecisionId: string; addresseeKind: 'owner' | 'team-member'; addressee: string }[];
+  notes: { available: boolean; written: number; members: number; kinds: TeamMonthCount[]; summary: string };
 }
 
 export interface TeamEvaluation {

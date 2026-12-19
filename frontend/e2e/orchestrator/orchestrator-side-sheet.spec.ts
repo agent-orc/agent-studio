@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { selectWorkspaceSettingsSection } from '../helpers/studio-nav';
 
 /**
  * Orchestrator side sheet — Phase 2 visual + behavioural smoke.
@@ -26,7 +27,7 @@ test.describe('Orchestrator side sheet', () => {
     await page.waitForTimeout(800);
     await page.screenshot({ path: `${SHOTS}/01-board-closed.png`, fullPage: false });
 
-    const toggle = page.getByTestId('studio-nav-chat');
+    const toggle = page.getByTestId('orch-side-sheet-toggle');
     await expect(toggle).toBeVisible({ timeout: 10_000 });
     await toggle.click();
 
@@ -164,9 +165,9 @@ test.describe('Orchestrator side sheet', () => {
 
     // The Settings view rail groups Orchestrator under Global; switch to a
     // neighbouring Global section and back to prove the rail navigates.
-    await page.getByTestId('workspace-settings-rail-appearance').click();
+    await selectWorkspaceSettingsSection(page, 'appearance', 'appearance');
     await expect(page.getByTestId('workspace-appearance-overlay')).toBeVisible();
-    await page.getByTestId('workspace-settings-rail-orchestrator').click();
+    await selectWorkspaceSettingsSection(page, 'automation', 'orchestrator');
     await expect(page.getByTestId('orchestrator-logic-panel')).toBeVisible();
     await page.waitForTimeout(150);
     await page.screenshot({ path: `${SHOTS}/07-settings-rail-nav.png`, fullPage: false });

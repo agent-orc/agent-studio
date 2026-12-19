@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { selectWorkspaceSettingsSection } from '../helpers/studio-nav';
 import * as fs from 'fs';
 import * as path from 'path';
 import { api } from '../helpers/api';
@@ -102,7 +103,7 @@ async function stubAggregate(page: import('@playwright/test').Page, project: str
  *  section, so the by-project rows now live there. */
 async function openUsageDetail(page: import('@playwright/test').Page) {
   await page.getByTestId('studio-nav-settings').click();
-  await page.getByTestId('workspace-settings-rail-tokens').click();
+  await selectWorkspaceSettingsSection(page, 'guardrails', 'tokens');
   await expect(page.getByTestId('token-usage-section')).toBeVisible();
   await expect(page.getByTestId('cli-usage-detail')).toBeVisible();
 }

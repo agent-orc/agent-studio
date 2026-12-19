@@ -1,4 +1,7 @@
+using System.Security.Cryptography;
 using System.Text.Json;
+using AgentStudio.Operator;
+using AgentStudio.Security;
 using AgentStudio.TeamMembers;
 using Xunit;
 
@@ -16,8 +19,8 @@ public sealed class TeamMemberCatalogueTests
 {
     private static readonly string[] StarterIds =
     [
-        "area-warden", "budget-steward", "card-steward", "chief-of-staff", "cost-controller", "design-lead", "documentation-editor", "fleet-operator", "historian", "improvement-scout", "operations-warden", "organisation", "packer", "people-partner",
-        "presenter", "product-manager", "production-lead", "quality-lead", "queue-keeper", "reliability-engineer", "review-lead", "security-officer", "steering", "surveyor",
+        "area-warden", "budget-steward", "card-steward", "chief-of-staff", "chronicler", "cost-controller", "deployment-hosting", "design-lead", "developer", "documentation-editor", "fleet-operator", "historian", "improvement-scout", "operations-warden", "organisation", "packer", "people-partner",
+        "platform", "presenter", "product-manager", "production-lead", "quality-lead", "queue-keeper", "release-manager", "reliability-engineer", "review-lead", "security-officer", "steering", "surveyor",
     ];
 
     [Fact]
@@ -55,17 +58,17 @@ public sealed class TeamMemberCatalogueTests
         var entries = new TeamMemberCatalogue().Entries.Select(entry => entry.Descriptor).ToList();
 
         // The scout joins the catalogue with its former 110,000-token Watcher subceiling.
-        Assert.Equal(1_565_000, entries.Sum(descriptor => descriptor.Budget.TokensPerWeek));
-        Assert.Equal(["cost-controller", "operations-warden"],
+        Assert.Equal(1_685_000, entries.Sum(descriptor => descriptor.Budget.TokensPerWeek));
+        Assert.Equal(["cost-controller", "deployment-hosting", "operations-warden"],
             entries.Where(descriptor => descriptor.StartsActive == true).Select(descriptor => descriptor.Id));
-        Assert.Equal((16, 1, 2), (entries.Count(d => d.Kind == TeamMemberKinds.TeamMember), entries.Count(d => d.Kind == TeamMemberKinds.Presenter),
+        Assert.Equal((21, 1, 2), (entries.Count(d => d.Kind == TeamMemberKinds.TeamMember), entries.Count(d => d.Kind == TeamMemberKinds.Presenter),
             entries.Count(d => d.Kind == TeamMemberKinds.Manager)));
         Assert.All(entries.Where(d => (d.Kind is TeamMemberKinds.TeamMember or TeamMemberKinds.Presenter) &&
             d.Id is not ("operations-warden" or CardStewardRole.Id)), d => Assert.NotNull(TeamMemberReportTemplates.Find(d.Report.Template)));
         Assert.All(entries.Where(d => d.Kind == TeamMemberKinds.Manager), d => Assert.Equal(TeamMemberAutonomy.Decide, d.Attributes.Autonomy));
 
         var warden = entries.Single(descriptor => descriptor.Id == "operations-warden");
-        Assert.Equal(("2026.12.4", "operations", (string?)null, "high"),
+        Assert.Equal(("2026.12.5", "operations", (string?)null, "high"),
             (warden.Revision, warden.Aspect, warden.Model.CapabilityClass, warden.Model.Thinking));
         Assert.Equal(new TeamMemberBudgetV1(140_000, 10, 4, 2, 15), warden.Budget);
         Assert.Equal(("P1D", "06:30", "P7D"), (warden.Cadence.Report, warden.Cadence.DueAtLocal, warden.Cadence.Window));
@@ -79,6 +82,106 @@ public sealed class TeamMemberCatalogueTests
     }
 
     [Fact]
+    public void Deployment_hosting_only_uses_catalogued_triggers_and_proposal_authority()
+    {
+        var descriptor = new TeamMemberCatalogue().Find("deployment-hosting")!.Descriptor;
+        Assert.Equal("Deployment and hosting", descriptor.Title);
+        Assert.Equal(["installation", "workspace", "project"], descriptor.Places);
+        Assert.Equal(["PROJ-002"], descriptor.Scope.Projects);
+        Assert.Equal("destination", descriptor.ProjectPlacementScope);
+        Assert.True(descriptor.StartsActive);
+        Assert.Equal("P1D", descriptor.Cadence.Report);
+        Assert.Contains(OperatorDecisionTypes.DeployCompleted, descriptor.Triggers);
+        Assert.All(descriptor.Triggers, trigger => Assert.Contains(trigger, OperatorDecisionTypes.All));
+        Assert.Equal([OperatorOperationIds.Observe, .. OperatorOperationIds.TeamMemberPublish], descriptor.Operations);
+        Assert.Equal(descriptor.Operations, TeamMemberAutonomy.Grantable(descriptor, descriptor.Attributes.Autonomy));
+
+        using var policy = JsonDocument.Parse(File.ReadAllText(Path.Combine(TeamMembersFolder(),
+            "deployment-hosting.grants.v1.json")));
+        var root = policy.RootElement;
+        Assert.Equal(["grants", "role", "schemaVersion"], root.EnumerateObject().Select(field => field.Name).Order());
+        Assert.Equal(1, root.GetProperty("schemaVersion").GetInt32());
+        Assert.Equal(descriptor.Id, root.GetProperty("role").GetString());
+        var grants = root.GetProperty("grants").EnumerateArray().ToArray();
+        Assert.Equal(descriptor.Operations, grants.Select(grant => grant.GetProperty("operation").GetString()));
+        Assert.All(grants, grant =>
+        {
+            Assert.Equal(["operation", "target", "tier"], grant.EnumerateObject().Select(field => field.Name).Order());
+            var operation = Assert.IsType<OperatorOperation>(OperatorOperationCatalog.Find(grant.GetProperty("operation").GetString()));
+            Assert.Equal(OperatorScopeKinds.Workspace, operation.ScopeKind);
+            Assert.Equal(operation.Tier.ToString(), grant.GetProperty("tier").GetString());
+        });
+    }
+
+    [Fact]
+    public void Platform_manifest_is_workspace_only_and_grants_only_evidence_and_proposals()
+    {
+        var descriptor = new TeamMemberCatalogue().Find(PlatformRole.Id)!.Descriptor;
+        Assert.Equal([TeamMemberPlaces.Workspace], descriptor.Places);
+        Assert.Equal(1, descriptor.MaxPerPlace);
+        Assert.False(descriptor.StartsActive);
+        Assert.Equal("P7D", descriptor.Cadence.Report);
+        using var schema = JsonDocument.Parse(File.ReadAllText(Path.Combine(RepoRoot(),
+            "docs", "app", "schemas", "team-member-grants.schema.json")));
+        using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(TeamMembersFolder(),
+            "platform.grants.v1.json")));
+        var root = manifest.RootElement;
+        Assert.Empty(JsonSchemaSubsetValidator.Validate(schema.RootElement, root));
+        Assert.Equal(descriptor.Id, root.GetProperty("role").GetString());
+        var grants = root.GetProperty("grants").EnumerateArray().ToArray();
+        Assert.Equal([OperatorOperationIds.Observe, .. OperatorOperationIds.TeamMemberPublish],
+            TeamMemberAutonomy.Grantable(descriptor, descriptor.Attributes.Autonomy));
+        Assert.Equal(descriptor.Operations, grants.Select(grant => grant.GetProperty("operation").GetString()));
+        Assert.All(grants, grant =>
+        {
+            var operation = Assert.IsType<OperatorOperation>(OperatorOperationCatalog.Find(grant.GetProperty("operation").GetString()));
+            Assert.Equal(OperatorScopeKinds.Workspace, operation.ScopeKind);
+            Assert.Equal(operation.Tier.ToString(), grant.GetProperty("tier").GetString());
+        });
+    }
+
+    [Fact]
+    public void Release_manager_alone_holds_the_deploy_start_right()
+    {
+        var catalogue = new TeamMemberCatalogue();
+        var manager = catalogue.Find(ReleaseManagerRole.Id)!.Descriptor;
+        Assert.Equal(("Release manager", 1, "destination"), (manager.Title, manager.MaxPerPlace, manager.ProjectPlacementScope));
+        Assert.Contains(ReleaseManagerRole.KnowledgeArea, manager.Scope.Areas);
+        Assert.Contains("Document every deploy, also failed and rolled back ones, within 30 minutes after it ends", manager.Charter);
+        Assert.NotNull(TeamMemberReportTemplates.Find(manager.Report.Template));
+        Assert.Equal([OperatorOperationIds.Observe, .. OperatorOperationIds.TeamMemberPublish, OperatorOperationIds.StageDeploy, OperatorOperationIds.DeployRecord],
+            manager.Operations);
+        Assert.Equal(manager.Operations, TeamMemberAutonomy.Grantable(manager, TeamMemberAutonomy.Propose));
+        Assert.DoesNotContain(OperatorOperationIds.StageDeploy, TeamMemberAutonomy.Grantable(manager, TeamMemberAutonomy.Observe));
+        Assert.Equal(manager.Operations, GrantOperations("release-manager.grants.v1.json", manager));
+
+        var hosting = catalogue.Find("deployment-hosting")!.Descriptor;
+        Assert.Empty(GrantOperations("deployment-hosting.grants.v1.json", hosting)
+            .Intersect(ReleaseManagerRole.DeployStartOperations));
+        Assert.Empty(hosting.Operations.Intersect(ReleaseManagerRole.DeployStartOperations));
+        Assert.Contains("no right to start a deploy run", hosting.Charter, StringComparison.Ordinal);
+        foreach (var operation in ReleaseManagerRole.DeployStartOperations)
+            Assert.Contains("only the Release manager starts deploy runs.",
+                TeamMemberDescriptorValidator.Validate(hosting with { Operations = [.. hosting.Operations, operation] }));
+
+        static IReadOnlyList<string?> GrantOperations(string file, TeamMemberDescriptorV1 descriptor)
+        {
+            using var policy = JsonDocument.Parse(File.ReadAllText(Path.Combine(TeamMembersFolder(), file)));
+            var root = policy.RootElement;
+            Assert.Equal(["grants", "role", "schemaVersion"], root.EnumerateObject().Select(field => field.Name).Order());
+            Assert.Equal(descriptor.Id, root.GetProperty("role").GetString());
+            var grants = root.GetProperty("grants").EnumerateArray().ToArray();
+            Assert.All(grants, grant =>
+            {
+                Assert.Equal(["operation", "target", "tier"], grant.EnumerateObject().Select(field => field.Name).Order());
+                var operation = Assert.IsType<OperatorOperation>(OperatorOperationCatalog.Find(grant.GetProperty("operation").GetString()));
+                Assert.Equal(operation.Tier.ToString(), grant.GetProperty("tier").GetString());
+            });
+            return grants.Select(grant => grant.GetProperty("operation").GetString()).ToArray();
+        }
+    }
+
+    [Fact]
     public void Department_roles_use_the_shared_template_at_a_project_place()
     {
         var catalogue = new TeamMemberCatalogue();
@@ -89,7 +192,6 @@ public sealed class TeamMemberCatalogueTests
             Assert.True(role.AllowsPlace(TeamMemberPlaces.Project));
             Assert.Equal(DepartmentReport.Template, role.Report.Template);
         }
-        Assert.False(catalogue.Find("operations-warden")!.Descriptor.AllowsPlace(TeamMemberPlaces.Project));
         var quality = catalogue.Find("quality-lead")!.Descriptor;
         Assert.DoesNotContain(quality.Scope.Areas, area => area.StartsWith("review.", StringComparison.Ordinal));
     }
@@ -137,6 +239,88 @@ public sealed class TeamMemberCatalogueTests
         Assert.Contains(errors, error => error.StartsWith("kind", StringComparison.Ordinal));
         Assert.Throws<JsonException>(() => TeamMemberDescriptorJson.Parse(
             File.ReadAllText(Path.Combine(TeamMembersFolder(), "operations-warden.team-member.json")).Replace("\"kind\"", "\"kinds\"")));
+    }
+
+    [Fact]
+    public void Built_in_developer_role_declares_its_skills_and_is_revision_locked()
+    {
+        var role = AgentRoleDescriptorJson.ReadBuiltIn<DeveloperRoleDescriptorV1>("developer");
+        Assert.Equal("developer", role.Id);
+        Assert.Equal("developer", role.Kind);
+        Assert.Equal("Implement one card in its worktree and deliver a verified result.", role.Charter);
+        Assert.Equal(new[]
+        {
+            new RoleSkillDeclaration("area-best-practice", "studio/angular", "^1.0.0"),
+            new RoleSkillDeclaration("area-best-practice", "studio/dotnet", "^1.0.0"),
+            new RoleSkillDeclaration("area-best-practice", "studio/design", "^1.0.0"),
+        }, role.Skills);
+        var memberRole = new TeamMemberCatalogue().Find(role.Id)!.Descriptor;
+        Assert.Equal(role.Skills!.ToArray(), memberRole.Skills!.ToArray());
+        Assert.Equal(role.Charter, memberRole.Charter);
+        Assert.Equal(0, memberRole.Budget.SessionsPerWeek);
+
+        var bytes = File.ReadAllBytes(Path.Combine(TeamMembersFolder(), "developer.role.v1.json"));
+        using var locked = JsonDocument.Parse(File.ReadAllText(Path.Combine(TeamMembersFolder(), "revisions.lock.json")));
+        Assert.Equal("sha256:" + Convert.ToHexStringLower(SHA256.HashData(bytes)),
+            locked.RootElement.GetProperty("policyRevisions").GetProperty("developer.role").GetProperty(role.Revision).GetString());
+    }
+
+    [Fact]
+    public void Design_lead_declares_the_design_skill_and_old_descriptors_may_omit_skills()
+    {
+        var catalogue = new TeamMemberCatalogue();
+        Assert.Equal(new RoleSkillDeclaration("area-best-practice", "studio/design", "^1.0.0"),
+            Assert.Single(catalogue.Find("design-lead")!.Descriptor.Skills!));
+        Assert.Null(catalogue.Find("operations-warden")!.Descriptor.Skills);
+        Assert.False(JsonSerializer.SerializeToElement(WardenFromFile(), TeamMemberDescriptorJson.Options)
+            .TryGetProperty("skills", out _));
+    }
+
+    [Theory]
+    [InlineData("procedure", "studio/design", "^1.0.0", "kind")]
+    [InlineData("task-procedure", "design", "^1.0.0", "id")]
+    [InlineData("task-procedure", "studio/design", "one", "version")]
+    [InlineData("task-procedure", "studio/design", "^01.0.0", "version")]
+    [InlineData("task-procedure", "studio/design", "1.x.2", "version")]
+    [InlineData("task-procedure", "studio/design", "^1.0.0 ||", "version")]
+    public void Role_readers_reject_an_invalid_skill(string kind, string id, string version, string field)
+    {
+        var skills = new[] { new RoleSkillDeclaration(kind, id, version) };
+        AssertRejectedByDescriptorReaders(skills, $"skills[0].{field}");
+    }
+
+    [Fact]
+    public void Role_readers_reject_duplicate_skill_ids_even_with_a_different_kind_or_range()
+    {
+        RoleSkillDeclaration[] skills =
+        [
+            new("area-best-practice", "studio/design", "^1.0.0"),
+            new("role-knowledge", "studio/design", "~2.0.0"),
+        ];
+        AssertRejectedByDescriptorReaders(skills, "skills[1].id duplicates skill id");
+    }
+
+    [Theory]
+    [InlineData("1.2.x")]
+    [InlineData(">= 1.0.0-rc.1 <2.0.0 || ^3")]
+    [InlineData("1.2 - 2.3")]
+    [InlineData("*")]
+    public void Accepts_supported_semantic_version_ranges(string range)
+    {
+        var descriptor = WardenFromFile() with { Skills = [new("role-knowledge", "studio/example", range)] };
+        Assert.Empty(TeamMemberDescriptorValidator.Validate(descriptor));
+    }
+
+    private static void AssertRejectedByDescriptorReaders(RoleSkillDeclaration[] skills, string field)
+    {
+        var teamMember = WardenFromFile() with { Skills = skills };
+        var teamMemberJson = JsonSerializer.Serialize(teamMember, TeamMemberDescriptorJson.Options);
+        var parsed = TeamMemberDescriptorJson.Parse(teamMemberJson);
+        Assert.Contains(TeamMemberDescriptorValidator.Validate(parsed), error => error.StartsWith(field, StringComparison.Ordinal));
+
+        var role = new AgentRoleDescriptorV1(1, "developer") { Skills = skills };
+        var roleJson = JsonSerializer.SerializeToElement(role, TeamMemberDescriptorJson.Options);
+        Assert.Contains(field, Assert.Throws<JsonException>(() => AgentRoleDescriptorJson.Read<AgentRoleDescriptorV1>(roleJson)).Message);
     }
 
     [Fact]

@@ -15,6 +15,7 @@ import { enrollmentMemory, formatAccessTime, HOST_PURPOSE_LABELS } from '../../.
 import { readinessPresentation } from '../../../acceptance-readiness';
 import {
   OperatorAttentionService,
+  R3CountsService,
   attentionActionLabel,
   attentionAge,
   attentionCard,
@@ -51,7 +52,7 @@ export class AttentionControlComponent {
   private returnFocus: HTMLElement | null = null;
   private cancelHandoff: (() => void) | null = null;
   readonly deskActive = input(false);
-  readonly deskOpened = output<void>();
+  readonly decisionsRequested = output<void>();
   private releaseModal: (() => void) | null = null;
 
   readonly overlapPending = signal<string | null>(null);
@@ -61,7 +62,9 @@ export class AttentionControlComponent {
   private readonly openedAt = signal(Date.now());
   // Dynamic dependencies detach the shared clock while the list is closed.
   readonly now = computed(() => this.open() ? Math.max(this.openedAt(), this.clock.now()) : this.openedAt());
-  readonly count = this.attention.count;
+  private readonly r3 = inject(R3CountsService);
+  readonly count = computed(() => this.r3.counts().decisionsTotal);
+  readonly otherCount = computed(() => this.r3.counts().otherDecisionsCount);
   readonly reviewHostDrift = computed(() => this.attention.items().some(item => item.type === 'review-host.drift'));
   readonly sections = this.attention.sections;
   readonly enrollmentMemory = enrollmentMemory;
@@ -71,13 +74,18 @@ export class AttentionControlComponent {
   readonly triggerLabel = computed(() => {
     const count = this.count();
     const coverage = this.attention.coverageLabel();
-    if (count === 0 && this.attention.noticeCount() === 0) return coverage || 'Nothing needs you';
-    const label = count ? `${count} ${count === 1 ? 'decision needs' : 'decisions need'} you` : 'No decisions need you';
+    if (count === 0 && this.otherCount() === 0 && this.attention.noticeCount() === 0) return coverage || 'Nothing needs you';
+    const label = count ? `${count} ${count === 1 ? 'decision needs' : 'decisions need'} you` : 'No task decisions need you';
     const detail = this.reviewHostDrift() ? `${label}; review host differs from Stable` : label;
     return coverage ? `${detail}; ${coverage}` : detail;
   });
   /** Starts with the visible "Needs you <count>" (WCAG 2.5.3). */
-  readonly accessibleName = computed(() => nameWithVisibleText(`Needs you ${this.count()} Notices ${this.attention.noticeCount()}`, this.triggerLabel()));
+  readonly accessibleName = computed(() => {
+    const other = this.otherCount();
+    const label = `Needs you ${this.count()}` + (other ? ` Other decisions ${other}` : '')
+      + ` Notices ${this.attention.noticeCount()}`;
+    return nameWithVisibleText(label, this.triggerLabel());
+  });
   readonly closeBatch = () => this.batchProject.set(null);
 
   constructor() {
@@ -98,10 +106,9 @@ export class AttentionControlComponent {
     });
   }
 
-  openDesk(): void {
+  openDecisions(): void {
     this.attention.refresh();
-    this.tabs.open({ kind: 'decision-desk' });
-    this.deskOpened.emit();
+    this.decisionsRequested.emit();
   }
 
   toggle(): void {

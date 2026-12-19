@@ -306,11 +306,11 @@ named cards at the head of Ready.
 | Command | Behavior |
 |---|---|
 | `snap [--timing]` | Counts every lane (Archive uses the paged endpoint's total), Progress with CLI, escalations with date and first reason line, Human Review with an `accept` verdict, gate slots and pending work per project, open batches. `--timing` writes one line per HTTP request to stderr as it finishes, with the method, API path and elapsed milliseconds. Timing is off by default and stdout keeps the same format, including with `--json`. |
-| `card KEY... [--project NAME]` | Lane, CLI, model, reasoning level, parked reason (an operator park from `studio-op park`, else a decision-lane park), review verdict and integration state. A card marked to run alone ends its line with `exclusive=<reason> (by <actor> at <time>)`; `--json` carries the mark as `exclusive` or `null`. |
+| `card KEY... [--project NAME]` | Lane, CLI, model, reasoning level, parked reason (an operator park from `studio-op park`, else a decision-lane park), review verdict and integration state. A card marked to run alone shows `exclusive=<reason> (by <actor> at <time>)`; `--json` carries the mark as `exclusive` or `null`. Each card line ends with `link=<url>`. |
 | `ready [--project NAME]` | Ready in the order the remote claim scan offers it, from [`GET /api/tasks/ready-queue`](../operator-api.md#ready-queue-order). Each line reads `POSITION KEY PROJECT MODEL LEVEL`. Within a project this is the dispatch order. Across projects the cards interleave by rank, so each project's head comes before any second card. This order is not the board list, which shows one project after the other. The claim skips cards that the asking runner cannot take, such as cards with an open dependency, and those cards keep their place. |
 | `deps [LANE...]` | Edges of open cards and each predecessor's current lane, including archived predecessors; missing targets say `not-found`. |
 | `continue KEY FILE [LEVEL] [CLI] [MODEL]` | Read the file and submit a round. Also accepts the existing `--prompt-file`, `--thinking`, `--cli` and `--model` options. Reports the actual server status: queued to Ready, started, or saved. |
-| `move LANE KEY...` | Move cards sequentially. Lane names such as `ready` and full states such as `2-ready` work. The existing `move KEY LANE` spelling also works. Use `accept` for completion. |
+| `move LANE KEY...` | Move cards sequentially. The CLI reads each card to resolve its link before requesting the move. Lane names such as `ready` and full states such as `2-ready` work. The existing `move KEY LANE` spelling also works. Use `accept` for completion. |
 | `top KEY... [--project NAME] [--force]` | Put the cards first in each project's Ready queue in the given order. Before writing, check that each card is in Backlog or Ready and read its current run via `GET /api/attempts/tasks/{key}` (`workspace.operate`). A different lane, live run lease or pending completion exits 6 with `top-refused` and the reason. Backlog moves send `expectedSourceState: "0-backlog"` with `targetIndex: 0` so Studio refuses a concurrent lane change. `--force` uses the previous behavior, attempting to move cards from any lane subject to Studio's normal move rules. If the named cards do not yet lead the queue, `POST /api/tasks/reorder` updates the whole Ready order. Read-back prints each card's position and exits 1 with `top-not-applied` if the requested order is missing. Claims can skip a head card that is waiting for a dependency or otherwise ineligible. |
 | `reoffer KEY... [--project NAME]` | Clear each recorded dispatch rejection with `DELETE /api/tasks/{key}/dispatch-rejection` (`project.runs.operate`). Take attention, read the card's `executionLocation.lastRejection`, then send the attention revision as `If-Match`. Print the cleared reason, or `no rejection` when the card shows none. If the same rejection remains visible after the write, exit 1 with `reoffer-not-applied`. The next dispatch tick can offer the card again and record a new refusal. |
 | `route CLI MODEL LEVEL KEY... [--project NAME] [--pin-mode hard\|preference] [--dry-run] [--reason TEXT]` | Pin the route of each card that is not running with one `PUT /api/tasks/{key}/route` per card (attention and `If-Match` as for every card write). The pin mode defaults to `hard`. Studio refuses a running card with `card-running` (exit 6) and the card keeps the route its run started with; the other cards are still routed, every card is reported, and the first refusal decides the exit code. Studio records each change on the card timeline (`route_changed`, previous and new value); `route` appends one `did` entry per project to the operator log. `--dry-run` reads the cards and prints the change without writing it, marking cards in Progress as refused. `--dry-run --host HOST --project NAME` with one key previews a scoped route request instead, which `routing apply` redeems. |
@@ -323,9 +323,28 @@ named cards at the head of Ready.
 | `quota` | Per-subscription window used percent, reset time and reading status from `/api/operator/capacity` (also available as cached readings to project-scoped tokens). Missing readings stay unknown. |
 | `queue [--project NAME]` | Ready in dispatch order with the reason each card is not claimed now. Reads `GET /api/tasks/ready-queue`, `GET /api/operator/coding-capacity` and [`GET /api/operator/claim-decisions`](../operator-api.md#claim-decisions) in parallel, three calls for the whole queue. Header lines read `project NAME: limit USED of LIMIT (KEYS); slots USED/TOTAL used, FREE free, N admissible; ready R, claimable C` and `runner NAME: FREE free of TOTAL (USED used, N admissible)`. Each card line reads `POSITION KEY MODEL LEVEL CLASS[@RUNNER]: REASON`, with `(xN)` for a refusal repeated N times and `[+N]` when more reasons apply (JSON lists all under `reasons`). Classes: `dependency`, `parked` (an operator park with who, when and why, or a decision-lane park), `pending-completion`, `earlier-run-leased`, `overlap`, `project-limit`, `capability` (host capability or model acceptance), `quota`, `refused` (another claim refusal code), `dispatch-rule`, `admission`, `slot`, `behind` (claimable, but enough claimable cards are ahead for the admissible slots) and `claimable` (no blocker; names the starvation watchdog's cause when one is recorded). The runner is named when the reason comes from a runner's claim refusal. A refusal recorded before the card entered Ready is ignored. On a Studio without the claim decision route the reasons come from capacity alone and a line says so. |
 | `claims [--runner NAME] [--since 15m] [--card KEY] [--limit N]` | Recent claim decisions from [`GET /api/operator/claim-decisions`](../operator-api.md#claim-decisions), oldest first: `TIME RUNNER KIND KEY [xN since TIME] CODE: REASON` for `claimed`, `rejected` and `lease-refused`, and `TIME fleet starvation waiting=N availableSlots=N: KEY: CAUSE; ...` for watchdog summaries. `--since` takes `90s`, `15m`, `2h` or bare minutes; the server keeps 60 minutes. `--runner` matches the runner name or id and keeps fleet summaries. |
-| `why [KEY] [--project NAME]` | For a Ready card, show published dependency, dispatch-rule and quota blockers plus exhausted project coding slots from `/api/operator/coding-capacity`. Dependency waits come first, and a stale repository preflight proof without a failed probe comes last with `refreshes on the next claim`. For an Auto Review card, read `liveStatus.queue` from `GET /api/tasks/{key}` for the review runner and start time, the integration queue position or activity, and the last merge failure on one line when available. Reviews older than 60 minutes are flagged. An integration conflict hold links to the owner card and shows its current lane when readable. The latest review host placement and the oldest pending attempt's unclaimable reason still come from `/api/runner/auto-review-queue`. Without a key, show the same output as `queue`. |
+| `why [KEY] [--project NAME]` | For a Ready card, show published dependency, dispatch-rule and quota blockers plus exhausted project coding slots from `/api/operator/coding-capacity`. Dependency waits come first, and a stale repository preflight proof without a failed probe comes last with `refreshes on the next claim`. For an Auto Review card, read `liveStatus.queue` from `GET /api/tasks/{key}` for the review runner and start time, the integration queue position or activity, and the last merge failure on one line when available. Reviews older than 60 minutes are flagged. An integration conflict hold shows the owner card’s link and current lane when Studio returns that card. The latest review host placement and the oldest pending attempt's unclaimable reason still come from `/api/runner/auto-review-queue`. Without a key, show the same output as `queue`. |
 | `watch [--interval SECONDS] [--timeout SECONDS]` | Continuously poll board and batch snapshots for lane changes, new escalations and newly red batch or member gates. The default interval is 2 seconds. When Studio is unreachable, answers 5xx or answers 202 while its index warms, the watch reads again with backoff (from the interval up to 30 seconds) and keeps its last snapshot as the baseline. Ctrl-C (SIGINT), SIGTERM and `--timeout` release the watcher lease and local lock and exit 0. A lost watcher lease ends it with 28, as in [Decision watcher](#decision-watcher). |
 | `get PATH`, `post PATH JSON`, `put PATH JSON` | Call an API path on the configured Studio origin. `PATH` may be written without its leading slash (`api/tasks/AGT-1`); a path Git Bash converted is restored or refused, see Git Bash above. `post` and `put` take the JSON body inline, from stdin with `-` (`studio-op put api/tasks/AGT-1/model - < body.json`) or from a file with `--body-file FILE` (`--body-file -` also reads stdin); a file or stdin body may hold up to 4 MB (`text-file-too-large` or `body-too-large` above that), so a large brief does not run into the Windows command-line limit of 32,767 characters. Give the body once: inline and `--body-file` together fail with `body-ambiguous`. The body must be valid JSON (`invalid-json`, exit 2) and must not hold a token-shaped value (`token-in-content`); nothing is sent otherwise. Card writes automatically acquire attention using the same query and send `If-Match`. Authorization remains the server's responsibility. |
+
+Card links use the origin from `url` in `studio-op.json` and the URL-encoded
+card key from Studio, in the form `<origin>/#/tasks/<encoded-key>`. In text,
+`snap` prints `running KEY CLI URL`, `accept KEY URL` and
+`escalated KEY DATE URL REASON`. The escalation reason stays last and starts
+one field later than before. Each `deps` line ends with the waiting card's
+URL. Each move confirmation ends with its card's URL. With `--json`, read
+`link` in each `card` summary, `snap` progress, escalation and accept-verdict
+entry, and `deps` edge. For `move`, read `items[].answer.link`.
+
+```text
+escalated AGT-5114 2026-12-15T10:00:00Z https://studio.example.com/#/tasks/AGT-5114 Needs an Owner decision.
+```
+
+In reports to the Owner, make each card a Markdown link using the Studio URL
+printed by the CLI. Link each Dossier to its `docs/<name>/index.html` on the
+repository host at the project's integration branch, and link any other
+repository file using that same host and branch. A bare card key is a
+reporting defect. [Operator skill](../../../.agents/skills/operator/SKILL.md#reporting-to-the-owner)
 
 Card commands that take `--project` use the Studio project display name to
 disambiguate a key. Bulk `create` uses display names from `/api/watch-paths`
@@ -598,6 +617,7 @@ The existing advanced operator commands remain available:
 | `doc publish <file> --project <p> (--new --title <t> [--kind] [--area] [--tag]... [--summary] [--slug] \| --id <id> [--revision <r>])` | `POST /api/projects/{p}/dossiers`; with `--id` also `GET /api/projects/{p}/dossiers/{id}` and `PUT /api/projects/{p}/dossiers/{id}/page` | A local `.html` or `.md` page (at most 2 MiB) as a new draft or as the page of an existing Dossier. Operations `dossier.create` and `dossier.publish`. |
 | `doc set <id> --project <p> [--kind <k> [--state <s>] [--reason <r>]] [--area <a>] [--tag <t>]... [--clear-tags] [--title <t>] [--summary <s>] [--revision <r>]` | `GET /api/projects/{p}/dossiers/{id}`, `PUT /api/projects/{p}/dossiers/{id}/fields` | Kind, area, tags, title and summary. Operation `dossier.set`. |
 | `doc move <id> --to <state> --reason <text> --project <p> [--revision <r>]` | `GET /api/projects/{p}/dossiers/{id}`, `POST /api/projects/{p}/dossiers/{id}/move` | A state of the Dossier's kind, or a status without a kind; the reason goes into its history. Operation `dossier.move`. |
+| `doc delete <id> --project <p> [--revision <r>]` | `GET /api/projects/{p}/dossiers/{id}`, `DELETE /api/projects/{p}/dossiers/{id}?expectedRevision=<r>` | Removes a Dossier that is still a Draft, its `docs/<slug>/` folder included, in one managed commit. A Dossier outside the Draft column exits 6 (`not-draft`) and can be archived with `doc move`. In `public-demo-readonly`, the DELETE returns HTTP 403 with `error: execution-disabled` and `admissionPath: start` before the write. The chat Undo of a `document.create` uses the same service. Operation `data.delete`, like deleting a card. |
 | `doc decide <key> <decision-id> [--project <p>] [--option <id>] [--reason <text>]` | `GET /api/workbenches`, `POST /api/projects/{p}/dossiers/{id}/decisions` | Record a choice for an Open or Assumed decision. Operation `dossier.decision`. |
 | `doc confirm-assumed <key> [--project <p>] [--all]` | `GET /api/workbenches`, `POST /api/projects/{p}/dossiers/{id}/decisions` | Confirm a document's sole Assumed decision, or use `--all` for several. Operation `dossier.decision`. |
 | `doc list [--project <p>] [--kind <k>] [--area <a>] [--tag <t>]... [--status <s>]` | `GET /api/workbenches` | One line per Dossier: key, kind and state (or status), title, tags. |
@@ -843,6 +863,16 @@ with `completion-content-gap`, the CLI reports `accept-refused` with reason
 append a `did` entry to the operator log recording the acceptance as the
 operator agent's verdict. The card timeline names the token's own actor.
 
+The confirmation ends with the card's Studio URL. With `--json`, the single
+card result has a top-level `link`, and `accept KEY...` puts each link in
+`items[].answer.link`. For an override batch, each inspected item has an
+`items[].link` and its result line ends with that URL. Unresolved batch
+items have a null `link`.
+
+```text
+Accepted AGT-5114 as the operator verdict: review review_77 pass, build and tests passed. https://studio.example.com/#/tasks/AGT-5114
+```
+
 ### Move to Ready
 
 `studio-op move KEY 2-ready` reads the card after Studio accepts the move and
@@ -898,9 +928,10 @@ a missing card, 6 for the refusals below, 12 for an Owner confirmation.
 - `studio-op card KEY` prints the lane, route, parked reason, review verdict,
   integration status, `brief=<status>(<finding count>)` and, for a card marked
   to run alone, `exclusive=<reason> (by <actor> at <time>)`. Cards without a
-  brief-check record show `brief=-(0)`. Status `findings` lists the item,
-  quote and proposal below the summary. With `--json`, each entry in `cards`
-  includes the original `briefCheck` record or `null`.
+  brief-check record show `brief=-(0)`. The card line ends with `link=<url>`.
+  Status `findings` lists the item, quote and proposal below the summary. With
+  `--json`, each entry in `cards` includes the original `briefCheck` record or
+  `null`.
 - `studio-op attempts AGT-4745` reads the attempt authority. A line
   `Completion pending: run <id> since <time>` means the earlier run still owns
   its completion and the claim skips the card (AGT-4774); report it to the
@@ -1154,6 +1185,8 @@ API limits:
 - The routes need `project.dossiers.write`, which the `operator-agent` and
   `developer` roles hold. The operations `dossier.create`, `dossier.publish`,
   `dossier.set`, `dossier.move` and `dossier.decision` run at level `free` by default.
+  `doc delete` is `data.delete` and asks at that operation's level, like
+  deleting a card.
 - A Dossier with descriptor schema 2 follows its decision gate: `doc move`
   and a kind change refuse it with `schema-unsupported` (exit 6).
 - Deriving the status from the cards, a board in Studio and goals are not

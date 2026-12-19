@@ -1,0 +1,232 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "studio-view-assessment/v1",
+ "title": "Agent-maintained view assessment (AGT-5157 concept)",
+ "description": "Model-written notes attached to blocks of one layout revision. Numbers enter only as {f:figure-id} placeholders the host fills; identifiers in text must exist in the facts.",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "schemaVersion",
+  "view",
+  "viewRevision",
+  "author",
+  "createdAt",
+  "model",
+  "trigger",
+  "factsReadAt",
+  "factsDigest",
+  "notes"
+ ],
+ "properties": {
+  "schemaVersion": {
+   "const": "studio-view-assessment/v1"
+  },
+  "view": {
+   "type": "string",
+   "maxLength": 64,
+   "pattern": "^[a-z0-9][a-z0-9.-]*$"
+  },
+  "viewRevision": {
+   "type": "integer",
+   "minimum": 1
+  },
+  "author": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "teamMember",
+    "title",
+    "skill"
+   ],
+   "properties": {
+    "teamMember": {
+     "type": "string",
+     "maxLength": 64,
+     "pattern": "^[a-z0-9][a-z0-9.-]*$"
+    },
+    "title": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 60,
+     "pattern": "^[^<>{}]*$"
+    },
+    "skill": {
+     "type": "string",
+     "maxLength": 80,
+     "pattern": "^[a-z][a-z0-9-]*/[a-z][a-z0-9-]*@[0-9]+\\.[0-9]+\\.[0-9]+$"
+    }
+   }
+  },
+  "createdAt": {
+   "type": "string",
+   "maxLength": 30,
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+  },
+  "model": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "id",
+    "capabilityClass"
+   ],
+   "properties": {
+    "id": {
+     "type": "string",
+     "maxLength": 64,
+     "pattern": "^[a-z0-9.-]+$"
+    },
+    "capabilityClass": {
+     "enum": [
+      "fast",
+      "balanced",
+      "frontier"
+     ]
+    }
+   }
+  },
+  "tokens": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "input",
+    "output"
+   ],
+   "properties": {
+    "input": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 200000
+    },
+    "output": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 20000
+    }
+   }
+  },
+  "trigger": {
+   "type": "string",
+   "minLength": 1,
+   "maxLength": 120,
+   "pattern": "^[^<>{}]*$"
+  },
+  "factsReadAt": {
+   "type": "string",
+   "maxLength": 30,
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+  },
+  "factsDigest": {
+   "type": "string",
+   "pattern": "^sha256:[0-9a-f]{64}$"
+  },
+  "notes": {
+   "type": "array",
+   "minItems": 0,
+   "maxItems": 6,
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "id",
+     "target",
+     "tone",
+     "headline",
+     "factRefs"
+    ],
+    "properties": {
+     "id": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z0-9][a-z0-9.-]*$"
+     },
+     "target": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z0-9][a-z0-9.-]*$"
+     },
+     "tone": {
+      "enum": [
+       "info",
+       "good",
+       "warn",
+       "bad"
+      ]
+     },
+     "headline": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160,
+      "pattern": "^[^<>]*$"
+     },
+     "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 480,
+      "pattern": "^[^<>]*$"
+     },
+     "factRefs": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": {
+       "type": "string",
+       "maxLength": 64,
+       "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-zA-Z0-9-]*)?$",
+       "description": "A fact query id of the closed catalogue. The host resolves it; the layout never carries values."
+      }
+     },
+     "proposal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "kind",
+       "label"
+      ],
+      "properties": {
+       "kind": {
+        "enum": [
+         "decision.answer",
+         "decision.request",
+         "card.move"
+        ],
+        "description": "Closed proposal catalogue; each maps to an existing Studio API and needs the owner's confirmation."
+       },
+       "label": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 60,
+        "pattern": "^[^<>{}]*$"
+       },
+       "decision": {
+        "type": "string",
+        "maxLength": 32,
+        "pattern": "^DR-[0-9]{1,8}$"
+       },
+       "option": {
+        "type": "string",
+        "maxLength": 64,
+        "pattern": "^[a-z0-9][a-z0-9.-]*$"
+       },
+       "question": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 160,
+        "pattern": "^[^<>{}]*$"
+       },
+       "card": {
+        "type": "string",
+        "maxLength": 24,
+        "pattern": "^[A-Z][A-Z0-9]{1,5}-[0-9]{1,6}$"
+       },
+       "to": {
+        "type": "string",
+        "maxLength": 64,
+        "pattern": "^[a-z0-9][a-z0-9.-]*$"
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}

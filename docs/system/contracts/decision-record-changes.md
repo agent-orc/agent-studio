@@ -105,7 +105,8 @@ history"), prompts and skills in the instructions view ("Change records"),
 the agent role catalogue ("Agent role versions") and the team editor ("Team
 version history") show the version history. The Decision Desk has the view
 "Changes". Each change shows its measured effect; see
-[change effects](change-effects.md) (AGT-4978). The magazine section "Team changes" is now "Changes and effects":
+[change effects](change-effects.md) (AGT-4978). A prompt or skill change
+also offers an optional [comparison run](change-comparisons.md) (AGT-4979). The magazine section "Team changes" is now "Changes and effects":
 every team change keeps its own entry, its weekly cost and its pinning; other
 changes are grouped per object and UTC day. A workspace issue lists its own
 team, goals, owner preferences and members and the installation objects

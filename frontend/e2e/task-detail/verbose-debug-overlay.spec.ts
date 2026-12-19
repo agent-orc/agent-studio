@@ -2,6 +2,7 @@ import { expect, Page, test } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
 import { setTheme } from '../helpers/theme';
+import { openPane } from '../helpers/task-panes';
 
 /**
  * Verbose Debug overlay regression spec.
@@ -256,6 +257,7 @@ async function enableNextGenChat(
 }
 
 async function openVerboseDebugFromActivityMenu(page: Page) {
+  await openPane(page, 'runs');
   const activityTab = page.getByTestId('inspector-tab-activity');
   await expect(activityTab).toBeVisible({ timeout: 10_000 });
   await activityTab.click();

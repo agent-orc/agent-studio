@@ -46,6 +46,8 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
         { OperatorOperationIds.ProviderPreferenceSet, OperatorTier.T1 },
         { OperatorOperationIds.GoalChange, OperatorTier.T1 },
         { OperatorOperationIds.GoalDraft, OperatorTier.T1 },
+        { OperatorOperationIds.DesignRuleChange, OperatorTier.T1 },
+        { OperatorOperationIds.DesignReviewUi, OperatorTier.T1 },
         { OperatorOperationIds.AttentionDismiss, OperatorTier.T1 },
         { OperatorOperationIds.OperatorArtifactRetry, OperatorTier.T1 },
         { OperatorOperationIds.OperatorLogAppend, OperatorTier.T1 },
@@ -54,6 +56,10 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
         { OperatorOperationIds.DossierSet, OperatorTier.T1 },
         { OperatorOperationIds.DossierMove, OperatorTier.T1 },
         { OperatorOperationIds.DossierDecision, OperatorTier.T1 },
+        { OperatorOperationIds.MilestonePropose, OperatorTier.T1 },
+        { OperatorOperationIds.MilestoneDecide, OperatorTier.T1 },
+        { OperatorOperationIds.MilestoneSeen, OperatorTier.T1 },
+        { OperatorOperationIds.MilestoneCourseCorrect, OperatorTier.T1 },
         { OperatorOperationIds.ServiceRestart, OperatorTier.T1 },
         { OperatorOperationIds.HostDrain, OperatorTier.T1 },
         { OperatorOperationIds.HostResume, OperatorTier.T1 },
@@ -63,6 +69,7 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
         { OperatorOperationIds.HostCertificateRevoke, OperatorTier.T1 },
         { OperatorOperationIds.GateRerun, OperatorTier.T1 },
         { OperatorOperationIds.StageDeploy, OperatorTier.T1 },
+        { OperatorOperationIds.DeployRecord, OperatorTier.T1 },
         { OperatorOperationIds.ProductionPromote, OperatorTier.T1 },
         { "project.testing.set", OperatorTier.T2 },
         { OperatorOperationIds.RunnerCapacityTrial, OperatorTier.T2 },
@@ -238,6 +245,20 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
             .Select(rule => $"{rule.Methods} {rule.Pattern}").ToList();
         Assert.True(stale.Count == 0,
             "Operator catalogue rules that match no mapped route (renamed or removed route):\n  " + string.Join("\n  ", stale));
+    }
+
+    [Fact]
+    public void Design_decisions_catalogue_records_the_paths_trigger_and_outcomes()
+    {
+        var ruleChange = OperatorOperationCatalog.Find(OperatorOperationIds.DesignRuleChange)!.TeamDecision!;
+        Assert.Equal(["docs/quality/design/**"], ruleChange.Paths);
+        Assert.Null(ruleChange.Trigger);
+        Assert.Equal([new("accept"), new("changes-required")], ruleChange.Outcomes);
+
+        var uiReview = OperatorOperationCatalog.Find(OperatorOperationIds.DesignReviewUi)!.TeamDecision!;
+        Assert.Empty(uiReview.Paths);
+        Assert.Equal("visual-review verdict `concerns` citing a DR id", uiReview.Trigger);
+        Assert.Equal([new("accept"), new("changes-required"), new("waive", RequiresRuleIdAndReason: true)], uiReview.Outcomes);
     }
 
     [Fact]

@@ -579,7 +579,7 @@ public partial class ProjectRunner
         _sessionInspector = sessionInspector;
 
         // Listen across all CLI backends for completion of the active job.
-        _router.OnFinished += (cliType, jobKey, exec) => OnCliFinished(cliType, jobKey, exec);
+        _router.OnPostRun += OnCliFinished;
         // ADR-0013: typed events drive the phase-aware watchdog. Each
         // adapter advances the phase as its native protocol moves; the
         // runner stores per-job phase + last-event timestamp and uses
@@ -3064,6 +3064,7 @@ public partial class ProjectRunner
                 acquiredPickupLockFolder = jobFolder;
             }
 
+            string? skillAttemptId = null;
             if (_localRunClaims is not null)
             {
                 localAuthorityTaskKey = !string.IsNullOrWhiteSpace(info.Key)
@@ -3085,6 +3086,7 @@ public partial class ProjectRunner
                 }
                 localAuthorityAcquired = true;
                 _localAuthorityTaskKeys[jobId] = localAuthorityTaskKey;
+                skillAttemptId = claim.Lease?.AttemptId;
                 _overlapGuard.Claimed(info, claim.Lease?.AttemptId);
             }
 
@@ -3147,6 +3149,19 @@ public partial class ProjectRunner
                 return RunOutcome.Reject(new RunRejection(
                     RunRejectReason.ProjectBusy,
                     $"Job '{jobId}' was claimed by another launch before admission completed."));
+            }
+            if (preparedPromptEnrichment?.Skills is { } skills)
+            {
+                var failure = AiOperatorDecisionGateway.AdmitSkillContext(skills.Receipt.Candidates);
+                var selection = RunSkillSelector.Bind(info, skills, skillAttemptId ?? Guid.NewGuid().ToString("N"),
+                    pin: failure is null);
+                if (failure is not null)
+                {
+                    await FailSkillRunAsync(info, failure);
+                    ReleaseRun(jobId);
+                    return RunOutcome.Reject(new RunRejection(RunRejectReason.SkillContextOverflow, failure));
+                }
+                preparedPromptEnrichment = preparedPromptEnrichment with { Skills = selection };
             }
             if (_localRunClaims is null) _overlapGuard.Claimed(info);
             // ASS-1732 "always-worktree": a CODING run mutates the source tree, so
@@ -3427,7 +3442,9 @@ public partial class ProjectRunner
                     plan, promptPath, info.FolderPath, followupPrompt, reason);
             }
 
-            var prompt = RenderPrompt(plan, info, runWorkingDir, preparedPromptEnrichment);
+            var prompt = RunSkillSelection.Preface(
+                preparedPromptEnrichment?.SkillPlatformRules, preparedPromptEnrichment?.Skills?.PromptText)
+                + RenderPrompt(plan, info, runWorkingDir, preparedPromptEnrichment);
             if (_activeRuns.Get(jobId) is { IsUiIterationPipeline: true } uiRun)
             {
                 prompt += UiIterationGate.BuildAgentInstructions(
@@ -3474,6 +3491,11 @@ public partial class ProjectRunner
                 activeRunAtSpawn.WorkerHeadShaBefore = _git.ReadHeadShaAt(runWorkingDir);
                 activeRunAtSpawn.WorkerBranchBefore = _git.ReadCurrentBranchAt(runWorkingDir);
                 activeRunAtSpawn.ProtectedRemoteTipsBefore = CaptureProtectedRemoteTips();
+                if (preparedPromptEnrichment?.Skills is { } selection)
+                {
+                    activeRunAtSpawn.SkillRun = new(selection, activeRunAtSpawn.WorkerHeadShaBefore);
+                    SaveSkillRun(info, activeRunAtSpawn.SkillRun);
+                }
             }
 
             // Capture the exact context handed to the agent for this run so the
@@ -3738,6 +3760,7 @@ public partial class ProjectRunner
                 Resumed = effResumeFlag,
                 Reason = admittedSessionReason,
                 HeadShaBefore = headShaBefore,
+                RunAttemptId = _activeRuns.Get(jobId)?.SkillRun?.Selection.Receipt.AttemptId,
                 ContextRef = contextRef
             }, Entry.Path);
             _timeline?.Append(
@@ -4645,6 +4668,8 @@ public partial class ProjectRunner
         if (!string.IsNullOrWhiteSpace(info.FolderPath))
         {
             recoveredRun.JobFolder = info.FolderPath;
+            recoveredRun.SkillRun = ReadSkillRun(info);
+            recoveredRun.WorkerHeadShaBefore = recoveredRun.SkillRun?.BaseSha;
             recoveredRun.WorkingDirectory = _router.Get(cliType).GetWorkingDirectory(GetJobKey(jobId));
             recoveredRun.WorktreePath = recoveredRun.WorkingDirectory;
             recoveredRun.RepositoryRoot = string.IsNullOrWhiteSpace(Entry.RepositoryPath)
@@ -6233,15 +6258,16 @@ public partial class ProjectRunner
         return (long)Math.Round(n, MidpointRounding.AwayFromZero);
     }
 
-    private void OnCliFinished(string cliType, string jobKey, CliExecution execution)
+    private Task OnCliFinished(string cliType, string jobKey, CliExecution execution)
     {
         // Find the slot whose run this finish belongs to (by job key), so a
         // second parallel slot's finish is not dropped by a Single-based check.
         var finishedRun = _activeRuns.ByJobKey(GetJobKey, jobKey);
-        if (finishedRun == null) return;
-        if (finishedRun.CliType != null && !string.Equals(cliType, finishedRun.CliType, StringComparison.OrdinalIgnoreCase)) return;
+        if (finishedRun == null) return Task.CompletedTask;
+        if (finishedRun.CliType != null && !string.Equals(cliType, finishedRun.CliType, StringComparison.OrdinalIgnoreCase))
+            return Task.CompletedTask;
 
-        _ = Task.Run(async () =>
+        return Task.Run(async () =>
         {
             await finishedRun.StartHandshake.ConfigureAwait(false);
             await OnCliFinishedAsync(cliType, jobKey, execution, finishedRun.JobId).ConfigureAwait(false);
@@ -6262,6 +6288,7 @@ public partial class ProjectRunner
         var intentSnapshot = snapRun?.Intent ?? default;
         var followupSnapshot = snapRun?.Followup;
         var reissueAttemptSnapshot = snapRun?.ReissueAttempt ?? 0;
+        var startedSkillExtension = false;
         try
         {
             if (_activeRuns.Get(jobId) is not { } run) return;
@@ -6272,6 +6299,29 @@ public partial class ProjectRunner
             // closeout so the card does not proceed to review as a success.
             if (LocalStopRequested(jobId))
                 execution = execution with { Status = RunStatuses.Stopped, RunOutcome = "interrupted" };
+
+            if (run.SkillRun is { } skillRun && _scanner.FindJob(jobId, Entry.Path) is { } skillTask)
+            {
+                var turn = await CheckSkillDeliveryAsync(skillTask, jobKey, run, skillRun, execution);
+                startedSkillExtension = turn.Started;
+                if (startedSkillExtension) return;
+                if (turn.Failure is { } failure)
+                {
+                    WriteCliLog(skillTask, _router.Get(cliType));
+                    _sessions.CloseSessionEvent(jobId, new RunSessionCloseout
+                    {
+                        StartedAt = turn.Execution.StartedAt,
+                        FinishedAt = DateTime.UtcNow,
+                        Status = RunStatuses.Failed,
+                        Result = failure,
+                        ExitCode = turn.Execution.ExitCode,
+                        DurationSeconds = turn.Execution.DurationSeconds,
+                    }, Entry.Path);
+                    await FailSkillRunAsync(skillTask, failure);
+                    return;
+                }
+                execution = turn.Execution;
+            }
 
             // Slot ownership follows process life, not lane membership. Keep the
             // ActiveRun record for finalisation, but free its execution seat as
@@ -7527,6 +7577,7 @@ public partial class ProjectRunner
             _logger.LogError(ex,
                 "Runner finalization crashed for {JobId} on {Cli}: status={Status}, exitCode={ExitCode}, duration={Duration:F1}s; run outcome abandoned (reason={Reason})",
                 jobId, cliType, execution.Status, execution.ExitCode, execution.DurationSeconds ?? 0.0, ex.Message);
+            throw;
         }
         finally
         {
@@ -7538,7 +7589,7 @@ public partial class ProjectRunner
             // and its slot LEAKED (occ stayed high, eventually no free slot ->
             // no further pickups). Contains(jobId) is byte-identical at max==1
             // (one slot) and correct for N slots.
-            if (_activeRuns.Contains(jobId))
+            if (!startedSkillExtension && _activeRuns.Contains(jobId))
             {
                 ReleaseRun(jobId);
                 ApplyPendingModeIfAny(jobId);

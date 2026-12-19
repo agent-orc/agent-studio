@@ -242,5 +242,13 @@
       }
     }
   ],
-  "key": "AGT-W3496"
+  "key": "AGT-W3496",
+  "tags": [
+    "dossiers-and-documentation",
+    "evidence",
+    "decision",
+    "token-economy",
+    "gates-and-review"
+  ],
+  "taggingStatus": "tagged"
 }

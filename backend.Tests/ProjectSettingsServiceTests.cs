@@ -1109,6 +1109,25 @@ public sealed class ProjectSettingsServiceTests : IDisposable
         }
     }
 
+    [Fact]
+    public void BranchSweepSettingsCanBeRetriedAfterAFailedWrite()
+    {
+        var writer = new ControllableAtomicJsonFileWriter();
+        var service = Build(writer);
+        service.SetBranchSweep("Demo", new BranchSweepSettings { ResultDays = 45 });
+        var updated = new BranchSweepSettings { Mode = BranchSweepModes.Reclaim, ResultDays = 60 };
+
+        writer.ShouldFail = (_, _) => true;
+        Assert.Throws<IOException>(() => service.SetBranchSweep("Demo", updated));
+        Assert.Equal(45, service.Get("Demo").BranchSweep!.ResultDays);
+        Assert.Equal(BranchSweepModes.ReportOnly, service.Get("Demo").BranchSweep!.Mode);
+        Assert.Equal(45, Build().Get("Demo").BranchSweep!.ResultDays);
+
+        writer.ShouldFail = null;
+        service.SetBranchSweep("Demo", updated);
+        Assert.Equal(updated, Build().Get("Demo").BranchSweep);
+    }
+
     private ProjectSettingsService Build(IAtomicJsonFileWriter? fileWriter = null)
     {
         var config = new ConfigurationBuilder()

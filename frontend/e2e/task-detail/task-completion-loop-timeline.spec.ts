@@ -3,6 +3,7 @@ import { api } from '../helpers/api';
 import { createJob } from '../helpers/jobs';
 import { setTheme } from '../helpers/theme';
 import { join } from 'node:path';
+import { openPaneTab, openPipeline } from '../helpers/task-panes';
 
 /**
  * Completion-loop visible representation (ASS-566 / ADR-0049).
@@ -127,6 +128,7 @@ test.describe('Task completion loop — Overview indicator + Timeline tab', () =
       await expect(loop).toBeVisible({ timeout: 10_000 });
       // Consolidated into the Pipeline section header (no separate block): the
       // loop strip renders inside the Pipeline section, not as its own block.
+      await openPipeline(page);
       await expect(page.getByTestId('overview-pipeline').getByTestId('overview-completion-loop')).toBeVisible();
       await expect(page.getByTestId('overview-loop-verdict')).toHaveAttribute('data-verdict', 'escalated');
       await expect(page.getByTestId('overview-loop-attempt')).toContainText('3 / 3');
@@ -135,7 +137,7 @@ test.describe('Task completion loop — Overview indicator + Timeline tab', () =
       await page.screenshot({ path: 'test-results/completion-loop-overview-escalated.png', fullPage: false });
 
       // Timeline tab: prominent final-verdict banner + the full cycle.
-      await page.getByTestId('prompt-tab-timeline').click();
+      await openPaneTab(page, 'timeline');
       const banner = page.getByTestId('timeline-verdict-banner');
       await expect(banner).toBeVisible();
       await expect(banner).toHaveAttribute('data-verdict', 'escalated');
@@ -184,7 +186,7 @@ test.describe('Task completion loop — Overview indicator + Timeline tab', () =
     try {
       await page.goto(`/?job=${encodeURIComponent(id)}&watchPath=${encodeURIComponent(watchPath)}`);
 
-      await page.getByTestId('prompt-tab-timeline').click();
+      await openPaneTab(page, 'timeline');
       await expect(page.getByTestId('timeline-verdict-banner')).toBeVisible();
 
       // The reopen event carries an expandable structured steering block
@@ -241,7 +243,7 @@ test.describe('Task completion loop — Overview indicator + Timeline tab', () =
       await expect(page.getByTestId('overview-loop-verdict')).toHaveAttribute('data-verdict', 'accepted');
       await expect(page.getByTestId('overview-loop-attempt')).toContainText('2');
 
-      await page.getByTestId('prompt-tab-timeline').click();
+      await openPaneTab(page, 'timeline');
       const banner = page.getByTestId('timeline-verdict-banner');
       await expect(banner).toHaveAttribute('data-verdict', 'accepted');
       await expect(page.getByTestId('timeline-event')).toHaveCount(3);

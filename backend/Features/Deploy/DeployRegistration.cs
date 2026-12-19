@@ -21,6 +21,7 @@ internal static class DeployRegistration
         if (!publicDemoExecutionProfile && !hostEnvironment.IsEnvironment("Test") && !hostEnvironment.IsEnvironment("Testing"))
             registrationOrder.Add(370, () => registrations.AddHostedService<InstanceDeployWorker>());
         registrations.AddSingleton<DeployService>();
+        registrations.AddSingleton<DeployClassEvidence>();
         registrations.AddSingleton<ReleaseChangeIndex>();
         registrations.AddSingleton<ReleasePageService>();
         registrations.AddSingleton<ProductStateService>();
@@ -40,5 +41,6 @@ internal static class DeployRegistration
         if (!publicDemoExecutionProfile && !hostEnvironment.IsEnvironment("Test") && !hostEnvironment.IsEnvironment("Testing"))
             registrationOrder.Add(410, () => registrations.AddHostedService<DeploymentInterventionWorker>());
         registrations.AddSingleton<ReleaseCardAttributionSource>();
+        registrations.AddSingleton<ReleaseKnowledgeService>();
     }
 }

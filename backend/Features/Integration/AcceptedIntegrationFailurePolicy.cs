@@ -16,6 +16,13 @@ public static class AcceptedIntegrationFailureCodes
     public const string BuildGateFailed = "build-gate-failed";
     public const string ProjectDefinitionIncompatible = ProjectDefinitionIssueText.Incompatibility;
     public const string GateEvidenceUndecidable = "gate-evidence-undecidable";
+
+    /// <summary>
+    /// AGT-5045: the files the deployed readers read by content exceed the runtime asset
+    /// fixture limits. The same commit can never pass, so publication is refused at once
+    /// instead of waiting for the runtime catalog.
+    /// </summary>
+    public const string RuntimeAssetFixtureLimit = RuntimeAssetPublicationPolicy.FixtureLimitExceeded;
     public const string SourceNeedsRebase = "source-needs-rebase";
     public const string ReviewedAttributionPending = "reviewed-attribution-pending";
     public const string DeliveryAttributionAmbiguous = "delivery-attribution-ambiguous";
@@ -256,6 +263,10 @@ public static class AcceptedIntegrationFailurePolicy
                 code, "Project definition incompatible",
                 FirstNonBlank(reason, verdictSummary, ProjectDefinitionIssueText.CompatibilityRecovery),
                 RebaseRecoveryAvailable: false, FailureClass: RunFailureClass.Product, FailureSignature: code),
+            AcceptedIntegrationFailureCodes.RuntimeAssetFixtureLimit => new(
+                code, "Runtime asset fixture too large",
+                FirstNonBlank(reason, verdictSummary, "The runtime asset fixture exceeds its input limits."),
+                RebaseRecoveryAvailable: false, FailureSignature: code),
             AcceptedIntegrationFailureCodes.GateEvidenceUndecidable => new AcceptedIntegrationFailure(
                 code,
                 "Merge gate evidence inconclusive",
@@ -484,6 +495,7 @@ public static class AcceptedIntegrationFailurePolicy
         }
         return code is AcceptedIntegrationFailureCodes.GitCommandTimeout
             or AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible
+            or AcceptedIntegrationFailureCodes.RuntimeAssetFixtureLimit
             or AcceptedIntegrationFailureCodes.RebaseAttributionFailed ? failure : failure with
         {
             FailureClass = classified.Class,
@@ -495,6 +507,8 @@ public static class AcceptedIntegrationFailurePolicy
     {
         if (string.Equals(verdict, AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible, StringComparison.OrdinalIgnoreCase))
             return AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible;
+        if (string.Equals(verdict, AcceptedIntegrationFailureCodes.RuntimeAssetFixtureLimit, StringComparison.OrdinalIgnoreCase))
+            return AcceptedIntegrationFailureCodes.RuntimeAssetFixtureLimit;
         if (string.Equals(verdict, "conflict", StringComparison.OrdinalIgnoreCase))
             return AcceptedIntegrationFailureCodes.MergeConflict;
         if (string.Equals(verdict, "gate-failed", StringComparison.OrdinalIgnoreCase))
@@ -557,6 +571,7 @@ public static class AcceptedIntegrationFailurePolicy
             AcceptedIntegrationFailureCodes.BuildGateFailed => AcceptedIntegrationFailureCodes.BuildGateFailed,
             AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible => AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible,
             AcceptedIntegrationFailureCodes.GateEvidenceUndecidable => AcceptedIntegrationFailureCodes.GateEvidenceUndecidable,
+            AcceptedIntegrationFailureCodes.RuntimeAssetFixtureLimit => AcceptedIntegrationFailureCodes.RuntimeAssetFixtureLimit,
             AcceptedIntegrationFailureCodes.SourceNeedsRebase => AcceptedIntegrationFailureCodes.SourceNeedsRebase,
             AcceptedIntegrationFailureCodes.ReviewedAttributionPending => AcceptedIntegrationFailureCodes.ReviewedAttributionPending,
             AcceptedIntegrationFailureCodes.DeliveryAttributionAmbiguous => AcceptedIntegrationFailureCodes.DeliveryAttributionAmbiguous,

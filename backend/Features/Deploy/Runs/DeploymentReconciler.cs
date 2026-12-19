@@ -6,7 +6,7 @@ public sealed record ReconcileInput(
     IReadOnlyList<DeploymentRecord> Deployments,
     IReadOnlyList<DeployJob> Jobs,
     IReadOnlyList<EnvironmentPromotion> Promotions,
-    DateTime? NowUtc = null);
+    DateTime? NowUtc = null, bool ClassBasedProduction = false);
 
 public sealed record ReconcileResult(
     IReadOnlyList<DeploymentRecord> Deployments,
@@ -97,10 +97,11 @@ public static class DeploymentReconciler
             var release = input.Releases.FirstOrDefault(item => item.Release.Id == job.ReleaseId)?.Release;
             if (release is null) continue;
             var actor = job.RequestedBy ?? LifecycleActor;
-            var waiting = job.IsRollback ? null : runs.LastOrDefault(item => item.EnvironmentId == environment.Id
-                && item.Tenant == job.Tenant
-                && item.ReleaseId == release.Id && item.JobId is null && item.State == DeploymentStates.AwaitingApproval
-                && item.Trigger == DeploymentTriggers.Deploy);
+            var waiting = runs.LastOrDefault(item => item.EnvironmentId == environment.Id
+                && item.Tenant == job.Tenant && item.ReleaseId == release.Id
+                && item.JobId is null && item.State == DeploymentStates.AwaitingApproval
+                && (job.Admission is { } admission ? item.Id == admission.RunId
+                    : !job.IsRollback && item.Trigger == DeploymentTriggers.Deploy));
             if (waiting is not null)
             {
                 var index = runs.IndexOf(waiting);
@@ -108,6 +109,10 @@ public static class DeploymentReconciler
                 {
                     JobId = job.Id, State = DeploymentStates.Queued,
                     ApprovedBy = waiting.ApprovedBy ?? actor, ApprovedAtUtc = waiting.ApprovedAtUtc ?? job.CreatedAt,
+                    DeployClass = job.Admission?.DeployClass ?? waiting.DeployClass,
+                    ApprovalRequest = waiting.ApprovalRequest ?? job.Admission?.ApprovalRequest,
+                    ResponsibleMemberId = waiting.ResponsibleMemberId ?? job.Admission?.ResponsibleMemberId,
+                    ResponsibleMemberName = waiting.ResponsibleMemberName ?? job.Admission?.ResponsibleMemberName,
                 };
                 if (waiting.ApprovedBy is null)
                 {
@@ -120,20 +125,23 @@ public static class DeploymentReconciler
                 continue;
             }
 
-            var trigger = !job.IsRollback ? DeploymentTriggers.Deploy
-                : actor == "automatic-rollback" ? DeploymentTriggers.AutomaticRollback : DeploymentTriggers.Rollback;
+            var trigger = job.Admission?.Trigger ?? (!job.IsRollback ? DeploymentTriggers.Deploy
+                : actor == "automatic-rollback" ? DeploymentTriggers.AutomaticRollback : DeploymentTriggers.Rollback);
             var record = input.Releases.FirstOrDefault(item => item.Release.Id == release.Id);
             var phase = record is null ? null : StandardLifecyclePolicy.PhaseFor(record.Lifecycle, environment);
-            var needsApproval = (record is { Lifecycle.Count: > 0 }
+            var needsApproval = (job.Admission?.ApprovalRequest is not null || (record is { Lifecycle.Count: > 0 }
                     ? phase?.Approval.Count > 0
                     : record?.Environments.FirstOrDefault(item => item.Id == environment.Id)?.Protected
-                        ?? StandardLifecyclePolicy.RequiresApproval(environment))
-                && trigger != DeploymentTriggers.AutomaticRollback;
+                        ?? StandardLifecyclePolicy.RequiresApproval(environment)))
+                && trigger != DeploymentTriggers.AutomaticRollback && job.Admission?.AutomaticApproval != true;
             var timeout = input.Releases.FirstOrDefault(item => item.Release.Id == release.Id)?.Environments
                 .FirstOrDefault(item => item.Id == environment.Id)?.InterventionTimeoutMinutes ?? 60;
             var run = new DeploymentRecord
             {
-                Id = job.Id, ReleaseId = release.Id, EnvironmentId = environment.Id, Tenant = job.Tenant,
+                Id = job.Admission?.RunId ?? job.Id, ReleaseId = release.Id, EnvironmentId = environment.Id, Tenant = job.Tenant,
+                DeployClass = job.Admission?.DeployClass, AutomaticApproval = job.Admission?.AutomaticApproval == true,
+                ResponsibleMemberId = job.Admission?.ResponsibleMemberId,
+                ResponsibleMemberName = job.Admission?.ResponsibleMemberName, ApprovalRequest = job.Admission?.ApprovalRequest,
                 State = DeploymentStates.Queued, Trigger = trigger,
                 DeployStep = DeployStepNames.ForTemplate(job.Template), NeedsApproval = needsApproval,
                 SshStepNames = job.SshSteps.Select((step, index) => $"deploy[{index}]:{step.Step}").ToArray(),
@@ -162,7 +170,8 @@ public static class DeploymentReconciler
     {
         foreach (var promotion in input.Promotions.Where(item => item.Status == "pending"))
         {
-            if (!environments.TryGetValue(promotion.ProductionId, out var environment)) continue;
+            if (!environments.TryGetValue(promotion.ProductionId, out var environment)
+                || input.ClassBasedProduction && environment.Kind == EnvironmentKinds.Production) continue;
             // A digest can belong to several releases; the promotion names its release when it can.
             var record = input.Releases.Where(item => item.Release.ArtifactDigests.Contains(promotion.Artifact, StringComparer.Ordinal)
                     && item.Release.CreatedAtUtc <= promotion.StageHealthyAt

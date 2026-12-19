@@ -93,6 +93,7 @@
 /api/decision-records/citations	free	-	-	-
 /api/decision-records/team-changes	free	-	-	-
 /api/decision-records/{id}	free	-	-	-
+/api/decision-records/{id}/comparison	free	-	-	-
 /api/decision-records/{id}/context	free	-	-	-
 /api/decision-records/{id}/cost	free	-	-	-
 /api/decision-records/{id}/effect	free	-	-	-
@@ -287,6 +288,7 @@
 /api/projects/{projectName}/deploy/operations	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/operations/logs	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/release-gate	free	-	-	-
+/api/projects/{projectName}/deploy/release-knowledge	reachable	gap	Deploy and environments	Repository root from the project registry
 /api/projects/{projectName}/deploy/release-pages	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/release-pages/{version}	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/release-pages/{version}/changelog	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
@@ -301,9 +303,12 @@
 /api/projects/{projectName}/deploy/runbooks/runs/{runId}	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/runbooks/runs/{runId}/log	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/secret-readiness	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
+/api/projects/{projectName}/deploy/settings	free	-	-	-
 /api/projects/{projectName}/deploy/status	reachable	frozen	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/tenants	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deployment/summary	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
+/api/projects/{projectName}/design-walks	free	-	-	-
+/api/projects/{projectName}/design-walks/{walkId}/captures/{file}	free	-	-	-
 /api/projects/{projectName}/design/council	free	-	-	-
 /api/projects/{projectName}/design/council/{fileName}	free	-	-	-
 /api/projects/{projectName}/design/overview	free	-	-	-
@@ -339,6 +344,7 @@
 /api/projects/{projectName}/graph	free	-	-	-
 /api/projects/{projectName}/incident-webhook	free	-	-	-
 /api/projects/{projectName}/lane-sort-strategies	free	-	-	-
+/api/projects/{projectName}/milestones	free	-	-	-
 /api/projects/{projectName}/operator-sweeps	free	-	-	-
 /api/projects/{projectName}/post-work/shadow	free	-	-	-
 /api/projects/{projectName}/pipeline-definition	reachable	gap	Pipeline	Pipeline reads from the Git fact store
@@ -559,6 +565,7 @@
 /api/tasks/{jobId}/stop/{commandId}	free	-	-	-
 /api/tasks/{jobId}/timeline	free	-	-	-
 /api/tasks/{primaryId}/merge/candidates	free	-	-	-
+/api/telemetry/collectors/	free	-	-	-
 /api/token-pricing/route-models	free	-	-	-
 /api/token-pricing/unpriced-models	free	-	-	-
 /api/update-service/token	free	-	-	-
@@ -641,6 +648,7 @@
 /api/workspaces/{id}/team-members/manager-actions	free	-	-	-
 /api/workspaces/{id}/team-members/reports	free	-	-	-
 /api/workspaces/{id}/team-members/reports/ratings	free	-	-	-
+/api/workspaces/{id}/team-members/reviews	free	-	-	-
 /api/workspaces/{id}/team-members/steering/activation-preview	free	-	-	-
 /api/workspaces/{id}/team-members/steering/cases	free	-	-	-
 /api/workspaces/{id}/team-members/steering/operator-activation-preview	free	-	-	-

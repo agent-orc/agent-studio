@@ -15,6 +15,29 @@ export interface ErrorDialogRefusal {
   sentence: string;
   /** What the operator can do next. */
   nextAction: string;
+  /** AGT-5128: an override the dialog offers in place, with a written reason. */
+  override?: ErrorDialogRefusalOverride | null;
+}
+
+/**
+ * AGT-5128: an action that resolves the refusal with a written reason, such
+ * as archiving a card whose delivery is not integrated. The caller owns the
+ * request; the dialog owns the reason field and its feedback.
+ */
+export interface ErrorDialogRefusalOverride {
+  /** Button that opens the reason field, e.g. "Archive anyway". */
+  actionLabel: string;
+  /** Label of the one-line reason field. */
+  reasonPrompt: string;
+  /** Button that sends the override. */
+  submitLabel: string;
+  /** The server's minimum reason length; a shorter trimmed reason sends nothing. */
+  minReasonLength: number;
+  /**
+   * Sends the override with the trimmed reason. Resolves null on success,
+   * which closes the dialog, or one plain sentence explaining the refusal.
+   */
+  submit: (reason: string) => Promise<string | null>;
 }
 
 export interface ErrorDialogOptions {

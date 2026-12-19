@@ -369,7 +369,7 @@ async function dismissRuntimeErrorOverlay(page: Page): Promise<void> {
   }
 }
 
-test.describe('Post Processing lane identity', () => {
+test.describe('Auto review lane identity', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
   test('names the cause card while review waits in both themes', async ({ page }) => {
@@ -416,7 +416,7 @@ test.describe('Post Processing lane identity', () => {
 
     const lane = page.getByTestId('lane-4-auto-review');
     await expect(lane).toBeVisible({ timeout: 10_000 });
-    await expect(lane.getByRole('heading', { name: 'Post Processing' })).toBeVisible();
+    await expect(lane.getByRole('heading', { name: 'Auto review' })).toBeVisible();
 
     const card = page.locator('[data-testid="task-card"]', { hasText: job.title });
     await expect(card).toBeVisible({ timeout: 10_000 });
@@ -429,10 +429,14 @@ test.describe('Post Processing lane identity', () => {
     await expect(bubble).toBeVisible();
     await bubble.focus();
 
-    const popover = page.getByTestId('task-card-token-popover');
+    const popover = page.getByTestId('hover-inspector');
     await expect(popover).toBeVisible();
     await expect(popover).toContainText('GPT-5 Codex');
     await expect(popover).toContainText('Claude Haiku 4.5');
+    // Escape goes to the open inspector first (top of the modal stack), so
+    // close it with an outside click before dismissing an error overlay.
+    await page.mouse.click(2, 2);
+    await expect(popover).toHaveCount(0);
 
     await dismissRuntimeErrorOverlay(page);
     mkdirSync(SHOTS, { recursive: true });
@@ -540,7 +544,7 @@ test.describe('Post Processing lane identity', () => {
     await page.goto('/', { waitUntil: 'domcontentloaded' });
 
     const lane = page.getByTestId('lane-4-auto-review');
-    const title = lane.getByRole('heading', { name: 'Post Processing' });
+    const title = lane.getByRole('heading', { name: 'Auto review' });
     const header = title.locator('..');
     const count = lane.getByTestId('lane-count-4-auto-review');
     const summary = lane.getByTestId('lane-post-processing-summary');

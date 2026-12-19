@@ -232,7 +232,11 @@
     }
   ],
   "tags": [
-    "operations"
+    "operations",
+    "security",
+    "architecture",
+    "decision",
+    "guideline"
   ],
   "taggingStatus": "tagged"
 }

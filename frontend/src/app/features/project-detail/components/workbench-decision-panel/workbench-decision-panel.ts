@@ -31,7 +31,7 @@ import {
 import { PublicDemoModeService } from '../../../../services/public-demo-mode.service';
 import { TaskService } from '../../../../services/task.service';
 import { TaskReferenceNavigationService } from '../../../../services/task-reference-navigation.service';
-import { WorkbenchDecisionDraftStore } from '../../state/workbench-decision-draft.store';
+import { WorkbenchDecisionDraftStore } from '../../../dossier-reader';
 import { WorkbenchDecisionStore } from '../../../../services/workbench-decision.store';
 import { WorkbenchDecisionActionsComponent } from '../workbench-decision-actions/workbench-decision-actions.component';
 import {

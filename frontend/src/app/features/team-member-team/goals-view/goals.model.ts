@@ -1,61 +1,13 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 
-/** Goal API shapes (AGT-4768). The backend serves exactly these; JSON is camelCase. */
-type GoalType = 'outcome' | 'guardrail';
-type OutcomeState = 'proposed' | 'active' | 'achieved' | 'closed' | 'dropped';
-type GuardrailState = 'defined' | 'healthy' | 'at-risk' | 'breached';
-export type OutcomeHealth = 'on-track' | 'at-risk' | 'off-track';
-
-export interface GoalHistoryEntry {
-  at: string;
-  actor: string;
-  reason: string;
-  from: string | null;
-  to: string;
-  field?: string | null;
-}
-
-export interface GoalDocument { id: string; key: string | null; title: string; status: string; entryPath: string }
-
-export interface GoalView {
-  key: string;
-  type: GoalType;
-  title: string;
-  state: OutcomeState | GuardrailState | 'draft' | 'rejected';
-  owner: string;
-  ownerName?: string | null;
-  contributorNames?: string[];
-  contributors: string[];
-  measure: string | null;
-  targetDate: string | null;
-  health: OutcomeHealth | null;
-  heldAs: string | null;
-  check: { what: string; frequency: string } | null;
-  threshold: { value: string; status: 'proposed' | 'confirmed' } | null;
-  consequence: string | null;
-  reviewDate: string | null;
-  rank: number | null;
-  hardLimit: boolean;
-  continuesOutcome: string | null;
-  history: GoalHistoryEntry[];
-  lastStateChange: GoalHistoryEntry | null;
-  lastReport?: { atUtc: string; state: string; trend: 'improving' | 'steady' | 'worsening' | 'unknown' } | null;
-  stale?: boolean;
-  documents: GoalDocument[];
-  path: string;
-  revision: string;
-}
-
-export interface GoalList {
-  projectName: string;
-  folder: string;
-  count: number;
-  items: GoalView[];
-  invalid: { path: string; error: string }[];
-}
+import type { GoalHistoryEntry, GoalType, GoalView, OutcomeHealth } from '../../../models/project-goals.model';
+export type { GoalDocument, GoalList, GoalView } from '../../../models/project-goals.model';
 
 /** Team route id of the Goals page for one project (display name, registry id or short code). */
 export function goalsRoute(project: string): string { return `goals:${project}`; }
+
+/** Team route id of the workspace-wide Goals page, opened with All projects (AGT-5116). */
+export const WORKSPACE_GOALS_ROUTE = 'goals';
 
 /** The project part of a `goals:<project>` team route id, or null for any other id. */
 export function goalsProjectOf(teamMemberId: string | null | undefined): string | null {
@@ -71,6 +23,17 @@ export function sortGuardrails(goals: readonly GoalView[]): GoalView[] {
 /** Outcomes by key number. */
 export function sortOutcomes(goals: readonly GoalView[]): GoalView[] {
   return goals.filter(goal => goal.type === 'outcome').sort((a, b) => compareGoalKeys(a.key, b.key));
+}
+
+/** Keep the existing rank or key order within each lifecycle state. */
+export function groupGoalStates(goals: readonly GoalView[]): [GoalView['state'], GoalView[]][] {
+  const groups = new Map<GoalView['state'], GoalView[]>();
+  for (const goal of goals) {
+    const group = groups.get(goal.state);
+    if (group) group.push(goal);
+    else groups.set(goal.state, [goal]);
+  }
+  return [...groups];
 }
 
 function compareGoalKeys(a: string, b: string): number {

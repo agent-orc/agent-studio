@@ -55,21 +55,57 @@ public static class StudioEndpoints
                 : TaskServerEndpoints.InvokeAsync(() => store.AttachOperatorArticleAsync(attachment, ct)));
         studio.MapTaskServerOperatorCases();
         MapRunnerEndpoints(studio);
-        studio.MapGet("/board", async (HttpContext context, TaskServerStore store, CancellationToken ct)
-            => await TaskServerEndpoints.InvokeAsync(async () =>
+        studio.MapGet("/board", async (string? expand, bool? full, string[] card,
+            HttpContext context, TaskServerStore store, CancellationToken ct) =>
+        {
+            string[] lanes = ["backlog", "ready", "progress", "autoReview", "humanReview", "escalated", "completed", "archive"];
+            if (!StudioBoardWindow.TryParse(expand, lanes, out var window)
+                || card.Length > StudioBoardWindow.PageSize
+                || (card.Length > 0 && (full == true || !string.IsNullOrEmpty(expand))))
+                return Results.BadRequest(new { error = "Invalid board paging parameters." });
+
+            return await TaskServerEndpoints.InvokeAsync(async () =>
             {
                 var board = await store.GetStudioBoardAsync(ct);
                 var status = await store.GetStudioAuthStatusAsync(StudioSessionToken(context), ct);
-                if (status.User?.Role != StudioUserRoles.Contributor) return board;
-                var projects = status.User.ProjectIds.ToHashSet(StringComparer.Ordinal);
-                IReadOnlyList<TaskDto> Scoped(IReadOnlyList<TaskDto> tasks) => tasks.Where(task => projects.Contains(task.ProjectId)).ToArray();
+                var projects = status.User?.Role == StudioUserRoles.Contributor
+                    ? status.User.ProjectIds.ToHashSet(StringComparer.Ordinal) : null;
+                var requested = card.Length == 0 ? null : card.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var bounded = full != true && requested is null;
+                var totals = new Dictionary<string, int>();
+                var references = new Dictionary<string, IReadOnlyList<StudioBoardCardReference>>();
+                static StudioBoardCardReference Reference(TaskDto task)
+                    => new(task.ProjectId, task.TaskKey, task.ArchivedAt ?? task.UpdatedAt);
+                IReadOnlyList<TaskDto> Select(string lane, IReadOnlyList<TaskDto> tasks)
+                {
+                    if (projects is not null) tasks = tasks.Where(task => projects.Contains(task.ProjectId)).ToArray();
+                    if (requested is not null) return tasks.Where(task => requested.Contains(Reference(task).Identity)).ToArray();
+                    if (!bounded) return tasks;
+                    var done = lane is "completed" or "archive";
+                    if (done)
+                        tasks = tasks.OrderByDescending(task => task.ArchivedAt ?? task.UpdatedAt)
+                            .ThenBy(task => task.TaskKey, StringComparer.Ordinal).ToArray();
+                    totals[lane] = tasks.Count;
+                    var limit = window.Limit(lane, tasks.Count, done);
+                    if (limit >= tasks.Count) return tasks;
+                    references[lane] = tasks.Select(Reference).ToArray();
+                    return tasks.Take(limit).ToArray();
+                }
                 return board with
                 {
-                    Backlog = Scoped(board.Backlog), Ready = Scoped(board.Ready), Progress = Scoped(board.Progress),
-                    AutoReview = Scoped(board.AutoReview), HumanReview = Scoped(board.HumanReview),
-                    Escalated = Scoped(board.Escalated), Completed = Scoped(board.Completed), Archive = Scoped(board.Archive)
+                    Backlog = Select("backlog", board.Backlog),
+                    Ready = Select("ready", board.Ready),
+                    Progress = Select("progress", board.Progress),
+                    AutoReview = Select("autoReview", board.AutoReview),
+                    HumanReview = Select("humanReview", board.HumanReview),
+                    Escalated = Select("escalated", board.Escalated),
+                    Completed = Select("completed", board.Completed),
+                    Archive = Select("archive", board.Archive),
+                    LaneTotals = bounded ? totals : null,
+                    LaneReferences = references.Count == 0 ? null : references,
                 };
-            }));
+            });
+        });
 
         MapTaskLifecycleEndpoints(app);
     }

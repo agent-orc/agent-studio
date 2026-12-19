@@ -1,80 +1,117 @@
 # Studio header zones
 
 This contract covers the global Studio header of the Increment 3 shell
-(AGT-5019) and every task view element from the view bar through the pane
-toggle bar. It records the current slots rather than redesigning the headers.
-The task template order is guarded by `TASK_HEADER_SLOTS` in
-`frontend/src/app/features/task-detail/task-header-slots.ts`. The view bar and
-task toolbar are in the Studio shell and its projected view actions; the global
-alert is projected from `app.html` before `app-task-detail`. Navigation is the
-sidebar (`docs/design/README.md`, "Shell mapping"), not a header slot.
+(AGT-5019) and every task view element from the Increment 3 task header
+(AGT-5021) through the summary tiles and the phone pane tabs. It records the current slots rather than
+redesigning the headers. The task template order is guarded by
+`TASK_HEADER_SLOTS` in
+`frontend/src/app/features/task-detail/task-header-slots.ts`. The view bar is
+in the Studio shell and hosts the projected board actions; a task view has no
+view bar, because its task header names the view. The global alert is
+projected from `app.html` before `app-task-detail`. Navigation is the sidebar
+(`docs/design/README.md`, "Shell mapping"), not a header slot.
 
 ## Fixed order and fact ownership
 
 | Level and order | Slot | Owned fact or action | Render condition | Treatment and origin |
 |---|---|---|---|---|
 | App 1 | Menu | Opens the sidebar drawer | Below 820 px | Icon button; the sidebar is the navigation (AGT-5019). |
-| App 2 | Workspace name and project picker | Active workspace, project, auto mode, open task count | Workspace/project known; picker always | Workspace text and one picker pill; `d6b11df5d`. |
+| App 2 | Workspace and project pickers | Project picker scope, active project, auto mode, open task count | Workspace list available on desktop; project access available | Two shared menus separated by a slash. Keep the workspace label readable before shortening the project pill. |
 | App 3 | Search | Global search action | Studio shell open | Bordered search field with the Ctrl K hint; `5962926653`, AGT-5019. |
-| App 4 | Deploy state | Studio deploy identity and develop usability with the active quarantine count | Identity when the update service has a source; develop state for operators, state known | Deploy identity chip and the shared status indicator; green, quiet warning with count, running, or error only with a line-stop reason. Test, kind and end time in the accessible tooltip (RT-7). Opens Delivery. |
+| App 4 | Deploy state | Running Studio version and commit, develop usability and the active quarantine count | Operator session; Live when the running build has a commit; Develop when its state is known | The Live and Develop indicators open Delivery. Update Center retains its own entry when configured. Test, kind and end time belong in the Develop tooltip (RT-7). |
 | App 5 | Task defaults | New-task CLI and model defaults | Operator | Shared header control; `7fb0177069`. |
-| App 6 | Theme, Needs you, account | User actions and the operator attention count | Needs you for operators; its count takes the warning tint only when nonzero | Icon button plus account control; theme `d6b11df5d`, account `7fb0177069`, AGT-3356 moved usage to footer, AGT-3576 replaced the stall bell with `app-attention-control`. |
+| App 6 | Theme, Needs you, account | User actions and the scoped Escalated plus Human review count | Needs you for operators; its count takes the warning tint only when nonzero | Icon button plus account control; theme `d6b11df5d`, account `7fb0177069`, AGT-3356 moved usage to footer, AGT-3576 replaced the stall bell with `app-attention-control`. |
+| Board 0 | Taskboard view actions | Board totals, Board/List, free-text filter, grouping and New card | Taskboard view active | The view bar carries the summaries and controls. The Filters panel contains the area and tag selections. New card opens the shared create dialog with the selected project scope and respects the mutation guard. The global project picker owns project selection. |
 | Board 1 | Coding capacity | Used and total coding slots, claimable cards, dependency width | Operator on a board tab, published capacity available | One quiet line below the view bar on the board, scoped to the selected project or fleet; wraps on phones, tabular numbers. `app-capacity-line` owns this fact; dependency width is the minimum chain cover, including forks and joins (AGT-4053). |
-| Task 1 | View bar | Open view and active task identity, the area's view tabs | Studio shell open | One row with the view title (task key prefix and title) and the view actions; AGT-5019 replaced the tab strip. |
-| Task 2 | Task toolbar | Run activity, execution host, pane toggles, lane pager, paging lane, acceptance refusal, primary action, menu | Task tab active; individual controls follow their capability | One action row; `ccc0039eb` (AGT-2819 extraction). Host belongs here and nowhere in the Overview title. |
-| Task 2a | `app-task-move-refusal` | Why this card's last move was refused; for a content refusal the review's concern, Accept with a written reason and Review again | The open card's last move was refused | Acute notice below the toolbar; its refusal toast docks below it and the toolbar (`below-toolbar`), never over them. AGT-3873. |
-| Task 3 | Global alert banner | Cross-task integration alert | Alert threshold reached | Single alert banner in `app-workspace-banner`; `5d496e73e`. |
-| Task 3a | Phone primary lane action | Current lane decision, or the acceptance refusal that replaces it | Primary action or refusal available below 600 px | Full-width shared primary button above task notices; a content refusal renders as a stacked block (AGT-3830). |
-| Task 3b | Archived project notice | The open tab belongs to an archived project and can be restored in Workspace Settings | Archived project tab active | Muted Deck-Panel notice in the editor; AGT-3820. |
+| Task 1 | View bar | Open view and the area's view tabs | Studio shell open on a view other than a task | One row with the view title and the view actions; AGT-5019 replaced the tab strip. A task view omits it (AGT-5021). The Decisions lane sum and the active Documents count live here. The Decisions and Documents bodies begin with their controls. |
+| Task 1a | `app-task-move-refusal` | Why this card's last move was refused; for a content refusal the review's concern, Accept with a written reason and Review again | The open card's last move was refused | Acute notice above the task; its refusal toast docks below the task header and the phone's full-width refusal actions, never over them. AGT-3873. |
+| Task 2 | Global alert banner | Cross-task integration alert | Alert threshold reached | Single alert banner in `app-workspace-banner`; `5d496e73e`. |
+| Task 2a | Archived project notice | The open tab belongs to an archived project and can be restored in Workspace Settings | Archived project tab active | Muted Deck-Panel notice in the editor; AGT-3820. |
+| Task 3 | Phone primary lane action (`app-mobile-lane-primary`) | Current lane decision, or the acceptance refusal that replaces it | Primary action or refusal available below 600 px | Full-width shared primary button above the task header; a content refusal renders as a stacked block (AGT-3830). |
 | Task 4 | `app-task-resource-status` | Resource limitation affecting this task | Resource finding exists | Notice; `2b1436acc`. |
-| Task 5 | `app-detail-header` | Legacy task identity and actions | Legacy focused view; hidden in Studio | Header row; original detail extraction `839f3c9801`. |
+| Task 5 | `app-task-header` | Task identity (key, title with rename, project, mode), lane pager and paging lane, run activity, execution host, attention holder, acceptance refusal, primary lane action, Run or Stop, menu, and the telemetry chips (model and thinking level, pipeline attempt and duration, review round, tokens and cost, created) | Task detail open; health incident cards omit it | Increment 3 header band, two wrapping rows (AGT-5021, prototype `task-detail-pro.js`). It replaced the hidden legacy `app-detail-header` and the task part of the view bar's toolbar. |
 | Task 6 | `app-archived-task-notice` | Archive state and restore | Archived task | Notice; `1bc7b5703`. |
 | Task 7 | `app-task-live-status` including `app-pickup-hold` | Current, hold reason and Way out, Next | A meaningful live status exists; hold only for a real hold | Status narrative; AGT-2315 (`029616f74`), hold `e942088b0`, AGT-2378 (`63246e17f6`) board-fresh overlay correction. |
-| Task 8 | `app-card-environment-badges` | Task environment facts | The card belongs to a release or has verified integration evidence | Compact wrapping badges; `4be44bafd`, AGT-3900. |
-| Task 9 | `app-task-preview` | Explicit task preview | Preview exists | Notice; `53d8fd867`. |
-| Task 10 | `app-batch-detail` | Batch verification and panel action | Current task is a batch member in a relevant phase | Notice plus ghost button; `27424297a7`, restricted by AGT-3463. |
-| Task 11 | `app-older-brief-offer` | Older brief action | Older brief can be used | Action row; `1e21a6843`. |
-| Task 12 | Review round budget | Delivered review round count | Delivered rounds greater than zero | Compact notice; `ccd526925f`. |
-| Task 13 | `app-parked-blocker` | Authoritative reason work is parked | Current-lane blocker has a recorded cause or decision | Status narrative; `3e0d1f838`, AGT-2816 placement. |
-| Task 14 | `app-decision-card-panel` | Decision question and options | This is a decision card | Action panel; AGT-2795 (`f6ba50863`). |
-| Task 15 | `app-decision-blocked-notice` | Pending decision blocking this task | Pending decision exists | Notice; AGT-2795 (`f6ba50863`). |
-| Task 16 | `app-escalation-summary` | Escalation and recovery actions | Escalated or needs input | Status narrative and action row; `3abe490ad`. |
-| Task 17 | `app-command-deck` | Run and stop controls, execution configuration | Task permits an action or has an active run | Action row; `4c73e5ec7`. |
-| Task 18 | `app-pane-toggle-bar` | Pane visibility | Task detail open; hidden in Studio where toolbar owns toggles | Toolbar; `170164f07`. |
-| Task 19 | Phone pane switcher | Active card detail pane | Task detail open below 600 px | One Overview, Result, or Git pane at a time; full page scroll. |
+| Task 8 | `app-review-capability-blockers` | Review capability a card in Post Processing lacks | Card in Post Processing with a blocker | Notice. |
+| Task 9 | `app-cause-breaker-recheck` | Re-check for an intervention card that holds other cards | Card holds others behind a cause | Action row; AGT-3617. |
+| Task 10 | `app-card-environment-badges` | Task environment facts | The card belongs to a release or has verified integration evidence | Compact wrapping badges; `4be44bafd`, AGT-3900. |
+| Task 11 | `app-task-preview` | Explicit task preview | Preview exists | Notice; `53d8fd867`. |
+| Task 12 | `app-batch-detail` | Batch verification and panel action | Current task is a batch member in a relevant phase | Notice plus ghost button; `27424297a7`, restricted by AGT-3463. |
+| Task 13 | `app-older-brief-offer` | Older brief action | Older brief can be used | Action row; `1e21a6843`. |
+| Task 14 | `app-brief-check-panel` | Brief check verdict, findings, run anyway and skip | A brief check result exists | Action panel; AGT-4727. |
+| Task 15 | `app-parked-blocker` | Authoritative reason work is parked | Current-lane blocker has a recorded cause or decision | Status narrative; `3e0d1f838`, AGT-2816 placement. |
+| Task 16 | `app-decision-card-panel` | Decision question and options | This is a decision card | Action panel; AGT-2795 (`f6ba50863`). |
+| Task 17 | `app-decision-blocked-notice` | Pending decision blocking this task | Pending decision exists | Notice; AGT-2795 (`f6ba50863`). |
+| Task 18 | `app-escalation-summary` | Escalation and recovery actions | Escalated or needs input | Status narrative and action row; `3abe490ad`. |
+| Task 19 | `app-command-deck` | The deck: project, agent (CLI, model, thinking level), pin mode, worktree and branch; the full CLI log and Open in VS Code | Task detail open | Collapsible deck, closed by default, with its bar always visible (AGT-5021). The deck owns the agent choice; the Overview no longer repeats it. |
+| Task 20 | `app-task-summary-tiles` | Now (run outcome), Pipeline progress, Proof and code, Cost and relations | Task detail open | Four flat tiles; each opens the section that holds its facts (AGT-5021). |
+| Task 21 | `app-pane-tabs` (phone pane tabs) | Which pane shows: Brief, Concept (concept cards), Runs, Review, Changes (coding cards), Relations, Result | Task detail open below 600 px | Phone tab row; each pane has the hash route `#/tasks/<key>/<pane>`. The same paths focus a section on the desktop page (AGT-5083). |
 
 Environment health incident cards replace the normal task detail with an
 incident record and operator links. The task toolbar and phone lane primary are
 omitted for those cards because coding and lane actions do not apply. This is a
 conditional rendering of the existing task header slots, not a new slot.
 
-The global top row's child order is menu (phone), workspace name, project
+The global top row's child order is menu (phone), workspace picker, project
 picker, elevation, search, deploy state, defaults, theme, Needs you, and
-account. Workspace Settings, Team, Magazine, Environment and Project Chat moved
-to the sidebar and its area view tabs (AGT-5019). The workspace name needs an
-active workspace; the project picker is always available. Search and the
-account control are buttons. Theme is an icon button.
+account. Workspace Settings, Team, Magazine and Environment moved to the
+sidebar and its area view tabs (AGT-5019). The sidebar Chat item opens the full
+Chat workspace (AGT-5086). The project chat panel toggle sits in the status bar
+outside Chat. Navigating away closes the project chat dock. The Chat view
+places its thread tabs above the page title. Style system places its theme
+preview action beside the page title and uses the same theme preference.
+The workspace picker uses the registry's workspace IDs and membership. A
+project URL selects its workspace. The current workspace filters the project
+choices and stays selected across unscoped views. The All workspaces option
+exposes legacy projects and projects without a registry workspace. The project
+picker is available across Studio views when the user has project access. All
+projects opens the installation-wide board. Search and the account control are
+buttons. Theme is an icon button.
+The Live chip reads the running build's version and commit from
+`GET /api/system/version`, as defined by the
+[Stable release contract](../../../operations/stable-release-contract.md#release-identity).
 Needs you (`app-attention-control`) counts open decisions, including Dossier
 gates. A quiet Notices count includes operational signals, backup warnings and
 credential warnings. Both counts equal the rows in their respective sections
-(R3). The button opens the Decision Desk editor tab. Its queue is ordered
+(R3). The button opens the Needs decision view at `#/decisions`, the same
+destination as the sidebar Decisions item. Its queue is ordered
 by known blocked cards, then occurrence age and identity. The selected decision
 reads its evidence separately from queue membership. Notices open on demand.
 Attention shortcuts retains the grouped list and its guarded actions. Below
-720 px the label hides and the bell icon and count stay. The workspace quota banner follows the top row and renders only
-when the workspace cap has an actionable finding (`a98537a193`). Usage totals
-belong in the footer (AGT-3356), not this row.
+768 px the Agent Studio mark opens the sidebar drawer, and the project picker and Needs you remain in the header. More exposes auto-pickup for a
+selected project, session elevation when active, search, deploy identity and
+develop state, task defaults, theme, Sessions and account controls under the
+same access conditions as desktop. From 768 to 1440 px the search button
+uses its icon and accessible name. Search retains its keyboard shortcut at
+every width.
+The connection warning sits in flow immediately below the top bar in the
+main column, followed by the workspace quota banner when the cap has an
+actionable finding (`a98537a193`).
+
+Usage totals belong in the footer (AGT-3356). On desktop each provider link
+shows its weekly usage and keeps detailed window readings in its tooltip
+and accessible name. Below 768 px, a single line
+shows pending recoveries, review state and the lowest remaining quota and
+opens the full status details. At every width the footer gives a stale
+subscription count when a reading is older than seven days and all known
+reset times for that subscription have passed. A subscription needs at
+least one known reset time to qualify. The details retain each stale
+subscription's identity, readings, and probe state.
 
 The document viewer header owns the separate Open and Assumed decision
 counts. The Decisions view switch sits below the header so the counts keep
 their existing place alongside document state and card progress. Both counts
 come from the document descriptor when it declares decision entries.
 
-Within task slot 2, the order is run activity (active or relevant run only),
-execution host (a concrete execution location), pane toggles (task tab),
-previous task, pager position, next task, paging lane select, acceptance
-refusal, primary lane action (only when available), and text-only overflow
-menu. `studio-tab-actions` owns these controls (`ccc0039eb`, AGT-2819).
+Within the task header (slot 5) the first row is the way back to the
+Taskboard, the lane pager (previous task, position, next task) and the paging
+lane select on the left, and on the right the run activity (active or relevant
+run only), the execution host (a concrete execution location), the attention
+holder, the acceptance refusal, the primary lane action (only when available),
+Run or Stop, and the text-only overflow menu. The second row is the task's key
+and title (click the title to rename), its project and mode, and its telemetry
+chips. The Studio shell derives the pager, lane options, run activity and
+triage cluster (`TaskToolbar`, AGT-2819 decisions) and the header renders them.
 The acceptance refusal (`app-acceptance-refusal`, AGT-3704) renders for a
 Human Review Accept held by its integration verdict, refused by the server,
 or refused by the card's acceptance readiness. It shows the reason beside its
@@ -92,25 +129,28 @@ and Needs you. The open card checks its own readiness through
 `POST /api/tasks/acceptance-readiness`. After a refused click the card stays
 open: an overridable refusal opens its written-reason form in place (AGT-3873),
 whose focused field is described by the reason, and otherwise the reason takes
-focus. Its actionable status toast docks below the toolbar and the phone's
+focus. Its actionable status toast docks below the task header and the phone's
 full-width refusal actions, stays above the status bar, and closes with Escape.
-The refusal is rendered once: in the toolbar, or below 600 px in the phone's
-full-width block, never as a hidden twin. The primary action can be Run now
-or the current lane's decision; its label comes from triage policy. The host
+The refusal is rendered once: in the task header, or below 600 px in the phone's
+full-width block, never as a hidden twin. The primary action can be Run now,
+Stop run or the current lane's decision; its label comes from triage policy.
+Run or Stop renders only when the primary is not already that action: Stop
+while a run is live, Run for a Ready or In Progress card without one. The host
 chip is a factual badge, the pager is a compact action group, and the lane
-select is a navigation control. The menu owns secondary task actions. Show in graph is a read action in the existing task toolbar menu when a card has a project.
+select is a navigation control. The menu owns secondary task actions. Show in
+graph is a read action in the task header menu when a card has a project.
 In Human Review, the primary action uses the fresh task-detail integration
 verdict. An integrated or not-applicable delivery offers Accept without waiting
 for optional Git provenance; a held action names its delivery reason on hover.
-Below 600 px, the same primary action renders full width above the task detail,
-or the acceptance refusal in full above its full-width actions;
-the toolbar keeps its secondary menu. The phone pane switcher follows the task
-notices and command deck and chooses one pane; selecting a previously hidden
-pane reveals it in the shared pane visibility state.
+Below 600 px, the same primary action renders full width above the task header,
+or the acceptance refusal in full above its full-width actions; the header keeps
+its secondary menu and pane tabs. On desktop the four tiles jump to sections
+of the scrolling detail page. The task header shows the attempt and duration
+when the pipeline or current run provides them.
 
 The task lane itself has one canonical name and tone from
-`lane-presentation.ts`. The toolbar lane select names the **paging lane**;
-the Overview title names the **task's actual lane** when these differ. Do not
+`lane-presentation.ts`. The header's lane select names the **paging lane**;
+the Overview sub-line names the **task's actual lane** when these differ. Do not
 copy a host, task state, lane, or action into another slot just to make it more
 visible. If the paging lane differs, label the difference explicitly.
 
@@ -136,12 +176,12 @@ this guide does not define new status tones.
 
 ## Size and themes
 
-The header is one row of `--studio-topbar-h` (48 px). The view bar and task
-toolbar share the `--studio-tabbar-h` 36 px minimum row height; controls fit
-within it and keep a common baseline. A long view title truncates. Below 820 px
-the view bar wraps its actions to a second row. The toolbar stays reachable at
-1024 px: preserve the view title and primary action, compact lower priority
-labels, and put excess actions in the existing menu. Never let the toolbar clip its primary action or force page-level
+The header is one row of `--studio-topbar-h` (48 px). The view bar keeps the
+`--studio-tabbar-h` 36 px minimum row height; controls fit within it and keep a
+common baseline. A long view title truncates. Below 820 px the view bar wraps
+its actions to a second row. The task header's two rows wrap: its actions stay
+right-aligned and reachable at 1024 px, the title wraps instead of truncating,
+and excess actions stay in the existing menu. Never let the toolbar clip its primary action or force page-level
 horizontal overflow. Check light and dark theme states, including focus and
 hover treatments, with semantic tokens.
 

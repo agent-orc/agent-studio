@@ -1,0 +1,27 @@
+@use '../../../../../styles/mixins' as m;
+
+@include m.action-buttons;
+
+:host { display: block; min-width: 0; }
+
+section {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--studio-spacing-2);
+}
+
+h3 { margin: 0; color: var(--studio-fg-strong); font-size: var(--studio-compat-type-16); }
+p { margin: 0; color: var(--studio-fg-dim); }
+.deploy-class__field { display: flex; flex-direction: column; gap: var(--studio-spacing-1); max-width: 100%; }
+select {
+  max-width: 100%;
+  color: var(--studio-fg);
+  background: var(--studio-surface);
+  border: 1px solid var(--studio-border-strong);
+  border-radius: var(--studio-compat-radius-7);
+  padding: var(--studio-spacing-2);
+  font: inherit;
+}
+.deploy-class__hold { display: flex; align-items: center; gap: var(--studio-spacing-2); }
+[role='alert'] { color: var(--studio-error); }

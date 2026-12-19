@@ -1,4 +1,6 @@
+using System.Text.Json;
 using AgentStudio.Cli;
+using AgentStudio.Deploy;
 using AgentStudio.Projects;
 using AgentStudio.Registry;
 using AgentStudio.Shared;
@@ -47,7 +49,8 @@ public sealed record TeamMemberHistoryPage(IReadOnlyList<TeamMemberHistoryPoint>
 }
 
 public sealed class TeamMemberHistory(TeamMemberReportStore reports, ProjectRegistry projects,
-    HealthCheckStore health, QuotaHistoryStore quotas, TaskScannerService cards, TimelineLog timeline)
+    HealthCheckStore health, QuotaHistoryStore quotas, TaskScannerService cards, TimelineLog timeline,
+    DeployRecordStore deployRecords)
 {
     internal (TeamMemberHistoryPage? Page, string? Error) Read(string workspace, TeamMemberActivationV1 activation,
         TeamMemberHistoryQuery query)
@@ -92,6 +95,44 @@ public sealed class TeamMemberHistory(TeamMemberReportStore reports, ProjectRegi
             foreach (var cli in CliTypes.All)
                 yield return new("quota:" + cli, "provider-quota", null,
                     40, "Retained provider quota window readings.", false) { Area = "quota.workspace" };
+    }
+
+    internal IEnumerable<TeamMemberGroundsSourceV1> DeploymentHostingSources(TeamMemberActivationV1 activation,
+        IReadOnlyList<ProjectRecord> allowed, DateTimeOffset from, DateTimeOffset to)
+    {
+        // The installation deploy record store describes the Studio itself.
+        if (allowed.SingleOrDefault(project => project.Id == "PROJ-002") is not { } studio)
+            yield break;
+
+        if (TeamMemberGroundsPolicy.AllowsArea(activation, "deploy.history"))
+            foreach (var row in ReadDeploymentRecords())
+            {
+                if (row.Project is not null || row.EndedAtUtc is not { } ended || ended < from || ended > to) continue;
+                yield return new("deploy-record:" + row.Id, "deploy-record", studio.DisplayName, 70,
+                    FormattableString.Invariant($"Studio deploy duration: {(ended - row.StartedAtUtc).TotalSeconds:0.#} seconds. Rollbacks: {(row.Outcome == "rolled-back" ? 1 : 0)}. Outcome: {row.Outcome}. Commit: {row.ToCommit}."),
+                    true, ObservedAtUtc: ended.UtcDateTime) { Area = "deploy.history" };
+            }
+
+        if (TeamMemberGroundsPolicy.AllowsArea(activation, "previews.health"))
+            foreach (var card in cards.GetResidentIdentityFacts()
+                         .Where(card => projects.FindByStorageLocation(card.WatchPath)?.Id == studio.Id))
+            {
+                var preview = CardPreviewStore.Read(card.FolderPath)?.Preview;
+                if (preview is null || preview.Status is "removed" or "expired") continue;
+                yield return new("card-preview:" + card.Id, "preview-health", studio.DisplayName, 50,
+                    $"Card preview health: {preview.Status}.", true, ObservedAtUtc: preview.UpdatedAtUtc)
+                { Area = "previews.health" };
+            }
+    }
+
+    private IReadOnlyList<DeployRecord> ReadDeploymentRecords()
+    {
+        try { return deployRecords.Page(0, 100).Items; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            SilentCatch.Warn(ex, "Deployment and hosting evidence could not be read.");
+            return [];
+        }
     }
 
     private IEnumerable<TeamMemberHistoryPoint>? Health(string workspace, TeamMemberActivationV1 activation,

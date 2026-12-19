@@ -153,8 +153,8 @@ public sealed partial class InstanceDeployService
     public DeployOutcome<InstanceDeployRunView> Finish(string runId, InstanceDeployFinishRequest request)
     {
         var outcomeState = request.Outcome?.Trim().ToLowerInvariant();
-        if (outcomeState is not (InstanceDeployStates.Succeeded or InstanceDeployStates.Failed))
-            return DeployOutcome<InstanceDeployRunView>.Invalid("outcome must be succeeded or failed.");
+        if (outcomeState is not (InstanceDeployStates.Succeeded or InstanceDeployStates.Failed or "rolled-back"))
+            return DeployOutcome<InstanceDeployRunView>.Invalid("outcome must be succeeded, failed or rolled-back.");
         if (Message(request.Message) is { } invalid) return DeployOutcome<InstanceDeployRunView>.Invalid(invalid);
         InstanceRelease? wentLive = null;
         DeployOutcome<InstanceDeployRunView> result;
@@ -171,8 +171,11 @@ public sealed partial class InstanceDeployService
             var updated = run with
             {
                 Outcome = outcomeState, FinishedAtUtc = request.FinishedAtUtc?.ToUniversalTime() ?? now,
+                HistoryRecordPending = true,
                 LastReportAtUtc = now, Message = Clean(request.Message) ?? run.Message,
             };
+            if (updated.FinishedAtUtc < run.StartedAtUtc)
+                return DeployOutcome<InstanceDeployRunView>.Invalid("finishedAtUtc precedes startedAtUtc.");
             var next = Replace(current, updated);
             if (outcomeState == InstanceDeployStates.Succeeded)
                 (next, wentLive) = GoLive(next, updated, updated.FinishedAtUtc!.Value);
@@ -181,6 +184,55 @@ public sealed partial class InstanceDeployService
         }
         AfterLive(wentLive);
         return result;
+    }
+
+    internal DateTimeOffset? RunningVersionSince(string version)
+    {
+        lock (_gate)
+            return State().Releases.Where(item => item.Version == version && item.LiveSinceUtc is not null)
+                .Select(item => (DateTimeOffset?)item.LiveSinceUtc).Max();
+    }
+
+    internal void RecordFinishedRuns(DeployRecordStore records, string? runId = null)
+    {
+        string[] pending;
+        lock (_gate)
+            pending = State().Runs.Where(run => run.HistoryRecordPending && (runId is null || run.Id == runId))
+                .Select(run => run.Id).ToArray();
+        foreach (var id in pending)
+        {
+            if (FinishedReport(id) is not { } report) continue;
+            records.RecordFinished(report, report.Responsible ?? "studio");
+            lock (_gate)
+            {
+                var state = State();
+                if (state.Runs.FirstOrDefault(run => run.Id == id) is { HistoryRecordPending: true } run)
+                    Save(Replace(state, run with { HistoryRecordPending = false }));
+            }
+        }
+    }
+
+    private DeployRecordReport? FinishedReport(string runId)
+    {
+        lock (_gate)
+        {
+            var state = State();
+            var run = state.Runs.FirstOrDefault(item => item.Id == runId);
+            if (run?.FinishedAtUtc is not { } end || run.Outcome is null || run.FromVersionRoute) return null;
+            var prior = state.Releases.Where(item => item.LiveSinceUtc < run.StartedAtUtc)
+                .OrderBy(item => item.LiveSinceUtc).LastOrDefault();
+            return new DeployRecordReport
+            {
+                Id = run.Id, StartedAtUtc = run.StartedAtUtc, EndedAtUtc = end,
+                ToCommit = run.TargetCommit, FromCommit = prior?.CommitSha is { Length: 40 } sha ? sha : null,
+                Version = run.Version, Outcome = run.Outcome, Responsible = run.ReportedBy,
+                Note = run.Message, Steps = run.Steps.Select(step => new DeployRecordStep(step.Name,
+                    step.StartedAtUtc >= run.StartedAtUtc && step.StartedAtUtc <= end ? step.StartedAtUtc : null,
+                    step.FinishedAtUtc >= run.StartedAtUtc && step.FinishedAtUtc <= end
+                        && (step.StartedAtUtc is null || step.FinishedAtUtc >= step.StartedAtUtc) ? step.FinishedAtUtc : null,
+                    step.State, step.Message)).ToArray(),
+            };
+        }
     }
 
     // ---- First start --------------------------------------------------------

@@ -1,3 +1,4 @@
+import { teamHref } from '../../../../core/navigation/studio-route';
 import type { OrchestratorChatTurn } from '../../../../features/orchestrator';
 import type { ChatEvent, ConversationEvent, RawLineRange, ToolFamily } from 'coding-agent-chat/core';
 import type { LiveChatTurn, LiveChatTurnStep } from '../../state/orchestrator-chat-turn-stream.store';
@@ -66,7 +67,7 @@ export type OptimisticOrchestratorChatTurn = OrchestratorChatTurn & {
  * and every Markdown host run again; Studio's task-reference hydrator then has
  * to replace the same AGT-* text with the same microcards, which is visible as
  * selective pill flicker. Compare the complete persisted turn contract so a
- * real text, metadata, token, error, or attachment change still propagates.
+ * real text, metadata, token, error, attachment or decision change still propagates.
  */
 export function sameOrchestratorChatTurns(
   previous: readonly OrchestratorChatTurn[],
@@ -85,7 +86,10 @@ export function sameOrchestratorChatTurns(
       && sameContextReceipt(left.contextReceipt, right.contextReceipt)
       && sameTokenUsage(left.tokenUsage, right.tokenUsage)
       && JSON.stringify(left.metadata ?? null) === JSON.stringify(right.metadata ?? null)
-      && sameAttachments(left.attachments, right.attachments);
+      && sameAttachments(left.attachments, right.attachments)
+      && JSON.stringify(left.proposals ?? null) === JSON.stringify(right.proposals ?? null)
+      && JSON.stringify(left.decisions ?? null) === JSON.stringify(right.decisions ?? null)
+      && JSON.stringify(left.noted ?? null) === JSON.stringify(right.noted ?? null);
   });
 }
 
@@ -171,9 +175,17 @@ export function buildOrchestratorConversationEvents(
     }));
     const attachments = localAttachments.length > 0 ? localAttachments : persistedAttachments;
     const error = turn.errorMessage?.trim();
-    const body = error
+    const text = error
       ? `${turn.text ? `${turn.text}\n\n` : ''}**Error:** ${error}`
       : turn.text;
+    const noted = turn.noted;
+    const body = noted?.noteIds.length ? [
+      text,
+      `**Noted** · [Open notes](${teamHref({
+        kind: 'team', teamMemberId: noted.instanceId, workspaceId: noted.workspaceId, memberSection: 'notes',
+      })})`,
+      noted.noteIds.map(id => `- \`${id}\``).join('\n'),
+    ].filter(Boolean).join('\n\n') : text;
     const libraryMetadata = metadataEnabled && chatMetadataLibraryEnabled()
       ? adaptChatTurnMetadata(turn.metadata) : null;
 

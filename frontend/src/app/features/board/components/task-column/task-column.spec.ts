@@ -599,23 +599,23 @@ describe('TaskColumnComponent archive lane (ASS-1727)', () => {
 
     const req = httpMock.expectOne((r) => isArchiveReq(r.url));
     expect(req.request.params.get('offset')).toBe('0');
-    expect(req.request.params.get('limit')).toBe('50');
+    expect(req.request.params.get('limit')).toBe('20');
     expect(req.request.params.get('project')).toBe('Token Economy');
     req.flush({
       items: [makeArchived({ id: 'a1', title: 'Archived One' })],
-      total: 1,
+      total: 62,
       offset: 0,
-      limit: 50,
+      limit: 20,
     });
     fixture.detectChanges();
 
     expect(fixture.componentInstance.archiveItems().length).toBe(1);
-    expect(fixture.componentInstance.archiveTotal()).toBe(1);
+    expect(fixture.componentInstance.archiveTotal()).toBe(62);
     const host = fixture.nativeElement as HTMLElement;
     expect(host.querySelector('[data-testid="archive-row"]')).toBeTruthy();
     expect(host.textContent ?? '').toContain('Archived One');
-    // The header count reflects rendered archive rows, not the empty jobs() input.
-    expect(host.querySelector('.column__count')?.textContent?.trim()).toBe('1');
+    // The header reflects the server total even when only one row is loaded.
+    expect(host.querySelector('.column__count')?.textContent?.trim()).toBe('62');
     httpMock.verify();
   });
 
@@ -682,6 +682,7 @@ describe('TaskColumnComponent archive lane (ASS-1727)', () => {
 
     fixture.componentInstance.loadMoreArchive();
     const req2 = httpMock.expectOne((r) => isArchiveReq(r.url));
+    expect(req2.request.params.get('limit')).toBe('50');
     expect(req2.request.params.get('offset')).toBe('1'); // offset = items already loaded
     req2.flush({ items: [makeArchived({ id: 'a2' })], total: 2, offset: 1, limit: 50 });
     fixture.detectChanges();

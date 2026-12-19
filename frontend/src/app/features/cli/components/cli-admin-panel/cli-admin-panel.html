@@ -1,204 +1,237 @@
 <div class="cli-admin" data-testid="cli-admin-panel">
   <header class="cli-admin__header">
     <div>
-      <h2 class="cli-admin__title">CLI Management</h2>
-      <p class="cli-admin__subtitle">
-        Manage the CLI types and models available to the workspace, inspect
-        their runtime contracts, and control usage in one place.
-      </p>
+      @switch (mode()) {
+        @case ('models') { <h2 class="cli-admin__title">Models and CLIs</h2> }
+        @case ('quota') {
+          <h2 class="cli-admin__title">Quota and Guardrails (G4)</h2>
+          <p class="cli-admin__subtitle">Monitor provider windows and set the limits that govern new work.</p>
+        }
+        @default {
+          <h2 class="cli-admin__title">CLI Management</h2>
+          <p class="cli-admin__subtitle">Manage CLI models, completion contracts and usage caps.</p>
+        }
+      }
     </div>
-    <button class="cli-admin__refresh"
-            type="button"
-            data-testid="cli-admin-refresh"
-            [disabled]="loading()"
-            (click)="reload()">
-      {{ loading() ? '⏳' : '↻' }}
-      <span>Reload</span>
-    </button>
+    <button class="studio-button studio-button--secondary cli-admin__reload" type="button"
+            data-testid="cli-admin-refresh" [appPendingButton]="loading()" (click)="reload()">Reload</button>
   </header>
 
   @if (errorMsg(); as err) {
-    <div class="cli-admin__error" data-testid="cli-admin-error">{{ err }}</div>
+    <div class="cli-admin__error" role="alert" data-testid="cli-admin-error">{{ err }}</div>
   }
 
-  <section class="cli-admin__section" data-testid="cli-admin-model-selection">
-    @defer (on viewport) {
-      <app-model-selection-view />
-    } @placeholder {
-      <div>Model selection</div>
+  @if (mode() === 'models') {
+    <app-workspace-billing [windows]="billingWindows()" [loading]="loading() && !report()"
+                           [meteredCost]="meteredCost()" />
+  }
+
+  @if (mode() !== 'quota') {
+    @if (mode() === 'models') {
+      <ng-container [ngTemplateOutlet]="contracts" />
     }
-  </section>
+    <section class="cli-admin__section" data-testid="cli-admin-model-selection">
+      @defer (on viewport) {
+        <app-model-selection-view />
+      } @placeholder {
+        <div>Model selection</div>
+      }
+    </section>
 
-  <section class="cli-admin__section" data-testid="cli-admin-models">
-    <header class="cli-admin__section-head">
-      <h3>CLIs &amp; models</h3>
-      <span class="cli-admin__hint">what's available · primary model &amp; fallback route per CLI</span>
-    </header>
-    <app-cli-models-panel />
-  </section>
+    <section class="cli-admin__section" data-testid="cli-admin-models">
+      <header class="cli-admin__section-head">
+        <h3>CLIs &amp; models</h3>
+        <span class="cli-admin__hint">what's available · primary model &amp; fallback route per CLI</span>
+      </header>
+      <app-cli-models-panel />
+    </section>
+  }
 
-  <section class="cli-admin__section" data-testid="cli-admin-quota-forecast" tabindex="-1"
-    [appEvidenceTarget]="evidenceRoute.at('/workspace/settings/caps', 'quota-forecast')">
-    <header class="cli-admin__section-head">
-      <h3>Quota forecast</h3>
-      <span class="cli-admin__hint">last 48 h · rate over the last 3 h · time of 100% before reset</span>
-    </header>
-    <app-quota-forecast-panel />
-  </section>
-
-  <section class="cli-admin__section">
-    <header class="cli-admin__section-head">
-      <h3>Usage caps</h3>
-      <span class="cli-admin__hint">default {{ defaultCapPct() }}%</span>
-    </header>
-
-    @if (rows().length === 0) {
-      <div class="cli-admin__empty" data-testid="cli-admin-caps-empty">
-        No quota windows reported yet. Open a usage entry in the footer to
-        check each subscription; its windows appear here once the CLI reports them.
-      </div>
+  @if (mode() !== 'models') {
+    @if (mode() === 'all') {
+      <ng-container [ngTemplateOutlet]="forecast" />
     }
+    <section class="cli-admin__section">
+      <header class="cli-admin__section-head">
+        <h3>Usage caps</h3>
+        <span class="cli-admin__hint">Default {{ defaultCapPct() }}% · governs new admissions</span>
+      </header>
 
-    @for (cli of cliGroups(); track cli.cliType) {
-      <article class="cli-card" [attr.data-cli]="cli.cliType">
-        <header class="cli-card__head">
-          <span class="cli-card__icon" aria-hidden="true">{{ icon(cli.cliType) }}</span>
-          <span class="cli-card__name">{{ label(cli.cliType) }}</span>
-          @if (cli.plan) {
-            <span class="cli-card__plan">{{ cli.plan }}</span>
-          }
-        </header>
+      @if (loading() && rows().length === 0) {
+        <app-loading-surface label="Reading quota windows and caps" />
+      } @else if (rows().length === 0) {
+        <div class="cli-admin__empty" data-testid="cli-admin-caps-empty">
+          No quota windows reported yet. Open a usage entry in the footer to
+          check each subscription; its windows appear here once the CLI reports them.
+        </div>
+      }
 
-        @for (row of cli.rows; track row.windowLabel) {
-          <div class="cap-row" [attr.data-window]="row.windowLabel"
-               [attr.data-testid]="'pace-row-' + row.cliType + '-' + slugify(row.windowLabel)">
-            <div class="cap-row__head">
-              <span class="cap-row__label">{{ row.windowLabel }}</span>
-              <span class="cap-row__used"
-                    [class.cap-row__used--blocked]="row.usedPct !== null && row.usedPct >= row.pendingCapPct">
-                used
-                <strong>{{ formatPct(row.usedPct) }}</strong>
-                <small>{{ formatReset(row.resetAt) }}</small>
-              </span>
-            </div>
-            <div class="cap-row__slider">
-              <input type="range"
-                     [attr.data-testid]="'cap-slider-' + row.cliType + '-' + slugify(row.windowLabel)"
-                     min="50" max="100" step="1"
-                     [ngModel]="row.pendingCapPct"
-                     (ngModelChange)="onSliderChange(row, $event)"
-                     (change)="onSliderCommit(row)"
-                     [disabled]="row.saving"
-                     [attr.aria-label]="'Cap percent for ' + label(row.cliType) + ' ' + row.windowLabel" />
-              <span class="cap-row__cap">
-                cap <strong [attr.data-testid]="'cap-value-' + row.cliType + '-' + slugify(row.windowLabel)">{{ row.pendingCapPct }}%</strong>
-                @if (row.saving) { <span class="cap-row__saving">saving…</span> }
-              </span>
-            </div>
-            @if (row.usedPct !== null) {
-              <div class="cap-row__bar">
-                <span class="cap-row__bar-fill"
-                      [style.width.%]="barWidth(row.usedPct)"
-                      [class.cap-row__bar-fill--over]="row.usedPct >= row.pendingCapPct"></span>
-                <span class="cap-row__bar-marker"
-                      [style.left.%]="barWidth(row.pendingCapPct)"
-                      aria-hidden="true"></span>
+      <div [class.cli-admin__cap-grid]="mode() === 'quota'">
+        @for (cli of cliGroups(); track cli.cliType) {
+          <article class="cli-card" [attr.data-cli]="cli.cliType">
+            <header class="cli-card__head">
+              <span class="cli-card__icon" aria-hidden="true">{{ icon(cli.cliType) }}</span>
+              <span class="cli-card__name">{{ label(cli.cliType) }}</span>
+              @if (cli.plan) {
+                <span class="cli-card__plan">{{ cli.plan }}</span>
+              }
+            </header>
+
+            @for (row of cli.rows; track row.windowLabel) {
+              <div class="cap-row" [attr.data-window]="row.windowLabel"
+                   [attr.data-testid]="'pace-row-' + row.cliType + '-' + slugify(row.windowLabel)">
+                <div class="cap-row__head">
+                  <span class="cap-row__label">{{ row.windowLabel }}</span>
+                  <span class="cap-row__used"
+                        [class.cap-row__used--blocked]="row.usedPct !== null && row.usedPct >= row.pendingCapPct">
+                    used
+                    <strong>{{ formatPct(row.usedPct) }}</strong>
+                    <small>{{ formatReset(row.resetAt) }}</small>
+                  </span>
+                </div>
+                <div class="cap-row__slider">
+                  <input type="range"
+                         [attr.data-testid]="'cap-slider-' + row.cliType + '-' + slugify(row.windowLabel)"
+                         min="50" max="100" step="1"
+                         [ngModel]="row.pendingCapPct"
+                         (ngModelChange)="onSliderChange(row, $event)"
+                         (change)="onSliderCommit(row)"
+                         [disabled]="row.saving"
+                         [attr.aria-label]="'Cap percent for ' + label(row.cliType) + ' ' + row.windowLabel" />
+                  <span class="cap-row__cap">
+                    cap <strong [attr.data-testid]="'cap-value-' + row.cliType + '-' + slugify(row.windowLabel)">{{ row.pendingCapPct }}%</strong>
+                    @if (row.saving) { <span class="cap-row__saving">saving…</span> }
+                  </span>
+                </div>
+                @if (row.usedPct !== null) {
+                  <div class="cap-row__bar" role="progressbar"
+                       [attr.aria-label]="label(row.cliType) + ' ' + row.windowLabel + ' used'"
+                       [attr.aria-valuenow]="barWidth(row.usedPct)">
+                    <span class="cap-row__bar-fill"
+                          [style.width.%]="barWidth(row.usedPct)"
+                          [class.cap-row__bar-fill--over]="row.usedPct >= row.pendingCapPct"></span>
+                    <span class="cap-row__bar-marker"
+                          [style.left.%]="barWidth(row.pendingCapPct)"
+                          aria-hidden="true"></span>
+                  </div>
+                }
+                @let key = paceKey(row);
+                @if (paces()[key]; as status) {
+                  @let draft = deadlines()[key];
+                  @let mode = draft !== undefined ? 'useBy' : status.pace.mode;
+                  <sui-segmented-control [options]="paceOptions" [value]="mode"
+                    [ariaLabel]="label(row.cliType) + ' ' + row.windowLabel + ' pace'"
+                    [disabled]="paceSaving()[key]" (valueChange)="choosePace(status, $event)" />
+                  @if (mode === 'useBy') {
+                    <div>
+                      <label>Use by (UTC)
+                        <input #deadline type="datetime-local" required [disabled]="paceSaving()[key]"
+                          [value]="draft ?? status.pace.useBy?.slice(0, 16) ?? ''"
+                          (input)="editDeadline(status, deadline.value)" />
+                      </label>
+                      <button type="button" class="studio-button studio-button--primary"
+                        [disabled]="paceSaving()[key] || !deadline.value || draft === undefined"
+                        (click)="saveDeadline(status, deadline.value)">Save time</button>
+                    </div>
+                  }
+                  <p class="cli-admin__hint" aria-live="polite">
+                    @if (status.suspicious) {
+                      Usage is unconfirmed. New work waits for a fresh reading.
+                    } @else if (status.usedPct === null) {
+                      Waiting for a usage reading.
+                    } @else {
+                      At {{ status.at | date:'HH:mm':'UTC' }} UTC, new work may use up to {{ formatPct(status.allowedPct) }}.
+                      {{ formatPct(status.usedPct) }} is used.
+                    }
+                  </p>
+                }
               </div>
             }
-            @let key = paceKey(row);
-            @if (paces()[key]; as status) {
-              @let draft = deadlines()[key];
-              @let mode = draft !== undefined ? 'useBy' : status.pace.mode;
-              <sui-segmented-control [options]="paceOptions" [value]="mode"
-                [ariaLabel]="label(row.cliType) + ' ' + row.windowLabel + ' pace'"
-                [disabled]="paceSaving()[key]" (valueChange)="choosePace(status, $event)" />
-              @if (mode === 'useBy') {
-                <div>
-                  <label>Use by (UTC)
-                    <input #deadline type="datetime-local" required [disabled]="paceSaving()[key]"
-                      [value]="draft ?? status.pace.useBy?.slice(0, 16) ?? ''"
-                      (input)="editDeadline(status, deadline.value)" />
-                  </label>
-                  <button type="button" class="studio-button studio-button--primary"
-                    [disabled]="paceSaving()[key] || !deadline.value || draft === undefined"
-                    (click)="saveDeadline(status, deadline.value)">Save time</button>
-                </div>
-              }
-              <p class="cli-admin__hint" aria-live="polite">
-                @if (status.suspicious) {
-                  Usage is unconfirmed. New work waits for a fresh reading.
-                } @else if (status.usedPct === null) {
-                  Waiting for a usage reading.
-                } @else {
-                  At {{ status.at | date:'HH:mm':'UTC' }} UTC, new work may use up to {{ formatPct(status.allowedPct) }}.
-                  {{ formatPct(status.usedPct) }} is used.
-                }
-              </p>
-            }
-          </div>
+          </article>
         }
-      </article>
+      </div>
+    </section>
+
+    @if (mode() === 'quota') {
+      <ng-container [ngTemplateOutlet]="forecast" />
     }
-  </section>
 
-  <section class="cli-admin__section" data-testid="watcher-contingent-section">
-    <header class="cli-admin__section-head">
-      <h3>Watcher contingent</h3>
-      <span class="cli-admin__hint">Global Orchestrator Watcher's per-day / per-week budget</span>
-    </header>
-    <app-watcher-contingent-strip />
-  </section>
+    <section class="cli-admin__section" data-testid="watcher-contingent-section">
+      <header class="cli-admin__section-head">
+        <h3>Watcher contingent</h3>
+        <span class="cli-admin__hint">Global Orchestrator Watcher's per-day / per-week budget</span>
+      </header>
+      <app-watcher-contingent-strip />
+    </section>
 
-  <section class="cli-admin__section" data-testid="quota-wait-policy">
-    <header class="cli-admin__section-head">
-      <h3>Quota reset wait</h3>
-      <span class="cli-admin__hint">before model switch and throttling</span>
-    </header>
-    <div class="quota-wait-policy">
-      <label class="quota-wait-policy__toggle">
-        <input type="checkbox"
-               data-testid="quota-wait-enabled"
-               [ngModel]="waitEnabled()"
-               (ngModelChange)="saveWaitPolicy($event, waitThresholdMinutes())"
-               [disabled]="waitSaving()" />
-        <span>
-          <strong>Wait at quota limit when the reset is nearby</strong>
-          <small>Keep the requested model when its confirmed reset is inside the threshold.</small>
-        </span>
-      </label>
-      <label class="quota-wait-policy__threshold">
-        <span>Nearby means less than</span>
-        <input type="number"
-               min="1"
-               max="240"
-               step="1"
-               data-testid="quota-wait-threshold"
-               [ngModel]="waitThresholdMinutes()"
-               (ngModelChange)="waitThresholdMinutes.set($event)"
-               (change)="saveWaitPolicy(waitEnabled(), waitThresholdMinutes())"
-               [disabled]="waitSaving() || !waitEnabled()"
-               aria-label="Quota reset wait threshold in minutes" />
-        <span>minutes</span>
-        @if (waitSaving()) { <span class="quota-wait-policy__saving">saving…</span> }
-      </label>
-    </div>
-  </section>
+    <section class="cli-admin__section" data-testid="quota-wait-policy">
+      <header class="cli-admin__section-head">
+        <h3>Quota reset wait</h3>
+        <span class="cli-admin__hint">before model switch and throttling</span>
+      </header>
+      <div class="quota-wait-policy">
+        <label class="quota-wait-policy__toggle">
+          <input type="checkbox"
+                 data-testid="quota-wait-enabled"
+                 [ngModel]="waitEnabled()"
+                 (ngModelChange)="saveWaitPolicy($event, waitThresholdMinutes())"
+                 [disabled]="waitSaving()" />
+          <span>
+            <strong>Wait at quota limit when the reset is nearby</strong>
+            <small>Keep the requested model when its confirmed reset is inside the threshold.</small>
+          </span>
+        </label>
+        <label class="quota-wait-policy__threshold">
+          <span>Nearby means less than</span>
+          <input type="number"
+                 min="1"
+                 max="240"
+                 step="1"
+                 data-testid="quota-wait-threshold"
+                 [ngModel]="waitThresholdMinutes()"
+                 (ngModelChange)="waitThresholdMinutes.set($event)"
+                 (change)="saveWaitPolicy(waitEnabled(), waitThresholdMinutes())"
+                 [disabled]="waitSaving() || !waitEnabled()"
+                 aria-label="Quota reset wait threshold in minutes" />
+          <span>minutes</span>
+          @if (waitSaving()) { <span class="quota-wait-policy__saving">saving…</span> }
+        </label>
+      </div>
+    </section>
+  }
+  @if (mode() === 'all') {
+    <ng-container [ngTemplateOutlet]="contracts" />
+  }
+</div>
 
+<ng-template #contracts>
   <section class="cli-admin__section" data-testid="cli-admin-contracts">
     <header class="cli-admin__section-head">
       <h3>Completion contracts</h3>
-      <span class="cli-admin__hint">how each CLI signals turn completion</span>
+      <span class="cli-admin__hint">How each CLI signals turn completion</span>
     </header>
-    <p class="cli-admin__explainer" data-testid="cli-admin-contracts-explainer">
-      Each adapter's self-report: which native frame it treats as a turn
-      finished or failed, where the per-turn usage summary is read from, and
-      whether it is a typed adapter (structured events) or falls back to
-      exit-based detection. Read-only <em>by design</em> — nothing here is
-      configuration. It is a diagnosis tool: when completion detection misfires
-      (as with the tool-router parser bug, AGT-2089), this is where you confirm
-      what signal the orchestrator was actually waiting on.
-    </p>
+    @if (mode() === 'all') {
+      <p class="cli-admin__explainer" data-testid="cli-admin-contracts-explainer">
+        Each adapter's self-report: which native frame it treats as a turn
+        finished or failed, where the per-turn usage summary is read from, and
+        whether it is a typed adapter (structured events) or falls back to
+        exit-based detection. Read-only <em>by design</em> — nothing here is
+        configuration. It is a diagnosis tool: when completion detection misfires
+        (as with the tool-router parser bug, AGT-2089), this is where you confirm
+        what signal the orchestrator was actually waiting on.
+      </p>
+    }
     <app-cli-contracts-panel />
   </section>
+</ng-template>
 
-</div>
+<ng-template #forecast>
+  <section class="cli-admin__section" data-testid="cli-admin-quota-forecast" tabindex="-1"
+           [appEvidenceTarget]="evidenceRoute.at('/workspace/settings/caps', 'quota-forecast')">
+    <header class="cli-admin__section-head">
+      <h3>Quota forecast</h3>
+      <span class="cli-admin__hint">Last 48 h · rate over the last 3 h · time of 100% before reset</span>
+    </header>
+    <app-quota-forecast-panel />
+  </section>
+</ng-template>

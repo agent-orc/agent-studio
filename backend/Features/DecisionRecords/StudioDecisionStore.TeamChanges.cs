@@ -7,7 +7,15 @@ internal sealed record TeamChangeIntent(StudioTeamChange Change, string Actor, s
     string Question, string Reason);
 
 internal sealed record TeamDecisionEntry(string Id, string Question, string Kind, DateTime AtUtc, bool Pinned,
-    decimal WeeklyCostChangeUsd, StudioTeamHireApproval? Approval);
+    decimal WeeklyCostChangeUsd, StudioTeamHireApproval? Approval)
+{
+    /// <summary>The status of a revert proposal (AGT-4980); absent on team changes and hire approvals.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Status { get; init; }
+    /// <summary><c>owner</c> or <c>team-member</c>: whom a revert proposal is addressed to.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? AddresseeKind { get; init; }
+}
 
 public sealed record TeamChangeStory(string Id, string Title, DateTime AtUtc, decimal WeeklyCostChangeUsd,
     string? ProjectId)
@@ -24,6 +32,10 @@ public sealed record TeamChangeStory(string Id, string Title, DateTime AtUtc, de
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public StudioChangeEffectSummary? Effect { get; init; }
 
+    /// <summary>The Organisation department's verdict after the window (AGT-4980), when it wrote one.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public StudioVerdictSummary? Verdict { get; init; }
+
     /// <summary>An entry for a change whose effect window closed in the period, made in an earlier one.</summary>
     public const string EffectKind = "effect";
 
@@ -36,8 +48,16 @@ public sealed record TeamChangeStory(string Id, string Title, DateTime AtUtc, de
             EffectKind => "",
             _ => FormattableString.Invariant($"USD {WeeklyCostChangeUsd:0.######} per week."),
         };
-        return Effect is { } effect ? (line + " " + EffectLine(effect)).Trim() : line;
+        if (Effect is { } effect) line = (line + " " + EffectLine(effect)).Trim();
+        return Verdict is { } verdict ? (line + " " + VerdictLine(verdict)).Trim() : line;
     }
+
+    internal static string VerdictLine(StudioVerdictSummary verdict) => verdict.Recommendation switch
+    {
+        StudioChangeRecommendations.Revert => "Organisation verdict: revert proposed.",
+        StudioChangeRecommendations.WatchLonger => "Organisation verdict: watch longer.",
+        _ => "Organisation verdict: keep.",
+    };
 
     internal static string EffectLine(StudioChangeEffectSummary effect) => effect.Outcome switch
     {
@@ -59,6 +79,28 @@ public sealed partial class StudioDecisionStore
         using var connection = Open();
         using var command = Command(connection, null, "SELECT body FROM team_change_intents WHERE source = $key", ("$key", source));
         return command.ExecuteScalar() is string json ? JsonSerializer.Deserialize<TeamChangeIntent>(json, Json) : null;
+    }
+
+    /// <summary>
+    /// A retirement of the member that prepared its record and has not finished it yet (AGT-4984):
+    /// its handover may already have taken the member out of its team.
+    /// </summary>
+    internal (string Source, TeamChangeIntent Intent)? PendingTeamRetirement(string workspace, string memberId)
+    {
+        if (_path is null || !File.Exists(_path)) return null;
+        using var connection = Open();
+        using var command = Command(connection, null, """
+            SELECT i.source, i.body FROM team_change_intents i
+            WHERE NOT EXISTS (SELECT 1 FROM decisions d WHERE d.source = i.source)
+            AND json_extract(i.body, '$.change.workspaceId') = $workspace
+            AND json_extract(i.body, '$.change.memberId') = $member
+            AND json_extract(i.body, '$.change.action') = 'retire'
+            LIMIT 1
+            """, ("$workspace", workspace), ("$member", memberId));
+        using var reader = command.ExecuteReader();
+        return reader.Read()
+            ? (reader.GetString(0), JsonSerializer.Deserialize<TeamChangeIntent>(reader.GetString(1), Json)!)
+            : null;
     }
 
     internal TeamChangeIntent PrepareTeamChange(string source, TeamChangeIntent intent)
@@ -127,7 +169,7 @@ public sealed partial class StudioDecisionStore
                     Effect = effects.GetValueOrDefault(newest.DecisionId),
                 };
             });
-        var listed = team.Concat(changes).ToArray();
+        var listed = team.Concat(changes).Select(WithVerdict).ToArray();
         // AGT-4978: a change made earlier whose window closed in this period reports its outcome here.
         var closed = ClosedEffects(after, through)
             .Where(effect => listed.All(story => story.Id != effect.DecisionId))
@@ -140,9 +182,18 @@ public sealed partial class StudioDecisionStore
             {
                 Kind = TeamChangeStory.EffectKind, ObjectKind = item.Effect.Area.ObjectKind, ObjectId = item.Effect.Area.ObjectId,
                 Effect = effects.GetValueOrDefault(item.Effect.DecisionId),
+                Verdict = VerdictOf(item.Record),
             });
         return listed.Concat(closed).OrderByDescending(entry => entry.AtUtc).ToArray();
+
+        TeamChangeStory WithVerdict(TeamChangeStory story) =>
+            Read(story.Id) is { } record && VerdictOf(record) is { } verdict ? story with { Verdict = verdict } : story;
     }
+
+    /// <summary>The newest verdict on a change record; teams that share a change each write their own.</summary>
+    private static StudioVerdictSummary? VerdictOf(StudioDecisionRecord record) =>
+        record.Timeline.LastOrDefault(step => step.Verdict is not null)?.Verdict is { } verdict
+            ? new(verdict.Recommendation, verdict.Reason, verdict.RevertProposalId) : null;
 
     private bool InWorkspace(StudioChange change, string? workspace, Func<string, bool>? member)
     {

@@ -62,6 +62,7 @@ export class FilesPaneComponent {
   /** Prefilled body for `prompt.md` so we don't re-fetch what `TaskDetail` already loaded. */
   readonly promptContent = input<string>('');
   readonly jobId = input<string | null>(null);
+  readonly briefFirst = input(false);
   readonly active = input(true);
   readonly archived = input(false);
   readonly watchPath = input<string | null>(null);
@@ -87,6 +88,9 @@ export class FilesPaneComponent {
 
   readonly orderedArtifacts = computed(() => {
     const files = [...this.artifacts()];
+    if (this.briefFirst() && !files.some(file => file.kind === 'prompt')) {
+      files.push({ name: 'prompt.md', kind: 'prompt', sizeBytes: 0, mtime: '' });
+    }
     const requested = this.focusRequest()?.fileName;
     if (requested && !files.some(file => file.name.toLowerCase() === requested.toLowerCase())) {
       files.push({
@@ -96,7 +100,11 @@ export class FilesPaneComponent {
         kind: requested.startsWith('remote-review-grade-') ? 'codeReview' : 'other',
       });
     }
-    return files.sort(compareDocuments);
+    files.sort(compareDocuments);
+    if (!this.briefFirst()) return files;
+    const promptIndex = files.findIndex(file => file.kind === 'prompt');
+    if (promptIndex > 0) files.unshift(...files.splice(promptIndex, 1));
+    return files;
   });
   readonly onlyPrompt = computed(() => {
     const list = this.artifacts();
@@ -127,7 +135,7 @@ export class FilesPaneComponent {
       for (const file of this.orderedArtifacts()) {
         if (this.initialized.has(file.name)) continue;
         this.initialized.add(file.name);
-        if (isResultDocument(file)) {
+        if (isResultDocument(file) || (this.briefFirst() && file.kind === 'prompt')) {
           nextExpanded.add(file.name);
           changed = true;
         }

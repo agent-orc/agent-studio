@@ -1,29 +1,12 @@
 <div #surface class="document-board" data-testid="document-board" role="region" aria-label="Document board"
      tabindex="0" (keydown)="scrollOnKey($event, surface)">
   <div class="board-controls">
-    <div class="board-toolbar">
-      <input #search type="search" aria-label="Search title or key" placeholder="Search title or key"
-             [value]="view.query()" (input)="view.setQuery(search.value)" />
-      <button type="button" class="filter-toggle" data-testid="document-only-check" [attr.aria-pressed]="view.onlyCheck()"
-              (click)="view.setOnlyCheck(!view.onlyCheck())">
-        Only check <app-count-badge [value]="checkCount()" />
-      </button>
-      <button type="button" class="filter-toggle mobile-filters" [attr.aria-expanded]="filtersExpanded()"
-              aria-controls="document-board-filters" (click)="filtersExpanded.set(!filtersExpanded())">
-        <app-disclosure-marker [open]="filtersExpanded()" /> Filters <app-count-badge [value]="selectedChipCount()" />
-      </button>
-      @if (hasFilters()) {
-        <button type="button" class="clear-filters" (click)="view.clearFilters()">Clear filters</button>
-      }
-      <div class="row-control">
-        <span>Rows</span>
-        <sui-segmented-control ariaLabel="Rows" [options]="rowOptions" [value]="view.rows()"
-                               (valueChange)="view.setRows($event)" />
-      </div>
-    </div>
-
     <ng-template #chips let-group>
       <div class="filter-options" role="group" [attr.aria-label]="group.label">
+        @if (group.group === 'kind') {
+          <button type="button" class="filter-toggle" [disabled]="!group.selected"
+                  (click)="view.clearKind()">All <app-count-badge [value]="kindTotal()" /></button>
+        }
         @for (chip of group.chips; track chip.id) {
           <button type="button" class="filter-toggle" [attr.aria-pressed]="chip.selected"
                   [attr.data-testid]="'document-filter-' + group.group + '-' + chip.id"
@@ -37,9 +20,31 @@
       </div>
     </ng-template>
 
-    <div class="filter-bar" id="document-board-filters" [class.mobile-open]="filtersExpanded()">
-      <ng-container [ngTemplateOutlet]="chips" [ngTemplateOutletContext]="{ $implicit: filterGroups()[0] }" />
+    <div class="board-toolbar">
+      <input #search type="search" aria-label="Search documents" placeholder="Search documents"
+             [value]="view.query()" (input)="view.setQuery(search.value)" />
+      <div class="filter-bar">
+        <ng-container [ngTemplateOutlet]="chips" [ngTemplateOutletContext]="{ $implicit: filterGroups()[0] }" />
+        <label class="decision-filter">
+          <input type="checkbox" [checked]="view.onlyDecisions()" (change)="view.setOnlyDecisions(!view.onlyDecisions())" />
+          Decisions <app-count-badge [value]="decisionCount()" />
+        </label>
+      </div>
+      <button type="button" class="filter-toggle filter-group" [attr.aria-expanded]="filtersExpanded()"
+              aria-controls="document-board-filters" (click)="filtersExpanded.set(!filtersExpanded())">
+        <app-disclosure-marker [open]="filtersExpanded()" /> More filters
+      </button>
+      @if (hasFilters()) {
+        <button type="button" class="clear-filters" (click)="view.clearFilters()">Clear filters</button>
+      }
+    </div>
+
+    <div class="filter-bar" id="document-board-filters" [hidden]="!filtersExpanded()">
       <div class="filter-disclosures">
+        <button type="button" class="filter-toggle" data-testid="document-only-check" [attr.aria-pressed]="view.onlyCheck()"
+                (click)="view.setOnlyCheck(!view.onlyCheck())">
+          Only check <app-count-badge [value]="checkCount()" />
+        </button>
         @for (group of filterGroups().slice(1); track group.group) {
           @let expanded = expandedGroup() === group.group;
           <button type="button" class="filter-toggle filter-group" [attr.aria-expanded]="expanded"
@@ -50,6 +55,10 @@
             @if (group.selected) { <app-count-badge [value]="group.selected" /> }
           </button>
         }
+      </div>
+      <div class="row-control">
+        <sui-segmented-control ariaLabel="Rows" [options]="rowOptions" [value]="view.rows()"
+                               (valueChange)="view.setRows($event)" />
       </div>
       @for (group of filterGroups().slice(1); track group.group) {
         @if (expandedGroup() === group.group) {
@@ -71,9 +80,18 @@
       @if (row.label) {
         <h2 class="row-title" [attr.data-kind]="row.id">{{ row.label }} <app-count-badge [value]="row.count" /></h2>
       }
-      <div class="board-columns">
+      <div class="board-columns" [style.--document-board-tracks]="columnTracks()">
         @for (cell of row.cells; track cell.column) {
-          @let collapsed = cell.column === 'archived' && !expandedArchive().has(row.id);
+          @if (cell.rail) {
+            <section class="board-cell board-rail" [class.drop-target]="dropTarget() === cell"
+                     [attr.aria-label]="cell.label + ', no documents'" [attr.data-document-column]="cell.column"
+                     data-testid="document-board-draft-rail"
+                     (dragover)="dragOver($event, cell, row.id)" (dragleave)="dragLeave($event, cell)"
+                     (drop)="drop($event, cell, row.id)">
+              <h3 class="rail-title"><span>{{ cell.label }}</span><app-count-badge [value]="0" /></h3>
+            </section>
+          } @else {
+          @let collapsed = cell.column === 'archived' && collapsedArchive().has(row.id);
           <section class="board-cell" [class.unavailable]="cell.unavailable" [class.archive-collapsed]="collapsed && !cell.unavailable"
                    [class.drop-target]="dropTarget() === cell"
                    [attr.aria-label]="cell.label" [attr.data-document-column]="cell.column"
@@ -103,9 +121,10 @@
                            [attr.draggable]="canMove(card)" [class.dragging]="drag()?.id === card.id"
                            (dragstart)="startDrag($event, card)" (dragend)="endDrag()">
                     <div class="card-state-line">
-                      @if (item.kind) {
-                        <span class="kind-label" [attr.data-kind]="item.kind">{{ item.kindLabel ?? item.kind }}</span>
-                      }
+                      <span class="card-identity">
+                        <span class="card-key">{{ item.key ?? item.id }}</span>
+                        <span class="studio-pill kind-label" [attr.data-kind]="item.kind">{{ item.kindLabel ?? item.kind ?? 'Unclassified' }}</span>
+                      </span>
                       @if (canMove(card)) {
                         <button type="button" class="document-state-action" aria-haspopup="dialog"
                                 [attr.aria-label]="'Change state for ' + item.title + ': ' + stateLabel(item)"
@@ -117,27 +136,26 @@
                       }
                     </div>
                     <h4><button type="button" class="document-title" (click)="openDocument.emit(card.item)">{{ item.title }}</button></h4>
-                    <div class="card-key-line">
-                      <span>{{ item.key ?? item.id }}</span>
-                      @if (card.age !== null) {
-                        <time [attr.datetime]="item.updatedAtUtc" [attr.aria-label]="card.age + ' days since update'"
-                              [attr.title]="card.age + ' days since update'">{{ card.age }}d</time>
-                      }
-                    </div>
-                    <p class="card-area">{{ card.area }}</p>
                     <div class="card-progress">
-                      <div class="card-metrics">
-                        <span>{{ item.openDecisionCount ?? 0 }} open {{ item.openDecisionCount === 1 ? 'decision' : 'decisions' }}</span>
-                        <span aria-hidden="true">{{ card.done }}/{{ card.total }}</span>
-                      </div>
                       <progress [value]="card.done" [max]="card.total || 1" [attr.aria-label]="progressLabel"
                                 [appTooltip]="progressLabel" tabindex="0"></progress>
+                      <span aria-hidden="true">{{ card.done }}/{{ card.total }}</span>
                     </div>
                     <div class="card-people">
                       <span>{{ item.ownerTitle ?? item.owner ?? 'Unassigned' }}</span>
+                      @if (card.age !== null) {
+                        <time [attr.datetime]="item.updatedAtUtc" [attr.aria-label]="card.age + ' days since update'"
+                              [attr.title]="card.age + ' days since update'">{{ card.age === 0 ? 'Today' : card.age + 'd' }}</time>
+                      }
+                    </div>
+                    <p class="card-context" [attr.title]="card.area ? card.item.projectName + ' · ' + card.area : card.item.projectName">{{ card.item.projectName }}@if (card.area) { · {{ card.area }} }</p>
+                    <div class="card-footer">
+                      <span>{{ item.openDecisionCount ?? 0 }} open {{ item.openDecisionCount === 1 ? 'decision' : 'decisions' }}</span>
                       @if (card.check; as detail) {
                         <app-status-indicator tone="warning" label="check" [compact]="true" [detail]="detail" />
                       }
+                      <button type="button" class="document-detail" [attr.aria-label]="'Detail for ' + item.title"
+                              (click)="openDocument.emit(card.item)">Detail</button>
                     </div>
                   </article>
                 } @empty {
@@ -146,6 +164,7 @@
               </div>
             }
           </section>
+          }
         }
       </div>
     </section>

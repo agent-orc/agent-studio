@@ -404,6 +404,27 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-5105-chat-app-server-disconnect">
+          <td>2026-12-15</td>
+          <td><code>AGT-5105</code><br><span class="small">chat-app-server-disconnect</span></td>
+          <td>The scripted Codex app-server exited during an active Studio chat turn. The turn reached <code>turn.failed</code>.</td>
+          <td>Several chat threads can share a process and lose their transport when it exits.</td>
+          <td>The next send starts a new process and resumes the thread from its durable pointer. The interrupt timeout also retires the process, and the stopped turn persists its partial reply.</td>
+        </tr>
+        <tr id="case-agt-5044-required-test-evidence-merge-conflict">
+          <td>2026-12-14</td>
+          <td><code>AGT-4978</code>, <code>AGT-4984</code>, <code>AGT-5024</code><br><span class="small">required-test-evidence-merge-conflict (fix <code>AGT-5044</code>)</span></td>
+          <td>No CLI crashed. Each card spent three review rounds on 13 and 14 December that settled as <code>ReviewInfra / RequiredTestEvidenceIncomplete</code> with "verify-required-7be870d99f20f0949bd02007: The planned command needs one candidate result." Terminal at discovery: parked after the third round.</td>
+          <td>Each delivery conflicted with develop. A step red on both the delivery and its merge base measured the repaired integration tip, hit the conflict and returned <code>DeliveryMergeConflict</code> with no measurements. Required-test settlement replaced that outcome because the required step had no candidate result. The required-step runner path itself records one candidate result, and its clean repeat stays a separate <code>clean-repeat</code> result.</td>
+          <td>Settlement keeps a valid <code>DeliveryMergeConflict</code> report and opens the existing integration conflict round. Its summary names the step that stopped the review. Accepted replays keep their original settlement. The operator starts fresh reviews of the three cards after deployment.</td>
+        </tr>
+        <tr id="case-agt-5045-runtime-asset-fixture-limit">
+          <td>2026-12-14</td>
+          <td><code>AGT-5045</code><br><span class="small">runtime-asset-fixture-limit</span></td>
+          <td>No CLI crashed. TE-100 passed review and the merge gate, then waited six hours for the runtime catalog and reached <span class="lane">5e-escalated</span> as <code>runtime-catalog-timeout</code> on 14 December at 04:14Z, although the catalog resolved.</td>
+          <td>The runtime asset check counted every file that <code>scripts/check-website.mjs</code> names, about 2.1 MB of website JSON data, against its 2 MiB input limit. The refusal reported <code>runtime-compatibility-unavailable</code> like a missing catalog, so the lane waited.</td>
+          <td>Only files the deployed readers read by content count against the limit; a referenced file that the readers only check for existence is digested by its Git blob id and written into the fixture empty. A fixture over the limit now refuses publication at once with <code>runtime-asset-fixture-limit</code>, names the limit, the measured total and the three largest files, and escalates without a catalog wait. A missing catalog still waits.</td>
+        </tr>
         <tr id="case-agt-5018-concept-review-not-escalated">
           <td>2026-12-13</td>
           <td><code>AGT-5018</code><br><span class="small">concept-review-not-escalated</span></td>
@@ -4113,6 +4134,13 @@
           <td>The runner merged develop <code>e1e7ddbd1b</code> into delivery <code>dd3206576b</code>. The <code>continue-round-result</code> claim bypassed conflict handoff and restore read conflict markers in the solution file.</td>
           <td>Any active coding continuation merge conflict now skips repository preparation and reaches the agent launch boundary. The agent edits the conflicted files and the runner stages and commits the resolution through normal fenced teardown.</td>
         </tr>
+        <tr id="case-agt-5119-deleted-cwd-preview-processes">
+          <td>2026-12-15</td>
+          <td><code>AGT-5119</code><br><span class="small">deleted-cwd-preview-processes</span></td>
+          <td>The AGT-5021 attempt ended, but two Node preview servers survived for about a day. Deploy 84 left kori-coding on its previous image for three hours while it waited for the host to become idle.</td>
+          <td>The coding daemon lacked the orphan sweep and the review daemon only scanned its own work root. The preview servers ran from a deleted copy under <code>/tmp</code>.</td>
+          <td>The coding daemon runs the sweep after reconciliation and hourly. Both daemons can reap same-user processes reparented to init or the daemon with deleted working directories outside their roots after two hours. Reconciled attempt paths and the Codex app-server are protected.</td>
+        </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">
           <td>2026-11-27</td>
@@ -4543,6 +4571,27 @@
           <td>Triage found no named build error in the Angular output and used the gate's toolchain fallback.</td>
           <td>Triage uses the first frontend compiler error as a failing item, including the overshoot for a budget error. The router records <code>build-gate-failed</code> and uses the existing fix-round route.</td>
         </tr>
+        <tr id="case-agt-5109-integration-retry-disconnect">
+          <td>2026-12-15</td>
+          <td><code>AGT-5050</code><br><span class="small">integration-retry-disconnect (fix <code>AGT-5109</code>)</span></td>
+          <td>After a KORI outage, the operator retried eight integrations. Cloudflare returned 524 after about 125 seconds. AGT-5050 ended with <code>integration_failed</code> and &quot;Publication failed (cancelled); Push cancelled.&quot; The delivery stayed unintegrated.</td>
+          <td>The retry route awaited the replay and passed the request cancellation token into merge and publication. A test paused the gate and cancelled that token, reproducing the cancelled push.</td>
+          <td>The route returns 202 with a replay ID. Studio owns the work through publication, and the card timeline records the result. The regression test ends with the delivery present on origin after request cancellation.</td>
+        </tr>
+        <tr id="case-agt-5064-read-only-violation">
+          <td>2026-12-16</td>
+          <td><code>AGT-5064</code><br><span class="small">agy-read-only-violation</span></td>
+          <td>A fake agy process staged a tracked change, added an untracked file, and emitted <code>TASK_DONE</code>. The worker reached a failed result with <code>read-only-violation</code>.</td>
+          <td>Plan mode supplies the CLI's read-only intent. The process exited successfully after writing to the checkout.</td>
+          <td>The worker checks Git after the turn, restores the baseline, and drops the completion output before it writes the failed result.</td>
+        </tr>
+        <tr id="case-agt-5149-skill-extension-session-missing">
+          <td>2026-12-17</td>
+          <td><code>AGT-5141</code><br><span class="small">skill-extension-session-missing (fix <code>AGT-5149</code>)</span></td>
+          <td>Codex reported <code>TASK_DONE</code> and the runner secured result <code>63e0ad4db2</code>. The skill delivery check escalated the card to <code>5e-escalated</code> with <code>skill-extension-session-missing</code>.</td>
+          <td>The classification reads a bounded stdout tail, which can evict the initial <code>thread.started</code> event. The durable worker log retained the session ID.</td>
+          <td>The skill check recovers the captured session from the worker log using the existing evidence reader. Missing sessions still block delivery and the reason lists the checked sources.</td>
+        </tr>
       </tbody>
     </table>
 
@@ -4582,6 +4631,13 @@
        checks for an accepted stop before it writes the Human Review marker or moves
        the card. An accepted stop settles the attempt as <code>Stopped</code>, while a
        released lease cannot accept a new stop.</p>
+
+    <h3>Developer skill extension</h3>
+    <p>Studio checks the delivery diff before releasing the run for review. A missed Developer
+       skill opens one turn on the existing session and lease. An unavailable session, a required
+       skill over budget, or a new missing skill after that turn blocks delivery with a reason.
+       The <a href="../system/contracts/role-skills.md#run-selection-and-receipts">role skills contract</a>
+       defines the receipt and budget.</p>
 
     <h3>Configured spend admission</h3>
     <p>Workspace and project weekly USD or token limits and lifetime card spend limits are checked at new execution admission. A refused local aspect or grade records a Pending step with the named budget reason. The owner can raise or clear a card limit; weekly limits also resume on their documented UTC reset. Already admitted work keeps its current unit. The <a href="../system/domains/tokens.md#spend-and-admission-budgets">token domain contract</a> defines the accounting and settings.</p>

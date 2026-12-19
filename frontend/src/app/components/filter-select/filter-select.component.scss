@@ -1,0 +1,21 @@
+:host {
+  display: block;
+}
+
+.filter-select {
+  display: grid;
+  gap: var(--studio-spacing-1);
+}
+
+.filter-select select {
+  min-width: 160px;
+  max-width: 260px;
+  min-height: 28px;
+  padding-inline: var(--studio-spacing-2);
+  background: var(--studio-bg-surface);
+  color: var(--studio-fg);
+  font: inherit;
+  font-size: var(--studio-font-size-sm);
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-compat-radius-7);
+}

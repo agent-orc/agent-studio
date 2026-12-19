@@ -42,7 +42,8 @@ public sealed record BranchSweepReport(
     IReadOnlyList<BranchSweepAgeBucket> AgeHistogram,
     IReadOnlyList<BranchSweepCandidate> Candidates,
     IReadOnlyList<BranchSweepDeletion> Deletions,
-    string? Error)
+    string? Error,
+    string? AuthorityUnavailableReason = null)
 {
     public int TotalRefs => Candidates.Count;
     public int EligibleCount => Candidates.Count(candidate => candidate.Eligible);
@@ -51,8 +52,9 @@ public sealed record BranchSweepReport(
 
     /// <summary>Empty report for a project whose repository could not be resolved or refreshed.</summary>
     public static BranchSweepReport Failed(
-        string project, string? repositoryPath, string mode, DateTimeOffset at, string error)
-        => new(project, repositoryPath, mode, at, at, BranchRetentionWindows.Default,
+        string project, string? repositoryPath, string mode, DateTimeOffset at,
+        BranchRetentionWindows windows, string error)
+        => new(project, repositoryPath, mode, at, at, windows,
             0, 0, [], [], [], [], error);
 }
 
@@ -121,9 +123,12 @@ public static class BranchSweepReportBuilder
         text.Append("- Windows (days): task ").Append(report.Windows.TaskDays)
             .Append(", salvage ").Append(report.Windows.SalvageDays)
             .Append(", quarantine ").Append(report.Windows.QuarantineDays)
+            .Append(", results ").Append(report.Windows.ResultDays)
             .Append(", abandoned ").AppendLine(report.Windows.AbandonedDays.ToString(CultureInfo.InvariantCulture));
         if (!string.IsNullOrWhiteSpace(report.Error))
             text.Append("- Error: ").AppendLine(report.Error);
+        if (report.AuthorityUnavailableReason is { } reason)
+            text.Append("- Authority unavailable: ").AppendLine(reason);
 
         text.AppendLine();
         text.AppendLine("## Refs by class");

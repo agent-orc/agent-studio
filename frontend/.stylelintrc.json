@@ -90,7 +90,15 @@
                 "src/app/features/team-member-team/_team-editor-controls.scss",
                 "src/app/features/team-member-team/team-editor*/*.scss",
                 "src/app/features/team-member-team/team-scope-navigation/*.scss",
-                "src/app/features/project-detail/components/dossier-goal-links/*.scss"],
+                "src/app/features/project-detail/components/dossier-goal-links/*.scss",
+                "src/app/features/work-area/**/*.scss",
+                "src/app/features/run-area/**/*.scss",
+                "src/app/features/progress-story/**/*.scss",
+                "src/app/features/operator-attention/decisions-area/*.scss",
+                "src/app/features/board/components/board-headline/*.scss",
+                "src/app/features/board/components/board-task-list/*.scss",
+                "src/app/features/board/components/task-card-lane-facts/*.scss",
+                "src/styles/_work-panel.scss"],
       "rules": {
         "color-no-hex": true,
         "color-named": "never",
@@ -153,6 +161,7 @@
         "src/app/features/board/components/task-card/task-card.component.scss",
         "src/app/components/card-waiting-line/card-waiting-line.scss",
         "src/app/features/board/components/task-column/task-column.scss",
+        "src/app/features/shell/components/collector-telemetry/collector-telemetry.scss",
         "src/app/features/project-detail/components/integration-conflicts/integration-conflicts.scss",
         "src/app/features/project-detail/components/project-proposals-panel/project-proposals-panel.component.scss",
         "src/app/features/cli/components/cli-admin-panel/cli-admin-panel.scss",
@@ -220,6 +229,7 @@
     {
       "comment": "Scoped spacing-token enforcement for the lane rail and new components. Padding/margin/gap must source --studio-spacing-* tokens. If a raw value is structurally necessary, use a targeted disable with rationale.",
       "files": [
+        "src/app/features/project-detail/components/deploy-class-settings/deploy-class-settings.scss",
         "src/app/features/cli/components/routing-cost-preview/routing-cost-preview.component.scss",
         "src/app/features/cli/components/economy-routing-preview/economy-routing-preview.component.scss",
         "src/app/features/task-detail/components/prompt-pane/overview-pane/card-pin-mode/card-pin-mode.component.scss",
@@ -484,6 +494,7 @@
       "files": [
         "src/app/components/chip/*.scss",
         "src/app/features/project-detail/components/document-state-menu/*.scss",
+        "src/app/features/orchestrator/components/chat-view/*.scss",
         "src/app/components/data-grid/*.scss",
         "src/app/components/detail-layout/*.scss",
         "src/app/components/inline-confirm/*.scss",

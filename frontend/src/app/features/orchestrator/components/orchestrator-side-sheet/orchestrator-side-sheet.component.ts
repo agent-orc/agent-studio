@@ -28,6 +28,8 @@ import {
   buildChatNavigationContext,
 } from '../../../../features/orchestrator';
 import { AssignmentPanelComponent } from '../../../team-member-team';
+import { OrchestratorThreadTimeline } from './orchestrator-thread-timeline';
+import type { ChatSessionRow } from '../../state/chat-session-list';
 import { ChatComponent } from 'coding-agent-chat/composer';
 import { ConversationViewComponent } from 'coding-agent-chat/conversation';
 import {
@@ -44,6 +46,7 @@ import { OrchestratorContextReceiptComponent } from '../orchestrator-context-rec
 import { OrchestratorContextPickerComponent } from '../orchestrator-context-picker/orchestrator-context-picker.component';
 import { OrchestratorChatWaitingComponent } from '../orchestrator-chat-waiting/orchestrator-chat-waiting.component';
 import { OrchestratorChatUsageHeaderComponent } from '../orchestrator-chat-usage-header/orchestrator-chat-usage-header.component';
+import { OrchestratorChatProposalsComponent } from '../orchestrator-chat-proposals/orchestrator-chat-proposals.component';
 import { OrchestratorPanelStateService } from '../../state/orchestrator-panel-state.service';
 import { OrchestratorChatActivityService } from '../../state/orchestrator-chat-activity.service';
 import { OrchestratorChatSessionsStore } from '../../state/orchestrator-chat-sessions.store';
@@ -93,7 +96,7 @@ import { ConversationScrollFocusDirective } from '../../../../directives/convers
     OrchestratorContextReceiptComponent,
     OrchestratorContextPickerComponent,
     OrchestratorChatWaitingComponent,
-    OrchestratorChatUsageHeaderComponent,
+    OrchestratorChatUsageHeaderComponent, OrchestratorChatProposalsComponent,
     OrchestratorPanelHeaderComponent,
     OrchestratorJumpLatestComponent,
     PlanStripComponent,
@@ -105,14 +108,24 @@ import { ConversationScrollFocusDirective } from '../../../../directives/convers
   providers: [TASK_REFERENCE_CHAT_PROVIDER, OrchestratorContextDigestService, OrchestratorTaskPlanStore],
   host: {
     '[class.is-open]': 'open()',
+    '[class.is-embedded]': 'embedded()',
+    '[attr.inert]': 'open() ? null : ""',
     // Use the saved width while open; the host style sets the closed width.
-    '[style.width.px]': 'open() ? panelWidth() : null'
+    '[style.width.px]': 'open() && !embedded() ? panelWidth() : null'
   }
 })
 export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
   readonly jobService = inject(TaskService);
   readonly composerModel = inject(OrchestratorComposerModelService);
   readonly projects = input<string[]>([]);
+  /** Undefined uses dock navigation. Null is the Chat view with no selected thread. */
+  readonly thread = input<ChatSessionRow | null>();
+  readonly embedded = computed(() => this.thread() !== undefined);
+  readonly threadTitle = computed(() => {
+    const thread = this.thread();
+    if (!thread) return 'Conversation';
+    return thread.scopeLabel === thread.title ? thread.title : `${thread.scopeLabel} · ${thread.title}`;
+  });
   readonly preferredProject = input<string | null>(null);
   readonly requestedProject = input<{ projectName: string } | null>(null);
   readonly projectRequestHandled = output<{ projectName: string }>();
@@ -178,7 +191,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
   private readonly studioPanels = inject(StudioPanelStateService);
   /** Shared with the left sidebar Chats panel: sessions, unread state, open key. */
   readonly sessionsStore = inject(OrchestratorChatSessionsStore);
-  readonly open = this.panelState.open;
+  readonly open = computed(() => this.embedded() ? !!this.thread() : this.panelState.open());
   readonly panelWidth = this.panelState.width;
   readonly activeProject = signal<string | null>(null);
   readonly selectedContextKey = signal<string | null>(null);
@@ -298,15 +311,17 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
     }
     return buildNavigationContextKey(this.navigationProject(), this.navigationJobKey());
   });
-  private readonly contextResolution = computed(() => resolveEffectiveContextKey(
-    this.navigationContextKey(),
-    this.selectedContextKey(),
-    this.selectedContextNavigationKey(),
-    this.projects(),
-    this.contextSessions(),
-  ));
+  private readonly contextResolution = computed(() => this.embedded()
+    ? { key: this.thread()?.contextKey ?? null, discardedSelection: false }
+    : resolveEffectiveContextKey(
+      this.navigationContextKey(),
+      this.selectedContextKey(),
+      this.selectedContextNavigationKey(),
+      this.projects(),
+      this.contextSessions(),
+    ));
   private readonly effectiveSelectionKey = computed(() =>
-    this.contextResolution().discardedSelection ? null : this.selectedContextKey());
+    this.embedded() ? this.contextKey() : this.contextResolution().discardedSelection ? null : this.selectedContextKey());
   private readonly parsedContext = computed(() => parseOrchestratorContextKey(this.contextResolution().key));
 
   readonly effectiveProject = computed<string | null>(() =>
@@ -375,13 +390,23 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
   private readonly assignments = viewChild(AssignmentPanelComponent);
   private readonly contextPicker = viewChild<OrchestratorContextPickerComponent>('contextPicker');
 
+  private readonly chatLocation = computed<ComposerLocationContext | null>(() => {
+    const thread = this.thread();
+    if (!thread) return this.composerContext();
+    const project = this.effectiveProject();
+    if (thread.kind === 'workbench') {
+      return { project, surface: 'Dossier', detail: thread.title, referenceKey: thread.scopeLabel };
+    }
+    return { project, surface: thread.kind === 'task' ? 'Task' : 'Project', detail: thread.scopeLabel };
+  });
+
   readonly automaticContextPresentation = computed(() => buildContextChipPresentation({
     project: this.effectiveProject(),
     page: this.pageContext(),
     contextKind: this.contextKind(),
     taskKey: this.effectiveJobKey(),
     taskTitle: this.effectiveJobTitle(),
-    location: this.composerContext(),
+    location: this.chatLocation(),
   }));
 
   readonly currentTabSource = computed<OrchestratorContextSourceOption | null>(() => {
@@ -425,8 +450,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
     `Ask about this ${this.contextKind() === 'task' ? 'task' : this.contextKind() === 'workbench' ? 'Dossier' : 'project'}... `
     + 'try /bug <description> to file a bug');
 
-  /** Locally-buffered user turns shown immediately (server is source of truth on next refresh). */
-  private readonly localTurns = signal<OrchestratorChatTurn[]>([]);
+  private readonly timeline = new OrchestratorThreadTimeline();
 
   /**
    * Inline event cards interleaved with the chat (Slice B mechanism).
@@ -437,6 +461,10 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
    * review and Playwright regression coverage of the rendering contract.
    */
   readonly events = signal<ChatEvent[]>([]);
+  readonly visibleEvents = computed(() => [
+    ...this.events(),
+    ...this.timeline.events(this.contextKey()),
+  ]);
 
   onModelCommit(selection: ChatModelSelection): void {
     this.composerModel.commit(selection);
@@ -444,10 +472,10 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
 
   private pollTimer: VisibleIntervalHandle | null = null;
   private detachSessions: (() => void) | null = null;
-  private readonly requestSubscription = this.sessionsStore.requests.subscribe(request => {
-    if (request.kind === 'open') this.openChatContext(request.contextKey);
-    else this.onNavigateToContext(request.contextKey);
-  });
+  private readonly requestSubscription = this.sessionsStore.navigateRequests.subscribe(key => this.onNavigateToContext(key));
+  private readonly composer = viewChild(ChatComponent);
+  private readonly composerDrafts = new Map<string, string>();
+  private transcriptRevision = 0;
   private readonly turnEnded = this.turnStream.ended.subscribe(turn => this.onTurnEnded(turn));
   private previousProjectEntryRevision = 0;
   private pendingStandardProjectEntry = false;
@@ -455,8 +483,8 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
   /** Canonical next-gen transcript consumed by `<cac-conversation-view>`. */
   readonly conversationEvents = computed(() => buildOrchestratorConversationEvents(
     this.turns(),
-    this.localTurns(),
-    this.events(),
+    this.timeline.turns(this.contextKey()),
+    this.visibleEvents(),
     this.effectiveProject(),
     this.contextKey() ?? this.effectiveProject() ?? 'orchestrator-chat',
     this.uiPreferences.chatMetadataEnabled(),
@@ -501,6 +529,23 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
       });
     });
 
+    // Keep unsent text with its thread. The dock uses its existing
+    // single draft as it follows navigation outside Chat.
+    let previousComposer: ChatComponent | undefined;
+    let previousDraftKey: string | null = null;
+    effect(() => {
+      const composer = this.composer();
+      const draftKey = this.embedded() ? this.thread()?.contextKey ?? null : 'dock';
+      if (composer === previousComposer && draftKey === previousDraftKey) return;
+      if (previousComposer && previousDraftKey) {
+        this.composerDrafts.delete(previousDraftKey);
+        if (previousComposer.draftText.trim()) this.composerDrafts.set(previousDraftKey, previousComposer.draftText);
+      }
+      if (composer && draftKey) composer.draftText = this.composerDrafts.get(draftKey) ?? '';
+      previousComposer = composer;
+      previousDraftKey = draftKey;
+    });
+
     // MC-2: reload when the *effective context* changes — pinning freezes
     // the scope, so following the effective value (not the raw picker)
     // keeps a pinned sheet on its frozen thread while nav moves on. We track
@@ -511,12 +556,18 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
       const proj = this.effectiveProject();
       const key = this.contextKey();
       untracked(() => this.contextDigestState.selectContext(key));
-      this.open();
-      if (this.open() && key) {
-        this.localTurns.set([]);
+      const open = this.open();
+      this.transcriptRevision++;
+      if (open && key) {
+        this.turns.set([]);
+        this.executionContext.set(null);
         this.executionReadiness.set(null);
-        untracked(() => this.contextDigestState.load(key, false));
-        if (proj) this.refresh(false);
+        this.errorMsg.set(null);
+        untracked(() => {
+          if (this.embedded()) this.contextActionsOpen.set(false);
+          this.contextDigestState.load(key, false);
+          if (proj) this.refresh(false);
+        });
       }
     });
 
@@ -571,10 +622,18 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
       });
     });
 
-    // S5's standard entry is a one-shot shell event, not a derivation from the
-    // current route. This distinction preserves the operator's panel posture
-    // through all ordinary project, task, Dossier, and Wiki navigation.
     effect(() => {
+      if (this.embedded() || !this.sessionsStore.openRequest()) return;
+      untracked(() => {
+        const key = this.sessionsStore.consumeOpenRequest();
+        if (key) this.openChatContext(key);
+      });
+    });
+
+    // The standard project entry can open chat once. Ordinary navigation
+    // closes the dock and does not issue another project-entry event.
+    effect(() => {
+      if (this.embedded()) return;
       const entryRevision = this.projectEntryRevision();
       const context = this.composerContext();
       const openOnEntry = this.uiPreferences.openProjectChatOnEntry();
@@ -854,10 +913,14 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
       this.errorMsg.set('This chat context is unavailable. Return to a project or task, then try again.');
       return;
     }
+    const revision = this.transcriptRevision;
     if (!silent) this.loading.set(true);
     this.readChat(key).subscribe({
       next: (resp) => {
-        if (this.contextKey() !== key) return;
+        if (this.contextKey() !== key || this.transcriptRevision !== revision) {
+          settled?.();
+          return;
+        }
         this.turns.set(resp.turns ?? []);
         this.executionContext.set(resp.executionContext ?? null);
         this.executionReadiness.set(resp.executionReadiness ?? null);
@@ -870,8 +933,8 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
         settled?.();
       },
       error: (err) => {
-        if (this.contextKey() !== key) return;
         settled?.();
+        if (this.contextKey() !== key || this.transcriptRevision !== revision) return;
         const message = orchestratorContextErrorMessage(err, 'Failed to load orchestrator chat');
         this.errorMsg.set(message);
         this.executionReadiness.set({ ready: false, code: 'readiness-unavailable',
@@ -910,14 +973,20 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
       jobTitle: this.effectiveJobTitle(),
       jobState: this.effectiveJobState(),
       page: this.pageContext(),
+      surface: this.chatLocation()?.surface ?? null,
     };
     const contextIncludedSnapshot = this.automaticContextIncluded();
     const text = event.text.trim();
     if (!text) return;
 
-    // The bug directive uses the active project and appends to this chat's events.
-    if (text === '/bug' || text.startsWith('/bug ') || text.startsWith('/bug\n')) {
-      this.handleBugDirective(text, proj);
+    if (/^\/(bug|grant|revoke)(?:\s|$)/.test(text)) {
+      const { handleComposerDirective } = await import('./orchestrator-side-sheet.lazy');
+      handleComposerDirective(text, proj, contextKey, this.watchPaths(), this.jobService, this.timeline,
+        this.bugEventTargets, this.chatActivity, error => {
+          if (this.contextKey() !== contextKey) return;
+          if (error) this.errorMsg.set(error);
+          else this.refreshChat(true, true);
+        });
       return;
     }
 
@@ -932,7 +1001,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
       text,
       pending: true,
     };
-    this.localTurns.update((curr) => [...curr, localTurn]);
+    this.timeline.updateTurns(contextKey, current => [...current, localTurn]);
     this.chatActivity.start(contextKey);
     const lazy = await import('./orchestrator-side-sheet.lazy');
 
@@ -947,7 +1016,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
           activeJobTitle: navigationSnapshot.jobTitle,
           activeJobState: navigationSnapshot.jobState,
           pageContext: navigationSnapshot.page,
-          observedSurface: this.composerContext()?.surface ?? null,
+          observedSurface: navigationSnapshot.surface,
           now: () => capturedAt,
         })
       : null;
@@ -982,11 +1051,8 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
         this.chatActivity.finish(contextKey);
         this.refreshContextSessions();
         const message = orchestratorContextErrorMessage(err, 'Failed to send');
-        if (this.contextKey() === contextKey) {
-          this.localTurns.update((curr) =>
-            curr.map((t) => (t.id === localId ? { ...t, pending: false, errorMessage: message } : t))
-          );
-        }
+        this.timeline.updateTurns(contextKey, turns =>
+          turns.map(turn => turn.id === localId ? { ...turn, pending: false, errorMessage: message } : turn));
       }
     });
   }
@@ -994,36 +1060,9 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
   /** A streamed turn ended: its stored reply replaces the streamed text (CH-3). */
   private onTurnEnded(turn: LiveChatTurn): void {
     this.refreshContextSessions();
-    if (this.contextKey() !== turn.contextKey) return;
-    this.refreshChat(true, false, () => this.localTurns.update(local => settleLocalTurns(turn, local)));
-  }
-
-  /**
-   * Slice E: parse `/bug <description>` and create a backlog task via
-   * the existing `POST /api/tasks` endpoint. The directive must land in
-   * `0-backlog` with `taskType=bug` so it goes through triage instead of
-   * skipping straight into `2-ready`. Hashtag patterns at the start of
-   * any line in the description are parsed into workspace tag ids.
-   */
-  private handleBugDirective(text: string, project: string): void {
-    void import('./orchestrator-side-sheet.lazy').then(({ handleBugDirective }) => {
-      handleBugDirective({
-        text,
-        project,
-        watchPaths: this.watchPaths(),
-        jobService: this.jobService,
-        appendUser: (id, ts, body) => this.localTurns.update(current => [
-          ...current, { id, ts, role: 'user', text: body }
-        ]),
-        appendEvent: item => this.appendBugEvent(item),
-        addTarget: (eventId, jobId, watchPath) =>
-          this.bugEventTargets.set(eventId, { jobId, watchPath }),
-      });
-    });
-  }
-
-  private appendBugEvent(ev: ChatEvent): void {
-    this.events.update((curr) => [...curr, ev]);
+    const settle = () => this.timeline.updateTurns(turn.contextKey, local => settleLocalTurns(turn, local));
+    if (this.contextKey() === turn.contextKey) this.refreshChat(true, false, settle);
+    else settle();
   }
 
   /**

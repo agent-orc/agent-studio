@@ -6,14 +6,6 @@
     @if (run().state === 'awaiting-approval' || run().state === 'queued') {
       <app-deploy-secret-gaps [readiness]="secrets()" (bind)="openSecrets.emit($event)" />
     }
-    @if (actions().length) {
-      <div class="run-drawer__actions" role="group" aria-label="Run actions">
-        @for (item of actions(); track item.kind) {
-          <button type="button" [attr.data-testid]="'deploy-run-' + item.kind" [disabled]="action().busy !== null"
-                  (click)="act.emit(item.kind)">{{ action().busy === item.kind ? item.label + '…' : item.label }}</button>
-        }
-      </div>
-    }
     @if (run().state === 'waiting-for-intervention') {
       <p class="run-drawer__muted" data-testid="deploy-run-intervention">
         {{ stepKindLabel(run().failedStep ?? 'run') }} failed. An Owner or Maintainer can retry, skip, or abort.
@@ -40,12 +32,39 @@
     <dl class="run-drawer__facts">
       <dt>Release</dt><dd>{{ run().releaseVersion ?? 'Not in the release list' }} <code class="run-drawer__muted">{{ run().releaseId }}</code></dd>
       <dt>Requested by</dt><dd>{{ (run().requestedBy | principalName) ?? 'Not recorded' }}</dd>
+      <dt>Responsible</dt><dd data-testid="deploy-run-responsible">{{ run().responsibleMemberName ?? 'Not recorded' }}</dd>
+      <dt>Deploy class</dt><dd data-testid="deploy-run-class">{{ run().deployClass ?? 'Not recorded' }}</dd>
       <dt>Approval</dt><dd data-testid="deploy-run-approval"><app-status-indicator [tone]="approval().tone" [label]="approval().label" [compact]="true" [wrap]="true" testId="deploy-run-approval-state" /></dd>
-      <dt>Queued</dt><dd><time [attr.datetime]="run().createdAt">{{ run().createdAt | date:'medium' }}</time></dd>
+      @if (run().approvedAt; as at) {
+        <dt>Approved at</dt><dd><time data-testid="deploy-run-approved-at" [attr.datetime]="at">{{ at | date:'medium' }}</time></dd>
+      }
+      <dt>{{ run().approvalRequest ? 'Requested' : 'Queued' }}</dt><dd><time [attr.datetime]="run().createdAt">{{ run().createdAt | date:'medium' }}</time></dd>
       <dt>Started</dt><dd>@if (run().startedAt; as started) { <time [attr.datetime]="started">{{ started | date:'medium' }}</time> } @else { Not started }</dd>
       <dt>Finished</dt><dd>@if (run().finishedAt; as finished) { <time [attr.datetime]="finished">{{ finished | date:'medium' }}</time> } @else { Not finished }</dd>
       <dt>Duration</dt><dd class="run-drawer__numeric">{{ duration() ?? 'Not finished' }}</dd>
     </dl>
+    @if (run().approvalRequest; as request) {
+      <h3>Approval evidence</h3>
+      <dl class="run-drawer__facts" data-testid="deploy-run-approval-evidence">
+        <dt>Commit</dt><dd><code>{{ request.commitSha }}</code></dd>
+        <dt>Cards</dt><dd>{{ request.cardKeys.join(', ') || 'No attributed cards' }}</dd>
+        <dt>Green check</dt><dd>{{ request.evidence.greenCheck }}</dd>
+        @if (request.evidence.stageRunId; as stage) {
+          <dt>Stage run</dt><dd>{{ stage }}</dd>
+        }
+        @if (request.evidence.backupIds.length) {
+          <dt>Backups</dt><dd>{{ request.evidence.backupIds.join(', ') }}</dd>
+        }
+      </dl>
+    }
+    @if (actions().length) {
+      <div class="run-drawer__actions" role="group" aria-label="Run actions">
+        @for (item of actions(); track item.kind) {
+          <button type="button" [attr.data-testid]="'deploy-run-' + item.kind" [disabled]="action().busy !== null"
+                  (click)="act.emit(item.kind)">{{ action().busy === item.kind ? item.label + '…' : item.label }}</button>
+        }
+      </div>
+    }
     <h3 id="deploy-run-steps-title">Steps and log</h3>
     @switch (log().status) {
       @case ('loading') { <p class="run-drawer__muted" data-testid="deploy-run-log-loading">Loading the step log…</p> }

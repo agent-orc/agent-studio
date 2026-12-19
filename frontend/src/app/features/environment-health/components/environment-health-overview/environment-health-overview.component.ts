@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, inject, input, signal } from '@angular/core';
 import { formatDate } from '@angular/common';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { EnvironmentHealthService } from '../../services/environment-health.service';
@@ -43,10 +43,17 @@ export function healthIncidentDisplay(environment: Pick<EnvironmentHealth, 'curr
 })
 export class EnvironmentHealthOverviewComponent implements OnInit, OnDestroy {
   private readonly health = inject(EnvironmentHealthService);
+  readonly incidentsOnly = input(false);
   readonly snapshot = signal<EnvironmentHealthResponse | null>(null);
   readonly error = signal<string | null>(null);
   readonly openIncidents = computed(() =>
     this.snapshot()?.environments.filter(item => item.currentIncident !== null).length ?? 0);
+  readonly incidents = computed(() => (this.snapshot()?.environments ?? []).flatMap(environment => {
+    const incident = environment.currentIncident ?? environment.lastIncident;
+    return incident ? [{ environment, incident, active: !!environment.currentIncident }] : [];
+  }).sort((a, b) => Number(b.active) - Number(a.active)
+    || Date.parse(b.incident.startedAt) - Date.parse(a.incident.startedAt)));
+  readonly incidentTime = (at: string) => formatDate(at, 'd MMM, HH:mm', 'en-GB', 'UTC') + ' UTC';
   readonly statusLabel = HEALTH_STATUS_LABEL;
   readonly uptime = uptimeLabel;
   readonly latency = latencyLabel;

@@ -124,6 +124,7 @@ public sealed class OperatorDecisionPublisherTests : IDisposable
                 && type != OperatorDecisionTypes.HostDiskPressure
                 && type != OperatorDecisionTypes.WardenHandoff
                 && type != OperatorDecisionTypes.ReviewHostDrift
+                && type != OperatorDecisionTypes.ServerCheckoutBehind
                 && type != OperatorDecisionTypes.PostMergeRunsMissing
                 && type != OperatorDecisionTypes.PostMergeRedIncident
                 && type != OperatorDecisionTypes.IntegrationConflictHold

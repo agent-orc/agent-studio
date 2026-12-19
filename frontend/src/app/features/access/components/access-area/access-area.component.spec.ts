@@ -12,6 +12,8 @@ import { StandingGrantsService } from '../../services/standing-grants.service';
 import { accessOverview, fakeAccessService } from '../../testing/access-fixtures';
 import { fakeOperatorApprovalsService } from '../../testing/approval-fixtures';
 import { fakeBackupActivityService } from '../../testing/backup-fixtures';
+import { reporterTokens } from '../../testing/deploy-reporter-fixtures';
+import { DEPLOY_REPORTER_TOKENS_PATH } from '../../models/deploy-reporter-token.model';
 import { fakeStandingGrantsService } from '../../testing/grant-fixtures';
 import { fakeOperatorAgentsService } from '../../testing/operator-fixtures';
 import { fakeConfirmationLevelsService } from '../../testing/level-fixtures';
@@ -199,6 +201,28 @@ describe('AccessAreaComponent', () => {
     await Promise.resolve();
     expect(element.querySelector('[data-testid="access-backup-activity"]')).toBeNull();
     expect(element.querySelector('[data-testid="access-runners"]')).toBeTruthy();
+  });
+
+  it('shows deploy reporter tokens to the Owner and renders no section for anyone the server refuses', async () => {
+    const element = await render(fakeAccessService());
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne(DEPLOY_REPORTER_TOKENS_PATH).flush({ error: 'forbidden' }, { status: 403, statusText: 'Forbidden' });
+    await settle();
+    expect(element.querySelectorAll('[data-testid="access-deploy-reporter-tokens-section"]')).toHaveLength(0);
+    expect(element.querySelector('[data-testid="access-deploy-reporter-token-open"]')).toBeNull();
+    expect(outline(element).some(item => item.startsWith('Deploy reporter tokens'))).toBe(false);
+    selection().create('deploy-reporter-token');
+    await settle();
+    expect(selection().selection()).toBeNull();
+
+    fixtureRef.componentInstance.reload();
+    http.expectOne(DEPLOY_REPORTER_TOKENS_PATH).flush(reporterTokens());
+    await settle();
+    expect(element.querySelectorAll('[data-testid="access-deploy-reporter-tokens-section"]')).toHaveLength(1);
+    expect(outline(element)).toContain('Deploy reporter tokens 3');
+    (element.querySelector('[data-testid="access-deploy-reporter-token-open"]') as HTMLButtonElement).click();
+    await settle();
+    expect(element.querySelector('[data-testid="access-deploy-reporter-token-form"]')).toBeTruthy();
   });
 
   it('loads standing grants for the Owner and hides them when the server refuses', async () => {

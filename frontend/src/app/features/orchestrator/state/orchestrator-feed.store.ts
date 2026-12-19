@@ -19,6 +19,8 @@ export class OrchestratorFeedStore {
   private readonly _openStalls = signal<OperationalStallCase[]>([]);
   private readonly _alertsSeenAt = signal(this.readAlertsSeenAt());
   private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private pollFeed = true;
+  private feedInFlight = false;
   private loaded = false;
 
   readonly entries = this._entries.asReadonly();
@@ -31,11 +33,18 @@ export class OrchestratorFeedStore {
     return this._entries().filter(entry => entry.kind === 'alert' && entry.ts > seenAt).length;
   });
 
-  start(): void {
-    if (this.pollTimer === null) {
-      this.pollTimer = setInterval(() => this.refresh(true), POLL_INTERVAL_MS);
+  start(includeFeed = true): void {
+    const starting = this.pollTimer === null;
+    const resumeFeed = includeFeed && !this.pollFeed;
+    this.pollFeed = includeFeed;
+    if (starting) {
+      this.refreshStalls();
+      this.pollTimer = setInterval(() => {
+        this.refreshStalls();
+        if (this.pollFeed) this.refreshFeed(true);
+      }, POLL_INTERVAL_MS);
     }
-    if (!this.loaded && !this._loading()) this.refresh();
+    if (includeFeed && (resumeFeed || (starting && !this.loaded))) this.refreshFeed(false);
   }
 
   stop(): void {
@@ -45,11 +54,20 @@ export class OrchestratorFeedStore {
   }
 
   refresh(silent = false): void {
-    if (this._loading()) return;
+    this.refreshStalls();
+    this.refreshFeed(silent);
+  }
+
+  private refreshStalls(): void {
     this.tasks.getOperationalStalls().subscribe({
       next: response => this._openStalls.set(Array.isArray(response?.cases) ? response.cases : []),
       error: () => this._openStalls.set([]),
     });
+  }
+
+  private refreshFeed(silent: boolean): void {
+    if (this.feedInFlight) return;
+    this.feedInFlight = true;
     if (!silent) this._loading.set(true);
     this.tasks.getGlobalOrchestratorFeed().subscribe({
       next: response => {
@@ -69,10 +87,12 @@ export class OrchestratorFeedStore {
         if (!this.sameReferences(this._entries(), next)) this._entries.set(next);
         this.initialiseAlertBaseline(next);
         this.loaded = true;
+        this.feedInFlight = false;
         this._error.set(null);
         this._loading.set(false);
       },
       error: error => {
+        this.feedInFlight = false;
         this._error.set(error?.error?.error || error?.message || 'Failed to load orchestrator feed');
         this._loading.set(false);
       },

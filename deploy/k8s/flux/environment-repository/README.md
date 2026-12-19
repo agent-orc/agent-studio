@@ -24,6 +24,14 @@ the DEV deploy identity. A rollback reverts that commit. Flux applies the Studio
 the recorded commit with the recorded digests, as the namespace-scoped
 ServiceAccount `studio-<env>-applier`.
 
+## Infrastructure proposals
+
+Platform may propose changes under `clusters/<env>/infrastructure/` through
+Studio. Proposals under `clusters/<env>/apps/<application>/` or
+`clusters/<env>/studio/` require an Owner decision on the exact change before
+submission. The operator controls which proposals become commits and which
+paths Flux reconciles.
+
 ## Who may write what
 
 | Path | Writer |

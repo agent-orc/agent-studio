@@ -4,12 +4,11 @@ import { TeamEvaluationComponent } from '../team-evaluation/team-evaluation';
 import { teamEvaluationProject } from '../team-evaluation.model';
 import { TeamScopeNavigationComponent } from '../team-scope-navigation/team-scope-navigation';
 import { teamEditorProject } from '../team-editor.model';
+import { TeamOverviewComponent } from '../team-overview/team-overview';
 import { TeamMemberNameFormComponent } from '../team-member-name-form/team-member-name-form';
 import { RelatedLayoutComponent } from '../../focus-graph/related-layout/related-layout';
-import { DatePipe, DecimalPipe, NgTemplateOutlet } from '@angular/common';
-import { LoadingSurfaceComponent, PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
-import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
-import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
+import { DatePipe, DecimalPipe, NgTemplateOutlet, TitleCasePipe } from '@angular/common';
+import { LoadingSurfaceComponent, PendingButtonDirective, SegmentedControlComponent, StatusIndicatorComponent } from '@studio/ui';
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { firstValueFrom, forkJoin } from 'rxjs';
@@ -21,11 +20,12 @@ import { stepUpErrorCode, stepUpMessage } from '../../../services/step-up-error'
 import type { RegistryWorkspaceListItem } from '../../../models/task.model';
 import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
 import { OrchestratorPanelStateService } from '../../orchestrator/state/orchestrator-panel-state.service';
-import { TeamMemberBudget, TeamMemberEntry, TeamMemberInstance, TeamMemberItem, TeamMemberReport, TeamMemberReportRating, TeamMemberSheet, type SteeringActivationPreview, belongsToTeamMember, isOpenTeamMemberItem, teamMemberCards, teamMemberWakeLabels, poolTotals, longMemberName, shortMemberName, matchesMemberName } from './team-member-team.model';
+import { TeamMemberBudget, TeamMemberEntry, TeamMemberInstance, TeamMemberItem, TeamMemberReport, TeamMemberReportRating, TeamMemberSheet, type SteeringActivationPreview, belongsToTeamMember, isOpenTeamMemberItem, teamMemberItemStateTone, teamMemberCards, teamMemberWakeLabels, poolTotals, longMemberName, shortMemberName } from './team-member-team.model';
 import { GuardianReviewComponent } from '../guardian-review/guardian-review';
 import { DispatchReviewComponent } from '../dispatch-review/dispatch-review';
 import { GoalsViewComponent } from '../goals-view/goals-view';
-import { goalsProjectOf } from '../goals-view/goals.model';
+import { WORKSPACE_GOALS_ROUTE, goalsProjectOf } from '../goals-view/goals.model';
+import { WorkspaceGoalsComponent } from '../workspace-goals/workspace-goals';
 import { TeamMemberReportContentComponent } from '../team-member-report-content/team-member-report-content';
 import { TeamMemberReportCardComponent } from '../team-member-report-card/team-member-report-card';
 import { AgentRoleCatalogueComponent } from '../agent-role-catalogue/agent-role-catalogue';
@@ -34,17 +34,23 @@ import { TeamMemberProfileComponent } from '../team-member-profile/team-member-p
 import { TeamMemberMemoryComponent } from '../team-member-memory/team-member-memory';
 import { DepartmentsViewComponent } from '../departments-view/departments-view';
 import { TeamMemberInstructionsComponent } from '../team-member-instructions/team-member-instructions';
+import { TeamMemberCharterSummaryComponent } from '../team-member-charter-summary/team-member-charter-summary';
+import { EnvironmentProposalPathsComponent } from '../environment-proposal-paths/environment-proposal-paths';
+import { ReleaseManagerKnowledgeComponent } from '../release-manager-knowledge/release-manager-knowledge';
 
+import { teamMemberSections } from './team-member-sections';
 import { TeamMemberStatsTemplateDirective } from './team-member-stats-template.directive';
 import { ChangePreviewComponent } from '../../change-impact/change-preview/change-preview.component';
 import { changePreviewHeaders, type ChangePreviewRequest } from '../../change-impact/change-impact.model';
 import { TeamMemberSettingsComponent } from '../team-member-settings/team-member-settings';
+import { TeamMemberHandoverComponent, type Handover } from '../team-member-handover/team-member-handover';
+import { TeamMonthlyReviewsComponent, type ReviewMember } from '../team-monthly-reviews/team-monthly-reviews';
 
-/** A retirement or role adoption waiting for its consequences to be confirmed (AGT-4977). */
+/** A role adoption waiting for its consequences to be confirmed (AGT-4977). */
 interface PendingChange { request: ChangePreviewRequest; label: string; save: (previewId: string) => void }
 
 @Component({ selector: 'app-team-member-team-view', standalone: true,
-  imports: [TeamTemplateCatalogComponent, TeamEditorComponent, TeamEvaluationComponent, TeamScopeNavigationComponent, TeamMemberNameFormComponent, RelatedLayoutComponent, AssignmentPanelComponent, InstallationTeamComponent, NgTemplateOutlet, TeamMemberStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, TeamMemberReportCardComponent, TeamMemberReportContentComponent, AgentRoleCatalogueComponent, TeamMemberInstructionsComponent, GoalsViewComponent, TeamMemberMemoryComponent, TeamMemberProfileComponent, DepartmentsViewComponent, ChangePreviewComponent, TeamMemberSettingsComponent], templateUrl: './team-member-team-view.html', styleUrl: './team-member-team-view.scss',
+  imports: [TeamOverviewComponent, TeamTemplateCatalogComponent, TeamEditorComponent, TeamEvaluationComponent, TeamScopeNavigationComponent, TeamMemberNameFormComponent, RelatedLayoutComponent, AssignmentPanelComponent, InstallationTeamComponent, NgTemplateOutlet, TeamMemberStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, LoadingSurfaceComponent, PendingButtonDirective, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, TeamMemberReportCardComponent, TeamMemberReportContentComponent, AgentRoleCatalogueComponent, TeamMemberInstructionsComponent, ReleaseManagerKnowledgeComponent, TeamMemberCharterSummaryComponent, EnvironmentProposalPathsComponent, StatusIndicatorComponent, TitleCasePipe, GoalsViewComponent, WorkspaceGoalsComponent, TeamMemberMemoryComponent, TeamMemberProfileComponent, DepartmentsViewComponent, ChangePreviewComponent, TeamMemberSettingsComponent, TeamMemberHandoverComponent, TeamMonthlyReviewsComponent], templateUrl: './team-member-team-view.html', styleUrl: './team-member-team-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush })
 export class TeamMemberTeamViewComponent {
   readonly editorProject = computed(() => teamEditorProject(this.teamMemberId()));
@@ -66,6 +72,8 @@ export class TeamMemberTeamViewComponent {
   });
   readonly departments = computed(() => this.teamMemberId() === 'departments');
   readonly goalsProject = computed(() => goalsProjectOf(this.teamMemberId()));
+  /** AGT-5116: Goals with All projects chosen lists the goals of every project in the header workspace. */
+  readonly workspaceGoals = computed(() => this.teamMemberId() === WORKSPACE_GOALS_ROUTE);
   readonly dispatchProject = computed(() => this.teamMemberId()?.startsWith('dispatch:') ? this.teamMemberId()!.slice(9) : null);
   readonly installationRole = computed(() => {
     const id = this.teamMemberId();
@@ -74,6 +82,7 @@ export class TeamMemberTeamViewComponent {
   });
   readonly selectedWorkspaces = computed(() => this.workspaces().filter(w => w.id === this.workspaceId()));
   readonly teamMemberId = input<string | null>(null);
+  readonly memberSection = input<'notes' | null>(null);
   readonly reportId = input<string>();
   readonly goalKey = input<string | null>(null);
   readonly requestedWorkspaceId = input<string>();
@@ -85,6 +94,7 @@ export class TeamMemberTeamViewComponent {
   private readonly tabs = inject(StudioTabStateService);
   private readonly chat = inject(OrchestratorPanelStateService);
   readonly isOpenTeamMemberItem = isOpenTeamMemberItem;
+  readonly teamMemberItemStateTone = teamMemberItemStateTone;
   readonly workspaceId = signal('');
   private readonly steeringPreview = signal<SteeringActivationPreview | null>(null);
   readonly currentSteeringPreview = computed(() => {
@@ -107,6 +117,12 @@ export class TeamMemberTeamViewComponent {
   readonly wakeLabels = teamMemberWakeLabels;
   readonly modelCategories = signal<string[]>([]);
   readonly pendingChange = signal<PendingChange | null>(null);
+  /** AGT-4984: a retirement waiting for its successor and relation choices. */
+  readonly pendingRetire = signal<TeamMemberEntry | null>(null);
+  /** Members by instance id, as the monthly reviews and the handover name them. */
+  readonly reviewMembers = computed<ReviewMember[]>(() => this.entries().flatMap(entry => entry.activation?.instanceId
+    ? [{ id: entry.activation.instanceId, label: this.shortName(entry),
+      serving: ['active', 'shadow', 'paused'].includes(entry.activation.state) }] : []));
   readonly memoryEndpoint = computed(() => {
     const id = this.current()?.activation?.instanceId;
     return this.installationOwner() && id
@@ -120,19 +136,15 @@ export class TeamMemberTeamViewComponent {
       && !this.entries().some(entry => entry.activation?.roleId === instance.roleId
         && entry.activation?.place?.id === project.id && entry.activation?.state !== 'retired')) : [];
   });
-  readonly tabOptions = computed(() => [
-    { value: 'feed', label: 'Feed' }, { value: 'reports', label: 'Reports' },
-    { value: 'proposals', label: 'Proposals' },
-    ...(this.noteEndpoint() ? [{ value: 'notes', label: 'Memory' }] as const : []),
-    ...(this.memoryEndpoint() ? [{ value: 'decisions', label: 'Decisions' }, { value: 'log', label: 'Log' }] as const : []),
-    { value: 'budget', label: 'Budget' }, { value: 'sheet', label: 'Sheet' },
-    { value: 'charter', label: 'Charter' }, { value: 'history', label: 'History' },
-  ] as const);
-  readonly tab = signal<ReturnType<typeof this.tabOptions>[number]['value']>('feed');
+  readonly sections = teamMemberSections(() => ({
+    memberId: this.teamMemberId(), workspaceId: this.requestedWorkspaceId(),
+    notes: this.memberSection(), reportId: this.reportId(),
+  }), this.noteEndpoint, this.memoryEndpoint);
   readonly sort = signal<'importance' | 'time'>('importance');
   readonly kind = signal('all');
   readonly state = signal('open');
-  readonly memberSearch = signal('');
+  readonly loadedWorkspace = signal('');
+  readonly overviewRefresh = signal(0);
   readonly cards = computed(() => teamMemberCards(this.entries(), this.budget(), this.items(), this.reports()));
   readonly totals = computed(() => poolTotals(this.cards(), this.budget()?.poolTokens ?? 0));
   readonly guardianProjects = computed(() => this.workspaces().find(w => w.id === this.workspaceId())?.projects ?? []);
@@ -141,7 +153,7 @@ export class TeamMemberTeamViewComponent {
     if (this.departments()) return 'Departments';
     if (this.teamMemberId() === 'line-guardian') return 'Line guardian';
     if (this.dispatchProject()) return 'Dispatch review';
-    if (this.goalsProject()) return 'Goals';
+    if (this.goalsProject() || this.workspaceGoals()) return 'Goals';
     if (this.teamMemberId() === 'magazine') return 'Magazine';
     const entry = this.current();
     const member = entry?.activation;
@@ -164,26 +176,12 @@ export class TeamMemberTeamViewComponent {
   readonly teamMemberReports = computed(() => this.reports().filter(report => this.belongsToCurrent(report))
     .sort((a, b) => b.publishedAtUtc.localeCompare(a.publishedAtUtc)));
   readonly proposals = computed(() => this.items().filter(item => this.belongsToCurrent(item) && item.kind === 'proposal'));
-  readonly roleGroups = computed(() => {
-    const groups = new Map<string, ReturnType<typeof teamMemberCards>>();
-    const query = this.memberSearch().trim().toLowerCase();
-    for (const card of this.cards()) {
-      if (query && !matchesMemberName(card.entry, query)) continue;
-      const role = card.entry.activation?.roleId || card.entry.id;
-      groups.set(role, [...(groups.get(role) ?? []), card]);
-    }
-    return [...groups].map(([role, cards]) => ({
-      role, cards, title: this.agentRoles().find(entry => entry.id === role)?.title
-        ?? cards[0].entry.activation?.descriptor?.title ?? this.roleLabel(role),
-    }));
-  });
   readonly relationProjects = computed(() => {
     const place = this.current()?.activation?.place;
     return this.guardianProjects().filter(project => !project.archived
       && (place?.kind !== 'project' || project.id === place.id)).map(project => project.displayName);
   });
   constructor() {
-    effect(() => { if (this.reportId()) this.tab.set('reports'); });
     effect(() => {
       const workspaces = this.workspaces();
       const requested = this.requestedWorkspaceId();
@@ -198,9 +196,15 @@ export class TeamMemberTeamViewComponent {
       }
     });
     effect(() => { const id = this.teamMemberId(); const workspace = this.workspaceId(); this.sheet.set(null);
-      if (id && workspace && this.editorProject() === undefined && this.evaluationProject() === undefined && !this.installationRole() && !this.departments() && id !== 'magazine' && id !== 'catalog' && id !== 'line-guardian' && !id.startsWith('dispatch:') && !id.startsWith('goals:')) this.loadSheet(workspace, id); });
-    effect(() => { this.current(); this.pendingChange.set(null); });
+      if (id && workspace && this.editorProject() === undefined && this.evaluationProject() === undefined && !this.installationRole() && !this.departments() && id !== 'magazine' && id !== 'catalog' && id !== 'line-guardian' && !id.startsWith('dispatch:') && !id.startsWith('goals:') && id !== WORKSPACE_GOALS_ROUTE) this.loadSheet(workspace, id); });
+    effect(() => { this.current(); this.pendingChange.set(null); this.pendingRetire.set(null); });
   }
+
+  private refreshOverview(): void {
+    this.load();
+    this.overviewRefresh.update(value => value + 1);
+  }
+
   changeWorkspace(id: string): void {
     this.steeringPreview.set(null);
     this.tabs.open({ kind: 'team', teamMemberId: null, workspaceId: id });
@@ -215,6 +219,8 @@ export class TeamMemberTeamViewComponent {
       items: this.http.get<TeamMemberItem[]>(`${root}/items`),
       reports: this.http.get<TeamMemberReport[]>(`${root}/reports`) }).subscribe({
       next: data => {
+        if (id !== this.workspaceId()) return;
+        this.loadedWorkspace.set(id);
         this.agentRoles.set(data.list.teamMembers);
         this.modelCategories.set(data.list.modelCategories ?? []);
         this.entries.set(this.instanceEntries(data.list.teamMembers, data.list.instances));
@@ -223,7 +229,7 @@ export class TeamMemberTeamViewComponent {
         this.http.get<TeamMemberReportRating[]>(`${root}/reports/ratings`).subscribe({
           next: rows => this.reportRatings.set(rows), error: () => this.reportRatings.set([]),
         }); },
-      error: () => { this.error.set('Team data could not be loaded.'); this.loading.set(false); },
+      error: () => { if (id === this.workspaceId()) { this.error.set('Team data could not be loaded.'); this.loading.set(false); } },
     });
   }
   private instanceEntries(roles: TeamMemberEntry[], instances?: TeamMemberInstance[]): TeamMemberEntry[] {
@@ -331,18 +337,26 @@ export class TeamMemberTeamViewComponent {
     const start = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
     this.tabs.open({ kind: 'magazine', scope: `workspace:${this.workspaceId()}`, slug: `operator-night-${start}`, label: 'Operator brief' });
   }
-  openDepartments(): void { this.tabs.open({ kind: 'team', teamMemberId: 'departments' }); }
-
-  open(id: string | null): void { this.tabs.open({ kind: 'team', teamMemberId: id, workspaceId: this.workspaceId() }); this.tab.set('feed'); }
-  async action(path: string, key: string, rollback?: () => void, previewId?: string): Promise<void> {
-    if (!this.workspaceId()) return;
+  selectSection(section: ReturnType<typeof this.sections.selection>): void {
+    this.sections.selection.set(section);
+    const active = this.tabs.activeTab();
+    if (section !== 'notes' && active?.kind === 'team' && active.memberSection === 'notes') {
+      this.tabs.open({ ...active, memberSection: undefined });
+    }
+  }
+  open(id: string | null): void { this.tabs.open({ kind: 'team', teamMemberId: id, workspaceId: this.workspaceId() }); this.sections.selection.set('feed'); }
+  async action(path: string, key: string, rollback?: () => void, previewId?: string, body: object = {}): Promise<void> {
+    const workspace = this.workspaceId();
+    if (!workspace) return;
     this.busy.set(key); this.error.set('');
     try {
-      await firstValueFrom(this.http.post(`/api/workspaces/${encodeURIComponent(this.workspaceId())}/team-members/${path}`, {},
+      await firstValueFrom(this.http.post(`/api/workspaces/${encodeURIComponent(workspace)}/team-members/${path}`, body,
         { headers: changePreviewHeaders(previewId) }));
-      this.pendingChange.set(null);
-      this.load();
+      if (workspace !== this.workspaceId()) return;
+      this.pendingChange.set(null); this.pendingRetire.set(null);
+      this.refreshOverview();
     } catch (failure) {
+      if (workspace !== this.workspaceId()) return;
       rollback?.();
       this.actionFailed(failure, rollback ? `${key} failed. The previous state has been restored.` : `${key} failed. Try again.`);
     } finally { this.busy.set(''); }
@@ -412,10 +426,15 @@ export class TeamMemberTeamViewComponent {
       : encodeURIComponent(entry.id);
     void this.action(`${path}/${verb}`, verb, undefined, previewId);
   }
-  /** AGT-4977: retiring and adopting a new Agent role revision show their consequences first. */
-  reviewChange(entry: TeamMemberEntry, verb: 'retire' | 'adopt'): void {
+  /** AGT-4984: a retirement hands over notes, goals and relations as chosen, after its consequences are shown. */
+  retire(entry: TeamMemberEntry, handover: Handover): void {
+    void this.action(`${encodeURIComponent(entry.id)}/retire`, 'retire', undefined, handover.previewId,
+      { successor: handover.successor, relations: handover.relations });
+  }
+  /** AGT-4977: adopting a new Agent role revision shows its consequences first. */
+  reviewChange(entry: TeamMemberEntry, verb: 'adopt'): void {
     this.pendingChange.set({
-      label: verb === 'retire' ? 'Retire' : `Adopt revision ${entry.adoptableRevision}`,
+      label: `Adopt revision ${entry.adoptableRevision}`,
       request: this.memberRequest(entry, { action: verb }),
       save: previewId => this.change(entry, verb, previewId),
     });
@@ -425,6 +444,5 @@ export class TeamMemberTeamViewComponent {
    * team member tab carries the reference `team member:<id>` (composer-location-context.ts).
    */
   ask(): void { this.chat.setOpen(true); }
-  percent(used: number, allowance: number): number { return allowance ? Math.min(100, used / allowance * 100) : 0; }
   roleLabel(role: string): string { return role.replace(/[-_]/g, ' ').replace(/\b\w/g, letter => letter.toUpperCase()); }
 }

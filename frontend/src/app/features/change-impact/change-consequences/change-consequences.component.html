@@ -17,6 +17,11 @@
       </p>
       <p class="muted">{{ basis(cost.basis) }}</p>
     </section>
+  } @else if (showEmpty()) {
+    <section data-testid="change-weekly-cost">
+      <h4>Weekly cost</h4>
+      <p class="muted">No estimate.</p>
+    </section>
   }
 
   <section data-testid="change-unheld">
@@ -37,7 +42,7 @@
     } @else { <p class="muted">No recorded use.</p> }
   </section>
 
-  @if (value.kind === 'team-member' || value.openCards.length) {
+  @if (showEmpty() || value.kind === 'team-member' || value.openCards.length) {
     <section data-testid="change-cards">
       <h4>Open cards <span class="numeric muted">{{ value.openCards.length }}</span></h4>
       @if (value.openCards.length) {

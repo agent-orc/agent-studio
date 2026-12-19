@@ -9,6 +9,36 @@ compares the role's commit and image with Stable. An idle role still uses the
 host release watchdog's grace period. A fresh heartbeat reporting the expected
 commit and image clears the attention fact.
 
+## Antigravity execution
+
+Coding and review runners advertise `cli-execution:gemini` when `agy --version`
+succeeds with a version on the host's PATH. A job that selects `gemini` uses that
+executable through CAR's `agy` print-mode driver. Its model, thinking level and
+permission mode travel with the job. The runner default still accepts
+`claude` and `codex`. An explicit Gemini selection without agy receives the
+`toolchain-unavailable` prelaunch refusal. Every runner-owned agy invocation
+sets `AGY_CLI_DISABLE_AUTO_UPDATE=true`.
+
+- `WorkspaceWrite` asks agy to run `id` and report its user namespace in an empty
+  scratch workspace with `--sandbox`. Linux runners cache proof per binary
+  for ten minutes and unsuccessful probes for one minute. A missing proof
+  releases the claim with `agy-sandbox-unavailable` and keeps the card eligible
+  for another host. The detached worker also checks before it launches.
+- `ReadOnly` uses plan mode and requires a clean Git checkout with a commit.
+  The runner compares porcelain status and HEAD after the CLI finishes,
+  restores tracked changes and removes added non-ignored files on a change,
+  and fails the run with `read-only-violation`. The Git check covers tracked
+  files and non-ignored additions. The container supplies the execution
+  boundary.
+- `Yolo` uses the existing coding worker containment path and CAR's agy
+  permission flags.
+
+Gemini model acceptance probes use isolated scratch checkouts for explicitly
+configured Gemini model candidates. Pipeline routing and Google credential
+admission open in later cards. See the [Antigravity
+Dossier](../../antigravity-execution-cli/index.html#launcher) for the launcher
+and permission mapping.
+
 ## Runner pods on k3s
 
 A coding or review role on k3s runs as a pod (AGT-5033, DEV on KORI). Pod
@@ -378,6 +408,17 @@ Provider-aware hosts advertise `executor:persona-routed` and send
 `routedProviderSupported: true` in the claim. New leases carry `cliType`.
 Older runners remain eligible for their original provider, and newer runners
 can read leases from an older server without `cliType`.
+
+Runners with image-enabled team member turns send `designWalkSupported: true`
+in the same claim request. Its default is false. The designated Friday Design
+lead occurrence is claimable only by a runner advertising this capability.
+Its lease carries `images` as ordered `{base64, mediaType}` PNG entries, with
+product and reference pairs in light then dark for each view. Other leases
+omit `images`. The runner passes these images to the existing isolated
+one-shot provider input. The completion uses the existing lease key and claim
+token and returns `designWalkFindings` with `view`, `theme`, `ruleId` and
+`region`. Studio validates these against the claimed capture and soft rules
+before publishing. See [weekly Design walk](../../operations/setup/presentation-capture.md#weekly-design-walk).
 
 [Owner decision E21](../../persona-team/index.html#department-owner-decisions)
 gives a due occurrence priority for the next free coding slot, including
@@ -1713,7 +1754,7 @@ unreported claim expires with its lease and is queued again.
   published salvage ref as its next starting point. A real usage limit or HTTP
   429 with a reset continues to hold the provider until recovery.
 - `backend/Features/Runner/PromptEnrichmentService.cs`,
-  `backend/Features/Tasks/LeaseEndpoints.cs`, and
+  `backend/Features/RunnerProtocol/LeaseEndpoints.cs`, and
   `runner/RemoteRunPrompt.cs`: shared pre-spawn prompt materialization. Local
   fresh runs call the service before the pickup lock and in-memory run claim.
   Remote claims materialize the same report before lease acquisition and lane
@@ -1723,7 +1764,10 @@ unreported claim expires with its lease and is queued again.
   deterministic prompt path. The authored `prompt.md` is never rewritten. A
   missing or unwritable report is an admission failure, while selector failure
   may use the authored prompt only after a `fallback-unenriched` report has been
-  persisted.
+  persisted. Developer skill selection uses dispatcher and brief paths and
+  records a per-attempt receipt. The delivery path checks the completed diff
+  before review and resumes the same session once for missing skills. See
+  the [role skills contract](../contracts/role-skills.md#run-selection-and-receipts).
 - An applied operator Raise or Cut answer on a decision receipt supplies the
   card's `RunSpec.RunTimeoutSeconds` for later remote rounds. The runner passes
   it to the detached process; a mechanical resume keeps its shorter ceiling.
@@ -2586,10 +2630,15 @@ unreported claim expires with its lease and is queued again.
   review workspace, detached coding worker, and backend gate environments). A
   reused node outlives the build that created it and is reparented to init when
   its worker dies; one host carried 26 such orphans, the oldest idle for eight
-  days, holding 2963 MB. `CliOrphanSweep` additionally reaps any process under a
-  review work root whose workspace directory has already been removed, plus
-  orphaned MSBuild worker nodes, while never touching a workspace the daemon
-  still owns.
+  days, holding 2963 MB.
+- On Linux, coding and review daemons run `CliOrphanSweep` after startup
+  reconciliation and hourly in their poll loops. The sweep checks for deleted
+  working directories and stale CLI or MSBuild processes under the role work
+  root. It also checks deleted working directories outside that root when a
+  process belongs to the runner user, has init or the daemon as its parent, and
+  is at least two hours old. Active attempt paths and commands containing
+  `app-server` are excluded. Each successful signal logs the PID, age, command
+  and reason.
 - A review command that produces no output at all for
   `RUNNER_COMMAND_SILENCE_WATCHDOG_SECONDS` (default 600, engaged only when it
   is strictly tighter than that command's budget) is killed and typed

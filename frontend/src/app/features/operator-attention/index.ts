@@ -1,4 +1,5 @@
 /** Operator attention list feature public API (AGT-3576). */
+export { R3CountsService } from './services/r3-counts.service';
 export { OperatorAttentionService } from './services/operator-attention.service';
 export {
   attentionActionLabel,

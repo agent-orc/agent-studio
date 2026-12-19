@@ -1,5 +1,6 @@
 import type { TaskInfo } from '../../../models/task.model';
 import { routeSegmentOf, withRouteSegment } from '../../../core/navigation/url-hash.util';
+import { isTaskDetailPane, taskPanePath, type TaskDetailPane } from '../../../core/navigation/task-detail-pane';
 
 export type TaskUrlHistoryMode = 'push' | 'replace';
 
@@ -11,14 +12,34 @@ export function taskUrlKey(info: Pick<TaskInfo, 'key' | 'displayKey' | 'id'>): s
   return id && /^[A-Z][A-Z0-9]*-\d+$/i.test(id) ? id : null;
 }
 
-/** Build a shareable task URL while retaining unrelated query/hash state. */
+/**
+ * Build a shareable task URL while retaining unrelated query/hash state. The
+ * pane of the same task stays in the path (AGT-5021); another task opens on
+ * its own default pane.
+ */
 export function taskUrl(reference: string, current: URL): string {
   const next = new URL(current.href);
   next.searchParams.delete('task');
   next.searchParams.delete('job');
   next.searchParams.delete('watchPath');
-  const hash = withRouteSegment(next.hash, `/tasks/${encodeURIComponent(reference)}`);
+  const hash = withRouteSegment(next.hash, taskPanePath(reference, paneOfTask(next.hash, reference)));
   return `${next.pathname}${next.search}${hash}`;
+}
+
+/** The pane the hash route shows for this task, if it names one. */
+function paneOfTask(hash: string, reference: string): TaskDetailPane | null {
+  const [path] = (routeSegmentOf(hash) ?? '').split('?', 1);
+  const [, tasks, routeReference, pane, ...rest] = path.split('/');
+  if (tasks !== 'tasks' || rest.length || !isTaskDetailPane(pane)) return null;
+  return safeDecode(routeReference).toLowerCase() === reference.toLowerCase() ? pane : null;
+}
+
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
 }
 
 /** Remove task-selection params without disturbing the active shell route. */
@@ -39,14 +60,8 @@ export function taskReferenceFromUrl(current: URL): string | null {
   const route = routeSegmentOf(current.hash);
   if (route?.startsWith('/tasks/')) {
     const path = route.split('?', 1)[0];
-    const raw = path.slice('/tasks/'.length);
-    if (raw && !raw.includes('/')) {
-      try {
-        return decodeURIComponent(raw);
-      } catch {
-        return raw;
-      }
-    }
+    const [raw, pane, ...rest] = path.slice('/tasks/'.length).split('/');
+    if (raw && !rest.length && (pane === undefined || isTaskDetailPane(pane))) return safeDecode(raw);
   }
   return current.searchParams.get('task')?.trim() || null;
 }

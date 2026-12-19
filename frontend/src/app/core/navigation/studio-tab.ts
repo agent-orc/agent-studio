@@ -17,7 +17,11 @@ export interface BoardTab { kind: 'board'; projectName: string; }
 
 /** Workspace-wide orchestrator Feed; singleton key `feed`. */
 interface FeedTab { kind: 'feed'; }
-interface DecisionDeskTab { kind: 'decision-desk' }
+/** Increment 3 Decisions area (AGT-5020): a tab per hash route `#/decisions[/log|/changes|/activity]`. */
+export const DECISIONS_VIEWS = ['needs', 'log', 'changes', 'activity'] as const;
+export type DecisionsView = typeof DECISIONS_VIEWS[number];
+/** Decisions view. Old desk URLs and saved tabs may omit the view. */
+interface DecisionDeskTab { kind: 'decision-desk'; view?: DecisionsView }
 export interface DecisionRecordTab { kind: 'decision-record'; id: string; }
 
 export interface IssueLocation { workspaceId: string; issueId: string }
@@ -154,6 +158,7 @@ export interface TeamTab {
   issueId?: string;
   goalKey?: string;
   reportId?: string;
+  memberSection?: 'notes';
 }
 
 /**
@@ -161,10 +166,41 @@ export interface TeamTab {
  * (every workspace with its projects and their destinations) and the
  * orchestrator chat sessions, whose rows open in the orchestrator side sheet.
  */
-export type WorkspacePage = 'projects' | 'chats';
+/** `insights` and `wiki` are the workspace-wide Insights and Wiki, opened with All projects (AGT-5116). */
+export type WorkspacePage = 'projects' | 'chats' | 'chat' | 'style-system' | 'insights' | 'wiki';
+
+/**
+ * Progress & Story (AGT-5026): the milestone digest of one project, a page of
+ * the Work group like the project directory. One view (key
+ * `welcome:progress`) whose project follows the header picker; without a
+ * project it shows the scoped project, else the first one.
+ */
+interface ProgressPageTab { kind: 'welcome'; page: 'progress'; projectName?: string; }
+
+/**
+ * Increment 3 Run pages (AGT-5023): Development, Delivery and Operations
+ * across the installation. One view per area (key `welcome:<area>`) whose
+ * `view` is the page tab, each with its own hash route `#/<area>[/<view>]`.
+ */
+export const RUN_AREA_VIEWS = {
+  development: ['overview', 'completed', 'hosts', 'usage', 'security'],
+  delivery: ['environments', 'flow', 'history', 'runbooks'],
+  operations: ['overview', 'infrastructure', 'monitoring', 'security', 'incidents', 'recovery', 'backups'],
+} as const;
+export type RunArea = keyof typeof RUN_AREA_VIEWS;
+export type RunAreaView<A extends RunArea = RunArea> = typeof RUN_AREA_VIEWS[A][number];
+export type RunPageTab = { [A in RunArea]: { kind: 'welcome'; page: A; view: RunAreaView<A> } }[RunArea];
+
+export function isRunArea(value: string | undefined): value is RunArea {
+  return value !== undefined && Object.hasOwn(RUN_AREA_VIEWS, value);
+}
+
+export function isRunAreaView<A extends RunArea>(area: A, value: string): value is RunAreaView<A> {
+  return (RUN_AREA_VIEWS[area] as readonly string[]).includes(value);
+}
 
 /** Workspace overview (welcome), or one of the workspace pages. */
-interface WelcomeTab { kind: 'welcome'; page?: WorkspacePage; }
+type WelcomeTab = { kind: 'welcome'; page?: WorkspacePage } | ProgressPageTab | RunPageTab;
 
 export type StudioTab = BoardTab | FeedTab | DecisionDeskTab | DecisionRecordTab | MagazineTab | TaskTab | HubTab | WorkbenchesTab | GraphTab | WorkbenchTab | DiffTab | ActivityTab | UrlPreviewTab | WorkspaceSettingsTab | DeploymentDashboardTab | StructureTab | TeamTab | WelcomeTab;
 

@@ -108,13 +108,17 @@ describe('DocumentBoardComponent', () => {
   it('combines chip groups and search, updates counts, and restores a shared URL', () => {
     const { fixture, view, root } = render();
     const cardIds = () => [...root.querySelectorAll('[data-document-id]')].map(card => card.getAttribute('data-document-id'));
-    expect(cardIds()).toEqual(['3', '1', '2']);
+    expect(cardIds()).toEqual(['3', '1', '2', '4']);
     const archived = root.querySelector('[data-document-column="archived"] button')!;
-    expect(archived.getAttribute('aria-expanded')).toBe('false');
+    expect(archived.getAttribute('aria-expanded')).toBe('true');
     expect(archived.textContent).toContain('1');
+    (archived as HTMLButtonElement).click();
+    fixture.detectChanges();
 
     clickChip(root, 'Decision');
     clickChip(root, 'Research');
+    [...root.querySelectorAll('button')].find(button => button.textContent?.includes('More filters'))!.click();
+    fixture.detectChanges();
     for (const [group, chip] of [['Area', 'Runner'], ['Facet', 'Routing'], ['Owner', 'Operator']]) {
       [...root.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')]
         .find(button => button.textContent?.trim() === group)!.click();
@@ -144,7 +148,7 @@ describe('DocumentBoardComponent', () => {
     expect(view.selection().area).toEqual(['runner']);
   });
 
-  it('uses the single kind vocabulary, hatches unused groups, and leaves archived cards collapsed until expanded', () => {
+  it('uses the single kind vocabulary, hatches unused groups, and lets operators collapse and reopen archived cards', () => {
     const { fixture, root } = render();
     clickChip(root, 'Research');
     clickChip(root, 'By kind');
@@ -153,10 +157,32 @@ describe('DocumentBoardComponent', () => {
     expect(root.querySelector('[data-kind-row="decision"]')).toBeNull();
     expect(root.querySelector('[data-document-column="current"]')?.getAttribute('aria-label')).toBe('Published');
     expect(root.querySelector('[data-document-column="proposed"]')?.textContent).toContain('No state for this kind');
+    const archive = root.querySelector<HTMLButtonElement>('[data-document-column="archived"] button')!;
+    expect(root.querySelector('[data-document-id="4"]')).toBeTruthy();
+    archive.click();
+    fixture.detectChanges();
     expect(root.querySelector('[data-document-id="4"]')).toBeNull();
-    root.querySelector<HTMLButtonElement>('[data-document-column="archived"] button')!.click();
+    archive.click();
     fixture.detectChanges();
     expect(root.querySelector('[data-document-id="4"]')).toBeTruthy();
+  });
+
+  it('collapses an empty Draft lane to a rail and expands it again when a draft shows (AGT-5022)', () => {
+    const { fixture, root } = render();
+    const rail = () => root.querySelector('[data-testid="document-board-draft-rail"]');
+    const tracks = () => root.querySelector<HTMLElement>('.board-columns')!.style.getPropertyValue('--document-board-tracks');
+    expect(rail()).toBeNull();
+    expect(root.querySelector('[data-document-column="draft"] [data-document-id="3"]')).toBeTruthy();
+    expect(tracks()).toBe('minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr)');
+
+    clickChip(root, 'Research');
+    fixture.detectChanges();
+    expect(rail()?.getAttribute('aria-label')).toBe('Draft, no documents');
+    expect(tracks()).toBe('var(--studio-rail-width) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr)');
+
+    clickChip(root, 'Research');
+    fixture.detectChanges();
+    expect(rail()).toBeNull();
   });
 
   it('refuses an unavailable drop, then requires a state and reason before moving a Decision', () => {

@@ -1,0 +1,238 @@
+<section class="run-page" data-testid="run-delivery" [attr.data-view]="view()">
+  <header class="run-head">
+    <h2 class="run-head__title">
+      @switch (view()) { @case ('flow') { Deploy flow } @case ('history') { Deploy history } @case ('runbooks') { Runbooks } @default { Environments } }
+    </h2>
+    <p class="run-head__meta">From develop to production, one recorded deploy at a time</p>
+  </header>
+
+  @if (view() === 'environments') {
+    <div class="run-kpis" data-testid="run-delivery-kpis">
+      <div class="run-kpi" data-testid="run-kpi-live">
+        <span class="run-kpi__label">Live</span>
+        @if (production(); as live) {
+          <span class="run-kpi__value run-kpi__value--mono">{{ productionNumber() ? 'Deploy ' + productionNumber() : live.installation.version || sha(live.installation.commit) || 'Unknown version' }}</span>
+          <span class="run-kpi__sub"><span class="run-mono">{{ sha(live.installation.commit) }}</span> @if (live.installation.sinceUtc) { · since {{ utc(live.installation.sinceUtc) }} }</span>
+        } @else {
+          <span class="run-kpi__value run-kpi__value--missing">{{ matrix().state === 'loading' ? 'Loading…' : 'Not reported' }}</span>
+          <span class="run-kpi__sub">The deploy matrix reports no Studio installation.</span>
+        }
+      </div>
+      <div class="run-kpi" data-testid="run-kpi-deploys">
+        <span class="run-kpi__label">Deploys since 9 Dec</span>
+        @let count = windowCount();
+        @if (recordPage().state === 'failed' || count.state === 'failed') {
+          <span class="run-kpi__value run-kpi__value--missing">Not available</span>
+          <span class="run-kpi__sub">Deploy records could not be read.</span>
+        } @else if (count.state === 'ok') {
+          <span class="run-kpi__value" data-testid="run-kpi-deploys-value">{{ count.value }}</span>
+          <span class="run-kpi__sub">Recorded attempts since 9 Dec 2026 (UTC)</span>
+        } @else {
+          <span class="run-kpi__value run-kpi__value--missing">Loading…</span>
+        }
+      </div>
+      <div class="run-kpi" data-testid="run-kpi-outage">
+        <span class="run-kpi__label">Switch downtime</span>
+        @if (medianOutage() !== null) {
+          <span class="run-kpi__value">{{ seconds(medianOutage()!) }}</span>
+          <span class="run-kpi__sub">Median API outage across {{ outages().length }} measured deploys</span>
+        } @else {
+          <span class="run-kpi__value run-kpi__value--missing">Not measured</span>
+          <span class="run-kpi__sub">No deploy record reports an outage.</span>
+        }
+      </div>
+      <div class="run-kpi" data-testid="run-kpi-duration">
+        <span class="run-kpi__label">Build to host installed</span>
+        @if (medianInstallDuration() !== null) {
+          <span class="run-kpi__value">{{ seconds(medianInstallDuration()!) }}</span>
+          <span class="run-kpi__sub">Median across {{ installDurations().length }} measured deploys</span>
+        } @else {
+          <span class="run-kpi__value run-kpi__value--missing">Not measured</span>
+          <span class="run-kpi__sub">No deploy record has both build and host installation times.</span>
+        }
+      </div>
+    </div>
+
+    <section class="run-panel run-panel--flush" data-testid="run-delivery-environments">
+      <header class="run-panel__head">
+        <div>
+          <h3 class="run-panel__title">Environments</h3>
+          <p class="run-panel__sub">Production, execution hosts and the integration branch</p>
+        </div>
+        <a class="run-link" href="#/workspace/deployments">Deployment matrix →</a>
+      </header>
+      @switch (matrix().state) {
+        @case ('loading') { <p class="run-empty" role="status">Loading installation environments…</p> }
+        @case ('failed') { <p class="run-empty" role="alert">Installation environments could not be read.</p> }
+        @default {
+          @if (installationRows().length) {
+            <div class="run-table-wrap">
+              <table class="run-table">
+                <thead><tr><th scope="col">Environment</th><th scope="col">Where</th><th scope="col">Version</th><th scope="col">Since / observed</th><th scope="col">State</th></tr></thead>
+                <tbody>
+                  @for (row of installationRows(); track row.key) {
+                    <tr data-testid="run-installation-environment">
+                      <td class="run-strong">{{ row.name }}</td>
+                      <td>{{ row.where || 'Unknown' }}</td>
+                      <td class="run-mono">{{ row.version || sha(row.commit) || 'Unknown' }}
+                        @if (row.version && row.commit) { <span class="run-dim">{{ sha(row.commit) }}</span> }
+                      </td>
+                      <td class="run-dim run-nowrap">{{ utc(row.at) || 'Unknown' }}</td>
+                      <td><app-status-indicator [tone]="row.tone" [label]="row.state" [wrap]="true" /></td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          } @else {
+            <p class="run-empty">No installation environments have been reported.</p>
+          }
+        }
+      }
+    </section>
+
+    <section class="run-panel run-panel--flush" data-testid="run-delivery-project-environments">
+      <header class="run-panel__head">
+        <h3 class="run-panel__title">Project environments<span class="run-count">{{ environments().length }}</span></h3>
+      </header>
+      @switch (matrix().state) {
+        @case ('loading') { <p class="run-empty" role="status">Loading environments…</p> }
+        @case ('failed') { <p class="run-empty" role="alert">The deploy matrix could not be read (GET /api/deploy/matrix).</p> }
+        @default {
+          @if (environments().length) {
+            <div class="run-table-wrap">
+              <table class="run-table">
+                <thead><tr><th scope="col">Project</th><th scope="col">Environment</th><th scope="col">Release</th><th scope="col">Since</th><th scope="col">Health</th><th scope="col" class="run-num">Cards waiting</th></tr></thead>
+                <tbody>
+                  @for (row of environments(); track row.key) {
+                    <tr data-testid="run-environment-row">
+                      <td class="run-strong">{{ row.project }}</td>
+                      <td>{{ row.environment }}@if (row.tenant) { <span class="run-dim"> · {{ row.tenant }}</span> }<div class="run-dim">{{ row.kind }}</div></td>
+                      <td class="run-mono">
+                        {{ row.version || 'Nothing deployed' }} <span class="run-dim">{{ sha(row.commit) }}</span>
+                        @if (row.newerVersion) { <div class="run-dim">Newer: {{ row.newerVersion }}</div> }
+                      </td>
+                      <td class="run-dim run-nowrap">{{ utc(row.sinceUtc) || '—' }}</td>
+                      <td><app-status-indicator [tone]="healthTone(row.health)" [label]="healthLabel(row.health)" [compact]="true" /></td>
+                      <td class="run-num">{{ row.cardsWaiting }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          } @else {
+            <p class="run-empty">No watched project declares an environment.</p>
+          }
+        }
+      }
+    </section>
+
+    @if (production(); as live) {
+      @if (live.installation.components.length) {
+        <section class="run-panel run-panel--flush" data-testid="run-delivery-components">
+          <header class="run-panel__head">
+            <h3 class="run-panel__title">Installed parts<span class="run-count">{{ live.installation.components.length }}</span></h3>
+            <p class="run-panel__sub">{{ live.project }} as the installation reports it</p>
+          </header>
+          <div class="run-table-wrap">
+            <table class="run-table">
+              <thead><tr><th scope="col">Part</th><th scope="col">Machine</th><th scope="col">Version</th><th scope="col">Health</th></tr></thead>
+              <tbody>
+                @for (part of live.installation.components; track part.id) {
+                  <tr data-testid="run-component-row">
+                    <td class="run-strong">{{ part.name }}</td>
+                    <td class="run-mono">{{ part.machine }}</td>
+                    <td class="run-mono">{{ part.version || '—' }} <span class="run-dim">{{ sha(part.commit) }}</span></td>
+                    <td class="run-dim">{{ part.health }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </section>
+      }
+    }
+  } @else if (view() === 'runbooks') {
+    <section class="run-panel" data-testid="run-delivery-runbooks">
+      @if (projects().length) {
+        <label class="run-runbook-project">Project
+          <select class="run-runbook-project__select" #project (change)="selectedProject.set(project.value)">
+            @for (row of projects(); track row.projectId) {
+              <option [value]="row.projectId" [selected]="row.projectId === runbookProject()">{{ row.projectId }}</option>
+            }
+          </select>
+        </label>
+        @let list = runbookList();
+        @if (list === null) {
+          <p class="run-empty" role="status">Loading runbooks…</p>
+        } @else if (list === 'failed') {
+          <p class="run-empty" role="alert">Project runbooks could not be read.</p>
+        } @else {
+          @if (list.length) {
+            <dl class="run-meta">
+              @for (book of list; track book.name) {
+                <dt>{{ book.name }}</dt>
+                <dd>{{ book.steps.length }} steps · {{ book.environments.join(', ') || 'All environments' }}</dd>
+              }
+            </dl>
+          } @else {
+            <p class="run-empty">This project has no declared runbooks.</p>
+          }
+          <a class="run-link" [href]="'#/projects/' + projectSlug(runbookProject()) + '/deploy?view=runbooks'">Open project runbooks →</a>
+        }
+      } @else if (matrix().state === 'loading') {
+        <p class="run-empty" role="status">Loading projects…</p>
+      } @else if (matrix().state === 'failed') {
+        <p class="run-empty" role="alert">Projects could not be read.</p>
+      } @else {
+        <p class="run-empty">No project is available.</p>
+      }
+    </section>
+  } @else {
+    @switch (recordPage().state) {
+      @case ('loading') { <p class="run-empty" role="status">Loading deploy records…</p> }
+      @case ('failed') { <p class="run-empty" role="alert">Deploy records could not be read (GET /api/operations/deploy-records).</p> }
+      @default {
+        @if (records().length === 0) {
+          <section class="run-panel" data-testid="run-delivery-no-records">
+            <h3 class="run-panel__title">No deploy recorded yet</h3>
+            <p class="run-empty">
+              The deploy flow and history read the deploy records (GET /api/operations/deploy-records). A deploy
+              reports its steps with their start and end times to POST /api/operations/deploy-records; this
+              installation has not received one.
+            </p>
+          </section>
+        } @else if (view() === 'flow') {
+          <app-run-deploy-flow [records]="installationRecords()" />
+        } @else {
+          <section class="run-panel run-panel--flush" data-testid="run-delivery-history">
+            <header class="run-panel__head">
+              <h3 class="run-panel__title">Deploys<span class="run-count">{{ records().length }} of {{ recordTotal() }}</span></h3>
+              <p class="run-panel__sub">Newest first, from the deploy records</p>
+            </header>
+            <div class="run-table-wrap">
+              <table class="run-table">
+                <thead><tr><th scope="col">Deploy</th><th scope="col">Commit</th><th scope="col">Started</th><th scope="col">Outcome</th><th scope="col" class="run-num">Cards</th><th scope="col" class="run-num">Outage</th><th scope="col" class="run-num">Duration</th><th scope="col">Responsible</th><th scope="col">Note</th></tr></thead>
+                <tbody>
+                  @for (record of records(); track record.id) {
+                    <tr data-testid="run-history-row">
+                      <td class="run-strong run-mono">{{ record.version || record.id }} @if (record.project) { <span class="run-dim">{{ record.project }} / {{ record.environmentId }}</span> }</td>
+                      <td class="run-mono">{{ sha(record.toCommit) }}</td>
+                      <td class="run-dim run-nowrap">{{ utc(record.startedAtUtc) }}</td>
+                      <td><app-status-indicator [tone]="outcomeTone(record.outcome)" [label]="outcomeLabel(record.outcome)" [compact]="true" /></td>
+                      <td class="run-num">{{ record.cardsShipped?.length ?? '—' }}</td>
+                      <td class="run-num">{{ record.outageSeconds !== null ? seconds(record.outageSeconds) : '—' }}</td>
+                      <td class="run-num">{{ length(record) }}</td>
+                      <td>{{ record.responsible || "Unknown" }}</td>
+                      <td class="run-dim">{{ record.note || '' }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          </section>
+        }
+      }
+    }
+  }
+</section>

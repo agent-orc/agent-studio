@@ -39,9 +39,14 @@ public static class InstanceDeployEndpoints
                 ? Respond(instance.ReportStep(runId, stepName, request)) : Unauthorized());
 
         app.MapPost(RunsPath + "/{runId}/finish", (HttpContext context, string runId,
-            InstanceDeployFinishRequest request, InstanceDeployService instance, AccessSecurityStore security) =>
-            Reporter(context, security) is not null
-                ? Respond(instance.Finish(runId, request)) : Unauthorized());
+            InstanceDeployFinishRequest request, InstanceDeployService instance, AccessSecurityStore security,
+            DeployRecordStore records) =>
+        {
+            if (Reporter(context, security) is null) return Unauthorized();
+            var result = instance.Finish(runId, request);
+            if (result.Kind == DeployOutcomeKind.Ok) instance.RecordFinishedRuns(records, runId);
+            return Respond(result);
+        });
 
         app.MapGet("/api/projects/{projectName}/deploy/instance", (string projectName, InstanceDeployService instance) =>
             instance.View(projectName) is { } view ? Results.Ok(view)

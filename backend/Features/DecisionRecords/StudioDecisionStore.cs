@@ -79,6 +79,8 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
             insert.ExecuteNonQuery();
             AddStep(connection, transaction, id, operation ?? "created", step, owner);
             Claim(connection, transaction, id, step);
+            if (step.Kind is StudioChanges.Kind or StudioChanges.TeamChangeKind)
+                QueueWatch(connection, transaction, id, StudioChangeWatch.ChangeEvent, step.AtUtc);
         }
         else if (operation is not null)
         {
@@ -198,6 +200,20 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
         T Read<T>(int column) => JsonSerializer.Deserialize<T>(reader.GetString(column), Json)!;
     }
 
+    internal DateTimeOffset DesignReviewDeployment(DateTimeOffset now)
+    {
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction(deferred: false);
+        using var insert = Command(connection, transaction,
+            "INSERT OR IGNORE INTO design_review_rollout (id, started_at) VALUES (1, $at)",
+            ("$at", now.ToString("O", CultureInfo.InvariantCulture)));
+        insert.ExecuteNonQuery();
+        using var read = Command(connection, transaction, "SELECT started_at FROM design_review_rollout WHERE id = 1");
+        var started = DateTimeOffset.Parse((string)read.ExecuteScalar()!, CultureInfo.InvariantCulture);
+        transaction.Commit();
+        return started;
+    }
+
     private SqliteConnection Open()
     {
         if (_path is null) throw new InvalidOperationException("Decision records require the installation task repository.");
@@ -211,6 +227,9 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
         {
             connection.Open();
             using var schema = Command(connection, null, """
+                CREATE TABLE IF NOT EXISTS design_review_rollout (
+                    id INTEGER PRIMARY KEY CHECK(id = 1), started_at TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS decisions (
                     id TEXT PRIMARY KEY COLLATE NOCASE, scope TEXT NOT NULL, number INTEGER NOT NULL,
                     source TEXT NOT NULL UNIQUE, project TEXT, question TEXT NOT NULL,
@@ -237,6 +256,14 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
                 CREATE TABLE IF NOT EXISTS team_changes_seen (
                     id TEXT PRIMARY KEY REFERENCES decisions(id)
                 );
+                CREATE TABLE IF NOT EXISTS change_watch_events (
+                    decision TEXT NOT NULL REFERENCES decisions(id), kind TEXT NOT NULL, queued_at TEXT NOT NULL,
+                    PRIMARY KEY(decision, kind)
+                ) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS change_watch_done (
+                    decision TEXT NOT NULL, kind TEXT NOT NULL, team TEXT NOT NULL, outcome TEXT NOT NULL,
+                    PRIMARY KEY(decision, kind, team)
+                ) WITHOUT ROWID;
                 CREATE TABLE IF NOT EXISTS change_claims (
                     kind TEXT NOT NULL, id TEXT NOT NULL, version TEXT NOT NULL,
                     decision TEXT NOT NULL REFERENCES decisions(id), PRIMARY KEY(kind, id, version, decision)

@@ -69,7 +69,31 @@ public sealed record TeamMemberGroundsV1(int SchemaVersion, string OccurrenceKey
     public DateTimeOffset? HistoryTo { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? HistoryFigures { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DesignWalkGrounds? DesignWalk { get; init; }
     public IReadOnlyList<TeamMemberManagerGroundItemV1> ManagerItems { get; init; } = [];
+    /// <summary>AGT-5140: the deploy knowledge files a Release manager works from, one per project.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<TeamMemberDeployKnowledgeV1>? DeployKnowledge { get; init; }
+}
+
+/// <summary>
+/// One project's <c>.agents/deploy/RELEASE.md</c> as a Release manager's grounds
+/// carry it. <see cref="Content"/> is cut at <see cref="MaxContentChars"/>;
+/// <see cref="Digest"/> is always the digest of the whole file.
+/// </summary>
+public sealed record TeamMemberDeployKnowledgeV1(string Project, string Path, string Digest, string Content,
+    bool Truncated, IReadOnlyList<string> MissingSections)
+{
+    internal const int MaxContentChars = 12_000;
+
+    internal static TeamMemberDeployKnowledgeV1 From(string project, AgentStudio.Deploy.ReleaseKnowledge knowledge)
+    {
+        var content = knowledge.Content ?? "";
+        return new(project, knowledge.Path, knowledge.Digest ?? AgentStudio.Deploy.ReleaseKnowledgeFile.Digest(content),
+            content.Length > MaxContentChars ? content[..MaxContentChars] : content, content.Length > MaxContentChars,
+            knowledge.MissingSections);
+    }
 }
 public sealed record TeamMemberManagerGroundItemV1(string Id, string Kind, int Impact, int Urgency,
     double Confidence, int Floor, int Score, string TeamMemberId, string Fingerprint,
@@ -95,15 +119,18 @@ public sealed record TeamMemberOccurrenceResponseV1(IReadOnlyList<TeamMemberItem
     public IReadOnlyList<TeamMemberShadowEffect>? WouldHaveDone { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? ShadowNotes { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<DesignWalkFinding>? DesignWalkFindings { get; init; }
 }
 public sealed record TeamMemberLeaseV1(string Key, string ClaimToken, string WorkspaceId,
     string TeamMemberId, string RoleId, string Prompt, string Model, string Thinking,
     int TimeoutSeconds, int MaxInputTokens, int MaxOutputTokens, bool Investigation = false,
     string? SessionId = null, IReadOnlyList<string>? RepositoryPaths = null, bool EvidenceOnly = false, string? UsageGrant = null,
-    string? DescriptorRevision = null, string? Project = null, string? ModelMode = null, string? Host = null, string? CliType = null, bool HistorySupported = false);
+    string? DescriptorRevision = null, string? Project = null, string? ModelMode = null, string? Host = null, string? CliType = null, bool HistorySupported = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<OneShotJobImage>? Images = null);
 public sealed record TeamMemberLeaseClaimRequest(string RunnerId, string? InstanceId = null,
     bool FleetDiagnosisSupported = false, bool RoutedProviderSupported = false, bool SlotAvailable = false,
-    bool HistorySupported = false);
+    bool HistorySupported = false, bool DesignWalkSupported = false);
 public sealed record TeamMemberLeaseCompletion(string RunnerId, string WorkspaceId, string Key,
     string ClaimToken, bool Success, string? Response, long InputTokens, long OutputTokens,
     string? Model, string? Error = null, long CacheReadTokens = 0,
@@ -138,7 +165,8 @@ public static class TeamMemberOutputValidator
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var item in response.Items)
         {
-            if (item is null || !TeamMemberItemKinds.All.Contains(item.Kind) ||
+            if (item is null || item.DesignWalk is not null && grounds.DesignWalk is null ||
+                !TeamMemberItemKinds.All.Contains(item.Kind) ||
                 string.IsNullOrWhiteSpace(item.Title) || item.Title.Length > 120 ||
                 string.IsNullOrWhiteSpace(item.Body) || item.Body.Length > 1_200 ||
                 string.IsNullOrWhiteSpace(item.FingerprintKey) || item.FingerprintKey.Length > 200 ||
@@ -181,14 +209,16 @@ public static class TeamMemberOutputValidator
                  item.DeadlineUtc is null || !item.HardLimitConflict &&
                      !item.Body.Contains("nothing changes", StringComparison.OrdinalIgnoreCase)))
                 return "decision-options-invalid";
-            if (item.Kind == TeamMemberItemKinds.Proposal &&
+            if (PlatformRole.Validate(item, activation, grounds, previous) is { } platformError)
+                return platformError;
+            if (item.Kind == TeamMemberItemKinds.Proposal && item.EnvironmentPaths is null &&
                 (string.IsNullOrWhiteSpace(item.DossierKey) || string.IsNullOrWhiteSpace(item.DossierSection)
                  || item.DossierKey.Length > 100 || item.DossierSection.Length > 100 ||
                  item.DraftCard && (string.IsNullOrWhiteSpace(item.DraftTitle)
                      || string.IsNullOrWhiteSpace(item.DraftPrompt)
                      || item.DraftTitle.Length > 120 || item.DraftPrompt.Length > 4_000)))
                 return "proposal-schema-invalid";
-            if (item.Kind == TeamMemberItemKinds.Proposal && !grounds.Sources.Any(s =>
+            if (item.Kind == TeamMemberItemKinds.Proposal && item.EnvironmentPaths is null && !grounds.Sources.Any(s =>
                     s.Ref == "dossier:" + item.DossierKey &&
                     string.Equals(s.Project, item.Project, StringComparison.OrdinalIgnoreCase)))
                 return "dossier-reference-unresolvable";
@@ -291,6 +321,8 @@ public sealed partial class TeamMemberOccurrenceService
     private readonly StudioDecisionStore? _versions;
     private readonly DepartmentSources _departments;
     private readonly RuntimePromptService _prompts;
+    private readonly DesignWalkCapture _designCapture;
+    private readonly WorkspaceSettingsService? _workspaceSettings;
     private readonly HashSet<string> _wardenDays = new(StringComparer.Ordinal);
     private readonly string? _root;
 
@@ -306,7 +338,8 @@ public sealed partial class TeamMemberOccurrenceService
         IHttpClientFactory httpClients, V1ReviewExecutorRegistry executionHosts, DepartmentSources departments,
         RuntimePromptService prompts,
         FleetDiagnosisGrounds? fleetGrounds = null, CardWritingGuide? cardGuide = null, TeamMemberNotesService? notes = null,
-        TeamMemberGoals? goals = null, TeamMemberHistory? history = null, StudioDecisionStore? versions = null)
+        TeamMemberGoals? goals = null, TeamMemberHistory? history = null, StudioDecisionStore? versions = null,
+        WorkspaceSettingsService? workspaceSettings = null)
     {
         _versions = versions;
         _managers = managers;
@@ -317,6 +350,8 @@ public sealed partial class TeamMemberOccurrenceService
         _security = security;
         _backups = backups; _posture = posture; _opsSnapshots = opsSnapshots; _issues = issues; _quota = quota;
         _root = configuration["TaskRepository"];
+        if (!string.IsNullOrWhiteSpace(_root))
+            TeamMemberStorageFolders.Migrate(Path.Combine(_root, ".metadata", GroundsFolder));
         _selection = selection;
         _configuration = configuration;
         _httpClients = httpClients;
@@ -328,6 +363,8 @@ public sealed partial class TeamMemberOccurrenceService
         _history = history;
         _departments = departments;
         _prompts = prompts;
+        _designCapture = new(configuration);
+        _workspaceSettings = workspaceSettings;
     }
 
     /// <summary>Daily model-free warden pass. It also runs when admission declines the model call.</summary>
@@ -470,7 +507,8 @@ public sealed partial class TeamMemberOccurrenceService
                 var scopedProjects = _projects.List().Where(p => p.WorkspaceId == workspace && !p.Archived
                     && TeamMemberGroundsPolicy.AllowsProject(activation, p.Id, p.DisplayName)).ToArray();
                 if (activation.Place?.Kind == TeamMemberPlaces.Project && scopedProjects.Length == 0) continue;
-                var investigation = !hiringShadow && activation.Descriptor.Kind != "manager"
+                var platform = PlatformRole.Is(activation);
+                var investigation = !platform && !hiringShadow && activation.Descriptor.Kind != "manager"
                     && TeamMemberSchedulingService.IsInvestigation(receipt)
                     && (fleet || TeamMemberGroundsPolicy.CanCloneRepository(activation));
                 if (!fleet && investigation && activation.Attributes.Thoroughness < 4 &&
@@ -490,8 +528,69 @@ public sealed partial class TeamMemberOccurrenceService
                     DeclineFleet(receipt, now, "no-current-unresolved-cases");
                     continue;
                 }
+                (DesignWalkInput Input, string Prompt)? walkMaterial = null;
+                if (_designCapture.Enabled && receipt.RoleId == DesignWalkCapture.Role &&
+                    receipt.TriggerRefs.Contains("cadence", StringComparer.Ordinal) &&
+                    !hiringShadow)
+                {
+                    var zone = _workspaceSettings is null ? TimeZoneInfo.Utc
+                        : TeamMemberSchedulingService.WorkspaceZone(_workspaceSettings, workspace);
+                    var friday = TimeZoneInfo.ConvertTimeFromUtc(receipt.WindowEndUtc, zone);
+                    var id = DesignWalkCapture.Id(friday);
+                    if (friday.DayOfWeek == DayOfWeek.Friday && !workspaces.SelectMany(_scheduling.Receipts)
+                        .Any(prior => prior.TriggerRefs.Contains(id, StringComparer.Ordinal) &&
+                            (prior.State == TeamMemberOccurrenceStates.Completed ||
+                             TeamMemberSchedulingService.IsActiveClaim(prior, now))))
+                    {
+                        if (!request.DesignWalkSupported ||
+                            !HasWalkGrant(activation, workspace, OperatorOperationIds.TeamMemberReportPublish)) continue;
+                        DesignWalkInput? walkInput = null;
+                        try { walkInput = _designCapture.Read(id); }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+                        {
+                            SilentCatch.Warn(ex, "Design walk evidence could not be loaded.");
+                        }
+                        if (walkInput is null) continue;
+                        input = input with { TriggerRefs = [.. input.TriggerRefs, id] };
+                        var source = _cards.FindJob(DesignWalkCapture.Dossier);
+                        var proposalProject = source is not null && TaskModes.IsConcept(source.Mode)
+                            && source.State is TaskStates.HumanReview or TaskStates.Completed
+                            && scopedProjects.Any(p => WatchPathComparison.PathsEqual(p.StorageLocation, source.WatchPath))
+                            ? source.ProjectName : null;
+                        var walk = DesignWalkSession.Grounds(id, walkInput, proposalProject, activation, _reports.List(workspace));
+                        try
+                        {
+                            var renderedWalkPrompt = DesignWalkSession.Prompt(_prompts, walk, walkInput,
+                                new(proposalProject, DesignWalkCapture.Role, model));
+                            walkMaterial = (walkInput, renderedWalkPrompt);
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        {
+                            SilentCatch.Warn(ex, "Design walk prompt could not be loaded.");
+                            continue;
+                        }
+                        var sources = walk.Views.SelectMany(view => DesignWalkCapture.Themes.SelectMany(theme =>
+                        {
+                            var filename = view + "-" + theme + ".png";
+                            return new[] { id + "/" + filename, id + "/reference/" + filename };
+                        })).Select(path => new TeamMemberGroundsSourceV1("design-walk:" + path,
+                            "design-walk-image", null, 100, path, true)).ToList();
+                        sources.Add(new(id, "design-walk", null, 100, "Weekly Design walk", true));
+                        if (proposalProject is not null)
+                            sources.Add(new("dossier:" + DesignWalkCapture.Dossier, "dossier",
+                                proposalProject, 100, "Weekly Design walk", true));
+                        grounds = grounds with
+                        {
+                            DesignWalk = walk, Sources = sources, TriggerRefs = [.. grounds.TriggerRefs, id],
+                            ReportTemplate = DepartmentReport.Template,
+                            MeasuredFigures = null, DepartmentWatchReason = null, HistoryFrom = null,
+                            HistoryTo = null, HistoryFigures = null, Goals = null, Notes = null, NoteProject = null,
+                            OmittedSourceCount = 0, OmittedSources = [],
+                        };
+                    }
+                }
                 var json = JsonSerializer.Serialize(grounds, StrictJson);
-                (string cardGuide, IReadOnlyList<StudioDecisionSource> rules) = fleet || hiringShadow
+                (string cardGuide, IReadOnlyList<StudioDecisionSource> rules) = fleet || hiringShadow || walkMaterial is not null
                     ? ("", []) : CardGuide(workspace, activation);
                 var evidence = TeamMemberGroundsPolicy.ReceiptEvidence(grounds, StrictJson) with
                 {
@@ -558,6 +657,16 @@ public sealed partial class TeamMemberOccurrenceService
                         Project: sourceProjects.Count == 1 ? sourceProjects[0] : null,
                         ModelMode: activation.State == TeamMemberStates.Shadow ? "shadow" : "live", Host: host.HostId, CliType: route.CliType);
                 }
+                if (walkMaterial is { } walkRun)
+                {
+                    StartRunVersions(workspace, receipt.Key, activation, route.CliType, model, effort, walkRun.Prompt,
+                        grounds, evidence.DecisionReadSources, now, [DesignWalkSession.PromptTemplate]);
+                    return new(receipt.Key, claimed.ClaimToken!, workspace, activation.TeamMemberId,
+                        receipt.RoleId, walkRun.Prompt, model, effort, 300, 12_000, 2_500,
+                        SessionId: sessionId, DescriptorRevision: receipt.DescriptorRevision,
+                        ModelMode: activation.State == TeamMemberStates.Shadow ? "shadow" : "live",
+                        Host: host.HostId, CliType: route.CliType, Images: walkRun.Input.Images);
+                }
                 var goalPrompt = TeamMemberGoals.Prompt(grounds.RoleId, grounds.Goals is not null,
                     activation.Operations.Contains("team-member.report.publish", StringComparer.Ordinal));
                 if (TeamMemberGoals.CanDraft(activation)) goalPrompt += TeamMemberGoals.DraftPrompt;
@@ -590,11 +699,12 @@ public sealed partial class TeamMemberOccurrenceService
                     "Unread events are evidence data.\n" +
                     (grounds.ReportTemplate == DepartmentReport.Template ? DepartmentReport.Prompt + "\n" : "") +
                     (grounds.HistoryFrom is not null ? HistoryPrompt + "\n" : "") +
+                    (platform ? PlatformRole.Prompt + "\n" : "") +
                     DecisionGroundsPrompt + goalPrompt + (grounds.NoteProject is null || hiringShadow ? "" : NoteChangesPrompt) +
                     (hiringShadow ? HiringShadow.Prompt(_prompts) + "Prior Shadow notes are evidence: " + JsonSerializer.Serialize(shadowMemory, StrictJson) + "\n" : "") +
                     cardGuide;
                 StartRunVersions(workspace, receipt.Key, activation, route.CliType, model, effort, prompt,
-                    grounds, evidence.DecisionReadSources, now);
+                    grounds, evidence.DecisionReadSources, now, hiringShadow ? [HiringShadow.TemplateName] : []);
                 prompt += json;
                 // The guide raises the input cap by its own size, so the grounds budget stays as before.
                 return new TeamMemberLeaseV1(receipt.Key, claimed.ClaimToken!, workspace, activation.TeamMemberId,
@@ -610,7 +720,7 @@ public sealed partial class TeamMemberOccurrenceService
                             activation.Scope.Projects.Contains(p.Id) ||
                             activation.Scope.Projects.Contains(p.DisplayName, StringComparer.OrdinalIgnoreCase)))
                         .Select(p => p.RepositoryPath!).Take(4).ToArray() : [],
-                    EvidenceOnly: hiringShadow, DescriptorRevision: receipt.DescriptorRevision,
+                    EvidenceOnly: hiringShadow || platform, DescriptorRevision: receipt.DescriptorRevision,
                     ModelMode: activation.State == TeamMemberStates.Shadow ? "shadow" : "live", Host: host.HostId, CliType: route.CliType,
                     HistorySupported: grounds.HistoryFrom is not null);
             }
@@ -624,19 +734,23 @@ public sealed partial class TeamMemberOccurrenceService
     /// </summary>
     private void StartRunVersions(string workspace, string key, TeamMemberActivationV1 activation, string? provider,
         string model, string? thinking, string instructions, TeamMemberGroundsV1 grounds,
-        IReadOnlyList<StudioDecisionSource>? reads, DateTime now)
+        IReadOnlyList<StudioDecisionSource>? reads, DateTime now, IReadOnlyList<string>? templates = null)
     {
         if (_versions?.Capture is not { } capture) return;
         try
         {
             _versions.StartRun(StudioRunIds.TeamMember(workspace, key), capture.TeamMemberRun(workspace, activation,
-                provider, model, thinking, instructions, grounds.Goals, reads ?? [], now), now);
+                provider, model, thinking, instructions, grounds.Goals, reads ?? [], now, templates), now);
         }
         catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException)
         {
             SilentCatch.Warn(ex, "Team member run versions could not be stored.");
         }
     }
+
+    private bool HasWalkGrant(TeamMemberActivationV1 activation, string workspace, string operation) =>
+        activation.Operations.Contains(operation, StringComparer.Ordinal)
+        && _security.HasLiveTeamMemberGrant(workspace, activation.InstanceId ?? activation.TeamMemberId, operation);
 
     /// <summary>
     /// The card-writing guide for a team member that may propose cards. The project
@@ -770,6 +884,18 @@ public sealed partial class TeamMemberOccurrenceService
         try { response = JsonSerializer.Deserialize<TeamMemberOccurrenceResponseV1>(completion.Response, StrictJson)!; }
         catch (JsonException) { return Fail("response-schema-invalid"); }
         if (response is null) return Fail("response-schema-invalid");
+        var existing = _items.List(completion.WorkspaceId);
+        var watcherProposals = _proposals.All(_root);
+        var cards = _cards.GetResidentIdentityFacts();
+        if (grounds.DesignWalk is { } walk)
+        {
+            if (!HasWalkGrant(activation, completion.WorkspaceId, OperatorOperationIds.TeamMemberReportPublish))
+                return Fail("design-walk-report-not-granted");
+            var walkError = DesignWalkSession.Prepare(response, walk, activation, existing, watcherProposals, cards, now,
+                HasWalkGrant(activation, completion.WorkspaceId, OperatorOperationIds.TeamMemberProposalDraft), out response);
+            if (walkError is not null) return Fail(walkError);
+        }
+        else if (response.DesignWalkFindings is not null) return Fail("design-walk-response-unavailable");
         var hiringShadow = TeamMemberActivationStore.IsHiringShadow(activation);
         if (hiringShadow && HiringShadow.Validate(response) is { } shadowError) return Fail(shadowError);
         if (!hiringShadow && (response.WouldHaveDone is not null || response.ShadowNotes is not null))
@@ -800,10 +926,18 @@ public sealed partial class TeamMemberOccurrenceService
         }
         else if (response.GoalReports is not null || response.GuardrailBreaches is not null)
             return Fail("fleet-diagnosis-only");
-        var existing = _items.List(completion.WorkspaceId);
-        var error = TeamMemberOutputValidator.Validate(response, grounds, activation, existing,
-            _proposals.All(_root), _cards.GetResidentIdentityFacts(), now);
+        var error = TeamMemberOutputValidator.Validate(response, grounds, activation, existing, watcherProposals, cards, now);
         if (error is not null) return Fail(error);
+        if (PlatformRole.Is(activation))
+        {
+            foreach (var item in response.Items.Where(item => item.Kind is TeamMemberItemKinds.Proposal or TeamMemberItemKinds.DecisionRequest))
+            {
+                var operation = item.Kind == TeamMemberItemKinds.Proposal
+                    ? OperatorOperationIds.TeamMemberProposalDraft : OperatorOperationIds.TeamMemberDecisionRequest;
+                if (!_security.HasLiveTeamMemberGrant(completion.WorkspaceId, activation.InstanceId ?? activation.TeamMemberId, operation))
+                    return Fail("team-member-operation-not-granted");
+            }
+        }
         if (fleet)
         {
             var drafts = response.Items.Where(draft => MeetsSignalThreshold(draft, EvidenceFloor(draft, grounds),
@@ -1232,6 +1366,38 @@ public sealed partial class TeamMemberOccurrenceService
             sources.Add(measurements.Source);
         if (historyAllowed)
             sources.AddRange(_history!.Sources(activation, allowed, windowStart, windowEnd));
+        var deploymentHosting = receipt.RoleId == "deployment-hosting";
+        var platform = PlatformRole.Is(activation);
+        if (platform && activation.Operations.Contains(OperatorOperationIds.Observe) &&
+            TeamMemberGroundsPolicy.AllowsArea(activation, PlatformRole.Area))
+        {
+            if (allowed.Any(project => project.Id == "PROJ-002") && !priorItems.Any(item =>
+                    item.Kind == TeamMemberItemKinds.Proposal && item.DraftCard &&
+                    item.Evidence.Any(evidence => evidence.Ref == PlatformRole.FirstFindingRef)))
+                sources.Add(new(PlatformRole.FirstFindingRef, "owner-brief", null, 100,
+                    "On 16 December 2026 the Owner reported that the Hochzi API still runs on the Web-VM without a route. The Web-VM is reserved for hosting cluster infrastructure.",
+                    false, Floor: 60) { Area = PlatformRole.Area });
+            foreach (var approved in priorItems.Where(PlatformRole.IsApprovedRequest)
+                         .OrderByDescending(item => item.DecisionOutcome!.AtUtc).Take(4))
+                sources.Add(new("item:" + approved.Id, "platform-owner-approval", approved.Project, 90,
+                    JsonSerializer.Serialize(new { approved.Title, approved.Body, approved.EnvironmentPaths }, StrictJson),
+                    false, ObservedAtUtc: approved.DecisionOutcome!.AtUtc) { Area = PlatformRole.Area });
+        }
+        if (deploymentHosting && _history is not null && activation.Operations.Contains(OperatorOperationIds.Observe))
+            sources.AddRange(_history.DeploymentHostingSources(activation, allowed, windowStart, windowEnd));
+        // AGT-5140: the Release manager works from each project's deploy knowledge file.
+        var deployKnowledge = new Dictionary<string, TeamMemberDeployKnowledgeV1>(StringComparer.Ordinal);
+        if (ReleaseManagerRole.Is(activation) && TeamMemberGroundsPolicy.AllowsArea(activation, ReleaseManagerRole.KnowledgeArea)
+            && TeamMemberGroundsPolicy.PathAllowed(activation, AgentStudio.Deploy.ReleaseKnowledgeFile.Path))
+            foreach (var project in allowed)
+            {
+                var knowledge = AgentStudio.Deploy.ReleaseKnowledgeFile.Read(project.Id, project.RepositoryPath);
+                if (knowledge.Error is { } error)
+                    SilentCatch.Note(new IOException(error), "Release manager deploy knowledge could not be read.");
+                if (ReleaseManagerRole.KnowledgeSource(knowledge, project.DisplayName) is not { } source) continue;
+                sources.Add(source);
+                deployKnowledge[source.Ref] = TeamMemberDeployKnowledgeV1.From(project.DisplayName, knowledge);
+            }
         foreach (var fact in receipt.FactFloors)
             sources.Add(new(fact.Key, "typed-fact", null, 100,
                 "Verified trigger " + fact.Key + " (importance floor " + fact.Value + ")", true,
@@ -1240,9 +1406,21 @@ public sealed partial class TeamMemberOccurrenceService
         {
             if (project.RepositoryPath is not { } repository) continue;
             if ((activation.RoleId ?? activation.Descriptor.Id) is not
-                ("product-manager" or "documentation-editor" or "improvement-scout" or
+                ("platform" or "deployment-hosting" or "product-manager" or "documentation-editor" or "improvement-scout" or
                  "security-officer" or "reliability-engineer" or "quality-lead" or "design-lead")) continue;
             var docsRoot = Path.Combine(repository, "docs");
+            if (deploymentHosting)
+            {
+                const string dossier = "deployment-story";
+                const string path = "docs/operations/deployment-story/index.html";
+                if (TeamMemberGroundsPolicy.AllowsArea(activation, "environments.health")
+                    && TeamMemberGroundsPolicy.PathAllowed(activation, path)
+                    && File.Exists(Path.Combine(repository, path)))
+                    sources.Add(new("dossier:" + dossier, "dossier", project.DisplayName, 0,
+                        "Deployment story", false)
+                    { Area = "environments.health", DocumentPath = path });
+                continue;
+            }
             if (!Directory.Exists(docsRoot)) continue;
             string[] folders;
             try { folders = Directory.EnumerateDirectories(docsRoot).Take(80).ToArray(); }
@@ -1279,7 +1457,7 @@ public sealed partial class TeamMemberOccurrenceService
         }
         if ((activation.RoleId ?? activation.Descriptor.Id) is "security-officer" or "reliability-engineer"
             or "quality-lead" or "design-lead" or "product-manager" or "documentation-editor"
-            or "improvement-scout")
+            or "improvement-scout" or PlatformRole.Id)
         {
             var scoutLookback = (activation.RoleId ?? activation.Descriptor.Id) == "improvement-scout"
                 ? receipt.TriggerRefs.Contains("investigation", StringComparer.Ordinal) ? 90 : 14
@@ -1394,15 +1572,25 @@ public sealed partial class TeamMemberOccurrenceService
             HistoryFrom = historyAllowed ? windowStart : null,
             HistoryTo = historyAllowed ? windowEnd : null,
             HistoryFigures = historyAllowed ? _reports.LatestFigureNames(receipt.WorkspaceId, receipt.InstanceId) : null,
+            DeployKnowledge = selected.Where(source => deployKnowledge.ContainsKey(source.Ref))
+                .Select(source => deployKnowledge[source.Ref]).ToArray() is { Length: > 0 } knowledgeFiles ? knowledgeFiles : null,
         };
     }
 
     internal static string GroundsDigest(TeamMemberGroundsV1 grounds)
         => "sha256:" + Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(grounds, GroundsStorageJson)));
 
+    /// <summary>
+    /// AGT-4979: the grounds part of a stored run's input as its prompt carried it. The stored grounds
+    /// hold notes only as their digest, so a replay sees the grounds without the notes.
+    /// </summary>
+    internal static string PromptGrounds(TeamMemberGroundsV1 grounds) => JsonSerializer.Serialize(grounds, StrictJson);
+
+    private const string GroundsFolder = "team-member-grounds";
+
     internal void SaveGrounds(string token, TeamMemberGroundsV1 grounds)
     {
-        var path = Path.Combine(_root!, ".metadata", "persona-grounds", token + ".json");
+        var path = Path.Combine(_root!, ".metadata", GroundsFolder, token + ".json");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, JsonSerializer.Serialize(grounds, GroundsStorageJson));
     }
@@ -1410,7 +1598,7 @@ public sealed partial class TeamMemberOccurrenceService
     internal static TeamMemberGroundsV1? LoadGrounds(string? rootDirectory, string token, string? expectedDigest)
     {
         if (rootDirectory is null || !Guid.TryParseExact(token, "N", out _) || expectedDigest is null) return null;
-        var path = TeamMemberDataNames.ReadPath(Path.Combine(rootDirectory, ".metadata", "persona-grounds", token + ".json"));
+        var path = TeamMemberDataNames.ReadPath(Path.Combine(rootDirectory, ".metadata", GroundsFolder, token + ".json"));
         if (!File.Exists(path)) return null;
 
         var bytes = File.ReadAllBytes(path);

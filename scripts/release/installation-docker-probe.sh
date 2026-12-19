@@ -3,7 +3,7 @@
 set -euo pipefail
 
 candidate_dir="${1:?candidate directory required}"
-for command_name in docker curl git jq python3; do
+for command_name in docker curl git jq python3 node; do
   command -v "$command_name" >/dev/null || {
     echo "Install $command_name before running the Docker installation scenario." >&2
     exit 2
@@ -46,7 +46,7 @@ studio_token="$("${compose[@]}" exec -T task-server cat /run/agent-studio-secret
 printf '%s\n' "$studio_token" >"$install_root/studio.token"
 "${compose[@]}" exec -T task-server cat /run/agent-studio-secrets/owner_bootstrap_code >"$install_root/owner.code"
 "${compose[@]}" stop agent-host-distributed agent-host-review-distributed >/dev/null
-git_port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
+git_port="$(node "$repo_root/scripts/find-free-port.mjs")"
 mkdir -p "$install_root/git" "$install_root/seed" "$install_root/seed/tests"
 git init --bare --initial-branch=main "$install_root/git/scenario.git" >/dev/null
 git -C "$install_root/git/scenario.git" config daemon.receivepack true

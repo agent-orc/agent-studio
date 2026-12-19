@@ -5,46 +5,67 @@ using AgentStudio.Security;
 namespace AgentStudio.Deploy;
 
 public sealed class DeployRecordStore(IConfiguration configuration, IAtomicJsonFileWriter writer,
-    ControlPlaneAuditLog audit, InstanceDeployService instance, GitService git, TimeProvider clock)
+    ControlPlaneAuditLog audit, InstanceDeployService instance, GitService git, TimeProvider clock, AgentStudio.Runtime.BuildIdentity? identity = null)
 {
     internal const string FileName = "deploy-records.json";
-    private readonly string _path = Path.Combine(configuration["TaskRepository"]
-        ?? throw new InvalidOperationException("TaskRepository is required."), "deployments", FileName);
     private readonly object _gate = new();
+    private readonly DateTimeOffset _observedAt = clock.GetUtcNow();
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { IgnoreReadOnlyProperties = true };
 
     public DeployRecordPage Page(int offset, int limit)
     {
-        var records = Read();
+        var records = Read(RecordsPath());
         var now = clock.GetUtcNow();
         var items = records.OrderByDescending(row => row.StartedAtUtc).ThenBy(row => row.Id, StringComparer.Ordinal)
             .Skip(offset).Take(limit).Select(row => row.At(now)).ToArray();
-        return new(items, records.Count, offset, limit);
+        return new(items, records.Count, offset, limit,
+            identity is { Legacy: false } && now - (instance.RunningVersionSince(identity.Version) ?? _observedAt) >= TimeSpan.FromMinutes(30)
+                && !records.Any(row => row.Project is null && row.Version == identity.Version && row.EndedAtUtc is not null)
+                    ? identity.Version : null);
     }
 
-    public DeployOutcome<DeployRecord> Upsert(DeployRecordReport report, string actor)
+    public DeployOutcome<DeployRecord> Upsert(DeployRecordReport report, string actor, bool automatic = false)
     {
         if (report.Validate() is { } error) return DeployOutcome<DeployRecord>.Invalid(error);
         lock (_gate)
         {
-            var records = Read();
+            var path = RecordsPath();
+            var records = Read(path);
             var index = records.FindIndex(item => item.Id == report.Id);
+            if (automatic && index < 0) index = records.FindIndex(item => Identity(item) == Identity(report));
+            if (automatic && index >= 0)
+            {
+                var existing = records[index];
+                if (existing.Project != report.Project || existing.EnvironmentId != report.EnvironmentId)
+                    return DeployOutcome<DeployRecord>.Conflict("A deploy record cannot change its project or environment.");
+                if (existing.EndedAtUtc is not null) return DeployOutcome<DeployRecord>.Ok(existing);
+                report = report with { Id = existing.Id, FromCommit = report.FromCommit ?? existing.FromCommit,
+                    Note = report.Note ?? existing.Note, OutageSeconds = existing.OutageSeconds };
+            }
             if (records.Any(item => item.Id != report.Id && Identity(item) == Identity(report)))
                 return DeployOutcome<DeployRecord>.Conflict("Another id already reports this target commit and start time.");
             var previous = index < 0 ? null : records[index];
             if (previous?.EndedAtUtc is not null && report.EndedAtUtc is null)
                 return DeployOutcome<DeployRecord>.Conflict("A closed deploy cannot be reopened.");
 
-            var row = Observe(report, previous);
+            if (previous is not null && (previous.Project != report.Project || previous.EnvironmentId != report.EnvironmentId))
+                return DeployOutcome<DeployRecord>.Conflict("A deploy record cannot change its project or environment.");
+            var row = Observe(report with { Responsible = report.Responsible ?? previous?.Responsible ?? actor }, previous);
             if (index < 0) records.Add(row);
             else records[index] = row;
             var request = new ControlPlaneAuditRecord(ControlPlaneAuditStreams.Operator, actor, "deploy-record.upsert",
                 "requested", row.Id, Details: new { row.StartedAtUtc, row.ToCommit, row.Outcome });
             audit.Append(request);
-            writer.WriteJson(_path, records, Json);
+            writer.WriteJson(path, records, Json);
             audit.Append(request with { Outcome = "reported" });
             return DeployOutcome<DeployRecord>.Ok(row.At(clock.GetUtcNow()));
         }
+    }
+
+    internal void RecordFinished(DeployRecordReport report, string actor)
+    {
+        var result = Upsert(report, actor, automatic: true);
+        if (result.Kind != DeployOutcomeKind.Ok) throw new InvalidOperationException(result.Error);
     }
 
     public DeployOutcome<DeployRecordImport> Import(DeployRecordReport[] reports, string actor)
@@ -57,7 +78,8 @@ public sealed class DeployRecordStore(IConfiguration configuration, IAtomicJsonF
         }
         lock (_gate)
         {
-            var records = Read();
+            var path = RecordsPath();
+            var records = Read(path);
             var identities = records.Select(Identity).ToHashSet();
             var ids = records.Select(row => row.Id).ToHashSet(StringComparer.Ordinal);
             var added = new List<DeployRecordReport>();
@@ -68,7 +90,7 @@ public sealed class DeployRecordStore(IConfiguration configuration, IAtomicJsonF
                     return DeployOutcome<DeployRecordImport>.Conflict($"Id '{report.Id}' already identifies another deploy.");
                 added.Add(report);
             }
-            records.AddRange(added.Select(row => Observe(row, null)));
+            records.AddRange(added.Select(row => Observe(row with { Responsible = row.Responsible ?? actor }, null)));
             var result = new DeployRecordImport(added.Count, reports.Length - added.Count);
             var idsToImport = added.Select(row => row.Id).ToArray();
             var request = new ControlPlaneAuditRecord(ControlPlaneAuditStreams.Operator, actor, "deploy-record.import",
@@ -76,23 +98,26 @@ public sealed class DeployRecordStore(IConfiguration configuration, IAtomicJsonF
             if (added.Count > 0)
             {
                 audit.Append(request);
-                writer.WriteJson(_path, records, Json);
+                writer.WriteJson(path, records, Json);
             }
             audit.Append(request with { Outcome = "reported", Details = new { result.Imported, result.Skipped, Ids = idsToImport } });
             return DeployOutcome<DeployRecordImport>.Ok(result);
         }
     }
 
-    private static (string, DateTimeOffset) Identity(DeployRecordReport row)
-        => (row.ToCommit.ToLowerInvariant(), row.StartedAtUtc);
+    private static (string?, string?, string, DateTimeOffset) Identity(DeployRecordReport row)
+        => (row.Project, row.EnvironmentId, row.ToCommit.ToLowerInvariant(), row.StartedAtUtc);
+
+    private string RecordsPath() => Path.Combine(configuration["TaskRepository"]
+        ?? throw new InvalidOperationException("TaskRepository is required."), "deployments", FileName);
 
     // Readers can finish using the previous snapshot while an import computes ranges
     // and atomically replaces it. FileShare.Delete permits replacement on Windows.
-    private List<DeployRecord> Read()
+    private List<DeployRecord> Read(string path)
     {
         try
         {
-            using var file = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             var records = JsonSerializer.Deserialize<List<DeployRecord>>(file, Json)
                 ?? throw new JsonException("Expected an array of deploy records.");
             for (var i = 0; i < records.Count; i++)
@@ -113,7 +138,7 @@ public sealed class DeployRecordStore(IConfiguration configuration, IAtomicJsonF
         if (row.FromCommit is null) return row with { CardRangeDetail = "Report fromCommit to identify the card range." };
         if (previous?.CardsInRange is { } known && previous.FromCommit == row.FromCommit && previous.ToCommit == row.ToCommit)
             return row with { CardsInRange = known };
-        if (instance.SourceProject is not { } project || git.ResolveRepoRootForProject(project) is not { } repo)
+        if ((row.Project ?? instance.SourceProject) is not { } project || git.ResolveRepoRootForProject(project) is not { } repo)
             return row with { CardRangeDetail = "Configure the Studio source project and its repository, then repost this record." };
         return Directory.Exists(repo) && git.DeployRangeCardKeys(repo, row.FromCommit, row.ToCommit) is { } keys
             ? row with { CardsInRange = keys }

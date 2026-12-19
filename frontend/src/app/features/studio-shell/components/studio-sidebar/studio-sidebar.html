@@ -21,10 +21,10 @@
         <div class="studio-nav__group-label" [id]="'studio-nav-group-' + group.id">{{ group.label }}</div>
         @for (item of group.items; track item.id) {
           @let count = counts()[item.id];
+          @let isActive = activeItem() === item.id;
           <button type="button" class="studio-nav__item"
-                  [class.studio-nav__item--active]="item.id === 'chat' ? chatOpen() : activeItem() === item.id"
-                  [attr.aria-current]="item.id !== 'chat' && activeItem() === item.id ? 'page' : null"
-                  [attr.aria-pressed]="item.id === 'chat' ? chatOpen() : null"
+                  [class.studio-nav__item--active]="isActive"
+                  [attr.aria-current]="isActive ? 'page' : null"
                   [attr.aria-label]="collapsed() ? item.label + (count ? ' ' + count.value : '') : null"
                   [attr.data-testid]="'studio-nav-' + item.id"
                   [attr.data-nav-item]="item.id"
@@ -33,12 +33,25 @@
             <app-studio-nav-icon [name]="item.id" />
             <span class="studio-nav__label">{{ item.label }}</span>
             @if (count) {
-              <span class="studio-nav__count" [class.studio-nav__count--acute]="count.acute"
-                    [attr.data-testid]="'studio-nav-count-' + item.id">{{ count.value }}</span>
+              @if (count.acute) {
+                <span class="studio-nav__count studio-nav__count--acute"
+                      [attr.data-testid]="'studio-nav-count-' + item.id">{{ count.value }}</span>
+              } @else {
+                <sui-count-badge class="studio-nav__count" variant="pane-tab" [value]="count.value"
+                                 [attr.data-testid]="'studio-nav-count-' + item.id" />
+              }
             }
           </button>
         }
       </div>
     }
   </nav>
+  <div class="studio-nav__footer">
+    <a class="studio-nav__item" href="https://github.com/agent-orc/agent-studio/blob/main/docs/start/README.md"
+       target="_blank" rel="noopener" aria-label="Handbook (opens in a new tab)"
+       [appTooltip]="collapsed() ? 'Handbook' : null" (click)="linkOpened.emit()">
+      <app-studio-nav-icon name="handbook" />
+      <span class="studio-nav__label">Handbook</span>
+    </a>
+  </div>
 </aside>

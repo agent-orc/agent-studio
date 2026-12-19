@@ -54,6 +54,14 @@ internal static class ReviewRegistration
         registrations.AddSingleton<ReviewClaimUnclaimableLog>();
         registrations.AddSingleton<ReviewHostPlacementLog>();
         registrations.AddSingleton<ReviewQueueEvidence>();
+        registrations.AddSingleton<DesignVerdictRunner>();
+        registrations.AddSingleton(sp => new DesignReviewDecisions(
+            sp.GetRequiredService<AgentStudio.DecisionRecords.StudioDecisionStore>(),
+            sp.GetRequiredService<AgentStudio.TeamMembers.TeamDecisionCoordinator>(),
+            sp.GetRequiredService<AgentStudio.Registry.ProjectRegistry>(),
+            sp.GetRequiredService<TimeProvider>(), hostConfiguration, sp.GetRequiredService<DesignVerdictRunner>()));
+        if (!publicDemoExecutionProfile)
+            registrations.AddHostedService(sp => sp.GetRequiredService<DesignReviewDecisions>());
         registrations.AddSingleton<AspectRunnerService>();
         registrations.AddSingleton<RemoteReviewPlanBuilder>();
         registrations.AddSingleton<CodeReviewStepService>();

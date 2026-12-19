@@ -1,0 +1,32 @@
+@if (!allowed()) {
+  <p class="run-area__denied" data-testid="run-area-not-allowed">Development, Delivery and Operations are for owner and operator sessions.</p>
+} @else {
+  @let page = tab();
+  @if (page.view === 'security') {
+    <section class="run-area__security" data-testid="run-security">
+      <ng-container *ngTemplateOutlet="securityContent()" />
+    </section>
+  } @else {
+    @switch (page.page) {
+      @case ('development') {
+        @switch (page.view) {
+          @case ('hosts') { <app-run-hosts [usage]="usage()" [usageFailed]="usageFailed()" /> }
+          @case ('usage') { <app-run-usage [usage]="usage()" [usageFailed]="usageFailed()" /> }
+          @default { <app-run-development [view]="page.view === 'completed' ? 'completed' : 'overview'" /> }
+        }
+      }
+      @case ('delivery') {
+        <app-run-delivery [view]="page.view" />
+      }
+      @case ('operations') {
+        @if (page.view === 'infrastructure') {
+          <section class="run-area__infrastructure" data-testid="run-operations-infrastructure" aria-label="Infrastructure">
+            <ng-container *ngTemplateOutlet="infrastructureContent()" />
+          </section>
+        } @else {
+          <app-run-operations [view]="page.view === 'backups' ? 'recovery' : page.view" [usage]="usage()" />
+        }
+      }
+    }
+  }
+}

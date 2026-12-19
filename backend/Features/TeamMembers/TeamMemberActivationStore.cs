@@ -51,7 +51,12 @@ public sealed record TeamMemberScopeNarrowingV1(
     IReadOnlyList<string>? Projects = null,
     IReadOnlyList<string>? Areas = null,
     IReadOnlyList<string>? ExcludedPaths = null,
-    IReadOnlyList<string>? Hosts = null);
+    IReadOnlyList<string>? Hosts = null)
+{
+    /// <summary>Source kinds the member no longer reads, set by an accepted trim proposal (AGT-4984).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? ExcludedSources { get; init; }
+}
 
 public sealed record TeamMemberActivateRequest(
     TeamMemberAttributesOverrideV1? Attributes = null,
@@ -212,7 +217,7 @@ public sealed partial class TeamMemberActivationStore
         ProjectRegistry projects, TeamMemberNotesService? notes = null, TeamMemberNamingSettings? namingSettings = null,
         AgentStudio.DecisionRecords.StudioDecisionStore? versions = null)
         : this(string.IsNullOrWhiteSpace(config["TaskRepository"]) ? null
-            : Path.Combine(config["TaskRepository"]!, ".metadata", "personas"),
+            : TeamMemberStorageFolders.Migrate(Path.Combine(config["TaskRepository"]!, ".metadata", "team-members")),
             catalogue, security, id => workspaces.Find(id)?.Id, time, projects.FindById,
             id => workspaces.Find(id)?.DisplayName, namingSettings)
     {
@@ -333,7 +338,9 @@ public sealed partial class TeamMemberActivationStore
                 descriptor = hiring.Apply(descriptor);
                 digest = TeamMemberDescriptorDigest.Compute(descriptor);
             }
-            var activation = BuildActivation(state, request, ownerId, source, descriptor, digest, existing, steering, place, identity);
+            var startsActive = hiring is null && descriptor.Id == "deployment-hosting" && descriptor.StartsActive == true;
+            var activation = BuildActivation(state, request, ownerId, source, descriptor, digest, existing, steering, place, identity,
+                startsActive: startsActive);
             if (hiring is not null)
                 activation = activation with { Hiring = hiring, ShadowUntil = hiring.IsShadow
                     ? DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Utc) : activation.ShadowUntil };
@@ -358,7 +365,7 @@ public sealed partial class TeamMemberActivationStore
     private TeamMemberActivationV1 BuildActivation(TeamMemberWorkspaceStateV1 state,
         TeamMemberActivateRequest request, string ownerId, string source, TeamMemberDescriptorV1 descriptor, string digest,
         TeamMemberActivationV1? existing, SteeringBinding? steering, TeamMemberPlace place, TeamMemberRenameRequest? identity,
-        bool preview = false, IReadOnlySet<string>? reservedHandles = null)
+        bool preview = false, IReadOnlySet<string>? reservedHandles = null, bool startsActive = false)
     {
         var project = place.Kind == TeamMemberPlaces.Project ? _findProject(place.Id) : null;
         if (!preview) ValidatePlacement(state, descriptor, place, existing?.InstanceId);
@@ -366,7 +373,7 @@ public sealed partial class TeamMemberActivationStore
             steering is not null ? new([steering.ProjectId], [steering.Area])
                 : place.Kind == TeamMemberPlaces.Project ? BindProject(descriptor, request.Scope, place.Id, project?.DisplayName)
                 : request.Scope);
-        var (attributes, allowance, scope) = Effective(descriptor, settings, "invalid-activation");
+        var (attributes, allowance, scope) = Effective(descriptor, settings, "invalid-activation", ProjectId(place));
         if (place.Kind == TeamMemberPlaces.Project && steering is null)
             scope = scope with { Projects = [place.Id] };
         if (!preview) ValidatePool(state, existing?.TeamMemberId ?? "", allowance);
@@ -386,12 +393,15 @@ public sealed partial class TeamMemberActivationStore
                 .Select(value => value.ActivationRevision).DefaultIfEmpty().Max();
         var revision = lastRevision + 1;
         var operations = TeamMemberAutonomy.Grantable(descriptor, attributes.Autonomy);
-        return new TeamMemberActivationV1(recordKey, source, TeamMemberStates.Shadow, revision, descriptor.Revision, digest,
+        var activationState = startsActive ? TeamMemberStates.Active : TeamMemberStates.Shadow;
+        var shadowUntil = startsActive ? now.AddTicks(-1)
+            : descriptor.Id == CardStewardRole.Id ? DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Utc)
+            : now + (descriptor.Id == "operations-warden" ? TimeSpan.FromDays(14)
+                : TeamMemberDescriptorValidator.ReportPeriod(descriptor.Cadence));
+        return new TeamMemberActivationV1(recordKey, source, activationState, revision, descriptor.Revision, digest,
             descriptor, settings, attributes, allowance, scope, operations, now, ownerId,
-            descriptor.Id == CardStewardRole.Id ? DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Utc)
-                : now + (descriptor.Id == "operations-warden" ? TimeSpan.FromDays(14)
-                    : TeamMemberDescriptorValidator.ReportPeriod(descriptor.Cadence)), null, null,
-            [.. (existing?.History ?? []), new TeamMemberActivationEventV1(now, ownerId, "activate", TeamMemberStates.Shadow,
+            shadowUntil, null, null,
+            [.. (existing?.History ?? []), new TeamMemberActivationEventV1(now, ownerId, "activate", activationState,
                 revision, descriptor.Revision, digest, Reason(request.Reason))])
         {
             InstanceId = instanceId, Place = place, Name = name, DisplayName = name, Handle = handle,
@@ -411,9 +421,9 @@ public sealed partial class TeamMemberActivationStore
         });
 
     public TeamMemberActivationV1 ChangeAttributes(string workspaceId, string teamMemberId,
-        TeamMemberAttributeChangeRequest request, HumanPrincipal owner)
+        TeamMemberAttributeChangeRequest request, HumanPrincipal owner, int? expectedRevision = null)
         => ChangeAttributes(workspaceId, teamMemberId, request, owner.User.Id,
-            () => _security.ConsumeTeamMemberActivationStepUp(owner), patch: false);
+            () => _security.ConsumeTeamMemberActivationStepUp(owner), patch: false, expectedRevision);
 
     internal TeamMemberActivationV1 ApplyApprovedChange(string workspaceId, string teamMemberId,
         TeamMemberOperatorChangeRequest request, string ownerId)
@@ -439,7 +449,7 @@ public sealed partial class TeamMemberActivationStore
             attributes.Thoroughness, attributes.SignalThreshold }.Count(value => value is not null) == 1;
 
     private TeamMemberActivationV1 ChangeAttributes(string workspaceId, string teamMemberId,
-        TeamMemberAttributeChangeRequest request, string ownerId, Action? stepUp, bool patch)
+        TeamMemberAttributeChangeRequest request, string ownerId, Action? stepUp, bool patch, int? expectedRevision = null)
     {
         _security.RequireTeamMemberOwner(ownerId);
         lock (_gate)
@@ -449,6 +459,8 @@ public sealed partial class TeamMemberActivationStore
             RequireNormalLifecycle(current);
             if (current.Steering is not null) throw SteeringReactivationRequired();
             if (current.State is TeamMemberStates.Inactive or TeamMemberStates.Retired) throw NotActive();
+            if (expectedRevision is not null && current.ActivationRevision != expectedRevision)
+                throw new SecurityOperationException(409, "team-member-settings-changed", "The member settings changed. Propose the change again.");
             if (request.Attributes is null || request.ResetModelCategory && request.Attributes.ModelCategory is not null)
                 throw new SecurityOperationException(400, "invalid-team-member-attributes",
                     "Provide attributes and either set or reset the model category.");
@@ -464,7 +476,7 @@ public sealed partial class TeamMemberActivationStore
                 && changes == new TeamMemberAttributesOverrideV1())
                 changes = saved ?? changes;
             var settings = current.Settings with { Attributes = changes with { ModelCategory = modelCategory } };
-            var (attributes, _, _) = Effective(current.Descriptor, settings, "invalid-team-member-attributes");
+            var (attributes, _, _) = Effective(current.Descriptor, settings, "invalid-team-member-attributes", ProjectId(current.Place));
             stepUp?.Invoke();
             var now = Now;
             var revision = current.ActivationRevision + 1;
@@ -705,7 +717,7 @@ public sealed partial class TeamMemberActivationStore
                 if (place.Kind == TeamMemberPlaces.Project)
                     settings = settings with { Scope = BindProject(descriptor, settings.Scope is { } saved
                         ? saved with { Projects = null } : null, place.Id, _findProject(place.Id)?.DisplayName) };
-                var (attributes, allowance, scope) = Effective(descriptor, settings, "adopt-conflict");
+                var (attributes, allowance, scope) = Effective(descriptor, settings, "adopt-conflict", ProjectId(place));
                 if (place.Kind == TeamMemberPlaces.Project)
                     scope = scope with { Projects = [place.Id] };
                 ValidatePool(state, activation.TeamMemberId, allowance);
@@ -809,7 +821,7 @@ public sealed partial class TeamMemberActivationStore
     /// descriptor names, A2 stays with managers, and scope only narrows.
     /// </summary>
     private static (TeamMemberAttributesV1, TeamMemberBudgetV1, TeamMemberScopeV1) Effective(
-        TeamMemberDescriptorV1 descriptor, TeamMemberActivationSettingsV1 settings, string code)
+        TeamMemberDescriptorV1 descriptor, TeamMemberActivationSettingsV1 settings, string code, string? projectId = null)
     {
         var focus = settings.Attributes?.Focus;
         if (focus is not null && (descriptor.Attributes.Focus is null
@@ -817,7 +829,7 @@ public sealed partial class TeamMemberActivationStore
             throw new SecurityOperationException(400, code, "Focus weights may only name the descriptor's focus areas.");
         var attributes = ApplyAttributes(descriptor.Attributes, settings.Attributes);
         var allowance = ApplyBudget(descriptor.Budget, settings.Allowance);
-        var scope = Narrow(descriptor.Scope, settings.Scope, code);
+        var scope = Narrow(ProjectScope(descriptor, projectId), settings.Scope, code);
         var errors = new List<string>();
         TeamMemberDescriptorValidator.ValidateAttributes(descriptor.Kind, attributes, errors);
         if (settings.Attributes?.ModelCategory is { } category && !TeamMemberModelCategory.IsValid(category))

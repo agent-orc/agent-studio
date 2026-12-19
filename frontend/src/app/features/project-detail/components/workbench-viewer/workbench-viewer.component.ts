@@ -31,7 +31,7 @@ import {
   discoverWorkbenchDecisionMarkup,
   normalizeWorkbenchDecisionResponses,
 } from '../../../../services/workbench-decision-markup.util';
-import { WorkbenchDecisionDraftStore } from '../../state/workbench-decision-draft.store';
+import { WorkbenchDecisionDraftStore } from '../../../dossier-reader';
 import { PublicDemoModeService } from '../../../../services/public-demo-mode.service';
 import { ConfirmDialogService } from '@studio/ui/services/confirm-dialog.service';
 import { WorkbenchDecisionPanelComponent } from '../workbench-decision-panel/workbench-decision-panel';

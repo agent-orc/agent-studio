@@ -110,6 +110,14 @@ export interface DeploymentStep {
   logRef: string;
 }
 
+export type DeployClass = 'K1' | 'K2' | 'K3';
+
+interface DeployApprovalDetails {
+  commitSha: string;
+  cardKeys: string[];
+  evidence: { greenCheck: string; stageRunId: string | null; backupIds: string[] };
+}
+
 export interface Deployment {
   id: string;
   releaseId: string;
@@ -126,6 +134,13 @@ export interface Deployment {
   failedStep?: string | null;
   interventionDecidedBy?: string | null;
   interventionDecision?: string | null;
+  /** The team member responsible for the run, normally the project's Release manager (AGT-5140). */
+  responsibleMemberId?: string | null;
+  responsibleMemberName?: string | null;
+  deployClass?: DeployClass | null;
+  automaticApproval?: boolean;
+  approvedAtUtc?: string | null;
+  approvalRequest?: DeployApprovalDetails | null;
 }
 
 export interface EnvironmentStatus {
@@ -299,6 +314,11 @@ export interface DeployRun {
   failedStep?: string | null;
   interventionDecidedBy?: string | null;
   interventionDecision?: string | null;
+  responsibleMemberName?: string | null;
+  deployClass?: DeployClass | null;
+  automaticApproval?: boolean;
+  approvedAt?: string | null;
+  approvalRequest?: DeployApprovalDetails | null;
   steps: DeployRunStep[];
 }
 
@@ -511,6 +531,11 @@ export function buildDeployRuns(deployments: readonly Deployment[], names: Reado
     state: runState(item.state),
     requestedBy: item.requestedBy,
     approvedBy: item.approvedBy,
+    responsibleMemberName: item.responsibleMemberName,
+    deployClass: item.deployClass,
+    automaticApproval: item.automaticApproval,
+    approvedAt: item.approvedAtUtc,
+    approvalRequest: item.approvalRequest,
     createdAt: item.createdAtUtc,
     startedAt: item.startedAtUtc,
     finishedAt: item.finishedAtUtc,

@@ -41,9 +41,8 @@ public class CodexModelDiscoveryTests : IDisposable
     [Fact]
     public void ParseDebugModelsJson_TakesTheReasoningLadderAndDefaultFromTheCli_OnlyForOnboardedModels()
     {
-        // codex-cli 0.153.4 lists gpt-6-astra with a ladder the static
-        // CliThinkingLevels table does not know: it has no `minimal`, and it
-        // carries both `max` and `ultra` (AGT-2707).
+        // codex-cli 0.153.4 lists gpt-6-astra with a medium default and a
+        // reasoning ladder that reaches ultra (AGT-2707).
         var models = CodexModelDiscovery.ParseDebugModelsJson(
             Fixture("debug-models-v0.153.4.json"), activeModel: ModelIds.Gpt6Astra);
 
@@ -375,12 +374,11 @@ public class CodexModelDiscoveryTests : IDisposable
         Assert.Equal(["low", "medium", "high", "xhigh", "max", "ultra"], astra.ThinkingLevels);
         Assert.Equal("medium", astra.DefaultThinkingLevel);
 
-        // Although this CLI reports low as Sol's default and omits minimal from
-        // its ladder, already-shipped models retain the product's static order
-        // and top-rung default.
+        // The CLI reports low as Sol's default. Sol retains the product's
+        // static order and top-rung default.
         var sol = Assert.Single(merged.Models, m => m.Id == ModelIds.Gpt56Sol);
         Assert.True(sol.Available);
-        Assert.Equal(["minimal", "low", "medium", "high", "xhigh", "ultra"], sol.ThinkingLevels);
+        Assert.Equal(["low", "medium", "high", "xhigh", "max", "ultra"], sol.ThinkingLevels);
         Assert.Equal("ultra", sol.DefaultThinkingLevel);
 
         // The real 0.153.4 catalog does not list Mini, so registry merging keeps
@@ -527,17 +525,16 @@ public class CodexModelDiscoveryTests : IDisposable
         Assert.DoesNotContain(models, m => m.Id == "codex-auto-review");
         Assert.Equal("gpt-5.4", Assert.Single(models, m => m.IsDefault).Id);
         Assert.All(models, m => Assert.Equal("openai", m.Vendor));
-        Assert.Equal(["minimal", "low", "medium", "high", "xhigh"],
+        Assert.Equal(["low", "medium", "high", "xhigh"],
             Assert.Single(models, m => m.Id == "gpt-5.5").ThinkingLevels);
-        Assert.Equal(["minimal", "low", "medium", "high"],
+        Assert.Equal(["low", "medium", "high"],
             Assert.Single(models, m => m.Id == "gpt-5.4").ThinkingLevels);
-        Assert.Equal(["minimal", "low", "medium", "high"],
+        Assert.Equal(["low", "medium", "high", "xhigh"],
             Assert.Single(models, m => m.Id == "gpt-5.4-mini").ThinkingLevels);
-        // Per-model default reasoning is the top of each model's CLI ladder
-        // (AGT-2025): gpt-5.5 exposes xhigh; the gpt-5.4 family tops at high.
+        // Per-model default reasoning is the top of each model's fallback ladder.
         Assert.Equal("xhigh", Assert.Single(models, m => m.Id == "gpt-5.5").DefaultThinkingLevel);
         Assert.Equal("high", Assert.Single(models, m => m.Id == "gpt-5.4").DefaultThinkingLevel);
-        Assert.Equal("high", Assert.Single(models, m => m.Id == "gpt-5.4-mini").DefaultThinkingLevel);
+        Assert.Equal("xhigh", Assert.Single(models, m => m.Id == "gpt-5.4-mini").DefaultThinkingLevel);
     }
 
     [Fact]
@@ -545,8 +542,8 @@ public class CodexModelDiscoveryTests : IDisposable
     {
         // Mirrors the live `codex debug models` shape (codex-cli 0.144.0): the
         // gpt-5.6 family is list-visible and ranks first. The catalog must
-        // surface it with the extended reasoning ladder (xhigh + ultra) and a
-        // top-of-ladder default, so nothing about gpt-5.6 is hardwired here.
+        // surface it with the static reasoning ladder and a top-rung default
+        // because the CLI payload supplies no reasoning levels.
         const string output = """
         {"models":[
           {"slug":"gpt-5.6-sol","display_name":"GPT-5.6-Sol","visibility":"list","priority":1},
@@ -562,7 +559,7 @@ public class CodexModelDiscoveryTests : IDisposable
         Assert.DoesNotContain(models, m => m.Id == "codex-auto-review");
         var sol = Assert.Single(models, m => m.Id == "gpt-5.6-sol");
         Assert.True(sol.IsDefault);
-        Assert.Equal(["minimal", "low", "medium", "high", "xhigh", "ultra"], sol.ThinkingLevels);
+        Assert.Equal(["low", "medium", "high", "xhigh", "max", "ultra"], sol.ThinkingLevels);
         Assert.Equal("ultra", sol.DefaultThinkingLevel);
     }
 
@@ -692,7 +689,7 @@ public class CodexModelDiscoveryTests : IDisposable
         var astra = Assert.Single(updated.Models, m => m.Id == ModelIds.Gpt6Astra);
         Assert.Equal(["low", "medium", "high", "xhigh", "max", "ultra"], astra.ThinkingLevels);
         Assert.Equal("medium", astra.DefaultThinkingLevel);
-        Assert.Equal(["minimal", "low", "medium", "high", "xhigh"],
+        Assert.Equal(["low", "medium", "high", "xhigh"],
             Assert.Single(updated.Models, m => m.Id == ModelIds.Gpt55).ThinkingLevels);
     }
 }

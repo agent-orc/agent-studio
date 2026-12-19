@@ -2,7 +2,7 @@ import { Observable, catchError, map, of, switchMap, throwError } from 'rxjs';
 import type { CreateTaskRequest } from '../../../models/task.model';
 import type { TaskService } from '../../../services/task.service';
 import { taskKeyTail } from '../components/workbench-decision-panel/workbench-decision-panel.util';
-import type { WorkbenchDecisionDraftCard } from './workbench-decision-draft.store';
+import type { WorkbenchDecisionDraftCard } from '../../dossier-reader';
 
 /** The task path of a project, or an error naming the project. */
 export function projectWatchPath(tasks: TaskService, projectName: string): Observable<string> {

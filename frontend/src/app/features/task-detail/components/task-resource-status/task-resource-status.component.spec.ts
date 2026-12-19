@@ -7,7 +7,7 @@ import { provideRouter } from '@angular/router';
 import { TaskResourceStatusComponent } from './task-resource-status.component';
 import { LayoutPanesService } from '../../services/layout-panes.service';
 import { TaskSelectionService } from '../../state/task-selection.service';
-import { idleResources } from '../../state/task-resource-states';
+import { idleResources, nextResourceState, type ResourceStates } from '../../state/task-resource-states';
 
 describe('TaskResourceStatusComponent', () => {
   let selection: TaskSelectionService;
@@ -30,17 +30,17 @@ describe('TaskResourceStatusComponent', () => {
     selection.resourceStates.set(idleResources());
   });
 
-  it('requests Git only once its pane is visible, and again after a reset to idle', () => {
+  it('requests Git only once the Changes pane shows, and again after a reset to idle', () => {
     const load = vi.spyOn(selection, 'loadResource').mockImplementation(name =>
       selection.resourceStates.update(states => ({ ...states, [name]: { phase: 'loading', reason: null } })));
-    layout.panesVisible.set({ prompt: true, protocol: true, git: false });
+    layout.activePane.set('brief');
     const fixture = TestBed.createComponent(TaskResourceStatusComponent);
     fixture.detectChanges();
     TestBed.tick();
     expect(fixture.nativeElement.querySelector('[data-testid="task-resource-status"]')).toBeNull();
     expect(load).not.toHaveBeenCalled();
 
-    layout.panesVisible.set({ prompt: true, protocol: true, git: true });
+    layout.activePane.set('changes');
     TestBed.tick();
     TestBed.tick();
     expect(load).toHaveBeenCalledTimes(1);
@@ -54,7 +54,7 @@ describe('TaskResourceStatusComponent', () => {
 
   it('announces each unavailable resource with its reason and its own retry', () => {
     const retry = vi.spyOn(selection, 'retryResource').mockImplementation(() => undefined);
-    layout.panesVisible.set({ prompt: true, protocol: true, git: false });
+    layout.activePane.set('brief');
     selection.resourceStates.set({ ...idleResources(),
       git: { phase: 'unavailable', reason: 'git-snapshot-pending' },
       documents: { phase: 'error', reason: 'Document request failed' } });
@@ -77,7 +77,7 @@ describe('TaskResourceStatusComponent', () => {
 
   it('announces a warming review projection and lets the operator retry it', () => {
     const retry = vi.spyOn(selection, 'retryResource').mockImplementation(() => undefined);
-    layout.panesVisible.set({ prompt: true, protocol: true, git: false });
+    layout.activePane.set('brief');
     selection.resourceStates.set({ ...idleResources(),
       review: { phase: 'warming', reason: 'review-projection-pending' } });
     const fixture = TestBed.createComponent(TaskResourceStatusComponent);
@@ -90,5 +90,41 @@ describe('TaskResourceStatusComponent', () => {
     expect(root.textContent).toContain('The review projection is still warming.');
     root.querySelector<HTMLButtonElement>('[data-testid="task-resource-retry-review"]')!.click();
     expect(retry).toHaveBeenCalledWith('review');
+  });
+
+  it('AGT-5127: keeps each answered problem while its resource reloads and clears it on ready', () => {
+    layout.activePane.set('brief');
+    const answered: ResourceStates = { ...idleResources(),
+      overview: { phase: 'error', reason: 'overview request failed' },
+      documents: { phase: 'unavailable', reason: 'document-read-failed' },
+      git: { phase: 'stale', reason: 'git-snapshot-restored' },
+      usage: { phase: 'error', reason: 'usage request failed' },
+      review: { phase: 'stale', reason: 'review-projection-pending' },
+      history: { phase: 'warming', reason: 'task-index-warming' } };
+    const names = Object.keys(answered) as (keyof ResourceStates)[];
+    const reload = (states: ResourceStates) => Object.fromEntries(names.map(name =>
+      [name, nextResourceState(states[name], 'loading', null)])) as ResourceStates;
+    selection.resourceStates.set(answered);
+    const fixture = TestBed.createComponent(TaskResourceStatusComponent);
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    const lines = () => [...root.querySelectorAll('[data-resource]')].map(line => line.textContent);
+    const before = lines();
+    expect(before).toHaveLength(6);
+
+    // Two reloads in a row keep the first answer, not the in-flight state.
+    selection.resourceStates.set(reload(reload(answered)));
+    fixture.detectChanges();
+    expect(lines()).toEqual(before);
+
+    selection.resourceStates.update(states => ({ ...states, review: nextResourceState(states.review, 'ready', null) }));
+    fixture.detectChanges();
+    expect(root.querySelector('[data-resource="review"]')).toBeNull();
+    expect(lines()).toHaveLength(5);
+
+    // A reset to idle (new task or core generation) remembers nothing.
+    selection.resourceStates.set(reload(idleResources()));
+    fixture.detectChanges();
+    expect(root.querySelector('[data-testid="task-resource-status"]')).toBeNull();
   });
 });

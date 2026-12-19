@@ -200,7 +200,7 @@ public sealed partial class TeamMemberEndpointsTests : IDisposable
                 draft with { Title = "Earlier quota finding" }, originalFloor, now.AddSeconds(-1));
             if (interruptReport)
             {
-                var file = Path.Combine(_workspace, ".metadata", "persona-reports", workspaceId + ".json");
+                var file = Path.Combine(_workspace, ".metadata", "team-member-reports", workspaceId + ".json");
                 File.Move(file, file + ".saved");
                 Directory.CreateDirectory(file);
                 try
@@ -525,7 +525,7 @@ public sealed partial class TeamMemberEndpointsTests : IDisposable
             Assert.Equal(itemId, item.Id);
             Assert.Equal(now, item.UpdatedAtUtc);
         }
-        var reopened = new TeamMemberItemStore(Path.Combine(_workspace, ".metadata", "persona-items"));
+        var reopened = new TeamMemberItemStore(Path.Combine(_workspace, ".metadata", "team-member-items"));
         var latest = Assert.Single(reopened.List(workspace));
         Assert.Equal("Team member report unavailable", latest.Title);
         Assert.Contains("model-route-wait", latest.Body);
@@ -540,7 +540,7 @@ public sealed partial class TeamMemberEndpointsTests : IDisposable
             Body = "No model call was made: ready-card-waiting.",
             UpdatedAtUtc = start,
         };
-        File.WriteAllText(Path.Combine(_workspace, ".metadata", "persona-items", workspace + ".json"),
+        File.WriteAllText(Path.Combine(_workspace, ".metadata", "team-member-items", workspace + ".json"),
             JsonSerializer.Serialize(new[] { oldCopy, latest }, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
         using var restarted = BuildFactory(bootstrapOwner: false);
         using var reader = await OwnerClientAsync(restarted);
@@ -719,7 +719,7 @@ public sealed partial class TeamMemberEndpointsTests : IDisposable
             { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow });
         var digest = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(json)));
         var claim = scheduling.Claim(workspace, admitted.Key, "runner", now, digest, "model")!;
-        var groundsDir = Path.Combine(_workspace, ".metadata", "persona-grounds");
+        var groundsDir = Path.Combine(_workspace, ".metadata", "team-member-grounds");
         Directory.CreateDirectory(groundsDir);
         File.WriteAllText(Path.Combine(groundsDir, claim.ClaimToken + ".json"), json);
         var draft = new TeamMemberItemDraftV1(TeamMemberItemKinds.ReportLine, "Verify delivery", "An outcome receipt is missing.",
@@ -832,7 +832,8 @@ public sealed partial class TeamMemberEndpointsTests : IDisposable
         await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
         var activation = await ReadOk(owner.PostAsJsonAsync($"{teamMembers}/operations-warden/activate",
             new { allowance = new { tokensPerWeek = 120_000 }, reason = "Start in shadow" }));
-        Assert.Equal(("shadow", "2026.12.4", 120_000), (activation.GetProperty("state").GetString(),
+        var currentRevision = factory.Services.GetRequiredService<TeamMemberCatalogue>().Find("operations-warden")!.Descriptor.Revision;
+        Assert.Equal(("shadow", currentRevision, 120_000), (activation.GetProperty("state").GetString(),
             activation.GetProperty("descriptorRevision").GetString(), activation.GetProperty("allowance").GetProperty("tokensPerWeek").GetInt32()));
         Assert.StartsWith("sha256:", activation.GetProperty("descriptorDigest").GetString());
 
@@ -855,9 +856,9 @@ public sealed partial class TeamMemberEndpointsTests : IDisposable
 
         using (var unknown = await owner.PostAsJsonAsync($"/api/workspaces/elsewhere/team-members/operations-warden/pause", new { }))
             Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
-        Assert.Equal(["persona.activate", "persona.pause", "persona.deactivate"],
+        Assert.Equal(["team-member.activate", "team-member.pause", "team-member.deactivate"],
             security.ControlPlaneAudit.Read(auditStart + 1, 100)
-                .Where(entry => entry.Target == $"persona:{workspaceId}/operations-warden").Select(entry => entry.Operation));
+                .Where(entry => entry.Target == $"team-member:{workspaceId}/operations-warden").Select(entry => entry.Operation));
     }
 
     [Fact]
@@ -899,7 +900,7 @@ public sealed partial class TeamMemberEndpointsTests : IDisposable
         Assert.Equal(id, (await ReadOk(owner.PostAsJsonAsync(confirm, new { }))).GetProperty("id").GetString());
         assignments.Sweep(_clock.GetUtcNow().UtcDateTime, default);
         assignments.Sweep(_clock.GetUtcNow().UtcDateTime, default);
-        var reopened = new TeamMemberSchedulingService(Path.Combine(_workspace, ".metadata", "persona-scheduling"));
+        var reopened = new TeamMemberSchedulingService(Path.Combine(_workspace, ".metadata", "team-member-scheduling"));
         var stored = reopened.AssignmentLedger(state => (state, Assert.Single(state.Assignments)));
         var first = Assert.Single(stored.Occurrences);
         Assert.True(first.State == "awaiting-evidence", $"Occurrence {first.State}: {first.Reason}");
@@ -1001,7 +1002,7 @@ public sealed partial class TeamMemberEndpointsTests : IDisposable
             File.Delete(promptPath);
             await ReadOk(owner.PostAsJsonAsync(control, new { action = "cancel", revision = 1 }));
             assignments.Sweep(_clock.GetUtcNow().UtcDateTime, default);
-            var reopened = new TeamMemberSchedulingService(Path.Combine(_workspace, ".metadata", "persona-scheduling"));
+            var reopened = new TeamMemberSchedulingService(Path.Combine(_workspace, ".metadata", "team-member-scheduling"));
             var held = reopened.AssignmentLedger(state => (state, Assert.Single(state.Find(id).Occurrences)));
             Assert.Equal("card-reconciliation-required", held.Reason);
             Assert.Equal("held", held.State);
@@ -1285,7 +1286,7 @@ public sealed partial class TeamMemberEndpointsTests : IDisposable
             return AssignmentReply(claim, input, spentOutput, incomplete);
         });
         await first.RunAsync(claim, default);
-        var reopened = new TeamMemberSchedulingService(Path.Combine(_workspace, ".metadata", "persona-scheduling"));
+        var reopened = new TeamMemberSchedulingService(Path.Combine(_workspace, ".metadata", "team-member-scheduling"));
         var held = reopened.AssignmentLedger(state => (state, Assert.Single(state.Find(claim.AssignmentId).Occurrences)));
         Assert.Equal("held", held.State);
         Assert.Equal("interrupted", held.Execution!.State);
@@ -1789,8 +1790,8 @@ public sealed partial class TeamMemberEndpointsTests : IDisposable
         var team = await ReadOk(owner.GetAsync(basePath));
         Assert.All(team.GetProperty("teamMembers").EnumerateArray().Where(entry => entry.GetProperty("activation").ValueKind != JsonValueKind.Null),
             entry => Assert.Equal("inactive", entry.GetProperty("activation").GetProperty("state").GetString()));
-        Assert.Contains(security.ControlPlaneAudit.ReadNewest(entry => entry.Operation == "persona.stop-all", 10),
-            entry => entry.Target == $"persona:{workspaceId}");
+        Assert.Contains(security.ControlPlaneAudit.ReadNewest(entry => entry.Operation == "team-member.stop-all", 10),
+            entry => entry.Target == $"team-member:{workspaceId}");
         Assert.True(security.ControlPlaneAudit.VerifyChain().Ok);
     }
 

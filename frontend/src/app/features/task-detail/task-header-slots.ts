@@ -1,8 +1,11 @@
-/** Ordered children of the Studio task header zone, ending at the pane controls. */
+/**
+ * Ordered children of the Increment 3 task header zone (AGT-5021), from the
+ * phone's lane primary through the summary and phone pane tabs.
+ */
 export const TASK_HEADER_SLOTS = [
   'app-mobile-lane-primary',
   'app-task-resource-status',
-  'app-detail-header',
+  'app-task-header',
   'app-archived-task-notice',
   'app-task-live-status',
   'app-review-capability-blockers',
@@ -12,12 +15,11 @@ export const TASK_HEADER_SLOTS = [
   'app-batch-detail',
   'app-older-brief-offer',
   'app-brief-check-panel',
-  'detail__review-budget',
   'app-parked-blocker',
   'app-decision-card-panel',
   'app-decision-blocked-notice',
   'app-escalation-summary',
   'app-command-deck',
-  'app-pane-toggle-bar',
-  'app-mobile-pane-switcher',
+  'app-task-summary-tiles',
+  'app-pane-tabs',
 ] as const;

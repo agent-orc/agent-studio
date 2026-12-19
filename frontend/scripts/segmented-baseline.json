@@ -26,9 +26,10 @@
       ]
     },
     "src/app/features/studio-shell/studio-shell.component.html": {
-      "reason": "Titlebar auto mode controls project execution and stays independently focusable beside the project picker.",
+      "reason": "The project auto-mode and dock controls are independent toggles. They do not form a single-choice group.",
       "controls": [
-        "testid:studio-titlebar-auto-toggle:class"
+        "testid:studio-titlebar-auto-toggle:class",
+        "testid:orch-side-sheet-toggle:pressed"
       ]
     },
     "src/app/components/cli-model-selector/cli-model-selector.component.html": {
@@ -216,12 +217,9 @@
       ]
     },
     "src/app/features/studio-shell/components/studio-tab-actions/studio-tab-actions.component.html": {
-      "reason": "Pane visibility buttons and the board Filters panel button are independent toggles.",
+      "reason": "The board grouping and the board Filters panel button are independent toggles.",
       "controls": [
         "testid:studio-board-dossier-toggle:pressed",
-        "testid:studio-pane-toggle-git:pressed",
-        "testid:studio-pane-toggle-prompt:pressed",
-        "testid:studio-pane-toggle-protocol:pressed",
         "testid:studio-board-filters-toggle:pressed"
       ]
     },
@@ -255,12 +253,6 @@
       "reason": "Tags are a pick-many set of independent toggles; the segmented control is single-select. The chips share one Tab stop through RovingFocusDirective.",
       "controls": [
         "testid:'create-tag-' + t.id:pressed"
-      ]
-    },
-    "src/app/features/studio-shell/components/studio-sidebar/studio-sidebar.html": {
-      "reason": "Only the sidebar Chat item reports aria-pressed: it toggles the orchestrator side sheet beside the open view. The other items navigate and carry aria-current.",
-      "controls": [
-        "testid:'studio-nav-' + item.id:pressed"
       ]
     },
     "src/app/features/task-detail/components/protocol-pane/protocol-pane/protocol-pane.component.html": {

@@ -70,12 +70,18 @@ public static class OperatorConfirmationLevels
         [OperatorOperationIds.DossierSet] = Free,
         [OperatorOperationIds.DossierMove] = Free,
         [OperatorOperationIds.DossierDecision] = Free,
+        // AGT-5024: milestones record the development; the team lead decides them.
+        [OperatorOperationIds.MilestonePropose] = Free,
+        [OperatorOperationIds.MilestoneDecide] = Free,
+        [OperatorOperationIds.MilestoneSeen] = Free,
+        [OperatorOperationIds.MilestoneCourseCorrect] = Free,
         [OperatorOperationIds.ServiceRestart] = Free,
         [OperatorOperationIds.HostDrain] = Free,
         [OperatorOperationIds.HostResume] = Free,
         [OperatorOperationIds.HostLogsCollect] = Free,
         [OperatorOperationIds.GateRerun] = Free,
         [OperatorOperationIds.StageDeploy] = Free,
+        [OperatorOperationIds.DeployRecord] = Free,
 
         [OperatorOperationIds.CardAcceptOverride] = Click,
         [OperatorOperationIds.CardArchiveOverride] = Click,

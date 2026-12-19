@@ -32,7 +32,13 @@ interface WeeklyIssue { id: string; workspaceId: string; kind: string; masthead:
   reviewMonth: string | null; monthlyReview: IssueMonthlyReview[] }
 /** AGT-4978: an entry of kind 'effect' reports a change made earlier whose effect window closed in the period. */
 interface IssueChange { id: string; title: string; weeklyCostChangeUsd: number; kind?: 'team-change' | 'change' | 'effect';
-  changes?: number; effect?: { state: string; outcome: string | null; afterRuns: number } | null }
+  changes?: number; effect?: { state: string; outcome: string | null; afterRuns: number } | null;
+  /** AGT-4980: the Organisation department's verdict after the window. */
+  verdict?: { recommendation: 'keep' | 'watch-longer' | 'revert'; reason: string; revertProposalId?: string | null } | null }
+const verdictLines: Record<string, string> = {
+  keep: 'Organisation verdict: keep.', 'watch-longer': 'Organisation verdict: watch longer.',
+  revert: 'Organisation verdict: revert proposed.',
+};
 const effectOutcomes: Record<string, string> = {
   'better': 'better', 'worse': 'worse', 'no-visible-effect': 'no visible effect',
   'not-attributable': 'not attributable, another change overlapped',
@@ -58,6 +64,10 @@ export class WeeklyIssueViewComponent {
       : effect.state === 'still-measuring' ? 'Effect: still measuring after 60 days.'
         : `Effect: measuring, ${effect.afterRuns} affected runs so far.`;
     return change.kind === 'effect' ? text : ' ' + text;
+  }
+  /** AGT-4980: worded as the HTML and Markdown issues word it. */
+  protected verdictLine(change: IssueChange): string {
+    return change.verdict ? ' ' + (verdictLines[change.verdict.recommendation] ?? verdictLines['keep']) : '';
   }
   protected versionCount(changes?: number): string {
     return (changes ?? 1) === 1 ? 'One new version.' : `${changes} new versions on this day.`;

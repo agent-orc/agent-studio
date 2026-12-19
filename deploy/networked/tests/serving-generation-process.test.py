@@ -8,7 +8,6 @@ from pathlib import Path
 import secrets
 import shutil
 import signal
-import socket
 import subprocess
 import sys
 import tempfile
@@ -17,6 +16,7 @@ import urllib.request
 
 
 DOTNET = shutil.which("dotnet")
+PORT_ALLOCATOR = Path(__file__).resolve().parents[3] / "scripts" / "find-free-port.mjs"
 
 
 def release_copy(assembly, directory, sha):
@@ -40,9 +40,7 @@ def probe(assembly, workspace, state, success):
 
 
 def start(assembly, workspace, state, generation, key, log):
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
-        port = listener.getsockname()[1]
+    port = int(subprocess.check_output(["node", PORT_ALLOCATOR], text=True))
     env = {"PATH": "/usr/bin:/bin", "HOME": str(state), "ASPNETCORE_ENVIRONMENT": "Testing",
            "AGENT_STUDIO_LOCAL_STATE_ROOT": str(state),
            "AGENT_STUDIO_SECRETS_KEK": key,

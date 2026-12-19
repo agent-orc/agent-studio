@@ -7,8 +7,9 @@ namespace AgentStudio.TaskServer;
 
 public sealed partial class TaskServerStore
 {
-    private string CliUpgradeCommand =>
-        $"sudo /usr/local/sbin/agent-runner-deploy update-clis {_options.CodexCliTargetVersion} {_options.ClaudeCliTargetVersion}";
+    private string CliUpgradeCommand(string cli)
+        => $"sudo /usr/local/sbin/agent-runner-deploy update-clis {_options.CodexCliTargetVersion} {_options.ClaudeCliTargetVersion}"
+            + (cli == "agy" ? $" agy={_options.AgyCliTargetVersion}" : "");
 
     private static readonly (string Model, string Cli, string Minimum)[] ModelCliMinimums =
     [
@@ -35,8 +36,8 @@ public sealed partial class TaskServerStore
                 SELECT c.capability_key, c.version, c.identity_value, c.advertised_at
                   FROM runner_capabilities c JOIN runners r ON r.id = c.runner_id
                  WHERE r.host_id = $host AND r.status = 'active'
-                   AND c.capability_key LIKE 'cli-execution:%';
-                """, transaction, ("$host", hostId)))
+                   AND (c.capability_key LIKE 'cli-execution:%' OR c.capability_key = $agy);
+                """, transaction, ("$host", hostId), ("$agy", CapabilityProtocol.HostAgyInstallation)))
             await using (var reader = await command.ExecuteReaderAsync(ct))
             {
                 while (await reader.ReadAsync(ct))
@@ -48,7 +49,7 @@ public sealed partial class TaskServerStore
                         reader.IsDBNull(2) ? null : reader.GetString(2), null, [], []));
             }
             var installations = InstalledCliProjection.FromCapabilities(
-                capabilities, _options.CodexCliTargetVersion, _options.ClaudeCliTargetVersion);
+                capabilities, _options.CodexCliTargetVersion, _options.ClaudeCliTargetVersion, _options.AgyCliTargetVersion);
             // A current coding identity must not clear an older review
             // installation on the same host. Track the oldest reported version.
             var oldestInstallations = installations.GroupBy(item => item.Name, StringComparer.Ordinal)
@@ -91,7 +92,7 @@ public sealed partial class TaskServerStore
                     {
                         hostId,
                         cli = cli.Name,
-                        summary = $"{hostId}: {cli.Name} {cli.Version} is below target {cli.TargetVersion} for more than one hour. Run on {hostId}: {CliUpgradeCommand}.",
+                        summary = $"{hostId}: {cli.Name} {cli.Version} is below target {cli.TargetVersion} for more than one hour. Run on {hostId}: {CliUpgradeCommand(cli.Name)}.",
                     }));
                 }
 
@@ -142,16 +143,24 @@ public sealed partial class TaskServerStore
             if (existing is not null && existing.State is CliUpdateStates.Draining
                 or CliUpdateStates.Ready or CliUpdateStates.Upgrading or CliUpdateStates.Probing)
                 return;
+            var supportsAgy = await ScalarAsync(connection, """
+                SELECT 1
+                  FROM runner_capabilities c JOIN runners r ON r.id = c.runner_id
+                 WHERE r.host_id = $host AND r.status = 'active' AND c.capability_key = $capability
+                 LIMIT 1;
+                """, ct, transaction, ("$host", normalized), ("$capability", CapabilityProtocol.HostAgyInstallation));
+            var agyTarget = supportsAgy is null ? null : _options.AgyCliTargetVersion;
             var now = UtcNow;
             await ExecuteAsync(connection, """
                 INSERT INTO studio_host_cli_updates(
-                    host_id, state, codex_target_version, claude_target_version,
+                    host_id, state, codex_target_version, claude_target_version, agy_target_version,
                     requested_at, updated_at, completed_at, detail)
-                VALUES($host, $state, $codex, $claude, $now, $now, NULL, $detail)
+                VALUES($host, $state, $codex, $claude, $agy, $now, $now, NULL, $detail)
                 ON CONFLICT(host_id) DO UPDATE SET
                     state = excluded.state,
                     codex_target_version = excluded.codex_target_version,
                     claude_target_version = excluded.claude_target_version,
+                    agy_target_version = excluded.agy_target_version,
                     requested_at = excluded.requested_at,
                     updated_at = excluded.updated_at,
                     completed_at = NULL,
@@ -161,6 +170,7 @@ public sealed partial class TaskServerStore
                 ("$state", CliUpdateStates.Draining),
                 ("$codex", _options.CodexCliTargetVersion),
                 ("$claude", _options.ClaudeCliTargetVersion),
+                ("$agy", agyTarget),
                 ("$now", Iso(now)),
                 ("$detail", "Waiting for active host slots to reach zero."));
             await AuditAsync(connection, transaction, actorId, "host.cli-update.requested", "host", normalized,
@@ -168,6 +178,7 @@ public sealed partial class TaskServerStore
                 {
                     codex = _options.CodexCliTargetVersion,
                     claude = _options.ClaudeCliTargetVersion,
+                    agy = agyTarget,
                 }), ct);
         }, ct);
         var result = await GetHostCliUpdateAsync(normalized, ct)
@@ -318,7 +329,7 @@ public sealed partial class TaskServerStore
     {
         await using var command = Command(connection, """
             SELECT state, codex_target_version, claude_target_version,
-                   requested_at, updated_at, completed_at, detail
+                   requested_at, updated_at, completed_at, detail, agy_target_version
               FROM studio_host_cli_updates
              WHERE host_id = $host;
             """, transaction, ("$host", hostId));
@@ -331,6 +342,7 @@ public sealed partial class TaskServerStore
         var updatedAt = Parse(reader.GetString(4));
         DateTime? completedAt = reader.IsDBNull(5) ? null : Parse(reader.GetString(5));
         var detail = reader.IsDBNull(6) ? null : reader.GetString(6);
+        var agy = reader.IsDBNull(7) ? null : reader.GetString(7);
         await reader.DisposeAsync();
         var activeSlots = await ActiveHostSlotsAsync(connection, transaction, hostId, ct);
         if (state == CliUpdateStates.Draining && activeSlots == 0) state = CliUpdateStates.Ready;
@@ -339,7 +351,8 @@ public sealed partial class TaskServerStore
             requestedAt, updatedAt, activeSlots,
             state is CliUpdateStates.Draining or CliUpdateStates.Ready,
             detail,
-            completedAt);
+            completedAt,
+            agy);
     }
 
     private static async Task<int> ActiveHostSlotsAsync(

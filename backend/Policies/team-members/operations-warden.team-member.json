@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "id": "operations-warden",
-  "revision": "2026.12.4",
-  "places": ["installation", "workspace"],
+  "revision": "2026.12.5",
+  "places": ["installation", "workspace", "project"],
   "title": "Operations warden",
   "aspect": "operations",
   "kind": "team-member",

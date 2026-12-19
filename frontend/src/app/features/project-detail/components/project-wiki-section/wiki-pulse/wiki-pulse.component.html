@@ -52,20 +52,20 @@
   }
 </section>
 
-<!-- Zuletzt geändert: compact change feed, remainder behind a pure UI toggle. -->
+<!-- Recently changed: compact change feed, remainder behind a pure UI toggle. -->
 <article class="wpulse__card" data-testid="project-wiki-pulse-feed">
   <header class="wpulse__card-head">
     <span class="wpulse__card-icon" aria-hidden="true">
       <app-studio-icon name="activity" [size]="13"></app-studio-icon>
     </span>
-    <h4>Zuletzt geändert</h4>
+    <h4>Recently changed</h4>
     <span class="wpulse__badge">{{ feedItems().length }}</span>
     @if (hiddenFeedCount() > 0 || feedExpanded()) {
       <button class="wpulse__card-action" type="button"
               data-testid="project-wiki-pulse-feed-toggle"
               [attr.aria-expanded]="feedExpanded()"
               (click)="toggleFeedExpanded()">
-        {{ feedExpanded() ? 'Weniger anzeigen' : 'Alle anzeigen' }}
+        {{ feedExpanded() ? 'Show less' : 'Show all' }}
       </button>
     }
   </header>
@@ -115,14 +115,14 @@
   }
 </article>
 
-<!-- Aufmerksamkeit: warnings + unfiled inbox, merged; a clear state leaves no card. -->
+<!-- Attention: warnings + unfiled inbox, merged; a clear state leaves no card. -->
 @if (attentionVisible()) {
   <article class="wpulse__card" data-testid="project-wiki-pulse-attention">
     <header class="wpulse__card-head">
       <span class="wpulse__card-icon" aria-hidden="true">
         <app-studio-icon name="warn" [size]="13"></app-studio-icon>
       </span>
-      <h4>Aufmerksamkeit</h4>
+      <h4>Attention</h4>
       <span class="wpulse__badge" [attr.data-tone]="attentionCount() > 0 ? 'warn' : null">
         {{ attentionCount() }}
       </span>
@@ -199,7 +199,7 @@
       <span class="wpulse__card-icon" aria-hidden="true">
         <app-studio-icon name="play" [size]="13"></app-studio-icon>
       </span>
-      <h4>In Arbeit</h4>
+      <h4>In progress</h4>
       <span class="wpulse__badge" [attr.data-tone]="live.runs.length > 0 ? 'info' : null">
         {{ live.runs.length }}
       </span>

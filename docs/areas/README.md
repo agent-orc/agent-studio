@@ -1,3 +1,8 @@
+---
+tags: [dossiers-and-documentation, docs, guideline]
+taggingStatus: tagged
+---
+
 # Area guides
 
 Feature documentation is one Guide per product area (Owner decision E18 of

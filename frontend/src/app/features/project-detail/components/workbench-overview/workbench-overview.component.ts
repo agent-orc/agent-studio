@@ -17,6 +17,7 @@ import { CountBadgeComponent } from '@studio/ui/components/count-badge/count-bad
 import type { TaskReferenceStatus } from '../../../../components/task-reference-microcard/task-reference-microcard';
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 import { documentColumn, dossierStatusLabel } from '../../../../models/dossier-presentation';
+import { DossierCatalogueService } from '../../../../services/dossier-catalogue.service';
 import { ProjectDocsService } from '../../../../services/project-docs.service';
 import { JobsHubClient } from '../../../../services/jobs-hub-client.service';
 import { TaskService } from '../../../../services/task.service';
@@ -34,11 +35,13 @@ import type { WorkbenchKindOption } from './workbench-overview-view-state.servic
 import type { ProductStateValue } from '@studio/ui';
 import { ProductStateService } from '../../../../services/product-state.service';
 import { DocumentBoardComponent } from '../document-board/document-board.component';
-import { DocumentBoardViewStateService } from '../document-board/document-board-view-state.service';
+import { DocumentsWikiComponent } from '../documents-wiki/documents-wiki.component';
+import { DocumentBoardViewStateService, type DocumentOverviewView } from '../document-board/document-board-view-state.service';
 
-const VIEW_OPTIONS: readonly SegmentedOption<'list' | 'board'>[] = [
-  { value: 'list', label: 'List' },
+const VIEW_OPTIONS: readonly SegmentedOption<DocumentOverviewView>[] = [
   { value: 'board', label: 'Board' },
+  { value: 'list', label: 'List' },
+  { value: 'wiki', label: 'Wiki' },
 ];
 
 @Component({
@@ -53,6 +56,7 @@ const VIEW_OPTIONS: readonly SegmentedOption<'list' | 'board'>[] = [
     TagFiltersComponent,
     DocumentDecisionsComponent,
     DocumentBoardComponent,
+    DocumentsWikiComponent,
     SegmentedControlComponent,
   ],
   providers: [WorkbenchOverviewViewStateService, DocumentBoardViewStateService],
@@ -63,9 +67,11 @@ const VIEW_OPTIONS: readonly SegmentedOption<'list' | 'board'>[] = [
 export class WorkbenchOverviewComponent {
   readonly projectName = input<string | null>(null);
   readonly projectId = input<string | null>(null);
+  readonly projectNames = input<readonly string[]>([]);
   readonly openWorkbench = output<WorkbenchOverviewItem>();
 
   private readonly docs = inject(ProjectDocsService);
+  private readonly catalogue = inject(DossierCatalogueService);
   private readonly tagFilters = inject(BoardFiltersService);
   private readonly hub = inject(JobsHubClient);
   private readonly tasks = inject(TaskService);
@@ -77,17 +83,21 @@ export class WorkbenchOverviewComponent {
   readonly viewOptions = VIEW_OPTIONS;
   private refreshHandle: ReturnType<typeof setTimeout> | null = null;
   private requestGeneration = 0;
+  private metadataGeneration = 0;
 
+  readonly listVisible = computed(() => this.boardView.activeView() === 'list');
+  readonly catalogueProject = computed(() => this.listVisible() ? this.projectName() : null);
   readonly showWaiting = signal(false);
   readonly waitingVisible = computed(() => !this.projectName() && this.showWaiting());
   readonly assumedCount = computed(() => (this.overview()?.items ?? [])
     .reduce((count, item) => count + (item.workbench.assumedDecisionCount ?? 0), 0));
 
   refreshDecisions(): void {
-    this.load(this.projectName(), false);
+    this.load(this.catalogueProject(), false, true);
   }
 
-  readonly overview = signal<WorkbenchOverview | null>(null);
+  private readonly projectOverview = signal<WorkbenchOverview | null>(null);
+  readonly overview = computed(() => this.catalogueProject() ? this.projectOverview() : this.catalogue.overview());
   readonly loading = signal(false);
   readonly error = signal(false);
   readonly expandedExcerptKeys = signal<ReadonlySet<string>>(new Set());
@@ -132,7 +142,9 @@ export class WorkbenchOverviewComponent {
   readonly currentCount = computed(() =>
     this.decisionPending().length + this.current().length + this.drafts().length);
   readonly historyCount = computed(() => this.discarded().length + this.documented().length);
-  readonly sectionScope = computed(() => this.projectId()?.trim() || this.projectName()?.trim() || 'all-projects');
+  readonly sectionScope = computed(() => this.catalogueProject()
+    ? this.projectId()?.trim() || this.catalogueProject()!
+    : 'all-projects');
 
   constructor() {
     effect(() => {
@@ -140,8 +152,30 @@ export class WorkbenchOverviewComponent {
       untracked(() => {
         this.boardView.hydrate();
         this.viewState.setScope(projectName);
+      });
+    });
+
+    effect(() => {
+      const project = this.catalogueProject();
+      untracked(() => {
         this.expandedExcerptKeys.set(new Set());
-        this.load(projectName, true);
+        this.load(project, true);
+      });
+    });
+
+    effect(() => {
+      const overview = this.overview();
+      const error = this.error();
+      untracked(() => {
+        const generation = ++this.metadataGeneration;
+        this.productStatesByItem.set(new Map());
+        if (overview && !error) {
+          this.hydrateReferenceStatuses(overview, generation);
+          this.hydrateProductStates(overview, generation);
+        } else {
+          this.referenceStatusesByItem.set(new Map());
+          this.referenceStatusesLoading.set(false);
+        }
       });
     });
 
@@ -164,13 +198,15 @@ export class WorkbenchOverviewComponent {
     effect(() => {
       const event = this.hub.workbenchEvent();
       if (!event) return;
-      const scope = this.projectName();
+      const scope = this.catalogueProject();
       if (event.projectName && scope && event.projectName !== scope) return;
       untracked(() => this.scheduleRefresh());
     });
 
     this.destroyRef.onDestroy(() => {
       if (this.refreshHandle) clearTimeout(this.refreshHandle);
+      this.requestGeneration++;
+      this.metadataGeneration++;
     });
   }
 
@@ -178,7 +214,7 @@ export class WorkbenchOverviewComponent {
     if (item.workbench.valid) this.openWorkbench.emit(item);
   }
   refresh(): void {
-    this.scheduleRefresh();
+    this.load(this.catalogueProject(), false, true);
   }
   resetView(): void {
     this.viewState.reset();
@@ -231,33 +267,26 @@ export class WorkbenchOverviewComponent {
     if (this.refreshHandle) return;
     this.refreshHandle = setTimeout(() => {
       this.refreshHandle = null;
-      this.load(this.projectName(), false);
+      this.load(this.catalogueProject(), false);
     }, 80);
   }
-  private load(projectName: string | null, clear: boolean): void {
+  private load(projectName: string | null, clear: boolean, refresh = false): void {
     const generation = ++this.requestGeneration;
     this.loading.set(true);
     this.error.set(false);
     if (clear) {
-      this.overview.set(null);
-      this.referenceStatusesByItem.set(new Map());
-      this.referenceStatusesLoading.set(false);
-      this.productStatesByItem.set(new Map());
+      this.projectOverview.set(null);
     }
-    this.docs.getWorkbenchOverview(projectName).subscribe({
+    this.docs.getWorkbenchOverview(projectName, { refresh }).subscribe({
       next: overview => {
         if (generation !== this.requestGeneration) return;
-        this.overview.set(overview);
+        if (projectName) this.projectOverview.set(overview);
         this.loading.set(false);
-        this.hydrateReferenceStatuses(overview, generation);
-        this.hydrateProductStates(overview, generation);
       },
       error: () => {
         if (generation !== this.requestGeneration) return;
         this.error.set(true);
         this.loading.set(false);
-        this.referenceStatusesByItem.set(new Map());
-        this.referenceStatusesLoading.set(false);
       },
     });
   }
@@ -274,7 +303,7 @@ export class WorkbenchOverviewComponent {
     for (const [project, ids] of idsByProject) {
       this.productStates.read(project, { documents: ids }).subscribe({
         next: response => {
-          if (generation !== this.requestGeneration) return;
+          if (generation !== this.metadataGeneration) return;
           this.productStatesByItem.update(current => {
             const next = new Map(current);
             for (const entry of response.documents ?? []) {
@@ -317,7 +346,7 @@ export class WorkbenchOverviewComponent {
     this.referenceStatusesLoading.set(true);
     this.tasks.getReferenceStatuses(allKeys).subscribe({
       next: statuses => {
-        if (generation !== this.requestGeneration) return;
+        if (generation !== this.metadataGeneration) return;
         const byKey = new Map(
           statuses.map(status => [normalizeKey(status.key), status] as const),
         );
@@ -325,7 +354,7 @@ export class WorkbenchOverviewComponent {
         this.referenceStatusesLoading.set(false);
       },
       error: () => {
-        if (generation !== this.requestGeneration) return;
+        if (generation !== this.metadataGeneration) return;
         this.referenceStatusesLoading.set(false);
       },
     });

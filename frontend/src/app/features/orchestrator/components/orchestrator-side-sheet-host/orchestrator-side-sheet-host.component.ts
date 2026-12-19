@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, input, output } from '@angular/core
 import type { WatchPathEntry } from '../../../../models/task.model';
 import type { PageContext } from '../../../../models/page-context.model';
 import type { ComposerLocationContext } from '../../composer-location-context';
+import type { ChatSessionRow } from '../../state/chat-session-list';
 import { OrchestratorSideSheetComponent } from '../orchestrator-side-sheet/orchestrator-side-sheet.component';
 
 /** Keeps the projected shell slot while the chat implementation loads on first open. */
@@ -15,6 +16,7 @@ import { OrchestratorSideSheetComponent } from '../orchestrator-side-sheet/orche
 })
 export class OrchestratorSideSheetHostComponent {
   readonly open = input(false);
+  readonly thread = input<ChatSessionRow | null>();
   readonly legacy = input(false);
   readonly projects = input<string[]>([]);
   readonly preferredProject = input<string | null>(null);

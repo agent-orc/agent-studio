@@ -258,7 +258,10 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
         // AGT-4919 adds the lease-scoped team member history route on Continue.
         // AGT-5004 adds the streamed chat turn start and stop for the project,
         // task and workbench contexts on Chat; reading turn events stays unmarked.
-        Assert.Equal(191, routes.Count);
+        // AGT-5008 adds proposal approval for the same three contexts on Start.
+        // Draft Dossier deletion also goes through Start before the managed write.
+        // Recipient previews use the same Chat admission as a streamed turn.
+        Assert.Equal(198, routes.Count);
         foreach (var (method, admissionPath) in new[]
         {
             ("GET", ExecutionAdmissionPath.Preview),
@@ -351,7 +354,13 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             ("/api/runner/team-members/history", ExecutionAdmissionPath.Continue),
             ("/api/v1/one-shot-jobs", ExecutionAdmissionPath.Start),
             ("/api/v1/one-shot-jobs/claim", ExecutionAdmissionPath.Claim),
-            ("/api/v1/one-shot-jobs/complete", ExecutionAdmissionPath.Continue)
+            ("/api/v1/one-shot-jobs/complete", ExecutionAdmissionPath.Continue),
+            ("/api/runner/project:{projectId}/orchestrator-chat/recipient", ExecutionAdmissionPath.Chat),
+            ("/api/runner/task:{projectId}/{taskKey}/orchestrator-chat/recipient", ExecutionAdmissionPath.Chat),
+            ("/api/runner/workbench:{projectId}/{workbenchKey}/orchestrator-chat/recipient", ExecutionAdmissionPath.Chat),
+            ("/api/runner/project:{projectId}/orchestrator-chat/proposals/{proposalId}/approve", ExecutionAdmissionPath.Start),
+            ("/api/runner/task:{projectId}/{scopeKey}/orchestrator-chat/proposals/{proposalId}/approve", ExecutionAdmissionPath.Start),
+            ("/api/runner/workbench:{projectId}/{scopeKey}/orchestrator-chat/proposals/{proposalId}/approve", ExecutionAdmissionPath.Start),
         })
         {
             var route = Assert.Single(routes, candidate =>
@@ -371,6 +380,7 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
         Assert.Contains("PUT", receiptRoute.Metadata.GetMetadata<IHttpMethodMetadata>()!.HttpMethods);
         foreach (var (routePath, method, admissionPath) in new[]
         {
+            ("/api/projects/{projectName}/dossiers/{id}", "DELETE", ExecutionAdmissionPath.Start),
             ("/api/projects/{projectName}/run-target-domain-suffixes", "PUT", ExecutionAdmissionPath.Start),
             ("/api/deploy/run-targets/{hostId}/desired-state", "GET", ExecutionAdmissionPath.Claim),
             ("/api/deploy/run-targets/{hostId}/observed-state", "POST", ExecutionAdmissionPath.PostStep),
@@ -400,10 +410,10 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             new Dictionary<ExecutionAdmissionPath, int>
             {
                 [ExecutionAdmissionPath.Claim] = 15,
-                [ExecutionAdmissionPath.Start] = 45,
+                [ExecutionAdmissionPath.Start] = 49,
                 [ExecutionAdmissionPath.Continue] = 44,
                 [ExecutionAdmissionPath.Review] = 11,
-                [ExecutionAdmissionPath.Chat] = 15,
+                [ExecutionAdmissionPath.Chat] = 18,
                 [ExecutionAdmissionPath.Preview] = 34,
                 [ExecutionAdmissionPath.PostStep] = 27,
             },

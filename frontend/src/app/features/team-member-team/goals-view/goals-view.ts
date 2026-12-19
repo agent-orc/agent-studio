@@ -1,4 +1,10 @@
-import { RelatedLayoutComponent } from '../../focus-graph/related-layout/related-layout';
+import { FocusGraphComponent, FocusGraphService } from '../../focus-graph';
+import { OfflineBannerComponent } from '../../../components/offline-banner/offline-banner.component';
+import { type GraphOptions } from '../../../core/navigation/graph-route-options';
+import { PaneTabsComponent } from '@studio/ui/components/pane-tabs/pane-tabs.component';
+import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { catchError, from, map, mergeMap, of } from 'rxjs';
+import { goalRelations, type GoalRelations } from './goal-relations';
 import { NgTemplateOutlet } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, afterRenderEffect, computed, effect, ElementRef, inject, input, signal, untracked } from '@angular/core';
@@ -6,18 +12,20 @@ import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/in
 import type { RegistryWorkspaceListItem } from '../../../models/task.model';
 import { AuthService } from '../../../services/auth.service';
 import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
+import { ProjectGoalsService } from '../../../services/project-goals.service';
 import { GoalCardComponent } from '../goal-card/goal-card';
 import { VersionHistoryComponent } from '../../decision-records/version-history/version-history.component';
-import { GoalDocument, GoalList, GoalView, sortGuardrails, sortOutcomes } from './goals.model';
+import { GoalDocument, GoalList, GoalView, goalStateLabel, goalStateTone, groupGoalStates, healthLabel, healthTone, teamMemberLabel, sortGuardrails, sortOutcomes } from './goals.model';
 import { ChangePreviewComponent } from '../../change-impact/change-preview/change-preview.component';
 import { changePreviewHeaders, type ChangePreviewRequest } from '../../change-impact/change-impact.model';
 
 /**
- * Goals page of one project: Guardrails by rank beside Outcomes.
+ * Goals, their linked work, and lifecycle states for one project.
  * `projectId` may be a registry id, display name or short code; a project
  * missing from the workspace list still loads, the server resolves it.
  */
-@Component({ selector: 'app-goals-view', standalone: true, imports: [RelatedLayoutComponent, GoalCardComponent, LoadingSurfaceComponent, NgTemplateOutlet, VersionHistoryComponent, ChangePreviewComponent],
+@Component({ selector: 'app-goals-view', standalone: true, imports: [FocusGraphComponent, GoalCardComponent, LoadingSurfaceComponent, NgTemplateOutlet,
+    OfflineBannerComponent, PaneTabsComponent, StatusIndicatorComponent, VersionHistoryComponent, ChangePreviewComponent],
   templateUrl: './goals-view.html', styleUrl: './goals-view.scss', changeDetection: ChangeDetectionStrategy.OnPush })
 export class GoalsViewComponent {
   readonly projectId = input.required<string>();
@@ -25,6 +33,7 @@ export class GoalsViewComponent {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   readonly workspaces = input<readonly RegistryWorkspaceListItem[]>([]);
   private readonly http = inject(HttpClient);
+  private readonly projectGoals = inject(ProjectGoalsService);
   private readonly auth = inject(AuthService);
   readonly isOwner = computed(() => this.auth.status()?.user?.role === 'owner');
   readonly reviewing = signal<string | null>(null);
@@ -42,30 +51,80 @@ export class GoalsViewComponent {
     return this.workspaces().flatMap(workspace => workspace.projects)
       .find(project => project.id === id || project.displayName === id || project.shortCode === id) ?? null;
   });
-  readonly projectName = computed(() => this.list()?.projectName ?? this.project()?.displayName ?? this.projectId());
+  readonly projectName = computed(() => {
+    const name = this.list()?.projectName;
+    return this.project()?.displayName ?? (name && !/^PROJ-\d+$/i.test(name) ? name : null);
+  });
+  readonly activeTab = signal('lineage');
+  readonly viewTabs = computed(() => [
+    { id: 'lineage', label: 'Goals, decisions and cards', badge: this.list()?.items.length },
+    { id: 'canvas', label: 'System Canvas' },
+    { id: 'board', label: 'Goal board' },
+  ]);
+  readonly canvasOptions = signal<GraphOptions>({});
+  readonly graph = inject(FocusGraphService);
+  readonly links = signal<ReadonlyMap<string, GoalRelations | null>>(new Map());
+  readonly goalStateLabel = goalStateLabel;
+  readonly goalStateTone = goalStateTone;
+  readonly healthLabel = healthLabel;
+  readonly healthTone = healthTone;
+  readonly teamMemberLabel = teamMemberLabel;
   readonly guardrails = computed(() => sortGuardrails(this.list()?.items ?? []));
   readonly outcomes = computed(() => sortOutcomes(this.list()?.items ?? []));
-  readonly focusedGoal = computed(() => this.list()?.items.find(goal => goal.key === this.goalKey()) ?? null);
+  readonly goals = computed(() => [...this.guardrails(), ...this.outcomes()]);
+  readonly lanes = computed(() => [
+    { id: 'guardrails', label: 'Guardrails', order: 'Ordered by rank within each state.', goals: this.guardrails() },
+    { id: 'outcomes', label: 'Outcomes', order: 'Ordered by key within each state.', goals: this.outcomes() },
+  ].map(lane => ({ ...lane, states: groupGoalStates(lane.goals) })));
+  readonly selectedKey = signal<string | null>(null);
+  readonly selectedGoal = computed(() => this.goals().find(goal => goal.key === this.selectedKey()) ?? this.goals()[0]);
+  private readonly linkRetry = signal(0);
   readonly invalid = computed(() => this.list()?.invalid ?? []);
   private request = 0;
 
   constructor() {
+    effect(() => {
+      const project = this.projectId();
+      untracked(() => {
+        this.list.set(null);
+        this.review(null);
+        this.load(project);
+      });
+    });
+    effect(() => {
+      this.projectId();
+      const key = this.goalKey();
+      this.selectedKey.set(key);
+      this.activeTab.set('lineage');
+      this.canvasOptions.set({});
+    });
+    effect(onCleanup => {
+      const project = this.projectId();
+      const list = this.list();
+      this.linkRetry();
+      this.links.set(new Map());
+      if (!list?.items.length) return;
+      const sub = from(list.items).pipe(
+        mergeMap(goal => this.graph.read(project, {
+          focus: `goal:${goal.key}`, depth: '2', types: 'document,decision,card,report',
+          relations: 'serves,uses as criterion,contains,shapes,measures',
+        }, true).pipe(map(graph => ({ key: goal.key, links: goalRelations(graph) })),
+          catchError(() => of({ key: goal.key, links: null }))), 4),
+      ).subscribe(({ key, links }) => this.links.update(current => new Map(current).set(key, links)));
+      onCleanup(() => sub.unsubscribe());
+    });
     afterRenderEffect(() => {
       const key = this.goalKey();
       if (key && this.list()) {
         this.host.nativeElement.querySelector<HTMLElement>(`#goal-title-${CSS.escape(key)}`)?.focus();
       }
     });
-    effect(() => {
-      const project = this.projectId();
-      untracked(() => { this.reviewing.set(null); this.load(project); });
-    });
   }
 
   load(project = this.projectId()): void {
     const request = ++this.request;
     this.loading.set(true); this.error.set('');
-    this.http.get<GoalList>(`/api/projects/${encodeURIComponent(project)}/goals`).subscribe({
+    this.projectGoals.list(project).subscribe({
       next: list => { if (request !== this.request) return; this.list.set(list); this.loading.set(false); },
       error: () => {
         if (request !== this.request) return;
@@ -74,13 +133,36 @@ export class GoalsViewComponent {
     });
   }
 
+  changeTab(tab: string): void {
+    const goal = this.selectedGoal();
+    if (tab === 'canvas' && goal && !this.canvasOptions().focus) {
+      this.traceGoal(goal.key);
+    } else {
+      this.activeTab.set(tab);
+    }
+  }
+
+  retryLinks(): void { this.linkRetry.update(value => value + 1); }
+
+  selectGoal(key: string): void {
+    this.review(null);
+    this.selectedKey.set(key);
+  }
+
+  traceGoal(key: string): void {
+    this.canvasOptions.set({ focus: `goal:${key}` });
+    this.activeTab.set('canvas');
+  }
+
   openGoal(key: string): void {
+    this.selectGoal(key);
+    this.activeTab.set('lineage');
     this.tabs.open({ kind: 'team', teamMemberId: `goals:${this.projectId()}`, goalKey: key,
       workspaceId: this.project()?.workspaceId });
   }
 
   showInGraph(key: string): void {
-    this.tabs.open({ kind: 'graph', projectName: this.project()?.displayName ?? this.projectName(),
+    this.tabs.open({ kind: 'graph', projectName: this.projectName() ?? this.projectId(),
       options: { focus: `goal:${key}` } });
   }
 
@@ -127,7 +209,7 @@ export class GoalsViewComponent {
   }
 
   openDocument(doc: GoalDocument): void {
-    this.tabs.open({ kind: 'workbench', projectName: this.projectName(), projectId: this.project()?.id,
+    this.tabs.open({ kind: 'workbench', projectName: this.projectName() ?? this.projectId(), projectId: this.project()?.id,
       workbenchId: doc.id, title: doc.title, key: doc.key ?? undefined });
   }
 }

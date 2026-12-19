@@ -1,8 +1,6 @@
-using System.Diagnostics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using AgentStudio.CliHosting;
-using AgentStudio.Security;
 
 namespace AgentStudio.Cli;
 
@@ -996,235 +994,42 @@ internal static class BuiltInCliBehaviors
     // Antigravity / Gemini
     // ════════════════════════════════════════════════════════════════════
 
+    private static readonly AgyOutputRenderer AgyRenderer = new();
+
     internal static CliBehavior Antigravity() => new CliBehavior
     {
         CliType = CliTypes.Gemini,
+        EmitsSessionId = true,
         GetCliPath = ctx => ctx.CliPathOverride
                             ?? ctx.Configuration["AntigravityCli:Path"]
-                            ?? ctx.Configuration["GeminiCli:Path"]
-                            ?? "agentapi",
+                            ?? "agy",
         IsCompatibleSessionName = (ctx, sessionName)
-            => !string.IsNullOrWhiteSpace(sessionName) && GeminiUuidRegex.IsMatch(sessionName),
-        MapLineToRunEvents = (ctx, jobKey, line) =>
-        {
-            if (line.Stream != "stdout") return Array.Empty<CliRunEvent>();
-            return GeminiEventAdapter.Map(line.Text, jobKey);
-        },
-        OnOutputLine = (ctx, info, line) => GeminiCaptureSessionId(ctx, info, line),
-        TransformReadLine = (ctx, raw) => GeminiRenderLine(raw),
-        TestCliPath = (ctx, path) => GeminiProbeCliPath(ctx, path),
-        GetModelCatalog = (ctx, force, ct) => GeminiGetModelCatalog(),
+            => sessionName is { Length: 36 } && Guid.TryParseExact(sessionName, "D", out _),
+        TransformReadLine = (_, raw) => AgyRenderer.Render(raw),
+        TestCliPath = AgyProbeCliPath,
     };
 
-    private static readonly Regex GeminiUuidRegex =
-        new(@"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
-            RegexOptions.Compiled);
+    internal const string AgyNotFound = "agy not found";
 
-    private static readonly Regex GeminiSessionInitRegex = new(
-        @"●\s*Session init\s+(?<uuid>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})",
-        RegexOptions.Compiled);
+    internal static bool IsRetiredGoogleCliPath(string path)
+        => Path.GetFileNameWithoutExtension(path.Replace('\\', '/')).ToLowerInvariant()
+            is "agentapi" or "gemini";
 
-    private static void GeminiCaptureSessionId(GenericCliExecutionService ctx, GenericCliExecutionService.ProcInfo info, CliOutputLine line)
+    private static readonly Regex AgyVersionPattern = new(
+        @"^(?:(?:agy|Antigravity)(?: CLI)?(?: version)?\s+)?v?(?<version>\d+\.\d+\.\d+(?:[-+][\w.+-]+)?)$",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static (bool Available, string? Version, string Path) AgyProbeCliPath(
+        GenericCliExecutionService ctx, string? path)
     {
-        if (info.CapturedSessionId != null) return;
-        if (line.Text == null) return;
-        var m = GeminiSessionInitRegex.Match(line.Text);
-        if (!m.Success) return;
+        var candidate = path?.Trim() ?? ctx.GetCliPath();
+        if (IsRetiredGoogleCliPath(candidate))
+            return (false, null, candidate);
 
-        info.CapturedSessionId = m.Groups["uuid"].Value;
-        info.SessionName ??= info.CapturedSessionId;
-        ctx.Logger.LogInformation("Captured Antigravity session id {Id}", info.CapturedSessionId);
-    }
-
-    private static IEnumerable<CliOutputLine> GeminiRenderLine(CliOutputLine raw)
-    {
-        if (raw.Stream != "stdout" || string.IsNullOrWhiteSpace(raw.Text) || raw.Text[0] != '{')
-        {
-            yield return raw;
-            yield break;
-        }
-
-        JsonDocument? doc = null;
-        try { doc = JsonDocument.Parse(raw.Text); } catch (Exception __ex) { SilentCatch.Note(__ex, "BuiltInCliBehaviors.Antigravity:render"); }
-        if (doc == null) { yield return raw; yield break; }
-
-        using var _ = doc;
-        var root = doc.RootElement;
-        if (root.ValueKind != JsonValueKind.Object) { yield return raw; yield break; }
-
-        var cid = GeminiTryFindConversationId(root);
-        if (!string.IsNullOrEmpty(cid))
-        {
-            yield return raw with { Text = $"● Session init {cid} (gemini-3)".TrimEnd() };
-        }
-
-        var type = root.TryGetProperty("type", out var t) ? t.GetString() : null;
-        if (type != null)
-        {
-            switch (type)
-            {
-                case "message":
-                    var role = root.TryGetProperty("role", out var r) ? r.GetString() : null;
-                    if (role != "user")
-                    {
-                        var content = root.TryGetProperty("content", out var c) ? c.GetString() ?? "" : "";
-                        if (!string.IsNullOrEmpty(content))
-                        {
-                            foreach (var line in GeminiSplitLines(content))
-                                yield return raw with { Text = line };
-                        }
-                    }
-                    yield break;
-                case "tool_call":
-                case "tool_use":
-                    var name = root.TryGetProperty("tool_name", out var tn) ? tn.GetString() ?? "Tool"
-                             : root.TryGetProperty("name",      out var n)  ? n.GetString()  ?? "Tool"
-                             : "Tool";
-                    var args = root.TryGetProperty("parameters", out var p) ? p
-                             : root.TryGetProperty("input",      out var i) ? i
-                             : root.TryGetProperty("args",       out var a) ? a : default;
-                    yield return raw with { Text = GeminiFormatToolUse(name, args) };
-                    yield break;
-                case "tool_result":
-                    var status = root.TryGetProperty("status", out var st) ? st.GetString() : null;
-                    if (status != null && status != "success")
-                        yield return raw with { Text = $"  tool_result: {status}" };
-                    yield break;
-                case "result":
-                    var resStatus = root.TryGetProperty("status", out var rest) ? rest.GetString() : "result";
-                    yield return raw with { Text = $"● Result {resStatus}" };
-                    yield break;
-            }
-        }
-
-        if (root.TryGetProperty("response", out var resp))
-        {
-            var text = resp.TryGetProperty("text", out var tx) ? tx.GetString() : null;
-            if (text == null && resp.TryGetProperty("content", out var cn)) text = cn.GetString();
-            if (text != null)
-            {
-                foreach (var line in GeminiSplitLines(text))
-                    yield return raw with { Text = line };
-                yield break;
-            }
-        }
-
-        yield return raw;
-    }
-
-    private static string? GeminiTryFindConversationId(JsonElement element)
-    {
-        if (element.ValueKind == JsonValueKind.Object)
-        {
-            foreach (var prop in element.EnumerateObject())
-            {
-                if (prop.Value.ValueKind == JsonValueKind.String)
-                {
-                    if (prop.Name == "conversationId" || prop.Name == "conversation_id")
-                    {
-                        return prop.Value.GetString();
-                    }
-                    if (prop.Name == "id" && (element.TryGetProperty("conversationMetadata", out _) || element.TryGetProperty("metadata", out _)))
-                    {
-                        return prop.Value.GetString();
-                    }
-                }
-                var sub = GeminiTryFindConversationId(prop.Value);
-                if (sub != null) return sub;
-            }
-        }
-        else if (element.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var subEl in element.EnumerateArray())
-            {
-                var sub = GeminiTryFindConversationId(subEl);
-                if (sub != null) return sub;
-            }
-        }
-        return null;
-    }
-
-    private static string GeminiFormatToolUse(string name, JsonElement input)
-    {
-        string Get(string key) =>
-            input.ValueKind == JsonValueKind.Object && input.TryGetProperty(key, out var v) ? v.ToString() : "";
-
-        return name switch
-        {
-            "read_file"     or "ReadFile"     => $"● Read {Get("absolute_path")}{Get("path")}".TrimEnd(),
-            "write_file"    or "WriteFile"    => $"● Write {Get("absolute_path")}{Get("path")}".TrimEnd(),
-            "edit"          or "Edit"
-                            or "replace"      => $"● Edit {Get("file_path")}{Get("path")}".TrimEnd(),
-            "glob"          or "Glob"         => $"● Search glob {Get("pattern")}".TrimEnd(),
-            "search_file_content"
-                            or "Grep"         => $"● Search {Get("pattern")}".TrimEnd(),
-            "run_shell_command"
-                            or "Shell"
-                            or "Bash"         => $"● Run {GeminiTrimSingleLine(Get("command"))}".TrimEnd(),
-            "web_fetch"     or "WebFetch"     => $"● Fetch {Get("url")}".TrimEnd(),
-            "google_web_search"
-                            or "WebSearch"    => $"● Search web {Get("query")}".TrimEnd(),
-            _                                  => $"● {name}"
-        };
-    }
-
-    private static IEnumerable<string> GeminiSplitLines(string text)
-    {
-        if (string.IsNullOrEmpty(text)) yield break;
-        foreach (var line in text.Replace("\r\n", "\n").Split('\n'))
-            yield return line;
-    }
-
-    private static string GeminiTrimSingleLine(string s) =>
-        s.Replace('\n', ' ').Replace('\r', ' ').Trim() is { } t && t.Length > 200 ? t[..200] + "…" : s.Trim();
-
-    private static (bool Available, string? Version, string Path) GeminiProbeCliPath(GenericCliExecutionService ctx, string? path)
-    {
-        var testPath = GenericCliExecutionService.ResolveExecutable(path?.Trim() ?? ctx.GetCliPath());
-        try
-        {
-            using var proc = new Process();
-            proc.StartInfo = new ProcessStartInfo
-            {
-                FileName = testPath,
-                Arguments = "--version",
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-            HostCliSpawnGuard.Validate(proc.StartInfo, !SecurityProfiles.IsLocal(ctx.Configuration));
-            proc.Start();
-            var rawOutput = proc.StandardOutput.ReadToEnd().Trim();
-            var rawError = proc.StandardError.ReadToEnd().Trim();
-            proc.WaitForExit(5000);
-
-            var isAvailable = proc.ExitCode == 0
-                || rawOutput.Contains("unknown command: --version")
-                || rawError.Contains("unknown command: --version")
-                || rawOutput.Contains("Usage: agentapi");
-            return (isAvailable, "1.0.0", testPath);
-        }
-        catch (Exception ex)
-        {
-            ctx.Logger.LogDebug(ex, "Antigravity CLI not available at path '{Path}'", testPath);
-            return (false, null, testPath);
-        }
-    }
-
-    private static Task<CliModelCatalog> GeminiGetModelCatalog()
-    {
-        var models = new List<CliModelInfo>
-        {
-            new() { Id = "flash",      Label = "Gemini Flash (Default)", Vendor = "google", IsDefault = true },
-            new() { Id = "pro",        Label = "Gemini Pro",             Vendor = "google" },
-            new() { Id = "flash_lite", Label = "Gemini Flash-Lite",      Vendor = "google" }
-        };
-        return Task.FromResult(new CliModelCatalog
-        {
-            Models = models,
-            Source = "hardcoded",
-            FetchedAt = DateTime.UtcNow
-        });
+        var (available, output, resolvedPath) = ctx.DefaultTestCliPath(candidate, provider: CliTypes.Gemini);
+        var match = AgyVersionPattern.Match(output ?? string.Empty);
+        return available && match.Success
+            ? (true, match.Groups["version"].Value, resolvedPath)
+            : (false, null, resolvedPath);
     }
 }

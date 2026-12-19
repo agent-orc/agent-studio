@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
+import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
 import { mkdirSync } from 'fs';
 import * as path from 'path';
 import { api } from '../helpers/api';
@@ -107,6 +108,7 @@ async function bootBoard(page: Page, viewport: { width: number; height: number }
   await page.route('**/api/cli/quota**', (route) => json(route, { at: '2026-11-15T09:30:00.000Z', ttlSeconds: 600, snapshots: [] }));
   await page.route('**/api/runner/orchestrator-feed**', (route) => json(route, { entries: [], generatedAtUtc: '2026-11-15T09:30:00.000Z' }));
   await page.route(/\/api\/v1\/studio\/runner\/status(\?|$)/, (route) => json(route, { projects: {} }));
+  await page.route(/\/api\/projects\/[^/]+\/milestones(\?|$)/, route => json(route, fixtureMilestoneList([])));
   await page.route('**/api/workbenches**', route => json(route, { items: [], count: 0, includesHistory: false }));
   await page.route('**/api/usage/cockpit**', route => json(route, { workspaceId: 'ws-default', clis: [], cost: null }));
   await page.route('**/api/v1/management/credential-inventory**', route => json(route, { items: [] }));
@@ -171,16 +173,19 @@ test.describe('Phone shell gives the content the screen (AGT-3836)', () => {
       expect(card!.y, 'first card top').toBeGreaterThan(0);
       expect(card!.y + Math.min(card!.height, 48), 'first card sits above the status bar').toBeLessThanOrEqual(statusbar!.y);
 
-      // Area and Tag share one row.
+      // Area and Tag share a row inside the filters.
+      const filters = page.getByTestId('studio-board-filters-toggle');
+      await filters.click();
       const [area, tag] = await Promise.all([
         page.getByTestId('shared-area-filter').first().boundingBox(),
         page.getByTestId('shared-facet-filter').first().boundingBox(),
       ]);
       expect(Math.abs(area!.y - tag!.y), 'Area and Tag on one row').toBeLessThanOrEqual(1);
+      await filters.click();
 
       // The view bar names the board in full and keeps every action on screen.
       const viewbar = page.getByTestId('studio-viewbar');
-      await expect(viewTitle(page)).toContainText('Board');
+      await expect(viewTitle(page)).toHaveText('Taskboard');
       expect(await clippedLabels(viewTitle(page))).toEqual([]);
       await expectControlsOnScreen(viewbar, PHONE.width, `${theme} view bar`);
       const [bar, addTask] = await Promise.all([

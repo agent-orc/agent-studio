@@ -8,14 +8,21 @@ public static class ProjectAffectedVerifyPlanner
     public static StagedVerifyPlan? TryPlan(string repositoryPath, VerifyPlan plan,
         IReadOnlyList<string>? paths, string? lane, string? level)
     {
+        var selection = TryPlanCore(repositoryPath, plan, paths, lane, level);
+        return selection is null ? null : HostStartGateCheck.Apply(repositoryPath, plan, selection, paths);
+    }
+
+    private static StagedVerifyPlan? TryPlanCore(string repositoryPath, VerifyPlan plan,
+        IReadOnlyList<string>? paths, string? lane, string? level)
+    {
         var read = ProjectDefinitionReader.ReadWorkspace(repositoryPath);
         if (!read.IsValid || read.Definition is not { TestSelection.Count: > 0 } definition
             || plan.Source != VerifyPlan.SourceProjectDefinition) return null;
         if (level == TestExecutionLevels.Continuous) return null;
         if (level == TestExecutionLevels.BatchPreCheck)
         {
-            var affected = TryPlan(repositoryPath, plan, paths, lane, TestExecutionLevels.WorkPackage)!;
-            var bounded = BatchPreCheckPlanner.Plan(repositoryPath, plan with { Commands = affected.Commands }, paths ?? [], lane);
+            var affected = TryPlanCore(repositoryPath, plan, paths, lane, TestExecutionLevels.WorkPackage)!;
+            var bounded = BatchPreCheckPlanner.PlanCore(repositoryPath, plan with { Commands = affected.Commands }, paths ?? [], lane);
             var precheckCommands = (bounded.Commands.Count == 0 ? affected.Commands : bounded.Commands)
                 .Select(command => command.TestScope == TestExecutionLevels.BatchPreCheck
                     ? command with { TestScope = GuardFirstGatePlan.GuardScope } : command).ToArray();

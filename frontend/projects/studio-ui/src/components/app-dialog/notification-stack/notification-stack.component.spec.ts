@@ -108,6 +108,8 @@ describe('NotificationStackComponent — below-toolbar dock (AGT-3873)', () => {
     expect(toolbarDockTop(root(rect(44, 80), rect(88, 750)), 900)).toBe(88);
     expect(toolbarDockTop(root(rect(44, 80), rect(-200, -100)), 900)).toBe(88);
     expect(toolbarDockTop(root(null, null), 900)).toBeNull();
+    // A header scrolled out of view docks the toast at the top (AGT-5021).
+    expect(toolbarDockTop(root(rect(-120, -20), null), 900)).toBe(8);
   });
 
   it('docks below the open override form, which opens under the toolbar action', () => {

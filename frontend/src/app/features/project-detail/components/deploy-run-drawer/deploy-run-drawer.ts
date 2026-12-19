@@ -68,7 +68,9 @@ export class DeployRunDrawerComponent {
   readonly approval = computed<{ tone: StatusTone; label: string }>(() => {
     const run = this.run();
     if (run.approvedBy) return { tone: 'success', label: `Approved by ${principalName(this.clients, run.approvedBy)}` };
-    if (run.state === 'awaiting-approval') return { tone: 'warning', label: 'Waiting for an Owner or Maintainer' };
+    if (run.automaticApproval) return { tone: 'success', label: 'Automatic' };
+    if (run.state === 'awaiting-approval') return { tone: 'warning',
+      label: run.approvalRequest ? 'Waiting for the Owner' : 'Waiting for an Owner or Maintainer' };
     return { tone: 'neutral', label: run.steps.some(step => step.name === 'approval') ? 'Not approved' : 'Not required' };
   });
   readonly actions = computed(() => runActions(this.run().state).map(kind => ({ kind, label: ACTION_LABEL[kind] })));

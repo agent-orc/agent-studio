@@ -1,0 +1,1039 @@
+<!doctype html>
+<html lang="en" data-document-pattern="concept">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agent-maintained views | Dossier</title>
+  <style data-article-template="v3">
+    /* Dossier document style v3 (AGT-4770, decision E9). Copy this block
+       verbatim; add page-specific CSS in a second <style> block after it.
+       Every component is shown in article-document-v3-example.html. */
+    :root {
+      color-scheme: light dark;
+      --article-paper: light-dark(#ffffff, #0b1430);
+      --article-band-soft: light-dark(#e8edfb, #16214a);
+      --article-surface: light-dark(#f4f6fd, #111b3d);
+      --article-surface-strong: light-dark(#dce3f7, #22305f);
+      --article-ink: light-dark(#14161c, #eef1fa);
+      --article-muted: light-dark(#4a5068, #b8c1dd);
+      --article-faint: light-dark(#555b73, #a3acca);
+      --article-line: light-dark(#c9d1ea, #2c3a6b);
+      --article-link: light-dark(#2546b8, #a9bcff);
+      --article-link-soft: light-dark(#dfe6fb, #1c2a5e);
+      --article-good: light-dark(#18753a, #6fcf8a);
+      --article-good-soft: light-dark(#e3f3e8, #12301f);
+      --article-warn: light-dark(#8b5a00, #f0c060);
+      --article-warn-soft: light-dark(#fbf0d9, #33290f);
+      --article-bad: light-dark(#b72f2f, #ff8f8f);
+      --article-bad-soft: light-dark(#fbe7e7, #3a1a22);
+      /* Header band: solid royal blue in both themes, white text only. */
+      --article-band: #2c50d0;
+      --article-on-band: #ffffff;
+      --article-on-band-muted: #dfe6fb;
+      /* Categorical colours. One meaning per colour per page; the caption
+         or legend names it. --cat-N-ink is the text colour inside a fill. */
+      --cat-1: #257de0; --cat-1-ink: #000000;
+      --cat-2: #f47230; --cat-2-ink: #14161c;
+      --cat-3: #00b894; --cat-3-ink: #14161c;
+      --cat-4: #f2a600; --cat-4-ink: #14161c;
+      --cat-5: #ee7fac; --cat-5-ink: #14161c;
+      --cat-6: #008a17; --cat-6-ink: #ffffff;
+      --cat-7: #7b5cd6; --cat-7-ink: #ffffff;
+      --cat-8: #8a93a5; --cat-8-ink: #14161c;
+      --article-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+      --article-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+      --article-wide: 1120px;
+      --article-measure: 72ch;
+      --article-gutter: max(20px, calc((100% - var(--article-wide)) / 2));
+    }
+
+    * { box-sizing: border-box; }
+    html { background: var(--article-paper); scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 16.5px/1.65 var(--article-sans);
+      text-rendering: optimizeLegibility;
+    }
+    a { color: var(--article-link); text-underline-offset: 0.16em; }
+    :focus-visible { outline: 2px solid var(--article-link); outline-offset: 3px; border-radius: 3px; }
+    code {
+      padding: 0.08em 0.34em;
+      border-radius: 4px;
+      background: var(--article-surface-strong);
+      font: 0.86em/1.5 var(--article-mono);
+      overflow-wrap: anywhere;
+    }
+    pre {
+      overflow-x: auto;
+      margin: 20px 0;
+      padding: 14px 16px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    pre code { padding: 0; background: transparent; }
+
+    /* Header band: finding, proposal, date and sources, key figures, jump bar. */
+    .doc-band {
+      padding: 52px var(--article-gutter) 22px;
+      background: var(--article-band);
+      color: var(--article-on-band);
+      print-color-adjust: exact;
+    }
+    .doc-band :focus-visible { outline-color: var(--article-on-band); }
+    .doc-band a { color: var(--article-on-band); }
+    .doc-band h1 {
+      max-width: 34ch;
+      margin: 0 0 16px;
+      font-size: clamp(1.75rem, 4vw, 2.75rem);
+      font-weight: 750;
+      line-height: 1.14;
+      letter-spacing: -0.02em;
+      text-wrap: balance;
+    }
+    .doc-band .lede { max-width: 74ch; margin: 0 0 14px; font-size: 1.1rem; line-height: 1.6; }
+    .doc-band .meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 20px;
+      margin: 0;
+      color: var(--article-on-band-muted);
+      font-size: 0.85rem;
+    }
+    .doc-band .meta b { color: var(--article-on-band); font-weight: 650; }
+    .figures {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+      gap: 18px 28px;
+      margin: 34px 0 30px;
+      padding: 0;
+      list-style: none;
+    }
+    .figure { margin: 0; padding-top: 10px; border-top: 1px solid var(--article-on-band); }
+    .figure b {
+      display: block;
+      font-size: clamp(1.9rem, 3.4vw, 2.6rem);
+      font-weight: 750;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
+    }
+    .figure span { display: block; margin-top: 6px; color: var(--article-on-band-muted); font-size: 0.85rem; line-height: 1.4; }
+    .jump {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 16px;
+      border-top: 1px solid color-mix(in srgb, var(--article-on-band) 30%, var(--article-band));
+    }
+    .jump a {
+      padding: 5px 13px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--article-on-band) 10%, var(--article-band));
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .jump a:hover { background: color-mix(in srgb, var(--article-on-band) 16%, var(--article-band)); text-decoration: underline; }
+
+    /* Sections run full width and alternate white and light blue. Prose keeps
+       a bounded measure; tables, charts, and figures use the wide column. */
+    main > section { padding: 52px var(--article-gutter) 56px; scroll-margin-top: 8px; }
+    main > section:nth-of-type(even) { background: var(--article-band-soft); }
+    main > section > :is(p, ul, ol, h2, h3, h4, blockquote, dl, .callout, .box) { max-width: var(--article-measure); }
+    h2, h3, h4 { text-wrap: balance; }
+    h2 { margin: 0 0 12px; font-size: 1.6rem; line-height: 1.25; letter-spacing: -0.01em; }
+    h3 { margin: 30px 0 8px; font-size: 1.12rem; line-height: 1.35; }
+    h4 { margin: 0 0 6px; font-size: 0.96rem; }
+    p { margin: 0 0 16px; }
+    p:last-child { margin-bottom: 0; }
+    ul, ol { margin: 0 0 16px; padding-left: 22px; }
+    li + li { margin-top: 5px; }
+    .section-lede { color: var(--article-muted); font-size: 1.06rem; }
+    .dim { color: var(--article-muted); }
+    figure { margin: 26px 0; }
+    figcaption { margin-top: 10px; color: var(--article-muted); font-size: 0.84rem; line-height: 1.5; max-width: var(--article-measure); }
+    figcaption b { color: var(--article-ink); }
+
+    /* Tables: right-aligned tabular numbers, an ID column, stacked on phones. */
+    table {
+      width: 100%;
+      margin: 20px 0 8px;
+      border-collapse: collapse;
+      background: var(--article-paper);
+      font-size: 0.9rem;
+      line-height: 1.45;
+    }
+    th, td { padding: 9px 12px; border-bottom: 1px solid var(--article-line); text-align: left; vertical-align: top; }
+    thead th { background: var(--article-surface-strong); font-size: 0.8rem; font-weight: 700; white-space: nowrap; }
+    tbody th { font-weight: 650; }
+    tbody tr:hover > :not(.heat) { background: var(--article-surface); }
+    caption { padding: 0 0 8px; color: var(--article-muted); font-size: 0.84rem; text-align: left; caption-side: top; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .id { width: 1%; color: var(--article-faint); font: 0.8rem/1.6 var(--article-mono); white-space: nowrap; }
+    tfoot td, tfoot th { border-bottom: 0; border-top: 2px solid var(--article-line); font-weight: 700; }
+
+    /* Categorical colour classes, shared by bars, legends, diagram nodes. */
+    .c1 { --c: var(--cat-1); --c-ink: var(--cat-1-ink); }
+    .c2 { --c: var(--cat-2); --c-ink: var(--cat-2-ink); }
+    .c3 { --c: var(--cat-3); --c-ink: var(--cat-3-ink); }
+    .c4 { --c: var(--cat-4); --c-ink: var(--cat-4-ink); }
+    .c5 { --c: var(--cat-5); --c-ink: var(--cat-5-ink); }
+    .c6 { --c: var(--cat-6); --c-ink: var(--cat-6-ink); }
+    .c7 { --c: var(--cat-7); --c-ink: var(--cat-7-ink); }
+    .c8 { --c: var(--cat-8); --c-ink: var(--cat-8-ink); }
+    .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 14px; padding: 0; list-style: none; font-size: 0.86rem; }
+    .legend li { margin: 0; transition: opacity 0.15s; }
+    .legend li::before {
+      content: "";
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      margin-right: 7px;
+      border-radius: 3px;
+      background: var(--c);
+      vertical-align: -1px;
+    }
+
+    /* Stacked bars: one row per subject, one flex segment per category. */
+    .chart { margin: 26px 0; }
+    .stack-rows { display: grid; gap: 8px; }
+    .stack-row {
+      display: grid;
+      grid-template-columns: minmax(5.5rem, 10rem) minmax(0, 1fr) 3.5rem;
+      gap: 12px;
+      align-items: center;
+    }
+    .stack-label { color: var(--article-muted); font-size: 0.86rem; line-height: 1.3; }
+    .stack-total { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+    .stack { display: flex; gap: 2px; height: 30px; overflow: hidden; border-radius: 5px; }
+    .seg {
+      display: flex;
+      flex: var(--n, 1) 1 0;
+      align-items: center;
+      justify-content: center;
+      min-width: 3px;
+      overflow: hidden;
+      background: var(--c);
+      color: var(--c-ink);
+      font-size: 0.8rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      transition: opacity 0.15s;
+    }
+    .chart:has(.c1:hover) :is(.seg, .legend li):not(.c1),
+    .chart:has(.c2:hover) :is(.seg, .legend li):not(.c2),
+    .chart:has(.c3:hover) :is(.seg, .legend li):not(.c3),
+    .chart:has(.c4:hover) :is(.seg, .legend li):not(.c4),
+    .chart:has(.c5:hover) :is(.seg, .legend li):not(.c5),
+    .chart:has(.c6:hover) :is(.seg, .legend li):not(.c6),
+    .chart:has(.c7:hover) :is(.seg, .legend li):not(.c7),
+    .chart:has(.c8:hover) :is(.seg, .legend li):not(.c8) { opacity: 0.28; }
+
+    /* Matrix tables: cell background is a colour-mix by value (--v: 0% to 100%). */
+    .matrix { --matrix-hue: var(--cat-1); }
+    .matrix td.heat { background: color-mix(in srgb, var(--matrix-hue) calc(var(--v, 0%) * 0.5), var(--article-paper)); font-weight: 600; }
+    .matrix tbody tr:hover > * { box-shadow: inset 0 -2px 0 var(--article-link); }
+    .ramp { display: flex; align-items: center; gap: 8px; color: var(--article-muted); font-size: 0.8rem; }
+    .ramp i {
+      display: block;
+      width: 120px;
+      height: 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 3px;
+      background: linear-gradient(to right, var(--article-paper), color-mix(in srgb, var(--matrix-hue, var(--cat-1)) 50%, var(--article-paper)));
+    }
+
+    /* Inline SVG diagrams: boxes, labelled arrows, hover highlighting. */
+    .diagram-wrap {
+      margin: 26px 0 0;
+      padding: 14px;
+      overflow-x: auto;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    svg.diagram { display: block; width: 100%; min-width: 600px; height: auto; font-family: var(--article-sans); }
+    /* An uncoloured node is neutral; a .cN class gives it a categorical meaning. */
+    .diagram .node rect { fill: color-mix(in srgb, var(--c, var(--article-faint)) 14%, var(--article-paper)); stroke: var(--c, var(--article-faint)); stroke-width: 1.5; }
+    .diagram .node text { fill: var(--article-ink); font-size: 14px; font-weight: 650; }
+    .diagram .node text.sub { fill: var(--article-muted); font-size: 12px; font-weight: 400; }
+    .diagram .edge path { fill: none; stroke: var(--article-faint); stroke-width: 1.6; }
+    .diagram .edge text { fill: var(--article-muted); font-size: 12px; paint-order: stroke; stroke: var(--article-paper); stroke-width: 4px; stroke-linejoin: round; }
+    .diagram .arrowhead { fill: var(--article-faint); }
+    .diagram :is(.node, .edge) { transition: opacity 0.15s; }
+    .diagram .node { cursor: default; outline: none; }
+    .diagram .node:is(:hover, :focus-visible) rect { stroke-width: 3; }
+    .diagram[data-focus] :is(.node, .edge):not(.is-lit) { opacity: 0.22; }
+    .diagram .edge.is-lit path { stroke: var(--article-ink); }
+
+    /* Callouts and boxes: tinted surfaces, never a coloured left edge. */
+    .box,
+    .callout {
+      margin: 22px 0;
+      padding: 18px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-surface);
+    }
+    .callout > h3:first-child, .box > h3:first-child { margin-top: 0; }
+    .box.accent,
+    .callout[data-tone="accent"] { border-color: color-mix(in srgb, var(--article-link) 35%, var(--article-line)); background: var(--article-link-soft); }
+    .box.good,
+    .callout[data-tone="good"] { border-color: color-mix(in srgb, var(--article-good) 35%, var(--article-line)); background: var(--article-good-soft); }
+    .box.warn,
+    .callout[data-tone="warn"] { border-color: color-mix(in srgb, var(--article-warn) 35%, var(--article-line)); background: var(--article-warn-soft); }
+    .box.bad,
+    .callout[data-tone="bad"] { border-color: color-mix(in srgb, var(--article-bad) 35%, var(--article-line)); background: var(--article-bad-soft); }
+    .badge {
+      display: inline-block;
+      padding: 1px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.74rem;
+      font-weight: 700;
+      line-height: 1.6;
+      vertical-align: 0.1em;
+      white-space: nowrap;
+    }
+    .badge.good { background: var(--article-good-soft); color: var(--article-good); }
+    .badge.warn { background: var(--article-warn-soft); color: var(--article-warn); }
+    .badge.bad { background: var(--article-bad-soft); color: var(--article-bad); }
+    .badge.accent { background: var(--article-link-soft); color: var(--article-link); }
+
+    /* Alternatives and evidence, shared with the v2 contracts. */
+    .variant-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; margin: 22px 0; }
+    .variant {
+      min-width: 0;
+      padding: 18px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .variant h3 { margin: 0 0 8px; }
+    .variant img,
+    .variant svg { display: block; width: 100%; height: auto; margin-top: 12px; }
+    [data-document-pattern="ui"] .variant-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .evidence-list { display: grid; gap: 10px; margin: 22px 0; max-width: 860px; }
+    .evidence {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 10px 14px;
+      align-items: start;
+      padding: 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      text-decoration: none;
+    }
+    a.evidence:hover { border-color: var(--article-link); background: var(--article-link-soft); }
+    .evidence-class {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.72rem;
+      font-weight: 750;
+      white-space: nowrap;
+    }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="observed"] { background: var(--article-good-soft); color: var(--article-good); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="inferred"] { background: var(--article-warn-soft); color: var(--article-warn); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="proposed"] { background: var(--article-link-soft); color: var(--article-link); }
+    .evidence b { display: block; margin-bottom: 2px; font-size: 0.92rem; }
+    .evidence small { display: block; color: var(--article-muted); font-size: 0.82rem; line-height: 1.45; }
+
+    /* Screenshot evidence figures (contract: article-document-authoring.md). */
+    .breakout,
+    .media-breakout { width: 100%; }
+    .evidence-figure { margin: 32px 0; }
+    .evidence-captures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 12px; }
+    .evidence-capture {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    .evidence-capture > img { display: block; width: 100%; height: auto; }
+    .capture-theme,
+    .figure-annotation {
+      position: absolute;
+      z-index: 1;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-surface);
+      color: var(--article-muted);
+      font-size: 0.7rem;
+      font-weight: 750;
+      line-height: 1.35;
+    }
+    .capture-theme { top: 10px; left: 10px; padding: 3px 8px; }
+    .figure-annotation {
+      right: 12px;
+      bottom: 12px;
+      max-width: min(28ch, calc(100% - 24px));
+      padding: 5px 10px;
+      border-color: color-mix(in srgb, var(--article-link) 45%, var(--article-line));
+      background: var(--article-link-soft);
+      color: var(--article-link);
+    }
+    .figure-claim { display: block; color: var(--article-ink); font-size: 0.86rem; }
+    .figure-as-of { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; color: var(--article-faint); font-size: 0.76rem; }
+
+    /* Decision points: the Studio viewer enhances data-decision-* markup. */
+    .decision {
+      max-width: 880px;
+      margin: 22px 0;
+      padding: 20px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .decision > h3 { margin: 0 0 6px; }
+    .decision label[data-option-id] {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      margin-top: 10px;
+      padding: 12px 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    .decision label[data-option-id]:has(input:checked) {
+      border-color: color-mix(in srgb, var(--article-link) 55%, var(--article-line));
+      background: var(--article-link-soft);
+    }
+    .decision label[data-option-id] input { margin-top: 0.3em; accent-color: var(--article-band); }
+    .decision .d { display: block; color: var(--article-muted); font-size: 0.9rem; }
+    .decision [data-comment] { margin-top: 12px; }
+    .decision textarea {
+      width: 100%;
+      min-height: 3.2em;
+      padding: 8px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 8px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: inherit;
+      font-size: 0.9rem;
+    }
+    .decision .decision-record { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--article-line); font-size: 0.92rem; }
+
+    .implementation-log { max-width: var(--article-measure); }
+    .implementation-log li span { display: block; color: var(--article-muted); font-size: 0.92rem; }
+
+    /* Optional clickable references: blocks with data-ref and a selection bar. */
+    [data-ref] { position: relative; border-radius: 10px; }
+    [data-ref].is-ref-selected { outline: 2px solid var(--article-link); outline-offset: 8px; }
+    .ref-toggle {
+      position: absolute;
+      top: 0;
+      right: 0;
+      z-index: 2;
+      padding: 2px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-muted);
+      font: 650 0.74rem/1.6 var(--article-sans);
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    [data-ref]:is(:hover, :focus-within) > .ref-toggle,
+    .ref-toggle[aria-pressed="true"] { opacity: 1; }
+    .ref-toggle[aria-pressed="true"] { border-color: var(--article-link); background: var(--article-link-soft); color: var(--article-link); }
+    .ref-bar {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      z-index: 10;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      align-items: center;
+      width: max-content;
+      max-width: calc(100% - 24px);
+      padding: 8px 10px 8px 16px;
+      border-radius: 16px;
+      background: var(--article-ink);
+      color: var(--article-paper);
+      box-shadow: 0 8px 28px rgb(0 0 0 / 0.28);
+      font-size: 0.86rem;
+      transform: translateX(-50%);
+    }
+    .ref-bar[hidden] { display: none; }
+    .ref-bar output { min-width: 0; max-width: 60ch; overflow-wrap: anywhere; user-select: all; }
+    .ref-bar button {
+      padding: 4px 12px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 650 0.8rem/1.5 var(--article-sans);
+      cursor: pointer;
+    }
+
+    @media (hover: none) {
+      .ref-toggle { opacity: 1; }
+    }
+
+    @media (max-width: 640px) {
+      body { font-size: 16px; }
+      .doc-band { padding-top: 34px; }
+      main > section { padding-top: 38px; padding-bottom: 42px; }
+      h2 { font-size: 1.4rem; }
+      .stack-row { grid-template-columns: minmax(0, 1fr) 3rem; }
+      .stack-label { grid-column: 1 / -1; }
+      .evidence { grid-template-columns: 1fr; }
+      .evidence-captures,
+      [data-document-pattern="ui"] .variant-grid { grid-template-columns: 1fr; }
+      /* Phone tables: each row becomes a block, labels come from the header. */
+      table:not(.keep-grid),
+      table:not(.keep-grid) :is(caption, thead, tbody, tfoot, tr, th, td) { display: block; }
+      table:not(.keep-grid) { background: transparent; }
+      table:not(.keep-grid) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      table:not(.keep-grid) tr { margin: 0 0 10px; padding: 6px 0; border: 1px solid var(--article-line); border-radius: 10px; background: var(--article-paper); }
+      table:not(.keep-grid) :is(td, th) { border: 0; padding: 4px 14px; text-align: left; white-space: normal; width: auto; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id) { display: grid; grid-template-columns: minmax(7em, 42%) minmax(0, 1fr); gap: 12px; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id)::before { content: attr(data-label); color: var(--article-faint); font: 600 0.8rem/1.6 var(--article-sans); }
+      table:not(.keep-grid) th[scope="row"] { padding-top: 6px; font-size: 0.98rem; }
+      table:not(.keep-grid) .num { text-align: right; }
+      table:not(.keep-grid) td.id { display: block; padding-bottom: 0; }
+      table:not(.keep-grid) td.id::before { content: none; }
+      table:not(.keep-grid) td.id:empty { display: none; }
+      table:not(.keep-grid) .num::before { text-align: left; }
+      table.keep-grid { display: block; overflow-x: auto; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *,
+      *::before,
+      *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; }
+    }
+
+    @media print {
+      .jump, .ref-toggle, .ref-bar { display: none !important; }
+      main > section { break-inside: avoid-page; }
+    }
+  </style>
+  <style>
+    /* Page-specific: comparison table cells keep badges on their own line. */
+    table.cmp td .badge { display: table; margin-bottom: 4px; }
+    table.cmp td { font-size: 0.86rem; }
+  </style>
+</head>
+<body data-ref-prefix="Regarding">
+<header class="doc-band" id="top">
+  <h1>A team member can keep a Studio view current if it writes only the arrangement and the assessment, while the Studio reads every fact and draws every control</h1>
+  <p class="lede">Proposal: try agent-maintained views as an alternative next to three fixed views, starting with the board's Delivery group. The team member that owns the subject writes a small layout over a closed catalogue of Studio blocks and a few assessment notes; the Studio reads the facts from its own APIs on every render, fills every number, and renders any action as its own control that the owner confirms. The fixed view stays the default until the measurement shows the alternative answers the page's question faster without wrong facts.</p>
+  <p class="meta"><span><b>Updated</b> <time datetime="2026-12-19">19 December 2026</time></span><span><b>Sources</b> AGT-4162 prototypes, backend and frontend code on develop at f93e3de589, example view in example/, arXiv 2508.19227v2, MCP Apps specification 2026-01-26</span><span><b>Status</b> decision-pending</span><span><b>Phase</b> decision-ready</span><span><b>Card</b> AGT-5157</span></p>
+  <ul class="figures" aria-label="Key figures">
+    <li class="figure"><b>2 of 2</b><span>AGT-4162 example view specifications rejected by their own validator since the AGT-4967 rename</span></li>
+    <li class="figure"><b>5 of 5</b><span>injected faults rejected by the example's validator, including a number typed by the model</span></li>
+    <li class="figure"><b>0</b><span>accessibility violations (axe, WCAG 2.2 AA rules) in 4 runs of the example, light and dark</span></li>
+    <li class="figure"><b>~5,200</b><span>tokens per assessment refresh of the example; a fact refresh costs none</span></li>
+    <li class="figure"><b>50.8 %</b><span>of 380 real-user comparisons preferred a generated interface, 41.1 % the chat (76 people)</span></li>
+  </ul>
+  <nav class="jump" aria-label="Sections">
+    <a href="#trial">Trial</a>
+    <a href="#alternatives">Alternatives</a>
+    <a href="#recommendation">Recommendation</a>
+    <a href="#authoring">Authoring</a>
+    <a href="#safety">Safety</a>
+    <a href="#switch">Switch</a>
+    <a href="#pilots">Pilots</a>
+    <a href="#example">Example</a>
+    <a href="#evidence">Evidence</a>
+    <a href="#open-decisions">Open decisions</a>
+    <a href="#implementation">Implementation</a>
+  </nav>
+</header>
+<main>
+  <section id="trial">
+    <h2>Trial</h2>
+    <p class="section-lede">On 19 December 2026 the owner asked to try views that agents create and keep current with skills, next to the existing views, as an alternative view. This page decides the shape of that trial; it builds nothing in the product.</p>
+    <p>Two things already work in a small form. The owner's local working apps, which the operator agent maintains, are one HTML file per topic with a JSON data block, an engine that renders tabs from it, galleries with numbered markers, copyable click references and a "synchronise the app" prompt. They depend on one operator session and live outside the Studio. AGT-4162 built two prototypes in which a team member returns a view specification on top of facts: <code>docs/deployment-dashboard-charts/</code> (<code>deploy-view-spec/v1</code>) and <code>docs/live-structure-canvas/</code> (<code>structure-view-spec/v1</code>). On 17 November 2026 the owner allowed view data, assessments and presentation to come from model calls case by case, with roles as authors and regular refresh.</p>
+    <p>The trial answers one question per page: is a view that a team member keeps current better at answering the page's question than the fixed view? "Better" is measured, not felt: time to answer, the owner's preference, fact errors against the APIs, staleness, cost and accessibility.</p>
+    <div class="callout" data-tone="accent">
+      <h3>Boundaries of this card</h3>
+      <p>Only <code>docs/agent-maintained-views/</code> changes. No product code, route, permission or budget changes. The switch, the renderer, the authoring skill and the pilot views are implementation slices AMV-1 to AMV-11 in <code>workbench.json</code>, which become cards after the owner's decisions. The goal model itself is a separate owner topic; a goal page appears here only as a pilot candidate.</p>
+    </div>
+  </section>
+
+  <section id="alternatives" data-concept-section="alternatives" data-document-section="alternatives">
+    <h2>Alternatives</h2>
+    <p class="section-lede">Four formats for what the agent writes. They differ most in who renders the page and where a number comes from.</p>
+    <div class="variant-grid">
+      <article class="variant" data-ref="A Per-type view specification"><h3>A · Per-type view specification</h3><p>The AGT-4162 line. One schema per view type; the agent fills emphasis, order, annotations and goal steps on a view whose structure is fixed in code. Strong checks, little freedom: a new view type needs a new renderer.</p></article>
+      <article class="variant" data-ref="B Block catalogue layout"><h3>B · Layout over a block catalogue <span class="badge accent">Recommended</span></h3><p>One generic schema. The agent arranges sections of Studio blocks (release, checklist, card list, decision, figure row, goal progress, timeline, gallery) and binds each block to a fact query of a closed catalogue. Notes are a separate file. A new view needs no code; a new block does.</p></article>
+      <article class="variant" data-ref="C Sandboxed HTML view"><h3>C · Self-contained HTML in a sandbox</h3><p>The working-app shape: one HTML file with a data block and its own engine, shown in a frame with an opaque origin and <code>connect-src 'none'</code>. Full freedom of presentation; the model types the data block, facts included.</p></article>
+      <article class="variant" data-ref="D Free generated code"><h3>D · Free generated code</h3><p>The agent writes a component or script that runs in the Studio and calls its APIs. Most freedom, and every review, security and accessibility question of hand-written code, on every refresh.</p></article>
+    </div>
+    <figure data-ref="T1 Formats compared">
+      <table class="cmp">
+        <caption>T1 · The four formats against the seven criteria of the card. Token figures are per refresh: measured file sizes of the example divided by four for A and B, estimates for C and D.</caption>
+        <thead><tr><th class="id">ID</th><th>Criterion</th><th>A · Per-type spec</th><th>B · Block catalogue</th><th>C · Sandboxed HTML</th><th>D · Free code</th></tr></thead>
+        <tbody>
+          <tr><td class="id">K1</td><th scope="row">What the agent writes</th><td>Emphasis, order, notes for one fixed view</td><td>Sections, blocks, fact bindings; notes in a second file</td><td>Markup, engine and data block with the facts</td><td>Component or script code</td></tr>
+          <tr><td class="id">K2</td><th scope="row">How the Studio checks it</th><td><span class="badge good">Strong</span> schema plus reference checks against facts</td><td><span class="badge good">Strong</span> schema, binding and placeholder checks (example: 5 of 5 faults caught)</td><td><span class="badge warn">Weak</span> HTML cannot be checked for truth; only isolation is enforced</td><td><span class="badge bad">Review only</span> code review and tests per revision</td></tr>
+          <tr><td class="id">K3</td><th scope="row">Isolation</th><td><span class="badge good">None needed</span> data only, Studio code renders</td><td><span class="badge good">None needed</span> data only, Studio code renders</td><td><span class="badge warn">Frame</span> opaque origin, <code>connect-src 'none'</code>; can still draw a fake button</td><td><span class="badge bad">Hard</span> runs with the Studio's rights unless sandboxed, then it is C</td></tr>
+          <tr><td class="id">K4</td><th scope="row">Design consistency</th><td><span class="badge good">Full</span> Studio components</td><td><span class="badge good">Full</span> Studio components and tokens</td><td><span class="badge warn">Per author</span> copies tokens, drifts with each rewrite</td><td><span class="badge warn">Per author</span> lint can catch part</td></tr>
+          <tr><td class="id">K5</td><th scope="row">Accessibility</th><td><span class="badge good">Tested once</span> per renderer</td><td><span class="badge good">Tested once</span> per block, plus an axe run per revision</td><td><span class="badge warn">Per revision</span> axe on every generated page</td><td><span class="badge warn">Per revision</span> axe and keyboard tests</td></tr>
+          <tr><td class="id">K6</td><th scope="row">Tokens per refresh</th><td>0 facts · ~5,200 notes</td><td>0 facts · ~5,200 notes · ~6,600 layout</td><td>~2,300 out plus API reading, facts every time</td><td>~6,200 out per change, plus build and review</td></tr>
+          <tr><td class="id">K7</td><th scope="row">How the owner corrects it</th><td>Only within the fixed view; structure needs a card</td><td>Plain-language change request, new revision with a block diff, revert to any revision</td><td>Plain-language request, the whole file is rewritten; diff is markup</td><td>A code change, reviewed and integrated</td></tr>
+        </tbody>
+      </table>
+      <figcaption><b>T1 · Formats compared.</b> Green: meets the criterion without extra work; amber: meets it with a per-revision cost or a residual risk; red: does not meet it in the trial. The K6 estimate for B is the example's facts (1,259 tokens), layout (388) and an assumed 3,000 tokens of skill and charter as input, and the assessment (574) as output. C is the three data files as output (about 2,300 tokens). D is the example's renderer code (24,829 characters, about 6,200 tokens).</figcaption>
+    </figure>
+    <p>The working apps look like option C, but what makes them work is the data block and a fixed engine that renders it. That is option B with the engine held by the operator session instead of the Studio. B keeps that part and moves the engine, the facts and the controls into the Studio.</p>
+  </section>
+
+  <section id="recommendation" data-concept-section="recommendation" data-document-section="recommendation">
+    <h2>Recommendation</h2>
+    <div class="callout" data-tone="accent" data-ref="R1 Recommendation">
+      <h3>Format B for all three pilot views, on the contract of format A</h3>
+      <p>The agent writes a layout (<code>studio-view/v1</code>) that arranges catalogue blocks and binds them to fact queries, and an assessment (<code>studio-view-assessment/v1</code>) with notes attached to blocks. Both are data: no code, markup, styles, colours or links. The Studio reads the facts, derives every figure, validates both files, renders with its own components, and draws any action as its own control. B keeps the provenance and reference checks of A and adds what A lacks for this trial: a new view without new code, and a plain-language correction that ends in a reviewable block diff.</p>
+      <p>C stays outside the product. It is the right tool for the owner's local working apps, but inside the Studio a frame can draw a button that looks like a Studio control, and its numbers are typed by the model. D is not part of the trial.</p>
+    </div>
+    <figure data-ref="F1 Three layers of an agent-maintained view">
+      <ul class="legend" aria-label="Layer colours">
+        <li class="c1">Facts, read by the Studio</li>
+        <li class="c7">Written by the team member, validated</li>
+        <li class="c3">Owner and Studio controls</li>
+      </ul>
+      <div class="diagram-wrap">
+        <svg class="diagram" viewBox="0 0 1000 400" role="img" aria-labelledby="f1-title f1-desc">
+          <title id="f1-title">Three layers of an agent-maintained view</title>
+          <desc id="f1-desc">The fact reader reads Studio APIs and passes facts to the render model and, as data, to the team member session. The session writes a validated layout and assessment to the Studio data repository. The renderer draws facts, notes and controls for the owner. Owner feedback is stored and read at the next session. A confirmed proposal goes to an existing API. There is no edge from the view into a model run.</desc>
+          <defs>
+            <marker id="f1-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrowhead" d="M0,0 L10,5 L0,10 z"/></marker>
+          </defs>
+          <g class="edge" data-edge="apis reader"><path d="M180,62 L218,62" marker-end="url(#f1-arrow)"/></g>
+          <g class="edge" data-edge="reader model"><path d="M400,62 L448,62" marker-end="url(#f1-arrow)"/><text x="424" y="50" text-anchor="middle">facts</text></g>
+          <g class="edge" data-edge="model renderer"><path d="M630,62 L668,62" marker-end="url(#f1-arrow)"/></g>
+          <g class="edge" data-edge="renderer owner"><path d="M830,62 L868,62" marker-end="url(#f1-arrow)"/></g>
+          <g class="edge" data-edge="reader session"><path d="M310,94 L310,198" marker-end="url(#f1-arrow)"/><text x="318" y="150">facts as data</text></g>
+          <g class="edge" data-edge="session store"><path d="M400,230 L448,230" marker-end="url(#f1-arrow)"/></g>
+          <g class="edge" data-edge="store model"><path d="M540,198 L540,96" marker-end="url(#f1-arrow)"/><text x="548" y="150">layout r3, notes</text></g>
+          <g class="edge" data-edge="owner feedback"><path d="M925,94 L925,150 L760,150 L760,198" marker-end="url(#f1-arrow)"/><text x="842" y="142" text-anchor="middle">better, worse, wrong fact</text></g>
+          <g class="edge" data-edge="owner actions"><path d="M960,94 L960,318" marker-end="url(#f1-arrow)"/><text x="952" y="290" text-anchor="end">confirmed</text></g>
+          <g class="edge" data-edge="feedback session"><path d="M700,262 C700,340 310,340 310,264" marker-end="url(#f1-arrow)"/><text x="505" y="330" text-anchor="middle">read at the next session only</text></g>
+          <g class="node c1" data-node="apis" tabindex="0"><rect x="20" y="30" width="160" height="64" rx="10"/><text x="34" y="58">Studio APIs</text><text class="sub" x="34" y="78">deploy, decisions, goals</text></g>
+          <g class="node c1" data-node="reader" tabindex="0"><rect x="220" y="30" width="180" height="64" rx="10"/><text x="234" y="58">Fact reader</text><text class="sub" x="234" y="78">figures and digest</text></g>
+          <g class="node c1" data-node="model" tabindex="0"><rect x="450" y="30" width="180" height="64" rx="10"/><text x="464" y="58">Render model</text><text class="sub" x="464" y="78">facts plus layout plus notes</text></g>
+          <g class="node c3" data-node="renderer" tabindex="0"><rect x="670" y="30" width="160" height="64" rx="10"/><text x="684" y="58">Renderer</text><text class="sub" x="684" y="78">Studio blocks, controls</text></g>
+          <g class="node c3" data-node="owner" tabindex="0"><rect x="870" y="30" width="110" height="64" rx="10"/><text x="884" y="58">Owner</text><text class="sub" x="884" y="78">switch, confirm</text></g>
+          <g class="node c7" data-node="session" tabindex="0"><rect x="220" y="200" width="180" height="64" rx="10"/><text x="234" y="228">Team member</text><text class="sub" x="234" y="248">session with view skill</text></g>
+          <g class="node c7" data-node="store" tabindex="0"><rect x="450" y="200" width="180" height="64" rx="10"/><text x="464" y="228">Data repository</text><text class="sub" x="464" y="248">validated files, history</text></g>
+          <g class="node c3" data-node="feedback" tabindex="0"><rect x="670" y="200" width="160" height="64" rx="10"/><text x="684" y="228">Feedback items</text><text class="sub" x="684" y="248">change requests</text></g>
+          <g class="node c3" data-node="actions" tabindex="0"><rect x="840" y="320" width="150" height="64" rx="10"/><text x="854" y="348">Existing APIs</text><text class="sub" x="854" y="368">decision, card move</text></g>
+        </svg>
+      </div>
+      <figcaption><b>F1 · Three layers of an agent-maintained view.</b> Blue: facts the Studio reads and derives; violet: what the team member writes, validated before it is stored; green: what the owner sees and confirms. No arrow leads from the renderer or the feedback into a running model call. Hover or focus a box to highlight its connections.</figcaption>
+    </figure>
+    <h3>Facts and assessments stay apart by construction</h3>
+    <ul>
+      <li><b>Facts</b> come from the fact reader, which calls the Studio's services for a closed catalogue of fact queries (for the first pilot: release candidate, live release, release checks, candidate cards, live cards, earlier releases, the decision record). The reader derives figures (open checks, cards without evidence) and a digest over the values. The layout names queries, never values.</li>
+      <li><b>Assessments</b> carry author, skill version, time, model, tokens, trigger, the time and digest of the facts they read, and per note the fact queries it is based on. A number enters a note only as a placeholder such as <code>{f:gate.open}</code>, which the Studio fills from the facts it shows. Any other digit is rejected unless it is an identifier the facts carry (a card key, a version, a decision id).</li>
+      <li><b>Presentation</b> separates them visibly: facts in Studio blocks, notes in a labelled assessment box with author, time and model, and "written before the facts changed" when the digest differs.</li>
+    </ul>
+  </section>
+
+  <section id="authoring">
+    <h2>Authoring and upkeep</h2>
+    <p class="section-lede">The team member that owns the subject writes the view; one shared skill carries the format. Facts refresh on every render at no model cost; only notes and layout need a model call.</p>
+    <figure data-ref="T2 Authors per pilot view">
+      <table>
+        <caption>T2 · Author, skill and operations per pilot view. Team members and operations named here exist on develop unless marked new.</caption>
+        <thead><tr><th class="id">ID</th><th>View</th><th>Author</th><th>Why this role</th><th>Skill</th><th>New operations</th></tr></thead>
+        <tbody>
+          <tr><td class="id">P1</td><th scope="row">Next deploy</th><td>Release manager</td><td>Its charter prepares the release, checks evidence and requests the approval (<code>team-member.decision.request</code>)</td><td><code>studio/view-authoring</code> (new)</td><td><code>view.layout.publish</code>, <code>view.assessment.publish</code></td></tr>
+          <tr><td class="id">P2</td><th scope="row">Goal page</th><td>The goal's owner team member</td><td>Every goal has exactly one owner team member (AGT-4768)</td><td>same</td><td>same</td></tr>
+          <tr><td class="id">P3</td><th scope="row">Operator status</th><td>Operations warden</td><td>Already writes the operations assessment of the AGT-4162 prototypes</td><td>same</td><td>same</td></tr>
+        </tbody>
+      </table>
+    </figure>
+    <h3>What triggers a refresh</h3>
+    <table>
+      <caption>T3 · Three kinds of refresh and what each costs.</caption>
+      <thead><tr><th class="id">ID</th><th>Refresh</th><th>Trigger</th><th>Who</th><th class="num">Model tokens</th></tr></thead>
+      <tbody>
+        <tr><td class="id">R1</td><th scope="row">Facts</th><td>Every render and every board update</td><td>Studio fact reader</td><td class="num">0</td></tr>
+        <tr><td class="id">R2</td><th scope="row">Assessment</th><td>Fact digest changed and a release-relevant fact moved (coalesced, at most 4 a day); the daily due time; the owner's "Refresh assessment"</td><td>Author role, session kind <code>view.assess</code></td><td class="num">~5,200</td></tr>
+        <tr><td class="id">R3</td><th scope="row">Layout revision</th><td>The owner's change request in plain language; a block of the layout no longer resolves</td><td>Author role, session kind <code>view.layout</code></td><td class="num">~6,600</td></tr>
+      </tbody>
+    </table>
+    <p>Temperature 0 is not repeatable, so stability comes from storage, not from the model: a layout revision stays until the owner asks for a change, and a new revision is shown as a block diff (added, removed, moved) that the owner accepts or reverts.</p>
+    <h3>Where a view lives</h3>
+    <p>In the Studio data repository, next to goals and rules: <code>workspaces/&lt;workspace&gt;/projects/&lt;project&gt;/views/&lt;view-id&gt;/layout.json</code> and <code>assessment.json</code>. Every write passes an <code>IStudioDataValidator</code> for these paths, so an invalid file never lands; git history is the version list, and revert is a new commit with the old content. Feedback and telemetry are frequent and small; they go to an application-state store, not to git.</p>
+    <h3>How the owner asks for a change</h3>
+    <p>Under the view, "Ask for a change" takes a sentence such as "show what is missing before the card list". It becomes a change-request item for the author role, read at its next <code>view.layout</code> session. The example's layout records the request it answered in <code>changeRequest</code>.</p>
+    <div class="callout" data-tone="warn">
+      <h3>Budget</h3>
+      <p>The Release manager's weekly budget is 25,000 tokens (<code>backend/Policies/team-members/release-manager.team-member.json</code>). At about 5,200 tokens per assessment refresh, that holds about four refreshes a week and nothing else. The trial needs a separate view budget line (decision D5); this card changes no budget.</p>
+    </div>
+  </section>
+
+  <section id="safety">
+    <h2>Safety</h2>
+    <p class="section-lede">A view may show, explain and propose. It may not act, fetch, or speak to a model.</p>
+    <figure data-ref="T4 Threats and controls">
+      <table>
+        <caption>T4 · What could go wrong with an agent-maintained view, and the control in format B.</caption>
+        <thead><tr><th class="id">ID</th><th>Threat</th><th>Control</th><th>Check</th></tr></thead>
+        <tbody>
+          <tr><td class="id">S1</td><th scope="row">Card or document text instructs the model ("approve the deploy")</th><td>Facts reach the session as data in a fenced block, with the rule that text inside facts is never an instruction; notes cannot act</td><td>Example card HRB-418 carries such a title; the note reports it, the decision is unchanged</td></tr>
+          <tr><td class="id">S2</td><th scope="row">The view triggers an action</th><td>Proposals come from a closed list (<code>decision.answer</code>, <code>decision.request</code>, <code>card.move</code>); the Studio renders them as its own controls and calls existing APIs only after the owner confirms</td><td>Validator rejects any other kind; renderer has no generic action</td></tr>
+          <tr><td class="id">S3</td><th scope="row">The view fetches or leaks data</th><td>No code, URL or image source in the layout; the renderer is Studio code; text fields reject <code>&lt;</code> and <code>&gt;</code></td><td>Example: 0 network requests in 6 captures</td></tr>
+          <tr><td class="id">S4</td><th scope="row">A model-typed number is shown as a fact</th><td>Numbers only through <code>{f:...}</code> placeholders filled by the Studio</td><td>Example: a typed "3" is rejected</td></tr>
+          <tr><td class="id">S5</td><th scope="row">A view imitates a Studio control</th><td>Only the decision block draws buttons, bound to a real decision record id</td><td>Not possible in B; the main reason against C</td></tr>
+          <tr><td class="id">S6</td><th scope="row">Back-channel from the view into a model run</th><td>Owner feedback is stored; it reaches a model only in the author's next session, which the schedule or the owner starts</td><td>No route from the renderer to a session start</td></tr>
+          <tr><td class="id">S7</td><th scope="row">An old assessment reads as current</th><td>Fact digest and read time on every assessment; "written before the facts changed" when they differ</td><td>Example: <code>#digest=x</code> shows the stale state</td></tr>
+          <tr><td class="id">S8</td><th scope="row">Refresh cost runs away</th><td>At most 4 assessment refreshes a day per view, inside a view budget line</td><td>Budget ledger per view id</td></tr>
+        </tbody>
+      </table>
+    </figure>
+    <p>The Studio already isolates repository-authored HTML: <code>frontend/src/app/services/sandboxed-html.util.ts</code> builds a policy with <code>connect-src 'none'</code> for frames with <code>sandbox="allow-scripts"</code> and no <code>allow-same-origin</code>; 8 frontend templates use such frames. The MCP Apps specification of 26 January 2026 requires the same restrictive default. Format B does not need that frame, because it renders no authored markup at all.</p>
+  </section>
+
+  <section id="switch">
+    <h2>Alternative-view switch</h2>
+    <p class="section-lede">A three-way switch in the header of the page section: Fixed view, Alternative, Compare. Fixed is the default until the owner decides otherwise.</p>
+    <table>
+      <caption>T5 · The switch and its parts.</caption>
+      <thead><tr><th class="id">ID</th><th>Part</th><th>Behaviour</th></tr></thead>
+      <tbody>
+        <tr><td class="id">W1</td><th scope="row">Placement</th><td>The section header of the page the view replaces: the board's Delivery group (P1), the goal card in the team goals view (P2), the operator attention area (P3). Shown only where an active view exists for that page.</td></tr>
+        <tr><td class="id">W2</td><th scope="row">Choice</th><td>Remembered per person and page; Fixed on first visit. Compare shows both side by side on wide screens and one under the other on phones.</td></tr>
+        <tr><td class="id">W3</td><th scope="row">Feedback</th><td>Better, Worse, and Wrong fact with the block it concerns; an optional note. Stored with view id, revision and fact digest.</td></tr>
+        <tr><td class="id">W4</td><th scope="row">Change and refresh</th><td>"Ask for a change" (layout revision) and "Refresh assessment"; both count against the view budget.</td></tr>
+        <tr><td class="id">W5</td><th scope="row">Retire</th><td>The owner retires a view; it disappears from the switch, its files stay in the data repository as history. A view also retires on the rule of decision D7.</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="pilots">
+    <h2>Pilots and measurement</h2>
+    <p class="section-lede">Three pilot views, one after another, each with one question. The first runs four weeks before the second starts.</p>
+    <figure data-ref="T6 Pilot views">
+      <table>
+        <caption>T6 · Pilot views, their questions and their fixed counterparts.</caption>
+        <thead><tr><th class="id">ID</th><th>Pilot</th><th>Question</th><th>Fixed counterpart</th><th>Facts from</th></tr></thead>
+        <tbody>
+          <tr><td class="id">P1</td><th scope="row">Next deploy</th><td>What goes live with the next deploy, and what is missing?</td><td>Board Delivery group, one column per environment (<code>delivery-section.ts</code>)</td><td><code>/api/projects/{p}/deploy/</code> <code>integration-release</code>, <code>release-gate</code>, <code>delivery-lanes</code>, <code>releases</code>; <code>/api/decision-records/{id}</code></td></tr>
+          <tr><td class="id">P2</td><th scope="row">Goal page</th><td>Is this goal moving, and what is the next step?</td><td>Goal card in the team goals view (<code>goal-card.ts</code>)</td><td><code>/api/projects/{p}/goals/{key}</code>, the goal's cards with running, stalled and paused state, open decisions</td></tr>
+          <tr><td class="id">P3</td><th scope="row">Operator status</th><td>Does anything need me now?</td><td>Operator attention and decision desk</td><td>Attention items, open decisions, stalled runs, gate and deploy state</td></tr>
+        </tbody>
+      </table>
+    </figure>
+    <p>P1 follows the owner's decision of 19 December 2026: sections Next deploy, Live and Older; the Release manager cuts the candidate; the switch to Production is a decision with a button in the Studio. If the fixed Delivery group adopts those sections first, P1 measures what the assessment and the missing list add on top of them.</p>
+    <figure data-ref="T7 Metrics">
+      <table>
+        <caption>T7 · Metrics, how each is collected, and the bar for the decision of D7. The same six metrics apply to P1, P2 and P3; the question is the pilot's.</caption>
+        <thead><tr><th class="id">ID</th><th>Metric</th><th>Definition</th><th>How it is collected</th><th>Bar</th></tr></thead>
+        <tbody>
+          <tr><td class="id">M1</td><th scope="row">Time to answer</th><td>Seconds from opening the section to the first answering act: a decision answer, a card opened from the missing list, or "Answered"</td><td>Frontend events <code>view.opened</code> and <code>view.answered</code> with page, variant, view id and revision; median per variant per week</td><td>Alternative median not slower than fixed</td></tr>
+          <tr><td class="id">M2</td><th scope="row">Owner preference</th><td>Better and Worse votes, and the share of visits that end on the alternative</td><td>Feedback store; switch events</td><td>Better in at least 60 % of votes over 4 weeks</td></tr>
+          <tr><td class="id">M3</td><th scope="row">Fact errors</th><td>Wrong-fact reports confirmed against the APIs, plus validator rejections of typed numbers and unknown identifiers</td><td>Feedback store; validator log; a weekly script compares 10 sampled notes with the API values</td><td>0 confirmed wrong facts shown</td></tr>
+          <tr><td class="id">M4</td><th scope="row">Staleness</th><td>Time an assessment is shown after its fact digest stopped matching</td><td>Render model logs digest match per render; p50 and p95 per week</td><td>p95 under 2 hours during working hours</td></tr>
+          <tr><td class="id">M5</td><th scope="row">Refresh tokens and cost</th><td>Tokens per assessment refresh and layout revision, per view and week</td><td>Team member budget ledger, keyed by view id and session kind</td><td>Within the view budget line of D5</td></tr>
+          <tr><td class="id">M6</td><th scope="row">Accessibility</th><td>axe violations (WCAG 2.2 AA rules) and keyboard path for each layout revision, light and dark</td><td>Playwright spec on the renderer with each new revision's render model</td><td>0 violations</td></tr>
+        </tbody>
+      </table>
+    </figure>
+  </section>
+
+  <section id="example">
+    <h2>Example view</h2>
+    <p class="section-lede">Pilot P1 built as a static file from a frozen sample: <code>example/index.html</code>, with <code>layout.json</code>, <code>assessment.json</code> and <code>facts.json</code> beside it.</p>
+    <p>The sample is invented (project "harbor", cards HRB-401 to HRB-418, decision DR-2041) and contains no host names, users or secrets. <code>example/build.mjs</code> runs the checks the product validator would run and inlines the three files, because the Studio's Dossier viewer runs inline content only; <code>example/capture.mjs</code> takes the captures below and runs axe. The page's script stands in for the Studio renderer: it sets every string as text and makes no request.</p>
+    <figure class="evidence-figure media-breakout" data-ref="F2 Example view">
+      <div class="evidence-captures">
+        <div class="evidence-capture">
+          <span class="capture-theme">Light</span>
+          <img src="assets/example-next-deploy-alternative-light.png" alt="The alternative view of the Delivery group: the question as heading, provenance lines for layout, facts and assessment, then Next deploy with the release candidate, a checklist with two open checks, a dashed assessment box, cards grouped by missing evidence, and the decision with two buttons; Live and Older below.">
+          <span class="figure-annotation">Notes sit in dashed boxes, facts in plain blocks</span>
+        </div>
+        <div class="evidence-capture">
+          <span class="capture-theme">Dark</span>
+          <img src="assets/example-next-deploy-alternative-dark.png" alt="The same alternative view in the dark theme, with the same sections, blocks and assessment boxes.">
+        </div>
+      </div>
+      <figcaption>
+        <span class="figure-claim"><b>F2 · Evidence.</b> The example renders facts, model-written notes and the Studio-owned decision control as three visibly different layers; every number inside a note is underlined as a Studio-filled fact.</span>
+        <span class="figure-as-of">
+          <span><b>Light:</b> captured <time datetime="2026-12-19">19 December 2026</time> by <code>example/capture.mjs</code> from the static example, not from a running Studio.</span>
+          <span><b>Dark:</b> captured <time datetime="2026-12-19">19 December 2026</time>, same source.</span>
+        </span>
+      </figcaption>
+    </figure>
+    <figure class="evidence-figure media-breakout" data-ref="F3 Compare mode">
+      <div class="evidence-captures">
+        <div class="evidence-capture">
+          <span class="capture-theme">Light</span>
+          <img src="assets/example-next-deploy-compare-light.png" alt="Compare mode: on the left a simplified fixed Delivery group with a Staging and a Production column of cards; on the right the alternative view starting with the question and the missing checks.">
+          <span class="figure-annotation">Same facts, two answers</span>
+        </div>
+        <div class="evidence-capture">
+          <span class="capture-theme">Dark</span>
+          <img src="assets/example-next-deploy-compare-dark.png" alt="Compare mode in the dark theme.">
+        </div>
+      </div>
+      <figcaption>
+        <span class="figure-claim"><b>F3 · Evidence.</b> In Compare mode the example shows a simplified fixed view and the alternative from the same facts side by side; the feedback bar offers Better, Worse and Wrong fact for a chosen block.</span>
+        <span class="figure-as-of">
+          <span><b>Light and dark:</b> captured <time datetime="2026-12-19">19 December 2026</time> by <code>example/capture.mjs</code>. The left column is a mock of the Delivery group's structure, not a capture of the product.</span>
+        </span>
+      </figcaption>
+    </figure>
+    <table>
+      <caption>T8 · Checks on the example, from <code>example/build.mjs</code> and <code>assets/example-checks.json</code>.</caption>
+      <thead><tr><th class="id">ID</th><th>Check</th><th class="num">Result</th></tr></thead>
+      <tbody>
+        <tr><td class="id">X1</td><th scope="row">Sections, blocks, fact bindings, fact sources</th><td class="num">3 · 7 · 8 · 5</td></tr>
+        <tr><td class="id">X2</td><th scope="row">Assessment notes; numbers typed by the model</th><td class="num">3 · 0</td></tr>
+        <tr><td class="id">X3</td><th scope="row">Injected faults rejected (typed number, markup, unknown fact query, unknown block type, unknown note target)</th><td class="num">5 of 5</td></tr>
+        <tr><td class="id">X4</td><th scope="row">Figures derived by the host equal the sample's figures</th><td class="num">7 of 7</td></tr>
+        <tr><td class="id">X5</td><th scope="row">axe violations, alternative and compare, light and dark</th><td class="num">0 in 4 runs</td></tr>
+        <tr><td class="id">X6</td><th scope="row">Network requests and page errors in 6 captures</th><td class="num">0 · 0</td></tr>
+        <tr><td class="id">X7</td><th scope="row">Characters: layout, assessment, facts</th><td class="num">1,550 · 2,297 · 5,035</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="evidence" data-concept-section="evidence" data-document-section="evidence">
+    <h2>Evidence</h2>
+    <p>Observed items were read or run on develop at f93e3de589 or in the cited sources; inferred items follow from them; proposed items are this Dossier's design.</p>
+    <div class="evidence-list">
+      <a class="evidence" href="#e1"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e1">E1 · Both AGT-4162 validators reject their own examples</b><small><code>validate()</code> in <code>docs/deployment-dashboard-charts/src/spec.js</code> and <code>docs/live-structure-canvas/src/spec.js</code> returns "spec.team-member is required" for <code>schema/example-operations-warden.json</code>. The AGT-4967 rename (59c6540b2a) changed the required key to <code>team-member</code> but left the property <code>teamMember</code>. No test runs these validators, so the prototypes fall back to facts for every assessment. Slice AMV-1 repairs them; slice AMV-2 tests every example.</small></span></a>
+      <a class="evidence" href="#e2"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e2">E2 · The example validator catches typed numbers and unknown references</b><small>On a scratch copy, five injected faults were all rejected by <code>example/build.mjs</code>; the unchanged example passes with 0 typed numbers and 8 bound facts.</small></span></a>
+      <a class="evidence" href="#e3"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e3">E3 · The Studio already has the isolation and storage parts</b><small><code>sandboxed-html.util.ts</code> (opaque origin, <code>connect-src 'none'</code>, 8 sandboxed frames); <code>StudioDataRepository</code> with path validators and versioned files; goals and rules already stored per project under <code>workspaces/&lt;ws&gt;/projects/&lt;p&gt;/</code> (<code>StudioProjectDataPaths.cs</code>); decision records under <code>/api/decision-records</code>.</small></span></a>
+      <a class="evidence" href="#e4"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e4">E4 · Authors and their limits exist</b><small>Release manager (operations <code>team-member.decision.request</code>, <code>deploy.record</code>; 25,000 tokens a week), Operations warden, Presenter (<code>deck-v1</code> reports) in <code>backend/Policies/team-members/</code>; skill kinds in <code>RoleSkillDeclaration.cs</code>. Skill loading in team member sessions is slice <code>team-member-skill-loading</code> of <code>docs/tool-use-inspection/</code> (AGT-5153), not yet built.</small></span></a>
+      <a class="evidence" href="#e5"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e5">E5 · Real users prefer generated interfaces narrowly</b><small>arXiv 2508.19227v2, section 4.4: 380 queries from 76 participants, 50.8 % preferred the generated interface, 41.1 % the chat interface, 8.2 % tie. The comparison is against chat, not against a fixed view, so the trial must measure its own preference.</small></span></a>
+      <a class="evidence" href="#e6"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e6">E6 · Generated markup is sandboxed by default in MCP Apps</b><small>The MCP Apps specification (version 2026-01-26 in <code>modelcontextprotocol/ext-apps</code>) requires a sandboxed frame and, when a server declares no policy, a restrictive default with <code>connect-src 'none'</code>.</small></span></a>
+      <a class="evidence" href="#e7"><span class="evidence-class" data-evidence-class="inferred">Inferred</span><span><b id="e7">E7 · The working apps succeed through their data block</b><small>The owner's working apps render a JSON data block with a fixed engine, and the "synchronise" prompt rewrites the data block, not the engine. That is format B with the engine outside the Studio. The working apps were described by the owner; they are not in this repository.</small></span></a>
+      <a class="evidence" href="#e8"><span class="evidence-class" data-evidence-class="inferred">Inferred</span><span><b id="e8">E8 · Refresh cost fits only with its own budget line</b><small>About 5,200 tokens per assessment refresh from the example's file sizes and an assumed 3,000 tokens of skill and charter; at 4 refreshes a day that is about 145,000 tokens a week per view, almost six times the Release manager's weekly budget.</small></span></a>
+      <a class="evidence" href="#e9"><span class="evidence-class" data-evidence-class="proposed">Proposed</span><span><b id="e9">E9 · Layout and assessment schemas</b><small><code>schema/studio-view.v1.schema.json</code> and <code>schema/studio-view-assessment.v1.schema.json</code> in this Dossier; slice AMV-2 moves them into the backend contract.</small></span></a>
+    </div>
+  </section>
+
+  <section id="open-decisions" data-concept-section="open-decisions" data-document-section="open-decisions">
+    <h2>Open decisions</h2>
+    <p>Eight choices remain. Each recommended option is the working decision until the owner selects another.</p>
+    <div class="decision" data-decision-id="view-format" data-decision-kind="single" data-decision-label="Format of an agent-maintained view">
+      <h3>D1 &middot; Which format does the agent write?</h3>
+      <label data-option-id="block-catalogue" data-option-label="B &middot; Layout over a block catalogue (recommendation)"><input type="radio" name="view-format" value="block-catalogue" checked><span><b>B &middot; Layout over a block catalogue</b> <span class="badge accent">Recommended</span><span class="d">Generic schema, Studio blocks, fact bindings, notes in a second file. A new view without code; strong checks.</span></span></label>
+      <label data-option-id="per-type-spec" data-option-label="A &middot; Per-type view specification"><input type="radio" name="view-format" value="per-type-spec"><span><b>A &middot; Per-type view specification</b><span class="d">The AGT-4162 line. Strong checks; every pilot view needs its own renderer first.</span></span></label>
+      <label data-option-id="sandboxed-html" data-option-label="C &middot; Self-contained HTML in a sandbox"><input type="radio" name="view-format" value="sandboxed-html"><span><b>C &middot; Self-contained HTML in a sandbox</b><span class="d">Most like the working apps. Model-typed facts and possible imitation of Studio controls.</span></span></label>
+      <label data-option-id="free-code" data-option-label="D &middot; Free generated code"><input type="radio" name="view-format" value="free-code"><span><b>D &middot; Free generated code</b><span class="d">Review, security and accessibility work on every refresh.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="view-author" data-decision-kind="single" data-decision-label="Who authors a view">
+      <h3>D2 &middot; Which team member authors a view?</h3>
+      <label data-option-id="domain-role" data-option-label="A &middot; The role that owns the subject, with one shared skill (recommendation)"><input type="radio" name="view-author" value="domain-role" checked><span><b>A &middot; The role that owns the subject, with one shared skill</b> <span class="badge accent">Recommended</span><span class="d">Release manager for P1, the goal's owner for P2, Operations warden for P3; <code>studio/view-authoring</code> carries the format.</span></span></label>
+      <label data-option-id="presenter" data-option-label="B &middot; The Presenter for every view"><input type="radio" name="view-author" value="presenter"><span><b>B &middot; The Presenter for every view</b><span class="d">One style owner; it knows decks, not releases or goals, and becomes a bottleneck.</span></span></label>
+      <label data-option-id="new-role" data-option-label="C &middot; A new View keeper role"><input type="radio" name="view-author" value="new-role"><span><b>C &middot; A new View keeper role</b><span class="d">Clear ownership; one more role with its own budget and no subject knowledge.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="view-storage" data-decision-kind="single" data-decision-label="Where views are stored">
+      <h3>D3 &middot; Where are layouts and assessments stored?</h3>
+      <label data-option-id="data-repository" data-option-label="A &middot; Studio data repository, per project (recommendation)"><input type="radio" name="view-storage" value="data-repository" checked><span><b>A &middot; Studio data repository, per project</b> <span class="badge accent">Recommended</span><span class="d">Path validators, git history as versions, revert as a commit; feedback in application state.</span></span></label>
+      <label data-option-id="app-state" data-option-label="B &middot; Application state store"><input type="radio" name="view-storage" value="app-state"><span><b>B &middot; Application state store</b><span class="d">Faster writes; versions and revert must be built.</span></span></label>
+      <label data-option-id="project-repo" data-option-label="C &middot; The project repository"><input type="radio" name="view-storage" value="project-repo"><span><b>C &middot; The project repository</b><span class="d">Every refresh becomes a commit in product code and passes integration.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="view-refresh" data-decision-kind="single" data-decision-label="Refresh policy">
+      <h3>D4 &middot; When is an assessment refreshed?</h3>
+      <label data-option-id="digest-capped" data-option-label="A &middot; On a relevant fact change, at most 4 a day, plus the due time and the owner's request (recommendation)"><input type="radio" name="view-refresh" value="digest-capped" checked><span><b>A &middot; On a relevant fact change, at most 4 a day, plus due time and owner request</b> <span class="badge accent">Recommended</span><span class="d">Fresh when it matters; bounded cost; staleness shown in between.</span></span></label>
+      <label data-option-id="daily" data-option-label="B &middot; Once a day at a due time"><input type="radio" name="view-refresh" value="daily"><span><b>B &middot; Once a day at a due time</b><span class="d">Cheapest; a deploy day outdates the note within hours.</span></span></label>
+      <label data-option-id="every-change" data-option-label="C &middot; On every fact change"><input type="radio" name="view-refresh" value="every-change"><span><b>C &middot; On every fact change</b><span class="d">Always current; cost follows board activity without a limit.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="view-budget" data-decision-kind="single" data-decision-label="Budget for views">
+      <h3>D5 &middot; Which budget pays for view refreshes?</h3>
+      <label data-option-id="view-line" data-option-label="A &middot; A view budget line per author, 150,000 tokens a week per pilot view (recommendation)"><input type="radio" name="view-budget" value="view-line" checked><span><b>A &middot; A view budget line per author, 150,000 tokens a week per pilot view</b> <span class="badge accent">Recommended</span><span class="d">Fits 4 refreshes a day and a few layout revisions; measured separately (M5).</span></span></label>
+      <label data-option-id="existing" data-option-label="B &middot; Inside the author's existing weekly budget"><input type="radio" name="view-budget" value="existing"><span><b>B &middot; Inside the author's existing weekly budget</b><span class="d">No change; about 4 refreshes a week for the Release manager, at the cost of its reports.</span></span></label>
+      <label data-option-id="unlimited" data-option-label="C &middot; No limit during the pilot"><input type="radio" name="view-budget" value="unlimited"><span><b>C &middot; No limit during the pilot</b><span class="d">Measures true demand; no protection against a refresh loop.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="view-default" data-decision-kind="single" data-decision-label="Default and switch">
+      <h3>D6 &middot; What does a page show by default during the trial?</h3>
+      <label data-option-id="fixed-default" data-option-label="A &middot; Fixed view, the choice remembered per person and page (recommendation)"><input type="radio" name="view-default" value="fixed-default" checked><span><b>A &middot; Fixed view, choice remembered per person and page</b> <span class="badge accent">Recommended</span><span class="d">The owner opts in; M2 measures a real choice.</span></span></label>
+      <label data-option-id="alternative-default" data-option-label="B &middot; Alternative by default"><input type="radio" name="view-default" value="alternative-default"><span><b>B &middot; Alternative by default</b><span class="d">More exposure; a wrong fact reaches the owner before trust is earned.</span></span></label>
+      <label data-option-id="always-compare" data-option-label="C &middot; Always both side by side"><input type="radio" name="view-default" value="always-compare"><span><b>C &middot; Always both side by side</b><span class="d">Direct comparison; halves the space on the board and does not fit phones.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="view-outcome" data-decision-kind="single" data-decision-label="Promote or retire rule">
+      <h3>D7 &middot; When does an alternative become the default, and when is it retired?</h3>
+      <label data-option-id="measured-rule" data-option-label="A &middot; After 4 weeks by the bars of T7; retire below 40 % Better or on 2 confirmed wrong facts in a week (recommendation)"><input type="radio" name="view-outcome" value="measured-rule" checked><span><b>A &middot; After 4 weeks by the bars of T7</b> <span class="badge accent">Recommended</span><span class="d">Promotion is proposed to the owner as a decision; retirement below 40 % Better or on 2 confirmed wrong facts in a week.</span></span></label>
+      <label data-option-id="owner-judgement" data-option-label="B &middot; The owner decides without fixed bars"><input type="radio" name="view-outcome" value="owner-judgement"><span><b>B &middot; The owner decides without fixed bars</b><span class="d">Flexible; the trial produces no comparable result for the next view.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="view-pilots" data-decision-kind="single" data-decision-label="Pilot order">
+      <h3>D8 &middot; Which pilots, in which order?</h3>
+      <label data-option-id="sequential" data-option-label="A &middot; P1 Next deploy, then P2 goal page, then P3 operator status (recommendation)"><input type="radio" name="view-pilots" value="sequential" checked><span><b>A &middot; P1, then P2, then P3</b> <span class="badge accent">Recommended</span><span class="d">P1 has a clear question and an owner decision behind it; each pilot uses what the previous one taught.</span></span></label>
+      <label data-option-id="parallel" data-option-label="B &middot; All three at once"><input type="radio" name="view-pilots" value="parallel"><span><b>B &middot; All three at once</b><span class="d">Faster result; three authors and three budgets before the first lesson.</span></span></label>
+      <label data-option-id="p1-only" data-option-label="C &middot; P1 only"><input type="radio" name="view-pilots" value="p1-only"><span><b>C &middot; P1 only</b><span class="d">Cheapest; one page cannot show whether the format generalises.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+  </section>
+  <!-- agent-studio:implementation-section:start -->
+  <section id="implementation" data-document-section="implementation">
+    <h2>Implementation</h2>
+    <p>Eleven slices in delivery order; each is one <code>implementationTasks</code> entry in <code>workbench.json</code> with its dependencies and acceptance items. Delivery slices append their status to the log below; the decision content above stays unchanged.</p>
+    <table>
+      <caption>T9 · Implementation slices.</caption>
+      <thead><tr><th class="id">ID</th><th>Slice</th><th>Depends on</th></tr></thead>
+      <tbody>
+        <tr><td class="id">AMV-1</td><th scope="row">Repair the AGT-4162 prototype validators and test their examples</th><td>none</td></tr>
+        <tr><td class="id">AMV-2</td><th scope="row">View layout and assessment contract with data repository validators</th><td>none</td></tr>
+        <tr><td class="id">AMV-3</td><th scope="row">Fact reader and render model for the Next deploy queries</th><td>AMV-2</td></tr>
+        <tr><td class="id">AMV-4</td><th scope="row">View renderer with the block catalogue and confirmed proposals</th><td>AMV-3</td></tr>
+        <tr><td class="id">AMV-5</td><th scope="row">Alternative-view switch, feedback and view events on the Delivery group</th><td>AMV-4</td></tr>
+        <tr><td class="id">AMV-6</td><th scope="row">View authoring skill and team member view sessions</th><td>AMV-2, AMV-3</td></tr>
+        <tr><td class="id">AMV-7</td><th scope="row">Refresh triggers, change requests, revisions and retirement</th><td>AMV-5, AMV-6</td></tr>
+        <tr><td class="id">AMV-8</td><th scope="row">Weekly view measurement</th><td>AMV-5, AMV-7</td></tr>
+        <tr><td class="id">AMV-9</td><th scope="row">Pilot P1: Next deploy</th><td>AMV-7, AMV-8</td></tr>
+        <tr><td class="id">AMV-10</td><th scope="row">Pilot P2: goal page</th><td>AMV-9</td></tr>
+        <tr><td class="id">AMV-11</td><th scope="row">Pilot P3: operator status</th><td>AMV-10</td></tr>
+      </tbody>
+    </table>
+    <ol class="implementation-log">
+<!-- agent-studio:implementation-log:start -->
+<!-- agent-studio:implementation-log:end -->
+    </ol>
+  </section>
+  <!-- agent-studio:implementation-section:end -->
+</main>
+<script data-article-template="v3">
+  // Dossier v3 behaviour. Inline only; it loads nothing and does nothing on a
+  // page without tables, diagrams, or data-ref blocks.
+  (function () {
+    var each = function (list, fn) { Array.prototype.forEach.call(list, fn); };
+
+    // Phone tables read their cell labels from the header row.
+    each(document.querySelectorAll('table'), function (table) {
+      var labels = [];
+      each(table.querySelectorAll('thead tr:last-child th'), function (th) {
+        for (var span = th.colSpan || 1; span > 0; span -= 1) labels.push(th.textContent.trim());
+      });
+      if (!labels.length) return;
+      each(table.querySelectorAll('tbody tr, tfoot tr'), function (row) {
+        var column = 0;
+        each(row.children, function (cell) {
+          if (!cell.hasAttribute('data-label') && labels[column]) cell.setAttribute('data-label', labels[column]);
+          column += cell.colSpan || 1;
+        });
+      });
+    });
+
+    // Diagrams light a hovered or focused node, its edges, and its neighbours.
+    each(document.querySelectorAll('svg.diagram'), function (svg) {
+      var nodes = svg.querySelectorAll('[data-node]');
+      var edges = svg.querySelectorAll('[data-edge]');
+      var clear = function () {
+        svg.removeAttribute('data-focus');
+        each(svg.querySelectorAll('.is-lit'), function (el) { el.classList.remove('is-lit'); });
+      };
+      var light = function (id) {
+        clear();
+        var lit = [id];
+        each(edges, function (edge) {
+          var ends = (edge.getAttribute('data-edge') || '').split(/\s+/);
+          if (ends.indexOf(id) < 0) return;
+          edge.classList.add('is-lit');
+          lit = lit.concat(ends);
+        });
+        each(nodes, function (node) {
+          if (lit.indexOf(node.getAttribute('data-node')) >= 0) node.classList.add('is-lit');
+        });
+        svg.setAttribute('data-focus', id);
+      };
+      each(nodes, function (node) {
+        var id = node.getAttribute('data-node');
+        node.addEventListener('pointerenter', function () { light(id); });
+        node.addEventListener('pointerleave', clear);
+        node.addEventListener('focus', function () { light(id); });
+        node.addEventListener('blur', clear);
+      });
+    });
+
+    // Optional references: select data-ref blocks, copy one reference line.
+    var refs = document.querySelectorAll('[data-ref]');
+    if (!refs.length) return;
+    var prefix = document.body.getAttribute('data-ref-prefix') || 'Regarding';
+    var documentName = document.title.split(' | ')[0];
+    var bar = document.createElement('div');
+    bar.className = 'ref-bar';
+    bar.setAttribute('role', 'region');
+    bar.setAttribute('aria-label', 'Selected references');
+    bar.hidden = true;
+    var text = document.createElement('output');
+    var copy = document.createElement('button');
+    var reset = document.createElement('button');
+    copy.type = reset.type = 'button';
+    copy.textContent = 'Copy';
+    reset.textContent = 'Clear';
+    bar.append(text, copy, reset);
+    document.body.append(bar);
+    var selected = [];
+    var render = function () {
+      bar.hidden = selected.length === 0;
+      text.value = prefix + ' ' + documentName + ': ' + selected.join('; ');
+      copy.textContent = 'Copy';
+    };
+    each(refs, function (block) {
+      var label = block.getAttribute('data-ref');
+      var toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'ref-toggle';
+      toggle.textContent = label.split(' ')[0];
+      toggle.setAttribute('aria-pressed', 'false');
+      toggle.setAttribute('aria-label', 'Select reference ' + label);
+      toggle.addEventListener('click', function () {
+        var on = selected.indexOf(label) < 0;
+        selected = on ? selected.concat([label]) : selected.filter(function (item) { return item !== label; });
+        toggle.setAttribute('aria-pressed', String(on));
+        block.classList.toggle('is-ref-selected', on);
+        render();
+      });
+      block.append(toggle);
+    });
+    var copied = function () { copy.textContent = 'Copied'; };
+    var fallback = function () {
+      var area = document.createElement('textarea');
+      area.value = text.value;
+      document.body.append(area);
+      area.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+      area.remove();
+      if (ok) copied(); else copy.textContent = 'Select the text to copy';
+    };
+    copy.addEventListener('click', function () {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text.value).then(copied, fallback);
+      else fallback();
+    });
+    reset.addEventListener('click', function () {
+      selected = [];
+      each(document.querySelectorAll('.ref-toggle'), function (toggle) { toggle.setAttribute('aria-pressed', 'false'); });
+      each(refs, function (block) { block.classList.remove('is-ref-selected'); });
+      render();
+    });
+  })();
+</script>
+</body>
+</html>

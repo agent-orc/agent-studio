@@ -151,7 +151,7 @@ public sealed partial class MergeIntoDevelopRunner
             lock (_stackedSlotsLock)
             {
                 if (_deploySwitchUntil > _gateTime.GetUtcNow()) return null;
-                runningGate = GateStackedCandidateAsync(root, item, sha, plan, ct);
+                runningGate = GateStackedCandidateAsync(root, item, parent, sha, plan, ct);
             }
             var gate = await runningGate.ConfigureAwait(false);
             return new(item, parent, merge, gate, plan.PostMergeLevel, plan.TestingStrategy, plan.SettingsVersion);
@@ -258,7 +258,7 @@ public sealed partial class MergeIntoDevelopRunner
     }
 
     private async Task<BuildTestGateResult> GateStackedCandidateAsync(string root, StackedIntegrationItem item,
-        string sha, SpeculativeGatePlan plan, CancellationToken ct)
+        string parent, string sha, SpeculativeGatePlan plan, CancellationToken ct)
     {
         var (request, sequence) = item;
         ct.ThrowIfCancellationRequested();
@@ -274,6 +274,7 @@ public sealed partial class MergeIntoDevelopRunner
                 JobId = request.JobId,
                 Lane = TaskStates.Completed,
                 SubjectRef = "develop",
+                DiffBaseSha = parent,
                 TestExecution = TestExecutionFor(request.Project),
                 QueueWaitTimeout = BatchIntegrationReservationService.IntegrationGateQueueCap,
                 InfrastructureTimeout = ResolveGateInfrastructureTimeout(),

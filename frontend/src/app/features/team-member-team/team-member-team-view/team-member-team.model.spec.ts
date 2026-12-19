@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TeamMemberEntry, TeamMemberItem, isOpenTeamMemberItem, teamMemberCards, poolTotals } from './team-member-team.model';
+import { TeamMemberEntry, TeamMemberItem, isOpenTeamMemberItem, teamMemberItemStateTone, teamMemberCards, poolTotals } from './team-member-team.model';
 const entry = (id: string, role: string): TeamMemberEntry => ({
   id, title: id, aspect: role, kind: 'team-member', revision: '1', adoptableRevision: null,
   descriptor: { charter: '', cadence: { report: 'P1D' }, budget: { tokensPerWeek: 100 },
@@ -30,6 +30,14 @@ describe('team member team projection', () => {
   it('keeps a deferred proposal open and decidable', () => {
     expect(['open', 'draft', 'deferred'].map(state => isOpenTeamMemberItem(item('A', state, 50)))).toEqual([true, true, true]);
     expect(['accepted', 'rejected', 'resolved'].map(state => isOpenTeamMemberItem(item('A', state, 50)))).toEqual([false, false, false]);
+  });
+  it('highlights an outstanding decision request and quiets its history', () => {
+    const request = { ...item('A', 'open', 50), kind: 'decision-request' };
+    expect(teamMemberItemStateTone(request)).toBe('warning');
+    for (const state of ['accepted', 'rejected', 'deferred', 'unknown']) {
+      expect(teamMemberItemStateTone({ ...request, state })).toBe('neutral');
+    }
+    expect(teamMemberItemStateTone(item('A', 'open', 50))).toBe('neutral');
   });
   it('keeps retired team members visible without marking their reports overdue', () => {
     const retired = entry('A', 'security');

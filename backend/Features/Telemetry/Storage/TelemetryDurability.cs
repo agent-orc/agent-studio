@@ -24,7 +24,8 @@ internal sealed class TelemetryDurability : ITelemetryDurability
         }
         else
         {
-            File.Move(source, destination);
+            if (Directory.Exists(source)) Directory.Move(source, destination);
+            else File.Move(source, destination);
             FlushParentDirectory(destination);
         }
     }

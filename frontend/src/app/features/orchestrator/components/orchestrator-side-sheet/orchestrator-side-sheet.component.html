@@ -1,5 +1,5 @@
 <!-- Resize splitter pinned to the panel's left edge. -->
-@if (open()) {
+@if (open() && !embedded()) {
   <div class="orch-resize"
        role="separator"
        aria-orientation="vertical"
@@ -8,11 +8,13 @@
        (mousedown)="startResize($event)"></div>
 }
 
-<app-sidesheet [title]="composerContext()?.surface === 'URL preview' ? 'Product chat' : 'Orchestrator chat'"
-               testid="orch-side-sheet"
+<app-sidesheet [title]="embedded() ? threadTitle() : composerContext()?.surface === 'URL preview' ? 'Product chat' : 'Orchestrator chat'"
+               [closable]="!embedded()"
+               [testid]="embedded() ? 'chat-thread-conversation' : 'orch-side-sheet'"
                (closeRequest)="hide()">
   <app-orchestrator-panel-header
     header-actions
+    [embedded]="embedded()"
     [project]="effectiveProject()"
     [taskKey]="effectiveJobKey()"
     [taskTitle]="effectiveJobTitle()"
@@ -33,7 +35,7 @@
          data-testid="orch-task-context-note">
       <span class="sheet__task-context-dot" aria-hidden="true"></span>
       <span>Questions automatically refer to <strong>{{ taskKey }}</strong>.</span>
-      <span class="sheet__task-context-effect">Answers do not start, pause, or continue the task agent.</span>
+      <span class="sheet__task-context-effect">Answers only propose actions; the task agent continues only after you approve.</span>
     </div>
   }
 
@@ -74,11 +76,13 @@
             }
           </div>
           <div class="sheet__context-actions" role="group" aria-label="Context actions">
-            <button type="button"
-                    [class.sheet__context-action--active]="pinned()"
-                    [attr.aria-pressed]="pinned()"
-                    (click)="togglePin()"
-                    data-testid="orch-side-sheet-pin">{{ pinned() ? 'Follow navigation' : 'Pin context' }}</button>
+            @if (!embedded()) {
+              <button type="button"
+                      [class.sheet__context-action--active]="pinned()"
+                      [attr.aria-pressed]="pinned()"
+                      (click)="togglePin()"
+                      data-testid="orch-side-sheet-pin">{{ pinned() ? 'Follow navigation' : 'Pin context' }}</button>
+            }
             @if (effectiveJobId() && effectiveWatchPath()) {
               <button type="button"
                       (click)="onOpenVerboseDebug()"
@@ -160,14 +164,14 @@
               (openVerboseDebug)="onOpenVerboseDebug()" />
           </div>
 
-          <app-orchestrator-chat-waiting
-            [project]="effectiveProject()" [contextKey]="contextKey()" [sending]="sending()" />
+          <app-orchestrator-chat-waiting [project]="effectiveProject()" [contextKey]="contextKey()" [sending]="sending()" />
+          <app-orchestrator-chat-proposals [turns]="turns()" [contextKey]="contextKey()" [watchPaths]="watchPaths()" [contextSources]="contextAttachments()" (changed)="refresh(true)" (openCard)="openJobDetail.emit($event)" (addContext)="addContextAttachment($event)" />
 
           @if (latestContextReceipt(); as receipt) {
             <app-orchestrator-context-receipt [receipt]="receipt" />
           }
 
-          @for (event of events(); track event.id) {
+          @for (event of visibleEvents(); track event.id) {
             @if (event.actionLabel && hasChatEventAction(event.id)) {
               <button type="button"
                       class="sheet__event-action"

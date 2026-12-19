@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { CycleTimeAggregate, TaskCycleTimeRow } from '../../models/project-cycle-time.model';
+import type { TaskCycleTimeRow } from '../../models/project-cycle-time.model';
 import {
-  compositionSegments,
   formatCount,
   formatDuration,
   formatTimestamp,
@@ -48,7 +47,7 @@ describe('cycle-time formatting', () => {
   });
 
   it('labels lanes and bands matrix counts on a square-root scale', () => {
-    expect(laneLabel('4-auto-review')).toBe('Post Processing');
+    expect(laneLabel('4-auto-review')).toBe('Auto review');
     expect(laneLabel('5e-escalated')).toBe('Escalated');
     expect(laneLabel('')).toBe('unknown');
     // AGT-2715: an unknown lane degrades to a readable name rather than
@@ -64,24 +63,6 @@ describe('cycle-time formatting', () => {
     expect(matrixLevel(400, 100)).toBe(4);
   });
 
-  it('builds composition segments from stage medians in lane order and skips empty stages', () => {
-    const aggregates: CycleTimeAggregate[] = [
-      aggregate('queueWait', 'Queue wait', 'stage', 600, 12),
-      aggregate('coding', 'Coding run', 'stage', 1800, 12),
-      aggregate('preparation', 'Preparation', 'stage', null, 0),
-      aggregate('testGate', 'Build/test gate', 'stage', 600, 9, true),
-      aggregate('leadTime', 'Lead time', 'rollup', 9000, 12),
-      aggregate('codingRuns', 'Coding runs', 'count', 2, 12),
-    ];
-
-    const segments = compositionSegments(aggregates);
-
-    expect(segments.map(s => s.stage)).toEqual(['queueWait', 'coding', 'testGate']);
-    expect(segments.map(s => Math.round(s.percent))).toEqual([20, 60, 20]);
-    expect(segments[2].highlighted).toBe(true);
-    expect(segments[2].count).toBe(9);
-    expect(compositionSegments([])).toEqual([]);
-  });
 });
 
 describe('CycleTimeTableState', () => {
@@ -125,29 +106,6 @@ describe('CycleTimeTableState', () => {
     expect(sortValue({ ...tied[0], cycleTimeSeconds: null }, 'cycleTime')).toBe(-1);
   });
 });
-
-function aggregate(
-  stage: string,
-  label: string,
-  kind: CycleTimeAggregate['kind'],
-  p50: number | null,
-  count: number,
-  highlighted = false,
-): CycleTimeAggregate {
-  return {
-    stage,
-    label,
-    kind,
-    unit: kind === 'count' ? 'count' : 'seconds',
-    highlighted,
-    count,
-    p50,
-    p90: p50,
-    max: p50,
-    mean: p50,
-    total: (p50 ?? 0) * count,
-  };
-}
 
 function row(key: string, completedAt: string, lead: number, testGate: number, outcome: string | null): TaskCycleTimeRow {
   return {

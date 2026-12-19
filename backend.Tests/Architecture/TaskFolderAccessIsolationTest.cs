@@ -84,8 +84,15 @@ public class TaskFolderAccessIsolationTest
             ["backend/Features/TaskAccess/TaskAccessService.cs"] =
                 "TaskAccess implementation: the one place that constructs lane folder paths.",
 
+            ["backend/Features/Telemetry/Intake/TelemetryBatchJournal.cs"] =
+                "Cleans only collector upload staging directories below the telemetry store's pending folder.",
+            ["backend/Features/Telemetry/Storage/TelemetryDurability.cs"] =
+                "Publishes collector upload groups by renaming a staging directory inside the telemetry journal.",
+
             ["backend/Features/Magazine/MagazineStore.cs"] =
                 "Expires generated usage report directories under the separate .magazine store.",
+            ["backend/Features/Integration/WorkspaceArtifactPushQueue.cs"] =
+                "Deletes settled integration evidence inside the workspace push outbox, never task folders.",
 
             // Tier 2: current storage authority. TaskStateMachine is the
             // single owner of folder moves and deletes; TaskMutationService
@@ -247,6 +254,11 @@ public class TaskFolderAccessIsolationTest
             // superseded SHA-addressed docs snapshots under the OS temp root.
             ["backend/Features/Docs/Wiki/Publication/WikiPublicationService.cs"] =
                 "Prunes superseded wiki snapshots under the OS temp snapshot root, never task storage.",
+
+            // CH-8: deleting a Draft Dossier (the chat Undo and studio-op doc delete)
+            // removes its own docs/<slug>/ folder inside one managed commit.
+            ["backend/Features/Docs/Dossier/DossierAuthoringService.cs"] =
+                "Deletes a Draft Dossier's own docs/<slug>/ folder in the project checkout, never task storage.",
 
             // Tier 3 migration complete. All former MIGRATION TARGET
             // entries (ProjectRunner, StaleProgressArchiver,

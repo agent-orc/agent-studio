@@ -73,6 +73,26 @@ public sealed class AttemptArchiveIndexReadBudgetTests : IDisposable
     }
 
     [Fact]
+    public void BranchRetentionUsesIndexedOwnersAndTheNewestDeliveryOccurrence()
+    {
+        WriteShard("01", Run("run-a", "AGT-A", createdHour: 1));
+        WriteShard("02", Run("run-b", "AGT-A", createdHour: 2));
+        WriteShard("03", Run("run-a", "AGT-A", createdHour: 3));
+        var service = NewService();
+        Assert.Equal(3, service.WarmArchiveIndex());
+        _opens.Clear();
+
+        var owners = service.GetIndexedRunTaskKeys();
+        var deliveries = service.GetIndexedDeliveryRefs(["AGT-A"], includeArchived: true);
+
+        Assert.Equal("AGT-A", owners["run-a"]);
+        Assert.Equal("AGT-A", owners["run-b"]);
+        Assert.Equal(2, deliveries.Count);
+        Assert.Contains("/run-a/", deliveries[0].Ref, StringComparison.Ordinal);
+        Assert.Empty(_opens);
+    }
+
+    [Fact]
     public void A_read_that_beats_the_warmup_builds_the_index_once_and_the_next_read_opens_nothing()
     {
         WriteShard("01", Run("run-a1", "AGT-A"));
@@ -151,6 +171,118 @@ public sealed class AttemptArchiveIndexReadBudgetTests : IDisposable
         _opens.Clear();
         Assert.Equal(1, restarted.WarmArchiveIndex());
         Assert.Equal(new Dictionary<string, int> { [secondShard] = 1 }, _opens);
+    }
+
+    [Fact]
+    public void ExpiryRemovesIndexedWrittenAndFailedShardsWhileKeepingFreshHistory()
+    {
+        WriteShard("01", Run("run-expired", "AGT-A"));
+        WriteShard("02", Run("run-fresh", "AGT-B"));
+        var failed = Path.Combine(Metadata, ShardName("03"));
+        File.WriteAllText(failed, "{");
+        var service = NewService(terminalRetentionCount: 1);
+        Assert.Equal(2, service.WarmArchiveIndex());
+        var written = SupersededRun(service, "AGT-1");
+        var writtenShard = Path.Combine(Metadata, CurrentHourShard());
+        _time.Advance(TimeSpan.FromHours(1));
+        var freshWritten = SupersededRun(service, "AGT-2");
+        var freshWrittenShard = Path.Combine(Metadata, CurrentHourShard());
+        Assert.Equal(4, service.WarmArchiveIndex());
+        Assert.Single(service.GetTaskProjection("AGT-A", includeArchived: true).RunAttempts);
+        Assert.NotNull(service.GetRun(written));
+        Assert.Single(service.GetTaskProjection("AGT-B", includeArchived: true).RunAttempts);
+        var before = service.ReadBoardAuthoritySnapshot().BranchRetentionVersion;
+        var cutoff = _time.GetUtcNow().AddDays(-90);
+        foreach (var path in new[] { Path.Combine(Metadata, ShardName("01")), failed, writtenShard })
+            File.SetLastWriteTimeUtc(path, cutoff.UtcDateTime.AddDays(-1));
+
+        Assert.Equal(3, service.DeleteExpiredArchiveShards(cutoff));
+
+        Assert.Equal(2, service.WarmArchiveIndex());
+        Assert.Equal(new[] { Path.Combine(Metadata, ShardName("02")), freshWrittenShard }.Order(StringComparer.Ordinal),
+            service.GetIndexedArchiveShardPaths().Order(StringComparer.Ordinal));
+        var owners = service.GetIndexedRunTaskKeys();
+        Assert.DoesNotContain("run-expired", owners.Keys);
+        Assert.DoesNotContain(written, owners.Keys);
+        Assert.Contains("run-fresh", owners.Keys);
+        Assert.Contains(freshWritten, owners.Keys);
+        Assert.Empty(service.GetIndexedDeliveryRefs(["AGT-A"], includeArchived: true));
+        Assert.Equal(["AGT-B"], service.ArchiveReadCaches().Cards.KeysOldestFirst);
+        Assert.Equal([Path.Combine(Metadata, ShardName("02"))], service.ArchiveReadCaches().Shards.KeysOldestFirst);
+        Assert.True(service.ReadBoardAuthoritySnapshot().BranchRetentionVersion > before);
+        Assert.Equal(0, service.DeleteExpiredArchiveShards(cutoff));
+
+        // An expired failed shard is no longer retried, even if a different
+        // file later appears at the same path.
+        WriteShard("03", Run("run-unindexed", "AGT-C"));
+        _opens.Clear();
+        _time.Advance(TimeSpan.FromMinutes(5));
+        Assert.Equal(2, service.WarmArchiveIndex());
+        Assert.Empty(_opens);
+    }
+
+    [Fact]
+    public async Task ExpiryWaitsForWarmupToPublishBeforeRemovingItsShard()
+    {
+        WriteShard("01", Run("run-expired", "AGT-A"));
+        var path = Path.Combine(Metadata, ShardName("01"));
+        var cutoff = _time.GetUtcNow().AddDays(-90);
+        File.SetLastWriteTimeUtc(path, cutoff.UtcDateTime.AddDays(-1));
+        using var reading = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var service = NewService(readArchiveText: shard =>
+        {
+            var content = File.ReadAllText(shard);
+            reading.Set();
+            if (!release.Wait(TimeSpan.FromSeconds(10)))
+                throw new TimeoutException("The warmup reader was not released.");
+            return content;
+        });
+        var warmup = Task.Run(service.WarmArchiveIndex);
+        var expiryStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<int>? expiry = null;
+        try
+        {
+            Assert.True(reading.Wait(TimeSpan.FromSeconds(5)));
+            expiry = Task.Run(() =>
+            {
+                expiryStarted.SetResult();
+                return service.DeleteExpiredArchiveShards(cutoff);
+            });
+            await expiryStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await Assert.ThrowsAsync<TimeoutException>(() => expiry.WaitAsync(TimeSpan.FromMilliseconds(100)));
+        }
+        finally
+        {
+            release.Set();
+            await warmup.WaitAsync(TimeSpan.FromSeconds(10));
+            if (expiry is not null) await expiry.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+
+        Assert.Equal(1, await expiry!);
+        Assert.False(File.Exists(path));
+        Assert.Equal(0, service.WarmArchiveIndex());
+        Assert.Empty(service.GetIndexedRunTaskKeys());
+    }
+
+    [Fact]
+    public void RenewalThatCompactsHistoryAdvancesBranchRetentionVersion()
+    {
+        var service = NewService();
+        var superseded = SupersededRun(service, "AGT-1");
+        Assert.Equal(0, service.WarmArchiveIndex());
+        _time.Advance(TimeSpan.FromHours(23) + TimeSpan.FromMinutes(57));
+        var active = service.AcquireRun("AGT-2", "PROJ-1", null, "runner", "host", 300, "active").RunAttempt!;
+        Assert.Equal(0, service.WarmArchiveIndex());
+        var before = service.ReadBoardAuthoritySnapshot();
+        _time.Advance(TimeSpan.FromMinutes(2));
+
+        Assert.Equal(AttemptWriteStatus.Accepted, service.RenewRun(new AttemptWriteReference(
+            active.AttemptId, active.LastFence, active.AuthorityEpoch, "renew"), "runner", 300).Status);
+
+        Assert.Equal(1, service.WarmArchiveIndex());
+        Assert.Contains(superseded, service.GetIndexedRunTaskKeys().Keys);
+        Assert.True(service.ReadBoardAuthoritySnapshot().BranchRetentionVersion > before.BranchRetentionVersion);
     }
 
     [Fact]

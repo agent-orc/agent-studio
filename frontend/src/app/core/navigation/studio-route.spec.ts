@@ -5,7 +5,7 @@ import {
   parseStudioRoute,
   navigateStudioRoute,
   replaceStudioRouteQuery,
-  replaceTaskViewRoute,
+  replaceTaskPaneRoute,
   studioRouteForTab,
   teamHref,
 } from './studio-route';
@@ -15,6 +15,13 @@ describe('team member team routes', () => {
     expect(parseStudioRoute('#/workspace/team')).toEqual({ kind: 'team', teamMemberId: null });
     expect(parseStudioRoute('#/workspace/team/prs_one')).toEqual({ kind: 'team', teamMemberId: 'prs_one' });
     expect(studioRouteForTab({ kind: 'team', teamMemberId: 'prs_one' })).toBe('/workspace/team/prs_one');
+  });
+
+  it('round-trips a member Memory link', () => {
+    const tab = { kind: 'team', teamMemberId: 'member-1', workspaceId: 'ws-one', memberSection: 'notes' } as const;
+    const href = teamHref(tab);
+    expect(href).toBe('#/workspace/team/member-1?workspace=ws-one&section=notes');
+    expect(parseStudioRoute(href)).toEqual(tab);
   });
 
   it('round-trips a focused Goal and accepts the existing Goals page link', () => {
@@ -33,6 +40,25 @@ describe('Studio route contract', () => {
     history.replaceState(null, '', '/');
   });
 
+  it('round-trips the Style system route', () => {
+    const tab = { kind: 'welcome', page: 'style-system' } as const;
+    expect(studioRouteForTab(tab)).toBe('/style-system');
+    expect(parseStudioRoute('#/style-system')).toEqual(tab);
+  });
+
+  it('round-trips the workspace-wide Insights and Wiki routes (AGT-5116)', () => {
+    for (const page of ['insights', 'wiki'] as const) {
+      const tab = { kind: 'welcome', page } as const;
+      expect(studioRouteForTab(tab)).toBe(`/${page}`);
+      expect(parseStudioRoute(`#/${page}`)).toEqual(tab);
+    }
+  });
+
+  it('round-trips the workspace-wide Goals route (AGT-5116)', () => {
+    expect(studioRouteForTab({ kind: 'team', teamMemberId: 'goals' })).toBe('/workspace/team/goals');
+    expect(parseStudioRoute('#/workspace/team/goals')).toEqual({ kind: 'team', teamMemberId: 'goals' });
+  });
+
   it('round-trips the Decision Desk while keeping the board filter segment', () => {
     history.replaceState(null, '', '/#/board&filters=type%3Abug');
     const route = studioRouteForTab({ kind: 'decision-desk' });
@@ -40,6 +66,66 @@ describe('Studio route contract', () => {
     navigateStudioRoute(route!);
     expect(location.hash).toBe('#/decision-desk&filters=type%3Abug');
     expect(parseStudioRoute(location.hash)).toEqual({ kind: 'decision-desk' });
+  });
+
+  it('opens Progress & Story at #/progress and names the project in #/progress/<project> (AGT-5026)', () => {
+    expect(parseStudioRoute('#/progress')).toEqual({ kind: 'progress' });
+    expect(parseStudioRoute('#/progress/demo-app')).toEqual({ kind: 'progress', projectSlug: 'demo-app' });
+    expect(parseStudioRoute('#/progress/demo-app/extra')).toBeNull();
+    expect(studioRouteForTab({ kind: 'welcome', page: 'progress' })).toBe('/progress');
+    expect(studioRouteForTab({ kind: 'welcome', page: 'progress', projectName: 'Demo App' })).toBe('/progress/demo-app');
+    // A project hub section of the same name stays a hub route.
+    expect(parseStudioRoute('#/projects/demo-app/progress')).toMatchObject({ kind: 'hub', section: 'progress' });
+  });
+
+  it('gives every Decisions tab its own hash route and keeps the old routes (AGT-5020)', () => {
+    const tabs = [
+      [{ kind: 'decision-desk', view: 'needs' }, '/decisions'],
+      [{ kind: 'decision-desk', view: 'log' }, '/decisions/log'],
+      [{ kind: 'decision-desk', view: 'changes' }, '/decisions/changes'],
+      [{ kind: 'decision-desk', view: 'activity' }, '/decisions/activity'],
+    ] as const;
+    for (const [tab, route] of tabs) {
+      expect(studioRouteForTab(tab)).toBe(route);
+      expect(parseStudioRoute(`#${route}`)).toEqual(tab);
+    }
+    expect(parseStudioRoute('#/decision-desk')).toEqual({ kind: 'decision-desk' });
+    expect(parseStudioRoute('#/decisions/DEC-AGT-12')).toEqual({ kind: 'decision-record', id: 'DEC-AGT-12' });
+    expect(parseStudioRoute('#/decisions/dec-agt-12')).toEqual({ kind: 'decision-record', id: 'DEC-AGT-12' });
+    expect(parseStudioRoute('#/decisions/unknown')).toBeNull();
+  });
+
+  it('gives every Run page tab its own hash route; the area route names its first tab (AGT-5023)', () => {
+    const tabs = [
+      [{ kind: 'welcome', page: 'development', view: 'security' }, '/development/security'],
+      [{ kind: 'welcome', page: 'development', view: 'overview' }, '/development'],
+      [{ kind: 'welcome', page: 'development', view: 'completed' }, '/development/completed'],
+      [{ kind: 'welcome', page: 'development', view: 'hosts' }, '/development/hosts'],
+      [{ kind: 'welcome', page: 'development', view: 'usage' }, '/development/usage'],
+      [{ kind: 'welcome', page: 'delivery', view: 'runbooks' }, '/delivery/runbooks'],
+      [{ kind: 'welcome', page: 'delivery', view: 'environments' }, '/delivery'],
+      [{ kind: 'welcome', page: 'delivery', view: 'flow' }, '/delivery/flow'],
+      [{ kind: 'welcome', page: 'delivery', view: 'history' }, '/delivery/history'],
+      [{ kind: 'welcome', page: 'operations', view: 'infrastructure' }, '/operations/infrastructure'],
+      [{ kind: 'welcome', page: 'operations', view: 'security' }, '/operations/security'],
+      [{ kind: 'welcome', page: 'operations', view: 'incidents' }, '/operations/incidents'],
+      [{ kind: 'welcome', page: 'operations', view: 'recovery' }, '/operations/recovery'],
+      [{ kind: 'welcome', page: 'operations', view: 'overview' }, '/operations'],
+      [{ kind: 'welcome', page: 'operations', view: 'monitoring' }, '/operations/monitoring'],
+      [{ kind: 'welcome', page: 'operations', view: 'backups' }, '/operations/backups'],
+    ] as const;
+    for (const [tab, route] of tabs) {
+      expect(studioRouteForTab(tab)).toBe(route);
+      expect(parseStudioRoute(`#${route}`)).toEqual(tab);
+    }
+    expect(parseStudioRoute('#/delivery/environments')).toEqual({ kind: 'welcome', page: 'delivery', view: 'environments' });
+    expect(parseStudioRoute('#/operations/unknown')).toBeNull();
+    expect(parseStudioRoute('#/development/hosts/extra')).toBeNull();
+    // The old deploy and operations routes keep their views.
+    expect(parseStudioRoute('#/workspace/deployments')).toEqual({ kind: 'deployment-dashboard' });
+    expect(parseStudioRoute('#/workspace/operations/structure')).toEqual({ kind: 'structure' });
+    expect(parseStudioRoute('#/projects/demo-app/operations')).toMatchObject({ kind: 'hub', section: 'operations' });
+    expect(parseStudioRoute('#/projects/demo-app/deploy')).toMatchObject({ kind: 'hub', section: 'deploy' });
   });
 
   it('shares graph focus and filters through a stable project ID', () => {
@@ -116,11 +202,17 @@ describe('Studio route contract', () => {
     expect(parseStudioRoute('#/projects/agent-studio/epics')).toEqual({
       kind: 'workbenches', projectSlug: 'agent-studio', legacy: true,
     });
-    expect(parseStudioRoute('#/tasks/AGT-2291?view=timeline%3Aactivity')).toEqual({
+    expect(parseStudioRoute('#/tasks/AGT-2291/runs')).toEqual({
       kind: 'task',
       reference: 'AGT-2291',
-      tab: 'timeline',
-      inspector: 'activity',
+      pane: 'runs',
+      subTab: null,
+    });
+    expect(parseStudioRoute('#/tasks/AGT-2291')).toEqual({
+      kind: 'task',
+      reference: 'AGT-2291',
+      pane: null,
+      subTab: null,
     });
     expect(parseStudioRoute('#/workspace/settings/task-server')).toEqual({
       kind: 'workspace-settings',
@@ -132,6 +224,19 @@ describe('Studio route contract', () => {
       section: 'tokens',
       detail: 'codex',
     });
+     // AGT-5022: Increment 3 pages of the settings sections.
+    expect(parseStudioRoute('#/users?approval=apr_1')).toEqual({ kind: 'workspace-settings', section: 'access', detail: null });
+    expect(parseStudioRoute('#/installation')).toEqual({ kind: 'workspace-settings', section: 'installation', detail: null });
+    expect(parseStudioRoute('#/installation/setup')).toEqual({ kind: 'workspace-settings', section: 'first-run', detail: null });
+    expect(parseStudioRoute('#/instructions?project=docs')).toEqual({ kind: 'workspace-settings', section: 'prompts', detail: null });
+    expect(parseStudioRoute('#/settings')).toEqual({ kind: 'workspace-settings', section: 'overview', detail: null });
+    expect(parseStudioRoute('#/constructor')).toBeNull();
+  });
+
+  it('round-trips the Chat route', () => {
+    const tab = { kind: 'welcome', page: 'chat' } as const;
+    expect(parseStudioRoute('#/chat')).toEqual(tab);
+    expect(studioRouteForTab(tab)).toBe('/chat');
   });
 
   it('builds one hash-path pattern for tabs', () => {
@@ -249,41 +354,46 @@ describe('Studio route contract', () => {
     expect(location.hash).toBe('#/board');
   });
 
-  it('round-trips Task detail and inspector tab state without adding history', () => {
+  it('switches the Task pane in place, keeping the history state and sibling segments', () => {
     const taskHistoryState = { studioTaskPager: { lane: '5-human-review', index: 2 } };
     history.replaceState(taskHistoryState, '', '/#/tasks/AGT-2291&filters=x');
     const replace = vi.spyOn(history, 'replaceState');
+    const push = vi.spyOn(history, 'pushState');
 
-    replaceTaskViewRoute('code-review', 'activity');
+    replaceTaskPaneRoute('AGT-2291', 'review');
 
     expect(replace).toHaveBeenCalledTimes(1);
+    expect(push).not.toHaveBeenCalled();
     expect(history.state).toEqual(taskHistoryState);
-    expect(location.hash).toBe('#/tasks/AGT-2291?view=code-review%3Aactivity&filters=x');
-    expect(parseStudioRoute(location.hash)).toEqual({
-      kind: 'task',
-      reference: 'AGT-2291',
-      tab: 'code-review',
-      inspector: 'activity',
-    });
+    expect(location.hash).toBe('#/tasks/AGT-2291/review&filters=x');
+    expect(parseStudioRoute(location.hash)).toEqual({ kind: 'task', reference: 'AGT-2291', pane: 'review', subTab: null });
+
+    replaceTaskPaneRoute('AGT-2291', null);
+    expect(location.hash).toBe('#/tasks/AGT-2291&filters=x');
   });
 
-  it('round-trips the Task inspector tab', () => {
-    const parsed = parseStudioRoute('#/tasks/AGT-2408?view=overview%3Atask');
-    expect(parsed).toEqual({
-      kind: 'task',
-      reference: 'AGT-2408',
-      tab: 'overview',
-      inspector: 'task',
-    });
+  it('parses every Task pane path and rejects an unknown pane', () => {
+    for (const pane of ['brief', 'concept', 'runs', 'review', 'changes', 'relations', 'result'] as const) {
+      expect(parseStudioRoute(`#/tasks/AGT-2408/${pane}`)).toEqual({ kind: 'task', reference: 'AGT-2408', pane, subTab: null });
+    }
+    expect(parseStudioRoute('#/tasks/AGT-2408/history')).toBeNull();
   });
 
-  it('falls back to Result for a legacy Task Chat inspector route', () => {
-    const parsed = parseStudioRoute('#/tasks/AGT-2574?view=overview%3Achat');
-    expect(parsed).toEqual({
-      kind: 'task',
-      reference: 'AGT-2574',
-      tab: 'overview',
-      inspector: 'protocol',
-    });
+  // AGT-5021: every old `?view=<tab>:<inspector>` address opens the pane that now shows its content.
+  const legacyViews: [string, { pane: string; subTab: string | null }][] = [
+    ['overview:protocol', { pane: 'brief', subTab: 'overview' }],
+    ['overview:task', { pane: 'brief', subTab: 'prompt' }],
+    ['overview:activity', { pane: 'runs', subTab: null }],
+    ['overview:chat', { pane: 'brief', subTab: 'overview' }],
+    ['description:protocol', { pane: 'brief', subTab: 'description' }],
+    ['concept:protocol', { pane: 'concept', subTab: 'concept' }],
+    ['timeline:activity', { pane: 'runs', subTab: 'timeline' }],
+    ['evidence:protocol', { pane: 'review', subTab: 'evidence' }],
+    ['code-review:activity', { pane: 'review', subTab: 'code-review' }],
+    ['unknown:activity', { pane: 'runs', subTab: null }],
+  ];
+  it.each(legacyViews)('maps the old ?view=%s address to its pane', (view, expected) => {
+    expect(parseStudioRoute(`#/tasks/AGT-2574?view=${encodeURIComponent(view)}`))
+      .toEqual({ kind: 'task', reference: 'AGT-2574', ...expected, legacyView: true });
   });
 });

@@ -249,6 +249,9 @@ public sealed partial class GoalService
     }
 
     public GoalWriteResult Set(string projectName, string key, SetGoalFieldsRequest body, StudioUser? user = null) =>
+        SetFromEditor(projectName, key, body, user);
+
+    internal GoalWriteResult SetFromEditor(string projectName, string key, SetGoalFieldsRequest body, StudioUser? user, string? reason = null) =>
         Mutate(projectName, key, body.ExpectedRevision, $"Set fields of goal {key}", user, (context, goal) =>
         {
             var type = goal["type"]!.GetValue<string>();
@@ -271,7 +274,7 @@ public sealed partial class GoalService
                 return Refusal("validation", "measure, target date and health apply to Outcomes.");
             return ApplyGuardrailFields(goal, body.CheckWhat, body.CheckFrequency, body.Threshold,
                 body.Consequence, body.ReviewDate) is { } guardrail ? Refusal("validation", guardrail) : null;
-        });
+        }, reason);
 
     public GoalWriteResult Move(string projectName, string key, MoveGoalRequest body, StudioUser? user = null)
     {
@@ -460,7 +463,7 @@ public sealed partial class GoalService
     }
 
     private GoalWriteResult Mutate(string projectName, string key, string? expectedRevision, string commitMessage,
-        StudioUser? user, Func<FolderContext, JsonObject, Refused?> apply)
+        StudioUser? user, Func<FolderContext, JsonObject, Refused?> apply, string? reason = null)
     {
         if (!GoalContracts.IsKey(key)) return NotFound(key);
         return WithFolder(projectName, Author(user), context =>
@@ -472,6 +475,8 @@ public sealed partial class GoalService
             if (IsProposalOnly(goal))
                 return GoalWriteResult.Failure("invalid-transition", "Use the Owner draft decision to review this goal.");
             if (apply(context, goal) is { } refused) return GoalWriteResult.Failure(refused.Code, refused.Message);
+            if (reason is not null && user is not null)
+                AppendHistory(goal, "human:" + user.Id, reason, null, goal["state"]!.GetValue<string>(), "fields");
             var ordered = Ordered(goal, key, goal["state"]!.GetValue<string>(), null);
             var failure = Commit(context, commitMessage, [(key, ordered)]);
             return failure ?? Read(projectName, context, key);
@@ -804,7 +809,7 @@ public sealed partial class GoalService
             Title = goal["title"]!.GetValue<string>(),
             State = goal["state"]!.GetValue<string>(),
             Owner = resolvedOwner?.Handle ?? owner,
-            OwnerName = resolvedOwner?.DisplayName,
+            OwnerName = resolvedOwner?.DisplayName ?? (owner == OwnerReference ? "Owner" : null),
             OwnerInstanceId = resolvedOwner?.InstanceId,
             OwnerRoleId = resolvedOwner?.RoleId,
             Contributors = contributors.Select((id, i) => resolvedContributors[i]?.Handle ?? id).ToArray(),

@@ -1,3 +1,5 @@
+import type { VersionHistory as History, VersionHistoryEntry as HistoryEntry } from '../../models/version-history';
+export { versionHistoryUrl } from '../../models/version-history';
 import type { ChangePreview } from '../change-impact/change-impact.model';
 
 type Influence = 'read' | 'cited' | 'decisive';
@@ -34,10 +36,60 @@ interface DecisionStep {
   teamHireApproval?: TeamHireApproval;
   /** AGT-4977: the consequences shown before a watched change was saved. */
   consequencesShown?: ChangePreview | null;
+  /** AGT-4976: the changed object and its versions on a change step. */
+  change?: DecisionChange | null;
   sensitivity?: string | null;
   /** AGT-4982: one step of a team decision flow. */
   teamDecision?: TeamDecisionStep | null;
+  /** AGT-4980: the Organisation department's expected effect of a change. */
+  expectedEffect?: ExpectedEffect | null;
+  /** AGT-4980: the Organisation department's verdict after the change's window closed. */
+  verdict?: ChangeVerdict | null;
+  /** AGT-4980: the change a revert proposal would undo, its addressee and action. */
+  revertProposal?: RevertProposal | null;
 }
+
+type ExpectedDirection = 'better' | 'worse' | 'unchanged';
+
+export interface ExpectedEffect {
+  team: string;
+  author: string;
+  figures: { figure: string; label: string; direction: ExpectedDirection; reason: string }[];
+  reason: string;
+  writtenAtUtc: string;
+  writtenAfterChange: boolean;
+}
+
+export type ChangeRecommendation = 'keep' | 'watch-longer' | 'revert';
+
+export interface ChangeVerdict {
+  team: string;
+  author: string;
+  outcome: string;
+  comparison: { figure: string; label: string; expected: ExpectedDirection; movement: string; result: 'met' | 'missed' | 'unknown' }[];
+  alsoChanged: { kind: string; atUtc: string; label: string; decisionId: string | null; sameArea: boolean }[];
+  recommendation: ChangeRecommendation;
+  reason: string;
+  writtenAtUtc: string;
+  revertProposalId?: string | null;
+}
+
+export interface RevertProposal {
+  changeDecisionId: string;
+  objectKind: string;
+  objectId: string;
+  restoreVersion: string | null;
+  action: 'undo-team-change' | 'restore-version';
+  addresseeKind: 'owner' | 'team-member';
+  addressee: string;
+  team: string;
+  outcome: string;
+  figures: { figure: string; label: string; unit: string; before: number | null; after: number | null; movement: string }[];
+}
+
+export const RECOMMENDATION_LABELS: Record<ChangeRecommendation, string> = {
+  keep: 'Keep', 'watch-longer': 'Watch longer', revert: 'Revert',
+};
 
 interface TeamDecisionStep {
   flow: string;
@@ -132,8 +184,11 @@ interface TeamHireApproval {
 export interface TeamDecisionEntry {
   id: string;
   question: string;
-  kind: 'team-change' | 'team-hire-approval';
+  kind: 'team-change' | 'team-hire-approval' | 'revert-proposal';
   pinned: boolean;
+  /** AGT-4980: status and addressee of a revert proposal. */
+  status?: DecisionRecord['status'];
+  addresseeKind?: 'owner' | 'team-member';
 }
 
 export interface DecisionRecord {
@@ -365,23 +420,73 @@ export function changeEffectTone(effect: Pick<ChangeEffectSummary, 'state' | 'ou
   }
 }
 
-export interface VersionHistoryEntry {
-  version: string | null;
-  number: number | null;
-  atUtc: string | null;
-  change: DecisionChangeEntry | null;
+/** AGT-4979: one sampled run a comparison would replay, with the estimate of its three calls. */
+export interface ComparisonCandidate {
+  run: string;
+  kind: 'team-member' | 'engine';
+  atUtc: string;
+  cli: string | null;
+  model: string;
+  thinkingLevel: string | null;
+  estimatedUsd: number;
+  priced: boolean;
 }
 
-export interface VersionHistory {
-  kind: string;
-  id: string;
-  current: string | null;
-  entries: VersionHistoryEntry[];
+/** AGT-4979: what a comparison run would replay and cost, or why none is possible. */
+export interface ComparisonPlan {
+  decisionId: string;
+  objectKind: string;
+  objectId: string;
+  beforeVersion: string | null;
+  afterVersion: string | null;
+  available: boolean;
+  reason: string | null;
+  limit: number;
+  maxLimit: number;
+  cases: ComparisonCandidate[];
+  estimatedUsd: number;
+  priced: boolean;
 }
 
-export function versionHistoryUrl(kind: string, id: string): string {
-  return `/api/versions/history/${encodeURIComponent(kind)}/${id.split('/').map(encodeURIComponent).join('/')}`;
+type ComparisonVerdict = 'better' | 'worse' | 'same';
+
+export interface ComparisonSide { score: number | null; verdict: ComparisonVerdict | null; note: string | null; costUsd: number }
+
+interface ComparisonCase {
+  run: string;
+  kind: ComparisonCandidate['kind'];
+  atUtc: string;
+  model: string;
+  thinkingLevel: string | null;
+  scoring: 'judge';
+  old: ComparisonSide;
+  new: ComparisonSide;
+  costUsd: number;
+  error?: string | null;
 }
+
+/** AGT-4979: a comparison run of the old and the new version, kept on the change record. */
+export interface ChangeComparison {
+  decisionId: string;
+  objectKind: string;
+  objectId: string;
+  beforeVersion: string;
+  afterVersion: string;
+  state: 'running' | 'completed' | 'failed' | 'interrupted';
+  summary: 'new-better' | 'new-worse' | 'same' | null;
+  limit: number;
+  startedBy: string;
+  startedAtUtc: string;
+  finishedAtUtc: string | null;
+  estimatedUsd: number;
+  actualUsd: number;
+  cases: ComparisonCase[];
+}
+
+export interface ChangeComparisonView { plan: ComparisonPlan; result: ChangeComparison | null }
+
+export type VersionHistoryEntry = HistoryEntry<DecisionChangeEntry>;
+export type VersionHistory = History<DecisionChangeEntry>;
 
 const changeActorLabels: Record<string, string> = {
   'owner': 'Owner', 'team-member': 'Team member', 'operator': 'Operator', 'engine': 'Studio engine',

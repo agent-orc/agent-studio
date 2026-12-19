@@ -37,7 +37,8 @@ internal sealed record DetachedJobSpec(
     int StatusCommandIntervalSeconds = 0,
     string? StatusGuardDirectory = null,
     CodexCaptureRegistration? ModelCallCapture = null,
-    FederatedProviderLaunch? ProviderFederation = null);
+    FederatedProviderLaunch? ProviderFederation = null,
+    bool RequireSessionResume = false);
 
 internal sealed record DetachedMechanicalResume(string Prompt, int TimeoutSeconds);
 
@@ -60,7 +61,8 @@ internal sealed record DetachedJobResult(
     int? Signal = null,
     MechanicalContextFallback ContextFallback = MechanicalContextFallback.None,
     AgentStudio.TaskServer.Contracts.StatusCommandSummary? StatusCommands = null,
-    WorkerMemoryLimitEvidence? MemoryLimit = null);
+    WorkerMemoryLimitEvidence? MemoryLimit = null,
+    string? RunnerFailureReason = null);
 
 internal sealed record DetachedJobProcessObservation(
     bool IsLive,
@@ -136,7 +138,7 @@ internal sealed class DurableAgentProcess
         string? statusGuardDirectory = null,
         CodexCaptureRegistration? modelCallCapture = null,
         AgentStudio.TaskServer.Contracts.PhysicalHostGrant? physicalGrant = null, WorkerCgroup? preparedCgroup = null,
-        FederatedProviderLaunch? providerFederation = null)
+        FederatedProviderLaunch? providerFederation = null, bool requireSessionResume = false)
     {
         Directory.CreateDirectory(workerDirectory);
         var specPath = Path.Combine(workerDirectory, "spec.json");
@@ -158,6 +160,7 @@ internal sealed class DurableAgentProcess
             StatusGuardDirectory = statusGuardDirectory ?? Path.GetFullPath(Path.Combine(workerDirectory, "status-commands")),
             ModelCallCapture = modelCallCapture,
             ProviderFederation = providerFederation,
+            RequireSessionResume = requireSessionResume,
         };
         File.WriteAllText(specPath, JsonSerializer.Serialize(spec, Json));
         // DP-S3: shadow evidence only; the detached worker keeps the process executor.
@@ -577,7 +580,8 @@ internal sealed class DurableAgentProcess
             processResult.Signal,
             contextFallback,
             guard?.ReadSummary(Append),
-            memoryLimit);
+            memoryLimit,
+            processResult.RunnerFailureReason);
         await WriteAtomicAsync(resultPath, JsonSerializer.Serialize(result, Json));
         return processResult.ExitCode;
     }

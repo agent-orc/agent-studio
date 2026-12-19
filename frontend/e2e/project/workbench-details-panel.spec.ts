@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { contrastRatio } from '../helpers/contrast';
 import { setTheme } from '../helpers/theme';
 import { test } from '../fixtures/dev-backend';
-import { openProjectDirectory, openSidebarItem } from '../helpers/studio-nav';
+import { openProjectDirectory, openDocumentsList } from '../helpers/studio-nav';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const PROJECT = 'Naming Evidence';
@@ -606,7 +606,7 @@ for (const scenario of [
     });
 
     if (scenario.name === 'light') {
-      await openSidebarItem(page, 'documents');
+      await openDocumentsList(page);
       await page.getByRole('button', { name: 'Open full view' }).click();
       await expect(page.getByTestId('workbench-viewer')).toBeVisible();
       await expect(page.getByTestId('workbench-inline-decision-action')
@@ -791,7 +791,7 @@ test('inline Dossier decision starts a Ready task with the selected agent', asyn
   await page.goto(`/?job=naming-feature-1&watchPath=${encodeURIComponent(WATCH_PATH)}`);
   const overview = page.getByTestId('overview-status');
   await expect(overview).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByTestId('overview-title'))
+  await expect(page.getByTestId('task-header-title'))
     .toContainText('Implement the stable naming contract');
   await page.waitForTimeout(1000);
   const runtimeError = page.getByRole('alertdialog');

@@ -1,6 +1,10 @@
 import { TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
-import { describe, expect, it, vi } from 'vitest';
+import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { provideRouter } from '@angular/router';
+import { aroundEach, describe, expect, it, vi } from 'vitest';
+import { withStorageValues } from '../../../../../testing/browser-storage';
 import { of, throwError } from 'rxjs';
 import { NotificationService } from '@studio/ui/services/notification.service';
 import { ConceptReviewTabComponent } from './concept-review-tab.component';
@@ -9,6 +13,9 @@ import { ProjectDocsService } from '../../../../services/project-docs.service';
 import { WorkbenchDecisionStore } from '../../../../services/workbench-decision.store';
 import { TaskState, type TaskInfo } from '../../../../models/task.model';
 import type { WorkbenchDecisionResponse, WorkbenchDocument } from '../../../../models/project-docs.model';
+
+/** The browser drafts of every Dossier; each test starts without any and leaves none behind. */
+const DRAFTS = 'atp.workbench-decision-drafts.v1';
 
 const HTML = `<!DOCTYPE html><html><body><h1>Export retention</h1>
   <p>Rendered exports are copies of customer data.</p>
@@ -56,7 +63,7 @@ async function mount(info: TaskInfo, documents: WorkbenchDocument[]) {
   await TestBed.configureTestingModule({
     imports: [ConceptReviewTabComponent],
     providers: [
-      provideZonelessChangeDetection(),
+      provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
       { provide: TaskService, useValue: tasks },
       { provide: ProjectDocsService, useValue: docs },
       { provide: WorkbenchDecisionStore, useValue: decisions },
@@ -73,24 +80,32 @@ async function mount(info: TaskInfo, documents: WorkbenchDocument[]) {
 
 const DECIDED: WorkbenchDecisionResponse[] = [{ decisionId: 'window', kind: 'single', selectedOptionIds: ['window-30'], comment: null }];
 
+const text = (host: HTMLElement, testId: string) =>
+  host.querySelector(`[data-testid="${testId}"]`)?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+
 describe('ConceptReviewTabComponent', () => {
-  it('shows each open decision as a block with the summary line and keeps approval closed', async () => {
+  aroundEach(runTest => withStorageValues(sessionStorage, { [DRAFTS]: null }, () =>
+    withStorageValues(localStorage, { [DRAFTS]: null }, runTest)));
+
+  it('opens the report in the shared workspace, with no text extract and approval closed while 0 of 1 is confirmed', async () => {
     const { host } = await mount(card(), [document()]);
 
-    expect(host.querySelectorAll('[data-testid="concept-block"]')).toHaveLength(1);
-    expect(host.querySelector('[data-testid="concept-block-recommendation"]')?.textContent).toContain('30 days');
-    expect(host.querySelector('[data-testid="concept-block-reason"]')?.textContent).toContain('Monthly reports.');
-    const summary = host.querySelector('[data-testid="concept-review-summary"]')?.textContent?.replace(/\s+/g, ' ');
-    expect(summary).toContain('0 of 1 blocks decided');
-    expect(host.querySelector('[data-testid="concept-review-cost"]')?.textContent?.trim()).toBe('$1.42');
-    expect(host.querySelector('[data-testid="concept-review-decider"]')?.textContent?.trim()).toBe('Owner decides');
+    expect(host.querySelector('[data-testid="dossier-report-workspace"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="dossier-report-frame"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="concept-paragraph"]')).toBeNull();
+    expect(host.textContent).not.toContain('Delivered document');
+    expect(host.querySelectorAll('[data-testid="dossier-rail-item"]')).toHaveLength(1);
+    expect(text(host, 'dossier-rail-recommendation')).toContain('30 days');
+    expect(text(host, 'concept-review-summary')).toContain('0 of 1 decisions confirmed');
+    expect(text(host, 'concept-review-cost')).toBe('$1.42');
+    expect(text(host, 'concept-review-decider')).toBe('Owner confirms');
     expect((host.querySelector('[data-testid="concept-review-approve"]') as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it('writes a block decision through the workbench routes as the owner', async () => {
-    const { fixture, host, decisions } = await mount(card(), [document(), document(DECIDED)]);
+  it('confirms a decision through the workbench routes as the owner and reads the Dossier again', async () => {
+    const { fixture, host, decisions, docs } = await mount(card(), [document(), document(DECIDED)]);
 
-    (host.querySelector('[data-testid="concept-block-decide"]') as HTMLButtonElement).click();
+    (host.querySelector('[data-testid="dossier-rail-confirm"]') as HTMLButtonElement).click();
     await fixture.whenStable();
     fixture.detectChanges();
 
@@ -98,18 +113,20 @@ describe('ConceptReviewTabComponent', () => {
       outcome: 'record-only', actor: 'Owner', expectedRevision: 'a'.repeat(40),
       responses: [{ decisionId: 'window', kind: 'single', selectedOptionIds: ['window-30'], comment: null }],
     }));
-    expect(host.querySelector('[data-testid="concept-block-decision"]')?.textContent).toContain('decided by Owner');
-    expect(host.querySelector('[data-testid="concept-block"]')?.getAttribute('data-decided')).toBe('true');
+    expect(docs.getWorkbench).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[data-testid="dossier-rail-item"]')?.getAttribute('data-status')).toBe('confirmed');
+    expect(text(host, 'concept-review-summary')).toContain('1 of 1 decisions confirmed');
+    expect((host.querySelector('[data-testid="concept-review-approve"]') as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it('sends every paragraph comment as one concept follow-up round', async () => {
+  it('sends every section comment as one concept follow-up round', async () => {
     const { fixture, host, tasks } = await mount(card(), [document()]);
 
-    (host.querySelector('[data-testid="concept-paragraph-comment-open"]') as HTMLButtonElement).click();
-    fixture.detectChanges();
-    const input = host.querySelector('[data-testid="concept-paragraph-comment-input"]') as HTMLTextAreaElement;
+    const input = host.querySelector('[data-testid="concept-comment-input"]') as HTMLTextAreaElement;
     input.value = 'Name the data classes.';
     input.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    (host.querySelector('[data-testid="concept-comment-add"]') as HTMLButtonElement).click();
     fixture.detectChanges();
     (host.querySelector('[data-testid="concept-review-send-comments"]') as HTMLButtonElement).click();
     fixture.detectChanges();
@@ -117,8 +134,8 @@ describe('ConceptReviewTabComponent', () => {
     expect(tasks.continueJob).toHaveBeenCalledTimes(1);
     const [jobId, prompt, watchPath, , , , , modeOverride] = tasks.continueJob.mock.calls[0] as unknown as unknown[];
     expect([jobId, watchPath, modeOverride]).toEqual(['concept-card', '/workspace/demo', 'concept']);
-    expect(prompt).toContain('> Rendered exports are copies of customer data.\n\nComment: Name the data classes.');
-    expect((host.querySelector('[data-testid="concept-review-send-comments"]') as HTMLButtonElement).disabled).toBe(true);
+    expect(prompt).toContain('Section: the whole document\n\nComment: Name the data classes.');
+    expect(host.querySelectorAll('[data-testid="concept-comment"]')).toHaveLength(0);
   });
 
   it('approves once: creates the implementation cards, then accepts with the decisions in the reason', async () => {
@@ -133,7 +150,7 @@ describe('ConceptReviewTabComponent', () => {
     expect(tasks.promoteConcept).toHaveBeenCalledWith('concept-card', [], '/workspace/demo');
     expect(tasks.acceptHumanReview).toHaveBeenCalledWith('concept-card', '/workspace/demo',
       'Concept approved on the card by the owner. Workbench decision DEMO-W2: window=window-30. Implementation cards: DEMO-41.');
-    expect(host.querySelector('[data-testid="concept-review-approved"]')?.textContent).toContain('DEMO-41');
+    expect(text(host, 'concept-review-approved')).toContain('DEMO-41');
     expect(approve()).toBeNull();
     expect(tasks.promoteConcept).toHaveBeenCalledTimes(1);
   });
@@ -148,13 +165,14 @@ describe('ConceptReviewTabComponent', () => {
     fixture.detectChanges();
 
     expect(tasks.acceptHumanReview).not.toHaveBeenCalled();
-    expect(host.querySelector('[data-testid="concept-review-error"]')?.textContent).toContain('Slice 2 failed.');
+    expect(text(host, 'concept-review-error')).toContain('Slice 2 failed.');
   });
 
-  it('locks the blocks and comments outside Human review', async () => {
+  it('locks the decisions and comments outside Human review', async () => {
     const { host } = await mount(card(TaskState.Completed), [document(DECIDED)]);
 
     expect((host.querySelector('[data-testid="concept-review-approve"]') as HTMLButtonElement).disabled).toBe(true);
-    expect((host.querySelector('[data-testid="concept-paragraph-comment-open"]') as HTMLButtonElement).disabled).toBe(true);
+    expect(host.querySelector<HTMLFieldSetElement>('[data-testid="dossier-rail-item"] fieldset')!.disabled).toBe(true);
+    expect((host.querySelector('[data-testid="concept-comment-input"]') as HTMLTextAreaElement).disabled).toBe(true);
   });
 });

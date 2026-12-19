@@ -74,6 +74,12 @@ public sealed record GeneratedTestProjectMap
         => Rows.Any(row => row.Folder.Equals(DirectoryOf(Normalize(project)), StringComparison.OrdinalIgnoreCase)
             && row.TestProjects.Contains(Normalize(testProject), StringComparer.OrdinalIgnoreCase));
 
+    internal IEnumerable<string> ReferencingTestProjects(string project)
+        => Rows.SelectMany(row => row.TestProjects)
+            .Where(test => test.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(test => Closure(test, References).Contains(project, StringComparer.OrdinalIgnoreCase));
+
     /// <summary>The project file whose directory owns <paramref name="path"/>, or null.</summary>
     public string? OwningProject(string path)
     {

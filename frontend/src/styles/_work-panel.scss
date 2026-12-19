@@ -1,0 +1,85 @@
+// Increment 3 Work area surfaces (AGT-5020): flat panels on the canvas, one
+// border, no coloured edge (R1), tokens only so both themes follow (R5).
+
+@mixin panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-spacing-3);
+  min-width: 0;
+  padding: var(--studio-spacing-4);
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-compat-radius-3);
+  background: var(--studio-bg-surface);
+}
+
+@mixin panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--studio-spacing-3);
+}
+
+@mixin panel-title {
+  margin: 0;
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-lg);
+  font-weight: 650;
+}
+
+@mixin panel-sub {
+  margin: 0;
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+@mixin button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--studio-spacing-1);
+  padding: var(--studio-spacing-1) var(--studio-spacing-3);
+  border: 1px solid var(--studio-border-strong);
+  border-radius: var(--studio-radius-pill);
+  background: var(--studio-bg-surface);
+  color: var(--studio-fg-strong);
+  font: inherit;
+  font-size: var(--studio-font-size-sm);
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+
+  &:hover { background: var(--studio-bg-hover); }
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+}
+
+@mixin button-primary {
+  border-color: var(--studio-accent);
+  background: var(--studio-accent);
+  color: var(--studio-on-accent);
+
+  &:hover { background: var(--studio-accent-strong); }
+}
+
+@mixin link {
+  color: var(--studio-accent);
+  font-size: var(--studio-font-size-sm);
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+
+  &:hover { text-decoration: underline; }
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+}
+
+@mixin view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-spacing-4);
+  min-width: 0;
+  padding: var(--studio-spacing-4) var(--studio-spacing-5);
+  color: var(--studio-fg);
+  font-family: var(--font-ui);
+  font-size: var(--studio-font-size-md);
+
+  @media (width < 720px) { padding: var(--studio-spacing-3); }
+}

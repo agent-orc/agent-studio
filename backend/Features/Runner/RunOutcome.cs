@@ -27,7 +27,8 @@ public enum RunRejectReason
     /// human-review iteration cap had already been reached.</summary>
     UiIterationCapReached,
     /// <summary>The orchestrator cannot run coding work locally.</summary>
-    RemoteExecutionRequired
+    RemoteExecutionRequired,
+    SkillContextOverflow
 }
 
 /// <summary>

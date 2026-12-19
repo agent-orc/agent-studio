@@ -24,6 +24,7 @@ namespace AgentRunner;
 /// </summary>
 public sealed class RemoteRunnerDaemon
 {
+    private static readonly TimeSpan OrphanCliMaxAge = TimeSpan.FromHours(24);
     private static readonly TimeSpan SlotFlushTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan AuxiliaryShutdownTimeout = TimeSpan.FromSeconds(40);
     private const string HostPermitReleaseFailed = "the exact local slot could not be released";
@@ -371,29 +372,28 @@ public sealed class RemoteRunnerDaemon
                 $"runner-provider-auth status={logStatus} binary={check.Binary} " +
                 $"detail={check.Status.Detail}");
         }
-        // AGT-3005: stale MSBuild and VBCSCompiler reuse nodes left by earlier
-        // runs are terminated at startup and once per hour, before they can make
-        // a later preparation hang in "Determining projects to restore".
-        var nextBuildNodeSweep = DateTime.MinValue;
-        void SweepBuildNodesIfDue()
+        // Run process cleanup after startup reconciliation and reuse the hourly build-node cadence.
+        var nextProcessSweep = DateTime.MinValue;
+        void SweepProcessesIfDue()
         {
-            if (DateTime.UtcNow < nextBuildNodeSweep) return;
-            nextBuildNodeSweep = DateTime.UtcNow.Add(BuildNodeSweep.Interval);
+            if (DateTime.UtcNow < nextProcessSweep) return;
+            nextProcessSweep = DateTime.UtcNow.Add(BuildNodeSweep.Interval);
             try
             {
                 var tracked = inventory.Snapshot().Processes;
-                BuildNodeSweep.Run(
-                    tracked.Select(process => process.Pid),
-                    tracked.Select(process => process.Cwd)
-                        .Concat(state.LoadAll().Select(slot => slot.WorktreePath)),
-                    _log);
+                var protectedPaths = tracked.Select(process => process.Cwd)
+                    .Concat(state.LoadAll().SelectMany(slot => new[] { slot.WorktreePath, slot.WorkerDirectory }))
+                    .ToArray();
+                BuildNodeSweep.Run(tracked.Select(process => process.Pid), protectedPaths, _log);
+                CliProcessReaper.RecordExternalReap(CliOrphanSweep.Sweep(
+                    [_options.WorkDir], OrphanCliMaxAge, _log, protectedPaths));
             }
             catch (Exception exception)
             {
-                _log($"build-node-sweep failed; retrying next interval: {exception.Message}");
+                _log($"coding process sweep failed; retrying next interval: {exception.Message}");
             }
         }
-        SweepBuildNodesIfDue();
+        SweepProcessesIfDue();
         await using var modelProbes = new ModelAcceptanceProbeRefresh(_options, _log, shutdown);
         var capabilityGeneration = DateTime.UtcNow.Ticks;
         cleanContexts.Sweep(DateTimeOffset.UtcNow, shutdown);
@@ -647,6 +647,7 @@ public sealed class RemoteRunnerDaemon
             }
             idleWatchdog.RecordActiveSlots(active.Count + teamMemberSlots);
             Volatile.Write(ref codingOccupancy, OccupiedCodingSlots());
+            SweepProcessesIfDue();
 
             try
             {
@@ -719,16 +720,19 @@ public sealed class RemoteRunnerDaemon
                             && item.Version == cliUpdate.CodexTargetVersion)
                         && advertised.Any(item =>
                             item.Key == AgentStudio.TaskServer.Contracts.CapabilityProtocol.CliExecution("claude")
-                            && item.Version == cliUpdate.ClaudeTargetVersion);
+                            && item.Version == cliUpdate.ClaudeTargetVersion)
+                        && (cliUpdate.AgyTargetVersion is null || advertised.Any(item =>
+                            item.Key == AgentStudio.TaskServer.Contracts.CapabilityProtocol.HostAgyInstallation
+                            && item.Version == cliUpdate.AgyTargetVersion));
                     if (cliUpdate.State == AgentStudio.TaskServer.Contracts.CliUpdateStates.Upgrading && targetsInstalled)
                     {
                         await _client.RecordCliUpdateResultAsync(
                             AgentStudio.TaskServer.Contracts.CliUpdateStates.Probing,
-                            "Replacement daemon found both target versions; login and model probes passed during staged activation.",
+                            "Replacement daemon found the requested CLI versions; login and model probes passed during staged activation.",
                             shutdown);
                         await _client.RecordCliUpdateResultAsync(
                             AgentStudio.TaskServer.Contracts.CliUpdateStates.Succeeded,
-                            "Replacement daemon reported both target versions after version, login, and model probes.",
+                            "Replacement daemon reported the requested CLI versions after version, login, and model probes.",
                             shutdown);
                         cliUpdateAttempted = false;
                     }
@@ -744,11 +748,11 @@ public sealed class RemoteRunnerDaemon
                                 AgentStudio.TaskServer.Contracts.CliUpdateStates.Upgrading,
                                 "Host is drained; starting the allowlisted pinned package update.",
                                 shutdown);
-                        var update = await ProcessRunner.RunAsync(
-                            "sudo",
-                            ["-n", "/usr/local/sbin/agent-runner-deploy", "update-clis",
-                                cliUpdate.CodexTargetVersion, cliUpdate.ClaudeTargetVersion],
-                            ct: shutdown);
+                        List<string> arguments = ["-n", "/usr/local/sbin/agent-runner-deploy", "update-clis",
+                            cliUpdate.CodexTargetVersion, cliUpdate.ClaudeTargetVersion];
+                        if (cliUpdate.AgyTargetVersion is { } agyTarget)
+                            arguments.Add($"agy={agyTarget}");
+                        var update = await ProcessRunner.RunAsync("sudo", arguments, ct: shutdown);
                         if (!update.Success)
                         {
                             await _client.RecordCliUpdateResultAsync(
@@ -757,6 +761,9 @@ public sealed class RemoteRunnerDaemon
                                 shutdown);
                         }
                     }
+                    if (cliUpdate.State is AgentStudio.TaskServer.Contracts.CliUpdateStates.Cancelled
+                        or AgentStudio.TaskServer.Contracts.CliUpdateStates.Failed)
+                        cliUpdateAttempted = false;
                     if (cliUpdate.State is AgentStudio.TaskServer.Contracts.CliUpdateStates.Draining
                         or AgentStudio.TaskServer.Contracts.CliUpdateStates.Ready
                         or AgentStudio.TaskServer.Contracts.CliUpdateStates.Upgrading
@@ -806,7 +813,6 @@ public sealed class RemoteRunnerDaemon
                 // observed poll for the independent stall deadline.
                 idleWatchdog.RecordPollStarted();
                 var claimedAny = false;
-                SweepBuildNodesIfDue();
                 ApplyClaimLoadThreshold();
                 var loadDecision = loadGate.Observe(
                     TakeTelemetry(),

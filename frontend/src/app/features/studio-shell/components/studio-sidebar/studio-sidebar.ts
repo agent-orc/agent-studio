@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 
+import { CountBadgeComponent } from '@studio/ui/components/count-badge/count-badge.component';
 import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { StudioNavIconComponent } from '../studio-nav-icon/studio-nav-icon';
 import { visibleNavGroups, type StudioNavItemId } from '../../studio-nav.model';
@@ -15,7 +16,7 @@ export interface StudioNavCount { value: number; acute: boolean; }
 @Component({
   selector: 'app-studio-sidebar',
   standalone: true,
-  imports: [AppTooltipDirective, StudioNavIconComponent],
+  imports: [AppTooltipDirective, CountBadgeComponent, StudioNavIconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './studio-sidebar.html',
   styleUrl: './studio-sidebar.scss',
@@ -26,8 +27,8 @@ export class StudioSidebarComponent {
   readonly groups = computed(() => visibleNavGroups(this.operator()));
   readonly activeItem = input<StudioNavItemId | null>(null);
   readonly collapsed = input(false);
-  readonly chatOpen = input(false);
   readonly counts = input<Partial<Record<StudioNavItemId, StudioNavCount>>>({});
   readonly itemSelect = output<StudioNavItemId>();
   readonly collapsedChange = output<boolean>();
+  readonly linkOpened = output<void>();
 }

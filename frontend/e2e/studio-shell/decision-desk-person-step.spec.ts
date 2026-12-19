@@ -131,7 +131,7 @@ test('shows only the live protected step and re-reads its owning state', async (
 
   await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 120_000 });
   await page.getByTestId('studio-attention-trigger').press('Enter', { timeout: 120_000 });
-  await expect(page.getByRole('heading', { name: 'Decision Desk' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Decisions', exact: true })).toBeVisible();
   const panel = page.getByTestId('decision-person-step');
   const recheck = panel.getByRole('button', { name: 'Recheck status' });
   await select('Validate the published delivery');

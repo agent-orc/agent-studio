@@ -34,6 +34,7 @@ describe('StudioShellComponent Increment 3 sidebar (AGT-5019)', () => {
   beforeEach(() => {
     localStorage.removeItem(TABS_KEY);
     localStorage.removeItem(SIDEBAR_KEY);
+    history.replaceState(null, '', window.location.pathname);
   });
 
   afterEach(() => {
@@ -50,7 +51,7 @@ describe('StudioShellComponent Increment 3 sidebar (AGT-5019)', () => {
     }));
 
     expect(layout).toEqual([
-      { label: 'Work', items: ['Overview', 'Taskboard', 'Projects', 'Decisions', 'Chat'] },
+      { label: 'Work', items: ['Overview', 'Taskboard', 'Projects', 'Decisions', 'Progress & Story', 'Chat'] },
       { label: 'Context', items: ['Documents', 'Wiki', 'Goals', 'Team', 'Instructions'] },
       { label: 'Run', items: ['Development', 'Delivery', 'Operations', 'Insights'] },
       { label: 'Administration', items: ['Users', 'Installation', 'Workspace settings', 'Style system'] },
@@ -95,20 +96,23 @@ describe('StudioShellComponent Increment 3 sidebar (AGT-5019)', () => {
     expect(tabs.activeTab()).toEqual({ kind: 'board', projectName: '__all__' });
 
     click(root, 'studio-nav-decisions');
-    expect(tabs.activeTab()).toEqual({ kind: 'decision-desk' });
+    expect(tabs.activeTab()).toEqual({ kind: 'decision-desk', view: 'needs' });
 
+    // AGT-5022: Documents navigates to the board route; the app's route sync opens the view.
     click(root, 'studio-nav-documents');
-    expect(tabs.activeTab()).toEqual({ kind: 'workbenches', projectName: null });
+    expect(window.location.hash).toBe('#/workbenches?board=1');
 
+    // AGT-5116: with All projects the Wiki of the workspace opens, not the first project's.
     click(root, 'studio-nav-wiki');
-    expect(tabs.activeTab()).toMatchObject({ kind: 'hub', projectName: 'Alpha', section: 'wiki' });
+    expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'wiki' });
 
     click(root, 'studio-nav-delivery');
-    expect(tabs.activeTab()).toEqual({ kind: 'deployment-dashboard' });
+    expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'delivery', view: 'environments' });
 
     click(root, 'studio-nav-instructions');
     expect(tabs.activeTab()).toEqual({ kind: 'workspace-settings' });
     expect(TestBed.inject(WorkspaceOverlaysService).section()).toBe('prompts');
+    expect(window.location.hash).toBe('#/instructions');
 
     click(root, 'studio-nav-projects');
     expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'projects' });
@@ -116,13 +120,80 @@ describe('StudioShellComponent Increment 3 sidebar (AGT-5019)', () => {
     expect(root.querySelector('[data-testid="studio-projects"]')).not.toBeNull();
 
     click(root, 'studio-nav-chat');
-    expect(chatToggles).toBe(1);
-    expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'projects' });
+    expect(chatToggles).toBe(0);
+    expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'chat' });
+  });
+
+  it('opens Style system in the same shell and links to the Handbook from the footer', async () => {
+    const { root, tabs } = await mount();
+    click(root, 'studio-nav-style-system');
+    expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'style-system' });
+    const handbook = root.querySelector<HTMLAnchorElement>('.studio-nav__footer a')!;
+    expect(handbook.textContent).toContain('Handbook');
+    expect(handbook.href).toContain('/docs/start/README.md');
+  });
+
+  it('lets the header project picker choose the project of the Instructions page (AGT-5022)', async () => {
+    const { fixture, root, component, tabs } = await mount();
+    const overlays = TestBed.inject(WorkspaceOverlaysService);
+    click(root, 'studio-nav-instructions');
+    fixture.detectChanges();
+    expect(component.activeProjectName()).toBeNull();
+
+    component.pickProject('Beta');
+    fixture.detectChanges();
+    expect(tabs.activeTab()).toEqual({ kind: 'workspace-settings' });
+    expect(overlays.instructionsProject()).toBe('beta');
+    expect(window.location.hash).toBe('#/instructions?project=beta');
+    expect(component.activeProjectName()).toBe('Beta');
+    expect(root.querySelector('[data-testid="studio-nav-instructions"]')!.getAttribute('aria-current')).toBe('page');
+
+    component.pickProject(null);
+    expect(window.location.hash).toBe('#/instructions');
+    expect(component.activeProjectName()).toBeNull();
+    // Away from Instructions the picker keeps its former behaviour.
+    click(root, 'studio-nav-delivery');
+    component.pickProject('Alpha');
+    expect(tabs.activeTab()).toEqual({ kind: 'board', projectName: 'Alpha' });
+  });
+
+  it('opens Goals, Insights, Wiki and Progress workspace-wide with All projects and per project otherwise (AGT-5116)', async () => {
+    const { component, tabs } = await mount();
+    tabs.open({ kind: 'board', projectName: '__all__' });
+    component.onNavItem('goals');
+    expect(tabs.activeTab()).toEqual({ kind: 'team', teamMemberId: 'goals' });
+    component.onNavItem('insights');
+    expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'insights' });
+    component.onNavItem('wiki');
+    expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'wiki' });
+    component.onNavItem('progress');
+    expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'progress' });
+
+    // The header picker keeps the view and switches it to one project and back.
+    component.pickProject('Beta');
+    expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'progress', projectName: 'Beta' });
+    component.onNavItem('wiki');
+    expect(tabs.activeTab()).toMatchObject({ kind: 'hub', projectName: 'Beta', section: 'wiki' });
+    component.onNavItem('insights');
+    expect(tabs.activeTab()).toMatchObject({ kind: 'hub', projectName: 'Beta', section: 'cycle-time' });
+    component.pickProject(null);
+    expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'insights' });
+    component.onNavItem('goals');
+    component.pickProject('Alpha');
+    expect(tabs.activeTab()).toMatchObject({ kind: 'team', teamMemberId: expect.stringMatching(/^goals:/) });
+    component.pickProject(null);
+    expect(tabs.activeTab()).toEqual({ kind: 'team', teamMemberId: 'goals' });
   });
 
   it('switches between the views of an area from the view bar', async () => {
     const { fixture, root, tabs } = await mount();
     click(root, 'studio-nav-operations');
+    fixture.detectChanges();
+    expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'operations', view: 'overview' });
+    expect(root.querySelector('[data-testid="studio-view-tab-overview"]')?.getAttribute('aria-selected')).toBe('true');
+
+    // AGT-5023: Topology is the Structure view; its own route stays.
+    click(root, 'studio-view-tab-structure');
     fixture.detectChanges();
     expect(tabs.activeTab()).toEqual({ kind: 'structure' });
     expect(root.querySelector('[data-testid="studio-view-tab-structure"]')?.getAttribute('aria-selected')).toBe('true');

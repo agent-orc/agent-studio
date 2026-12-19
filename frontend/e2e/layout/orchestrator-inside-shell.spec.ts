@@ -15,7 +15,7 @@ test('orchestrator rail sits inside studio-shell body', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('[data-studio="root"]')).toBeVisible({ timeout: 15_000 });
 
-  const chat = page.getByTestId('studio-nav-chat');
+  const chat = page.getByTestId('orch-side-sheet-toggle');
   await expect(chat).toBeVisible();
   await chat.click();
   await expect(chat).toHaveAttribute('aria-pressed', 'true');

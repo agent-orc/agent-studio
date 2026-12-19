@@ -39,9 +39,6 @@ function taskDetailUrl(id: string): string {
 
 async function openActivity(page: Page, id: string): Promise<void> {
   await page.goto(taskDetailUrl(id));
-  const activityTab = page.getByTestId('inspector-tab-activity');
-  await expect(activityTab).toBeVisible({ timeout: 15_000 });
-  await activityTab.click();
   await expect(page.getByTestId('activity-chat-compose')).toBeVisible();
 }
 
@@ -86,7 +83,7 @@ async function captureComposer(
   // Keep toolbar tooltips out of review evidence after responsive layout
   // shifts move the last click target underneath the stationary pointer.
   await page.getByTestId('activity-chat-input').hover({ position: { x: 4, y: 4 } });
-  const screenshot = await page.getByTestId('pane-protocol').screenshot({
+  const screenshot = await page.getByTestId('activity-chat-compose').screenshot({
     path: path.join(EVIDENCE_DIR, `${name}.png`),
   });
   await testInfo.attach(`${name}.png`, { body: screenshot, contentType: 'image/png' });
@@ -149,6 +146,7 @@ test.describe('Task detail Activity chat is message-only', () => {
     await input.fill('Sent with Control');
     await input.press('Control+Enter');
     await expect.poll(() => bodies.length).toBe(1);
+    await expect(input).toHaveValue('');
 
     await input.fill('Sent with Command');
     await input.press('Meta+Enter');
@@ -171,6 +169,7 @@ test.describe('Task detail Activity chat is message-only', () => {
     const detail = await getJobDetail(id, watchPath) as Record<string, unknown>;
     const info = detail['info'] as Record<string, unknown>;
     info['state'] = '3-progress';
+    info['phaseEnteredAt'] = new Date(Date.now() + 60_000).toISOString();
     info['execution'] = {
       jobId: id,
       jobKey: `${watchPath}::${id}`,
@@ -182,11 +181,14 @@ test.describe('Task detail Activity chat is message-only', () => {
       model: 'claude-opus-4-7',
     };
 
-    const escapedId = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const key = info['key'];
     const operations: string[] = [];
     let releaseStop: (() => void) | undefined;
-    await page.route(new RegExp(`/api/v1/projects/[^/]+/tasks/${escapedId}(?:\\?.*)?$`), (route) =>
-      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(detail) }));
+    await page.route(url => url.pathname.endsWith(`/tasks/${id}/core`)
+      || url.pathname.endsWith(`/tasks/${key}/core`), route => route.fulfill({ status: 404 }));
+    await page.route(url => /^\/api\/v1\/projects\//.test(url.pathname)
+      && (url.pathname.endsWith(`/tasks/${id}`) || url.pathname.endsWith(`/tasks/${key}`)),
+    route => route.fulfill({ json: detail }));
     await page.route(`**/api/v1/projects/*/tasks/${encodeURIComponent(id)}/stop?**`, async (route) => {
       operations.push(`stop:${new URL(route.request().url()).searchParams.get('reason')}`);
       await new Promise<void>((resolve) => { releaseStop = resolve; });

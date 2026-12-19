@@ -465,7 +465,12 @@
   "tags": [
     "observation",
     "ui-ux",
-    "performance"
+    "performance",
+    "dossiers-and-documentation",
+    "task-and-board-ui",
+    "decision",
+    "evidence",
+    "architecture"
   ],
   "taggingStatus": "tagged"
 }

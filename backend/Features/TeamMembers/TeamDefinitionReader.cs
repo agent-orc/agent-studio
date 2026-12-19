@@ -1,5 +1,6 @@
 using AgentStudio.Security;
 using AgentStudio.StudioData;
+using Microsoft.Extensions.FileSystemGlobbing;
 
 namespace AgentStudio.TeamMembers;
 
@@ -11,23 +12,55 @@ internal sealed record TeamResolution(string MemberId, string TeamVersion, strin
 
 internal sealed class TeamDefinitionReader(StudioDataRepository data, TeamMemberActivationStore activations)
 {
+    internal string? MemberHandle(string workspace, string member) => activations.FindByRecordKey(workspace, member)?.Handle;
+
     internal TeamResolution Resolve(TeamScope scope, string memberId, string decisionKind, bool refreshRemote = false)
     {
         if (string.IsNullOrWhiteSpace(memberId) || !TeamDefinitionValidator.IsDecisionKind(decisionKind))
             throw new SecurityOperationException(400, "invalid-team-resolution", "A team member ID and a decision kind are required.");
 
-        var snapshot = data.ReadSnapshot(refreshRemote);
-        var path = scope.Path;
-        if (snapshot.CommitSha is not { } sha || !snapshot.Files.TryGetValue(path, out var content))
-            throw new SecurityOperationException(404, "team-definition-not-found", "This team has no published definition.");
-
-        var team = TeamDefinition.Parse(content);
+        var (sha, team, workspaceTeam) = ReadTeam(scope, refreshRemote);
         if (!team.Members.Contains(memberId, StringComparer.Ordinal))
             throw new SecurityOperationException(404, "team-definition-member-not-found", "This team member is missing from the team definition.");
 
+        return Resolve(scope, memberId, decisionKind, sha, team, workspaceTeam);
+    }
+
+    internal IReadOnlySet<string> GrantedOperations(TeamScope scope, string memberId)
+    {
+        var (_, team, workspaceTeam) = ReadTeam(scope, refreshRemote: false);
+        if (!team.Members.Contains(memberId, StringComparer.Ordinal))
+            throw new SecurityOperationException(404, "team-definition-member-not-found", "This team member is missing from the team definition.");
+
+        var checks = Check(team, TeamDefinitionValidator.Members(activations, scope.WorkspaceId), workspaceTeam);
+        return team.Rights.Where(right => checks.Holders.GetValueOrDefault(right.Holder) == memberId)
+            .Select(right => right.DecisionKind).ToHashSet(StringComparer.Ordinal);
+    }
+
+    internal TeamResolution? ResolveDecisionHolder(TeamScope scope, string decisionKind)
+    {
+        try
+        {
+            var (sha, team, workspaceTeam) = ReadTeam(scope, refreshRemote: false);
+            var checks = Check(team, TeamDefinitionValidator.Members(activations, scope.WorkspaceId), workspaceTeam);
+            var holders = team.Rights.Where(right => right.DecisionKind == decisionKind)
+                .Select(right => checks.Holders.GetValueOrDefault(right.Holder))
+                .OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
+            if (holders.Length == 1) return Resolve(scope, holders[0], decisionKind, sha, team, workspaceTeam);
+            var owner = TeamDecisionRight.Owner;
+            return new(owner, data.FileVersion(scope.Path, sha), sha, null, null, [new(owner, null)], null, null,
+                new(decisionKind, TeamDecisionRight.OwnerOnly, owner, scope), checks.Issues);
+        }
+        catch (SecurityOperationException ex) when (ex.Code == "team-definition-not-found")
+        {
+            return null;
+        }
+    }
+
+    private TeamResolution Resolve(TeamScope scope, string memberId, string decisionKind,
+        string sha, TeamDefinition team, TeamDefinition? workspaceTeam)
+    {
         var workspace = scope.Workspace;
-        var workspaceTeam = scope.ProjectId is not null && snapshot.Files.TryGetValue(workspace.Path, out var workspaceContent)
-            ? TeamDefinition.Parse(workspaceContent) : null;
         var members = TeamDefinitionValidator.Members(activations, scope.WorkspaceId);
         var checks = Check(team, members, workspaceTeam);
         var warnings = checks.Issues.ToList();
@@ -44,12 +77,45 @@ internal sealed class TeamDefinitionReader(StudioDataRepository data, TeamMember
             && checks.Holders.GetValueOrDefault(entry.Holder) == memberId)
             ?? new TeamDecisionRight(decisionKind, TeamDecisionRight.OwnerOnly, TeamDecisionRight.Owner, scope);
 
-        return new(memberId, data.FileVersion(path, sha), sha, workspaceVersion,
+        return new(memberId, data.FileVersion(scope.Path, sha), sha, workspaceVersion,
             team.Relations.FirstOrDefault(relation => relation.Kind == TeamRelation.ReportsTo && relation.From == memberId)?.To,
             escalation,
             team.Relations.FirstOrDefault(relation => relation.Kind == TeamRelation.SecondOpinionFor && relation.To == memberId)?.From,
             team.Relations.FirstOrDefault(relation => relation.Kind == TeamRelation.DecidesDisputesOf && relation.To == memberId)?.From,
             right, warnings);
+    }
+
+    internal string? ResolvePathOwner(TeamScope scope, string repositoryPath, bool refreshRemote = false)
+    {
+        if (repositoryPath.Contains('\\') || repositoryPath.Contains('\0')
+            || repositoryPath.Split('/').Any(segment => segment is "" or "." or ".."))
+            throw new SecurityOperationException(400, "invalid-repository-path", "Provide a repository-relative file path with forward slashes.");
+
+        var (_, team, workspaceTeam) = ReadTeam(scope, refreshRemote);
+        var checks = Check(team, TeamDefinitionValidator.Members(activations, scope.WorkspaceId), workspaceTeam);
+        var owners = team.Rights
+            .Where(right => right.Right is TeamDecisionRight.Alone or TeamDecisionRight.WithSecondOpinion
+                && OperatorOperationCatalog.Find(right.DecisionKind)?.TeamDecision is { Paths.Count: > 0 } decision
+                && decision.Paths.Any(pattern => new Matcher(StringComparison.Ordinal).AddInclude(pattern).Match(repositoryPath).HasMatches))
+            .Select(right => checks.Holders[right.Holder])
+            .Distinct(StringComparer.Ordinal)
+            .Take(2)
+            .ToArray();
+
+        if (owners.Length > 1)
+            throw new SecurityOperationException(409, "team-path-owner-ambiguous", "More than one team member holds a decision right for this path.");
+        return owners.FirstOrDefault();
+    }
+
+    private (string Sha, TeamDefinition Team, TeamDefinition? WorkspaceTeam) ReadTeam(TeamScope scope, bool refreshRemote)
+    {
+        var snapshot = data.ReadSnapshot(refreshRemote);
+        if (snapshot.CommitSha is not { } sha || !snapshot.Files.TryGetValue(scope.Path, out var content))
+            throw new SecurityOperationException(404, "team-definition-not-found", "This team has no published definition.");
+
+        var workspaceTeam = scope.ProjectId is not null && snapshot.Files.TryGetValue(scope.Workspace.Path, out var workspaceContent)
+            ? TeamDefinition.Parse(workspaceContent) : null;
+        return (sha, TeamDefinition.Parse(content), workspaceTeam);
     }
 
     private static TeamDefinitionValidator.MemberChecks Check(TeamDefinition team,

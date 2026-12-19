@@ -1,0 +1,35 @@
+<app-workspace-view title="Task journeys" testid="workspace-journeys">
+  <ng-container meta>
+    Stage durations and wait times for completed cards across {{ projectNames().length }}
+    {{ projectNames().length === 1 ? 'project' : 'projects' }} in {{ scopeLabel() }}.
+  </ng-container>
+  <ng-container controls>
+    <sui-segmented-control ariaLabel="Time window" [options]="windows" [value]="window()" (valueChange)="window.set($event)" />
+    <button type="button" class="studio-button studio-button--ghost" data-testid="workspace-journeys-reload"
+            [disabled]="loading()" (click)="reload()">Reload</button>
+  </ng-container>
+
+  @if (loading()) { <p class="journeys-status" role="status">Loading task journeys…</p> }
+  @if (failed().length) {
+    <p class="journeys-status" role="alert" data-testid="workspace-journeys-failed">Could not read the journeys of {{ failed().join(', ') }}.</p>
+  }
+
+  @if (merged(); as data) {
+    <app-task-journeys [data]="data" />
+  } @else if (!loading() && !projectNames().length) {
+    <p class="journeys-status" data-testid="workspace-journeys-empty">This workspace has no active project.</p>
+  }
+
+  @if (rows().length) {
+    <section class="journeys-projects" aria-labelledby="workspace-journeys-projects-title">
+      <h2 id="workspace-journeys-projects-title" class="journeys-projects__title">Projects</h2>
+      <app-data-grid label="Task journeys by project" testId="workspace-journeys-projects" [columns]="columns" [rows]="rows()"
+                     [rowId]="rowId" [rowTestId]="rowTestId">
+        <ng-template appGridCell="open" [appGridCellOf]="rows()" let-row>
+          <button type="button" class="studio-button studio-button--ghost" [attr.data-project]="row.project"
+                  data-testid="workspace-journeys-open-project" (click)="openProject(row.project)">Open insights</button>
+        </ng-template>
+      </app-data-grid>
+    </section>
+  }
+</app-workspace-view>

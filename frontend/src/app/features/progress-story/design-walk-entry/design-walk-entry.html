@@ -1,0 +1,95 @@
+@let w = walk();
+<article class="walk" data-testid="design-walk" [attr.data-walk]="w.id" [attr.aria-labelledby]="'walk-title-' + w.id">
+  <header class="walk__head">
+    <div class="walk__facts">
+      <span class="walk__week" data-testid="design-walk-week">{{ w.week }}</span>
+      <span class="walk__tag">Design walk</span>
+      <app-status-indicator [tone]="state().tone" [label]="state().label" [compact]="true" testId="design-walk-state" />
+    </div>
+    @if (previousWeek(); as previous) {
+      <span class="walk__meta" data-testid="design-walk-previous">Compared with the walk of {{ previous }}</span>
+    } @else {
+      <span class="walk__meta" data-testid="design-walk-previous">First walk, no earlier capture to compare</span>
+    }
+  </header>
+
+  <h3 class="walk__title" [id]="'walk-title-' + w.id" data-testid="design-walk-title">Design walk · {{ title() }}</h3>
+
+  <section class="walk__counts" aria-label="Findings by rule">
+    @for (kind of kinds(); track kind.kind) {
+      <p class="walk__kind" data-testid="design-walk-kind" [attr.data-kind]="kind.kind">
+        <span class="studio-label">{{ kind.label }}</span>
+        <strong class="walk__number">{{ kind.count }}</strong>
+      </p>
+    }
+    <ul class="walk__rules">
+      @for (rule of w.rules; track rule.ruleId) {
+        <li class="walk__rule" data-testid="design-walk-rule" [attr.data-rule]="rule.ruleId">
+          <span class="walk__rule-id">{{ rule.ruleId }}</span>
+          <span class="walk__rule-text" [attr.title]="rule.statement">{{ rule.statement ?? 'Soft rule' }}</span>
+          <strong class="walk__number" data-testid="design-walk-rule-count">{{ rule.count }}</strong>
+          @if (rule.change !== null) {
+            <span class="walk__change" data-testid="design-walk-rule-change">{{ change(rule.change) }}</span>
+          }
+        </li>
+      }
+    </ul>
+  </section>
+
+  @if (w.findings.length) {
+    <section class="walk__findings" aria-label="Findings with before and after">
+      @for (finding of w.findings; track finding.view + finding.theme + finding.ruleId + finding.region) {
+        <figure class="pair" data-testid="design-walk-finding" [attr.data-view]="finding.view" [attr.data-theme]="finding.theme">
+          <figcaption class="pair__head">
+            <span><strong>{{ finding.view }}</strong> · {{ finding.theme }} · {{ finding.ruleId }}</span>
+            <span class="pair__region" data-testid="design-walk-region">{{ finding.region }}</span>
+          </figcaption>
+          <div class="pair__grid">
+            <div class="pair__shot" data-testid="design-walk-before">
+              <span class="pair__label">Before · last walk</span>
+              @if (finding.before; as before) {
+                <img class="pair__image" [src]="before.url" [alt]="'Before: ' + finding.view + ', ' + finding.theme" loading="lazy">
+              } @else {
+                <p class="pair__missing">No capture from an earlier walk</p>
+              }
+            </div>
+            <div class="pair__shot" data-testid="design-walk-after">
+              <span class="pair__label">After · this walk</span>
+              @if (finding.after; as after) {
+                <img class="pair__image" [src]="after.url" [alt]="'After: ' + finding.view + ', ' + finding.theme" loading="lazy">
+              } @else {
+                <p class="pair__missing">This capture is no longer kept</p>
+              }
+            </div>
+          </div>
+        </figure>
+      }
+    </section>
+  }
+
+  <section class="walk__cards" aria-label="Cards the walk proposed">
+    <h4 class="walk__subtitle">Cards</h4>
+    @if (w.proposals.length) {
+      <ul class="walk__card-list">
+        @for (proposal of w.proposals; track proposal.itemId) {
+          @let status = proposalState(proposal);
+          <li class="walk-card" data-testid="design-walk-card" [attr.data-item]="proposal.itemId" [attr.data-card]="proposal.cardKey">
+            @if (proposal.cardKey; as key) {
+              <a class="walk-card__key" [href]="'#/tasks/' + key" data-testid="design-walk-card-key">{{ key }}</a>
+            }
+            <span class="walk-card__title">{{ proposal.cardTitle ?? proposal.title }}</span>
+            <span class="walk-card__rules">{{ proposal.ruleIds.join(', ') }}</span>
+            <app-status-indicator [tone]="status.tone" [label]="status.label" [compact]="true" testId="design-walk-card-state" />
+            @if (proposal.lane; as lane) {
+              <span class="walk-card__lane" data-testid="design-walk-card-lane">
+                <span class="walk-card__lane-mark" [attr.data-lane-tone]="laneTone(lane)" aria-hidden="true"></span>{{ laneName(lane) }}
+              </span>
+            }
+          </li>
+        }
+      </ul>
+    } @else {
+      <p class="walk__meta" data-testid="design-walk-no-cards">The walk proposed no cards.</p>
+    }
+  </section>
+</article>

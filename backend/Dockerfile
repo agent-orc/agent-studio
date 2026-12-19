@@ -14,7 +14,6 @@ ARG VERSION=0.0.0-dev
 ARG SHA=unknown
 ARG CODEX_CLI_VERSION=0.177.4
 ARG CLAUDE_CLI_VERSION=2.1.332
-ARG GEMINI_CLI_VERSION=0.39.1
 LABEL org.opencontainers.image.title="agent-studio-api" \
       org.opencontainers.image.version="$VERSION" \
       org.opencontainers.image.revision="$SHA" \
@@ -25,19 +24,32 @@ LABEL org.opencontainers.image.title="agent-studio-api" \
 # (AGT-3412). System level, because HOME (/data/home) is a mounted volume that
 # hides anything the image writes there; a --global identity on it still wins.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends curl git openssh-client ca-certificates \
+ && apt-get install -y --no-install-recommends curl git openssh-client ca-certificates unzip \
  && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
  && apt-get install -y --no-install-recommends nodejs \
  && npm install --global \
       "@openai/codex@${CODEX_CLI_VERSION}" \
       "@anthropic-ai/claude-code@${CLAUDE_CLI_VERSION}" \
-      "@google/gemini-cli@${GEMINI_CLI_VERSION}" \
  && rm -rf /var/lib/apt/lists/* \
  && git config --system safe.directory '*' \
  && git config --system user.name 'Agent Studio' \
  && git config --system user.email 'studio@agent-studio.invalid' \
  && groupadd --system --gid 10001 agentstudio \
  && useradd --system --uid 10001 --gid agentstudio --home-dir /data/home --shell /usr/sbin/nologin agentstudio
+# Checksums from the pinned rclone release's SHA256SUMS.
+RUN set -eu; \
+    version=1.73.3; arch="$(dpkg --print-architecture)"; \
+    case "$arch" in \
+      amd64) checksum=70278c22b98c7d02aed01828b70053904dbce4c8a1a15d7781d836c6fdb036ea ;; \
+      arm64) checksum=ed2a638b4cb15abe4f01d6d9c015f3a1cb41aa7a17c96db2725542c61f353b8e ;; \
+      *) echo "Unsupported rclone architecture: $arch" >&2; exit 1 ;; \
+    esac; \
+    release="rclone-v${version}-linux-${arch}"; \
+    curl -fsSL "https://downloads.rclone.org/v${version}/${release}.zip" -o /tmp/rclone.zip; \
+    echo "$checksum  /tmp/rclone.zip" | sha256sum -c -; \
+    unzip -p /tmp/rclone.zip "$release/rclone" > /usr/local/bin/rclone; \
+    chmod 0755 /usr/local/bin/rclone; \
+    rm /tmp/rclone.zip
 WORKDIR /app
 COPY --from=build /app ./
 # Defense in depth: machine-local overrides must never reach the image even if

@@ -88,7 +88,8 @@ public sealed class ModelInvocationProtocolTests
                 ModelCallCapture: new(directory.FullName, "runner-a", "host-a", "project-a", "run-fixture",
                     "lease-a", "instance-a", 7));
 
-            var result = await CarWorkerExecution.RunAsync(spec, directory.FullName, (_, _) => { });
+            var result = await CarWorkerExecution.RunAsync(spec, directory.FullName, (_, _) => { },
+                cleanContextUserHome: directory.FullName);
 
             Assert.False(result.LaunchFailed);
             Assert.False(result.TimedOut);

@@ -1,3 +1,8 @@
+---
+tags: [execution-and-runner, architecture, correctness, docs, decision]
+taggingStatus: tagged
+---
+
 # Execution contract
 
 AGT-5038 introduces one execution contract for every executor backend that runs

@@ -1,9 +1,13 @@
 <button type="button" class="attention-control__trigger" data-testid="studio-attention-trigger"
-        [attr.aria-current]="deskActive() ? 'page' : null" [class.attention-control__trigger--active]="count() > 0 || !attention.complete()"
-        [attr.aria-label]="accessibleName()" [appTooltip]="triggerLabel()" (click)="openDesk()">
+        [attr.aria-current]="deskActive() ? 'page' : null" [class.attention-control__trigger--active]="count() > 0 || otherCount() > 0 || !attention.complete()"
+        [attr.aria-label]="accessibleName()" [appTooltip]="triggerLabel()" (click)="openDecisions()">
   <app-studio-icon name="bell" [size]="14" />
   <span class="attention-control__label">Needs you </span>
   <strong class="attention-control__count" data-testid="studio-attention-count">{{ count() }}</strong>
+  @if (otherCount() > 0) {
+    <span class="attention-control__notices">Other decisions <sui-count-badge [value]="otherCount()"
+          data-testid="studio-attention-other-count" /></span>
+  }
   <span class="attention-control__notices">Notices <sui-count-badge [value]="attention.noticeCount()"
         data-testid="studio-attention-notice-count" /></span>
   @if (!attention.complete()) {
@@ -29,7 +33,7 @@
           <strong>{{ attention.coverageLabel() }}.</strong> {{ attention.coverageDetail() }}.
           Last successful facts are kept; missing sources may have more items. Reads retry automatically.
         </p>
-      } @else if (count() === 0 && attention.noticeCount() === 0) {
+      } @else if (attention.count() === 0 && attention.noticeCount() === 0) {
         <p class="attention-list__empty" data-testid="attention-list-empty">Nothing needs you right now.</p>
       }
       @for (section of sections(); track section.label) {

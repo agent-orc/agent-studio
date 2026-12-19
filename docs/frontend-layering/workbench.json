@@ -505,5 +505,13 @@
       }
     }
   ],
-  "key": "AGT-W3490"
+  "key": "AGT-W3490",
+  "tags": [
+    "task-and-board-ui",
+    "architecture",
+    "decision",
+    "evidence",
+    "migration"
+  ],
+  "taggingStatus": "tagged"
 }

@@ -1,19 +1,17 @@
-import { ChangeDetectionStrategy, Component, ViewChild, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ViewChild, computed, effect, inject, input, linkedSignal, output, signal } from '@angular/core';
 import { LayoutPanesService } from '../../services/layout-panes.service';
-import { MarkdownViewComponent } from 'coding-agent-chat/markdown';
-import {TaskArtifact, TaskArtifactKind, TaskInfo, TaskPromptHistoryEntry, TaskTitleHistoryEntry, ReviewEvidenceEntry, ReviewEvidenceSource} from '../../../../models/task.model';
-import type { CliType } from '../../../../models/task.model';
-import { laneName, laneTone as laneToneFor } from '../../../../models/lane-presentation';
+import type { CliType, PromptEnrichmentReport, TaskArtifact, TaskArtifactKind, TaskInfo, TaskPromptHistoryEntry, TaskTitleHistoryEntry, ReviewEvidenceEntry, ReviewEvidenceSource } from '../../../../models/task.model';
 import type { CliModelInfo } from '../../../cli';
+import type { TaskRefinementEntry } from '../../../run-timeline';
 import type { TaskScreenshot } from '../../../screenshots/models/screenshots.model';
 import { ScreenshotStripComponent } from '../../../screenshots/components/screenshot-strip/screenshot-strip.component';
 import { ReviewEvidencePanelComponent } from '../protocol-pane/review-evidence-panel/review-evidence-panel.component';
 import { QualityPanelComponent } from './quality-panel/quality-panel.component';
 import { CodeReviewPanelComponent } from '../protocol-pane/code-review-panel/code-review-panel.component';
-import { resolveProtocolImageSrc } from '../protocol-pane/protocol-image-resolver';
 import { PaneHeaderComponent } from '@studio/ui/components/pane-header/pane-header.component';
 import { PaneTabsComponent, type PaneTabDef } from '@studio/ui/components/pane-tabs/pane-tabs.component';
-import { FilesPaneComponent } from './files-pane/files-pane.component';
+import { DocsTabComponent } from './docs-tab/docs-tab.component';
+import { TaskInspectorTabComponent } from '../protocol-pane/task-inspector-tab/task-inspector-tab.component';
 import { OverviewPaneComponent } from './overview-pane/overview-pane.component';
 import { TaskTimelinePaneComponent } from '../../../task-timeline/components/task-timeline-pane/task-timeline-pane.component';
 import { CycleTimeTaskRunTimeComponent } from '../../../project-cycle-time';
@@ -22,12 +20,11 @@ import { TaskArtifactLinksDirective } from '../task-artifact-links/task-artifact
 import { TestEvidenceStatusComponent, visibleTestEvidence } from '../../../test-evidence';
 import { DetailKeyboardSurfaceDirective } from '../detail-keyboard-surface/detail-keyboard-surface.directive';
 import { buildPromptTabs, isPromptPaneTabId, nextPromptPaneTabForJobSwitch, type PromptPaneTabId } from './prompt-tabs.model';
-import { awaitsConceptReview, showsConceptTab } from '../concept-review.model';
 import { ConceptReviewTabComponent } from '../concept-review-tab/concept-review-tab.component';
 export { buildPromptTabs, nextPromptPaneTabForJobSwitch } from './prompt-tabs.model';
 export type { PromptPaneTabId } from './prompt-tabs.model';
 import type { ResourceName } from '../../../../models/task-core.model';
-import { idleResources, resourceReasonLabel, type ResourceStates } from '../../state/task-resource-states';
+import { idleResources, resourceReasonLabel, shownResourceState, type ResourceStates } from '../../state/task-resource-states';
 
 /** Display-grouping for the Evidence tab, modeled after the reference layout. */
 interface EvidenceSection {
@@ -38,12 +35,16 @@ interface EvidenceSection {
   entries: ReviewEvidenceEntry[];
 }
 
-/** The task detail's Overview, Timeline, Evidence, Code Review and Docs tabs. */
+/**
+ * The tabs of one Increment 3 task pane (AGT-5021): Brief shows Overview,
+ * Prompt and Docs, Runs shows Pipeline and Timeline, Review shows Evidence
+ * and Code Review, and a concept card's Concept pane its concept review.
+ */
 @Component({
   selector: 'app-prompt-pane',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FilesPaneComponent, MarkdownViewComponent, OverviewPaneComponent, TaskTimelinePaneComponent, PaneHeaderComponent, PaneTabsComponent, ScreenshotStripComponent, ReviewEvidencePanelComponent, QualityPanelComponent, CodeReviewPanelComponent, TestEvidenceStatusComponent, TaskArtifactLinksDirective, DetailKeyboardSurfaceDirective, CycleTimeTaskRunTimeComponent, ConceptReviewTabComponent],
+  imports: [DocsTabComponent, TaskInspectorTabComponent, OverviewPaneComponent, TaskTimelinePaneComponent, PaneHeaderComponent, PaneTabsComponent, ScreenshotStripComponent, ReviewEvidencePanelComponent, QualityPanelComponent, CodeReviewPanelComponent, TestEvidenceStatusComponent, TaskArtifactLinksDirective, DetailKeyboardSurfaceDirective, CycleTimeTaskRunTimeComponent, ConceptReviewTabComponent],
   templateUrl: './prompt-pane.component.html',
   styleUrls: ['./prompt-pane.component.scss']
 })
@@ -59,20 +60,23 @@ export class PromptPaneComponent {
   readonly screenshots = input<TaskScreenshot[]>([]);
   readonly artifacts = input<TaskArtifact[]>([]);
   readonly job = input<TaskInfo | null>(null);
-  readonly maximized = input(false);
-  readonly weight = input<number>(1);
+  /** The tabs of the pane this instance renders, first tab first. */
+  readonly tabIds = input<readonly PromptPaneTabId[]>(['overview']);
+  readonly sectionHeading = input<string | null>(null);
+  readonly panelId = input('pane-prompt-panel');
+  readonly ariaLabel = input('Task pane tabs');
+  readonly enrichmentReport = input<PromptEnrichmentReport | null>(null);
+  readonly refinements = input<readonly TaskRefinementEntry[]>([]);
   readonly isRunning = input(false);
   readonly jobId = input<string | null>(null);
   readonly archived = input(false);
   readonly watchPath = input<string | null>(null);
   readonly availableModels = input<readonly CliModelInfo[]>([]);
-  /** Optimistic CLI + model values forwarded to the Overview tab's badge
-   *  so it reflects a freshly-committed change without waiting on the
-   *  parent's detail re-fetch. See [[OverviewPaneComponent]] and ADR-0046. */
+  /** Optimistic CLI + model values from the deck, so the Pipeline's core row
+   *  reflects a fresh change before the detail re-fetch (ADR-0046). */
   readonly cliTypeOverride = input<CliType | null | undefined>(undefined);
   readonly modelOverride = input<string | null | undefined>(undefined);
-  readonly thinkingLevelOverride = input<string | null | undefined>(undefined);
-  /** Canonical route state supplied by the task-detail host. */
+  /** The tab the Studio route or the last tab choice asks for; used when this pane shows it. */
   readonly routeTab = input<PromptPaneTabId | null>(null);
   readonly runOutcome = input<ProtocolVerdict | null>(null);
 
@@ -81,21 +85,12 @@ export class PromptPaneComponent {
     watchPath: this.watchPath(),
   }));
 
-  readonly maximizeToggle = output<void>();
-  readonly hide = output<void>();
   readonly save = output<string>();
   readonly evidenceAcknowledge = output<{ entry: ReviewEvidenceEntry; acknowledged: boolean }>();
   readonly evidenceCreateFollowup = output<ReviewEvidenceEntry>();
-  /** Atomic CLI + model commit from the Overview tab's unified selector.
-   *  Forwarded to the parent task-detail which issues both PUTs in sequence. */
-  readonly agentConfigCommit = output<{ cliType: CliType; model: string; thinkingLevel: string | null }>();
   /** Forwarded from the Overview tab's compact References section after a
    *  successful reference write so the parent can re-fetch the detail. */
   readonly referencesChanged = output<void>();
-  /** Forwarded from the Overview tab's inline title-edit so the parent
-   *  task-detail can re-fetch the job and let the optimistic override
-   *  drop. */
-  readonly titleSaved = output<void>();
   readonly activeTabChange = output<PromptPaneTabId>();
   readonly retryResource = output<ResourceName>();
   readonly retryScreenshots = output<void>();
@@ -106,37 +101,37 @@ export class PromptPaneComponent {
   readonly reviewAttemptRequested = output<string>();
 
   /**
-   * overview | description | timeline | evidence | code-review.
-   *
-   * The active tab is reset to Overview on an ordinary task switch. The Studio
-   * shell may then apply canonical route state, which makes a copied URL or
-   * reload restore the requested tab after the task has mounted.
+   * The active tab: the routed tab when this pane shows it, else the pane's
+   * first tab. A switch to another task lands on the first tab again; within
+   * the same task (refreshes, status updates) the selected tab persists.
    */
-  readonly activeTab = signal<PromptPaneTabId>('overview');
+  readonly activeTab = linkedSignal<PromptPaneTabId>(() => {
+    const routeTab = this.routeTab();
+    const tabs = this.tabIds();
+    return routeTab && tabs.includes(routeTab) ? routeTab : tabs[0];
+  });
   readonly docFocusRequest = signal<{ kind?: TaskArtifactKind; fileName?: string; requestId: number } | null>(null);
   readonly docsTaskKey = signal<string | null>(null);
   readonly codeReviewTaskKey = signal<string | null>(null);
   readonly evidenceTaskKey = signal<string | null>(null);
   private documentRequestId = 0;
 
-  /** Resets the active tab to Overview whenever the underlying task changes,
-   *  so navigating between tasks always lands on Overview. Within the same
-   *  task (refreshes, status updates) the previously-selected tab persists. */
   private lastJobKey: string | null = null;
   private resetTabOnJobSwitch = effect(() => {
     const key = this.job()?.taskKey ?? null;
-    const nextTab = nextPromptPaneTabForJobSwitch(this.activeTab(), this.lastJobKey, key, untracked(() => awaitsConceptReview(this.job())));
+    const tabs = this.tabIds();
+    const routed = this.routeTab();
+    const initialTab = routed && tabs.includes(routed) ? routed : tabs[0];
+    const nextTab = nextPromptPaneTabForJobSwitch(this.activeTab(), this.lastJobKey, key, initialTab);
     if (nextTab !== this.activeTab()) {
       this.activeTab.set(nextTab);
     }
     this.lastJobKey = key;
   });
 
-  private applyRouteTab = effect(() => {
-    const routeTab = this.routeTab();
-    if (routeTab && this.activeTab() !== routeTab) {
-      this.activeTab.set(routeTab);
-    }
+  /** The host loads each tab's resources (history, review evidence) from this. */
+  private readonly announceTab = effect(() => {
+    if (!this.sectionHeading()) this.activeTabChange.emit(this.activeTab());
   });
 
   private rememberVisitedTabs = effect(() => {
@@ -147,14 +142,15 @@ export class PromptPaneComponent {
   });
 
   tabProblem(name: ResourceName): string | null {
-    const state = this.resourceStates()[name];
+    const state = shownResourceState(this.resourceStates()[name]);
     return ['error', 'stale', 'unavailable'].includes(state.phase)
       ? resourceReasonLabel(state.reason) : null;
   }
 
   setTab(tab: PromptPaneTabId): void {
+    if (!this.tabIds().includes(tab)) return;
     this.activeTab.set(tab);
-    this.activeTabChange.emit(tab);
+    if (this.sectionHeading()) this.activeTabChange.emit(tab);
   }
 
   /**
@@ -167,7 +163,7 @@ export class PromptPaneComponent {
   private readonly layout = inject(LayoutPanesService);
   private readonly requestedTabEffect = effect(() => {
     const requested = this.layout.requestedPromptTab();
-    if (!requested) return;
+    if (!requested || !this.tabIds().includes(requested)) return;
     this.onPromptTabChange(requested);
     const anchor = this.layout.requestedPromptAnchor();
     if (anchor) this.docFocusRequest.set(anchor as { kind?: TaskArtifactKind; fileName?: string; requestId: number });
@@ -181,6 +177,10 @@ export class PromptPaneComponent {
   }
 
   openDocument(fileName: string): void {
+    if (!this.tabIds().includes('description')) {
+      this.layout.openPromptTab('description', undefined, fileName);
+      return;
+    }
     this.setTab('description');
     this.docFocusRequest.set({ fileName, requestId: ++this.documentRequestId });
     this.focusTabSurface();
@@ -208,7 +208,7 @@ export class PromptPaneComponent {
    * access to every supported source file in the job folder.
    */
   readonly promptTabs = computed<readonly PaneTabDef[]>(() =>
-    buildPromptTabs(this.filesCount(), this.visualEvidenceCount(), showsConceptTab(this.job())));
+    buildPromptTabs(this.tabIds(), this.filesCount(), this.visualEvidenceCount()));
 
   /** Evidence entries grouped into the reference's Evidence-tab sections. */
   readonly evidenceSections = computed<EvidenceSection[]>(() => {
@@ -228,50 +228,5 @@ export class PromptPaneComponent {
   /** Maps severity to its semantic treatment class. */
   severityClass(sev: ReviewEvidenceEntry['severity']): string {
     return sev === 'high' ? 'pass-fail' : sev === 'warn' ? 'pass-defer' : 'pass-info';
-  }
-
-  /** Resolver factory for prompt-history image refs (`attachments/foo.png` ->
-   *  job-folder API URL). Stable identity per render so `<cac-markdown>`'s
-   *  signal doesn't churn unnecessarily. */
-  readonly imageResolver = computed<(src: string) => string>(() => {
-    const jobId = this.jobId();
-    const watchPath = this.watchPath();
-    return (src: string) => resolveProtocolImageSrc(src, jobId, watchPath);
-  });
-
-  formatTime(iso: string): string {
-    if (!iso) return '';
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return iso;
-    return d.toLocaleString('en-US');
-  }
-
-  /** "created Xh ago" / "Xm ago" / "Xd ago" relative-time rendering for
-   *  the description meta strip. */
-  formatRelativeTime(iso: string): string {
-    if (!iso) return '';
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return iso;
-    const diffMs = Date.now() - d.getTime();
-    const minutes = Math.round(diffMs / 60_000);
-    if (minutes < 1) return 'just now';
-    if (minutes < 60) return `${minutes}m ago`;
-    const hours = Math.round(minutes / 60);
-    if (hours < 24) return `${hours}h ago`;
-    const days = Math.round(hours / 24);
-    if (days < 30) return `${days}d ago`;
-    const months = Math.round(days / 30);
-    if (months < 12) return `${months}mo ago`;
-    return `${Math.round(months / 12)}y ago`;
-  }
-
-  /** Lane display name for the Description tab's meta chip (AGT-2715). */
-  laneLabel(state: string): string {
-    return laneName(state);
-  }
-
-  /** Lane tone key for the same chip, so its colour matches every other surface. */
-  laneTone(state: string): string {
-    return laneToneFor(state);
   }
 }

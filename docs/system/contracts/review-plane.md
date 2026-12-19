@@ -159,7 +159,10 @@ The file-backed endpoint has these durable and asynchronous parts:
    grants no projection or integration authority.
    A pre-verification `DeliveryPredatesReviewPlan` report with a frozen target,
    an explanation and no command evidence or verdicts keeps its outcome and
-   explanation when the plan includes required tests. An accepted replay
+   explanation when the plan includes required tests. A valid
+   `DeliveryMergeConflict` report (no command evidence or verdicts, conflict
+   tip and paths matching the workspace proof) also keeps its outcome and
+   summary when the plan includes required tests (AGT-5044). An accepted replay
    retains its original settlement, including reports graded as infrastructure
    before this rule was restored. When missing required results extend a
    `ReviewInfra` report, settlement retains the worker's failure classification
@@ -428,6 +431,19 @@ path compares both key and payload hash. It does not use the monolith's
 file journal, `RemoteDeliverySettlementStore`, evidence worker, or integration
 and Human Review lane continuation. This monolith repair does not establish
 those projections for standalone deployments.
+
+### Design decision classification
+
+On the monolith Review Plane, a current delivery can acquire a
+`ProductFailure` report with classification `DesignChangesRequired` after
+the installation team decides `changes-required`. The host attaches the
+classification to the affected blocking verdict and retains it across
+the lifetime review budget. A rule change adds a `design.rule.change`
+verdict. A visual waiver or acceptance sets the visual verdict to
+`pass`. The runner's submitted payload remains the identity used to
+check replays. The [rollout mode](../domains/review.md#design-team-decisions)
+controls when the host applies these outcomes.
+
 
 ### Repeated invalid diagnosis for the same result (AGT-4825)
 

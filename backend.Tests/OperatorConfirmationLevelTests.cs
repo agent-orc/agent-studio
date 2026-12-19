@@ -47,6 +47,7 @@ public sealed partial class OperatorConfirmationLevelTests : IDisposable
     [InlineData(OperatorOperationIds.HostResume, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.ServiceRestart, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.StageDeploy, OperatorConfirmationLevels.Free)]
+    [InlineData(OperatorOperationIds.DeployRecord, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.OperatorLogAppend, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.DossierCreate, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.DossierPublish, OperatorConfirmationLevels.Free)]

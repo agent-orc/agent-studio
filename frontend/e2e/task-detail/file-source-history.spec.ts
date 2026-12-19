@@ -2,6 +2,7 @@ import { test, expect, type Page, type Route } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTheme } from '../helpers/theme';
+import { openPane } from '../helpers/task-panes';
 
 const EVIDENCE_DIR = process.env.JOB_RESULTS_DIR
   ? join(process.env.JOB_RESULTS_DIR, 'review-file-history')
@@ -365,7 +366,7 @@ test.describe('File source history viewer', () => {
     await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
 
     // The Result inspector carries the view menu.
-    await page.getByTestId('inspector-tab-protocol').click();
+    await openPane(page, 'result');
     await expect(page.getByTestId('protocol-beautiful-results')).toBeVisible({ timeout: 10_000 });
 
     await page.getByTestId('protocol-more-actions').click();

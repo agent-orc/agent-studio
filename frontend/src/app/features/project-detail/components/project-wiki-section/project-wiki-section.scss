@@ -116,15 +116,32 @@
   white-space: nowrap;
 }
 
-.pwiki__top-meta span {
-  max-width: 18rem;
-  color: var(--studio-fg);
+.pwiki__crumb {
+  flex: 0 0 auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--studio-accent-strong);
+  font: inherit;
+  cursor: pointer;
+}
+
+.pwiki__crumb:hover {
+  text-decoration: underline;
 }
 
 .pwiki__top-meta code {
-  max-width: 28rem;
-  color: var(--studio-fg-muted);
+  color: var(--studio-fg);
   background: transparent;
+}
+
+.pwiki__toolbar-search {
+  flex: 0 1 15rem;
+  min-width: 9rem;
+}
+
+.pwiki__filter-wrap:focus-within {
+  outline: 1px solid var(--studio-accent);
 }
 
 .pwiki__count {
@@ -133,8 +150,6 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-
-.pwiki__spacer { flex: 1; }
 
 .pwiki__new-group {
   display: inline-flex;
@@ -150,6 +165,7 @@
   font-family: inherit;
   cursor: pointer;
   transition: background var(--studio-compat-duration-1) ease, border-color var(--studio-compat-duration-1) ease, color var(--studio-compat-duration-1) ease;
+  white-space: nowrap;
 }
 
 .pwiki__new-group:hover:not(:disabled) {
@@ -167,7 +183,7 @@
 
 .pwiki__body {
   display: grid;
-  grid-template-columns: var(--pwiki-nav-width, 286px) 1px minmax(0, 1fr);
+  grid-template-columns: var(--pwiki-nav-width, 360px) 1px minmax(0, 1fr);
   gap: 0;
   flex: 1 1 auto;
   min-height: 0;
@@ -191,9 +207,6 @@
   min-height: 0;
   overflow: hidden;
   padding: var(--studio-spacing-2);
-  border: 0;
-  border-right: 0;
-  border-radius: 0;
   background: var(--pwiki-editor-chrome);
 }
 
@@ -404,6 +417,7 @@
 }
 
 .pwiki__row {
+  flex: 0 0 auto;
   display: flex;
   align-items: stretch;
   gap: var(--studio-spacing-1);
@@ -503,19 +517,21 @@
   font-weight: 650;
 }
 
-.pwiki__label--doc .pwiki__label-copy {
-  flex-direction: row;
-  align-items: center;
-  gap: var(--studio-spacing-2);
-  justify-content: flex-start;
-  line-height: 1;
-  overflow: hidden; // a narrow tree clips the trailing strips instead of scrolling sideways
+.pwiki__label--doc {
+  align-items: flex-start;
+  padding-block: var(--studio-spacing-1);
 }
 
 .pwiki__label--doc .pwiki__label-text {
-  flex: 1 1 auto;
-  // The page title keeps room before the chips beside it shrink (AGT-4786).
-  min-width: min(10ch, 40%);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.pwiki__row-details {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-1);
 }
 
 .pwiki__label--doc .pwiki__metric-strip {
@@ -802,7 +818,6 @@
   color: var(--pwiki-paper-muted);
 }
 
-.pwiki__viewer-action,
 .pwiki__viewer-close {
   display: inline-flex;
   align-items: center;
@@ -819,28 +834,13 @@
   cursor: pointer;
 }
 
-.pwiki__viewer-action {
-  margin-left: auto;
-}
-
-.pwiki__viewer-action:disabled {
-  color: var(--studio-fg-dim);
-  cursor: not-allowed;
-}
-
-.pwiki__viewer-close {
-  margin-left: 0;
-}
-
-.pwiki__viewer-action:hover:not(:disabled),
 .pwiki__viewer-close:hover {
   background: var(--studio-bg-hover);
   color: var(--studio-fg);
 }
 
 // Icon-only "copy shareable link" affordance in the viewer head. Mirrors the
-// viewer-close chrome (border-left divider, muted->fg on hover) but without the
-// margin-left:auto the Edit action uses, so it sits in the trailing cluster.
+// viewer-close chrome (border-left divider, muted->fg on hover).
 .pwiki__copy-link {
   display: inline-flex;
   align-items: center;
@@ -900,7 +900,7 @@
   --pwiki-meta-rail-collapsed: 46px;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 1px var(--pwiki-context-width, 284px);
+  grid-template-columns: minmax(0, 1fr) 1px var(--pwiki-context-width, 252px);
   gap: 0;
   flex: 1 1 auto;
   overflow: hidden;
@@ -993,6 +993,21 @@
   padding: 0;
   border-radius: 0;
   background: transparent;
+}
+
+.pwiki__outline {
+  flex: 0 0 auto;
+  max-height: 16rem;
+  overflow-y: auto;
+  padding: var(--studio-spacing-3);
+  border-bottom: 1px solid var(--studio-border);
+  @include m.thin-scroll;
+}
+
+.pwiki__updated {
+  color: var(--pwiki-paper-muted);
+  font-size: var(--studio-font-size-sm);
+  white-space: nowrap;
 }
 
 .pwiki__reader-body {
@@ -1310,12 +1325,6 @@
   display: block;
 }
 
-.pwiki__meta-subject {
-  display: block;
-  margin-top: var(--studio-spacing-1);
-  color: var(--studio-fg-muted);
-}
-
 .pwiki__chips {
   display: flex;
   flex-wrap: wrap;
@@ -1467,6 +1476,11 @@
 }
 
 @media (max-width: 1100px) {
+  .pwiki__head {
+    flex-wrap: wrap;
+    padding-block: var(--studio-spacing-1);
+  }
+
   .pwiki__workspace {
     grid-template-columns: 1fr;
   }

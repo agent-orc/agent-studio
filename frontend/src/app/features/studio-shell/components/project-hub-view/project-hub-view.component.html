@@ -33,6 +33,29 @@
       <app-project-product-runtime-panel [projectName]="projectName()" />
     }
   </div>
+} @else if (activeRail() === 'wiki') {
+  <!-- AGT-5022: the Wiki is a page of its own (Increment 3), reached from the
+       sidebar; the header project picker chooses the project. The test id and
+       rail key keep the former Wiki panel hooks. -->
+  <div class="project-area project-area--wiki" data-testid="project-shell-panel-wiki" data-rail-key="wiki">
+    @defer (on immediate) {
+      <app-project-wiki-section
+        [projectName]="projectName()"
+        [projectId]="projectId()"
+        [studioTabTarget]="wikiTarget() ?? { kind: 'overview' }"
+        [openInternalTargetsInTabs]="true"
+        (openWikiTarget)="openWikiTarget($event)"
+        (openWorkbench)="openWorkbench($event)" />
+    }
+  </div>
+} @else if (activeRail() === 'cycle-time') {
+  <div class="project-area" data-testid="project-shell-panel-cycle-time" data-rail-key="cycle-time">
+    @defer (on immediate) {
+      <app-project-cycle-time-panel
+        [projectName]="projectName()"
+        (openTask)="openTask.emit($event)" />
+    }
+  </div>
 } @else {
 <app-project-shell class="hub-shell"
   [projectName]="projectName()"
@@ -139,13 +162,6 @@
       <app-token-analysis-view [fixedProject]="projectName()" />
     }
   }
-  @defer (when activeRail() === 'cycle-time') {
-    @if (activeRail() === 'cycle-time') {
-      <app-project-cycle-time-panel
-        [projectName]="projectName()"
-        (openTask)="openTask.emit($event)" />
-    }
-  }
   @defer (when activeRail() === 'agent-activity') {
     @if (activeRail() === 'agent-activity') {
       <app-project-observability-panel [projectName]="projectName()" />
@@ -158,17 +174,6 @@
   @defer (when activeRail() === 'steering') {
     @if (activeRail() === 'steering') {
       <app-project-steering-docs-section [projectName]="projectName()" />
-    }
-  }
-  @defer (when activeRail() === 'wiki') {
-    @if (activeRail() === 'wiki') {
-      <app-project-wiki-section
-        [projectName]="projectName()"
-        [projectId]="projectId()"
-        [studioTabTarget]="wikiTarget() ?? { kind: 'overview' }"
-        [openInternalTargetsInTabs]="true"
-        (openWikiTarget)="openWikiTarget($event)"
-        (openWorkbench)="openWorkbench($event)" />
     }
   }
   @defer (when activeRail() === 'workflow') {

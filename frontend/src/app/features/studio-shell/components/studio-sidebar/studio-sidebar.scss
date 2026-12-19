@@ -115,7 +115,9 @@
   font-size: var(--studio-shell-nav-size);
   font-weight: 500;
   text-align: left;
+  text-decoration: none;
   cursor: pointer;
+  box-sizing: border-box;
   --studio-nav-icon-size: var(--studio-shell-nav-icon);
 
   app-studio-nav-icon {
@@ -158,6 +160,11 @@
     border-radius: 2px;
     background: var(--studio-nav-active-bar);
   }
+}
+
+.studio-nav__footer {
+  padding: var(--studio-spacing-2);
+  border-top: 1px solid var(--studio-border);
 }
 
 .studio-nav__label {

@@ -1,0 +1,53 @@
+:host {
+  display: block;
+  min-width: 0;
+}
+
+.workspace-goals__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(300px, 0.95fr);
+  align-items: start;
+  gap: var(--studio-spacing-4);
+}
+
+@media (width <= 1100px) {
+  .workspace-goals__body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.workspace-goals__key {
+  display: block;
+  color: var(--studio-fg-dim);
+  font-family: var(--font-mono);
+  font-size: var(--studio-font-size-sm);
+}
+
+.workspace-goals__title {
+  display: block;
+  color: var(--studio-fg-strong);
+  font-weight: 600;
+}
+
+.workspace-goals__none,
+.workspace-goals__status {
+  margin: 0;
+  color: var(--studio-fg-dim);
+  font-size: var(--studio-font-size-sm);
+}
+
+.workspace-goals__inspector {
+  display: grid;
+  gap: var(--studio-spacing-3);
+  justify-items: start;
+}
+
+.workspace-goals__inspector > app-goal-card {
+  justify-self: stretch;
+}
+
+.workspace-goals__inspector-project {
+  margin: 0;
+  color: var(--studio-fg-dim);
+  font-size: var(--studio-font-size-sm);
+}

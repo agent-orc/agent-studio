@@ -1,0 +1,162 @@
+<section aria-label="Task journey analytics" class="journeys">
+  <div class="journeys__filters" data-testid="journey-filters">
+    <app-filter-select label="Project" allLabel="All projects" testid="journey-project-filter"
+                       [options]="projectOptions()" [value]="activeProject()" (valueChange)="project.set($event)" />
+    <app-filter-select label="Model" allLabel="All models" testid="journey-model-filter"
+                       [options]="modelOptions()" [value]="activeModel()" (valueChange)="model.set($event)" />
+    <div class="journeys__control">
+      <span class="studio-label">Metric</span>
+      <sui-segmented-control ariaLabel="Metric" [options]="metrics" [value]="metric()" (valueChange)="metric.set($event)" />
+    </div>
+    <div class="journeys__control">
+      <span class="studio-label">Path</span>
+      <sui-segmented-control ariaLabel="Path" [options]="paths" [value]="path()" (valueChange)="path.set($event)" />
+    </div>
+    <div class="journeys__control">
+      <label class="studio-label" for="journey-change-date">Change date (UTC)</label>
+      <input #changeDateInput id="journey-change-date" type="date" [value]="changeDate()"
+             (input)="setChangeDate(changeDateInput.value)" />
+    </div>
+    @if (changeDate()) {
+      <div class="journeys__control">
+        <span class="studio-label">Change period</span>
+        <sui-segmented-control ariaLabel="Change period" [options]="periods" [value]="period()" (valueChange)="period.set($event)" />
+      </div>
+    }
+    <button class="studio-button studio-button--secondary" type="button" [attr.aria-expanded]="comparing()" aria-controls="journey-comparison-panel"
+            (click)="comparing.set(!comparing())">
+      <app-disclosure-marker [open]="comparing()" />
+      Compare before vs after
+    </button>
+  </div>
+
+  <div class="studio-metric-grid journeys__metrics" aria-label="Cohort summary" data-testid="journey-kpis">
+    @let stats = kpis();
+    <div class="studio-metric">
+      <span class="studio-metric__label">Completed journeys</span>
+      <strong class="studio-metric__value">{{ stats.count }}</strong>
+      <small>{{ data().tasks.length }} in the window</small>
+    </div>
+    <div class="studio-metric">
+      <span class="studio-metric__label">{{ metricLabel() }} median</span>
+      <strong class="studio-metric__value">{{ stats.median }}</strong>
+      <small>Mean {{ stats.mean }} · {{ stats.measured }} measured</small>
+    </div>
+    <div class="studio-metric">
+      <span class="studio-metric__label">Middle 50%</span>
+      <strong class="studio-metric__value">{{ stats.iqr }}</strong>
+      <small>P90 {{ stats.p90 }} · P95 {{ stats.p95 }}</small>
+    </div>
+    <div class="studio-metric">
+      <span class="studio-metric__label">Median flow efficiency</span>
+      <strong class="studio-metric__value">{{ stats.efficiency }}</strong>
+      <small>Active ÷ episode duration</small>
+    </div>
+    <div class="studio-metric">
+      <span class="studio-metric__label">Loops and escalations</span>
+      <strong class="studio-metric__value">{{ stats.loops }} / {{ stats.escalations }}</strong>
+      <small>{{ stats.recordedPaths }} with lane history</small>
+    </div>
+  </div>
+
+  <section class="journeys__section" id="journey-comparison-panel" [hidden]="!comparing()"
+           aria-labelledby="journey-compare-title">
+    @if (comparing()) {
+      <h3 id="journey-compare-title">Before vs after</h3>
+      @if (changeDate()) {
+        <p>Completion date split at {{ changeDate() }} UTC across both periods in the selected window and path.</p>
+        <table class="journeys__table" data-testid="journey-comparison">
+          <thead>
+            <tr>
+              <th scope="col">Period</th><th scope="col">Completed</th><th scope="col">Measured</th>
+              <th scope="col">{{ metricLabel() }} median</th><th scope="col">P90</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (group of comparison(); track group.label) {
+              <tr>
+                <th scope="row">{{ group.label }}</th><td>{{ group.count }}</td><td>{{ group.measured }}</td>
+                <td>{{ group.median }}</td><td>{{ group.p90 }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      } @else {
+        <p>Choose a change date to compare journeys by completion date.</p>
+      }
+    }
+  </section>
+
+  <section class="journeys__section" aria-labelledby="journey-profile-title">
+    <header class="journeys__profile-head">
+      <div>
+        <h3 id="journey-profile-title">Typical journey profile</h3>
+        <p>Whiskers mark P10 and P90, the box spans P25 to P75, and the line inside marks the median.</p>
+      </div>
+      <sui-segmented-control ariaLabel="Duration scale" [options]="scales" [value]="scale()" (valueChange)="scale.set($event)" />
+    </header>
+
+    @if (chartRows().length) {
+      <p class="journeys__ribbon-label">Sum of stage medians <strong>{{ duration(sumOfMedians()) }}</strong></p>
+      <div class="journeys__ribbon" data-testid="journey-ribbon" aria-hidden="true">
+        @for (stage of chartRows(); track stage.key) {
+          <div [attr.data-stage]="stage.key" [attr.data-wait]="stage.waitPercent"
+               [style.flex-basis.%]="stage.share" [title]="stage.label + ' · ' + duration(stage.median)">
+            @if (stage.share >= 8) { <span>{{ stage.label }} · {{ duration(stage.median) }}</span> }
+          </div>
+        }
+      </div>
+
+      <div class="journeys__table-scroll">
+        <table class="journeys__table" data-testid="journey-distribution" [attr.data-scale]="scale()">
+          <thead>
+            <tr>
+              <th scope="col">Stage</th>
+              <th class="journeys__plot-column" scope="col">Duration distribution ({{ scale() }})</th>
+              <th scope="col">Median</th><th scope="col">IQR</th><th scope="col">P90</th><th scope="col">Wait %</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (stage of chartRows(); track stage.key) {
+              <tr [attr.data-stage]="stage.key" [attr.data-wait]="stage.waitPercent">
+                <th scope="row">
+                  {{ stage.label }}
+                  <small>{{ stage.count }} {{ stage.count === 1 ? 'card' : 'cards' }} · {{ percent(stage.share) }} of ribbon</small>
+                </th>
+                <td>
+                  <div class="journeys__plot" role="img"
+                       [attr.aria-label]="stage.accessibleQuantiles">
+                    @for (tick of ticks(); track $index) {
+                      <span class="journeys__guide" [style.left.%]="$index * 25"></span>
+                    }
+                    <span class="journeys__whisker" [style.left.%]="stage.from" [style.width.%]="stage.span"></span>
+                    <span class="journeys__box" [style.left.%]="stage.boxStart" [style.width.%]="stage.boxWidth"></span>
+                    <span class="journeys__median" [style.left.%]="stage.middle"></span>
+                  </div>
+                </td>
+                <td>{{ duration(stage.median) }}</td>
+                <td>{{ duration(stage.p25) }}–{{ duration(stage.p75) }}</td>
+                <td>{{ duration(stage.p90) }}</td>
+                <td>{{ percent(stage.waitPercent) }}</td>
+              </tr>
+            }
+          </tbody>
+          <tfoot>
+            <tr aria-hidden="true">
+              <td></td>
+              <td><div class="journeys__ticks">
+                @for (tick of ticks(); track $index) {
+                  <span [style.left.%]="$index * 25">{{ duration(tick) }}</span>
+                }
+              </div></td>
+              <td colspan="4"></td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+      <p>Wait % describes dedicated wait and execution stages. A dash marks stages without a measured split.</p>
+    } @else {
+      <p>No recorded stage durations for this cohort.</p>
+    }
+  </section>
+</section>

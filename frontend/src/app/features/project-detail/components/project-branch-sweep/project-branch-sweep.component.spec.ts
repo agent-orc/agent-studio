@@ -10,7 +10,16 @@ import {
   toBatches,
   toExecutionItems,
 } from './branch-sweep-batches';
-import type { BranchSweepCandidate, BranchSweepReport } from '../../../git';
+import type { BranchRetentionWindows, BranchSweepCandidate, BranchSweepReport, BranchSweepSettings } from '../../../git';
+
+const DEFAULT_WINDOWS: BranchRetentionWindows = {
+  taskDays: 7, salvageDays: 14, quarantineDays: 30, abandonedDays: 90, resultDays: 30,
+};
+const PROJECT_WINDOWS: BranchRetentionWindows = { ...DEFAULT_WINDOWS, resultDays: 45 };
+
+function settingsFixture(mode: BranchSweepSettings['mode'] = 'report-only'): BranchSweepSettings {
+  return { project: 'Demo', mode, windows: PROJECT_WINDOWS, defaults: DEFAULT_WINDOWS };
+}
 
 function candidate(overrides: Partial<BranchSweepCandidate> = {}): BranchSweepCandidate {
   return {
@@ -39,7 +48,7 @@ function reportFixture(candidates: BranchSweepCandidate[]): BranchSweepReport {
     mode: 'report-only',
     startedAtUtc: '2026-09-14T12:00:00Z',
     completedAtUtc: '2026-09-14T12:00:05Z',
-    windows: { taskDays: 7, salvageDays: 14, quarantineDays: 30, abandonedDays: 90 },
+    windows: PROJECT_WINDOWS,
     refsBefore: candidates.length,
     refsAfter: candidates.length,
     totals: [{ class: 'task', total: candidates.length, eligible: candidates.filter(c => c.eligible).length, kept: candidates.length, deleted: 0 }],
@@ -69,7 +78,7 @@ async function open(
   context.root.querySelector<HTMLButtonElement>('[data-testid="branch-sweep-toggle"]')!.click();
   context.fixture.detectChanges();
   context.httpCtrl.expectOne(r => r.url === '/api/git/branch-sweep/settings')
-    .flush({ project: 'Demo', mode: 'report-only', windows: {}, defaults: {} });
+    .flush(settingsFixture());
   await context.fixture.whenStable();
   context.httpCtrl.expectOne(r => r.url === '/api/git/branch-sweep/latest')
     .flush(reportFixture(candidates));
@@ -115,7 +124,7 @@ describe('ProjectBranchSweepComponent', () => {
     context.root.querySelector<HTMLButtonElement>('[data-testid="branch-sweep-toggle"]')!.click();
     context.fixture.detectChanges();
     context.httpCtrl.expectOne(r => r.url === '/api/git/branch-sweep/settings')
-      .flush({ project: 'Demo', mode: 'report-only', windows: {}, defaults: {} });
+      .flush(settingsFixture());
     await context.fixture.whenStable();
     context.httpCtrl.expectOne(r => r.url === '/api/git/branch-sweep/latest').flush(null);
     await context.fixture.whenStable();
@@ -138,8 +147,8 @@ describe('ProjectBranchSweepComponent', () => {
     expect(context.root.querySelector<HTMLButtonElement>('[data-testid="branch-sweep-delete"]')!.disabled)
       .toBe(true);
 
-    context.root.querySelector<HTMLButtonElement>('[data-testid="branch-sweep-reclaim-all"]')!.textContent
-      ?.includes('(1)');
+    expect(context.root.querySelector('[data-testid="branch-sweep-reclaim-all"]')!.textContent)
+      .toContain('(1)');
   });
 
   it('keeps the wrapped confirmation group inside a 280px panel', async () => {
@@ -190,7 +199,7 @@ describe('ProjectBranchSweepComponent', () => {
     const put = context.httpCtrl.expectOne(r =>
       r.method === 'PUT' && r.url === '/api/git/branch-sweep/settings');
     expect(put.request.body).toEqual({ mode: 'reclaim' });
-    put.flush({ project: 'Demo', mode: 'reclaim', windows: {}, defaults: {} });
+    put.flush(settingsFixture('reclaim'));
     await context.fixture.whenStable();
     context.fixture.detectChanges();
 

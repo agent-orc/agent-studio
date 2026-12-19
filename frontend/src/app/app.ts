@@ -27,7 +27,7 @@ import {
   BoardDragStateService,
   BoardMutationsService,
   CreateTaskFormService,
-  BoardGroupSwitcherComponent, DELIVERY_GROUP_ID,
+  BoardGroupSwitcherComponent, BoardHeadlineComponent, BoardTaskListComponent, DELIVERY_GROUP_ID, groupShownUnderFocus, laneGroupSumText,
   buildLaneGroups,
   flattenGrouped,
   type BoardLaneGroup,
@@ -60,10 +60,16 @@ import {
   exclusiveTriageButton,
   ExclusiveMarkActions,
   taskDetailPrimaryShortcutTooltip,
+  isHeldRequeue,
   type MergeAcceptView,
+  type StudioTabPager,
+  type StudioTabTriage,
+  type TaskToolbar,
   type TriageButton,
 } from './features/task-detail/runtime';
 import { AcceptanceReadinessStore } from './features/acceptance-readiness';
+import { BatchGateService } from './services/batch-gate.service';
+import { batchIsolationHold } from './models/batch-isolation-hold';
 import {
   buildComposerLocationContext,
   OrchestratorFeedStore,
@@ -71,6 +77,7 @@ import {
   OrchestratorSideSheetHostComponent,
 } from './features/orchestrator';
 import { OrchestratorFeedComponent } from './features/orchestrator/lazy';
+import { OperationsSecurityComponent } from './features/project-detail';
 import { ProjectOverlaysService } from './features/project-detail/runtime';
 import {
   StatusBarComponent,
@@ -80,7 +87,7 @@ import {
 } from './features/shell';
 import { UiPreferencesService } from './core/workspace/ui-preferences.service';
 import { WorkspaceManagerService } from './core/workspace/workspace-manager.service';
-import { WorkspaceOverlaysService, type WorkspaceSettingsSection } from './core/workspace/workspace-overlays.service';
+import { WorkspaceOverlaysService, workspaceSettingsPage, type WorkspaceSettingsSection } from './core/workspace/workspace-overlays.service';
 import {
   OnboardProjectDialogComponent,
   WorkspaceCreateDialogComponent,
@@ -97,9 +104,6 @@ import {
   StudioShellComponent,
   ProjectHubUrlService,
   ThemeService,
-  type ShellPanesVisible,
-  type StudioTabPager,
-  type StudioTabTriage,
 } from './features/studio-shell';
 import { StudioTabStateService } from './core/navigation/studio-tab-state.service';
 import { StudioPanelStateService } from './core/navigation/studio-panel-state.service';
@@ -108,11 +112,11 @@ import {
   parseStudioRoute,
   navigateStudioRoute,
   replaceStudioRoute,
-  replaceTaskViewRoute,
+  replaceTaskPaneRoute,
+  isTaskRouteOf,
   studioRouteForTab,
-  type TaskDetailRouteTab,
-  type TaskInspectorRouteTab,
 } from './core/navigation/studio-route';
+import { taskPanePath, type TaskDetailPane, type TaskDetailSubTab } from './core/navigation/task-detail-pane';
 import { studioProjectSlug } from './core/navigation/studio-project-slug.util';
 import { ALL_PROJECTS_BOARD_NAME, taskTabProjectScope } from './core/navigation/task-tab-scope';
 import { ProjectOverlaysComponent, ProjectUrlPreviewTabComponent, WorkbenchTabHostComponent } from './features/project-detail/lazy';
@@ -121,7 +125,7 @@ import { TaskService } from './services/task.service';
 import { ClientService } from './services/client.service';
 import { NotificationService } from '@studio/ui/services/notification.service';
 import type { TaskDetail, TaskInfo, WatchPathEntry, CliType } from './models/task.model';
-import { CLI_TYPES, TaskState } from './models/task.model';
+import { CLI_TYPES, TaskState, type GroupedJobs } from './models/task.model';
 import { laneName } from './models/lane-presentation';
 import { ErrorDialogService } from './services/error-dialog.service';
 import { ConfirmDialogService } from '@studio/ui/services/confirm-dialog.service';
@@ -134,7 +138,6 @@ import { ConfirmDialogComponent } from '@studio/ui/components/app-dialog/confirm
 import { NotificationStackComponent } from '@studio/ui/components/app-dialog/notification-stack/notification-stack.component';
 import { MediaLightboxComponent } from '@studio/ui/components/media-lightbox/media-lightbox.component';
 import { MediaLightboxService } from '@studio/ui/services/media-lightbox.service';
-import { OfflineBannerComponent } from './components/offline-banner/offline-banner.component';
 import { RecoverySignInNoticeComponent } from './components/recovery-sign-in-notice/recovery-sign-in-notice.component';
 import { TerminalSignInRouteService } from './features/access';
 import { TerminalSignInConfirmComponent } from './features/access/lazy';
@@ -159,18 +162,13 @@ import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/in
 import { AuthService } from './services/auth.service';
 import { AuthGateComponent } from './components/auth-gate/auth-gate';
 import { CodexSignInDialogService, ClaudeSignInDialogService } from './features/remote-hosts';
-import { CodexSignInDialogComponent, ClaudeSignInDialogComponent } from './features/remote-hosts/lazy';
+import { CodexSignInDialogComponent, ClaudeSignInDialogComponent, RemoteHostsPanelComponent } from './features/remote-hosts/lazy';
 import { ScrollMemoryDirective } from './directives/scroll-memory.directive';
 import { ServerCheckoutBoardNoticeComponent } from './features/server-checkout';
-const SHELL_PANES_FALLBACK: ShellPanesVisible = {
-  prompt: false,
-  protocol: false,
-  git: false,
-};
 @Component({
   selector: 'app-root',
   imports: [
-    DeliverySectionComponent, BoardGroupSwitcherComponent, ServerCheckoutBoardNoticeComponent,
+    DeliverySectionComponent, BoardGroupSwitcherComponent, BoardHeadlineComponent, BoardTaskListComponent, ServerCheckoutBoardNoticeComponent,
     TaskColumnComponent,
     ScrollMemoryDirective,
     TaskDetailComponent,
@@ -180,6 +178,8 @@ const SHELL_PANES_FALLBACK: ShellPanesVisible = {
     OrchestratorSideSheetHostComponent,
     OrchestratorFeedComponent,
     ProjectOverlaysComponent,
+    OperationsSecurityComponent,
+    RemoteHostsPanelComponent,
     StatusBarComponent,
     CreateTaskDialogComponent,
     DossierGroupBoardComponent,
@@ -189,7 +189,6 @@ const SHELL_PANES_FALLBACK: ShellPanesVisible = {
     ConfirmDialogComponent,
     NotificationStackComponent,
     MediaLightboxComponent,
-    OfflineBannerComponent,
     PublicDemoBannerComponent,
     RecoverySignInNoticeComponent,
     TerminalSignInConfirmComponent,
@@ -242,6 +241,7 @@ export class App implements OnInit, OnDestroy {
   readonly terminalSignIn = inject(TerminalSignInRouteService);
   readonly jobService = inject(TaskService);
   private readonly reviewerSession = inject(ReviewerSession);
+  private readonly batchGate = inject(BatchGateService);
   readonly errorDialog = inject(ErrorDialogService);
   /** Drives the deferred confirm dialog mount; both dialogs stay out of the initial bundle. */
   readonly confirmDialog = inject(ConfirmDialogService);
@@ -256,8 +256,21 @@ export class App implements OnInit, OnDestroy {
   private readonly _updateBridge = inject(UpdateNotificationBridge);
   readonly studioTabState = inject(StudioTabStateService);
   readonly pageContext = inject(PageContextService);
-  readonly routeDetailTab = signal<TaskDetailRouteTab | null>(null);
-  readonly routeInspectorTab = signal<TaskInspectorRouteTab | null>(null);
+  /** The tab inside the open task's pane, for its route and lazy resources. */
+  readonly routeDetailTab = signal<TaskDetailSubTab | null>(null);
+  /**
+   * The pane the address names for one task (AGT-5021). It belongs to that
+   * task reference, so another task opens on its own default pane.
+   */
+  private readonly taskPaneRoute = signal<{ reference: string; pane: TaskDetailPane } | null>(null);
+  private routedTaskReference: string | null = null;
+  readonly routeTaskPane = computed<TaskDetailPane | null>(() => {
+    const route = this.taskPaneRoute();
+    const info = this.selectedJob()?.info;
+    if (!route || !info) return null;
+    const reference = route.reference.toLowerCase();
+    return [info.key, info.displayKey, info.id].some(value => value?.toLowerCase() === reference) ? route.pane : null;
+  });
   readonly studioRouteReady = signal(false);
   private pendingStudioTaskReference: string | null = null;
   readonly orchestratorComposerContext = computed(() => buildComposerLocationContext(
@@ -294,14 +307,14 @@ export class App implements OnInit, OnDestroy {
   @ViewChild('jobDetail') private jobDetailRef?: TaskDetailComponent;
   private readonly jobDetailSig = viewChild<TaskDetailComponent>('jobDetail');
   readonly studioTriageActingId = computed(() => this.jobDetailSig()?.triageActingId() ?? null);
-  readonly shellPanesVisible = computed<ShellPanesVisible>(
-    () => this.jobDetailSig()?.panesVisible() ?? SHELL_PANES_FALLBACK,
-  );
   private readonly orchestratorPanel = inject(OrchestratorPanelStateService);
   readonly orchestratorPanelOpen = this.orchestratorPanel.open;
   readonly costBreakdownOpen = inject(CostBreakdownService).open;
   readonly mediaLightboxOpen = inject(MediaLightboxService).active;
   readonly workspaceOverlaysOpen = inject(WorkspaceOverlaysService).anyOpen;
+  /** AGT-5022: the System tools menu belongs to the Workspace settings page, not to Users, Installation or Instructions. */
+  readonly workspaceSettingsPageActive = computed(() => this.studioTabState.activeTab()?.kind === 'workspace-settings'
+    && workspaceSettingsPage(this.workspaceOverlays.section()) === 'settings');
   readonly codexSignInRequest = inject(CodexSignInDialogService).request;
   readonly claudeSignInRequest = inject(ClaudeSignInDialogService).request;
   readonly chatProjectRequest = signal<{ projectName: string } | null>(null);
@@ -443,14 +456,15 @@ export class App implements OnInit, OnDestroy {
    * `flattenGrouped` collapses the `review`/`autoReview` legacy alias so no card
    * is counted twice.
    */
-  readonly dossierBoardTasks = computed(() => flattenGrouped(this.displayGrouped()));
+  readonly dossierBoardTasks = computed(() => this.laneGroups().flatMap(group => group.lanes.flatMap(lane => lane.jobs)));
+  readonly deliveryBoardTasks = computed(() => flattenGrouped(this.displayGrouped()));
+  readonly deliveryBoardReferences = computed(() => this.boardFilters.hasBoardFilter()
+    ? {} : this.jobService.boardWindow().laneReferences ?? {});
+  readonly hasBoardFilter = this.boardFilters.hasBoardFilter;
+  readonly loadingFilterMatches = this.boardFilters.loadingFilterMatches;
+  readonly filterLoadFailed = this.boardFilters.filterLoadFailed;
+  readonly retryFilterMatches = () => this.boardFilters.retryFilterMatches();
 
-  /**
-   * Card density was abolished (AGT-2035): job cards always render full. This
-   * stays as a constant `false` so the remaining `[compact]` bindings resolve
-   * to full rendering without threading the removed preference everywhere.
-   */
-  readonly effectiveCompactCards = computed<boolean>(() => false);
   readonly showE2ECleanup = signal(false);
   readonly showTagManager = signal(false);
   readonly devToolsMenuOpen = signal(false);
@@ -563,9 +577,24 @@ export class App implements OnInit, OnDestroy {
    * board state.
    */
 
+  private readonly localBoardPages = signal<Partial<Record<keyof GroupedJobs, number>>>({});
   readonly laneGroups = computed<BoardLaneGroup[]>(
-    () => buildLaneGroups(this.displayGrouped(), this.boardDrag.active()),
+    () => buildLaneGroups(this.displayGrouped(), this.boardDrag.active(), {
+      window: this.jobService.boardWindow(),
+      localPages: this.localBoardPages(),
+      filtered: this.boardFilters.hasBoardFilter(),
+    }),
   );
+
+  showMoreBoardLane(lane: BoardLaneGroup['lanes'][number]): void {
+    const key = lane.wireLane;
+    if (!key) return;
+    if (lane.localPaging) {
+      this.localBoardPages.update(pages => ({ ...pages, [key]: (pages[key] ?? 0) + 1 }));
+    } else {
+      this.jobService.showMoreBoardLane(key);
+    }
+  }
 
   /**
    * AGT-3590: below tablet width the studio board shows one container at a
@@ -574,6 +603,10 @@ export class App implements OnInit, OnDestroy {
    */
   readonly singleGroupBoard = this.laneCollapse.singleGroupLayout;
   readonly singleLaneBoard = this.laneCollapse.singleLaneLayout;
+  /** AGT-5020: Board or List, and each group head's lane sum (R3). */
+  readonly boardView = this.laneCollapse.boardView;
+  readonly laneGroupSum = laneGroupSumText;
+  readonly groupShown = groupShownUnderFocus;
   readonly mobileLaneChoice = signal<string | null>(null);
   readonly mobileLaneOptions = computed(() => [
     ...this.laneGroups().flatMap(group => group.lanes.map(lane => ({
@@ -608,9 +641,6 @@ export class App implements OnInit, OnDestroy {
   // Copilot removed: no CLI exposes the inline path/token config card, so the
   // error-dialog "Open CLI config" affordance is permanently disabled.
   readonly selectedJobUsesCopilot = computed(() => false);
-
-  // Cycle 9j: triageLanePeers lives in TaskSelectionService.
-  readonly triageLanePeers = this.jobSelection.triageLanePeers;
 
   /** Position (1-based) + total used by the slim-tab pager next to the
    *  prev/next arrows. Reads the lane-pager SNAPSHOT (not the live lane
@@ -726,16 +756,6 @@ export class App implements OnInit, OnDestroy {
     void this.updateClient.refreshNow();
   }
 
-  /**
-   * Slim detail-header proxies — the studio tab-bar surfaces a few
-   * task-tab actions that live on the embedded TaskDetailComponent.
-   * Forward the click through the ViewChild so the action runs on the
-   * same component instance the user is looking at.
-   */
-  onShellTogglePane(pane: 'prompt' | 'protocol' | 'git'): void {
-    this.jobDetailRef?.togglePane(pane);
-  }
-
   onPickDeleteE2E(): void {
     this.devToolsMenuOpen.set(false);
     this.showE2ECleanup.set(true);
@@ -780,6 +800,7 @@ export class App implements OnInit, OnDestroy {
   private detailPrefetchScheduled = false;
 
   constructor() {
+    effect(() => this.boardFilters.boardActive.set(this.studioTabState.activeTab()?.kind === 'board'));
     // The deferred detail view can download after the board has painted. Keep
     // its first-use network work out of the board's critical rendering path.
     afterEveryRender(() => {
@@ -812,6 +833,11 @@ export class App implements OnInit, OnDestroy {
       const statusKnown = this.auth.status() !== null;
       if (allowed && !this.studioInitialized) untracked(() => this.initializeStudio());
       else if (statusKnown && !allowed && this.studioInitialized) untracked(() => this.teardownStudio());
+    });
+    effect(() => {
+      if (!this.auth.studioAllowed() || !this.shellAccess.operator()) return;
+      const needsFeed = this.studioTabState.activeTab()?.kind !== 'board' || this.projectOverlays.orchFeedProject() !== null;
+      untracked(() => this.orchestratorFeedStore.start(needsFeed));
     });
     effect(() => {
       if (this.projectHubUrls.appliedRevision() === 0) return;
@@ -1022,7 +1048,8 @@ export class App implements OnInit, OnDestroy {
       if (!tab) return;
       // Project Hub routes are owned by ProjectHubUrlService because their
       // canonical identity is the immutable registry id, not a display slug.
-      if (tab.kind === 'hub') return;
+      if (tab.kind === 'hub'
+        || (tab.kind === 'workbenches' && tab.projectName && this.projectHubUrls.projectIdForName(tab.projectName))) return;
       let publicTaskReference: string | null = null;
       if (tab.kind === 'task') {
         const selected = this.selectedJob();
@@ -1032,13 +1059,14 @@ export class App implements OnInit, OnDestroy {
         ? this.projectLookup.getProjectDisplay(tab.projectName).id : null;
       const route = studioRouteForTab(tab, publicTaskReference, graphProjectId);
       if (!route) return;
-      const detailTab = this.routeDetailTab() ?? 'overview';
-      const selected = this.selectedJob();
-      const inspectorTab = this.routeInspectorTab()
-        ?? (selected?.info.state === TaskState.Progress ? 'activity' : 'protocol');
+      const pane = tab.kind === 'task' ? this.routeTaskPane() : null;
       untracked(() => {
-        navigateStudioRoute(route);
-        if (tab.kind === 'task') replaceTaskViewRoute(detailTab, inspectorTab);
+        // A pane switch of the open task replaces its address; another task pushes.
+        if (tab.kind === 'task' && publicTaskReference && isTaskRouteOf(publicTaskReference)) {
+          replaceTaskPaneRoute(publicTaskReference, pane);
+        } else {
+          navigateStudioRoute(tab.kind === 'task' && publicTaskReference ? taskPanePath(publicTaskReference, pane) : route);
+        }
       });
     });
 
@@ -1120,7 +1148,6 @@ export class App implements OnInit, OnDestroy {
   ngOnInit() { this.auth.initialize(); }
   private initializeStudio(): void {
     if (this.studioInitialized) return; this.studioInitialized = true;
-    if (this.shellAccess.operator()) this.orchestratorFeedStore.start();
     // Backlog-lane spec: hydrate the filter bar from the URL hash before
     // rendering so a bookmark or copy-paste lands on the same view.
     this.boardFilters.hydrateFromUrl();
@@ -1244,7 +1271,8 @@ export class App implements OnInit, OnDestroy {
 
   openDetail(job: TaskInfo) {
     this.onTaskDetailTabChange(null);
-    this.routeInspectorTab.set(null);
+    this.taskPaneRoute.set(null);
+    this.routedTaskReference = null;
     this.studioTabState.open({ kind: 'task', taskKey: job.taskKey });
     this.jobSelection.openDetailAfterPaint(job);
   }
@@ -1382,15 +1410,13 @@ export class App implements OnInit, OnDestroy {
     };
   });
 
-  /** Pager arrows in the tab-action strip; they always act on the open task. */
-  onStudioPagerPrev(): void {
-    const sel = this.selectedJob();
-    if (sel) this.onTriagePrev(sel.info);
-  }
-  onStudioPagerNext(): void {
-    const sel = this.selectedJob();
-    if (sel) this.onTriageNext(sel.info);
-  }
+  /** The task header's pager, lane choice and triage cluster (AGT-5021). */
+  readonly studioTaskToolbar = computed<TaskToolbar | null>(() => this.studioTabActionsTask() ? {
+    runActivity: this.studioRunActivityBadge(),
+    pager: this.studioTabActionsPager(),
+    laneOptions: this.studioLaneOptions,
+    triage: this.studioTabActionsTriage(),
+  } : null);
 
   studioCommitActionsAvailable(): boolean {
     return this.selectedJob() !== null && !!this.jobDetailRef?.commitActionsAvailable();
@@ -1439,6 +1465,20 @@ export class App implements OnInit, OnDestroy {
     if (this.studioPrimaryAwaitingGit() || this.studioPrimaryBlockedByIntegration()
       || this.studioPrimaryDecisionRefusal() || this.studioAcceptanceRefusal()?.replacesAccept) return;
     this.dispatchStudioTriage(sel.info, p);
+  }
+
+  /**
+   * Enter on the card runs its primary action, except a requeue held while
+   * the card's batch flight isolates (as the retired detail header did).
+   */
+  onStudioTriagePrimaryShortcut(): void {
+    const sel = this.selectedJob();
+    const primary = this.studioTriagePrimary();
+    if (!sel || !primary) return;
+    const hold = batchIsolationHold(this.batchGate.state(sel.info.projectName)(),
+      sel.info.taskKey, sel.info.key, sel.info.displayKey, sel.info.id);
+    if (isHeldRequeue(primary, sel.info.state, hold)) return;
+    this.onStudioTriagePrimary();
   }
 
   onStudioTriageMenuItemClick(ev: MenuItemClickEvent): void {
@@ -1555,13 +1595,32 @@ export class App implements OnInit, OnDestroy {
   onDeleteFromDetail(info: TaskInfo) {
     this.boardMutations.deleteFromDetail(info);
   }
-  /** Lane dropdown navigation forwarded from the kanban detail view
-   *  (navigation-only; the open task is never moved here). */
-  onNavigateLane(lane: string) {
-    this.jobSelection.navigateToLane(lane);
-  }
-  onArchiveAll() {
-    this.boardMutations.archiveAllCompleted(this.filteredGrouped().completed);
+  readonly loadingArchiveSelection = signal(false);
+
+  onArchiveAll(): void {
+    const completed = this.jobService.grouped().completed;
+    const total = this.jobService.boardWindow().laneTotals?.completed ?? completed.length;
+    if (this.loadingFilterMatches() || this.filterLoadFailed()) return;
+    if (completed.length >= total || this.boardFilters.hasBoardFilter()) {
+      this.boardMutations.archiveAllCompleted(this.filteredGrouped().completed);
+      return;
+    }
+    if (this.loadingArchiveSelection() || this.archivingInProgress()) return;
+    this.loadingArchiveSelection.set(true);
+    this.jobService.getFullBoard().subscribe({
+      next: grouped => {
+        this.loadingArchiveSelection.set(false);
+        this.boardMutations.archiveAllCompleted(grouped.completed);
+      },
+      error: error => {
+        this.loadingArchiveSelection.set(false);
+        this.errorDialog.show(error, {
+          title: 'Archive could not start',
+          fallbackMessage: 'Failed to load all completed tasks.',
+          source: 'Archive all',
+        });
+      },
+    });
   }
 
   closeStudioTab(tab: StudioTab): void {
@@ -1924,9 +1983,17 @@ export class App implements OnInit, OnDestroy {
       case 'decision-record':
         this.studioTabState.open(route);
         break;
-      case 'decision-desk':
-        this.studioTabState.open({ kind: 'decision-desk' });
+      case 'decision-desk': {
+        const params = new URLSearchParams(location.search);
+        // Receipt links can enter through Needs decision or the legacy desk route.
+        if ((route.view === undefined || route.view === 'needs')
+          && params.get('decisionReceipt') && params.get('decisionProject')) {
+          this.studioTabState.open({ kind: 'decision-desk', view: 'log' });
+        } else {
+          this.studioTabState.open(route);
+        }
         break;
+      }
       case 'magazine': {
         const canonical = studioRouteForTab(route);
         if (canonical) replaceStudioRoute(canonical);
@@ -1939,6 +2006,18 @@ export class App implements OnInit, OnDestroy {
         this.studioTabState.open({ kind: 'welcome', page: 'chats' });
         break;
       case 'welcome':
+        if (route.page === 'style-system' && !this.shellAccess.operator()) {
+          replaceStudioRoute('/overview');
+          this.studioTabState.open({ kind: 'welcome' });
+          break;
+        }
+        if (route.page === 'development' || route.page === 'delivery' || route.page === 'operations') {
+          // AGT-5023: `#/<area>` names the first tab; write it without a history entry.
+          const canonical = studioRouteForTab(route);
+          if (canonical) replaceStudioRoute(canonical);
+          this.studioTabState.open(route);
+          break;
+        }
         this.studioTabState.open(route.page ? { kind: 'welcome', page: route.page } : { kind: 'welcome' });
         break;
       case 'graph': {
@@ -1977,12 +2056,22 @@ export class App implements OnInit, OnDestroy {
       case 'structure':
         this.studioTabState.open({ kind: 'structure', ...(projectName ? { projectName } : {}) });
         break;
-      case 'task':
-        this.routeDetailTab.set(route.tab);
-        this.routeInspectorTab.set(route.inspector);
+      case 'progress':
+        this.studioTabState.open({ kind: 'welcome', page: 'progress', ...(projectName ? { projectName } : {}) });
+        break;
+      case 'task': {
+        // Re-applying the same task's address (once the project list loads)
+        // keeps the tab an old `?view=` address chose before it was rewritten.
+        const sameTask = this.routedTaskReference?.toLowerCase() === route.reference.toLowerCase();
+        if (route.subTab || !sameTask) this.routeDetailTab.set(route.subTab);
+        this.routedTaskReference = route.reference;
+        this.taskPaneRoute.set(route.pane ? { reference: route.reference, pane: route.pane } : null);
+        // An old `?view=` address is rewritten to the pane it maps to.
+        if (route.legacyView) replaceTaskPaneRoute(route.reference, route.pane);
         this.pendingStudioTaskReference = route.reference;
         this.jobSelection.restoreFromUrl(fromHistory);
         return true;
+      }
       case 'workspace-settings':
         if (!this.workspaceOverlays.settingsOpen()) {
           this.studioRouteReady.set(true);
@@ -1996,13 +2085,16 @@ export class App implements OnInit, OnDestroy {
     return true;
   }
 
-  onTaskDetailTabChange(tab: TaskDetailRouteTab | null): void {
+  onTaskDetailTabChange(tab: TaskDetailSubTab | null): void {
     this.routeDetailTab.set(tab);
     this.jobSelection.loadResourcesForTab(tab);
   }
 
-  onTaskInspectorTabChange(tab: TaskInspectorRouteTab): void {
-    this.routeInspectorTab.set(tab);
+  /** A pane chosen in the task detail becomes the task's address (AGT-5021). */
+  onTaskPaneChange(pane: TaskDetailPane): void {
+    const info = this.selectedJob()?.info;
+    const reference = info?.key?.trim() || info?.displayKey?.trim() || info?.id;
+    if (reference) this.taskPaneRoute.set({ reference, pane });
   }
   /**
    * AGT-2067 — settings-gear on the embedded URL preview deep-links to the

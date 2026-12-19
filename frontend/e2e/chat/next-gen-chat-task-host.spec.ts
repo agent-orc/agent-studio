@@ -1,6 +1,7 @@
 import { expect, Page, test } from '@playwright/test';
 import * as path from 'path';
 import { listJobs } from '../helpers/jobs';
+import { openPane } from '../helpers/task-panes';
 
 /**
  * Slice 1 of the embedded chat integration plan
@@ -184,6 +185,7 @@ test.describe('Next-gen chat task host adapter (Frontend:NextGenChat)', () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/?job=${encodeURIComponent(target.id)}&watchPath=${encodeURIComponent(target.watchPath)}`);
 
+    await openPane(page, 'runs');
     const activityTab = page.getByTestId('inspector-tab-activity');
     await expect(activityTab).toBeVisible({ timeout: 10_000 });
     await activityTab.click();
@@ -214,6 +216,7 @@ test.describe('Next-gen chat task host adapter (Frontend:NextGenChat)', () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/?job=${encodeURIComponent(target.id)}&watchPath=${encodeURIComponent(target.watchPath)}`);
 
+    await openPane(page, 'runs');
     const activityTab = page.getByTestId('inspector-tab-activity');
     await expect(activityTab).toBeVisible({ timeout: 10_000 });
     await activityTab.click();
@@ -250,6 +253,7 @@ test.describe('Next-gen chat task host adapter (Frontend:NextGenChat)', () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/?job=${encodeURIComponent(target.id)}&watchPath=${encodeURIComponent(target.watchPath)}`);
 
+    await openPane(page, 'runs');
     const activityTab = page.getByTestId('inspector-tab-activity');
     await expect(activityTab).toBeVisible({ timeout: 10_000 });
     await activityTab.click();
@@ -285,6 +289,7 @@ test.describe('Next-gen chat task host adapter (Frontend:NextGenChat)', () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/?job=${encodeURIComponent(target.id)}&watchPath=${encodeURIComponent(target.watchPath)}`);
 
+    await openPane(page, 'runs');
     const activityTab = page.getByTestId('inspector-tab-activity');
     await expect(activityTab).toBeVisible({ timeout: 10_000 });
     await activityTab.click();

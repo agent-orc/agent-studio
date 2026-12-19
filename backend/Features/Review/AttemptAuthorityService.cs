@@ -72,6 +72,9 @@ internal sealed record BoardAuthoritySnapshot(
     ImmutableDictionary<string, BoardRunActivity>? Runs = null,
     ImmutableDictionary<string, DeliveryVerdictInput>? DeliveryVerdicts = null)
 {
+    // Monotonic across committed writes that can change retention facts.
+    public long BranchRetentionVersion { get; init; }
+
     public static readonly BoardAuthoritySnapshot Empty = new(
         ImmutableDictionary.Create<string, BoardReviewActivity>(StringComparer.OrdinalIgnoreCase),
         ImmutableHashSet.Create<string>(StringComparer.OrdinalIgnoreCase),
@@ -184,6 +187,7 @@ public sealed partial class AttemptAuthorityService
     private bool _journalRecoveryIncomplete;
     private string? _recoverySource;
     private BoardAuthoritySnapshot _boardSnapshot = BoardAuthoritySnapshot.Empty;
+    private bool _branchRetentionWriteFailed;
 
     /// <summary>
     /// Task keys and delivery refs per archive shard, read from disk once, by
@@ -194,11 +198,11 @@ public sealed partial class AttemptAuthorityService
     private readonly object _archiveIndexBuildGate = new();
     private IReadOnlyDictionary<string, ArchiveIndexEntry>? _archiveIndexFromDisk;
     private static readonly TimeSpan ArchiveIndexRetryDelay = TimeSpan.FromMinutes(5);
-    private readonly Dictionary<string, DateTime> _archiveIndexFailedShards = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _archiveIndexReportedShards = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DateTime> _archiveIndexFailedShards = new(FileSystemPathComparer.Instance);
+    private readonly HashSet<string> _archiveIndexReportedShards = new(FileSystemPathComparer.Instance);
     private long _archiveIndexNextRetryTicks = long.MaxValue;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, ArchiveIndexEntry> _archiveWrites =
-        new(StringComparer.OrdinalIgnoreCase);
+        new(FileSystemPathComparer.Instance);
 
     /// <summary>
     /// Latest UTC time of a ReviewAttempt claim that can no longer be deferred:
@@ -300,7 +304,7 @@ public sealed partial class AttemptAuthorityService
             StringComparer.OrdinalIgnoreCase);
         _archiveShardCache = new ByteBudgetLruCache<CachedArchiveShard>(
             ArchiveCacheBudget(configuration, ArchiveShardCacheBytesKey, DefaultArchiveShardCacheBytes),
-            StringComparer.OrdinalIgnoreCase,
+            FileSystemPathComparer.Instance,
             () => _utcNow().Ticks);
         _subjectCache = new ByteBudgetLruCache<ReviewSubjectPayload>(
             ArchiveCacheBudget(configuration, SubjectCacheBytesKey, DefaultSubjectCacheBytes),
@@ -683,7 +687,7 @@ public sealed partial class AttemptAuthorityService
             if (inventory is not null) run.Lease.Inventory = inventory;
             MarkCompletionPending(run, finalizing, now);
             run.IdempotencyKeys.Add(DeliveryKey("renew", write.IdempotencyKey));
-            PersistLocked();
+            PersistLocked(branchRetentionFactsUnchanged: !finalizing);
             return new AttemptWriteResult(AttemptWriteStatus.Accepted, run.AttemptId, RunAttempt: ToDto(run));
         }
     }
@@ -749,13 +753,13 @@ public sealed partial class AttemptAuthorityService
     }
 
     public AttemptWriteResult AcceptRunWrite(AttemptWriteReference write)
-        => ExecuteRunWrite(write, "write", expectedTaskKey: null, static () => { });
+        => ExecuteRunWrite(write, "write", expectedTaskKey: null, static () => { }, branchRetentionFactsUnchanged: true);
 
     public AttemptWriteResult RecordEvidenceDigest(AttemptWriteReference write, string digest)
     {
         if (Blank(digest)) return InvalidRun("Evidence digest is required.");
         return ExecuteRunWrite(
-            write, "evidence", expectedTaskKey: null, static () => { }, digest);
+            write, "evidence", expectedTaskKey: null, static () => { }, digest, branchRetentionFactsUnchanged: true);
     }
 
     /// <summary>
@@ -764,14 +768,16 @@ public sealed partial class AttemptAuthorityService
     /// persisted after the side effect succeeds. Side effects that can become
     /// durable independently of the authority store must therefore deduplicate
     /// on this delivery identity as well; log ingestion embeds such a receipt
-    /// in the same durable append.
+    /// in the same durable append. Only side effects that leave branch retention
+    /// facts unchanged, such as a CLI log append, may preserve the retention version.
     /// </summary>
     public AttemptWriteResult ExecuteRunWrite(
         AttemptWriteReference write,
         string operation,
         string? expectedTaskKey,
         Action sideEffect,
-        string? evidenceDigest = null)
+        string? evidenceDigest = null,
+        bool branchRetentionFactsUnchanged = false)
     {
         if (Blank(operation)) return InvalidRun("Write operation is required.");
         ArgumentNullException.ThrowIfNull(sideEffect);
@@ -794,7 +800,7 @@ public sealed partial class AttemptAuthorityService
             {
                 run.EvidenceDigests.Add(evidenceDigest!);
             }
-            PersistLocked();
+            PersistLocked(branchRetentionFactsUnchanged: branchRetentionFactsUnchanged);
             return new AttemptWriteResult(
                 AttemptWriteStatus.Accepted, run.AttemptId, RunAttempt: ToDto(run));
         }
@@ -1159,7 +1165,7 @@ public sealed partial class AttemptAuthorityService
             review.Lease.LastHeartbeat = now;
             review.Lease.LastSuccessfulReviewHeartbeatAt = now;
             review.IdempotencyKeys.Add(deliveryKey);
-            PersistLocked();
+            PersistLocked(branchRetentionFactsUnchanged: true);
             return new AttemptWriteResult(AttemptWriteStatus.Accepted, review.AttemptId, ReviewAttempt: ToDto(review));
         }
     }
@@ -3013,7 +3019,7 @@ public sealed partial class AttemptAuthorityService
     /// </summary>
     internal BoardAuthoritySnapshot ReadBoardAuthoritySnapshot() => Volatile.Read(ref _boardSnapshot);
 
-    private BoardAuthoritySnapshot BuildBoardSnapshotLocked()
+    private BoardAuthoritySnapshot BuildBoardSnapshotLocked(bool branchRetentionFactsUnchanged = false)
     {
         var known = ImmutableHashSet.CreateBuilder<string>(StringComparer.OrdinalIgnoreCase);
         var runs = ImmutableDictionary.CreateBuilder<string, BoardRunActivity>(StringComparer.OrdinalIgnoreCase);
@@ -3050,7 +3056,10 @@ public sealed partial class AttemptAuthorityService
         }
         foreach (var taskKey in _state.CurrentReviewByTask.Keys) known.Add(taskKey);
         return new BoardAuthoritySnapshot(BuildBoardReviewActivityLocked(), known.ToImmutable(), runs.ToImmutable(),
-            verdicts.ToImmutable());
+            verdicts.ToImmutable())
+        {
+            BranchRetentionVersion = _boardSnapshot.BranchRetentionVersion + (branchRetentionFactsUnchanged ? 0 : 1),
+        };
     }
 
     private ImmutableDictionary<string, BoardReviewActivity> BuildBoardReviewActivityLocked()
@@ -3107,6 +3116,22 @@ public sealed partial class AttemptAuthorityService
         lock (_gate)
             return _state.RunAttempts.GroupBy(run => run.TaskKey, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(group => group.Key, group => group.Max(run => run.CreatedAt), StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Maps live and archived run IDs to owners without loading archived history.</summary>
+    internal IReadOnlyDictionary<string, string> GetIndexedRunTaskKeys()
+    {
+        Dictionary<string, string> owners;
+        lock (_gate)
+            owners = _state.RunAttempts.ToDictionary(run => run.AttemptId, run => run.TaskKey,
+                StringComparer.OrdinalIgnoreCase);
+
+        // Take live records first so compaction cannot move an attempt out of both reads.
+        foreach (var entry in ArchiveIndex().Values)
+        foreach (var (runId, taskKey) in entry.RunTaskKeys)
+            owners.TryAdd(runId, taskKey);
+
+        return owners;
     }
 
     /// <summary>Returns the current review ID, including when its record has been archived.</summary>
@@ -3224,9 +3249,9 @@ public sealed partial class AttemptAuthorityService
         }
 
         return refs
+            .OrderByDescending(item => item.RecordedAt)
             .DistinctBy(item => $"{item.TaskKey}\0{item.Ref}\0{item.ResultSha}",
                 StringComparer.OrdinalIgnoreCase)
-            .OrderByDescending(item => item.RecordedAt)
             .ToList();
     }
 
@@ -3726,11 +3751,17 @@ public sealed partial class AttemptAuthorityService
         .SelectMany(key => scopes.Select(scope => DeliveryKey(scope, key)))
         .ToHashSet(StringComparer.Ordinal);
 
-    private void PersistLocked(bool forceCompaction = false, bool flushJournalDirectory = false)
+    // Retention reads leased attempt identities and states (regardless of lease
+    // expiry), pending/retrying review subjects, run owners and delivery history.
+    // Heartbeats and receipt-only writes leave these facts unchanged. All other
+    // writes invalidate the collection by default, including compaction during
+    // a heartbeat or receipt. The board still receives every committed snapshot.
+    private void PersistLocked(bool forceCompaction = false, bool flushJournalDirectory = false,
+        bool branchRetentionFactsUnchanged = false)
     {
         if (_path is null)
         {
-            Volatile.Write(ref _boardSnapshot, BuildBoardSnapshotLocked());
+            Volatile.Write(ref _boardSnapshot, BuildBoardSnapshotLocked(branchRetentionFactsUnchanged));
             return;
         }
         try
@@ -3739,8 +3770,11 @@ public sealed partial class AttemptAuthorityService
             if (_journalRecoveryIncomplete)
                 throw new IOException("Attempt authority journal recovery is incomplete. Retry the write.");
             ExternalizeSubjects();
+            var archiveVersion = Interlocked.Read(ref _archiveWritesVersion);
             CompactTerminalAttemptsLocked(forceCompaction);
-            var boardSnapshot = BuildBoardSnapshotLocked();
+            var boardSnapshot = BuildBoardSnapshotLocked(branchRetentionFactsUnchanged
+                && !_branchRetentionWriteFailed
+                && archiveVersion == Interlocked.Read(ref _archiveWritesVersion));
             if (_useJournal && !forceCompaction && File.Exists(_path))
             {
                 if (AppendJournalDelta(flushJournalDirectory)
@@ -3756,9 +3790,13 @@ public sealed partial class AttemptAuthorityService
             // Publish only after the atomic write succeeds. Failed writes must
             // not expose speculative review state to concurrent board readers.
             Volatile.Write(ref _boardSnapshot, boardSnapshot);
+            _branchRetentionWriteFailed = false;
         }
         catch
         {
+            // Reload may observe a partially confirmed mutation. The next
+            // publication must invalidate retention even if it is a heartbeat.
+            _branchRetentionWriteFailed = true;
             RestoreAfterFailedWrite();
             throw;
         }
@@ -4516,6 +4554,59 @@ public sealed partial class AttemptAuthorityService
     /// </summary>
     public int WarmArchiveIndex() => ArchiveIndex("warmup").Count;
 
+    internal IReadOnlyList<string> GetIndexedArchiveShardPaths()
+    {
+        lock (_archiveIndexBuildGate)
+            return ArchiveIndex("branch-retention").Keys.ToArray();
+    }
+
+    /// <summary>
+    /// Expires shards together with their process-local index and read caches.
+    /// Wait for a running index build before taking the authority gate, so
+    /// warmup does not block unrelated lease and report writes.
+    /// </summary>
+    internal int DeleteExpiredArchiveShards(DateTimeOffset cutoff)
+    {
+        var directory = Path.GetDirectoryName(_path);
+        if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory)) return 0;
+
+        lock (_archiveIndexBuildGate)
+        lock (_gate)
+        {
+            var deleted = 0;
+            foreach (var path in Directory.EnumerateFiles(directory, ArchiveFilePattern))
+            {
+                if (File.GetLastWriteTimeUtc(path) >= cutoff.UtcDateTime) continue;
+
+                lock (_archiveShardLoadGate)
+                {
+                    File.Delete(path);
+                    if (_archiveIndexFromDisk is { } fromDisk && fromDisk.ContainsKey(path))
+                    {
+                        var remaining = new Dictionary<string, ArchiveIndexEntry>(fromDisk, FileSystemPathComparer.Instance);
+                        remaining.Remove(path);
+                        Volatile.Write(ref _archiveIndexFromDisk, remaining);
+                    }
+                    _archiveWrites.TryRemove(path, out _);
+                    Interlocked.Increment(ref _archiveWritesVersion);
+                    Volatile.Write(ref _mergedArchiveIndex, null);
+                    _archiveIndexFailedShards.Remove(path);
+                    _archiveIndexReportedShards.Remove(path);
+                    UpdateArchiveIndexRetryTime();
+                    InvalidateArchiveShard(path);
+                    // A sweep collecting ownership across expiry must retry
+                    // against the new archive contents.
+                    Volatile.Write(ref _boardSnapshot, _boardSnapshot with
+                    {
+                        BranchRetentionVersion = _boardSnapshot.BranchRetentionVersion + 1,
+                    });
+                    deleted++;
+                }
+            }
+            return deleted;
+        }
+    }
+
     private IReadOnlyDictionary<string, ArchiveIndexEntry> ArchiveIndex(
         string trigger = "history-read", bool allowBuild = true, bool waitForBuild = true)
     {
@@ -4557,8 +4648,8 @@ public sealed partial class AttemptAuthorityService
         IReadOnlyDictionary<string, ArchiveIndexEntry>? previous)
     {
         var index = previous is null
-            ? new Dictionary<string, ArchiveIndexEntry>(StringComparer.OrdinalIgnoreCase)
-            : new Dictionary<string, ArchiveIndexEntry>(previous, StringComparer.OrdinalIgnoreCase);
+            ? new Dictionary<string, ArchiveIndexEntry>(FileSystemPathComparer.Instance)
+            : new Dictionary<string, ArchiveIndexEntry>(previous, FileSystemPathComparer.Instance);
         if (_path is null)
             return index;
         var directory = Path.GetDirectoryName(_path);
@@ -4591,11 +4682,16 @@ public sealed partial class AttemptAuthorityService
                         path, ex.Message);
             }
         }
+        UpdateArchiveIndexRetryTime();
+        return index;
+    }
+
+    private void UpdateArchiveIndexRetryTime()
+    {
         Volatile.Write(ref _archiveIndexNextRetryTicks,
             _archiveIndexFailedShards.Count == 0
                 ? long.MaxValue
                 : _archiveIndexFailedShards.Values.Min().Ticks);
-        return index;
     }
 
     private static ArchiveIndexEntry IndexArchive(AuthorityArchive archive)

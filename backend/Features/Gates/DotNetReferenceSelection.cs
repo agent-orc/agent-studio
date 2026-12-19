@@ -6,7 +6,9 @@ namespace AgentStudio.Gates;
 /// Opt-in class selection for .NET test projects by type reference (AGT-3085).
 /// Only the deferred Remote Review plan passes it: there the batch gate's Full
 /// run on the combined candidate is the safety net for tests that reach a
-/// change only indirectly. Every other caller keeps the whole impacted project.
+/// change only indirectly. The scoped Studio gate also selects the independent
+/// host-start check for backend code changes. Every other caller keeps the
+/// whole impacted project.
 /// </summary>
 public sealed record DotNetReferenceSelection
 {

@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { ProjectEnvironments } from '../../src/app/models/project-overview.model';
 import { setTheme } from '../helpers/theme';
+import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
 import {
   ARTIFACT_A,
   ARTIFACT_B,
@@ -82,6 +83,9 @@ const HOST_ONLY = { status: MISSING, releases: MISSING, deployments: MISSING };
 async function mockApp(page: Page, deploy: DeployMocks, missingCheckout = false): Promise<void> {
   await page.route('**/api/**', route => route.fulfill(json([])).catch(() => undefined));
   await stubMockedStudioSession(page);
+  await page.route('**/api/projects/*/milestones*', route => route.fulfill(json(fixtureMilestoneList([]))));
+  await page.route('**/api/telemetry/collectors', route =>
+    route.fulfill(json({ activeClusters: [], mappings: [], unmapped: [] })));
   await page.route('**/hubs/v1/studio/negotiate**', route => route.fulfill(json({
     negotiateVersion: 1, connectionId: 'deploy-area-mock', connectionToken: 'deploy-area-mock',
     availableTransports: [{ transport: 'WebSockets', transferFormats: ['Text', 'Binary'] }],
@@ -107,6 +111,18 @@ async function mockApp(page: Page, deploy: DeployMocks, missingCheckout = false)
   await page.route('**/api/cli/usage**', route => route.fulfill(json({ sessions: [] })));
   await page.route(url => url.pathname === '/api/v1/operations/structure', route => route.fulfill(json({ nodes: [], links: [] })));
   await page.route(url => url.pathname === '/api/v1/operations/structure/library', route => route.fulfill(json({ registries: [], consumers: [] })));
+  const observedAt = new Date(DEPLOY_FIXTURE_NOW).toISOString();
+  await page.route('**/api/v1/operations/structure/execution', route => route.fulfill(json({
+    sampledAt: null, asOf: observedAt, stepSeconds: 15, windowSeconds: 900, frames: [], currentWorkloads: null,
+  })));
+  await page.route('**/api/watcher/queue-evidence?*', route => route.fulfill(json({
+    observedAt, boardAvailable: true, waitingWork: [], stallEpisodes: [],
+    waitingWorkTruncated: false, stallEpisodesTruncated: false, reviewRounds: [],
+  })));
+  await page.route('**/api/cli/quota/history?*', route => route.fulfill(json({
+    cliType: new URL(route.request().url()).searchParams.get('cli'), hours: 3,
+    from: observedAt, to: observedAt, retentionDays: 2, rateLookbackHours: 3, windows: [],
+  })));
   await page.route('**/api/diagnostics/api-stalls**', route => route.fulfill(json({
     status: 'ok', intervalMs: 1000, maxDelayMs: 0, alarmThresholdMs: 1000, alarmWindowMinutes: 5, recent: [],
   })));
@@ -371,7 +387,7 @@ test.describe('Project Deploy area (mocked)', () => {
   });
 
   test('shows release card verdicts and opens the stored release range in both themes', async ({ page }) => {
-    const releases = deployReleasesFixture();
+    const releases = deployReleasesFixture().map(release => ({ ...release }));
     const release = releases[0];
     release.cardKeys = ['WEB-35', 'WEB-36', 'WEB-37'];
     release.quality = {
@@ -411,7 +427,7 @@ test.describe('Project Deploy area (mocked)', () => {
   });
 
   test('shows a stored release range verdict in both themes without starting a review', async ({ page }) => {
-    const releases = deployReleasesFixture();
+    const releases = deployReleasesFixture().map(release => ({ ...release }));
     releases[0].quality = {
       cards: [], pass: 0, concerns: 0, block: 0, notReviewed: 0,
       worstVerdict: 'not-reviewed', rangeVerdict: 'concerns',
@@ -435,7 +451,7 @@ test.describe('Project Deploy area (mocked)', () => {
   });
 
   test('shows the pre-delivery verdict and candidate SHA on the release header', async ({ page }) => {
-    const releases = deployReleasesFixture();
+    const releases = deployReleasesFixture().map(release => ({ ...release }));
     releases[0].preDeliveryVerdict = { project: PROJECT, commitSha: 'c'.repeat(40),
       commandDigest: 'd'.repeat(64), status: 'green', finishedAtUtc: '2026-10-19T12:00:00Z' };
     await openDeploy(page, fullMocks({ releases }));
@@ -472,8 +488,19 @@ test.describe('Project Deploy area (mocked)', () => {
     const OWNER = 'usr_ecaff70110';
     const MAINTAINER = 'usr_0b1d2c3e4f';
     const deployments = deployDeploymentsFixture().map(item => item.id === 'run-a-production'
-      ? { ...item, requestedBy: MAINTAINER, approvedBy: OWNER } : item);
-    await openDeploy(page, fullMocks({ deployments }), 90_000);
+      ? { ...item, requestedBy: MAINTAINER, approvedBy: OWNER, deployClass: 'K2' as const,
+        responsibleMemberName: 'Release manager', approvedAtUtc: '2026-10-18T22:05:00Z',
+        approvalRequest: { commitSha: RELEASE_1.commitSha, cardKeys: RELEASE_1.cardKeys,
+          evidence: { greenCheck: 'gate-2026-10-18', stageRunId: 'run-a-stage', backupIds: ['backup-2026-10-18'] } } }
+      : item.id === 'run-c-production' ? { ...item, deployClass: 'K2' as const,
+        responsibleMemberName: 'Release manager',
+        approvalRequest: { commitSha: RELEASE_3.commitSha, cardKeys: RELEASE_3.cardKeys,
+          evidence: { greenCheck: 'gate-2026-10-19', stageRunId: 'run-c-stage', backupIds: ['backup-2026-10-19'] } } } : item);
+    const approvals: string[] = [];
+    await openDeploy(page, fullMocks({ deployments, act: (action, id) => {
+      approvals.push(`${action}:${id}`);
+      return deployments.find(item => item.id === id);
+    } }), 90_000);
     const person = (id: string, displayName: string) => ({
       id, displayName, emoji: null, colour: null, kind: 'human', registeredAt: '2026-10-01T00:00:00Z',
       lastSeenAt: null, tokenBudgetMonthly: null, notes: null,
@@ -501,6 +528,10 @@ test.describe('Project Deploy area (mocked)', () => {
     await page.getByTestId('deploy-run-open-run-a-production').click();
     const drawer = page.getByTestId('deploy-run-drawer');
     await expect(drawer.getByTestId('deploy-run-approval')).toHaveText('Approved by Ada Owner');
+    await expect(drawer.getByTestId('deploy-run-responsible')).toHaveText('Release manager');
+    await expect(drawer.getByTestId('deploy-run-class')).toHaveText('K2');
+    await expect(drawer.getByTestId('deploy-run-approved-at')).toHaveAttribute('datetime', '2026-10-18T22:05:00Z');
+    await expect(drawer.getByTestId('deploy-run-approval-evidence')).toContainText('backup-2026-10-18');
     await expect(drawer).not.toContainText('usr_');
     await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
     for (const theme of ['light', 'dark'] as const) {
@@ -509,12 +540,25 @@ test.describe('Project Deploy area (mocked)', () => {
       await page.screenshot({ path: path.join(results, `deploy-run-display-names-1280-${theme}--mocked.png`) });
     }
     await page.setViewportSize({ width: 390, height: 844 });
-    await setTheme(page, 'light');
-    await page.screenshot({ path: path.join(results, 'deploy-run-display-names-390--mocked.png') });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await page.screenshot({ path: path.join(results, `deploy-run-display-names-390-${theme}--mocked.png`) });
+    }
     await page.keyboard.press('Escape');
     await expect(drawer).toHaveCount(0);
 
     await page.setViewportSize({ width: 1280, height: 900 });
+    await page.getByTestId('deploy-run-open-run-c-production').click();
+    await expect(drawer.getByTestId('deploy-run-approval')).toHaveText('Waiting for the Owner');
+    await expect(drawer.getByTestId('deploy-run-approval-evidence')).toContainText('backup-2026-10-19');
+    await setTheme(page, 'light');
+    await page.screenshot({ path: path.join(results, 'deploy-run-owner-request-1280-light--mocked.png') });
+    let dialogs = 0;
+    page.on('dialog', () => dialogs++);
+    await drawer.getByTestId('deploy-run-approve').click();
+    await expect.poll(() => approvals).toEqual(['approve:run-c-production']);
+    expect(dialogs).toBe(0);
+    await page.keyboard.press('Escape');
     await page.getByTestId('deploy-tab-runbooks').click();
     const runbooks = page.getByTestId('project-deploy-area').getByTestId('environment-runbooks').first();
     await expect(runbooks).toContainText('requested by Sam Maintainer');
@@ -609,7 +653,7 @@ test.describe('Project Deploy area (mocked)', () => {
       responseP50Ms: 24, responseP95Ms: 91, errorRate: 0.25, restarts: null, requests: 12,
       sessions: null, activeUsers: null, cpuCores: 0.4, cpuReservedCores: null,
       memoryBytes: 4096, memoryReservedBytes: null, diskBytes: 8192, diskReservedBytes: null,
-      networkBytes: null, topEndpoints: [{ path: '/orders', requests: 12 }], dailyUsage: [],
+      networkBytes: 1536, topEndpoints: [{ path: '/orders', requests: 12 }], dailyUsage: [],
       samples: [
         { at: '2026-10-19T09:00:00Z', responseP95Ms: 51, errorRate: 0, requests: 3, cpuCores: 0.2, memoryBytes: 3072, diskBytes: 7168 },
         { at: '2026-10-19T10:00:00Z', responseP95Ms: 91, errorRate: 0.25, requests: 9, cpuCores: 0.4, memoryBytes: 4096, diskBytes: 8192 },
@@ -632,7 +676,13 @@ test.describe('Project Deploy area (mocked)', () => {
     });
     await page.getByTestId('deploy-tab-operations').click();
     const operations = page.getByTestId('project-operations');
-    await expect(operations.getByTestId('operations-production')).toContainText('12');
+    for (const id of ['stage', 'production']) {
+      const row = operations.getByTestId('operations-' + id);
+      for (const figure of ['0.4 cores', '4,096 bytes', '8,192 bytes', '1,536 bytes']) {
+        await expect(row.getByText(figure, { exact: true })).toBeVisible();
+      }
+      await expect(row.getByText('Traffic', { exact: true })).toBeVisible();
+    }
     await expect(operations.getByRole('img', { name: /Response p95 trend/ })).toHaveCount(2);
     await operations.getByTestId('operations-search-logs').click();
     await operations.getByTestId('operations-more-logs').click();

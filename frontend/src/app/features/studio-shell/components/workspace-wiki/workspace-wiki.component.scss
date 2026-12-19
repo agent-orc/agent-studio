@@ -1,0 +1,41 @@
+:host {
+  display: block;
+  min-width: 0;
+}
+
+.workspace-wiki__section {
+  display: grid;
+  gap: var(--studio-spacing-2);
+}
+
+.workspace-wiki__title {
+  margin: 0;
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-md);
+  font-weight: 600;
+}
+
+.workspace-wiki__page,
+.workspace-wiki__subject {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.workspace-wiki__page {
+  color: var(--studio-fg-strong);
+  font-weight: 600;
+}
+
+.workspace-wiki__path {
+  display: block;
+  color: var(--studio-fg-dim);
+  font-family: var(--font-mono);
+  font-size: var(--studio-font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.workspace-wiki__status {
+  margin: 0;
+  color: var(--studio-fg-dim);
+  font-size: var(--studio-font-size-sm);
+}

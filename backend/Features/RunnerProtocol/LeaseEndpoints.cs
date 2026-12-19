@@ -955,7 +955,7 @@ public static partial class LeaseEndpoints
                                     prompts,
                                     dossierMaintenance,
                                     ReadPersistedQuotaPlan(replayedTask), decisionReceipts, orchestratorDefaults),
-                                replayedTask),
+                                replayedTask, replay.Lease.AttemptId),
                             mutations.ReadStashedPendingIntent(replayedTask.FolderPath),
                             replay.Lease.AttemptId);
                         replayRunSpec = replayRunSpec with
@@ -1747,6 +1747,20 @@ public static partial class LeaseEndpoints
                             RunnerClaimStatus.Empty,
                             Message: $"Prompt enrichment blocked dispatch: {ex.Message}"));
                     }
+                    if (enrichmentPreparation?.Skills is { } preparedSkills
+                        && AiOperatorDecisionGateway.AdmitSkillContext(preparedSkills.Receipt.Candidates) is { } skillFailure)
+                    {
+                        RunSkillSelector.Bind(candidate, preparedSkills,
+                            AiOperatorDecisionGateway.FactsSubjectKey(skillFailure, taskKey,
+                                new { preparedSkills.Receipt.ForecastId, preparedSkills.Receipt.Candidates }), pin: false);
+                        RecordRejection(candidate, skillFailure, "The required Developer skills exceed 6,000 estimated tokens.");
+                        await humanReviewEscalation.EscalateAsync(candidate.Id, candidate.WatchPath,
+                            candidate.ProjectName, HumanReviewEscalationCategories.AgentBlocked, skillFailure, ct,
+                            expectedSourceState: candidate.State);
+                        return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
+                            Message: "The required Developer skills exceed 6,000 estimated tokens.",
+                            AdmissionReason: skillFailure)));
+                    }
                     runSpec = AddPromptEnrichment(runSpec, enrichmentPreparation?.ContextMarkdown);
                     preparationHolds.PrepareForClaim(candidate);
                     remoteClaimFailures.PrepareForClaim(candidate);
@@ -1817,6 +1831,14 @@ public static partial class LeaseEndpoints
                     MoveJobOutcome move;
                     try
                     {
+                        if (enrichmentPreparation?.Skills is { } selected)
+                        {
+                            runSpec = runSpec with
+                            {
+                                SkillSelection = RunSkillSelector.Bind(candidate, selected, acquire.Lease.AttemptId!),
+                                SkillPlatformRules = enrichmentPreparation.SkillPlatformRules,
+                            };
+                        }
                         dispatchRejections.Clear(candidate);
                         move = await transitions.MoveAsync(
                             candidate.Id, TaskStates.Progress, candidate.WatchPath, ct,
@@ -4172,13 +4194,29 @@ public static partial class LeaseEndpoints
                     claimId),
             };
 
-    private static RunSpecDto AddPersistedPromptEnrichment(RunSpecDto runSpec, TaskInfo task)
+    private static RunSpecDto AddPersistedPromptEnrichment(RunSpecDto runSpec, TaskInfo task, string? attemptId)
     {
+        if (attemptId is not null && RunSkillSelector.ReadPin(task) is { } selection)
+        {
+            runSpec = runSpec with
+            {
+                SkillSelection = selection with { Receipt = selection.Receipt with { AttemptId = attemptId } },
+            };
+        }
         try
         {
             var report = PromptEnrichmentService.ReadReport(task.FolderPath);
             if (report is null || report.Status != PromptEnrichmentStatuses.Enriched)
                 return runSpec;
+            if (runSpec.SkillSelection is { PromptText.Length: > 0 })
+            {
+                var ids = report.RuleBlocks.Select(rule => rule.Id).ToHashSet(StringComparer.Ordinal);
+                runSpec = runSpec with
+                {
+                    SkillPlatformRules = string.Join("\n\n", report.AppendedBlocks
+                        .Where(block => ids.Contains(block.Id)).Select(block => block.ExactContent)),
+                };
+            }
             var contextPath = Path.Combine(
                 task.FolderPath,
                 IntakeRunner.EnrichedContextRelativePath.Replace('/', Path.DirectorySeparatorChar));

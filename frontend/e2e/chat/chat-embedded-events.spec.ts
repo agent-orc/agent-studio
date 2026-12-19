@@ -35,7 +35,7 @@ test.describe('Project chat next-gen semantic events', () => {
     await page.goto('/?demoEvents=1');
     await page.waitForLoadState('domcontentloaded');
 
-    const toggle = page.getByTestId('studio-nav-chat');
+    const toggle = page.getByTestId('orch-side-sheet-toggle');
     await expect(toggle).toBeVisible({ timeout: 10_000 });
     await toggle.click();
 

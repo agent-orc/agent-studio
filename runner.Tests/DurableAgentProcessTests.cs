@@ -271,6 +271,7 @@ public sealed class DurableAgentProcessTests
         {
             typeof(string), typeof(IReadOnlyList<string>), typeof(string),
             typeof(IReadOnlyDictionary<string, string>), typeof(bool), typeof(Microsoft.Extensions.Logging.ILogger),
+            typeof(Action<int>),
         }, method.GetParameters().Select(parameter => parameter.ParameterType).ToArray());
         foreach (var (name, type) in new[]
         {

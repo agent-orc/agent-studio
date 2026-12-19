@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TestSupport;
 using Xunit;
@@ -145,7 +146,7 @@ public sealed class CliProcessReaperTests : IDisposable
         Assert.Contains(logs, line =>
             line.StartsWith("cli-process-reaped", StringComparison.Ordinal)
             && line.Contains("attempt=orphan", StringComparison.Ordinal)
-            && line.Contains("review budget", StringComparison.Ordinal));
+            && line.Contains("orphan CLI budget", StringComparison.Ordinal));
     }
 
     [SkippableFact]
@@ -246,6 +247,74 @@ public sealed class CliProcessReaperTests : IDisposable
         await CliProcessReaper.ReapWorkspaceAsync(
             workspace, "review-attempt-owned", _ => { }, CancellationToken.None);
         await processTask;
+    }
+
+    [SkippableTheory]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    [Trait("Category", "MachineBound")]
+    [Trait("Category", "ReviewFlaky")]
+    [InlineData(3, false, false, false, true)]
+    [InlineData(1, false, false, false, false)]
+    [InlineData(3, true, false, false, false)]
+    [InlineData(3, true, false, true, false)]
+    [InlineData(3, false, true, false, false)]
+    [InlineData(3, false, true, true, false)]
+    public async Task OrphanSweep_checks_age_and_exclusions_for_a_deleted_workspace(
+        int ageHours, bool appServer, bool protectedPath, bool underWorkRoot, bool expectReap)
+    {
+        PlatformGate.LinuxOnly("the sweep scans /proc for process ownership and cwd");
+
+        var workRoot = Path.Combine(_root, "coding-work");
+        var workspace = Path.Combine(underWorkRoot ? workRoot : _root, "copied-frontend");
+        Directory.CreateDirectory(workspace);
+        var startInfo = new ProcessStartInfo("/bin/sh")
+        {
+            WorkingDirectory = workspace,
+            RedirectStandardInput = true,
+            UseShellExecute = false,
+        };
+        startInfo.ArgumentList.Add("-c");
+        startInfo.ArgumentList.Add("read -r line");
+        startInfo.ArgumentList.Add(appServer ? "codex" : "preview-server");
+        if (appServer) startInfo.ArgumentList.Add("app-server");
+
+        using var process = Process.Start(startInfo)!;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        try
+        {
+            var now = process.StartTime.ToUniversalTime().AddHours(ageHours);
+            var procDir = $"/proc/{process.Id}";
+            Directory.Delete(workspace);
+            var logs = new List<string>();
+
+            // Use this test's child as a process parented to the daemon.
+            // Simulate process age without waiting for the two-hour limit.
+            var reaped = CliOrphanSweep.SweepProcesses(
+                [procDir], [workRoot], TimeSpan.FromHours(24), logs.Add,
+                protectedPath ? [workspace] : [], now);
+
+            if (expectReap)
+            {
+                Assert.Equal(1, reaped);
+                await process.WaitForExitAsync(deadline.Token);
+                Assert.Contains(logs, line =>
+                    line.Contains($"pid={process.Id} age=10800s", StringComparison.Ordinal)
+                    && line.Contains("command=", StringComparison.Ordinal)
+                    && line.Contains("preview-server", StringComparison.Ordinal)
+                    && line.Contains("reparented process with a deleted cwd", StringComparison.Ordinal));
+            }
+            else
+            {
+                Assert.Equal(0, reaped);
+                Assert.False(process.HasExited);
+                Assert.Empty(logs);
+            }
+        }
+        finally
+        {
+            process.StandardInput.Close();
+            await process.WaitForExitAsync(deadline.Token);
+        }
     }
 
     /// <summary>

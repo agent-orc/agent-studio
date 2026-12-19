@@ -151,6 +151,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | WorkspaceArtifactPushWorker | !PD | infra | Authority host. Pushes nothing into the TaskRepository while `TaskArtifacts:Source = task-server` (AGT-3320). |
 | WorkspaceRepositoryMaintenanceWorker | !PD | infra | Authority host |
 | WorkspaceEvidenceWorker | !PD | infra | Authority host. Commits nothing while `TaskArtifacts:Source = task-server`; the Task Server export job writes the workspace repository (AGT-3320). |
+| DesignReviewDecisions | !PD, once at startup | infra | Records the first startup timestamp for the Design Shadow rollout. |
 | ReviewDecisionOrchestrator | loop | decide, switched | Remote coding completion, review report and gate result follow their profiles (`CodingCompletion`, `ReviewReport`, `GateResult`). The local legacy review loop (`ProcessDoneAsync`, `ProcessNoOpAsync`) retires with local execution (D16, I11). |
 | AutoReviewPostProcessingWorker | loop | decide, switched | Same as ReviewDecisionOrchestrator: it decides through `ReviewDecisionOrchestrator.ProcessCardAsync`. |
 | AutoReviewPostProcessingRecoveryService | loop | apply-recover | Authority |
@@ -163,6 +164,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | IntakeHostedService | !PD, per project | decide, operator | AI Operator decider `intake-routing` (`IntakeRoutingPolicy`): an already-done card goes to a person in Human Review. Effect: `IntakeRoutingEffect`. |
 | BriefCheckService | !PD, `BriefCheck:Enabled` | decide, operator | AI Operator decider `brief-check-routing` (`BriefCheckRoutingPolicy`, AGT-4727): a brief check with findings returns its card from Ready to Preparation; a pass or a failed check leaves it claimable. Runs one model call per pending check. Effect: `BriefCheckRoutingEffect`. |
 | GitInventoryRefreshHostedService | !PD | infra | Authority host |
+| ServerCheckoutFollower | !PD | infra | Networked authority host. Follows the published project branch and supplies checkout warnings. |
 | ProjectRepositoryVisibilitySync | always | infra | Authority host. Copies project visibility settings to registered Task Server repositories. |
 | ServerReadinessMonitor | always | report | Authority host. Computes the server readiness report (AGT-3412) after start, every five minutes and on recheck; no lane move. |
 | QualityStudioRegistrationReconciler | always | infra | Authority host. Retries Quality Studio repository registration and archives mappings for archived projects. |
@@ -182,9 +184,11 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | AcceptanceCandidateObserver | !PD | report | Projects acceptance candidates and claim cutoffs through the scoped operator decision feed. |
 | FleetOperatorSubscriber | !PD | report | Reconciles scoped decision evidence and writes shadow cases for an activated fleet operator. |
 | SteeringCaseSubscriber | !PD | apply-recover | GP-D8 B. Every five minutes, maps Fleet operator cases and Reliability engineer reports to gate-stage and verification receipts for an Owner-activated Steering team member. It creates or continues one card per condition through the ordinary task APIs, as `SteeringCardPolicy` decides through `MonolithTransitionAdapter`, and reconciles interrupted effects by condition key and operation ID. GP-D9 B (AGT-4717): the same pass pins experiment receipts for integrated cards, measures adjacent seven-day windows as `SteeringOutcomePolicy` decides and requests one revert card as `SteeringRevertPolicy` decides. It makes no per-run decision. |
-| PeoplePartnerWorker | !PD | report | Scans workspace and project teams for coverage gaps on the People partner rhythm and marks interrupted trial reservations on startup. |
+| PeoplePartnerWorker | !PD | report | Scans workspace and project teams for coverage gaps on the People partner rhythm, holds the monthly review of each active member with its proposals (AGT-4984) and marks interrupted trial reservations on startup. |
+| DesignWalkWorker | !PD, develop checkout and artifact root configured | infra | Captures the pinned Design walk using Playwright from Friday 06:30 in installation time and publishes one complete evidence folder per Friday. |
 | OrganisationWorker | !PD | report | Hourly; writes the monthly Organisation department assessment of each team that includes one into the team archive and as its department report (AGT-4965). Model-free. |
 | ChangeEffectWorker | !PD | report | Hourly; measures the figures before and after every watched change whose window is still open and keeps windows, overlaps and outcome on the change record (AGT-4978). A closed window is never measured again. Model-free. |
+| ChroniclerWorker | !PD | report | Every five minutes, proposes one milestone per new release, approved concept or reached goal of a project with an active Chronicler and asks its team through `TeamDecisionCoordinator` to confirm it; a team decision is applied as the milestone's confirmation or rejection (AGT-5025, [chronicler](../contracts/chronicler.md)). No lane move. |
 | TeamMemberNotesWorker | !PD | apply-recover | Consolidates project team member notes and flushes the daily Git batch through the managed repository writer. |
 | StudioProjectDataWorker | !PD | apply-recover | Copies each project's legacy goals and rules into the Studio data repository with an immutable receipt and removes the copied files through the managed repository writer (AGT-4983). |
 | GateEnvironmentRetryHostedService | !PD | decide, operator | AI Operator decider `gate-environment-retry` (`GateEnvironmentRetryPolicy`). Effect: `GateEnvironmentRetryService` replays or parks. The operator's Retry integration intent is validated, not decided. |

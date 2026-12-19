@@ -103,7 +103,7 @@
             <div><dt>CPU / reserved</dt><dd>{{ ratio(m.cpuCores, m.cpuReservedCores, ' cores') }}</dd></div>
             <div><dt>Memory / reserved</dt><dd>{{ ratio(m.memoryBytes, m.memoryReservedBytes, ' bytes') }}</dd></div>
             <div><dt>Disk / reserved</dt><dd>{{ ratio(m.diskBytes, m.diskReservedBytes, ' bytes') }}</dd></div>
-            <div><dt>Network</dt><dd>{{ metric(m.networkBytes, ' bytes') }}</dd></div>
+            <div><dt>Traffic</dt><dd>{{ metric(m.networkBytes, ' bytes') }}</dd></div>
           </dl>
           @if (m.dailyUsage.length) {
             <h4>Daily usage</h4>

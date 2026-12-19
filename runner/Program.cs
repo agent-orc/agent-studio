@@ -357,8 +357,12 @@ string? ModelProbeCredentialGeneration(string provider)
 RunnerModelAcceptanceProbe.Shared.Configure(
     (provider, model, ct) => ModelAcceptanceProbeProcess.RunAsync(options, authProbeContexts, provider, model, ct),
     ModelProbeCredentialGeneration,
-    quotaRefused: (provider, result, retry) => ProviderAuthProbe.Shared.RecordProcessResult(
-        provider == "codex" ? options.CodexCliBin : options.ClaudeCliBin, result, usageRetry: retry),
+    quotaRefused: (provider, result, retry) =>
+    {
+        if (provider is "claude" or "codex")
+            ProviderAuthProbe.Shared.RecordProcessResult(
+                provider == "codex" ? options.CodexCliBin : options.ClaudeCliBin, result, usageRetry: retry);
+    },
     timeout: TimeSpan.FromSeconds(options.ModelAcceptanceProbeTimeoutSeconds));
 
 if (help)

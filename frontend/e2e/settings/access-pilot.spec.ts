@@ -181,7 +181,7 @@ test('a destructive row action leads to the confirmation in the detail, and Esca
   await expect(panel).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(panel).toHaveCount(0);
-  await expect(page.getByTestId('workspace-settings-rail-access')).toBeAttached();
+  await expect(page.getByTestId('workspace-access-overlay')).toBeAttached();
 
   // Keyboard: the row button opens the detail and gets focus back when it closes.
   const open = rowOpen(access, 'access-user-tom.okafor');

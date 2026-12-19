@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { selectWorkspaceSettingsSection } from '../helpers/studio-nav';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadavg } from 'node:os';
@@ -191,10 +192,10 @@ test('create task, chat, and workspace settings mount on first use', async ({ pa
   await expect(page.getByTestId('create-title')).toBeVisible();
   if (output && phase === 'after') await page.screenshot({ path: join(output, 'create-task-first-open.png') });
   await page.getByTestId('create-cancel').click();
-  await page.getByTestId('studio-nav-chat').click();
+  await page.getByTestId('orch-side-sheet-toggle').click();
   await expect(page.locator('app-orchestrator-side-sheet')).toBeVisible();
   if (output && phase === 'after') await page.screenshot({ path: join(output, 'chat-first-open.png') });
-  await page.getByTestId('studio-nav-chat').click();
+  await page.getByTestId('orch-side-sheet-toggle').click();
   await expect(page.locator('app-orchestrator-side-sheet')).not.toBeVisible();
   await page.getByTestId('studio-nav-settings').click();
   await expect(page.getByTestId('workspace-settings-inline')).toBeVisible();
@@ -220,7 +221,7 @@ test('update center and diff2html styles load on first use, not with the cold bo
   await expect(page.locator('app-auth-gate')).toHaveCount(0);
 
   await page.getByTestId('studio-nav-settings').click();
-  await page.getByTestId('workspace-settings-rail-updates').click();
+  await selectWorkspaceSettingsSection(page, 'appearance', 'updates');
   await page.getByTestId('settings-update-open-center').click();
   await expect(page.getByTestId('update-center')).toBeVisible();
   await page.getByTestId('update-center-close').click();

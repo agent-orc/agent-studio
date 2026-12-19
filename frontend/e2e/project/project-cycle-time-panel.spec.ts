@@ -1,7 +1,7 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
+import { setTheme } from '../helpers/theme';
 import { runTimeCardsFixture, runTimeDocsOnlyFixture, runTimeFixture } from '../../src/app/features/project-cycle-time/components/cycle-time-run-time/run-time-fixtures';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
@@ -69,6 +69,7 @@ function row(key: string, completedAt: string, lead: number, gate: number, integ
     reviewRunSeconds: gate + integration,
     leadTimeSeconds: lead,
     cycleTimeSeconds: lead - queue,
+    episodeSeconds: lead,
     machineCycleSeconds: coding + gate + integration + 900,
     activeSeconds: coding + gate + integration,
     resourceWaitSeconds: 900,
@@ -88,7 +89,9 @@ function row(key: string, completedAt: string, lead: number, gate: number, integ
     integrationStage: outcome ? 'pre-human-review' : null,
     dataGaps: [],
     backwardTransitions: gate > 2000 ? 2 : 0,
-    transitions: null,
+    transitions: gate > 2000 ? taskTransitions() : [
+      { at: completedAt, from: key === 'CYC-1' ? '5e-escalated' : '5-human-review', to: '6-completed' },
+    ],
   };
 }
 
@@ -215,6 +218,9 @@ async function json(route: Route, body: unknown): Promise<void> {
 async function installRoutes(page: Page): Promise<void> {
   await page.route('**/api/**', route => json(route, []));
   await stubMockedStudioSession(page);
+  await page.route(/\/api\/projects\/[^/]+\/milestones(?:\?|$)/, route => json(route, {
+    summary: { unreadCount: 0 }, milestones: [],
+  }));
   // The shared usage header expects an object; keep it inert for this panel fixture.
   await page.route('**/api/usage/cockpit**', route => route.fulfill({ status: 503,
     contentType: 'application/json', body: '{}' }));
@@ -285,13 +291,84 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
+test('Insights shows and filters completed journeys without a project rail', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const request = page.waitForRequest(request => {
+    const url = new URL(request.url());
+    return url.pathname.endsWith('/cycle-time') && url.searchParams.get('detail') === 'transitions';
+  });
+  await page.goto(`/#/projects/${PROJECT_ID}/cycle-time`);
+  await request;
+  const panel = page.getByTestId('project-cycle-time-panel');
+  await expect(panel.getByRole('heading', { name: 'Task journeys', exact: true })).toBeVisible();
+  await expect(page.getByTestId('project-shell-rail')).toHaveCount(0);
+  await expect(page.getByTestId('studio-project-picker-trigger')).toContainText(PROJECT_NAME);
+  const kpis = panel.getByTestId('journey-kpis');
+  await expect(kpis.locator('.studio-metric')).toHaveCount(5);
+  await expect(kpis.getByText('Lead time median')).toBeVisible();
+  await expect(kpis.locator('.studio-metric__value').nth(1)).toHaveText('11.1h');
+
+  const distribution = panel.getByTestId('journey-distribution');
+  const gate = distribution.locator('[data-stage="testGate"]');
+  await expect(gate).toContainText('10m–40m');
+  await expect(gate.getByRole('img')).toHaveAccessibleName('P10 10m, P25 10m, median 20m, P75 40m, P90 40m');
+  await expect(distribution.locator('[data-stage="queueWait"]')).toContainText('100%');
+  await expect(distribution.locator('[data-stage="coding"] td').last()).toHaveText('–');
+  await expect(panel.getByTestId('journey-ribbon').locator('[data-stage]')).toHaveCount(6);
+
+  const medianMark = gate.locator('.journeys__median');
+  const linearPosition = await medianMark.evaluate(el => (el as HTMLElement).style.left);
+  await panel.getByRole('button', { name: 'Log', exact: true }).click();
+  await expect(distribution).toHaveAttribute('data-scale', 'log');
+  expect(await medianMark.evaluate(el => (el as HTMLElement).style.left)).not.toBe(linearPosition);
+
+  const metric = panel.getByRole('group', { name: 'Metric', exact: true });
+  await metric.getByRole('button', { name: 'Active', exact: true }).click();
+  await expect(kpis.getByText('Active median')).toBeVisible();
+  await expect(kpis.locator('.studio-metric__value').nth(1)).toHaveText('1.4h');
+
+  const pathFilter = panel.getByRole('group', { name: 'Path', exact: true });
+  await pathFilter.getByRole('button', { name: 'Loops' }).click();
+  await expect(gate).toContainText('1 card');
+  await expect(gate.getByRole('img')).toHaveAccessibleName('P10 40m, P25 40m, median 40m, P75 40m, P90 40m');
+  await pathFilter.getByRole('button', { name: 'Escalated' }).click();
+  await expect(gate.getByRole('img')).toHaveAccessibleName('P10 10m, P25 10m, median 10m, P75 10m, P90 10m');
+  await pathFilter.getByRole('button', { name: '1-pass' }).click();
+  await expect(gate.getByRole('img')).toHaveAccessibleName('P10 20m, P25 20m, median 20m, P75 20m, P90 20m');
+  await pathFilter.getByRole('button', { name: 'All', exact: true }).click();
+
+  await panel.getByRole('button', { name: 'Compare before vs after' }).click();
+  await expect(panel.getByText('Choose a change date', { exact: false })).toBeVisible();
+  await panel.getByLabel('Change date (UTC)').fill('2026-08-21');
+  const comparison = panel.getByTestId('journey-comparison');
+  await expect(comparison.getByRole('row', { name: /^Before/ })).toContainText('1.2h');
+  await expect(comparison.getByRole('row', { name: /^On or after/ })).toContainText('1.5h');
+  await panel.getByRole('group', { name: 'Change period' }).getByRole('button', { name: 'Before', exact: true }).click();
+  await expect(gate).toContainText('1 card');
+  await panel.getByRole('group', { name: 'Change period' }).getByRole('button', { name: 'All dates' }).click();
+  await panel.getByRole('button', { name: 'Compare before vs after' }).click();
+  await panel.getByLabel('Change date (UTC)').fill('');
+  await metric.getByRole('button', { name: 'Lead time' }).click();
+  await expect(panel.getByTestId('journey-comparison')).toHaveCount(0);
+
+  await panel.getByRole('heading', { name: 'Task journeys', exact: true }).evaluate(el => el.scrollIntoView({ block: 'center' }));
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
+    const shot = path.join(RESULTS_DIR, `insights-1440x900-${theme}-mocked.png`);
+    await page.screenshot({ path: shot, animations: 'disabled' });
+    await testInfo.attach(`insights-${theme}`, { path: shot, contentType: 'image/png' });
+  }
+  expect(errors).toEqual([]);
+});
+
 test('cycle time rail renders aggregates, composition, drill-down, and both themes', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1600, height: 1400 });
   await page.goto(`/#/projects/${PROJECT_ID}/cycle-time`);
   const panel = page.getByTestId('project-cycle-time-panel');
   await expect(panel).toBeVisible({ timeout: 20_000 });
-  await dismissDevErrorDialog(page);
-  await expect(page.getByTestId('project-shell-rail-cycle-time')).toHaveAttribute('aria-current', 'page');
 
   await expect(page.getByTestId('cycle-time-window-7d')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByTestId('cycle-time-summary')).toContainText('3 tasks completed');
@@ -301,7 +378,7 @@ test('cycle time rail renders aggregates, composition, drill-down, and both them
   await expect(page.getByTestId('flow-resources')).toContainText('Review slot');
   await page.getByTestId('cycle-time-lane-toggle').click();
 
-  const segments = page.locator('[data-testid="cycle-time-bar"] .cyc__segment');
+  const segments = page.locator('[data-testid="journey-ribbon"] [data-stage]');
   await expect(segments).toHaveCount(6);
   expect(await segments.evaluateAll(els => els.map(e => e.getAttribute('data-stage')))).toEqual([
     'queueWait', 'coding', 'reviewWait', 'testGate', 'integration', 'humanReview',
@@ -363,7 +440,10 @@ test('cycle time rail renders aggregates, composition, drill-down, and both them
   await page.getByTestId('cycle-time-transitions').screenshot({ path: transitionsDark });
   await testInfo.attach('project-cycle-time--transitions--dark', { path: transitionsDark, contentType: 'image/png' });
 
-  const dayRequest = page.waitForRequest(request => request.url().includes('/cycle-time?window=1d'));
+  const dayRequest = page.waitForRequest(request => {
+    const url = new URL(request.url());
+    return url.pathname.endsWith('/cycle-time') && url.searchParams.get('window') === '1d';
+  });
   await page.getByTestId('cycle-time-window-1d').click();
   await dayRequest;
   await expect(page.getByTestId('cycle-time-window-1d')).toHaveAttribute('aria-pressed', 'true');
@@ -374,7 +454,6 @@ test('run time section shows shares, hours per day, checks, host load, builds an
   await page.goto(`/#/projects/${PROJECT_ID}/cycle-time`);
   const section = page.getByTestId('cycle-time-run-time');
   await expect(section).toBeVisible({ timeout: 20_000 });
-  await dismissDevErrorDialog(page);
 
   await expect(page.getByTestId('run-time-coverage')).toContainText('983');
   await expect(section.locator('[data-metric="coding-model"] strong')).toHaveText('14.3 %');

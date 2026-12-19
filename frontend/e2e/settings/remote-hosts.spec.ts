@@ -1,4 +1,5 @@
 import type { Locator, Page, Route } from '@playwright/test';
+import { selectWorkspaceSettingsSection } from '../helpers/studio-nav';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -471,7 +472,7 @@ test.describe('Execution Hosts settings section', () => {
     await stubGroupedHostApis(page);
     await page.setViewportSize({ width: 1600, height: 900 });
     await page.getByTestId('studio-nav-settings').click();
-    await page.getByTestId('workspace-settings-rail-remote-hosts').click();
+    await selectWorkspaceSettingsSection(page, 'security', 'remote-hosts');
     const panel = page.getByTestId('remote-hosts-panel');
     const output = process.env.JOB_RESULTS_DIR ?? SHOT_DIR;
     mkdirSync(output, { recursive: true });
@@ -548,13 +549,12 @@ test.describe('Execution Hosts settings section', () => {
     expect(new Set(heights).size).toBe(1);
   });
 
-  test('rail + overview expose the Execution Hosts section', async ({ page }) => {
+  test('Security and T2 exposes the Execution Hosts section', async ({ page }) => {
     await page.getByTestId('studio-nav-settings').click();
     await expect(settingsHome(page)).toBeVisible();
+    await page.getByTestId('workspace-settings-group-security').click();
     await expect(page.getByTestId('workspace-settings-rail-remote-hosts')).toBeVisible();
     await expect(page.getByTestId('workspace-settings-rail-remote-hosts')).toContainText('Environment');
-    await expect(page.getByTestId('workspace-settings-card-remote-hosts')).toBeVisible();
-    await expect(page.getByTestId('workspace-settings-card-remote-hosts')).toContainText('Environment');
   });
 
   test('responsive Environment geometry, status bar and local credential route at 1280 and 390', async ({ page }) => {

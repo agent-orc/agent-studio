@@ -24,6 +24,7 @@ internal sealed record TeamMemberVerdict(string MemberId, string Outcome, string
 {
     internal const string Sensitive = "sensitive";
     internal StudioDecisionDecider? Decider { get; init; }
+    internal string? RuleId { get; init; }
     internal bool IsSensitive => Sensitivity == Sensitive;
 }
 
@@ -54,7 +55,7 @@ internal sealed record TeamDecisionResult(string Status, string? Outcome, string
 /// version it started with (E33). Each step is written under a fixed operation key, so a
 /// replay reuses recorded verdicts and applies nothing twice.
 /// </summary>
-public sealed class TeamDecisionCoordinator
+public sealed partial class TeamDecisionCoordinator : ITeamChatDecisionCoordinator
 {
     private readonly StudioDecisionStore records;
     private readonly TeamDefinitionReader teams;
@@ -86,6 +87,15 @@ public sealed class TeamDecisionCoordinator
     {
         var resolution = teams.Resolve(request.Team, request.MemberId, request.DecisionKind);
         return (Plan(resolution, request.Outcomes), resolution.TeamVersion);
+    }
+
+    internal (StudioTeamDecisionPlan Plan, string? TeamVersion) ReadHolderPlan(TeamScope? team, TeamDecisionRequest request)
+    {
+        var resolution = team is null ? null : teams.ResolveDecisionHolder(team, request.DecisionKind);
+        return resolution is null
+            ? (new(TeamDecisionRight.Owner, TeamDecisionRight.OwnerOnly, null, null, null,
+                [TeamDecisionRight.Owner], request.Outcomes), null)
+            : (Plan(resolution, request.Outcomes), resolution.TeamVersion);
     }
 
     /// <param name="plan">Reads the team version and rights. Called only when the decision has no start step yet.</param>
@@ -275,7 +285,7 @@ public sealed class TeamDecisionCoordinator
                 Kind = "team-member", Identity = member, Verdict = verdict.Outcome, Shadow = _request.Shadow,
             };
             Write(role, verdict.Outcome, verdict.Reason, [decider], member: member, sensitivity: verdict.Sensitivity,
-                sensitivityReason: verdict.SensitivityReason, requiredChange: verdict.RequiredChange);
+                sensitivityReason: verdict.SensitivityReason, requiredChange: verdict.RequiredChange, ruleId: verdict.RuleId);
             return verdict with { MemberId = member };
         }
 
@@ -285,7 +295,7 @@ public sealed class TeamDecisionCoordinator
         private TeamMemberVerdict? Recorded(string role) =>
             _steps.TryGetValue(role, out var step) && step.Choice is { } choice && step.Deciders is [var decider, ..]
                 ? new TeamMemberVerdict(decider.Identity, choice, step.Reasons ?? "", step.Sensitivity ?? "",
-                    step.SensitivityReason, step.RequiredChange) { Decider = decider }
+                    step.SensitivityReason, step.RequiredChange) { Decider = decider, RuleId = step.RuleId }
                 : null;
 
         internal TeamDecisionResult Finish((TeamMemberVerdict? Verdict, string? Role) decided,
@@ -310,7 +320,7 @@ public sealed class TeamDecisionCoordinator
 
             var final = Step(Outcome, verdict.Outcome,
                 $"Decided by {verdict.MemberId} as {RoleName(role!).Replace('-', ' ')}: {verdict.Reason}", [],
-                _request.Shadow ? StudioDecisionStatuses.Open : StudioDecisionStatuses.Decided, verdict.MemberId);
+                _request.Shadow ? StudioDecisionStatuses.Open : StudioDecisionStatuses.Decided, verdict.MemberId) with { RuleId = verdict.RuleId };
             var result = new TeamDecisionResult(TeamDecisionOutcomes.Decided, verdict.Outcome, verdict.MemberId, final);
             if (_request.Shadow || effect is null) return Settle(final, result, members, null);
 
@@ -343,13 +353,14 @@ public sealed class TeamDecisionCoordinator
 
         private void Write(string role, string? choice, string? reasons, IReadOnlyList<StudioDecisionDecider> deciders,
             StudioTeamDecisionPlan? plan = null, string? comparison = null, string? member = null, string? unavailable = null,
-            string? sensitivity = null, string? sensitivityReason = null, string? requiredChange = null)
+            string? sensitivity = null, string? sensitivityReason = null, string? requiredChange = null, string? ruleId = null)
         {
             var step = Step(role, choice, reasons, deciders, StudioDecisionStatuses.Open, member) with
             {
                 Sensitivity = sensitivity,
                 SensitivityReason = sensitivityReason,
                 RequiredChange = requiredChange,
+                RuleId = ruleId,
             };
             step = step with
             {

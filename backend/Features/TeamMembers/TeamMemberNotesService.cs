@@ -218,10 +218,11 @@ public sealed partial class TeamMemberNotesService
         }
     }
 
-    internal void AcceptRun(TeamMemberActivationV1 activation, string run, DateTime now,
-        TeamMemberGroundsV1 grounds, IReadOnlyList<TeamMemberNoteChange?> changes)
+    internal IReadOnlyList<string> AcceptRun(TeamMemberActivationV1 activation, string run, DateTime now,
+        TeamMemberGroundsV1 grounds, IReadOnlyList<TeamMemberNoteChange?> changes,
+        (string Source, bool IsOwner)? chat = null)
     {
-        if (changes.Count == 0) return;
+        if (changes.Count == 0) return [];
         var instance = Instance(activation);
         var key = "notes:run:" + run;
         var repository = Resolve(activation);
@@ -229,16 +230,17 @@ public sealed partial class TeamMemberNotesService
         {
             scheduling.RecordNoteEvent(grounds.WorkspaceId, activation, key, now,
                 changes.Select((_, index) => $"{index + 1} refused: project unavailable").ToArray());
-            return;
+            return [];
         }
         lock (data.Gate)
         {
-            if (scheduling.HasNoteEvent(grounds.WorkspaceId, instance, key)) return;
+            if (scheduling.HasNoteEvent(grounds.WorkspaceId, instance, key))
+                return AcceptedIds(scheduling.NoteEventEntries(grounds.WorkspaceId, instance, key));
             var (queue, oid) = Load(repository);
             if (queue.Unlogged.TryGetValue(key, out var saved))
             {
-                Record(repository, activation, queue, oid, key, now, saved.Entries, []);
-                return;
+                Record(repository, activation, queue, oid, key, now, saved.Entries, [], deferLogFailure: chat is not null);
+                return AcceptedIds(saved.Entries);
             }
             Document document;
             try { document = Current(repository, activation, queue.Pending); }
@@ -246,7 +248,7 @@ public sealed partial class TeamMemberNotesService
             {
                 scheduling.RecordNoteEvent(grounds.WorkspaceId, activation, key, now,
                     changes.Select((_, index) => $"{index + 1} refused: notes file format is invalid").ToArray());
-                return;
+                return [];
             }
             var accepted = new List<Edit>();
             var entries = new List<string>();
@@ -271,10 +273,16 @@ public sealed partial class TeamMemberNotesService
                     entries.Add($"{index + 1} refused: notes limit");
                     continue;
                 }
-                var source = change.Action == "expire" || change.Source == previous?.Source
-                    ? previous?.Source : RunSource(repository, activation, grounds, run, change.Source);
+                if (chat is { IsOwner: false } && (change.Kind == TeamMemberNote.OwnerPreference ||
+                    previous?.Kind == TeamMemberNote.OwnerPreference))
+                {
+                    entries.Add($"{index + 1} refused: owner preference requires an owner message");
+                    continue;
+                }
+                var source = chat?.Source ?? (change.Action == "expire" || change.Source == previous?.Source
+                    ? previous?.Source : RunSource(repository, activation, grounds, run, change.Source));
                 var next = change.Action == "expire"
-                    ? TeamMemberNotesMarkdown.Normalize(previous! with { Expires = Day(now) })
+                    ? TeamMemberNotesMarkdown.Normalize(previous! with { Expires = Day(now), Source = source! })
                     : TeamMemberNotesMarkdown.Normalize(new(
                         previous?.Id ?? NewId(), change.Kind ?? "", source ?? "",
                         previous?.Created ?? Day(now), change.Expires, change.Areas ?? [], change.Text ?? ""));
@@ -283,7 +291,10 @@ public sealed partial class TeamMemberNotesService
                     entries.Add($"{index + 1} refused: invalid fields, scope or source");
                     continue;
                 }
-                if (next.Revision == previous?.Revision)
+                var comparison = chat is not null && previous is not null
+                    ? next with { Source = previous.Source }
+                    : next;
+                if (comparison.Revision == previous?.Revision)
                 {
                     entries.Add($"{index + 1} ignored: unchanged");
                     continue;
@@ -292,9 +303,16 @@ public sealed partial class TeamMemberNotesService
                 accepted.Add(new(instance, Day(now), next.Id, previous?.Revision, next));
                 entries.Add($"{change.Action} {next.Id}");
             }
-            Record(repository, activation, queue, oid, key, now, entries.ToArray(), accepted.ToArray());
+            Record(repository, activation, queue, oid, key, now, entries.ToArray(), accepted.ToArray(),
+                deferLogFailure: chat is not null);
+            return AcceptedIds(entries);
         }
     }
+
+    private static string[] AcceptedIds(IEnumerable<string> entries) => entries
+        .Where(entry => entry.StartsWith("add ", StringComparison.Ordinal) ||
+            entry.StartsWith("change ", StringComparison.Ordinal) || entry.StartsWith("expire ", StringComparison.Ordinal))
+        .Select(entry => entry[(entry.IndexOf(' ') + 1)..]).Distinct(StringComparer.Ordinal).ToArray();
 
     private string? RunSource(Repository repository, TeamMemberActivationV1 activation, TeamMemberGroundsV1 grounds,
         string run, string? reference)
@@ -343,7 +361,7 @@ public sealed partial class TeamMemberNotesService
     }
 
     private void Record(Repository repository, TeamMemberActivationV1 activation, Queue queue, string? oid,
-        string key, DateTime now, string[] entries, Edit[] edits)
+        string key, DateTime now, string[] entries, Edit[] edits, bool deferLogFailure = false)
     {
         var scope = repository.WorkspaceId;
         if (scheduling.HasNoteEvent(scope, Instance(activation), key) && !queue.Unlogged.ContainsKey(key)) return;
@@ -354,9 +372,18 @@ public sealed partial class TeamMemberNotesService
             queue = queue with { Pending = [.. queue.Pending, .. edits] };
             oid = Save(repository, oid, queue);
         }
-        scheduling.RecordNoteEvent(scope, activation, key, delivery.At, delivery.Entries);
-        queue.Unlogged.Remove(key);
-        Save(repository, oid, queue);
+        try
+        {
+            scheduling.RecordNoteEvent(scope, activation, key, delivery.At, delivery.Entries);
+            queue.Unlogged.Remove(key);
+            Save(repository, oid, queue);
+        }
+        catch (Exception error) when (deferLogFailure && error is IOException or UnauthorizedAccessException)
+        {
+            // The first save stored the changes and their delivery together.
+            // Maintenance can finish the log without accepting the edits again.
+            logger.LogWarning(error, "Team member notes accepted; log delivery will retry for {Key}.", key);
+        }
     }
 
     internal string DataPath(TeamMemberActivationV1 activation) => RequireRepository(activation).PathFor(activation.Handle!);

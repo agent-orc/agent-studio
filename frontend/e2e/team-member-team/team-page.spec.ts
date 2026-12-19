@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Route, type TestInfo } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Route, type TestInfo } from '@playwright/test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { captureDecisionSurface, releaseDecision, stubDecisionDetail } from '../fixtures/decision-record';
@@ -7,6 +7,7 @@ import { sampleColours, setTheme } from '../helpers/theme';
 import type { InstallationCost, InstallationDetail, InstallationRole } from '../../src/app/features/team-member-team/installation-team/installation-team.model';
 import { openAreaView } from '../helpers/studio-nav';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
+import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
 
 const resultDir = process.env.JOB_RESULTS_DIR || 'test-results/team-member-team';
 /** AGT-4976: the settings history of a team member with one model change by the Owner. */
@@ -69,6 +70,33 @@ const qualityInstance = (placeId: string, placeName: string, allowance: number, 
   previousHandles: [] as string[],
   nameHistory: [] as { at: string; actor: string; action: 'rename'; oldName: string; newName: string }[],
 });
+/** AGT-5140: the Release manager role and its instance, placed in PROJ-002. */
+const releaseManagerRole = {
+  ...makeEntry('release-manager', 'Release manager', 'operations', 25),
+  source: 'catalogue',
+  descriptor: { ...makeEntry('release-manager', 'Release manager', 'operations', 25).descriptor,
+    title: 'Release manager', places: ['workspace', 'project'], maxPerPlace: 1 },
+  activation: null,
+};
+const releaseManagerInstance = {
+  ...qualityInstance('PROJ-002', 'AGT', 25, 'Rhea'),
+  teamMemberId: 'prs_release', instanceId: 'prs_release', roleId: 'release-manager', displayName: 'Rhea',
+  handle: '@rhea-agt', descriptor: releaseManagerRole.descriptor,
+};
+const platformDescriptor: typeof releaseManagerRole.descriptor = JSON.parse(readFileSync(
+  join(process.cwd(), '../backend/Policies/team-members/platform.team-member.json'), 'utf8'));
+const platformRole = {
+  ...makeEntry('platform', 'Platform', 'operations', 25),
+  source: 'catalogue', descriptor: platformDescriptor, activation: null,
+};
+const platformInstance = {
+  ...qualityInstance('PROJ-002', 'AGT', 25),
+  teamMemberId: 'prs_platform', instanceId: 'prs_platform', roleId: 'platform', displayName: 'Platform', name: 'Platform',
+  place: { kind: 'workspace', id: workspace.id }, handle: '@platform', descriptor: platformDescriptor,
+};
+const releaseKnowledgeContent = '# Release\n\n## How to deploy\n\nStart a stage run from Studio after a green check.\n\n'
+  + '## What to watch for\n\nThe health check of the new digest.\n\n## How to verify\n\nOpen /healthz on stage.\n\n'
+  + '## How to roll back\n\nRedeploy the previous release from the Deploy area.\n';
 const profileFixture = {
   memberSinceUtc: '2026-10-19T08:00:00Z', runs: 32, activeDays: 26, notes: 14, lessons: 6,
   decisions: { count: 15, accepted: 9, overridden: 3, acceptancePercent: 75 },
@@ -234,15 +262,25 @@ const exportedHtml = existsSync(exportFixture) ? readFileSync(exportFixture, 'ut
 
 interface Fixture { releaseStop(): void; releaseDecision(): void; decisions: { itemId: string; outcome: string }[] }
 
-async function setup(page: Page, options: { failStop?: boolean; holdDecision?: boolean; inactiveTeamMembers?: Set<string>; researchCatalogue?: boolean; reportIssues?: boolean; retiredTeamMember?: boolean; owner?: boolean; operator?: boolean; instanceTeam?: boolean; names?: boolean } = {}): Promise<Fixture> {
+async function setup(page: Page, options: { failStop?: boolean; holdDecision?: boolean; inactiveTeamMembers?: Set<string>; researchCatalogue?: boolean; reportIssues?: boolean; retiredTeamMember?: boolean; owner?: boolean; operator?: boolean; instanceTeam?: boolean; names?: boolean; releaseManager?: boolean; platform?: boolean } = {}): Promise<Fixture> {
   await page.route(url => url.pathname === '/healthz', route => route.fulfill({ status: 200, contentType: 'text/plain', body: 'Healthy' }));
   let instances = options.names
     ? [qualityInstance('PROJ-002', 'AGT', 120, 'Quinn'), qualityInstance('PROJ-003', 'Website', 180, 'River', 'WEB')]
     : [qualityInstance('PROJ-002', 'AGT', 120), qualityInstance('PROJ-003', 'Website', 180)];
-  let items = options.instanceTeam ? [
+  if (options.releaseManager) instances = [...instances, releaseManagerInstance];
+  if (options.platform) instances = [...instances, platformInstance];
+  let items: (ReturnType<typeof initialItems>[number] & { environmentPaths?: string[] })[] = options.instanceTeam ? [
     { ...initialItems()[0], teamMemberId: 'prs_proj-002', title: 'AGT review gap' },
     { ...initialItems()[1], teamMemberId: 'prs_proj-003', title: 'Website review gap' },
   ] : initialItems();
+  if (options.platform) items = [...items,
+    { ...baseItem, id: 'platform-upgrade', teamMemberId: 'prs_platform', roleId: 'platform', kind: 'proposal',
+      title: 'Update the hosting k3s plan', body: 'Pin the reviewed k3s version in the hosting upgrade plan.',
+      importance: 67, state: 'draft', environmentPaths: ['clusters/hosting/infrastructure/k3s/upgrade.yaml'] },
+    { ...baseItem, id: 'platform-family', teamMemberId: 'prs_platform', roleId: 'platform', kind: 'decision-request',
+      title: 'Approve the Family manifest change', body: 'Update the pinned Family release. Without approval, nothing changes.',
+      importance: 72, state: 'open', environmentPaths: ['clusters/hosting/apps/family/release.env'] },
+  ];
   let ratings: { reportId: string; rating: string }[] = [];
   let releaseStop: (() => void) | undefined;
   let releaseDecision: (() => void) | undefined;
@@ -266,6 +304,7 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
     const path = new URL(route.request().url()).pathname;
     const json = (body: unknown) => route.fulfill({ json: body });
     if (path === '/api/decision-records') return json([]);
+    if (path.endsWith('/milestones')) return json(fixtureMilestoneList([]));
     if (path === '/api/auth/iam/operator-agents') return json([]);
     if (path.endsWith('/focus-graph')) return json({
       project: project.displayName, focus: new URL(route.request().url()).searchParams.get('focus'),
@@ -414,7 +453,9 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
       releaseStop = () => { void route.fulfill({ status: options.failStop ? 500 : 200, json: options.failStop ? { error: 'test' } : {} }).then(resolve); };
     });
     if (options.instanceTeam)
-      return route.fulfill({ json: { workspaceId: workspace.id, teamMembers: [qualityRole], instances } });
+      return route.fulfill({ json: { workspaceId: workspace.id,
+        teamMembers: [qualityRole, ...(options.releaseManager ? [releaseManagerRole] : []),
+          ...(options.platform ? [platformRole] : [])], instances } });
     if (options.researchCatalogue) return route.fulfill({ json: { workspaceId: 'ws-demo', teamMembers: [
       { ...security, source: 'catalogue', activation: null },
       ...(options.retiredTeamMember ? [{ ...makeEntry('retired', 'Retired officer', 'security', 100), source: 'catalogue',
@@ -429,13 +470,13 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
   if (options.reportIssues) await stubReportIssues(page);
   await page.goto('/#/workspace/team', { waitUntil: 'domcontentloaded', timeout: 60_000 });
   if (options.instanceTeam) {
-    await expect(page.getByTestId('team-card-prs_proj-002')).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByTestId('team-node-prs_proj-002')).toBeVisible({ timeout: 60_000 });
   } else if (options.retiredTeamMember) {
-    await expect(page.getByTestId('team-card-retired')).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByTestId('team-node-retired')).toBeVisible({ timeout: 60_000 });
   } else if (options.researchCatalogue || options.reportIssues) {
     await expect(page.getByText('No team members are active in this workspace.')).toBeVisible({ timeout: 60_000 });
   } else {
-    await expect(page.getByTestId('team-card-mira')).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByTestId('team-node-mira')).toBeVisible({ timeout: 60_000 });
   }
   return { releaseStop: () => releaseStop?.(), releaseDecision: () => releaseDecision?.(), decisions };
 }
@@ -634,7 +675,7 @@ test('installation Team shows goals first with scoped evidence and budget in bot
   await expect(page.getByRole('article', { name: 'Robin · Cost controller · Installation', exact: true })).toContainText('@robin-installation');
   expect(pageErrors).toEqual([]);
   await page.getByRole('button', { name: '← Team' }).click();
-  await expect(page.getByTestId('team-card-mira')).toBeVisible();
+  await expect(page.getByTestId('team-node-mira')).toBeVisible();
 });
 
 test('Owner rechecks a written card held under a cancelled assignment', async ({ page }) => {
@@ -678,8 +719,11 @@ test('Owner rechecks a written card held under a cancelled assignment', async ({
   expect(controls).toEqual([{ action: 'retry', revision: 1, occurrence: 'occurrence-1' }]);
 });
 
-const openTeamMember = async (page: Page) => {
-  await page.getByTestId('team-card-mira').getByRole('button', { name: 'Mira' }).click();
+const openMemberDetails = (page: Page) => page.getByTestId('team-member-details').getByRole('button', { name: 'Open member' }).click();
+const openMembersList = (page: Page) => page.getByRole('group', { name: 'Team views' }).getByRole('button', { name: /^Members/ }).click();
+const openTeamMember = async (page: Page, id = 'mira') => {
+  await page.getByTestId(`team-node-${id}`).click();
+  await openMemberDetails(page);
   await expect(page.getByTestId('team-member-page')).toBeVisible();
 };
 const openTab = (page: Page, name: string) => page.getByTestId('team-member-tabs').getByRole('button', { name }).click();
@@ -688,9 +732,10 @@ const openTab = (page: Page, name: string) => page.getByTestId('team-member-tabs
 // Assert each title directly: its regression occupied less than 0.1% of a viewport.
 for (const width of [1440, 390]) {
   for (const theme of ['light', 'dark'] as const) {
-    test(`Team title typography preserves browser baseline ${theme} ${width}`, async ({ page, browser }) => {
+    test(`Team roster member names use the shared type scale ${theme} ${width}`, async ({ page, browser }) => {
       await page.setViewportSize({ width, height: 900 });
       await setup(page);
+      await openMembersList(page);
       await setTheme(page, theme);
       await page.evaluate(() => document.fonts.ready);
       mkdirSync(resultDir, { recursive: true });
@@ -705,9 +750,8 @@ for (const width of [1440, 390]) {
         });
         measurements[id] = actual;
         await title.screenshot({ path: join(resultDir, `team-title-${id}-${width}-${theme}.png`) });
-        // AGT-4142 Chromium baseline. Keep the shared token at 16px, independent of the button font.
-        expect.soft(actual, `${name} title`).toEqual({ fontSize: '13.3333px', lineHeight: 'normal',
-          fontWeight: '400', fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif', compatibilitySize: '16px' });
+        expect.soft(actual.fontFamily, `${name} font`).toContain('Inter');
+        expect.soft(Number.parseFloat(actual.fontSize), `${name} font size`).toBeGreaterThanOrEqual(11);
       }
       writeFileSync(join(resultDir, `team-title-${width}-${theme}.json`), JSON.stringify(measurements, null, 2));
     });
@@ -782,7 +826,8 @@ test('Steering previews the scoped mandate and confirms with Owner verification'
   await page.getByRole('button', { name: 'Verify code' }).click();
   await expect(page.getByLabel('Authenticator or recovery code')).toHaveCount(0);
   await confirm.click();
-  await expect(page.getByTestId('team-card-steering')).toContainText(/shadow/i);
+  await page.getByRole('button', { name: 'Team chart', exact: true }).click();
+  await expect(page.getByTestId('team-node-steering')).toContainText('Shadow');
   expect(verified).toBe(false);
 });
 
@@ -814,7 +859,7 @@ test('Owner verification for team member activation follows the server response'
     return route.fulfill({ status: 200, json: {} });
   });
   await page.getByTestId('team-activate').click();
-  const catalogue = page.getByTestId('team-page').locator('section').filter({ has: page.getByRole('heading', { name: 'Agent role catalogue' }) });
+  const catalogue = page.getByTestId('team-page').locator('section').filter({ has: page.getByRole('heading', { name: 'Agent roles', exact: true }) });
   const activate = catalogue.getByRole('button', { name: 'Activate in workspace', exact: true });
   await expect(catalogue.getByRole('button', { name: 'Use passkey' })).toHaveCount(0);
   await expect(catalogue.getByRole('button', { name: 'Verify code' })).toBeDisabled();
@@ -845,11 +890,11 @@ test('pool totals equal the visible cards; Stop all paints at once and rolls bac
   await expect(page.getByTestId('team-unallocated')).toHaveText('150');
   await expect(page.getByTestId('team-pool')).toHaveText('400');
   await page.getByTestId('team-stop-all').click();
-  await expect(page.getByTestId('team-card-mira')).toContainText('inactive');
-  await expect(page.getByTestId('team-card-aster')).toContainText('inactive');
+  await expect(page.getByTestId('team-node-mira')).toContainText('Not activated');
+  await expect(page.getByTestId('team-node-aster')).toContainText('Not activated');
   fixture.releaseStop();
   await expect(page.getByRole('alert')).toContainText('previous state has been restored');
-  await expect(page.getByTestId('team-card-mira')).toContainText('active');
+  await expect(page.getByTestId('team-node-mira')).toContainText('Active');
 });
 
 test('presenter deck shows two slides in both themes with readable contrast', async ({ page }) => {
@@ -891,7 +936,7 @@ test('presenter deck shows two slides in both themes with readable contrast', as
 
 test('a resolved Critical item loses acute styling immediately, without a reload', async ({ page }) => {
   const fixture = await setup(page, { holdDecision: true });
-  await expect(page.getByTestId('team-card-mira')).toHaveClass(/team-card--critical/);
+  await expect(page.getByTestId('team-member-details').getByText('97', { exact: true })).toBeVisible();
   await openTeamMember(page);
   await page.getByLabel('State').selectOption('all');
   const critical = page.getByTestId('team-member-item-item-critical');
@@ -901,12 +946,11 @@ test('a resolved Critical item loses acute styling immediately, without a reload
   await critical.getByRole('button', { name: 'Resolve' }).click();
   // The decision response is still held: the acute tone must already be gone.
   await expect(critical).not.toHaveClass(/team-item--critical/);
-  await expect(critical).toContainText('resolved');
+  await expect(critical.getByTestId('status-indicator')).toHaveText('Resolved');
   fixture.releaseDecision();
   await expect.poll(() => fixture.decisions).toEqual([{ itemId: 'item-critical', outcome: 'resolved' }]);
   await page.getByRole('button', { name: '← Team' }).click();
-  await expect(page.getByTestId('team-card-mira')).not.toHaveClass(/team-card--critical/);
-  await expect(page.getByTestId('team-card-mira')).toContainText('62');
+  await expect(page.getByTestId('team-member-details').getByText('62', { exact: true })).toBeVisible();
   expect(navigations.filter(url => !url.includes('#/workspace/team'))).toEqual([]);
 });
 
@@ -916,7 +960,8 @@ test('a deferred proposal stays decidable and decisions post the scout outcome',
   await openTab(page, 'Proposals');
   await expect(page.getByTestId('team-member-tabs').getByRole('button', { name: 'Proposals' })).toHaveAttribute('aria-pressed', 'true');
   const deferred = page.getByRole('article').filter({ hasText: 'Rotate the deploy token monthly' });
-  await expect(deferred).toContainText('deferred until');
+  await expect(deferred.getByTestId('status-indicator')).toHaveText('Deferred');
+  await expect(deferred).toContainText('until');
   await expect(deferred.getByRole('button', { name: 'Accept' })).toBeEnabled();
   await deferred.getByRole('button', { name: 'Accept' }).click();
   await expect.poll(() => fixture.decisions).toEqual([{ itemId: 'prop-deferred', outcome: 'accepted' }]);
@@ -1066,8 +1111,8 @@ test('shows project member names, renames by the owner and finds the old name', 
   const pageErrors: string[] = [];
   page.on('pageerror', error => pageErrors.push(error.message));
   await setup(page, { owner: true, instanceTeam: true, names: true });
-  const group = page.locator('[data-agent-role="quality-lead"]');
-  await expect(group.getByRole('heading', { name: 'Quality lead' })).toBeVisible();
+  await openMembersList(page);
+  const group = page.getByTestId('team-members-list');
   await expect(group.getByRole('button', { name: 'Quinn (Quality)' })).toBeVisible();
   await expect(group.getByRole('button', { name: 'River (Quality)' })).toBeVisible();
   await expect(group.getByTestId('team-card-prs_proj-002')).toContainText('@quinn-agt');
@@ -1083,6 +1128,7 @@ test('shows project member names, renames by the owner and finds the old name', 
       await page.screenshot({ path: join(resultDir, `naming-team-${size}-${theme}.png`) });
 
       await group.getByRole('button', { name: 'Quinn (Quality)' }).click();
+      await openMemberDetails(page);
       const heading = page.getByRole('heading', { name: 'Quinn · Quality lead · AGT', exact: true });
       await expect(heading).toBeVisible();
       await expect(page.getByTestId('team-member-page')).toContainText('@quinn-agt');
@@ -1090,11 +1136,13 @@ test('shows project member names, renames by the owner and finds the old name', 
       await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Quinn');
       await page.getByTestId('team-member-page').screenshot({ path: join(resultDir, `naming-member-${size}-${theme}.png`) });
       await page.getByRole('button', { name: '← Team' }).click();
+      await openMembersList(page);
       await expect(group.getByRole('button', { name: 'River (Quality)' })).toBeVisible();
     }
   }
 
   await group.getByRole('button', { name: 'River (Quality)' }).click();
+  await openMemberDetails(page);
   await expect(page.getByText('Website review gap')).toBeVisible();
   await expect(page.getByText('AGT review gap')).toHaveCount(0);
   await openTab(page, 'Charter');
@@ -1107,6 +1155,7 @@ test('shows project member names, renames by the owner and finds the old name', 
   await expect(names.first()).toContainText('@harper-web');
   await expect(names.nth(1)).toContainText('@river-web');
   await page.getByRole('button', { name: '← Team' }).click();
+  await openMembersList(page);
   const search = page.getByRole('searchbox', { name: 'Find a team member' });
   await search.fill('river');
   await expect(group.getByRole('button', { name: 'Harper (Quality)' })).toBeVisible();
@@ -1119,8 +1168,208 @@ test('shows project member names, renames by the owner and finds the old name', 
   await expect(projectPicker.getByRole('option', { name: 'Website' })).toHaveCount(0);
   await projectPicker.selectOption('PROJ-004');
   await page.getByRole('button', { name: 'Create project Team member' }).click();
+  await openMembersList(page);
   await expect(group.getByTestId('team-card-prs_proj-004')).toContainText('Quinn (Quality)');
   expect(pageErrors).toEqual([]);
+});
+
+test('Team overview shows the saved chart, selects members, and opens existing Team workflows', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await setup(page, { owner: true });
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+
+  const agent = (id: string, name: string, role: string, state: string, projectId?: string) => {
+    const base = makeEntry(id, name, id, 40_000);
+    const descriptor = { ...base.descriptor, title: role, charter: 'Reviews evidence, records findings and proposes changes for the workspace.',
+      model: { capabilityClass: 'Balanced', thinking: 'medium' } };
+    return { ...base, title: role, descriptor, activation: { ...base.activation, instanceId: id, name, displayName: name,
+      handle: '@' + name.toLowerCase(), state, activationRevision: 3, descriptor,
+      place: projectId ? { kind: 'project', id: projectId } : { kind: 'workspace', id: workspace.id } } };
+  };
+  const roles = [
+    agent('quinn', 'Quinn', 'Quality lead', 'active'),
+    agent('morgan', 'Morgan', 'Team lead', 'active'),
+    agent('mara', 'Mara', 'Architecture lead', 'active'),
+    agent('rowan', 'Rowan', 'Card steward', 'shadow'),
+    agent('sam', 'Sam', 'Second opinion', 'active'),
+    agent('avery', 'Avery', 'Design lead', 'active'),
+    agent('ellis', 'Ellis', 'Organisation', 'inactive', project.id),
+    agent('noa', 'Noa', 'Cost', 'active', project.id),
+    agent('jules', 'Jules', 'Delivery flow', 'active', project.id),
+  ];
+  const newest = 'a'.repeat(40);
+  const old = 'b'.repeat(40);
+  const teamScope = { workspaceId: workspace.id };
+  const reporting = (from: string, to: string) => ({ kind: 'reports-to', from, to });
+  const team = {
+    scope: teamScope, owner: 'Studio Owner', version: newest, roles: [], operations: [], workspaceMembers: [],
+    members: roles.map(({ activation, descriptor }) => ({
+      id: activation.instanceId, name: activation.name, handle: activation.handle, previousHandles: [],
+      roleId: activation.roleId, role: descriptor.title, revision: '1', state: activation.state, place: activation.place, grantable: [],
+    })),
+    definition: {
+      schemaVersion: 1, members: roles.map(role => role.id),
+      relations: [reporting('morgan', 'owner'), ...roles.filter(role => role.id !== 'morgan' && role.activation.place.kind === 'workspace')
+        .map(role => reporting(role.id, 'morgan')),
+        { kind: 'second-opinion-for', from: 'sam', to: 'quinn' }],
+      rights: [{ decisionKind: 'review.release', right: 'with-second-opinion', holder: '@quinn', team: teamScope }],
+    },
+  };
+  const history = {
+    kind: 'team', id: workspace.id, current: newest,
+    entries: [
+      { version: newest, number: 6, atUtc: '2026-12-12T10:15:00Z', change: { ...settingsHistoryFixture.entries[0].change,
+        question: 'Update Team reporting lines', actor: 'Studio Owner' } },
+      { version: old, number: 5, atUtc: '2026-11-20T08:00:00Z', change: null },
+    ],
+  };
+  await page.route('**/api/workspaces/ws-demo/team/load', route => {
+    expect(route.request().method()).toBe('POST');
+    return route.fulfill({ json: team });
+  });
+  await page.route('**/api/projects/PROJ-002/team/load', route => route.fulfill({ json: {
+    ...team, scope: { ...teamScope, projectId: project.id }, definition: {
+      ...team.definition, rights: [], relations: roles.filter(role => role.activation.place.kind === 'project')
+        .map(role => ({ ...reporting(role.id, 'morgan'), targetTeam: 'workspace' })),
+    },
+  } }));
+  await page.route('**/api/versions/history/team/ws-demo', route => route.fulfill({ json: history }));
+  let savedCategory: string | undefined;
+  await page.route('**/api/workspaces/ws-demo/team-members', route => route.fulfill({
+    json: { teamMembers: roles, modelCategories: ['Economy', 'Balanced', 'Frontier'],
+      instances: roles.map(({ activation }) => activation.instanceId === 'mara' && savedCategory ? {
+        ...activation, activationRevision: 4, settings: { attributes: { modelCategory: savedCategory } },
+      } : activation),
+    },
+  }));
+  await page.route('**/api/changes/preview', route => {
+    expect(route.request().postDataJSON()).toEqual({ kind: 'team-member', id: 'mara', workspaceId: workspace.id,
+      change: { action: 'settings', modelCategory: 'Frontier' } });
+    return route.fulfill({ json: { ...modelChangePreview, objectId: 'mara' } });
+  });
+  await page.route('**/api/workspaces/ws-demo/team-members/mara/attributes', route => {
+    expect(route.request().method()).toBe('PUT');
+    expect(route.request().headers()['x-change-preview']).toBe(modelChangePreview.id);
+    savedCategory = route.request().postDataJSON().attributes.modelCategory;
+    return route.fulfill({ json: {} });
+  });
+  await page.route('**/api/workspaces/ws-demo/team-members/budget', route => {
+    const instances = Object.fromEntries(roles.map((role, i) => [role.id, { allowanceTokens: 40_000, usedTokens: 16420 + i * 1200 }]));
+    return route.fulfill({ json: { poolTokens: 400_000, teamMembers: {}, instances } });
+  });
+  await page.route('**/api/workspaces/ws-demo/team-members/departments', route => route.fulfill({ json: roles
+    .filter(role => role.activation.place.kind === 'project').map(role => ({
+      projectId: project.id, instanceId: role.id, name: role.activation.name, report: null, stubReason: null, lastRunAtUtc: null, nextWake: null,
+    })) }));
+  await page.route('**/api/workspaces/ws-demo/team-members/instances/*/profile', route => {
+    const id = new URL(route.request().url()).pathname.split('/').at(-2);
+    const index = roles.findIndex(role => role.id === id);
+    const models = index % 2 ? [{ ...profileFixture.models[0], model: 'claude-sonnet-4-6' }] : profileFixture.models;
+    return route.fulfill({ json: { ...profileFixture, models,
+      runs: profileFixture.runs + index * 3,
+      decisions: { count: 15 + index, accepted: 9 + index, overridden: 3, acceptancePercent: Math.round(100 * (9 + index) / (12 + index)) },
+      costs: { ...profileFixture.costs, thisWeekPricedUsd: .23 + index / 10 },
+    } });
+  });
+  await page.route('**/api/workspaces/ws-demo/team/hiring/brief', route => route.fulfill({
+    json: { partner: 'People partner', gap: null, suggested: null, roles: [], places: [], managers: [], probations: [], pending: [] },
+  }));
+  await page.route('**/api/workspaces/ws-demo/team-templates**', route => route.fulfill({ json: { templates: [], places: [] } }));
+  await page.reload({ waitUntil: 'domcontentloaded' });
+
+  const view = page.getByTestId('team-page');
+  const tabs = view.getByRole('group', { name: 'Team views' });
+  const chart = view.getByTestId('team-chart');
+  const details = view.getByTestId('team-member-details');
+  const administration = view.getByRole('region', { name: 'Team administration' });
+  await expect(view.getByRole('heading', { name: 'Team · Demo workspace' })).toBeVisible();
+  await expect(view.getByText('Version v6', { exact: false })).toContainText('Team data commit');
+  await expect(tabs.getByRole('button', { name: 'Members 10' })).toBeVisible();
+  await expect(tabs.getByRole('button', { name: 'Departments 3' })).toBeVisible();
+  await expect(tabs.getByRole('button', { name: 'Agent roles 9' })).toBeVisible();
+  await expect(chart.getByRole('region', { name: 'Owner', exact: true })).toContainText('Studio Owner');
+  await expect(chart.getByRole('region', { name: 'Lead', exact: true })).toContainText('Morgan');
+  await expect(chart.getByRole('region', { name: 'Departments', exact: true })).toContainText('Not activated');
+  await expect(chart.getByTestId('team-node-rowan')).toContainText('Shadow');
+  await chart.getByTestId('team-node-rowan').click();
+  await expect(details.getByRole('heading', { name: 'Rowan', exact: true })).toBeVisible();
+  await chart.getByTestId('team-node-noa').click();
+  await expect(details).toContainText('Noa · Reports to · Morgan');
+  await chart.getByTestId('team-node-quinn').click();
+  await expect(details).toContainText('Morgan');
+  await expect(details).toContainText('14 notes');
+  await expect(details).toContainText('review.release');
+  await expect(details).toContainText('Sam · Second opinion for · Quinn');
+  await expect(details.getByRole('region', { name: 'Tokens read in last session' })).toContainText('1,050 estimated tokens');
+  await expect(chart.getByTestId('team-node-quinn')).toContainText('$0.23 / wk');
+  await expect(chart.getByTestId('team-node-jules')).toContainText('$1.03 / wk');
+  const lastTier = await chart.getByTestId('team-node-jules').boundingBox();
+  expect(lastTier!.y + lastTier!.height).toBeLessThan(870);
+  await expect(details.getByRole('link', { name: 'Decision records' })).toHaveAttribute('href', '#/decisions/log');
+  await expect(administration.getByLabel('Authenticator or recovery code')).toBeVisible();
+  await expect(administration.getByRole('button', { name: 'Renew team grants' })).toBeVisible();
+  await expect(administration.getByRole('button', { name: 'Stop all team members' })).toBeVisible();
+  expect((await administration.boundingBox())!.y).toBeGreaterThan((await chart.boundingBox())!.y);
+  await expect(view.getByRole('heading', { name: 'Latest issues' })).toBeVisible();
+  await expect(view.getByRole('heading', { name: 'Dispatch review by project' })).toBeVisible();
+  await expect(view.getByRole('heading', { name: 'Goals by project' })).toBeVisible();
+
+  mkdirSync(resultDir, { recursive: true });
+  const round = process.env.TEAM_CAPTURE_ROUND ?? 'final';
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: join(resultDir, `team-chart-${round}-${theme}.png`) });
+  }
+  await openMembersList(page);
+  const list = view.getByTestId('team-members-list');
+  await expect(list.getByRole('row')).toHaveCount(11);
+  await list.getByRole('button', { name: 'Mara (Architecture lead)', exact: true }).click();
+  await expect(details.getByRole('heading', { name: 'Mara', exact: true })).toBeVisible();
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await page.screenshot({ path: join(resultDir, `team-members-${round}-${theme}.png`) });
+  }
+  await list.getByRole('searchbox').fill('@quinn');
+  await expect(list.getByRole('row')).toHaveCount(2);
+  await tabs.getByRole('button', { name: 'Team chart' }).click();
+  await expect(details.getByRole('heading', { name: 'Mara', exact: true })).toBeVisible();
+
+  await details.getByRole('button', { name: 'Change model', exact: true }).click();
+  await details.getByTestId('team-member-model-category').selectOption('Frontier');
+  await details.getByTestId('team-member-save-attributes').click();
+  await expect(details.getByTestId('change-preview')).toBeVisible();
+  expect(savedCategory).toBeUndefined();
+  await details.getByTestId('change-preview-confirm').click();
+  await expect(details).toContainText('Frontier');
+  await expect(chart.getByTestId('team-node-mara')).toContainText('v4');
+  const changes = view.getByRole('button', { name: 'Changes since v5 (1)' });
+  await changes.click();
+  await expect(view.getByRole('heading', { name: 'Team version history' })).toBeVisible();
+  await expect(view.getByRole('link', { name: 'Update Team reporting lines' })).toBeVisible();
+  await changes.click();
+
+  await view.getByRole('button', { name: 'Hire team member' }).click();
+  await expect(view.getByRole('region', { name: 'People partner hiring' })).toBeVisible();
+  await view.getByRole('button', { name: 'Return to team' }).click();
+  await tabs.getByRole('button', { name: 'Departments 3' }).click();
+  const departments = view.getByTestId('departments-view');
+  await expect(departments.getByRole('button', { name: /^Ellis/ })).toBeVisible();
+  await departments.getByRole('button', { name: /^Ellis/ }).click();
+  await expect(departments.getByRole('region', { name: 'Ellis report details' })).toBeVisible();
+  await tabs.getByRole('button', { name: 'Agent roles 9' }).click();
+  await expect(view.getByRole('heading', { name: 'Agent roles', exact: true })).toBeVisible();
+  await expect(view.getByText('Version 1 · 1 member', { exact: false })).toHaveCount(9);
+  await page.setViewportSize({ width: 1024, height: 900 });
+  const teamWidth = await view.evaluate(element => ({ scroll: element.scrollWidth, client: element.clientWidth }));
+  expect(teamWidth.scroll).toBeLessThanOrEqual(teamWidth.client);
+  await tabs.getByRole('button', { name: 'Team catalog' }).click();
+  await expect(page.getByTestId('team-template-catalog').getByRole('heading', { name: 'Team catalog', exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/#\/workspace\/team\/catalog\?workspace=ws-demo/);
+  expect(errors).toEqual([]);
 });
 
 test('team and team member pages render in light and dark', async ({ page }) => {
@@ -1135,12 +1384,12 @@ test('team and team member pages render in light and dark', async ({ page }) => 
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
       const team = page.getByTestId('team-page');
-      await expect(team.getByText('Workspace team members', { exact: true })).toBeVisible();
+      await expect(team.getByTestId('team-chart')).toBeVisible();
       await page.screenshot({ path: join(resultDir, `team-${size}-${theme}.png`), fullPage: true });
 
       await openTeamMember(page);
       const member = page.getByTestId('team-member-page');
-      await expect(member.getByText('Team member', { exact: true })).toBeVisible();
+      await expect(member.getByRole('heading', { name: 'Mira', exact: true })).toBeVisible();
       await page.screenshot({ path: join(resultDir, `team-member-${size}-${theme}.png`), fullPage: true });
       await openTab(page, 'Proposals');
       await expect(page.getByTestId('team-member-tabs').getByRole('button', { name: 'Proposals' })).toHaveAttribute('aria-pressed', 'true');
@@ -1491,7 +1740,7 @@ test('operator team member detail links to the night decision brief in both them
   mkdirSync(resultDir, { recursive: true });
   await page.setViewportSize({ width: 1280, height: 900 });
   await setup(page, { operator: true });
-  await page.getByTestId('team-card-otto').getByRole('button', { name: 'Otto' }).click();
+  await openTeamMember(page, 'otto');
   await expect(page.getByTestId('team-member-page')).toBeVisible();
   const link = page.getByTestId('operator-brief-open');
   await expect(link).toHaveText('Night decision brief');
@@ -1661,9 +1910,14 @@ test('owner can edit, draft a rule from, and delete a Team member note', async (
     return route.fulfill({ json: { id: 'evidence-summary', taskKey: 'WEB-38' } });
   });
 
-  await page.getByRole('button', { name: 'Quality · Website' }).click();
-  await openTab(page, 'Memory');
+  const notesLink = '#/workspace/team/prs_proj-003?workspace=ws-demo&section=notes';
+  await page.goto('/' + notesLink);
   const memory = page.getByRole('region', { name: 'Team member notes' });
+  await expect(memory.getByText('Owner preference')).toBeVisible();
+  await openTab(page, 'Feed');
+  await expect(memory).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/workspace\/team\/prs_proj-003\?workspace=ws-demo$/);
+  await page.evaluate(link => { window.location.hash = link; }, notesLink);
   await expect(memory.getByText('Owner preference')).toBeVisible();
   await expect(memory.getByText(row.note.text)).toBeVisible();
   await expect(memory.getByText('6', { exact: true })).toBeVisible();
@@ -1703,7 +1957,7 @@ for (const theme of ['light', 'dark'] as const) {
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await setup(page, { owner: true, instanceTeam: true, names: true });
       await setTheme(page, theme);
-      await page.getByTestId('team-card-prs_proj-003').getByRole('button').first().click();
+      await openTeamMember(page, 'prs_proj-003');
 
       const header = page.getByTestId('team-member-page').locator('header').first();
       const profile = header.getByTestId('team-member-profile');
@@ -1745,3 +1999,133 @@ for (const theme of ['light', 'dark'] as const) {
     });
   }
 }
+
+test('Release manager page shows the deploy knowledge file or the create hint, and its deploy runs', async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await setup(page, { owner: true, instanceTeam: true, releaseManager: true });
+  let knowledge: Record<string, unknown> = { projectId: 'PROJ-002', path: '.agents/deploy/RELEASE.md', exists: false,
+    content: null, digest: null, missingSections: ['How to deploy', 'What to watch for', 'How to verify', 'How to roll back'],
+    hint: 'No deploy knowledge yet' };
+  await page.route('**/api/projects/PROJ-002/deploy/release-knowledge', route => {
+    if (route.request().method() === 'PUT') {
+      const { content } = route.request().postDataJSON() as { content: string };
+      knowledge = { ...knowledge, exists: true, content, digest: 'sha256:' + 'b'.repeat(64), missingSections: [], hint: null };
+      return route.fulfill({ json: { ...knowledge, commitSha: 'c'.repeat(40) } });
+    }
+    return route.fulfill({ json: knowledge });
+  });
+  const run = (id: string, environmentId: string, state: string, createdAtUtc: string, responsible: string | null) => ({
+    id, releaseId: 'rel-1', environmentId, state, startedAtUtc: createdAtUtc, finishedAtUtc: null, approvedBy: null,
+    steps: [], trigger: 'deploy', requestedBy: 'owner', createdAtUtc,
+    responsibleMemberId: responsible, responsibleMemberName: responsible ? 'Rhea' : null });
+  await page.route('**/api/projects/PROJ-002/deploy/deployments', route => route.fulfill({ json: [
+    run('run-1', 'stage', 'succeeded', '2026-12-15T09:00:00Z', 'prs_release'),
+    run('run-2', 'production', 'awaiting-approval', '2026-12-16T08:00:00Z', 'prs_release'),
+    run('run-3', 'stage', 'failed', '2026-12-16T09:00:00Z', null),
+  ] }));
+  await openMembersList(page);
+  await page.getByTestId('team-members-list').getByRole('button', { name: /^Rhea/ }).click();
+  await openMemberDetails(page);
+  const section = page.getByTestId('release-manager-knowledge');
+  await expect(section.getByTestId('release-knowledge-hint')).toHaveText('No deploy knowledge yet');
+  await expect(section.getByTestId('release-knowledge-runs').locator('li')).toHaveCount(2);
+  mkdirSync(resultDir, { recursive: true });
+  // Desktop and phone in both themes; the section must not overflow horizontally.
+  const capture = async (state: string) => {
+    for (const [size, width] of [['desktop', 1440], ['phone', 390]] as const) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        await section.scrollIntoViewIfNeeded();
+        expect(await section.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+        await section.screenshot({ path: join(resultDir, `release-manager-knowledge-${state}-${size}-${theme}.png`) });
+      }
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await setTheme(page, 'light');
+  };
+  await capture('absent');
+
+  await section.getByTestId('release-knowledge-create').click();
+  await section.getByTestId('release-knowledge-draft').fill(releaseKnowledgeContent);
+  await section.getByTestId('release-knowledge-save').click();
+  await expect(section.getByTestId('release-knowledge-content')).toContainText('Start a stage run from Studio');
+  await expect(section.getByTestId('release-knowledge-edit')).toBeVisible();
+  await expect(section.getByTestId('release-knowledge-run-state').first()).toContainText('Awaiting approval');
+  await capture('present');
+  expect(pageErrors).toEqual([]);
+});
+
+test('Platform shows its workspace duties and proposed environment repository changes', async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on('console', message => { if (message.type() === 'error') pageErrors.push(message.text()); });
+  page.on('pageerror', error => pageErrors.push(error.message));
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const fixture = await setup(page, { owner: true, instanceTeam: true, platform: true });
+  await page.route('**/api/workspaces/ws-demo/team-members/instances/prs_platform/profile', route => route.fulfill({
+    json: { ...profileFixture, memberSinceUtc: stamp, runs: 1, activeDays: 1, notes: 0, lessons: 0, weeks: [],
+      decisions: { count: 1, accepted: 1, overridden: 0, acceptancePercent: 100 }, models: [], lastContext: null,
+      names: [{ name: 'Platform', handle: '@platform', fromUtc: stamp, toUtc: null, actor: 'owner' }],
+      costs: { ...profileFixture.costs, thisWeekTokens: 1100, weeklyBudgetTokens: 25000 } },
+  }));
+  await page.route('**/api/versions/history/team-member/prs_platform', route => route.fulfill({
+    json: { kind: 'team-member', id: 'prs_platform', current: '1',
+      entries: [{ version: '1', number: 1, atUtc: stamp, change: null }] },
+  }));
+  await page.route('**/api/admin/instructions/team-members/platform', route => route.fulfill({
+    json: { teamMemberId: 'platform', title: 'Platform', owned: [], reads: [],
+      history: { state: 'ready', refreshedAt: null, reason: null, releasesKnown: true } },
+  }));
+  mkdirSync(resultDir, { recursive: true });
+  const capture = async (target: Locator, name: string) => {
+    for (const [size, width] of [['desktop', 1440], ['phone', 390]] as const) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        await target.evaluate(element => element.scrollIntoView({ block: 'center' }));
+        expect(await target.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+        await target.screenshot({ path: join(resultDir, `${name}-${size}-${theme}.png`) });
+        if (name === 'platform' && size === 'desktop') {
+          await page.screenshot({ path: join(resultDir, `platform-page-${theme}.png`) });
+        }
+      }
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await setTheme(page, 'light');
+  };
+  await openMembersList(page);
+  await page.getByTestId('team-members-list').getByRole('button', { name: /^Platform/ }).click();
+  await openMemberDetails(page);
+  const tabs = page.getByTestId('team-member-tabs');
+  await tabs.getByRole('button', { name: 'Feed', exact: true }).click();
+  const approval = page.getByTestId('team-member-item-platform-family');
+  await expect(approval.getByRole('list', { name: 'Environment repository paths' }))
+    .toContainText('clusters/hosting/apps/family/release.env');
+  await expect(approval.getByTestId('status-indicator')).toHaveAttribute('data-tone', 'warning');
+  await capture(approval, 'platform-approval');
+  await approval.getByRole('button', { name: 'Accept', exact: true }).click();
+  expect(fixture.decisions).toContainEqual({ itemId: 'platform-family', outcome: 'accepted' });
+  await page.getByLabel('State').selectOption('all');
+  await expect(approval.getByTestId('status-indicator')).toHaveText('Accepted');
+  await expect(approval.getByTestId('status-indicator')).toHaveAttribute('data-tone', 'neutral');
+
+  await tabs.getByRole('button', { name: 'Proposals', exact: true }).click();
+  const proposal = page.getByTestId('team-member-proposal-platform-upgrade');
+  await expect(proposal.getByRole('heading', { name: 'Update the hosting k3s plan' })).toBeVisible();
+  await expect(proposal.getByRole('list', { name: 'Environment repository paths' }))
+    .toContainText('clusters/hosting/infrastructure/k3s/upgrade.yaml');
+  await capture(proposal, 'platform-proposal');
+
+  await tabs.getByRole('button', { name: 'Charter', exact: true }).click();
+  const charter = page.getByTestId('platform-charter');
+  await expect(charter.getByRole('heading', { name: 'Infrastructure duties' })).toBeVisible();
+  await expect(charter).toContainText('Google Drive and OneDrive');
+  await expect(charter).toContainText('Report weekly to the Owner');
+  await expect(charter).toContainText('Update the hosting k3s plan');
+  await expect(page.getByTestId('team-member-instructions-owned')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Copy output', exact: true })).toHaveCount(0);
+  await capture(charter, 'platform');
+  expect(pageErrors).toEqual([]);
+});

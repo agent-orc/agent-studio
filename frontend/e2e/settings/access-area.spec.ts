@@ -8,6 +8,7 @@ const json = (route: Route, body: unknown, status = 200) =>
   route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 const oneTimeToken = ['sat', 'tok_e2e', 'one-time-value'].join('.');
 const enrollmentCode = ['enr', 'e2e', 'one-time-code'].join('.');
+const reporterSecret = ['dpr', 'rpt_e2e', 'one-time-secret'].join('.');
 const created = '2026-10-20T09:00:00Z';
 
 const roles = [
@@ -46,6 +47,10 @@ function accessState() {
       { id: 'rb_build', principalKind: 'service-account', principalId: 'sa_tok_build', role: 'operator-agent', scope: { kind: 'workspace' }, source: 'migration', createdAt: created },
     ],
     invitations: [] as Array<{ id: string; userId: string; expiresAt: string; used: boolean }>,
+    reporterTokens: [
+      { id: 'rpt_stage', name: 'stage deploy chain', scopes: ['deploy.report'], createdAt: '2026-12-02T08:00:00Z', createdBy: 'usr_owner',
+        expiresAt: null, lastUsedAt: null, revokedAt: null },
+    ] as Array<Record<string, unknown>>,
   };
 }
 
@@ -53,6 +58,9 @@ async function stubNetworkedOwner(page: Page): Promise<ReturnType<typeof accessS
   const state = accessState();
   const owner = { id: 'usr_owner', username: 'robert', displayName: 'Robert', role: 'owner', projects: [], disabled: false, mustChangePassword: false, hasFactor: true };
   const status = { profile: 'networked', bootstrapRequired: false, authenticated: true, user: owner };
+  // The operator batch sheet loads once the area renders; keep it off the real
+  // backend, whose 401 would sign the stubbed Owner out.
+  await page.route('**/api/auth/iam/operator-batches', route => json(route, []));
   await page.route('**/hubs/v1/studio/negotiate?*', route => json(route, {
     negotiateVersion: 1, connectionId: 'access-e2e', connectionToken: 'access-e2e',
     availableTransports: [{ transport: 'WebSockets', transferFormats: ['Text', 'Binary'] }],
@@ -104,12 +112,28 @@ async function stubNetworkedOwner(page: Page): Promise<ReturnType<typeof accessS
     state.serviceAccounts[0].tokens = [{ id: 'tok_e2e', name: 'deploy-bot token', createdAt: created, expiresAt: '2027-01-18T09:00:00Z', lastUsedAt: null, revokedAt: null }] as never;
     return json(route, { serviceAccountId: 'sa_deploy', tokenId: 'tok_e2e', token: oneTimeToken, expiresAt: '2027-01-18T09:00:00Z' });
   });
+  // Deploy reporter tokens (AGT-5137): the Owner lists, issues and revokes them.
+  await page.route('**/api/instance/deploy/reporter-tokens', route => {
+    if (route.request().method() !== 'POST') return json(route, state.reporterTokens);
+    const body = route.request().postDataJSON() as { name: string; expiresAt: string | null };
+    const token = { id: 'rpt_e2e', name: body.name, scopes: ['deploy.report'], createdAt: '2026-12-16T09:00:00Z', createdBy: 'usr_owner',
+      expiresAt: body.expiresAt, lastUsedAt: null, revokedAt: null };
+    state.reporterTokens.push(token);
+    return json(route, { token, secret: reporterSecret });
+  });
+  await page.route('**/api/instance/deploy/reporter-tokens/*', route => {
+    const id = new URL(route.request().url()).pathname.split('/').pop();
+    state.reporterTokens = state.reporterTokens.map(token => token.id === id ? { ...token, revokedAt: '2026-12-16T09:05:00Z' } : token);
+    return route.fulfill({ status: 204 });
+  });
   return state;
 }
 
 async function openAccess(page: Page) {
   await page.goto('/#/workspace/settings/access', { waitUntil: 'domcontentloaded', timeout: 30_000 });
-  await expect(page.getByTestId('workspace-settings-rail-access')).toBeAttached({ timeout: 30_000 });
+  // AGT-5022: the overlay route forwards to the Users page.
+  await expect(page).toHaveURL(/#\/users$/, { timeout: 30_000 });
+  await expect(page.getByTestId('workspace-access-overlay')).toBeAttached({ timeout: 30_000 });
   const access = page.getByTestId('access-area');
   await expect(access.getByRole('heading', { name: /^People/ })).toBeVisible();
   return access;
@@ -167,6 +191,52 @@ test('a second invitation hides the first one-use link while pending', async ({ 
   finishSecond();
   await expect(invite.getByTestId('access-invite-pending')).toHaveCount(0);
   await expect(invite.getByTestId('access-invite-link')).toContainText('/?invite=inv.second-reviewer');
+});
+
+test('Owner issues a deploy reporter token, sees its secret once and revokes another', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await stubNetworkedOwner(page);
+  const access = await openAccess(page);
+  const section = access.getByTestId('access-deploy-reporter-tokens-section');
+  await expect(section.getByTestId('access-deploy-reporter-token-rpt_stage')).toContainText('stage deploy chain');
+
+  await section.getByTestId('access-deploy-reporter-token-open').click();
+  const panel = access.getByTestId('access-detail-panel');
+  await panel.getByTestId('access-deploy-reporter-token-name').fill('prod deploy chain');
+  await panel.getByTestId('access-deploy-reporter-token-expiry').fill('2027-06-30');
+  await panel.getByTestId('access-deploy-reporter-token-issue').click();
+  const issued = panel.getByTestId('access-deploy-reporter-token-issued');
+  await expect(issued).toContainText('This secret is shown only now.');
+  await expect(issued.getByTestId('access-deploy-reporter-token-issued-value')).toHaveText(reporterSecret);
+  mkdirSync(resultDir, { recursive: true });
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await page.screenshot({ path: join(resultDir, `deploy-reporter-token-issued-${theme}.png`) });
+  }
+
+  await issued.getByTestId('access-deploy-reporter-token-issued-done').click();
+  await expect(page.getByText(reporterSecret)).toHaveCount(0);
+  const rows = section.locator('[data-testid^="access-deploy-reporter-token-rpt_"]');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toContainText('prod deploy chain');
+  await expect(rows.first()).toContainText('30 Jun 2027');
+  await expect(rows.first()).toContainText('Created by Robert');
+  await section.scrollIntoViewIfNeeded();
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await page.screenshot({ path: join(resultDir, `deploy-reporter-tokens-section-${theme}.png`) });
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await section.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: join(resultDir, 'deploy-reporter-tokens-section-390px.png') });
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  await section.getByTestId('access-deploy-reporter-token-revoke-rpt_stage').click();
+  const dialog = page.getByTestId('confirm-dialog');
+  await expect(dialog).toContainText('Revoke stage deploy chain?');
+  await dialog.getByRole('button', { name: 'Revoke token' }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(section.getByTestId('access-deploy-reporter-token-rpt_stage')).toHaveCount(0);
 });
 
 test('Owner sees factor changes and verifies the current factor before replacement', async ({ page }) => {

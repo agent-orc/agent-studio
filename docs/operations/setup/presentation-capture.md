@@ -239,3 +239,77 @@ The narrated backup is optional and contains microphone audio but no webcam.
   landing-page PNGs in storyboard rows 07 and 08.
 - A second person checks the first and last frame of every motion asset for
   production data before it leaves the operator machine.
+
+## Weekly Design walk
+
+Run the walk capture from a clean checkout of the current develop build with
+the .NET SDK, Node dependencies and Playwright Chromium installed. Linux hosts
+also need a socket inspection tool supported by the backend launcher, such as
+`lsof` or `ss`.
+
+```sh
+scripts/agent-check.sh frontend-e2e e2e/visual-evidence/design-walk.spec.ts
+```
+
+The focused wrapper boots an isolated backend with the pinned Demo App and
+Demo Platform seed. The spec checks the backend through the dev fixture,
+waits for each mapped view, and fails on uncaught page errors. It writes 36
+1440 x 900 product PNGs named `<view>-<theme>.png`, with the matching images
+under `reference/` and the input routes, rules, and Design skill beside them.
+The completed folder appears in the Playwright output directory or under
+`JOB_RESULTS_DIR` on managed runs. Set `DESIGN_WALK_OUTPUT` to choose a new
+folder explicitly.
+
+For weekly operation, set the backend's `DesignWalk__DevelopCheckout` to an
+absolute path to a maintained develop checkout with those prerequisites and
+without `backend/appsettings.Local.json`. Set `DesignWalk__ArtifactRoot` to
+an absolute path on persistent storage accessible to the backend. The capture
+worker stays idle until both paths are set. Configure the Design lead
+workspace's usage time zone to match the installation process time zone.
+
+The worker starts on Fridays at 06:30 installation time. It publishes the
+bundle as `<artifact-root>/design-walk-YYYY-MM-DD/` only after all images
+pass. It retries failed captures during Friday and reuses a complete bundle
+after restart. The existing Friday 07:00 Design lead occurrence consumes that
+Friday's bundle and uses the existing session and proposal allowances. The
+runner waits for that bundle during the normal claim window. Keep published
+bundles available while reports or proposals refer to their screenshots.
+
+The session checks the soft rules and rechecks findings from its latest
+completed walk. The department report's optional `designWalk` field holds
+the walk id, all findings with view, theme, rule id and screen region, counts
+by rule, and the previous walk id with per-rule changes when available. The
+report also displays the counts in its findings line. The publication requires
+`team-member.report.publish`.
+
+The walk uses `team-member.proposal.draft` to group findings into at most two
+card proposals when the reviewed AGT-5042 concept card is available in the
+member's project scope. Its optional `designWalk` evidence holds `triggeredBy`
+(the walk id), rule ids, and screenshot paths relative to the artifact root.
+The normal proposal decision promotes the approved draft into Preparation,
+carrying the walk id into the card's `triggeredBy` field.
+
+### Design walks in Progress & Story
+
+`GET /api/projects/{project}/design-walks` (permission `project.read`, 404
+`project-not-found` for an unknown project id or name) lists the walks of the
+project's workspace newest first, since a walk reviews the whole Studio. It
+reads the completed Design lead reports with a `designWalk` field and the
+proposal items whose `designWalk.triggeredBy` names the walk; it starts no
+capture. Each walk has `id`, `date` (the Friday), `week` (ISO, `2026-W50`),
+`publishedAt`, `previousWalkId`, `findingCount`, `countsByRule`, `rules`
+(`ruleId`, `kind`, `statement` from the bundle's rules, `count`, `change` to
+the previous walk or null), `findings` and `proposals`. A finding carries
+`view`, `theme`, `ruleId`, `region`, `before` (last walk's capture of the same
+view and theme) and `after` (this walk's capture); each capture is
+`{ walkId, path, url }` with `path` relative to the artifact root, or null on
+the first walk or when the bundle is no longer kept. A proposal carries
+`itemId`, `title`, `state` (the team member item state), `project`,
+`ruleIds`, `cardKey` once the team lead accepted it, and the card's
+`cardTitle` and `lane` while it is on the board.
+
+`GET /api/projects/{project}/design-walks/{walkId}/captures/<view>-<theme>.png`
+serves a capture of a listed walk from `DesignWalk__ArtifactRoot` and answers
+404 for any other walk, file name or missing capture. The Progress & Story
+view (`#/progress`) shows one entry per walk below the milestones; with All
+projects it reads every project of the workspace and keeps each walk once.

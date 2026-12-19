@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace AgentStudio.TaskServer.Contracts;
 
 public static class OrchestratorContextKinds
@@ -131,11 +133,23 @@ public sealed record OrchestratorChatMetadataDto(
     long? ReasoningTokens,
     decimal? Cost,
     string? Currency,
-    string? PriceCatalogueVersion);
+    string? PriceCatalogueVersion)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Status { get; init; }
+}
 
 public sealed record OrchestratorContextAttachmentDto(
     string Alt,
     string RelativePath);
+
+public sealed record OrchestratorChatHandoverDto(
+    string FromInstanceId,
+    string ToInstanceId,
+    string Reason,
+    string Summary);
+
+public sealed record OrchestratorChatDecisionDto(string Id, string Mode, string? LeadHandle, string? Question);
 
 public sealed record OrchestratorContextTurnDto(
     string TurnId,
@@ -148,7 +162,30 @@ public sealed record OrchestratorContextTurnDto(
     string? ErrorDetail = null,
     IReadOnlyList<OrchestratorContextAttachmentDto>? Attachments = null,
     OrchestratorContextReceiptDto? Receipt = null,
-    OrchestratorChatMetadataDto? Metadata = null);
+    OrchestratorChatMetadataDto? Metadata = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? MemberInstanceId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? MemberHandle { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? MemberName { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? MemberRole { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RecipientReason { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RunId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public OrchestratorChatHandoverDto? Handover { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<OrchestratorChatDecisionDto>? Decisions { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public OrchestratorChatNotesReceiptDto? Noted { get; init; }
+}
+
+public sealed record OrchestratorChatNotesReceiptDto(
+    string WorkspaceId, string InstanceId, IReadOnlyList<string> NoteIds);
 
 public sealed record OrchestratorContextTranscriptResponse(
     OrchestratorContextDto Context,

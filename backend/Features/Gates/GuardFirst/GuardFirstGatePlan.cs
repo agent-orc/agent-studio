@@ -31,6 +31,7 @@ public static class GuardFirstGatePlan
             .Where(command => command.Kind == VerifyCommandKind.Test
                               && command.BlocksWorkPackage
                               && command.TestScope != GuardScope
+                              && command.TestScope != HostStartGateCheck.Scope
                               && GateFlakyRerunPolicy.IsTargetableDotNetTest(command.Command))
             .Select(command => command with
             {

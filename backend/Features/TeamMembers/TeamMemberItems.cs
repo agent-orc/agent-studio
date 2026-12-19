@@ -33,6 +33,10 @@ public sealed record TeamMemberItemDraftV1(string Kind, string Title, string Bod
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<DecisionCitationV1>? Citations { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DesignWalkProposalEvidence? DesignWalk { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? EnvironmentPaths { get; init; }
     public string? Summary { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? GoalKeys { get; init; }
@@ -58,6 +62,10 @@ public sealed record TeamMemberItemV1(string Id, string TeamMemberId, string Rol
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? InstanceId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DesignWalkProposalEvidence? DesignWalk { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? EnvironmentPaths { get; init; }
     public string? Summary { get; init; }
     public int ActivationRevision { get; init; }
     public DateTime? FirstPublishedAtUtc { get; init; }
@@ -123,6 +131,9 @@ public static class TeamMemberFingerprint
 
     public static string Compute(TeamMemberItemDraftV1 draft, TeamMemberGroundsV1? grounds = null)
     {
+        if (draft.EnvironmentPaths is { } paths)
+            return WatcherFingerprint.Compute(TeamMemberDataNames.LegacyKind, draft.Project ?? "_workspace",
+                JsonSerializer.Serialize(new { draft.Kind, draft.Title, draft.Body, Paths = paths.Order(StringComparer.Ordinal) }));
         if (draft.FingerprintKey.StartsWith("ops:", StringComparison.Ordinal))
             return draft.FingerprintKey;
         var caseFingerprint = grounds?.Sources.FirstOrDefault(source =>
@@ -150,7 +161,7 @@ public sealed class TeamMemberItemStore
 
     internal TeamMemberItemStore(IConfiguration configuration) : this(
         string.IsNullOrWhiteSpace(configuration["TaskRepository"]) ? null
-            : Path.Combine(configuration["TaskRepository"]!, ".metadata", "persona-items")) { }
+            : TeamMemberStorageFolders.Migrate(Path.Combine(configuration["TaskRepository"]!, ".metadata", "team-member-items"))) { }
     public TeamMemberItemStore(string? root) => _root = root;
 
     internal string? GoalDecisionDirectory => _root is null ? null : Path.Combine(_root, "goal-decisions");
@@ -234,8 +245,10 @@ public sealed class TeamMemberItemStore
                 {
                     InstanceId = instanceId,
                     ActivationRevision = grounds?.ActivationRevision ?? 0,
+                    EnvironmentPaths = draft.EnvironmentPaths,
                     FirstPublishedAtUtc = now,
                     Summary = draft.Summary,
+                    DesignWalk = draft.DesignWalk,
                 };
                 items.Add(item);
             }
@@ -285,7 +298,7 @@ public sealed class TeamMemberItemStore
         DossierKey = draft.DossierKey, DossierSection = draft.DossierSection, DraftTitle = draft.DraftTitle,
         DraftPrompt = draft.DraftPrompt, Area = draft.Area, Summary = draft.Summary,
         DraftCard = draft.DraftCard, Options = draft.Options, RecommendedOption = draft.RecommendedOption,
-        DeadlineUtc = draft.DeadlineUtc,
+        DeadlineUtc = draft.DeadlineUtc, DesignWalk = draft.DesignWalk, EnvironmentPaths = draft.EnvironmentPaths,
     };
 
     public TeamMemberItemV1? Find(string workspaceId, string itemId)

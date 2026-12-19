@@ -1,6 +1,6 @@
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { of, throwError } from 'rxjs';
+import { of, throwError, type Observable } from 'rxjs';
 import { HttpErrorResponse } from '@angular/common/http';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BatchMoveJobResponse, TaskInfo } from '../../../models/task.model';
@@ -407,5 +407,80 @@ describe('BoardMutationsService refused Accept (AGT-3873)', () => {
     const { service, acceptRefusedOnBoard } = setup(refusal, true);
     service.changeStateFromDetail(job, '7-archive', false);
     expect(acceptRefusedOnBoard).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * AGT-5128: a started Backlog card whose single commit is not integrated
+ * reaches the move-refused dialog from the card menu, and the dialog archives
+ * it with a written reason through the existing archive override.
+ */
+describe('BoardMutationsService archive anyway (AGT-5128)', () => {
+  const commit = { sha: 'e'.repeat(40), shortSha: 'ed17bc1', message: 'fix: documents', at: '2026-12-01T10:00:00Z' };
+  const job = { id: 'agt-4856', key: 'AGT-4856', taskKey: 'wp::agt-4856', title: 'Workbench documents',
+    watchPath: '/project', state: TaskState.Backlog, commit, commits: [commit],
+    integration: { status: 'pending', integrationBranch: 'develop', deliveryRef: null, sha: null, detail: null },
+  } as unknown as TaskInfo;
+
+  function setup(archive: () => Observable<unknown> = () => of({})) {
+    const errorDialog = { show: vi.fn() };
+    const tasks = { jobs: signal([job]), moveJob: vi.fn(), archiveWithOverride: vi.fn(archive), refresh: vi.fn(),
+      applyOptimisticMove: vi.fn(), error: signal('') };
+    TestBed.configureTestingModule({ providers: [
+      provideZonelessChangeDetection(), BoardMutationsService, NotificationService,
+      { provide: TaskService, useValue: tasks },
+      { provide: ErrorDialogService, useValue: errorDialog },
+      { provide: ConfirmDialogService, useValue: { confirm: vi.fn() } },
+      { provide: TaskSelectionService, useValue: { selected: signal(null) } },
+      { provide: UndoController, useValue: { offerLaneRevert: vi.fn(), cancelActive: vi.fn() } },
+      { provide: AcceptanceRefusalActions, useValue: { acceptRefusedOnBoard: vi.fn(() => false) } },
+    ] });
+    const notifications = TestBed.inject(NotificationService);
+    vi.spyOn(notifications, 'success');
+    return { service: TestBed.inject(BoardMutationsService), errorDialog, tasks, notifications };
+  }
+
+  function shownRefusal(errorDialog: { show: ReturnType<typeof vi.fn> }) {
+    expect(errorDialog.show).toHaveBeenCalledTimes(1);
+    return errorDialog.show.mock.calls[0][1].refusal;
+  }
+
+  afterEach(() => TestBed.resetTestingModule());
+
+  it('opens the move-refused dialog with Archive anyway and no delete hint', () => {
+    const { service, errorDialog, tasks } = setup();
+    service.changeStateFromDetail(job, TaskState.Archive, false);
+    expect(tasks.moveJob).not.toHaveBeenCalled();
+    const refusal = shownRefusal(errorDialog);
+    expect(errorDialog.show.mock.calls[0][1].title).toBe('Cannot move to Archive');
+    expect(refusal.nextAction).not.toContain('delete the card');
+    expect(refusal.override).toEqual(expect.objectContaining({ actionLabel: 'Archive anyway', minReasonLength: 8 }));
+  });
+
+  it('archives with the written reason, announces it and refreshes the board', async () => {
+    const { service, errorDialog, tasks, notifications } = setup();
+    service.moveJob({ jobId: job.id, watchPath: job.watchPath!, targetState: TaskState.Archive });
+    const result = await shownRefusal(errorDialog).override.submit('Develop already contains this fix.');
+    expect(result).toBeNull();
+    expect(tasks.archiveWithOverride).toHaveBeenCalledWith('agt-4856', 'Develop already contains this fix.', '/project');
+    expect(notifications.success).toHaveBeenCalledWith('AGT-4856 was archived.');
+    expect(tasks.refresh).toHaveBeenCalled();
+  });
+
+  it('sends nothing for a reason below the server minimum', async () => {
+    const { service, errorDialog, tasks } = setup();
+    service.changeStateFromDetail(job, TaskState.Archive, false);
+    expect(await shownRefusal(errorDialog).override.submit('short')).toMatch(/at least 8 characters/);
+    expect(tasks.archiveWithOverride).not.toHaveBeenCalled();
+  });
+
+  it('answers a missing override permission in plain words', async () => {
+    const forbidden = new HttpErrorResponse({ status: 403, error: { error: 'operator-authority-required',
+      message: 'Archiving undelivered work requires project.cards.override.', permission: 'project.cards.override' } });
+    const { service, errorDialog, tasks } = setup(() => throwError(() => forbidden));
+    service.changeStateFromDetail(job, TaskState.Archive, false);
+    expect(await shownRefusal(errorDialog).override.submit('Develop already contains this fix.'))
+      .toBe('Only the Owner or an Admin can archive a card with undelivered work.');
+    expect(tasks.refresh).not.toHaveBeenCalled();
   });
 });

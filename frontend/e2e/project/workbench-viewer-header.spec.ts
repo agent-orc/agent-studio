@@ -648,6 +648,7 @@ test('overview entry settles without a persistent loading surface', async ({
   await installMocks(page);
   await seedWorkbenchOverview(page);
   await page.goto('/');
+  await page.getByRole('group', { name: 'Documents view' }).getByRole('button', { name: 'List' }).click();
   await page.addStyleTag({
     content: '[data-testid="offline-banner"] { display: none !important; }',
   });

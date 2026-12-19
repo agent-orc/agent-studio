@@ -33,7 +33,9 @@ public static class HostAdmissionPolicy
             return new(false, "repository-clone-unavailable: RUNNER_GIT_REMOTE is not configured.");
         // V1 permits do not yet carry card selection. Keep it explicit here so
         // a future caller must supply the resolved spec when that contract lands.
-        var selected = CliSelection.Resolve(options, runSpec);
+        CliSelection.Selection selected;
+        try { selected = CliSelection.Resolve(options, runSpec); }
+        catch (CliExecutionUnavailableException ex) { return new(false, ex.Message); }
         if (!ExecutableExists(selected.FileName))
             return new(false, $"toolchain-unavailable: '{selected.FileName}' was not found on this host.");
         if (string.IsNullOrWhiteSpace(permit.Task.Body))

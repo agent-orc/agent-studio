@@ -21,7 +21,6 @@ import { LaneCollapseService } from '../../state/lane-collapse.service';
 import { focusVisibleLaneStates } from '../board-lane-layout.util';
 import { ClientService } from '../../../../services/client.service';
 import { CodeReviewActivityStore } from '../../../../services/code-review-activity.store';
-import { cliTypeIcon } from '../../../../services/format.util';
 import { projectIdentity } from '../../../../services/project-identity.util';
 import { TagRegistryStore } from '../../../../services/tag-registry.store';
 import { TagProposalsComponent } from '../../../../components/tag-proposals/tag-proposals.component';
@@ -36,6 +35,7 @@ import {
   buildCommitChainTooltip,
   buildCommitChainView,
   buildCommitEmptyBadge,
+  buildCompactReason,
   buildCooldownRetryBanner,
   currentIntegrationStatus,
   buildEffectiveModelChip,
@@ -76,8 +76,7 @@ import { IntegrationStatusBadgeComponent } from '../../../../components/integrat
 import { ReviewDecisionBadgesComponent } from '../review-decision-badges/review-decision-badges.component';
 import { TaskLiveStatusComponent, taskLiveStatusHost } from '../../../../components/task-live-status/task-live-status.component';
 import { TaskPreviewComponent } from '../../../../components/task-preview/task-preview.component';
-import { TokenPopoverDirective } from './token-popover.directive';
-import { TaskTokenUsagePopoverComponent } from './token-usage-popover/token-usage-popover.component';
+import { HoverInspectorDirective, cardUsageTarget } from '../../../hover-inspector';
 import { TaskCardQuotaWaitComponent } from '../task-card-quota-wait/task-card-quota-wait.component';
 import { taskCardNow } from './task-card-clock';
 import { NotificationService } from '@studio/ui/services/notification.service';
@@ -103,6 +102,7 @@ import { DossierSliceLinkComponent } from '../../../../components/dossier-slice-
 import { AcceptanceReadinessNoteComponent } from '../../../acceptance-readiness/lazy';
 import { ServerCheckoutNoticeComponent } from '../../../server-checkout';
 import { holdsReturnedFocus } from '@studio/ui/directives/modal-focus.directive';
+import { TaskCardLaneFactsComponent } from '../task-card-lane-facts/task-card-lane-facts';
 // Shared clock keeps relative timestamps in lockstep without NG0100 changes.
 const nowTick = signal(Date.now());
 if (typeof window !== 'undefined') {
@@ -111,7 +111,7 @@ if (typeof window !== 'undefined') {
 @Component({
   selector: 'app-task-card, app-job-card',
   standalone: true,
-  imports: [BoardDocumentCardDirective, CardWaitingLineComponent, IdentityChipComponent, StatusIndicatorComponent, TaskCardDecisionChipsComponent, TooltipDirective, TaskStatusPopoverDirective, MenuComponent, StudioIconComponent, TokenPopoverDirective, TaskTokenUsagePopoverComponent, ModelLevelIndicatorComponent, ModelMigrationBadgeComponent, RunDispositionBadgesComponent, IntegrationStatusBadgeComponent, ReviewDecisionBadgesComponent, PostProcessingActivityComponent, TestEvidenceStatusComponent, TaskLiveStatusComponent, TaskPreviewComponent, TaskCardQuotaWaitComponent, CopyableTaskKeyComponent, FailureInterventionChipComponent, BetterCandidateLinesComponent, RemoteDispatchRejectionComponent, TagProposalsComponent, BatchMemberComponent, ReviewQueuePillComponent, TaskCardQuotaNoticeComponent, CardEnvironmentBadgesComponent, DossierSliceLinkComponent, AcceptanceReadinessNoteComponent, ServerCheckoutNoticeComponent],
+  imports: [BoardDocumentCardDirective, CardWaitingLineComponent, IdentityChipComponent, StatusIndicatorComponent, TaskCardDecisionChipsComponent, TooltipDirective, TaskStatusPopoverDirective, MenuComponent, StudioIconComponent, HoverInspectorDirective, ModelLevelIndicatorComponent, ModelMigrationBadgeComponent, RunDispositionBadgesComponent, IntegrationStatusBadgeComponent, ReviewDecisionBadgesComponent, PostProcessingActivityComponent, TestEvidenceStatusComponent, TaskLiveStatusComponent, TaskPreviewComponent, TaskCardQuotaWaitComponent, CopyableTaskKeyComponent, FailureInterventionChipComponent, BetterCandidateLinesComponent, RemoteDispatchRejectionComponent, TagProposalsComponent, BatchMemberComponent, ReviewQueuePillComponent, TaskCardQuotaNoticeComponent, CardEnvironmentBadgesComponent, DossierSliceLinkComponent, AcceptanceReadinessNoteComponent, ServerCheckoutNoticeComponent, TaskCardLaneFactsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './task-card.component.html',
   styleUrl: './task-card.component.scss',
@@ -190,7 +190,6 @@ export class TaskCardComponent implements OnInit, OnDestroy {
     if (labels.length === 0) return null;
     return { labels, text: labels.join(', ') };
   });
-
   /** AGT-3587: the one Ready card per project the runner takes next. */
   readonly isPickupNext = computed(() => isReadyQueueHead(this.job(), this.jobs.runnerStatus()));
   /** Queue edge moves are available only when the Ready lane uses manual order. */
@@ -422,11 +421,7 @@ export class TaskCardComponent implements OnInit, OnDestroy {
    * orchestrator activity (input + output + cacheRead + cacheWrite == 0).
    */
   readonly tokenBubble = computed(() => buildTokenBubble(this.job().tokenSummary));
-
-  readonly agentIcon = computed(() => {
-    const t = this.job().cliType;
-    return t ? cliTypeIcon(t) : '🤖';
-  });
+  readonly usageInspector = computed(() => this.tokenBubble() ? cardUsageTarget(this.job()) : null); // AGT-5028 hover inspector
 
   readonly effectiveModelChip = computed(() => buildEffectiveModelChip(this.job(), this.clients.resolve(this.job().ownerClientId)));
 
@@ -444,6 +439,9 @@ export class TaskCardComponent implements OnInit, OnDestroy {
     ? modelCliVersionWaitReason(this.job(), this.providerAuthStatus.capabilitySnapshots())
       ?? providerAuthWaitReason(this.job(), this.providerAuthStatus.statuses(), this.providerAuthStatus.links())
     : null);
+
+  protected readonly compactReason = computed(() =>
+    buildCompactReason(this.job(), this.stalledState(), this.isRunning()));
 
   readonly relativeActivity = computed(() => {
     const dateStr = this.job().lastActivity;

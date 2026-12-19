@@ -55,7 +55,8 @@ public sealed class GitStateIndexRestartTests : IDisposable
         Assert.NotNull(publishedAt);
         _clock.Advance(TimeSpan.FromMinutes(5));
 
-        await using var second = Start(debounce: TimeSpan.FromSeconds(1));
+        var debounce = TimeSpan.FromSeconds(1);
+        await using var second = Start(debounce: debounce, timerProvider: _clock);
         await second.Service.Restoration;
 
         // Served from the store before the startup run has been dispatched.
@@ -66,11 +67,17 @@ public sealed class GitStateIndexRestartTests : IDisposable
         var freshness = second.Cache.ReadFreshness([Card("card-a")]);
         Assert.True(freshness.Restored);
         Assert.True(freshness.Stale);
-        var status = second.Service.GetRepositoryStatuses().Single();
+        var telemetry = GitTelemetryAdminEndpoints.BuildSnapshot(second.Service, _clock);
+        var status = Assert.Single(telemetry.Repositories);
         Assert.Equal(GitRepositoryHealthPolicy.Restored, status.State);
+        Assert.Equal(publishedAt, status.GitStateAt);
+        Assert.Null(status.FirstRunStartedAt);
+        const string noRunWarning = "Git state index for proj has not started a run since the API started.";
+        Assert.Contains(noRunWarning, telemetry.Warnings);
         Assert.Equal(300, status.AgeSeconds);
         Assert.Equal(0, second.Builds);
 
+        _clock.Advance(debounce);
         var confirmed = await second.WaitForAsync(report => report.Outcome == "confirmed");
         Assert.Equal(0, confirmed.Spawns);
         Assert.False(confirmed.ConfigCaptured);
@@ -79,7 +86,11 @@ public sealed class GitStateIndexRestartTests : IDisposable
         var ready = second.Cache.ReadTask(Card("card-a"));
         Assert.Equal("ready", ready.State);
         Assert.Equal("task/card-a", ready.Data!.Merge!.Branch);
-        Assert.Equal(GitRepositoryHealthPolicy.Ready, second.Service.GetRepositoryStatuses().Single().State);
+        telemetry = GitTelemetryAdminEndpoints.BuildSnapshot(second.Service, _clock);
+        status = Assert.Single(telemetry.Repositories);
+        Assert.Equal(GitRepositoryHealthPolicy.Ready, status.State);
+        Assert.NotNull(status.FirstRunStartedAt);
+        Assert.DoesNotContain(noRunWarning, telemetry.Warnings);
     }
 
     [Fact]
@@ -99,6 +110,43 @@ public sealed class GitStateIndexRestartTests : IDisposable
         Assert.False(published.ConfigCaptured);
         Assert.Equal("ready", second.Cache.ReadTask(Card("card-a")).State);
         Assert.Equal(2, new GitFactStore(StorePath, NullLogger.Instance, _clock).LoadCurrent("proj")!.Generation.Generation);
+    }
+
+    [Theory]
+    [Trait("Category", "MachineBound")]
+    [InlineData(100, 400)]
+    [InlineData(800, 400)]
+    [InlineData(2_500, 90_000)]
+    public async Task Restart_RefEvents_ConfirmTheRestoredSnapshotWithinTheStartupWindow(int intervalMs, int debounceMs)
+    {
+        await RunUntilPublishedAsync();
+        _clock.Advance(TimeSpan.FromMinutes(5));
+        var startedAt = _clock.GetUtcNow();
+        var debounce = TimeSpan.FromMilliseconds(debounceMs);
+        var interval = TimeSpan.FromMilliseconds(intervalMs);
+        await using var restarted = Start(debounce: debounce, timerProvider: _clock);
+        await restarted.Service.Restoration;
+        Assert.Equal("restored", restarted.Cache.ReadTask(Card("card-a")).State);
+
+        while (_clock.GetUtcNow() - startedAt + interval <= TimeSpan.FromSeconds(60)
+            && restarted.Reports.IsEmpty)
+        {
+            restarted.Service.RequestRefresh("proj", "fs-watch");
+            _clock.Advance(interval);
+        }
+
+        var ranDuringEvents = !restarted.Reports.IsEmpty;
+        if (!ranDuringEvents)
+        {
+            // A quiet interval distinguishes a postponed timer from an early return.
+            _clock.Advance(debounce);
+        }
+        var report = await restarted.WaitForAsync(run => run.Outcome == "confirmed");
+        Assert.Equal("ready", restarted.Cache.ReadTask(Card("card-a")).State);
+        Assert.True(ranDuringEvents,
+            $"No run started during 60 seconds of {intervalMs} ms ref events with a {debounceMs} ms debounce. The first quiet interval produced {report.Outcome}.");
+        var status = Assert.Single(restarted.Service.GetRepositoryStatuses());
+        Assert.InRange(Assert.IsType<DateTimeOffset>(status.FirstRunStartedAt), startedAt, startedAt.AddSeconds(60));
     }
 
     [Fact]
@@ -300,7 +348,8 @@ public sealed class GitStateIndexRestartTests : IDisposable
     }
 
     private Harness Start(TimeSpan? debounce = null, TaskCompletionSource? gate = null, int gateFromBuild = 1,
-        Func<TaskListGitProjection, TaskListGitProjection>? transform = null, string? repositoryPath = null)
+        Func<TaskListGitProjection, TaskListGitProjection>? transform = null, string? repositoryPath = null,
+        TimeProvider? timerProvider = null)
     {
         var scanner = Scanner(repositoryPath);
         var cache = new TaskListGitProjectionCache();
@@ -326,7 +375,7 @@ public sealed class GitStateIndexRestartTests : IDisposable
             cache, Build, _ => { }, NullLogger.Instance,
             new GitStateIndexOptions(1, debounce ?? TimeSpan.FromMilliseconds(20), TimeSpan.FromHours(1),
                 TimeSpan.FromSeconds(30)) { MaxRetries = 0 },
-            _clock, factStore: store, producerId: "producer-test");
+            _clock, factStore: store, producerId: "producer-test", timerProvider: timerProvider);
         harness.Service = service;
         service.RunCompleted += harness.Reports.Enqueue;
         service.StartAsync(CancellationToken.None).GetAwaiter().GetResult();

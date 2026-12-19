@@ -4,10 +4,28 @@ Status: implemented (local build, 2026-10-13). Owner surface:
 `backend/Features/Projects/CycleTime/`, frontend feature
 `frontend/src/app/features/project-cycle-time/`.
 
-The Throughput & cycle time rail shows daily delivery counts, the machine cycle
-of each completed card, resource waits, runtime by step, tokens, cost, and the
-older additive lane stages. It is a read model over existing evidence and adds
-no writer, route, or scheduling decision.
+Insights opens Task journeys at `#/projects/<project>/cycle-time`. The shell
+project picker scopes the report. The window selects completed cards and the
+Path control filters them by recorded coding runs and lane changes. One-pass
+requires one coding run and a recorded lane history without a backward move
+or escalation. Loops includes repeated coding runs or backward moves.
+Escalated includes cards with a recorded visit to the escalated lane. A
+selected change date splits the completed-card cohort at midnight UTC for
+filtering or comparison.
+
+The metric control selects lead time, active episode time, resource plus
+human and dependency wait, or active time as a share of the episode. Flow
+metrics use cards with the corresponding evidence. The journey profile shows
+duration distributions for the additive stages that occurred. Its ribbon
+sums the stage medians. Each box spans P25 to P75, with a median line and
+P10/P90 whiskers, using the same duration axis across stages. Wait share is
+available for dedicated wait and execution stages. Mixed stages have no
+attributed wait share. Linear and log scales change the axis only.
+
+The Throughput & cycle time section below shows daily delivery counts,
+machine cycle, resource waits, runtime by step, tokens, cost and lane
+details. The view reads existing evidence and adds no writer, route, or
+scheduling decision.
 
 The evidence it reads is the task timeline ledger. For where that ledger sits
 among the platform's other signal streams, and for the still-open question of a
@@ -144,6 +162,10 @@ Counts per task:
 | `bounceRounds` | Transitions from a review lane (`4-auto-review`, `5-human-review`, `5e-escalated`, `6-completed`) back to a work lane (`0-backlog` ... `3-progress`): quality-loop reopen, operator requeue, integration recovery rounds |
 | `integrationAttempts` | `integration_succeeded` / `integration_failed` / `integration_overridden` rows, excluding `delivery-gate-failed` (the review failed, no merge was tried). A row that repeats the previous row's kind and outcome within 120 s without an `integration_started` in between is the same attempt (the acceptance backstop and the recovery path both record one failure; a retry loop repeats one outcome every few seconds: AGT-2575 carries 137 such repeats) |
 | `integrationOutcome` | `details.outcome` of the last integration row (`Merged`, `AlreadyMerged`, `MergedAfterRebase`, `AlreadyIntegrated`, `GateFailed`, `Conflict`, `Error`, `delivery-gate-failed`, ...), also when that row lands after the completion move (acceptance moves the card first and records the outcome a second later), plus `integrationStage` (`pre-human-review` for integrate-on-delivery, `acceptance` for the human accept transaction; derived from the lane that held the task when no explicit stage is recorded) |
+
+Each row also names the card's model as `model` (`task.json` `model`, null when
+the card names none; AGT-5116), so the Insights task journeys filter by model.
+Rows of an older backend omit it.
 
 Lane stays are half-open (`[entered, left)`); a row stamped exactly at a lane
 change is attributed to the lane entered at that instant, never to both stays.

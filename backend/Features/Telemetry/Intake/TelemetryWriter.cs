@@ -82,30 +82,7 @@ public sealed class TelemetryWriter : BackgroundService
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                var maskValue = await _masker.ForEnvironmentAsync(batch.Environment, cancellationToken);
-                var mask = new FlushMask(maskValue);
-                var metrics = batch.Metrics.Select(sample => sample with
-                    { Attributes = mask.Attributes(sample.Attributes) }).ToList();
-                var logs = batch.Logs.Select(log => log with
-                    { Body = maskValue(log.Body), SeverityText = maskValue(log.SeverityText),
-                        EventName = log.EventName is null ? null : maskValue(log.EventName),
-                        Attributes = mask.Attributes(log.Attributes) }).ToList();
-                var spans = batch.Spans.Select(span => span with
-                    { Name = maskValue(span.Name), Attributes = mask.Attributes(span.Attributes) }).ToList();
-                var result = _store.Write(batch.Environment, metrics, logs, _clock.GetUtcNow(), batch.StageId, spans);
-                if (result.LogsEvictedForSize > 0)
-                    _logger.LogInformation("Telemetry log cap reached for {Environment}; removed {Count} oldest records",
-                        batch.Environment, result.LogsEvictedForSize);
-                _queue.Release(batch);
-                if (batch.StageId is { } committedId)
-                {
-                    try { _store.ForgetCommittedBatch(batch.Environment, committedId); }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    {
-                        _logger.LogWarning(ex, "Telemetry replay marker cleanup failed for {Environment}", batch.Environment);
-                    }
-                }
-                await ExportAsync(new TelemetryExportBatch(batch.Environment, metrics, logs), cancellationToken);
+                await CommitAsync(batch, cancellationToken);
                 handled += batch.RecordCount;
                 bytes += batch.EstimatedBytes;
                 stored += batch.StoredBytes;
@@ -119,6 +96,47 @@ public sealed class TelemetryWriter : BackgroundService
             }
         }
         return handled;
+    }
+
+    private async Task CommitAsync(TelemetryIngestBatch batch, CancellationToken cancellationToken)
+    {
+        if (batch.UnmappedNamespaces is { } counts)
+        {
+            _store.WriteCollectorCounts(batch.Environment.Environment, counts, batch.StageId);
+            Complete(batch);
+            return;
+        }
+        var maskValue = await _masker.ForEnvironmentAsync(batch.Environment, cancellationToken);
+        var mask = new FlushMask(maskValue);
+        var metrics = batch.Metrics.Select(sample => sample with
+            { Attributes = mask.Attributes(sample.Attributes) }).ToList();
+        var logs = batch.Logs.Select(log => log with
+            { Body = maskValue(log.Body), SeverityText = maskValue(log.SeverityText),
+                EventName = log.EventName is null ? null : maskValue(log.EventName),
+                Attributes = mask.Attributes(log.Attributes) }).ToList();
+        var spans = batch.Spans.Select(span => span with
+            { Name = maskValue(span.Name), Attributes = mask.Attributes(span.Attributes) }).ToList();
+        var result = _store.Write(batch.Environment, metrics, logs, _clock.GetUtcNow(), batch.StageId, spans);
+        if (result.LogsEvictedForSize > 0)
+            _logger.LogInformation("Telemetry log cap reached for {Environment}; removed {Count} oldest records",
+                batch.Environment, result.LogsEvictedForSize);
+        Complete(batch);
+        await ExportAsync(new TelemetryExportBatch(batch.Environment, metrics, logs), cancellationToken);
+    }
+
+    private void Complete(TelemetryIngestBatch batch)
+    {
+        _queue.Release(batch);
+        if (batch.StageId is not { } committedId) return;
+        try
+        {
+            if (batch.UnmappedNamespaces is null) _store.ForgetCommittedBatch(batch.Environment, committedId);
+            else _store.ForgetCollectorCountsBatch(committedId);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Telemetry replay marker cleanup failed for {Environment}", batch.Environment);
+        }
     }
 
     /// <summary>Applies retention to every environment database, then the global minute- and hour-bucket caps.</summary>

@@ -182,7 +182,7 @@ public sealed partial class DeployServiceTests : IDisposable
     }
 
     private (DeployService Deploy, ProjectEnvironmentService Environments, DeployStore Store) Build(
-        bool guidedStage = false, bool guidedProduction = false)
+        bool guidedStage = false, bool guidedProduction = false, IDeployResponsibleMembers? responsibleMembers = null)
     {
         _repo = Path.Combine(_root, "repo");
         _watch = Path.Combine(_root, "workspace", "projects", "demo");
@@ -208,7 +208,8 @@ public sealed partial class DeployServiceTests : IDisposable
         var environments = new ProjectEnvironmentService(config, scanner, git, settings, _clock);
         var store = new DeployStore(config);
         _environments = environments;
-        return (new DeployService(environments, store, git, scanner, _clock, NullLogger<DeployService>.Instance, null),
+        return (new DeployService(environments, store, git, scanner, _clock, NullLogger<DeployService>.Instance, null,
+                responsibleMembers: responsibleMembers),
             environments, store);
     }
 

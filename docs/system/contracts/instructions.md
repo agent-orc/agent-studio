@@ -69,7 +69,7 @@ All routes are reads with the `workspace.operate` permission of
   productStates }`. Each item
   carries `id`, `type`, `name`, `title`, `description`, `group`, `path`,
   `owner`, `ownerTitle`, `ownerSource`, `revision` (charter descriptor
-  revision), `lastChange` (`sha`, `committedAt`, `subject`, `release`),
+  revision), `version`, `lastChange` (`sha`, `committedAt`, `subject`, `release`),
   `reviewStatus`, `lastReviewedAt`, `reviewFindingCount` (prompts only),
   `isOverride`, `overrideScope` (`global` or `project`), `overrideProject`,
   `overrideStep`, `overrideOf`, `overrideUpdatedAt` and `productState`.
@@ -81,6 +81,16 @@ All routes are reads with the `workspace.operate` permission of
   catalogue. `reads` lists the team member's charter and the runtime prompts of a
   team member research card (runner fresh start, read-only and research mode
   framing, summary protocol), each with a reason.
+
+`version` (AGT-5118) is `{ label, id, source }` and needs no Git checkout.
+`source` says where it comes from: `kept` is the number the Studio database
+keeps for this prompt content (`v3`, the numbering of the
+[version history](#studio)); `git` is the commit count of a repository file in
+the published history (`v12`, `id` the newest commit); `revision` is the
+charter descriptor revision; `digest` is the first seven characters of the
+SHA-256 content digest when neither a kept number nor Git history exists. `id`
+is the full digest (`sha256:<hex>`), commit or revision. `version` is `null`
+only when the content cannot be read.
 
 `productState` is the [product state](product-state.md) entry of the item's
 repository file (AGT-4817): `state`, `release`, `changedAfterRelease`,
@@ -102,6 +112,10 @@ a Studio source project.
   landing shows the catalogue with filters by type, owner (including unowned)
   and product state (live, released, changed on develop and not released, on
   develop, unknown, none), and the product state badge on every row.
+- The workspace view (AGT-5118) is one full-width table with the columns
+  Identifier, Version, Kind, Owner, 7d renders, State and Product state; it
+  has no prompt tree beside it. An open row shows a "Back to Instructions"
+  action above its detail.
 - The detail of a repository instruction shows its badge and when its
   revision reached an environment: "Revision live on PROD since …", or for a
   changed one "Previous revision live on PROD since …; Changed on develop

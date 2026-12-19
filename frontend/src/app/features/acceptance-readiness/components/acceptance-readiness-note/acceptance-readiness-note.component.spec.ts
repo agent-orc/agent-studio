@@ -45,7 +45,7 @@ describe('AcceptanceReadinessNoteComponent', () => {
     expect(host.querySelector('[data-testid="acceptance-readiness-next-step"]')!.textContent)
       .toContain('Next step: Send a round to close the gap the review raised.');
     expect(host.querySelector('[data-testid="acceptance-review-report"]')!.getAttribute('href'))
-      .toContain('/tasks/AGT-77?view=evidence:protocol');
+      .toContain('/tasks/AGT-77/review');
 
     const click = new MouseEvent('click', { bubbles: true });
     const parentClick = vi.fn();

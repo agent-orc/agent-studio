@@ -1,0 +1,18 @@
+<section class="td-relations" data-testid="relations-pane">
+  <header class="td-relations__head">
+    <h2 class="td-relations__title">{{ versionPins() ? 'Version pins & dependencies' : 'Relations' }}</h2>
+    @if (!versionPins()) {
+      <p class="td-relations__sub">Dependencies, references, follow-ups and wiki pages of this card.</p>
+    }
+  </header>
+  @if (versionPins(); as pins) {
+    @if (pins.length) {
+      <ul class="td-relations__pins" aria-label="Recorded instruction versions">
+        @for (pin of pins; track pin.sourcePath + ':' + pin.id) {
+          <li [title]="pin.sourcePath"><code>{{ pin.id }}</code> <span>{{ pin.version }}</span></li>
+        }
+      </ul>
+    }
+  }
+  <app-references-section [info]="info()" (changed)="changed.emit()" />
+</section>

@@ -40,14 +40,18 @@ export function teamTabLabel(tab: TeamTab, projects: readonly { id: string; disp
   if (!id) return 'Team';
   if (id === 'departments') return 'Departments';
   if (id === 'magazine') return 'Magazine';
+  if (id === 'goals') return 'Goals';
   if (id === 'catalog') return 'Team catalog';
   if (id === 'editor') return 'Workspace team editor';
   if (id === 'evaluation') return 'Workspace team evaluation';
   if (id.startsWith('editor:') || id.startsWith('goals:') || id.startsWith('evaluation:')) {
-    const [page, project] = id.split(':', 2);
-    const name = projects.find(row => row.id === project)?.displayName ?? project;
+    const separator = id.indexOf(':');
+    const page = id.slice(0, separator);
+    const project = id.slice(separator + 1);
+    const name = projects.find(row => row.id === project || row.displayName === project)?.displayName
+      ?? (page === 'goals' ? null : project);
     const title = page === 'editor' ? 'Team editor' : page === 'evaluation' ? 'Team evaluation' : 'Goals';
-    return `${title} · ${name}`;
+    return name ? `${title} · ${name}` : title;
   }
   return 'Team member · ' + id;
 }

@@ -133,6 +133,18 @@
       font-weight: 700;
       color: var(--studio-fg-dim);
     }
+    // AGT-5020: the group head names its sum; numbers line up in both themes.
+    .lane-group__sum {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      margin-left: auto;
+      color: var(--studio-fg-muted);
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      text-transform: none;
+    }
     .lane-group__focus {
       background: var(--studio-surface-muted);
       border: 1px solid var(--studio-border);
@@ -259,56 +271,10 @@
     }
     
     /* ---------------------------------------------------------------
-       Task detail inside the studio shell: dense chrome so the chat starts
-       close to the top. The task toolbar in the view bar carries the pane
-       toggles, pager and triage cluster.
+       Task detail inside the studio shell (Increment 3, AGT-5021): the
+       task header, deck and pane frame live in the detail itself; each
+       pane is one flat panel (task-detail.scss). Pane headers stay dense.
        --------------------------------------------------------------- */
-    /* Detail view: collapse the multi-row header to a single thin strip
-       and tighten pane padding so the chat starts close to the top. */
-    .studio .detail {
-      gap: var(--studio-spacing-0);
-    }
-    .studio .detail__header {
-      padding: var(--studio-compat-space-4) var(--studio-compat-space-2);
-      align-items: center;
-      gap: var(--studio-spacing-2);
-      min-height: 28px;
-    }
-    .studio .detail__back {
-      width: 22px;
-      height: 22px;
-      font-size: var(--studio-font-size-sm);
-      border-radius: var(--studio-compat-radius-6);
-    }
-    .studio .detail__title {
-      font-size: var(--studio-font-size-md);
-      padding: var(--studio-compat-space-6) var(--studio-spacing-1);
-      margin-left: calc(-1 * var(--studio-spacing-1));
-      gap: var(--studio-compat-space-2);
-    }
-    .studio .detail__project {
-      font-size: var(--studio-compat-type-6);
-      padding: var(--studio-spacing-0) var(--studio-spacing-1);
-    }
-    .studio .detail__meta {
-      display: none;
-    }
-    /* Hide the secondary command deck and the pane-toggle bar inside the
-       detail view. Their controls live in the view bar's task toolbar and
-       the per-pane "i" telemetry toggle. The user can still start/stop runs
-       from the chat composer. */
-    .studio .detail app-command-deck,
-    .studio .detail app-pane-toggle-bar,
-    .studio .detail__panes-toolbar {
-      display: none;
-    }
-    /* Pane chrome removed — panels sit flush on the detail surface. */
-    .studio .pane {
-      border: none;
-      border-radius: var(--studio-radius-none);
-      background: transparent;
-      box-shadow: none;
-    }
     .studio .pane__header {
       padding: var(--studio-spacing-1) var(--studio-compat-space-5);
       min-height: 28px;
@@ -334,4 +300,21 @@
      * the wrapper container keeps `.inspector__header` for layout. */
     .studio .inspector__header {
       padding: var(--studio-spacing-0);
+    }
+    /* AGT-5129: the board filter load status keeps one fixed line, so showing
+       or hiding it does not move the lanes. */
+    .board-filter-status {
+      display: flex;
+      flex: 0 0 auto;
+      align-items: center;
+      block-size: var(--studio-action-height-sm);
+      padding: var(--studio-spacing-0) var(--studio-spacing-3);
+      color: var(--studio-fg-muted);
+      font-size: var(--studio-font-size-sm);
+    }
+    .board-filter-status p {
+      display: flex;
+      align-items: center;
+      gap: var(--studio-spacing-2);
+      margin: var(--studio-spacing-0);
     }

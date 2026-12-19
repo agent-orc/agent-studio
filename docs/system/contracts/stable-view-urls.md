@@ -14,6 +14,7 @@ that origin.
 | Task or epic card | `/?task=AGT-1234` | Public task key |
 | All Projects Board | `/#/board` | Global workspace scope |
 | Activity Feed | `/#/feed` | Global workspace scope |
+| Decisions | `/#/decisions` | Global workspace scope with optional view suffix |
 | Dossier overview | `/#/workbenches[?<document-view-query>]` | Global workspace scope plus optional view state |
 | Project Hub overview | `/#/projects/PROJ-002` | Immutable project registry id |
 | Project Hub rail | `/#/projects/PROJ-002/<rail-key>` | Project id plus documented rail key |
@@ -41,6 +42,15 @@ optional `q`, `sort`, and `dir` fields. Supported sort values are `status`,
 `desc`. The default decision-first order omits `sort` and `dir`. A URL carrying
 `dossier` wins over browser session state. Without it, each global or project
 scope restores its own session state and writes that state back into the URL.
+
+### Decisions
+
+`/#/decisions` opens Needs decision. The other views have explicit `/log`,
+`/changes` and `/activity` suffixes. The legacy `/#/decision-desk` path
+opens the same Needs decision view. A link to either entry path with both
+`decisionProject` and `decisionReceipt` opens the Decision log and loads
+the specified project receipt. Individual decision record links use
+`/#/decisions/<id>`.
 
 ### Documents board
 
@@ -81,11 +91,17 @@ project-name slug for local projects without a registry ID.
 
 ### Project Chat
 
-Opening a project also opens the existing Orchestrator Chat push-side-sheet by
-default, after the project route resolves. This does not create a `/chat` route:
-the URL continues to name the visible Board or Project Hub surface. A saved
-per-user opt-out, sheet visibility, pin, width, transcript scroll, and composer
-draft are transient browser state and do not belong in a shared URL.
+The Chat workspace opens at `/#/chat`. The contextual project dock keeps
+the URL of the visible Board or Project Hub. The standard project-entry
+preference can open the dock on initial project entry. Navigating away or
+reloading closes it. Dock width, pin, transcript scroll and composer draft
+are browser state and stay outside shared URLs.
+
+### Style system
+
+Owner and operator sessions can open the in-shell token and design-rule
+reference at `/#/style-system`. Other sessions are routed to `/#/overview`.
+The component catalogue remains served at `/catalogue/index.html`.
 
 ## How an agent forms a link
 

@@ -497,19 +497,30 @@ diagnostic; it does not make Git or scanner work permissible on a core read.
   group **Concept review** and leaves it out of the Human review group answer.
 - The task detail of a concept card with a Dossier has a **Concept** tab
   (route tab `concept`); a card that waits for its concept review opens on it.
-  The tab shows one block per workbench decision (inline decision markup plus
-  the matching `openDecisions` entry: question, options, recommendation and
-  reason), the delivered document as paragraphs that each take a comment, and
-  a summary line with blocks decided and the card's estimated run cost.
-  Deciding a block writes the whole answer set as a `record-only` decision
+  The tab is the full-width **Report and decisions** workspace (UI-1,
+  decisions UI-D1 to UI-D3), shared with Documents through the
+  `features/dossier-reader` entry: the delivered Dossier HTML in a sandboxed
+  reader frame (about two thirds of the width, no text extract of the report)
+  and a decision rail beside it that a reading mode hides. Each question
+  (inline decision markup plus the matching `openDecisions` entry: question,
+  options, recommendation and reason) has one shared decision state
+  (`questionId`, recommended, choice, confirmed, note) per Dossier: a pick in
+  the report's inline controls shows in the rail and the other way round. A
+  preselected recommendation is `open` and an own pick is `marked` (kept as
+  the Dossier's browser draft) until **Confirm**; the confirmed count reads the
+  same on the card and in Documents (`0 of 8` until the Dossier records the
+  answers). Confirming writes the whole answer set as a `record-only` decision
   through `POST /api/projects/{project}/workbenches/{id}/decisions/prepare` and
-  `/decisions/confirm` with the actor `Owner`. **Send comments as follow-up
-  round** posts one `POST /api/tasks/{id}/continue` with `modeOverride:
-  concept` whose prompt quotes each comment with its paragraph text.
-  **Approve and create cards** is enabled when every block is decided: it
+  `/decisions/confirm` with the actor `Owner`. Section comments in the rail's
+  Comments tab go out with **Send comments as follow-up round** as one
+  `POST /api/tasks/{id}/continue` with `modeOverride: concept` whose prompt
+  names the section heading of each comment. The other HTML files of the
+  Dossier folder open as previews below; the entry itself is not framed again.
+  **Approve and create cards** is enabled when every question shows a
+  confirmed choice: it
   creates the implementation cards through `promote-concept` (idempotent per
   slice) and then accepts the card through `POST /api/tasks/{id}/human-review/accept`
-  with the block decisions and card keys in the note. The team decision
+  with the confirmed decisions and card keys in the note. The team decision
   coordinator (AGT-4982) cannot take concept decisions yet, so the owner
   decides and approves and there are no course corrections on the card; the
   card to be created is "Route concept decisions through the team decision
@@ -1522,6 +1533,13 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
   target branch, current integration status, and recovery reference. If either
   evidence write fails, the archive move fails and the card is restored to
   Completed.
+- The task move accepts optional `expectedSourceState` on
+  `POST /api/tasks/{jobId}/move` and
+  `POST /api/v1/projects/{projectId}/tasks/{taskIdentity}/move`. The lane is
+  checked under the move's write guard. A mismatch returns HTTP 409
+  (`lane-changed`) before changing lane, order, version or run authority.
+  Omitting the field keeps the existing move behavior. Decisions uses
+  `5e-escalated` when retrying a card by moving it to Ready.
 - AGT-4743: archive is routine for operator principals (API tokens and operator
   sessions). Their plain move into `7-archive` needs a one-line `reason` of 8
   to 500 characters (400 `archive-reason-required`), is recorded on the lane
@@ -2481,6 +2499,10 @@ records the Owner's decisions for PT-14.
   decisions return `400 invalid-team-member-item-decision`. A retired team member or
   already closed item returns 409. Older accepted, rejected and resolved
   records project their reason and time from item history.
+  Weekly Design walk proposal items include optional `designWalk` evidence
+  with `triggeredBy`, `ruleIds` and `screenshots`. Acceptance uses the
+  reviewed concept's existing promotion ledger and copies the walk id into
+  the new card's `triggeredBy`. See the [walk bundle and report contract](../../operations/setup/presentation-capture.md#weekly-design-walk).
 - **Create and rename.** `POST {collection}` takes `roleId` and `place`, plus
   optional `displayName`, `handle`, `attributes`, `allowance`, `scope`,
   `reason` and `steeringConfirmation`. The workspace route takes its own
@@ -2516,7 +2538,8 @@ records the Owner's decisions for PT-14.
   repository has yet to publish its initial snapshot.
 - **Instance lifecycle.** `POST {collection}/{instanceId}/pause`, `/resume`,
   `/deactivate` and `/retire` take an optional `reason` and return the updated
-  instance. `POST {collection}/{instanceId}/activate` reactivates an inactive
+  instance. `/retire` also takes `successor` and `relations` and hands over
+  notes, goals and relations ([retirement with handover](../contracts/people-partner-review.md#retirement-with-handover)). `POST {collection}/{instanceId}/activate` reactivates an inactive
   Team member at its saved place with fresh step-up and the saved settings as
   defaults. Steering always requires the current scoped preview. Workspace
   sheet, attributes, adopt and run-now routes also accept an instance ID.
@@ -2555,8 +2578,9 @@ records the Owner's decisions for PT-14.
   backend (`TeamMemberCatalogue`). `revisions.lock.json` beside them records the
   digest of every published revision; `TeamMemberCatalogueTests` validates every
   file against the schema and fails when a file changed without a new
-  revision. The operations warden and the cost controller carry
-  `startsActive: true`; activation still needs the Owner.
+  revision. Operations warden, Cost controller and
+  [Deployment and hosting](../../global-personas/index.html#deployment-hosting)
+  carry `startsActive: true`. The Owner authorizes each activation.
 - **Department reports.** `GET /api/workspaces/{id}/team-members/reports` serves
   workspace readers, including the Owner and the Team overview. The overview
   associates the latest report with each Team member using `instanceId`.
@@ -2566,7 +2590,7 @@ records the Owner's decisions for PT-14.
 - **Digest.** `TeamMemberDescriptorDigest`: `sha256:` over the descriptor as
   compact JSON with keys sorted ordinally. Formatting never changes it.
 - **Activation store.** `TeamMemberActivationStore` keeps activations and forks
-  per workspace in `.metadata/personas/<workspace>.json`, written only through
+  per workspace in `.metadata/team-members/<workspace>.json`, written only through
   the routes below. An activation stores a snapshot of the descriptor it runs,
   so a new catalogue revision changes nothing until the Owner adopts it.
 - **Transition.** Use `/api/team-members/…` for installation routes and
@@ -2581,11 +2605,11 @@ records the Owner's decisions for PT-14.
   the corresponding fields existed before. Request binding accepts the former
   field names during rollout. `instanceId` remains the identifier for follow-up
   instance, identity, lifecycle and memory requests.
-- **Storage rollout.** Readers accept both record vocabularies. Writes retain
-  existing persisted keys, kinds, IDs and paths, including
-  `.metadata/personas/<workspace>.json`. A separate rollout starts writing the
-  new names when every host has these readers. It removes the aliases and old
-  readers when every host and studio-op installation runs the renamed version.
+- **Storage rollout.** Readers accept both record vocabularies. Since AGT-4986
+  writers use the team member names in stored fields, folders, the model-call
+  ledger and settings keys; see [Stored names](#stored-names-agt-4986).
+  AGT-4987 removes the aliases and old readers when every host and studio-op
+  installation writes the new names.
 - **Routes.** `GET /api/workspaces/{id}/team-members` lists every catalogue entry
   and custom Agent role with its compatibility activation (state `shadow`, `active`, `paused`
   or `inactive`) and `adoptableRevision` when the catalogue has a newer one.
@@ -2593,7 +2617,8 @@ records the Owner's decisions for PT-14.
   `allowance` and `scope` (narrowing only) and `reason`; it needs an active
   Owner and a fresh, single-use step-up (`403 step-up-required` otherwise),
   records `descriptorRevision`, `descriptorDigest` and the operations its
-  autonomy grants, and starts in `shadow` until one report period has passed.
+  autonomy grants. The built-in Deployment and hosting role enters `active`
+  on direct activation. Other roles use their existing shadow periods.
   On Team, verify an authenticator or recovery code, or select Use passkey if
   the signed-in account has one. Activate submits the current session to the
   server. A successful activation consumes verification, and another activation
@@ -2819,11 +2844,61 @@ records the Owner's decisions for PT-14.
   accepted importance with a 90-day half-life. Rank is eligibility for Owner
   review only and never changes grants or allowances.
 
+### Stored names (AGT-4986)
+
+AGT-4967 renamed the code, API paths and UI and kept the stored names. AGT-4986
+writes the team member names in stored data. Readers accept both spellings
+until AGT-4987. The table lists every stored name that still said persona and
+what happens to it now.
+
+| Store | Earlier name | Written now | Existing data |
+|---|---|---|---|
+| JSON fields of stored records (`TeamMemberDataNames.StorageResolver`): activations, scheduling state and log, items, reports, ratings, manager, grounds, notes queue, goals, dispatch, magazine, deploy, bus, access security, line guardian, steering ledger, ops posture, fleet operator journal, Task Server lifecycle extras | `personaId`, `persona…` fields; values `persona`/`personas` in `kind`, `reason`, `operation`, `operationId`, `consumer`, `operations`, `areas`, `triggers`, `triggerKinds` and `focus` keys | `teamMemberId`, `teamMember…`; `team-member`/`team-members` | Read with either name. A record takes the new names on its next write. |
+| Team member folders under `.metadata` of the task repository | `personas`, `persona-scheduling`, `persona-items`, `persona-reports`, `persona-report-ratings`, `persona-manager`, `persona-grounds` | `team-members`, `team-member-scheduling`, `team-member-items`, `team-member-reports`, `team-member-report-ratings`, `team-member-manager`, `team-member-grounds` | Moved when the store opens. When a file exists under both names, the one written last wins; an older earlier file stays in place unread. A failed move is logged; readers still find files in the earlier folder. A second run moves nothing. |
+| Model-call ledger `model-calls.sqlite`: `model_call_backfill.source` | `persona` | `team-member` | Renamed when the Task Server opens the ledger (`UPDATE OR IGNORE`, only rows that still say `persona`). |
+| Model-call ledger: `one_shot_execution.source_json` | `Step` and `Invocation.Kind` `persona`; `Invocation.Persona` | `team-member`; `Invocation.TeamMember` | Renamed when the ledger opens, only rows that still carry the earlier spelling. |
+| Model-call daily rollups `model_call_daily.step` | `persona` | `team-member` for newly folded days | Not migrated: rollup repair fingerprints cover the bucket key. Earlier days keep `persona`. |
+| Model selection policy `model-selection-policy.json`, `consumers` key | `persona` | `team-member` | Read with either key. The file takes the new key on its next write. |
+| IAM and control plane audit actions and targets | `persona.*`, `persona-principal.*`, `persona-session.start`, target kinds `persona`, `persona-principal` | `team-member.*`, `team-member-principal.*`, `team-member-session.start`, `team-member`, `team-member-principal` | Append-only. Earlier entries keep their names and still verify. |
+| Browser tab state `atp.studio.tabs.v1` | team tab `personaId` | `teamMemberId` | Read with either field. Rewritten on the next tab change. |
+| Notes queue Git ref in the project repository | `refs/agent-studio/persona-notes/<project>` and the rollout spelling `refs/agent-studio/team-member-notes/<project>` | `refs/agent-studio/data-notes/<project>` in the installation data repository (since AGT-4983) | The first load copies the earlier queue into the data repository ref; the earlier refs are only read. |
+| Notes files in the project repository | `.agent-studio/personas/<handle>/notes.md`, `# Persona notes` heading | `workspaces/<ws>/projects/<project>/members/<handle>/notes.md`, `# Team member notes` | Imported once with the receipt `installation/migrations/team-member-notes/…`; the earlier files are only read. |
+| Configuration keys | `InstallationPersonas:MaintenanceProject`, `InstallationPersonas:AssignmentOpenAiApiKey` | `InstallationTeamMembers:…` | Written by the operator. The new key wins; the earlier key is still read. |
+
+Hash forms keep the earlier spelling, because a digest an existing record
+carries must be recomputed from the same bytes: the descriptor digest
+(`TeamMemberDescriptorDigest`), the entry digests of the team member log chain,
+the one-shot invocation delivery hash and the backfill payload hash and source
+key (`scripts/reconcile-model-calls.py`). They use
+`TeamMemberDataNames.HashResolver` or `TeamMemberDataNames.LegacyToken` and are
+not stored names.
+
+Identity values are not renamed by this card. Participant and actor IDs
+(`persona:<id>`, `persona:line-guardian:<project>`, `persona:packer`), card
+creation sources (`persona-proposal:`, `persona-goal-breach:`,
+`persona-research-card:`, `installation-persona:`), the principal account ID
+prefix `opa_persona_`, reservation and research IDs (`persona-assignment-`,
+`persona-research-`), watcher fingerprints and the lease executor
+`executor:persona-routed` identify existing records across stores and hosts.
+Readers already accept the `team-member:` actor prefix. Changing an identity
+would split existing records, so the identities stay as they are.
+
+### Team overview
+
+Team at `#/workspace/team` shows the selected workspace's chart and member
+list. Selecting a member opens their details beside either view. Workspace
+readers see the member roster and activation states. The Owner can see the
+saved structure, decision rights, and session figures, and use the existing
+model settings and hiring workflows. Agent roles opens the role catalogue
+within Team. Team catalog opens the existing template catalogue. Workspace
+administration and reports appear below these views.
+
 ### Departments overview
 
-Open **Departments** from Team at `#/workspace/team/departments` to see the
-projects across the workspaces you can read. Each project lists its department
-team members. The row opens the latest department report and its figure history.
+The **Departments** tab on Team lists department team members by project in
+the selected workspace. The direct route `#/workspace/team/departments` lists
+projects across the workspaces you can read. A row opens the latest department
+report and its figure history.
 The view starts with 90 days of history and offers 30 and 365 days. The view
 reads the existing series API once per figure, with inclusive UTC bounds and
 its default raw granularity. Shadow reports can appear as the latest report.
@@ -3211,6 +3286,10 @@ their authoritative checks; display state never grants permission to mutate.
   execute on one outer pool worker instead of reserving five workers during
   file and Git reads.
 - **Single-flight per repository, bounded concurrency across repositories.** A
+  repository's first refresh is queued after its startup restore and watcher
+  setup. Its debounce can wait at most 10 seconds from the first trigger, even
+  when new events keep arriving. The run takes a slot from the shared pool.
+  Later refreshes use the regular quiet window. A
   trigger that arrives while a repository's run is already in flight does not
   start a second one; it marks exactly one rerun for after the current run
   finishes. `GitStateIndex:MaxConcurrentRepos` (default 2) bounds how many
@@ -3292,7 +3371,14 @@ their authoritative checks; display state never grants permission to mutate.
   were taken from (AGT-3083). These appear alongside each repository's index age, with a warning when
   `tasks/grouped` p95 exceeds 1 s or total spawns exceed 20/min. Repository
   entries also expose consecutive index failures, the last error, and when
-  the failure streak began, and a warning names each failing repository. The
+  the failure streak began, and a warning names each failing repository.
+  Each entry's nullable `firstRunStartedAt` records when its first run acquired
+  an index slot in the current API process, regardless of the run's outcome.
+  A restored `gitStateAt` can therefore coexist with a null
+  `firstRunStartedAt`. The response's `warnings` names repositories until
+  they start a run. At five minutes after the indexer starts, the API logs
+  one `git-index-no-run-since-start` warning for each repository still waiting
+  for its first run. The
   same endpoint lists duplicate card ids across
   live and archived tasks. Duplicate projection keys select a live task first,
   then the newest `task.json` write; a failed card lookup is published as

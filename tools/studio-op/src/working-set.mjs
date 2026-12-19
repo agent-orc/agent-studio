@@ -9,6 +9,7 @@ import { acquireLocalLock, keepLease } from './watch.mjs';
 import { isTokenShaped } from './credential.mjs';
 import { claimsText, queueText, readClaims, readQueue } from './queue.mjs';
 import { briefFindingLines, checkedSummary, readAttempts } from './card-ops.mjs';
+import { cardLink } from './card-link.mjs';
 
 const enc = encodeURIComponent;
 const lanes = {
@@ -56,7 +57,7 @@ async function board(ctx) {
   return Object.entries(grouped).flatMap(([lane, cards]) => lane !== 'review' && Array.isArray(cards)
     ? cards.map(card => ({ ...card, state: card.state ?? lanes[lane] ?? lane })) : []);
 }
-function summary(card) {
+function summary(card, origin) {
   return { key: keyOf(card), lane: card.state, cli: card.cliType ?? card.agent ?? null,
     model: card.model ?? null, level: card.thinkingLevel ?? null,
     // AGT-4782: an operator park holds a card in its lane; a lane park waits for a decision.
@@ -64,17 +65,22 @@ function summary(card) {
     // AGT-5029: the operator mark "run alone in this project", with who and when.
     exclusive: card.exclusive ?? null,
     reviewVerdict: card.orchestratorVerdict ?? card.reviewProjection?.latestOutcome ?? null,
-    integration: card.integration ?? null, briefCheck: card.briefCheck ?? null };
+    integration: card.integration ?? null, briefCheck: card.briefCheck ?? null,
+    link: cardLink(origin, card.key || card.id) };
 }
 function cardLine(card) {
   return `${card.key} ${card.lane} cli=${card.cli ?? '-'} model=${card.model ?? '-'} level=${card.level ?? '-'} parked=${firstLine(card.parkedReason) || '-'} review=${card.reviewVerdict ?? '-'} integration=${card.integration?.status ?? '-'}`
     + ` brief=${card.briefCheck?.status ?? '-'}(${card.briefCheck?.findings?.length ?? 0})`
-    + (card.exclusive ? ` exclusive=${firstLine(card.exclusive.reason) || '-'} (by ${card.exclusive.by ?? '-'} at ${card.exclusive.at ?? '-'})` : '');
+    + (card.exclusive ? ` exclusive=${firstLine(card.exclusive.reason) || '-'} (by ${card.exclusive.by ?? '-'} at ${card.exclusive.at ?? '-'})` : '')
+    + ` link=${card.link ?? '-'}`;
 }
 function result(data, text) { return { data, text }; }
 function command(summary, run, spec = {}) { return { summary, run, spec, taskProtocol: true }; }
 
-async function batch(keys, act) {
+const doneLine = ({ key }) => `${key} done`;
+const linkedDoneLine = item => doneLine(item) + (item.answer.link ? ` ${item.answer.link}` : '');
+
+async function batch(keys, act, line = doneLine) {
   needKeys(keys);
   const items = [];
   // Card mutations are sequential. A failure leaves prior successes visible and stops the batch.
@@ -85,7 +91,7 @@ async function batch(keys, act) {
       throw error;
     }
   }
-  return result({ items }, items.map(item => `${item.key} done`).join('\n'));
+  return result({ items }, items.map(line).join('\n'));
 }
 
 async function observeReadyMove(ctx, move, project) {
@@ -114,14 +120,15 @@ function briefCheckHeld(move) {
 
 function readyMoveLines(move) {
   const lane = `${move.card} is in ${move.lane}.`;
+  const link = move.link ? ` ${move.link}` : '';
   if (move.briefCheckUnresolved) {
     const status = move.briefCheck?.status;
     const detail = status ? ` (${status})` : '';
-    return [`Last known lane for ${move.card} is ${move.lane}. The brief check is unresolved after 15 seconds${detail}.`];
+    return [`Last known lane for ${move.card} is ${move.lane}. The brief check is unresolved after 15 seconds${detail}.${link}`];
   }
   if (briefCheckHeld(move))
-    return [`${lane} The brief check held the card.`, ...briefFindingLines(move.briefCheck)];
-  return [lane];
+    return [`${lane} The brief check held the card.${link}`, ...briefFindingLines(move.briefCheck)];
+  return [lane + link];
 }
 
 async function reoffer(ctx, keys, project) {
@@ -280,7 +287,8 @@ async function snapshot(ctx) {
     .map(item => read(async () => {
       const card = await readCard(ctx, keyOf(item), item.projectName);
       return { key: keyOf(card), date: card.parkedBlocker?.parkedAt ?? card.enteredLaneAt ?? null,
-        reason: firstLine(card.parkedBlocker?.reason ?? card.reviewProjection?.decisionRequired?.reason) };
+        reason: firstLine(card.parkedBlocker?.reason ?? card.reviewProjection?.decisionRequired?.reason),
+        link: cardLink(ctx.configuredOrigin, card.key || card.id) };
     }))));
 
   const [cards, triage, archive, gates, escalated] = await Promise.all([
@@ -288,8 +296,9 @@ async function snapshot(ctx) {
   ]);
   const counts = Object.fromEntries(Object.values(lanes).map(lane => [lane, cards.filter(card => card.state === lane).length]));
   counts[lanes.archive] = archive.total;
-  const progress = cards.filter(card => card.state === lanes.progress).map(summary);
-  const acceptedReview = cards.filter(card => card.state === lanes.humanReview && card.orchestratorVerdict === 'accept').map(summary);
+  const progress = cards.filter(card => card.state === lanes.progress).map(card => summary(card, ctx.configuredOrigin));
+  const acceptedReview = cards.filter(card => card.state === lanes.humanReview && card.orchestratorVerdict === 'accept')
+    .map(card => summary(card, ctx.configuredOrigin));
   return { counts, progress, escalated, acceptedReview, gates,
     batches: (triage.projects ?? []).flatMap(project => (project.flights ?? []).map(flight => ({ project: project.project, ...flight }))) };
 }
@@ -549,9 +558,9 @@ async function reviewStatus(ctx, card) {
     catch (error) { if (![403, 404].includes(error.status)) throw error; }
     const key = owner?.key ?? ownerKey;
     const lane = owner?.state ?? null;
-    const link = new URL(`/#/tasks/${enc(key)}`, ctx.client.base).href;
+    const link = cardLink(ctx.configuredOrigin, owner?.key || owner?.id);
     lines.push({ class: 'integration conflict', owner: key, lane, link,
-      reason: `${key} (${lane ?? 'lane unavailable'}) ${link}` });
+      reason: `${key} (${lane ?? 'lane unavailable'})${link ? ` ${link}` : ''}` });
   }
   return lines;
 }
@@ -740,15 +749,15 @@ export function workingSetCommands(existing) {
     snap: command('Lane counts, Progress, escalations, accept verdicts, gates and open batches. Use --timing for request durations.', async (ctx, args, options) => {
       const data = await snapshot(options.timing ? timeSnapshotRequests(ctx) : ctx);
       return result(data, [Object.entries(data.counts).map(([lane, count]) => `${lane}=${count}`).join(' '),
-        ...data.progress.map(card => `running ${card.key} ${card.cli ?? '-'}`),
-        ...data.escalated.map(card => `escalated ${card.key} ${card.date ?? '-'} ${card.reason || '-'}`),
-        ...data.acceptedReview.map(card => `accept ${card.key}`),
+        ...data.progress.map(card => `running ${card.key} ${card.cli ?? '-'} ${card.link ?? '-'}`),
+        ...data.escalated.map(card => `escalated ${card.key} ${card.date ?? '-'} ${card.link ?? '-'} ${card.reason || '-'}`),
+        ...data.acceptedReview.map(card => `accept ${card.key} ${card.link ?? '-'}`),
         ...data.gates.map(gate => `gate ${gate.project} slots=${textOf(gate.slots)} pending=${gate.pending.length}`),
         ...data.batches.map(flight => `batch ${flight.project} ${flight.batchId} ${flight.phase}`)].join('\n'));
     }, { timing: 'boolean' }),
     card: command('card KEY...: lane, route, parked reason, review, integration, brief check and the exclusive mark.', async (ctx, keys, options) => {
       const cards = [];
-      for (const key of needKeys(keys)) cards.push(summary(await readCard(ctx, key, options.project)));
+      for (const key of needKeys(keys)) cards.push(summary(await readCard(ctx, key, options.project), ctx.configuredOrigin));
       return result({ cards }, cards.flatMap(card => [cardLine(card), ...briefFindingLines(card.briefCheck)]).join('\n'));
     }, { project: 'string' }),
     ready: command('Ready cards in the order the remote claim scan offers them, with model and level.', async (ctx, args, options) => {
@@ -769,10 +778,11 @@ export function workingSetCommands(existing) {
           let predecessor;
           try { predecessor = await readCard(ctx, key); }
           catch (error) { if (error.status !== 404) throw error; }
-          edges.push({ key: keyOf(card), lane: card.state, predecessor: key, predecessorLane: predecessor?.state ?? 'not-found' });
+          edges.push({ key: keyOf(card), lane: card.state, predecessor: key, predecessorLane: predecessor?.state ?? 'not-found',
+            link: cardLink(ctx.configuredOrigin, card.key || card.id) });
         }
       }
-      return result({ edges }, edges.map(edge => `${edge.key} -> ${edge.predecessor} ${edge.predecessorLane}`).join('\n') || 'No dependency edges.');
+      return result({ edges }, edges.map(edge => `${edge.key} -> ${edge.predecessor} ${edge.predecessorLane} ${edge.link ?? '-'}`).join('\n') || 'No dependency edges.');
     }),
     continue: { ...existing.continue, taskProtocol: true,
       async run(ctx, args, options) {
@@ -793,7 +803,7 @@ export function workingSetCommands(existing) {
         const moved = await batch(keys, async key => {
           const { data } = await existing.move.run(ctx, [key, lane], options);
           return lane === lanes.ready ? observeReadyMove(ctx, data, options.project) : data;
-        });
+        }, linkedDoneLine);
         if (lane !== lanes.ready) return moved;
         const outcomes = moved.data.items.map(item => item.answer);
         const held = outcomes.some(briefCheckHeld);
@@ -824,7 +834,7 @@ export function workingSetCommands(existing) {
     accept: { ...existing.accept, taskProtocol: true,
       // --batch carries its own card list, so it never needs a key (AGT-4801).
       run: (ctx, keys, options) => options.batch || keys.length === 1 ? existing.accept.run(ctx, keys, options)
-        : batch(keys, key => existing.accept.run(ctx, [key], options).then(answer => answer.data)) },
+        : batch(keys, key => existing.accept.run(ctx, [key], options).then(answer => answer.data), linkedDoneLine) },
     'accept-with-reason': command('accept-with-reason KEY "reason": request server-authorized completion override.', async (ctx, args, options) => {
       const [key, reason] = args;
       if (args.length !== 2 || !reason.trim()) throw usage('missing-argument', 'accept-with-reason KEY "reason"');

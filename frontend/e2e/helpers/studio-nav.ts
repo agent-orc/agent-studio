@@ -12,6 +12,7 @@
  * | activity bar Activity / Chats panels | Overview area: Activity, Chat sessions tabs  |
  * | activity bar Agents / CLI panel      | Workspace settings (CLI management)          |
  * | header Settings, Team, Magazine      | sidebar Workspace settings, Team, Overview   |
+ * | Documents list (AGT-5022)            | `openDocumentsList` (Documents opens a board) |
  * | header Project Chat                  | sidebar Chat                                 |
  * | header Environment                   | Operations area: Environment view tab        |
  * | editor tab strip                     | the view bar title (`studio-view-title`)     |
@@ -80,6 +81,19 @@ export async function openWorkspaceSettings(page: Page): Promise<Locator> {
   return settings;
 }
 
+/**
+ * The Documents list. The sidebar Documents item opens the board by state
+ * (AGT-5022); the list is the other choice of the view switch.
+ */
+export async function openDocumentsList(page: Page): Promise<Locator> {
+  await openSidebarItem(page, 'documents');
+  const overview = page.getByTestId('workbench-overview');
+  await expect(overview).toBeVisible({ timeout: 20_000 });
+  await overview.getByRole('group', { name: 'Documents view' }).getByRole('button', { name: 'List' }).click();
+  await expect(page.getByTestId('document-board')).toHaveCount(0);
+  return overview;
+}
+
 /** The orchestrator chat sessions page (the former sidebar Chats panel). */
 export async function openChatSessions(page: Page): Promise<Locator> {
   await openAreaView(page, 'overview', 'chats');
@@ -91,4 +105,28 @@ export async function openChatSessions(page: Page): Promise<Locator> {
 /** The view bar names the open view; it replaced the active editor tab. */
 export function viewTitle(page: Page): Locator {
   return page.getByTestId('studio-view-title');
+}
+
+/** Select a section within a Workspace settings group. */
+export async function selectWorkspaceSettingsSection(
+  page: Page, group: string, section: string, options?: { timeout?: number; force?: boolean },
+): Promise<void> {
+  const tabs = page.getByTestId('workspace-settings-rail');
+  const picker = page.getByTestId('workspace-settings-picker').locator('select');
+  await expect(tabs.or(picker).filter({ visible: true })).toBeVisible();
+  if (await picker.isVisible()) {
+    await picker.selectOption(section);
+    return;
+  }
+  const link = page.getByTestId(`workspace-settings-rail-${section}`);
+  if (!(await link.isVisible())) {
+    const tab = tabs.getByTestId(`workspace-settings-group-${group}`);
+    if (await tab.isVisible()) {
+      await tab.click(options);
+    } else {
+      await tabs.getByTestId('pane-tabs-overflow').click(options);
+      await tabs.getByTestId(`pane-tabs-overflow-item-${group}`).click(options);
+    }
+  }
+  await link.click(options);
 }

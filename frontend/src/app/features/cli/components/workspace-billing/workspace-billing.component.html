@@ -1,0 +1,47 @@
+<section aria-labelledby="cli-billing-heading">
+  <header class="billing__head">
+    <h3 id="cli-billing-heading">Billing view and installation quotas</h3>
+    <app-segmented-control [options]="options" [value]="mode()"
+                           ariaLabel="Billing view" (valueChange)="mode.set($event)" />
+  </header>
+
+  @if (mode() === 'subscription') {
+    @if (loading()) {
+      <app-loading-surface label="Reading subscription quotas" />
+    } @else {
+      <div class="billing__grid">
+        @for (window of windows(); track window.id) {
+          <div class="billing__window">
+            <div class="billing__window-head">
+              <strong>{{ window.label }}</strong>
+              <span>{{ window.usage }}</span>
+            </div>
+            @if (window.percentage !== null) {
+              <div class="billing__bar" role="progressbar" [attr.aria-label]="window.ariaLabel"
+                   [attr.aria-valuenow]="window.percentage">
+                <span class="billing__fill" [style.width.%]="window.percentage"
+                      [class.billing__fill--over]="window.overCap"></span>
+              </div>
+            }
+            <small>{{ window.reset }}</small>
+          </div>
+        } @empty {
+          <p>No subscription quota windows have been reported.</p>
+        }
+      </div>
+    }
+  } @else if (meteredCost(); as meter) {
+    <p class="billing__meter">
+      @if (meter.weekUsd !== null) {
+        <strong>{{ meter.weekUsd | currency:meter.currency }}</strong>
+      } @else {
+        <strong>Weekly estimate unavailable</strong>
+      }
+      <span>Estimated API-equivalent cost · this workspace week
+        @if (meter.coverage.status !== 'complete') { · {{ meter.coverage.status }} coverage }
+      </span>
+    </p>
+  } @else {
+    <p role="status">Weekly API-equivalent cost is unavailable.</p>
+  }
+</section>

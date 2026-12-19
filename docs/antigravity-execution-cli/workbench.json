@@ -60,7 +60,20 @@
       "recommendation": "A. Keep \u0060gemini\u0060",
       "rationale": "Every allowlist, the frontend \u0060CliType\u0060 union, the review family check and the team-member code already know \u0060gemini\u0060; a rename touches the other operator\u0027s team-member area (\u0060CliTypes.All\u0060 in TeamMemberHistory) and needs a project-data migration for no user-visible gain.",
       "decisionId": "agy-cli-type",
-      "status": "open"
+      "status": "assumed",
+      "assumedOption": "A",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "service-account:sa_62c9a37021db4c3588fc6a55a2331520",
+          "editedAt": "2026-12-16T21:34:17.1174153Z",
+          "note": "Accepted linked card.",
+          "changes": {
+            "assumedOption": "A"
+          },
+          "card": "AGT-5063"
+        }
+      ]
     },
     {
       "id": "agy-install-source",
@@ -75,7 +88,20 @@
       "recommendation": "A. Versioned tarball with a checked-in pin file",
       "rationale": "Google documents no version pin; install.sh always installs the latest manifest entry. The versioned tarball URL plus the SHA-512 the install script already checks gives a reproducible image and a reviewable pin, like the Codex and Claude pins. C adds a store to operate; it stays the fallback if Google removes old tarballs.",
       "decisionId": "agy-install-source",
-      "status": "open"
+      "status": "assumed",
+      "assumedOption": "A",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "service-account:sa_62c9a37021db4c3588fc6a55a2331520",
+          "editedAt": "2026-12-15T17:15:27.6784725Z",
+          "note": "Accepted linked card.",
+          "changes": {
+            "assumedOption": "A"
+          },
+          "card": "AGT-5061"
+        }
+      ]
     },
     {
       "id": "agy-step-scope",
@@ -118,7 +144,20 @@
       "recommendation": "A. Container boundary, plan mode and a clean-tree check",
       "rationale": "agy documents no read-only mode, and its sandbox needs unprivileged user namespaces that Docker\u0027s default profile blocks, so B would hold every containerised review. A matches the container-boundary decision CO-D1 B of the Codex-only installation Dossier.",
       "decisionId": "agy-read-only",
-      "status": "open"
+      "status": "assumed",
+      "assumedOption": "A",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "service-account:sa_62c9a37021db4c3588fc6a55a2331520",
+          "editedAt": "2026-12-16T21:34:42.7368782Z",
+          "note": "Accepted linked card.",
+          "changes": {
+            "assumedOption": "A"
+          },
+          "card": "AGT-5064"
+        }
+      ]
     }
   ],
   "implementationTasks": [
@@ -443,5 +482,16 @@
       ]
     }
   ],
-  "key": "AGT-W3497"
+  "key": "AGT-W3497",
+  "tags": [
+    "execution-and-runner",
+    "token-economy",
+    "operations",
+    "dossiers-and-documentation",
+    "decision",
+    "migration",
+    "architecture",
+    "evidence"
+  ],
+  "taggingStatus": "tagged"
 }

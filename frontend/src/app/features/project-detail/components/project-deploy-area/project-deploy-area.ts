@@ -286,11 +286,10 @@ export class ProjectDeployAreaComponent {
     const run = this.selectedRun();
     if (!run) return;
     const production = isProductionRun(run, ready(this.statusPanel()), ready(this.environmentPanel()));
+    if (production && this.localOwner.missing() && (action === 'approve' || action === 'reject'))
+      return this.localOwner.run('Production approval needs the owner account.', () => this.act(action, reason));
     if ((action === 'cancel' && run.state === 'running') || action === 'abort' ||
-      (production && (action === 'approve' || action === 'reject')) || this.secrets.approvalGap(action).length) {
-      // The server lets only a signed-in Owner or Maintainer decide production; ask for the account first.
-      if (production && this.localOwner.missing() && (action === 'approve' || action === 'reject'))
-        return this.localOwner.run('Production approval needs the owner account.', () => this.act(action, reason));
+      (production && (action === 'reject' || action === 'approve' && !run.approvalRequest)) || this.secrets.approvalGap(action).length) {
       if (!window.confirm(`${deployRunConfirmation(action, run, this.knownReleases())}${missingSecretsPrompt(this.secrets.approvalGap(action))}`)) return;
     }
     const project = this.projectName();

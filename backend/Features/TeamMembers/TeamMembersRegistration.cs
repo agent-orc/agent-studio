@@ -29,11 +29,14 @@ internal static partial class TeamMembersRegistration
         registrations.AddSingleton<IStudioDataValidator, TeamDefinitionValidator>();
         registrations.AddSingleton<TeamDefinitionReader>();
         registrations.AddTeamDecisions();
+        registrations.AddChronicler(publicDemoExecutionProfile, registrationOrder);
         registrations.AddSingleton<TeamChangeLog>();
+        registrations.AddSingleton<TeamHandover>();
         registrations.AddSingleton<TeamRetirements>();
         registrations.AddSingleton<TeamDefinitionEditor>();
         registrations.AddSingleton<HiringStore>();
         registrations.AddSingleton<PeoplePartner>();
+        registrations.AddSingleton<PeoplePartnerReviews>();
         registrations.AddSingleton<HiringTrials>();
         registrations.AddSingleton<TeamHiring>();
         registrations.AddSingleton<ChangeImpactService>();
@@ -55,12 +58,19 @@ internal static partial class TeamMembersRegistration
         registrations.AddSingleton<TeamMemberProposalLifecycle>();
         registrations.AddSingleton<TeamMemberReportStore>();
         registrations.AddSingleton<TeamMemberHistory>();
+        registrations.AddSingleton<AgentStudio.Deploy.IDeployResponsibleMembers, ReleaseManagerResponsibility>();
         registrations.AddSingleton<DepartmentSources>();
         registrations.AddSingleton<TeamMemberGoals>();
         registrations.AddSingleton<TeamMemberGoalDecisionStore>();
         registrations.AddSingleton<TeamMemberReportRatingStore>();
         registrations.AddSingleton<OpsPostureSnapshotStore>();
         registrations.AddSingleton<TeamMemberOccurrenceService>();
+        registrations.AddSingleton<DesignWalkHistory>();
+        if (!publicDemoExecutionProfile)
+        {
+            registrations.AddSingleton<DesignWalkCapture>();
+            registrationOrder.Add(1446, () => registrations.AddHostedService<DesignWalkWorker>());
+        }
         registrations.AddSingleton<TeamMemberSweepCoordinator>();
         registrations.AddSingleton<FleetDiagnosisGrounds>();
         registrations.AddSingleton<InstallationModelWatch>();

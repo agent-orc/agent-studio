@@ -76,6 +76,18 @@ const evaluation: TeamEvaluation = {
     ],
     recommendation: 'Save version 4 as template.', version: 'c58aa01', versionNumber: 4,
     authorInstanceId: 'prs_organisation', writtenAtUtc: date,
+    // AGT-4980: the section "Changes this month".
+    changes: {
+      total: 4,
+      kinds: [{ id: 'team-member', label: 'team member settings', count: 2 }, { id: 'prompt', label: 'prompt', count: 1 },
+        { id: 'team', label: 'team', count: 1 }],
+      outcomes: [{ id: 'better', label: 'Better', count: 1 }, { id: 'worse', label: 'Worse', count: 1 },
+        { id: 'measuring', label: 'Measuring', count: 2 }],
+      openReverts: [{ decisionId: 'DEC-AGT-412', question: 'Revert: Change team member settings prs_quality',
+        changeDecisionId: 'DEC-INST-88', addresseeKind: 'owner', addressee: 'human:owner' }],
+      notes: { available: true, written: 9, members: 3, kinds: [{ id: 'lesson', label: 'lesson', count: 6 },
+        { id: 'observation', label: 'observation', count: 3 }], summary: '3 of 5 team members wrote 9 notes, most of kind lesson.' },
+    },
   }],
   ledgerAvailable: true,
   computedAtUtc: '2026-12-13T09:00:00Z',
@@ -136,6 +148,11 @@ for (const [device, viewport] of [
     await expect(comparison.getByRole('row', { name: /Q9 Department status/ })).toContainText('Same');
     await expect(view.getByTestId('project-comparison').getByRole('row')).toHaveCount(3);
     await expect(view.getByRole('complementary', { name: 'Organisation assessment' })).toContainText('Save version 4 as template.');
+    const changes = view.getByTestId('month-changes');
+    await expect(changes.getByRole('heading', { name: 'Changes this month' })).toBeVisible();
+    await expect(changes).toContainText('Outcomes: Better 1, Worse 1, Measuring 2');
+    await expect(changes.getByRole('link', { name: 'Revert: Change team member settings prs_quality' })).toBeVisible();
+    await expect(changes).toContainText('3 of 5 team members wrote 9 notes');
     expect(await view.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
 
     mkdirSync(resultDir, { recursive: true });
@@ -147,6 +164,9 @@ for (const [device, viewport] of [
       await page.screenshot({ path: join(resultDir, `team-evaluation-${device}-${theme}.png`), animations: 'disabled' });
       await view.getByTestId('project-comparison').scrollIntoViewIfNeeded();
       await page.screenshot({ path: join(resultDir, `team-evaluation-${device}-${theme}-weekly-projects.png`), animations: 'disabled' });
+      await changes.scrollIntoViewIfNeeded();
+      await view.getByRole('complementary', { name: 'Organisation assessment' })
+        .screenshot({ path: join(resultDir, `changes-this-month-${device}-${theme}.png`), animations: 'disabled' });
     }
     await view.getByLabel('Compare against').selectOption('a1f0c3e');
     await expect(view.getByTestId('version-tally')).toHaveText(/than Version 2\./);

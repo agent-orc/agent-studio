@@ -279,3 +279,19 @@
     transition: none;
   }
 }
+
+
+.delivery-column__more {
+  min-height: 24px;
+  padding: var(--studio-spacing-1) var(--studio-spacing-2);
+  background: var(--studio-bg-surface);
+  color: var(--studio-fg);
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-radius-sm);
+  cursor: pointer;
+  font: inherit;
+}
+
+.delivery-column__more:hover {
+  background: var(--studio-bg-hover);
+}

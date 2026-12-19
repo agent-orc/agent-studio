@@ -1,15 +1,15 @@
-<div class="overview" data-testid="overview-tab">
+<div class="overview" [class.overview--inline-pipeline]="inlinePipeline() && section() === 'runs'" data-testid="overview-tab" [attr.data-section]="section()">
+  @if (section() === 'brief') {
   <app-overview-title-block
     [job]="job()"
     [promptMarkdown]="promptMarkdown()"
     [isRunning]="isRunning()"
     [nowMs]="now()"
-    (titleSaved)="titleSaved.emit()"
     (summarySaved)="referencesChanged.emit()"
     (referencesChanged)="referencesChanged.emit()" />
 
   <section class="ov-section studio-measure studio-measure--tabular" data-testid="overview-status">
-    <h3 class="ov-section__title">Status + Agent</h3>
+    <h3 class="ov-section__title">Status</h3>
     <div class="ov-grid ov-grid--definition">
       @if (job().lastActivity) {
       <div class="ov-row">
@@ -31,31 +31,6 @@
       }
 
       <app-steering-receipt-status />
-      <div class="ov-row ov-row--agent" data-testid="overview-agent">
-        <span class="ov-label">Agent</span>
-        <span class="ov-value ov-agent-combo">
-          <app-cli-model-selector
-            [cliType]="effectiveCliType()"
-            [model]="effectiveModel()"
-            [thinkingLevel]="effectiveThinkingLevel()"
-            [availableModels]="availableModels()" [betterCandidates]="job().betterCandidates ?? null"
-            [disabled]="isRunning() || agentConfigReadOnly()"
-            [disabledReason]="agentConfigReadOnly() ? 'Agent configuration is read-only after delivery. Re-open the task to change it.' : null"
-            triggerTestid="chat-compose-model" pickerTestidPrefix="chat-model-picker"
-            (commit)="agentConfigCommit.emit($event)" />
-          @if (effectiveCliType(); as ct) {
-            <span class="ov-agent-combo__cli"
-                  data-testid="overview-agent-cli"
-                  [cacTooltip]="'CLI: ' + cliTypeLabel(ct)">
-              {{ cliTypeLabel(ct) }}
-            </span>
-          } @else {
-            <span class="ov-dim">CLI not set</span>
-          }
-        </span>
-      </div>
-      <app-card-pin-mode [job]="job()" [model]="effectiveModel()" [disabled]="isRunning() || agentConfigReadOnly()" (saved)="referencesChanged.emit()" />
-
       @if (job().ownerClientId) {
       <div class="ov-row">
         <span class="ov-label">Owner</span>
@@ -74,11 +49,9 @@
     </div>
   </section>
 
-  <div class="studio-measure studio-measure--tabular">
-    @defer (on viewport) { <app-references-section [info]="job()" (changed)="referencesChanged.emit()" /> }
-    @placeholder { <div aria-hidden="true"></div> }
-  </div>
+  }
 
+  @if (section() === 'runs') {
   <!-- Pipeline steps, costs, and completion loop. -->
   <div class="ov-consumption studio-measure studio-measure--tabular-compact"
        data-testid="overview-consumption">
@@ -496,4 +469,5 @@
     @defer (on viewport) { <app-regression-radar variant="inline" [jobId]="job().id" [watchPath]="job().watchPath" /> }
     @placeholder { <div aria-hidden="true"></div> }
   </section>
+  }
 </div>

@@ -504,6 +504,7 @@ class HostAdapterTests(unittest.TestCase):
             def source_fixture(repo, commit, target):
                 import shutil
                 shutil.copytree(ROOT.parent / "agent-host", target / "deploy/agent-host")
+                shutil.copytree(ROOT.parent / "agy", target / "deploy/agy")
                 (target / "scripts").mkdir()
                 shutil.copy2(ROOT.parents[1] / "scripts/upgrade-agent-runner-deploy.sh", target / "scripts/upgrade-agent-runner-deploy.sh")
 
@@ -528,6 +529,8 @@ class HostAdapterTests(unittest.TestCase):
                 self.assertEqual(stream.extractfile("agent-host").read(), b"release contents")
                 self.assertIn("update-clis", stream.extractfile("deploy/agent-host/agent-runner-deploy").read().decode())
                 self.assertIn("visudo", stream.extractfile("scripts/upgrade-agent-runner-deploy.sh").read().decode())
+                self.assertEqual(stream.extractfile("deploy/agy/agy-release.json").read(),
+                                 (ROOT.parent / "agy/agy-release.json").read_bytes())
 
             release.write_bytes(b"changed after completion")
             with self.assertRaisesRegex(adapter.AdapterError, "no matching checksum"):
@@ -1053,7 +1056,10 @@ class HostAdapterTests(unittest.TestCase):
         repository = ROOT.parents[1]
         targets = json.loads((repository / "task-server/appsettings.json").read_text())["TaskServer"]
         codex, claude = targets["CodexCliTargetVersion"], targets["ClaudeCliTargetVersion"]
-        recipe = remote.review_dockerfile("old-base@sha256:" + "a" * 64, "b" * 40, "plan", "release", "now")
+        agy_dir = repository / "deploy/agy"
+        recipe = remote.review_dockerfile("old-base@sha256:" + "a" * 64, "b" * 40, "plan", "release", "now",
+                                          (agy_dir / "agy-release.json").read_text(),
+                                          (agy_dir / "install-image-cli.sh").read_text())
         self.assertIn(f"@openai/codex@{codex}", recipe)
         self.assertIn(f"@anthropic-ai/claude-code@{claude}", recipe)
         sudoers = (repository / "deploy/agent-host/sudoers.d/agent-runner").read_text()
@@ -1062,6 +1068,10 @@ class HostAdapterTests(unittest.TestCase):
     def test_review_build_stamps_the_release_identity_into_the_image(self):
         commit = "3d61e8b0c4ab" + "0" * 28
         base = "registry.example/review-base@sha256:" + "c" * 64
+        repository = ROOT.parents[1]
+        agy_dir = repository / "deploy/agy"
+        pin = json.loads((agy_dir / "agy-release.json").read_text())
+        installer = (agy_dir / "install-image-cli.sh").read_text()
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             release = root / "release"
@@ -1073,12 +1083,19 @@ class HostAdapterTests(unittest.TestCase):
             agent_sha = remote.digest(archive)
             host = {"id": "review", "role": "review", "reviewBaseImage": base,
                     "reviewImageRepository": "registry.example/review"}
-            config = {"artifactRegistry": "registry.example", "artifactBuilder": {
+            config = {"repository": str(repository), "artifactRegistry": "registry.example", "artifactBuilder": {
                 "address": "tcp://builder.example:1234", "ca": "/fixture/ca",
                 "certificate": "/fixture/cert", "key": "/fixture/key"}}
             seen = {}
 
             def fake_run(argv, cwd=None, env=None):
+                if argv[0] == "git":
+                    self.assertEqual(["git", "--no-replace-objects", "-C", str(repository), "show"], argv[:-1])
+                    self.assertEqual(commit, argv[-1].split(":")[0])
+                    return {
+                        f"{commit}:deploy/agy/agy-release.json": json.dumps(pin),
+                        f"{commit}:deploy/agy/install-image-cli.sh": installer,
+                    }[argv[-1]]
                 self.assertEqual("buildctl", argv[0])
                 self.assertIn("tcp://builder.example:1234", argv)
                 self.assertEqual("/fixture/cert", argv[argv.index("--tlscert") + 1])
@@ -1098,6 +1115,8 @@ class HostAdapterTests(unittest.TestCase):
                 self.assertEqual(result["planDigest"], adapter.build_review(*args)["planDigest"])
                 with patch.object(remote, "CODEX_CLI_VERSION", "0.166.0"):
                     self.assertNotEqual(result["planDigest"], adapter.build_review(*args)["planDigest"])
+                with patch.dict(pin["linux_amd64"], {"sha512": "0" * 128}):
+                    self.assertNotEqual(result["planDigest"], adapter.build_review(*args)["planDigest"])
         self.assertEqual(result["releaseId"], "20261109T101203Z-review-3d61e8b0c4ab")
         self.assertEqual(result["builtAt"], "2026-11-09T10:12:03Z")
         self.assertIn("RUNNER_RELEASE_ID=20261109T101203Z-review-3d61e8b0c4ab", dockerfile)
@@ -1105,6 +1124,12 @@ class HostAdapterTests(unittest.TestCase):
         self.assertIn("RUNNER_RELEASE_BUILT_AT=2026-11-09T10:12:03Z", dockerfile)
         self.assertIn(f"org.agent-studio.review-plan={result['planDigest']}", dockerfile)
         self.assertIn("npm install --global @openai/codex@0.177.4 @anthropic-ai/claude-code@2.1.332", dockerfile)
+        self.assertIn(f"ARG AGY_CLI_VERSION={pin['version']}\n", dockerfile)
+        self.assertIn("ENV AGY_CLI_DISABLE_AUTO_UPDATE=true\n", dockerfile)
+        self.assertIn(f"\n{json.dumps(pin)}\nAGY_RELEASE_PIN\n", dockerfile)
+        self.assertIn(f"\n{installer.rstrip()}\nAGY_INSTALLER\n", dockerfile)
+        self.assertIn("RUN sh /tmp/agy-install/install-image-cli.sh /tmp/agy-install/agy-release.json /usr/local/bin",
+                      dockerfile)
         self.assertIn("USER root\nRUN npm install", dockerfile)
         self.assertIn("USER agent\nCOPY", dockerfile)
 

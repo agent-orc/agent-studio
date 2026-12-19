@@ -84,7 +84,7 @@ public static class GoalEndpoints
     private static StudioUser? Person(HttpContext context, AccessSecurityStore security) =>
         AccessSecurityEndpoints.FindHuman(context, security, touch: false)?.User;
 
-    private static IResult Written(GoalWriteResult result, string projectName, ProjectDocsService docs)
+    internal static IResult Written(GoalWriteResult result, string projectName, ProjectDocsService docs)
     {
         if (result.Success)
         {

@@ -191,6 +191,24 @@ test('doc move and doc set use the current revision and report the new state', a
   assert.deepEqual([missing.code, missing.data.error], [EXIT.NOT_FOUND, 'not-found']);
 });
 
+test('doc delete removes a Draft at its current revision; a published Dossier exits with the conflict code 6', async t => {
+  const { run, routes, studio } = await fixture(t);
+  const created = await run(['doc', 'new', '--project', 'Demo', '--title', 'Chat draft']);
+  assert.equal(created.code, EXIT.OK, created.stderr);
+
+  const deleted = await run(['doc', 'delete', 'chat-draft', '--project', 'Demo'], { json: false });
+  assert.equal(deleted.code, EXIT.OK, deleted.stderr);
+  assert.match(deleted.stdout, /^Deleted draft DEMO-W\d+ chat-draft \(docs\/chat-draft\/index\.md\)\n$/);
+  const request = studio.requests.at(-1);
+  assert.deepEqual([request.method, request.path, request.query.expectedRevision],
+    ['DELETE', '/api/projects/Demo/dossiers/chat-draft', created.data.dossier.revision]);
+  assert.equal(routes.dossiers.has('Demo/chat-draft'), false);
+
+  const published = await run(['doc', 'delete', 'token-guide', '--project', 'Demo']);
+  assert.deepEqual([published.code, published.data.error], [EXIT.CONFLICT, 'not-draft']);
+  assert.equal(routes.dossiers.has('Demo/token-guide'), true);
+});
+
 test('doc list filters by project, kind, area, tag and status', async t => {
   const { run } = await fixture(t);
   const keys = async args => (await run(['doc', 'list', ...args])).data.dossiers.map(row => row.key);

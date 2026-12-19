@@ -714,12 +714,9 @@ batch verification is re-enabled, and its gate is retried.
   `/proc/pressure/io` when testing on the shared run host. Contention makes
   timeouts ambiguous (measured 27.11.2026: two full suites beside ten coding
   cards exhausted RAM and swap).
-- Run integration retries serially with a client timeout longer than the
-  merge gate, using the authorized direct server route if the edge timeout
-  is shorter. `POST /api/tasks/{key}/integration/retry` runs the gate inside
-  the request, so disconnecting can cancel the retry. An example budget from
-  06.12.2026 was about 90 minutes, with a 100-second edge timeout. A move to
-  Completed does not integrate a delivery (AGT-4699).
+- Submit integration retries through the [Operator API](../../system/contracts/operator-api.md#retry-integration).
+  Studio returns `202` with a replay ID and continues after the client disconnects.
+  Follow publication in the card timeline before moving the card to Completed.
 
 ## Open
 

@@ -1,0 +1,34 @@
+<sui-dialog [title]="continuing() ? 'Continue round' : 'Retry'"
+  [eyebrow]="row().key" [subtitle]="row().title" [closable]="!busy()"
+  (closeRequest)="cancel()" (backdropClick)="cancel()">
+  <form id="decision-round-form" (submit)="$event.preventDefault(); submit()">
+    @if (row().reason) { <p>{{ row().reason }}</p> }
+    <p>{{ effect() }}</p>
+    @if (continuing()) {
+      @if (base.hasValue()) {
+        @if (base.value().base; as result) {
+          <p>Round base <code>{{ result.ref }}</code> · <code>{{ result.sha.slice(0, 12) }}</code></p>
+        } @else {
+          <p>No result base recorded. The runner will use the current checkout.</p>
+        }
+      } @else if (base.error()) {
+        <p>Round base unavailable.</p>
+      } @else {
+        <p role="status">Checking round base…</p>
+      }
+      <label for="decision-round-instructions">Round instructions</label>
+      <textarea id="decision-round-instructions" rows="5" [value]="note()" [disabled]="busy()"
+        (input)="note.set($any($event.target).value)" required></textarea>
+    }
+    @if (error(); as message) { <p role="alert">{{ message }}</p> }
+    @if (!current()) { <p role="status">This card’s wait has changed. Close this form and check the queue.</p> }
+  </form>
+  <div footer class="round-actions">
+    <button class="btn" type="button" [disabled]="busy()" (click)="cancel()">Cancel</button>
+    <button class="btn btn--primary" type="submit" form="decision-round-form"
+      [appPendingButton]="busy()" pendingLabel="Sending…"
+      [disabled]="busy() || !current() || (continuing() && !note().trim())">
+      {{ continuing() ? 'Send round' : 'Confirm retry' }}
+    </button>
+  </div>
+</sui-dialog>

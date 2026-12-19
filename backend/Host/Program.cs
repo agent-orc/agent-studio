@@ -382,6 +382,7 @@ builder.Services.AddConcept();
 builder.Services.AddConfiguration();
 builder.Services.AddDeploy(builder.Environment, publicDemoExecutionProfile, registrationOrder);
 builder.Services.AddDesign();
+AgentStudio.Milestones.MilestonesRegistration.AddMilestones(builder.Services);
 builder.Services.AddDiagnostics(registrationOrder);
 builder.Services.AddDocs(underTestHost, publicDemoExecutionProfile, registrationOrder);
 builder.Services.AddSingleton<AgentStudio.FocusGraph.FocusGraphReader>();
@@ -513,6 +514,7 @@ if (builder.Environment.IsEnvironment("Test"))
 // Fail before accepting work if the installed mandatory rule catalogue is incomplete.
 _ = PromptRuleCatalogue.Default;
 var app = builder.Build();
+CliRegistration.WarnIfLegacyGeminiPathConfigured(app.Configuration, app.Logger);
 using var rootKeyLease = HostStartupConfiguration.AcquireRootKeyLease(app.Configuration, connectorProfile);
 // Test-host overrides and deployment configuration are final only after Build().
 // Reject a mistyped public-edge setting before the host accepts requests.

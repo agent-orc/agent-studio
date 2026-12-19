@@ -63,10 +63,12 @@ AgentStudio.DecisionRecords.StudioDecisionStore | Singleton | AgentStudio.Decisi
 AgentStudio.DecisionRecords.StudioVersionCapture | Singleton | AgentStudio.DecisionRecords.StudioVersionCapture
 AgentStudio.DecisionRecords.StudioVersionReader | Singleton | AgentStudio.DecisionRecords.StudioVersionReader
 AgentStudio.Deploy.CardPreviewService | Singleton | AgentStudio.Deploy.CardPreviewService
+AgentStudio.Deploy.DeployClassEvidence | Singleton | AgentStudio.Deploy.DeployClassEvidence
 AgentStudio.Deploy.DeployRecordStore | Singleton | AgentStudio.Deploy.DeployRecordStore
 AgentStudio.Deploy.DeploySecretReadiness | Singleton | AgentStudio.Deploy.DeploySecretReadiness
 AgentStudio.Deploy.DeployService | Singleton | AgentStudio.Deploy.DeployService
 AgentStudio.Deploy.DeployStore | Singleton | AgentStudio.Deploy.DeployStore
+AgentStudio.Deploy.IDeployResponsibleMembers | Singleton | AgentStudio.TeamMembers.ReleaseManagerResponsibility
 AgentStudio.Deploy.InstanceDeployService | Singleton | AgentStudio.Deploy.InstanceDeployService
 AgentStudio.Deploy.InstanceDeployStore | Singleton | AgentStudio.Deploy.InstanceDeployStore
 AgentStudio.Deploy.IntegrationReleaseService | Singleton | AgentStudio.Deploy.IntegrationReleaseService
@@ -77,6 +79,7 @@ AgentStudio.Deploy.ReleaseCandidateEvidence | Singleton | AgentStudio.Deploy.Rel
 AgentStudio.Deploy.ReleaseCandidateGate | Singleton | AgentStudio.Deploy.ReleaseCandidateGate
 AgentStudio.Deploy.ReleaseCardAttributionSource | Singleton | AgentStudio.Deploy.ReleaseCardAttributionSource
 AgentStudio.Deploy.ReleaseChangeIndex | Singleton | AgentStudio.Deploy.ReleaseChangeIndex
+AgentStudio.Deploy.ReleaseKnowledgeService | Singleton | AgentStudio.Deploy.ReleaseKnowledgeService
 AgentStudio.Deploy.ReleasePageService | Singleton | AgentStudio.Deploy.ReleasePageService
 AgentStudio.Deploy.RunHostDirectory | Singleton | AgentStudio.Deploy.RunHostDirectory
 AgentStudio.Deploy.RunbookService | Singleton | AgentStudio.Deploy.RunbookService
@@ -218,6 +221,7 @@ AgentStudio.Git.IntegrationWorktreeStartupLockSweep | Singleton | AgentStudio.Gi
 AgentStudio.Git.ManagedRepositoryMutationService | Singleton | AgentStudio.Git.ManagedRepositoryMutationService
 AgentStudio.Git.ProjectGitGraphService | Singleton | AgentStudio.Git.ProjectGitGraphService
 AgentStudio.Git.ProjectIntegrationViewService | Singleton | AgentStudio.Git.ProjectIntegrationViewService
+AgentStudio.Git.ServerCheckoutFollower | Singleton | AgentStudio.Git.ServerCheckoutFollower
 AgentStudio.GitHubApp.CredentialInventoryService | Singleton | AgentStudio.GitHubApp.CredentialInventoryService
 AgentStudio.GitHubApp.CredentialLifecycleMonitor | Singleton | factory -> AgentStudio.GitHubApp.CredentialLifecycleMonitor
 AgentStudio.GitHubApp.GitHubAppHostCredentialReadiness | Singleton | AgentStudio.GitHubApp.GitHubAppHostCredentialReadiness
@@ -304,6 +308,9 @@ AgentStudio.Management.StructureRuntimeSampler | Singleton | AgentStudio.Managem
 AgentStudio.Management.StructureSnapshotService | Singleton | AgentStudio.Management.StructureSnapshotService
 AgentStudio.Management.StudioBackupService | Singleton | AgentStudio.Management.StudioBackupService
 AgentStudio.Management.StudioSelfObserver | Singleton | AgentStudio.Management.StudioSelfObserver
+AgentStudio.Milestones.IMilestoneCardUsage | Singleton | AgentStudio.Milestones.MilestoneCardUsage
+AgentStudio.Milestones.MilestoneService | Singleton | AgentStudio.Milestones.MilestoneService
+AgentStudio.Milestones.MilestoneStore | Singleton | AgentStudio.Milestones.MilestoneStore
 AgentStudio.ModelRouting.BetterCandidateService | Singleton | AgentStudio.ModelRouting.BetterCandidateService
 AgentStudio.ModelRouting.IModelEconomyAdvisor | Singleton | AgentStudio.ModelRouting.CatalogueModelEconomyAdvisor
 AgentStudio.ModelRouting.IModelMigrationCatalogSource | Singleton | AgentStudio.ModelRouting.EmbeddedModelMigrationCatalogSource
@@ -346,6 +353,7 @@ AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentS
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Operator.OperatorIntegrationConflictHoldFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Operator.OperatorReviewHostDriftFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Operator.OperatorHostDiskFactSource
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Operator.OperatorServerCheckoutFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Tasks.ArchiveRequestFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource
@@ -482,6 +490,8 @@ AgentStudio.Review.CheckReviewProtocolCompatibilityHandler | Transient | AgentSt
 AgentStudio.Review.ClaimHostQuotaHandler | Transient | AgentStudio.Review.ClaimHostQuotaHandler
 AgentStudio.Review.CleanupReviewAttemptHandler | Transient | AgentStudio.Review.CleanupReviewAttemptHandler
 AgentStudio.Review.CodeReviewStepService | Singleton | AgentStudio.Review.CodeReviewStepService
+AgentStudio.Review.DesignReviewDecisions | Singleton | factory -> AgentStudio.Review.DesignReviewDecisions
+AgentStudio.Review.DesignVerdictRunner | Singleton | AgentStudio.Review.DesignVerdictRunner
 AgentStudio.Review.GetReviewAttemptHandler | Transient | AgentStudio.Review.GetReviewAttemptHandler
 AgentStudio.Review.GetReviewProtocolHandler | Transient | AgentStudio.Review.GetReviewProtocolHandler
 AgentStudio.Review.GetRunResultHandoffHandler | Transient | AgentStudio.Review.GetRunResultHandoffHandler
@@ -523,6 +533,13 @@ AgentStudio.Runner.BuildProfileValidationService | Singleton | AgentStudio.Runne
 AgentStudio.Runner.CardWritingGuide | Singleton | AgentStudio.Runner.CardWritingGuide
 AgentStudio.Runner.CauseBreakerHostedService | Singleton | AgentStudio.Runner.CauseBreakerHostedService
 AgentStudio.Runner.CauseBreakerService | Singleton | AgentStudio.Runner.CauseBreakerService
+AgentStudio.Runner.ChatActionService | Singleton | AgentStudio.Runner.ChatActionService
+AgentStudio.Runner.ChatActionStore | Singleton | AgentStudio.Runner.ChatActionStore
+AgentStudio.Runner.ChatConfigurationChanges | Singleton | AgentStudio.Runner.ChatConfigurationChanges
+AgentStudio.Runner.ChatMemberGrounds | Singleton | AgentStudio.Runner.ChatMemberGrounds
+AgentStudio.Runner.ChatMemberProposals | Singleton | factory -> AgentStudio.Runner.ChatMemberProposals
+AgentStudio.Runner.ChatRecipientResolver | Singleton | AgentStudio.Runner.ChatRecipientResolver
+AgentStudio.Runner.CodexAppServerChatRuntime | Singleton | AgentStudio.Runner.CodexAppServerChatRuntime
 AgentStudio.Runner.CodingYieldAdvisor | Singleton | AgentStudio.Runner.CodingYieldAdvisor
 AgentStudio.Runner.CompletedPushQueue | Singleton | AgentStudio.Runner.CompletedPushQueue
 AgentStudio.Runner.CompletionPendingWatchdog | Singleton | AgentStudio.Runner.CompletionPendingWatchdog
@@ -797,18 +814,29 @@ AgentStudio.Tasks.TaskTransitionService | Singleton | AgentStudio.Tasks.TaskTran
 AgentStudio.Tasks.TaskWatcherService | Singleton | AgentStudio.Tasks.TaskWatcherService
 AgentStudio.Tasks.TimelineLog | Singleton | AgentStudio.Tasks.TimelineLog
 AgentStudio.Tasks.TitleGenerationService | Singleton | AgentStudio.Tasks.TitleGenerationService
+AgentStudio.TeamMembers.ChangeComparisonCases | Singleton | AgentStudio.TeamMembers.ChangeComparisonCases
+AgentStudio.TeamMembers.ChangeComparisonService | Singleton | AgentStudio.TeamMembers.ChangeComparisonService
 AgentStudio.TeamMembers.ChangeEffectService | Singleton | AgentStudio.TeamMembers.ChangeEffectService
 AgentStudio.TeamMembers.ChangeImpactService | Singleton | AgentStudio.TeamMembers.ChangeImpactService
+AgentStudio.TeamMembers.Chronicler | Singleton | AgentStudio.TeamMembers.Chronicler
 AgentStudio.TeamMembers.DepartmentSources | Singleton | AgentStudio.TeamMembers.DepartmentSources
+AgentStudio.TeamMembers.DesignWalkCapture | Singleton | AgentStudio.TeamMembers.DesignWalkCapture
+AgentStudio.TeamMembers.DesignWalkHistory | Singleton | AgentStudio.TeamMembers.DesignWalkHistory
 AgentStudio.TeamMembers.FleetDiagnosisGrounds | Singleton | AgentStudio.TeamMembers.FleetDiagnosisGrounds
 AgentStudio.TeamMembers.FleetOperatorJournal | Singleton | AgentStudio.TeamMembers.FleetOperatorJournal
 AgentStudio.TeamMembers.FleetOperatorScope | Singleton | AgentStudio.TeamMembers.FleetOperatorScope
 AgentStudio.TeamMembers.HiringStore | Singleton | AgentStudio.TeamMembers.HiringStore
 AgentStudio.TeamMembers.HiringTrials | Singleton | AgentStudio.TeamMembers.HiringTrials
+AgentStudio.TeamMembers.IChangeComparisonModel | Singleton | AgentStudio.TeamMembers.CliChangeComparisonModel
+AgentStudio.TeamMembers.IChroniclerTeam | Singleton | AgentStudio.TeamMembers.ChroniclerTeam
+AgentStudio.TeamMembers.IChroniclerTriggerSource | Singleton | AgentStudio.TeamMembers.ChroniclerReleaseTriggers
+AgentStudio.TeamMembers.IChroniclerTriggerSource | Singleton | AgentStudio.TeamMembers.ChroniclerConceptTriggers
+AgentStudio.TeamMembers.IChroniclerTriggerSource | Singleton | AgentStudio.TeamMembers.ChroniclerGoalTriggers
 AgentStudio.TeamMembers.IFleetOperatorFacts | Singleton | AgentStudio.TeamMembers.FleetOperatorFacts
 AgentStudio.TeamMembers.ILineGuardianClassifier | Singleton | AgentStudio.TeamMembers.LineGuardianClassifier
 AgentStudio.TeamMembers.ISteeringProjectRevision | Singleton | AgentStudio.TeamMembers.GitSteeringProjectRevision
 AgentStudio.TeamMembers.ISteeringRevisionHistory | Singleton | AgentStudio.TeamMembers.GitSteeringRevisionHistory
+AgentStudio.TeamMembers.ITeamChatDecisionCoordinator | Singleton | factory -> AgentStudio.TeamMembers.ITeamChatDecisionCoordinator
 AgentStudio.TeamMembers.InstallationAssignmentFacts | Singleton | AgentStudio.TeamMembers.InstallationAssignmentFacts
 AgentStudio.TeamMembers.InstallationAssignmentModel | Singleton | AgentStudio.TeamMembers.InstallationAssignmentModel
 AgentStudio.TeamMembers.InstallationAssignments | Singleton | AgentStudio.TeamMembers.InstallationAssignments
@@ -825,8 +853,10 @@ AgentStudio.TeamMembers.LineGuardianStore | Singleton | factory -> AgentStudio.T
 AgentStudio.TeamMembers.ModelWatchInventory | Singleton | AgentStudio.TeamMembers.ModelWatchInventory
 AgentStudio.TeamMembers.ModelWatchSources | Singleton | AgentStudio.TeamMembers.ModelWatchSources
 AgentStudio.TeamMembers.OpsPostureSnapshotStore | Singleton | AgentStudio.TeamMembers.OpsPostureSnapshotStore
+AgentStudio.TeamMembers.OrganisationChangeWatch | Singleton | AgentStudio.TeamMembers.OrganisationChangeWatch
 AgentStudio.TeamMembers.OrganisationDepartment | Singleton | AgentStudio.TeamMembers.OrganisationDepartment
 AgentStudio.TeamMembers.PeoplePartner | Singleton | AgentStudio.TeamMembers.PeoplePartner
+AgentStudio.TeamMembers.PeoplePartnerReviews | Singleton | AgentStudio.TeamMembers.PeoplePartnerReviews
 AgentStudio.TeamMembers.SteeringCaseCards | Singleton | AgentStudio.TeamMembers.SteeringCaseCards
 AgentStudio.TeamMembers.SteeringCaseLedger | Singleton | AgentStudio.TeamMembers.SteeringCaseLedger
 AgentStudio.TeamMembers.SteeringEvidence | Singleton | AgentStudio.TeamMembers.SteeringEvidence
@@ -837,6 +867,7 @@ AgentStudio.TeamMembers.TeamDecisionCoordinator | Singleton | factory -> AgentSt
 AgentStudio.TeamMembers.TeamDefinitionEditor | Singleton | AgentStudio.TeamMembers.TeamDefinitionEditor
 AgentStudio.TeamMembers.TeamDefinitionReader | Singleton | AgentStudio.TeamMembers.TeamDefinitionReader
 AgentStudio.TeamMembers.TeamEvaluationService | Singleton | AgentStudio.TeamMembers.TeamEvaluationService
+AgentStudio.TeamMembers.TeamHandover | Singleton | AgentStudio.TeamMembers.TeamHandover
 AgentStudio.TeamMembers.TeamHiring | Singleton | AgentStudio.TeamMembers.TeamHiring
 AgentStudio.TeamMembers.TeamMemberActivationStore | Singleton | AgentStudio.TeamMembers.TeamMemberActivationStore
 AgentStudio.TeamMembers.TeamMemberCatalogue | Singleton | factory -> AgentStudio.TeamMembers.TeamMemberCatalogue
@@ -1001,6 +1032,7 @@ Microsoft.Extensions.Hosting.IHostEnvironment | Singleton | Microsoft.Extensions
 Microsoft.Extensions.Hosting.IHostLifetime | Singleton | Microsoft.Extensions.Hosting.Internal.ConsoleLifetime
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Dispatch.DispatchLeaseScheduler
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Dispatch.DispatchForecastService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Review.DesignReviewDecisions
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Runner.MonolithOrchestrationRecoveryService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Runner.OrchestrationEngineReadinessService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Runner.EngineApplierCanaryService
@@ -1089,6 +1121,7 @@ Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Runner.Int
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Tasks.BriefCheckService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Integration.RuntimeCompatibilityStartupCheck
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Git.GitInventoryRefreshHostedService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Git.ServerCheckoutFollower
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Git.GitStateIndexService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Git.GitMaintenanceService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.QualityStudio.QualityStudioRegistrationReconciler
@@ -1121,6 +1154,8 @@ Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMember
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.StudioData.StudioProjectDataWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.OrganisationWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.ChangeEffectWorker
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.ChroniclerWorker
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.DesignWalkWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Watcher.StallInterventionHostedService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Runner.OrphanReaperHostedService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Cli.CleanContextRetentionHostedService

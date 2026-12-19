@@ -1,28 +1,37 @@
-import { FocusGraphComponent } from '../focus-graph/focus-graph.component';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { BreakpointObserver } from '@angular/cdk/layout';
+import { FocusGraphComponent } from '../focus-graph';
 import { UpdateVersionBadgeComponent } from '../update';
+import { DossierCatalogueService } from '../../services/dossier-catalogue.service';
 import { UpdateClientService } from '../../services/update.service';
 import {
   ChangeDetectionStrategy,
   Component,
   ElementRef,
   HostListener,
+  Injector,
   ViewEncapsulation,
+  afterNextRender,
   computed,
   effect,
   inject,
   input,
   output,
   signal,
+  type TemplateRef,
   Type,
   untracked,
   viewChild,
 } from '@angular/core';
-import { NgComponentOutlet } from '@angular/common';
+import { NgComponentOutlet, NgTemplateOutlet } from '@angular/common';
 import { StudioHeaderCockpit } from './studio-shell.header-cockpit';
 import type { TaskInfo, RegistryWorkspaceListItem, RegistryProjectSummary, WatchPathEntry, RegistryProjectUrl } from '../../models/task.model';
 import type { WorkbenchListItem } from '../../models/project-docs.model';
-import { forkJoin } from 'rxjs';
+import { forkJoin, map } from 'rxjs';
 import { TaskService } from '../../services/task.service';
+import { CountBadgeComponent } from '@studio/ui/components/count-badge/count-badge.component';
+import { laneName } from '../../models/lane-presentation';
+import { TaskState } from '../../models/task.model';
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
 import { PaneTabsComponent, type PaneTabDef } from '@studio/ui/components/pane-tabs/pane-tabs.component';
 import { StudioWelcomeComponent } from './components/studio-welcome/studio-welcome.component';
@@ -44,6 +53,8 @@ import { UiPreferencesService } from '../../core/workspace/ui-preferences.servic
 import { WorkspaceManagerService } from '../../core/workspace/workspace-manager.service';
 import { WorkspaceOverlaysService } from '../../core/workspace/workspace-overlays.service';
 import { ProjectLookupService } from '../../services/project-lookup.service';
+import { WorkspaceScopeService } from '../../services/workspace-scope.service';
+import { sameProjects } from '../../core/workspace/per-project-reads';
 import { ThemeService } from './services/theme.service';
 import { ExplorerWorkspaceTreeComponent } from './components/explorer-workspace-tree/explorer-workspace-tree.component';
 import {
@@ -53,14 +64,17 @@ import {
 } from './studio-shell.auto-pickup';
 import { MenuComponent, MenuItem, MenuItemClickEvent } from '@studio/ui/components/menu/index';
 import { TooltipDirective } from 'coding-agent-chat/shared';
-import { buildProjectPickerItems } from './studio-shell.menu-builders';
+import { buildProjectPickerItems, projectPickerLabel } from './studio-shell.menu-builders';
 import { StudioTabStateService } from '../../core/navigation/studio-tab-state.service';
 import { ProjectHubUrlService } from './services/project-hub-url.service';
+import { StudioNavIconComponent } from './components/studio-nav-icon/studio-nav-icon';
+import { OfflineBannerComponent } from '../../components/offline-banner/offline-banner.component';
 import { StudioPanelStateService } from '../../core/navigation/studio-panel-state.service';
 import { ExplorerWorkbenchStateService } from './services/explorer-workbench-state.service';
 import type { ProjectSidebarRow } from './studio-shell.project-rows';
 import { activeRegistryWorkspaces, archivedTabProject, visibleProjectRows } from './studio-shell.archive-state';
-import type { MagazineTab, StudioTab } from '../../core/navigation/studio-tab';
+import type { MagazineTab, RunPageTab, StudioTab } from '../../core/navigation/studio-tab';
+import { studioProjectSlug } from '../../core/navigation/studio-project-slug.util';
 import { teamTabLabel } from './studio-shell.tab-labels';
 import { taskIdFromKey, titleFromDocumentPath, truncateTabTitle } from './studio-shell.tab-labels';
 import { requestErrorMessage } from './studio-shell.request-error';
@@ -68,10 +82,16 @@ import { ALL_PROJECTS_BOARD_NAME, taskTabProjectScope } from '../../core/navigat
 import { GlobalSearchComponent } from './components/global-search/global-search.component';
 import { StudioKeyboardEntryComponent } from './components/studio-keyboard-entry/studio-keyboard-entry.component';
 import { OrchestratorFeedStore } from '../orchestrator';
-import { ChatSessionsPanelComponent } from '../orchestrator/lazy';
-import { OperatorAttentionService } from '../operator-attention';
+import { ChatSessionsPanelComponent, ChatViewComponent } from '../orchestrator/lazy';
+import { OperatorAttentionService, R3CountsService } from '../operator-attention';
 import { DecisionRecordViewComponent } from '../decision-records/decision-record-view/decision-record-view.component';
-import { DecisionDeskComponent } from '../operator-attention/lazy';
+import { DecisionsAreaComponent } from '../operator-attention/lazy';
+import { WorkOverviewComponent, WorkProjectsComponent } from '../work-area';
+import { RunAreaComponent } from '../run-area';
+import { MilestoneDigestStore, ProgressStoryComponent } from '../progress-story';
+import { WorkspaceJourneysComponent } from '../project-cycle-time';
+import { WorkspaceWikiComponent } from './components/workspace-wiki/workspace-wiki.component';
+import { FilterSelectComponent } from '../../components/filter-select/filter-select.component';
 import { UsageDetailSurfaceComponent } from '../usage-cockpit/lazy';
 import { WorkspaceQuotaBannerComponent } from '../quota';
 import { AccountControlComponent, ProjectDragDropService } from '../shell';
@@ -83,12 +103,16 @@ import { DevelopStateIndicatorComponent } from './components/develop-state-indic
 import { ElevationControlComponent } from './components/elevation-control/elevation-control';
 import { AttentionControlComponent } from './components/attention-control/attention-control';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { sumSentence, summarizeOpenWork } from '../../models/work-lanes';
+import { sidebarCounts } from './services/sidebar-counts';
+import { StyleSystemComponent } from './components/style-system/style-system.component';
 import { StudioSidebarComponent, type StudioNavCount } from './components/studio-sidebar/studio-sidebar';
-import { resolveStudioNav, studioNavItem, type StudioNavItemId, type StudioNavTarget } from './studio-nav.model';
+import { resolveStudioNav, studioNavItem, workspaceSettingsPageTitle, type StudioNavItemId, type StudioNavTarget } from './studio-nav.model';
+import { withRouteSegment } from '../../core/navigation/url-hash.util';
 import { OrchestratorPanelStateService } from '../orchestrator';
 import type { WorkspaceSettingsSection } from '../../core/workspace/workspace-overlays.service';
 import type { MagazineChild } from '../magazine/magazine-view/magazine-view';
-import { normalizeStorage } from './studio-shell.utils';
+import { buildExplorerWorkspaceGroups } from './components/explorer-workspace-tree/explorer-workspace-groups';
 /**
  * Top-level Studio shell from prototype Increment 3 (AGT-5019): sidebar with
  * the groups Work, Context, Run and Administration, header, view bar and the
@@ -102,7 +126,7 @@ import { normalizeStorage } from './studio-shell.utils';
 @Component({
   selector: 'app-studio-shell',
   standalone: true,
-  imports: [NgComponentOutlet, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, ExplorerWorkspaceTreeComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionDeskComponent, DecisionRecordViewComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent],
+  imports: [CountBadgeComponent, NgComponentOutlet, NgTemplateOutlet, ChatViewComponent, StyleSystemComponent, OfflineBannerComponent, StudioNavIconComponent, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, ExplorerWorkspaceTreeComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionsAreaComponent, WorkOverviewComponent, WorkProjectsComponent, ProgressStoryComponent, WorkspaceJourneysComponent, WorkspaceWikiComponent, FilterSelectComponent, RunAreaComponent, DecisionRecordViewComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   templateUrl: './studio-shell.component.html',
@@ -120,7 +144,14 @@ export class StudioShellComponent {
    * it keep their job-derived behaviour.
    */
   readonly knownProjectNames = input<readonly string[]>([]);
+  readonly runSecurityContent = input<TemplateRef<unknown> | null>(null);
+  readonly runInfrastructureContent = input<TemplateRef<unknown> | null>(null);
   readonly openTaskProjectName = input<string | null>(null);
+  /**
+   * AGT-5021: the open task renders its own header (key, title, way back).
+   * While the task is still loading or failed to load, the view bar names it.
+   */
+  readonly taskHeaderShown = input(false);
   readonly pickupModes = input<Readonly<Record<string, ProjectPickupMode>>>({});
 
   /** Backend WatchPaths feeding the rename-stable `projectStorageByName` join
@@ -143,9 +174,13 @@ export class StudioShellComponent {
   private readonly workspaceManager = inject(WorkspaceManagerService);
   private readonly workspaceOverlays = inject(WorkspaceOverlaysService);
   private readonly projectLookup = inject(ProjectLookupService);
+  protected readonly r3 = inject(R3CountsService);
   private readonly operatorAttention = inject(OperatorAttentionService);
+  private readonly milestoneDigest = inject(MilestoneDigestStore);
   readonly attentionControl = viewChild<AttentionControlComponent>('attentionControl');
-  readonly decisionDesk = viewChild<DecisionDeskComponent>('decisionDesk');
+  private readonly decisionsArea = viewChild<DecisionsAreaComponent>('decisionsArea');
+  readonly activeDesk = computed(() => this.decisionsArea()?.desk() ?? null);
+  protected readonly allProjectsBoardName = ALL_PROJECTS_BOARD_NAME;
   private readonly themeService = inject(ThemeService);
   readonly orchestratorFeed = inject(OrchestratorFeedStore);
   private readonly authSession = inject(AuthSessionState);
@@ -170,7 +205,12 @@ export class StudioShellComponent {
     return [];
   }
   readonly activeTab = this.tabState.activeTab;
+  readonly goalsViewActive = computed(() => {
+    const tab = this.activeTab();
+    return tab?.kind === 'team' && /^goals(?::.+)?$/.test(tab.teamMemberId ?? '');
+  });
   readonly structureComponent = signal<Type<unknown> | null>(null);
+
   readonly magazineComponent = signal<Type<unknown> | null>(null);
   readonly teamComponent = signal<Type<unknown> | null>(null);
   private readonly teamLoader = effect(() => { if (this.activeTab()?.kind === 'team' && !this.teamComponent()) void import('../team-member-team/team-member-team-view/team-member-team-view').then(m => this.teamComponent.set(m.TeamMemberTeamViewComponent)); });
@@ -195,6 +235,12 @@ export class StudioShellComponent {
   }
 
   readonly globalSearchOpen = signal(false);
+  private readonly breakpoints = inject(BreakpointObserver);
+  readonly compactHeader = toSignal(
+    this.breakpoints.observe('(width < 768px)').pipe(map(state => state.matches)),
+    { requireSync: true },
+  );
+  readonly headerMoreOpen = signal(false);
   /**
    * Which project-directory rows are expanded (showing Board / Project
    * Deck / Activity sub-items). Persists across reloads so the user's
@@ -254,12 +300,29 @@ export class StudioShellComponent {
 
   /** Project picker dropdown open state. */
   readonly pickerOpen = signal(false);
+  readonly workspacePickerOpen = signal(false);
 
   togglePickerMenu(ev: Event): void {
+    this.headerMoreOpen.set(false);
+    this.workspacePickerOpen.set(false);
     ev.stopPropagation();
     this.pickerOpen.update(v => !v);
   }
   closePickerMenu(): void { this.pickerOpen.set(false); }
+
+  toggleWorkspacePicker(ev: Event): void {
+    ev.stopPropagation();
+    this.closePickerMenu();
+    this.workspacePickerOpen.update(open => !open);
+  }
+
+  pickWorkspace(workspaceId: string): void {
+    this.workspacePickerOpen.set(false);
+    this.workspaceScope.select(workspaceId);
+    if (workspaceId && this.activeProjectName() && this.projectWorkspaceId() !== workspaceId) {
+      this.pickProject(null);
+    }
+  }
 
   /**
    * Centralised click handler for project-picker entries. `name === null`
@@ -269,9 +332,15 @@ export class StudioShellComponent {
    */
   pickProject(name: string | null, openHub = false): void {
     this.closePickerMenu();
+    const active = this.activeTab();
+    // AGT-5022: on Instructions the picker chooses the project the instructions are shown for.
+    if (active?.kind === 'workspace-settings' && this.workspaceOverlays.section() === 'prompts' && !openHub) {
+      this.openInstructions(name);
+      return;
+    }
+    if (!openHub && this.openProjectView(active, name)) return;
     if (name === null) { this.openBoard('__all__'); return; }
     if (openHub) { this.openHub(name); return; }
-    const active = this.activeTab();
     if (active?.kind === 'hub') {
       this.tabState.open({ kind: 'hub', projectName: name, section: active.section });
       return;
@@ -279,9 +348,29 @@ export class StudioShellComponent {
     this.openBoard(name);
   }
 
+  /**
+   * AGT-5116: on Goals, Insights, Wiki and Progress & Story the picker keeps
+   * the view; All projects opens its workspace-wide form. False on other views.
+   */
+  private openProjectView(active: StudioTab | null, name: string | null): boolean {
+    const view = active?.kind === 'team' && /^goals(?::.+)?$/.test(active.teamMemberId ?? '') ? 'goals'
+      : active?.kind === 'welcome' && (active.page === 'progress' || active.page === 'insights' || active.page === 'wiki') ? active.page
+      : active?.kind === 'hub' && (active.section === 'cycle-time' || active.section === 'wiki') ? (active.section === 'wiki' ? 'wiki' : 'insights')
+      : null;
+    if (!view) return false;
+    if (view === 'progress') this.openProgress(name);
+    else if (view === 'goals') this.openGoals(name);
+    else if (view === 'wiki') this.tabState.open(name ? { kind: 'hub', projectName: name, section: 'wiki' } : { kind: 'welcome', page: 'wiki' });
+    else this.tabState.open(name ? { kind: 'hub', projectName: name, section: 'cycle-time' } : { kind: 'welcome', page: 'insights' });
+    return true;
+  }
+
   /** Closes the picker when the user clicks anywhere else in the document. */
   @HostListener('document:click')
-  onDocumentClick(): void { this.closePickerMenu(); }
+  onDocumentClick(): void {
+    this.workspacePickerOpen.set(false);
+    this.closePickerMenu();
+  }
 
   /**
    * Active project for the picker — derived from the active tab / board.
@@ -312,14 +401,6 @@ export class StudioShellComponent {
     if (!name) return 0;
     return this.projectRows().find(r => r.name === name)?.totalJobs ?? 0;
   });
-
-  activeProjectPickerLabel(): string {
-    return this.activeProjectName() ?? 'All projects';
-  }
-
-  readonly totalProjectJobs = computed<number>(() =>
-    this.projectRows().reduce((sum, r) => sum + r.totalJobs, 0)
-  );
 
   autoModeFor(name: string): string {
     return projectRunnerMode(name, this.pickupModes(), this.jobService.runnerStatus().projects);
@@ -460,24 +541,49 @@ export class StudioShellComponent {
   readonly globalSearchTasks = computed(() => flattenGrouped(this.grouped()));
 
   /**
-   * Concrete workspace shown in the titlebar breadcrumb. The breadcrumb no
-   * longer exposes the generic create-workspace affordance or the active tab
-   * kind; the project picker beside it carries the current project and runner
-   * status.
+   * Share the Explorer's registry membership and rename-stable row identities.
+   * A project URL takes precedence over a workspace selection. Unscoped pages
+   * keep the last selection so the picker can be used from any view.
    */
-  readonly activeWorkspaceName = computed<string | null>(() => {
-    const projectName = this.currentProjectName();
-    if (!projectName) return null;
-    const storage = this.projectStorageByName().get(projectName);
-    const normalizedStorage = storage ? normalizeStorage(storage) : null;
-    for (const ws of this.registryWorkspaces()) {
-      const matched = ws.projects.some(p =>
-        p.displayName === projectName ||
-        (!!normalizedStorage && normalizeStorage(p.storageLocation) === normalizedStorage)
-      );
-      if (matched) return ws.displayName;
+  private readonly pickerGroups = computed(() => buildExplorerWorkspaceGroups(
+    this.projectRows(), this.registryWorkspaces(), this.registryProjects(),
+    this.projectStorageByName(), this.activeProjectName(),
+  ));
+  private readonly pickerProjects = computed(() => this.pickerGroups().flatMap(group => group.projects));
+  readonly pickerProject = computed(() => this.pickerProjects().find(project => project.name === this.activeProjectName()));
+  readonly projectWorkspaceId = computed(() => this.pickerProject()?.workspaceId ?? null);
+  readonly activeProjectPickerLabel = computed(() => {
+    const project = this.pickerProject();
+    return project ? projectPickerLabel(project) : this.activeProjectName() ?? 'All projects';
+  });
+  private readonly workspaceScope = inject(WorkspaceScopeService);
+  /** A project URL shows its own workspace; other pages show the chosen scope (AGT-5115). */
+  readonly workspaceScopeId = computed<string>(() => {
+    if (this.activeProjectName()) {
+      const workspaceId = this.projectWorkspaceId();
+      return this.registryWorkspaces().find(workspace => workspace.id === workspaceId)?.id ?? '';
     }
-    return null;
+    return this.workspaceScope.workspaceId();
+  });
+  /** Opening a project of another workspace makes that workspace the scope of the views. */
+  private readonly followProjectWorkspace = effect(() => {
+    const workspaceId = this.projectWorkspaceId();
+    if (workspaceId && this.registryWorkspaces().some(workspace => workspace.id === workspaceId)
+      && untracked(() => this.workspaceScope.workspaceId()) !== workspaceId) {
+      untracked(() => this.workspaceScope.select(workspaceId));
+    }
+  });
+  readonly activeWorkspaceName = computed(() =>
+    this.registryWorkspaces().find(workspace => workspace.id === this.workspaceScopeId())?.displayName ?? 'All workspaces'
+  );
+  readonly workspacePickerItems = computed<readonly MenuItem[]>(() => {
+    const scope = this.workspaceScopeId();
+    return [
+      ...this.registryWorkspaces().map(workspace => ({
+        kind: 'row' as const, id: workspace.id, label: workspace.displayName, active: workspace.id === scope,
+      })),
+      { kind: 'row', id: '__all__', label: 'All workspaces', active: !scope },
+    ];
   });
 
   /** Picker and Explorer rows include known projects with no open tasks,
@@ -534,7 +640,30 @@ export class StudioShellComponent {
       return taskTabProjectScope(tab, key => this.findJob(key)?.projectName) ?? null;
     }
     if (tab.kind === 'activity') return this.findJob(tab.taskKey)?.projectName ?? null;
+    if (tab.kind === 'workspace-settings' && this.workspaceOverlays.section() === 'prompts') {
+      // AGT-5022: the Instructions page carries the picked project in its route.
+      const slug = this.workspaceOverlays.instructionsProject();
+      return slug ? this.knownProjectNames().find(name => studioProjectSlug(name) === slug) ?? null : null;
+    }
+    if (tab.kind === 'welcome' && tab.page === 'progress') return tab.projectName ?? null;
     return null;
+  });
+
+  /**
+   * AGT-5026: the Progress & Story digest and its sidebar badge follow the
+   * scoped project. With All projects (`#/progress`) they cover every project
+   * of the header workspace (AGT-5116). Owner and operator sessions only; the
+   * item is theirs.
+   */
+  private readonly milestoneProjectFx = effect(() => {
+    const operator = this.headerCockpit.shellAccess.operator();
+    const project = this.activeProjectName();
+    const projects = this.workspaceScope.projects().map(entry => entry.displayName);
+    untracked(() => {
+      if (!operator) this.milestoneDigest.setProject(null);
+      else if (project) this.milestoneDigest.setProject(project);
+      else this.milestoneDigest.setWorkspace(projects);
+    });
   });
 
   private readonly feedSeenFx = effect(() => {
@@ -697,12 +826,18 @@ export class StudioShellComponent {
     });
   }
 
-  readonly projectPickerItems = computed<readonly MenuItem[]>(() => buildProjectPickerItems({
-    rows: this.projectRows(),
-    totalProjectJobs: this.totalProjectJobs(),
-    allProjectsActive: this.activeBoardProject() === null && this.activeTab()?.kind === 'board',
-    activeTabKind: this.activeTab()?.kind,
-  }));
+  readonly projectPickerItems = computed<readonly MenuItem[]>(() => {
+    const projects = this.pickerProjects();
+    const scope = this.compactHeader() ? '' : this.workspaceScopeId();
+    const rows = scope ? projects.filter(project => project.workspaceId === scope) : projects;
+    return buildProjectPickerItems({
+      rows,
+      totalProjectJobs: rows.reduce((sum, project) => sum + project.totalJobs, 0),
+      allProjectsActive: this.activeBoardProject() === null && this.activeTab()?.kind === 'board',
+      activeTabKind: this.activeTab()?.kind,
+      activeProjectId: this.pickerProject()?.projectId ?? null,
+    });
+  });
   onProjectPickerItemClick(ev: MenuItemClickEvent): void {
     this.pickProject(ev.id === '__all__' ? null : ev.id);
   }
@@ -710,6 +845,21 @@ export class StudioShellComponent {
   // ---- Increment 3 sidebar navigation (AGT-5019) ----------------------
 
   readonly chatOpen = this.chatPanel.open;
+  private readonly chatDockView = computed(() => {
+    const key = this.tabState.activeKey();
+    return this.activeTab()?.kind === 'workspace-settings' ? `${key}:${this.workspaceOverlays.section()}` : key;
+  });
+  private readonly closeChatDockOnNavigation = effect(() => {
+    this.chatDockView();
+    untracked(() => {
+      if (this.chatOpen()) this.chatPanel.setOpen(false);
+    });
+  });
+  readonly chatView = viewChild<ChatViewComponent>('chatView');
+  readonly chatVisible = computed(() => {
+    const tab = this.activeTab();
+    return tab?.kind === 'welcome' && tab.page === 'chat' && !this.productWithoutProject();
+  });
   /** Sidebar item and view tab that own the active view. */
   readonly navLocation = computed(() => {
     const tab = this.activeTab();
@@ -719,32 +869,104 @@ export class StudioShellComponent {
   readonly activeNavItem = computed(() => studioNavItem(this.navLocation().item));
   readonly areaViews = computed<readonly PaneTabDef[]>(() => this.activeNavItem().operatorOnly && !this.headerCockpit.shellAccess.operator()
     ? []
-    : this.activeNavItem().views.map(view => ({ id: view.id, label: view.label, testid: `studio-view-tab-${view.id}` })));
-  /** Decisions shows the Needs you count: the same rows as the Decision desk (R3), tinted only when nonzero (R4). */
-  readonly navCounts = computed<Partial<Record<StudioNavItemId, StudioNavCount>>>(() => {
-    if (!this.headerCockpit.shellAccess.operator()) return {};
-    const count = this.operatorAttention.count();
-    return count > 0 ? { decisions: { value: count, acute: true } } : {};
+    : this.activeNavItem().views.map(view => ({ id: view.id, label: view.label, testid: `studio-view-tab-${view.id}`,
+      badge: this.activeNavItem().id === 'decisions'
+        ? this.decisionViewCount(view.id) : undefined })));
+
+  private decisionViewCount(view: string): number | undefined {
+    if (view === 'needs') return this.r3.counts().decisionsTotal;
+    if (view === 'log' || view === 'changes') return this.decisionsArea()?.tabCounts()[view];
+    return undefined;
+  }
+
+  protected readonly decisionLaneSum = computed(() => {
+    const { escalatedCount, humanReviewCount } = this.r3.counts();
+    return sumSentence([
+      { label: laneName(TaskState.Escalated), value: escalatedCount },
+      { label: laneName(TaskState.HumanReview), value: humanReviewCount },
+    ]);
   });
+  readonly styleSystemVisible = computed(() => this.navLocation().item === 'style-system'
+    && this.headerCockpit.shellAccess.operator());
+  private readonly catalogueCounts = sidebarCounts({
+    available: computed(() => !this.productWithoutProject()),
+    operator: this.headerCockpit.shellAccess.operator,
+    project: this.activeProjectName,
+    goalsProjects: computed(() => this.navGoalsProjects(), { equal: sameProjects }),
+    item: computed(() => this.navLocation().item),
+  });
+  private readonly dossierCatalogue = inject(DossierCatalogueService);
+  private readonly loadDocumentCounts = effect(() => {
+    if (!this.productWithoutProject()) untracked(() => this.dossierCatalogue.ensureLoaded().subscribe());
+  });
+
+  /**
+   * Decisions shows the Needs you count: the same rows as the Decision desk (R3), tinted only when nonzero (R4).
+   * Progress & Story shows the scoped project's unread milestones, never tinted: reading them blocks nothing.
+   */
+  readonly navCounts = computed<Partial<Record<StudioNavItemId, StudioNavCount>>>(() => {
+    const counts: Partial<Record<StudioNavItemId, StudioNavCount>> = {};
+    if (!this.productWithoutProject()) {
+      const project = this.activeProjectName();
+      counts.taskboard = { value: summarizeOpenWork(project ? this.grouped() : this.workspaceScope.grouped(), project).total, acute: false };
+      const catalogues = {
+        documents: this.r3.counts().activeDocsCount,
+        goals: this.catalogueCounts.goals(),
+        instructions: this.catalogueCounts.instructions(),
+      } as const;
+      for (const id of ['documents', 'goals', 'instructions'] as const) {
+        const value = catalogues[id];
+        if (value !== undefined) counts[id] = { value, acute: false };
+      }
+    }
+    if (!this.headerCockpit.shellAccess.operator()) return counts;
+    const count = this.r3.counts().decisionsTotal;
+    counts.decisions = { value: count, acute: count > 0 };
+    const unread = this.milestoneDigest.unreadCount();
+    if (unread > 0) counts.progress = { value: unread, acute: false };
+    return counts;
+  });
+  /** The start page before any view is open, and the product session without a project. */
   readonly welcomeVisible = computed(() => {
     const tab = this.activeTab();
-    return tab === null || (tab.kind === 'welcome' && !tab.page)
+    return tab === null
       || (this.productWithoutProject() && tab.kind !== 'decision-desk' && tab.kind !== 'decision-record');
   });
+  /** AGT-5026: Progress & Story, a page of the Work group. */
+  readonly progressVisible = computed(() => {
+    const tab = this.activeTab();
+    return tab?.kind === 'welcome' && tab.page === 'progress' && !this.productWithoutProject();
+  });
+  /** AGT-5023: the Run pages Development, Delivery and Operations, owner and operator sessions only. */
+  readonly runPage = computed<RunPageTab | null>(() => {
+    const tab = this.activeTab();
+    if (tab?.kind !== 'welcome' || this.productWithoutProject()) return null;
+    return tab.page === 'development' || tab.page === 'delivery' || tab.page === 'operations' ? tab : null;
+  });
+  /** AGT-5020: the Overview item and `#/overview` open the Increment 3 Overview across all projects. */
+  readonly overviewVisible = computed(() => {
+    const tab = this.activeTab();
+    return tab?.kind === 'welcome' && !tab.page && !this.productWithoutProject();
+  });
+  readonly viewHeading = viewChild<ElementRef<HTMLElement>>('viewHeading');
   readonly viewTitle = computed(() => {
     const tab = this.activeTab();
+    if (tab?.kind === 'board') return 'Taskboard';
     return tab ? truncateTabTitle(this.tabTitle(tab), 72) : 'Overview';
   });
   readonly viewPrefix = computed(() => {
     const tab = this.activeTab();
-    return tab ? this.tabPrefix(tab) : null;
+    return tab && tab.kind !== 'board' ? this.tabPrefix(tab) : null;
   });
 
+  private readonly moreButton = viewChild<ElementRef<HTMLButtonElement>>('moreButton');
   private readonly navMenuButton = viewChild<ElementRef<HTMLButtonElement>>('navMenuButton');
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
 
   /** Phone drawer: opens over the view and takes focus to its first item. */
   openMobileNav(): void {
+    this.headerMoreOpen.set(false);
     this.panelState.setMobileNavOpen(true);
     setTimeout(() => this.host.nativeElement.querySelector<HTMLElement>('.studio-nav__item')?.focus());
   }
@@ -755,12 +977,34 @@ export class StudioShellComponent {
     this.navMenuButton()?.nativeElement.focus();
   }
 
+  closeHeaderMore(): void {
+    if (!this.compactHeader() || !this.headerMoreOpen()) return;
+    this.headerMoreOpen.set(false);
+    this.moreButton()?.nativeElement.focus();
+  }
+
+  openHeaderSearch(): void {
+    this.closeHeaderMore();
+    this.globalSearchOpen.set(true);
+  }
+
+  openHeaderDecisions(): void {
+    this.headerMoreOpen.set(false);
+    this.onNavItem('decisions');
+    afterNextRender(() => this.activeDesk()?.focusSelection(), { injector: this.injector });
+  }
+
   @HostListener('document:keydown.escape')
-  onEscape(): void { this.closeMobileNav(); }
+  onEscape(): void {
+    this.closeMobileNav();
+    this.closeHeaderMore();
+  }
 
   onNavItem(id: StudioNavItemId): void {
     this.panelState.setMobileNavOpen(false);
-    this.openNavTarget(studioNavItem(id).views[0].target);
+    if (this.chatOpen()) this.chatPanel.setOpen(false);
+    const target = studioNavItem(id).views[0]?.target;
+    if (target) this.openNavTarget(target);
   }
 
   onAreaView(viewId: string): void {
@@ -768,38 +1012,67 @@ export class StudioShellComponent {
     if (target) this.openNavTarget(target);
   }
 
+  /** The Progress & Story Project filter: the header workspace's projects, and the shown project should it be elsewhere. */
+  readonly progressProjectOptions = computed(() => {
+    const names = this.workspaceScope.projects().map(project => project.displayName);
+    const shown = this.activeProjectName();
+    return (shown && !names.includes(shown) ? [...names, shown] : names).map(name => ({ value: name, label: name }));
+  });
+
+  /** Progress & Story of a project; without one, of every project in the header workspace (AGT-5116). */
+  openProgress(projectName: string | null): void {
+    this.tabState.open({ kind: 'welcome', page: 'progress', ...(projectName ? { projectName } : {}) });
+  }
+
   /** Project a project-bound sidebar view opens: the scoped project, else the first project. */
   private navProject(): string | null {
     return this.activeProjectName() ?? this.projectRows()[0]?.name ?? null;
   }
 
+  /** Goals of one project, or with All projects the goals of the workspace (AGT-5116). */
+  private openGoals(projectName: string | null): void {
+    const teamMemberId = projectName ? `goals:${this.projectLookup.getProjectDisplay(projectName).id ?? projectName}` : 'goals';
+    this.tabState.open({ kind: 'team', teamMemberId });
+  }
+
+  /** The projects the Goals badge counts: the scoped project, else every project of the header workspace. */
+  private navGoalsProjects(): readonly string[] {
+    const project = this.activeProjectName();
+    return project ? [this.projectLookup.getProjectDisplay(project).id ?? project] : this.workspaceScope.projects().map(entry => entry.id);
+  }
+
   private openNavTarget(target: StudioNavTarget): void {
     switch (target.kind) {
-      case 'overview': {
-        const project = this.activeProjectName();
-        if (project) this.openHub(project);
-        else this.tabState.open({ kind: 'welcome' });
-        return;
-      }
+      case 'overview': this.tabState.open({ kind: 'welcome' }); return;
       case 'feed': this.openFeed(); return;
       case 'chats': this.tabState.open({ kind: 'welcome', page: 'chats' }); return;
       case 'magazine': this.openInstallationMagazine(); return;
       case 'board': this.openBoard(this.activeProjectName() ?? ALL_PROJECTS_BOARD_NAME); return;
       case 'projects': this.tabState.open({ kind: 'welcome', page: 'projects' }); return;
-      case 'decision-desk': this.tabState.open({ kind: 'decision-desk' }); return;
-      case 'chat': this.chatToggle.emit(); return;
-      case 'workbenches': this.openWorkbenches(this.activeProjectName()); return;
+      case 'decisions': this.tabState.open({ kind: 'decision-desk', view: target.view }); return;
+      case 'progress': this.openProgress(this.activeProjectName()); return;
+      case 'run': this.tabState.open(target.tab); return;
+      case 'chat': this.tabState.open({ kind: 'welcome', page: 'chat' }); return;
+      case 'style-system': this.tabState.open({ kind: 'welcome', page: 'style-system' }); return;
+      case 'documents': this.openDocumentBoard(); return;
+      case 'wiki': {
+        // AGT-5116: All projects opens the Wiki of the workspace.
+        const project = this.activeProjectName();
+        this.tabState.open(project ? { kind: 'hub', projectName: project, section: 'wiki' } : { kind: 'welcome', page: 'wiki' });
+        return;
+      }
+      case 'instructions': this.openInstructions(this.activeProjectName()); return;
       case 'hub': {
+        // AGT-5116: Insights journeys with All projects cover the workspace.
+        if (target.section === 'cycle-time' && !this.activeProjectName()) {
+          this.tabState.open({ kind: 'welcome', page: 'insights' });
+          return;
+        }
         const project = this.navProject();
         this.tabState.open(project ? { kind: 'hub', projectName: project, section: target.section } : { kind: 'welcome', page: 'projects' });
         return;
       }
-      case 'goals': {
-        const project = this.navProject();
-        const projectId = project ? this.projectLookup.getProjectDisplay(project).id : null;
-        this.tabState.open({ kind: 'team', teamMemberId: projectId ? `goals:${projectId}` : null });
-        return;
-      }
+      case 'goals': this.openGoals(this.activeProjectName()); return;
       case 'team': this.openTeam(); return;
       case 'settings': this.openWorkspaceSettingsSection(target.section); return;
       case 'deployment-dashboard': this.openDeploymentDashboard(); return;
@@ -807,6 +1080,18 @@ export class StudioShellComponent {
       case 'environment': this.environmentOpen.set(true); return;
       case 'graph': this.headerCockpit.openGraph(); return;
     }
+  }
+
+  private openDocumentBoard(): void {
+    const target = withRouteSegment(window.location.hash, '/workbenches?board=1');
+    if (window.location.hash !== target) window.location.hash = target;
+    else this.openWorkbenches(null);
+  }
+
+  /** AGT-5022: the Instructions page for the picked project, or for the whole workspace with All projects. */
+  private openInstructions(projectName: string | null): void {
+    this.workspaceOverlays.openInstructions(projectName ? studioProjectSlug(projectName) : null);
+    this.tabState.open({ kind: 'workspace-settings' });
   }
 
   openWorkspaceSettingsSection(section: WorkspaceSettingsSection): void {
@@ -874,7 +1159,7 @@ export class StudioShellComponent {
       case 'board':
         return tab.projectName === '__all__' ? 'All projects · Board' : `${this.projectShortLabel(tab.projectName)} · Board`;
       case 'decision-record': return tab.id;
-      case 'decision-desk': return 'Decision Desk';
+      case 'decision-desk': return 'Decisions';
       case 'feed':
         return 'Activity across projects';
       case 'magazine':
@@ -906,11 +1191,15 @@ export class StudioShellComponent {
       }
       case 'url-preview':
         return this.findProjectUrl(tab.projectName, tab.urlId)?.label || tab.urlId;
-      case 'workspace-settings': return 'Workspace settings';
+      case 'workspace-settings': return workspaceSettingsPageTitle(this.workspaceOverlays.section());
       case 'team': return teamTabLabel(tab, this.registryProjects());
       case 'deployment-dashboard': return 'Deployment dashboard';
       case 'structure': return 'Structure';
-      case 'welcome': return tab.page === 'projects' ? 'Projects' : tab.page === 'chats' ? 'Chat sessions' : 'Overview';
+      case 'welcome': return tab.page === 'projects' ? 'Projects' : tab.page === 'chats' ? 'Chat sessions'
+        : tab.page === 'chat' ? 'Chat' : tab.page === 'style-system' ? 'Style system'
+        : tab.page === 'progress' ? 'Progress & Story' : tab.page === 'insights' ? 'Insights' : tab.page === 'wiki' ? 'Wiki'
+        : tab.page === 'development' ? 'Development' : tab.page === 'delivery' ? 'Delivery'
+        : tab.page === 'operations' ? 'Operations' : 'Overview';
       default:
         return '';
     }

@@ -477,8 +477,8 @@ public partial class ProjectSettingsService
     /// <summary>
     /// AGT-2794: persists the project's stale-branch sweep mode and per-class
     /// retention overrides. The mode is normalized here so an unknown value can
-    /// never enable deletion; null day fields clear the override and fall back
-    /// to the shared policy defaults.
+    /// never enable deletion. Existing mode-only clients preserve the result
+    /// window by omitting it.
     /// </summary>
     public void SetBranchSweep(string projectName, BranchSweepSettings sweep)
     {
@@ -494,9 +494,16 @@ public partial class ProjectSettingsService
         lock (_lock)
         {
             var key = ResolveAliasLocked(projectName);
-            var current = _cache.TryGetValue(key, out var s) ? s : new ProjectSettings();
-            _cache[key] = current with { BranchSweep = normalized };
-            Persist();
+            var prior = _cache.GetValueOrDefault(key);
+            normalized = normalized with { ResultDays = ClampDays(sweep.ResultDays) ?? prior?.BranchSweep?.ResultDays };
+            _cache[key] = (prior ?? new ProjectSettings()) with { BranchSweep = normalized };
+            try { Persist(requireDurability: true); }
+            catch
+            {
+                if (prior is null) _cache.Remove(key);
+                else _cache[key] = prior;
+                throw;
+            }
         }
         _logger.LogInformation(
             "branch-sweep-settings-updated project={Project} mode={Mode}", projectName, normalized.Mode);

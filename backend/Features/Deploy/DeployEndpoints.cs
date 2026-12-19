@@ -10,6 +10,15 @@ public static class DeployEndpoints
     {
         var project = app.MapGroup("/api/projects/{projectName}/deploy");
 
+        project.MapGet("/settings", (HttpContext context, string projectName, DeployService deploy) =>
+            deploy.DeploySettings(projectName) is { } settings
+                ? Results.Ok(new { settings.DeployClass, settings.HoldAutomatic,
+                    CanEdit = Actor(context, projectName).ApprovalRole == "Owner" })
+                : UnknownProject(projectName));
+
+        project.MapPut("/settings", (HttpContext context, string projectName, DeploySettingsRequest request,
+            DeployService deploy) => Respond(deploy.SaveDeploySettings(projectName, request, Actor(context, projectName))));
+
         project.MapGet("/environments", (string projectName, DeployService deploy) =>
             deploy.Environments(projectName) is { } value ? Results.Ok(value) : UnknownProject(projectName));
 
@@ -61,6 +70,16 @@ public static class DeployEndpoints
             string releaseId, string cardKey, ReleaseNoteEditRequest request, DeployService deploy) =>
             Respond(deploy.EditNote(projectName, releaseId, cardKey, request, Actor(context, projectName))));
 
+        // AGT-5140: the Release manager's deploy knowledge, .agents/deploy/RELEASE.md of the repository.
+        project.MapGet("/release-knowledge", (string projectName, ReleaseKnowledgeService knowledge) =>
+            knowledge.Read(projectName) is { } read ? Results.Ok(read) : UnknownProject(projectName));
+        project.MapPut("/release-knowledge", (string projectName, ReleaseKnowledgeWriteRequest request,
+            ReleaseKnowledgeService knowledge) =>
+        {
+            var written = knowledge.Write(projectName, request);
+            return written.Knowledge is { } stored ? Results.Ok(stored)
+                : Results.Json(new { error = written.Error }, statusCode: written.Status);
+        });
         // AGT-4788 (Owner decision E18): what shipped per release, and the CHANGELOG.md
         // section generated from it. Reads only; the commit comparison runs off the request.
         project.MapGet("/release-pages", (string projectName, ReleasePageService pages) =>
@@ -208,9 +227,10 @@ public static class DeployEndpoints
                 return Results.NotFound(new { error = "decision-not-found" });
             request = request with { TriggeredBy = trigger };
             var actor = Actor(context, projectName);
+            var demand = request.Approve && actor.IsApprover
+                ? deploy.SecretDemandFor(projectName, releaseId, request.EnvironmentId, request.Tenant) : null;
             return await WithSecretPreflight(readiness, projectName,
-                request.Approve && actor.IsApprover
-                    ? deploy.SecretDemandFor(projectName, releaseId, request.EnvironmentId, request.Tenant) : null,
+                demand?.Environment.Kind == EnvironmentKinds.Production ? null : demand,
                 request.ConfirmMissingSecrets,
                 missing => QuotaRefusable(() => Respond(deploy.RequestDeployment(projectName, releaseId, request,
                     actor, missing), accepted: true)), ct);
@@ -293,15 +313,21 @@ public static class DeployEndpoints
     public static DeployActor Actor(HttpContext context, string project)
     {
         if (context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] is ServiceAccountPrincipal account)
-            return new DeployActor(account.ActorId, false);
+            return new DeployActor(account.ActorId, false)
+            {
+                TeamMemberWorkspaceId = account.TeamMemberWorkspaceId, TeamMemberId = account.TeamMemberId,
+            };
         var user = DeployApprovalAuthority.SignedInUser(context,
             context.RequestServices.GetRequiredService<AccessSecurityStore>());
+        var actor = DeployApprovalAuthority.Resolve(user, project);
         if (context.Items[AccessSecurityMiddleware.RequestAccessItem] is RequestAccess access)
-            return new DeployActor(user?.Id ?? DeployApprovalAuthority.LocalOperator,
-                user is { Disabled: false, MustChangePassword: false }
+        {
+            var canApprove = user is { Disabled: false, MustChangePassword: false }
                 && access.Allows(IamPermissions.EnvironmentProductionDeployApprove,
-                    PermissionTarget.ForProject(project, IamEnvironments.Production)));
-        return DeployApprovalAuthority.Resolve(user, project);
+                    PermissionTarget.ForProject(project, IamEnvironments.Production));
+            return actor with { IsApprover = canApprove, ApprovalRole = canApprove ? actor.ApprovalRole : null };
+        }
+        return actor;
     }
 
     private static async Task<IResult> EnvironmentAction(HttpContext context, string project, string environmentId,
@@ -313,9 +339,10 @@ public static class DeployEndpoints
             return Results.NotFound(new { error = "decision-not-found" });
         var actor = Actor(context, project);
         var approve = request?.Approve == true;
+        var demand = approve && actor.IsApprover
+            ? deploy.SecretDemandForEnvironment(project, environmentId, rollback, request?.Tenant) : null;
         return await WithSecretPreflight(readiness, project,
-            approve && actor.IsApprover
-                ? deploy.SecretDemandForEnvironment(project, environmentId, rollback, request?.Tenant) : null,
+            demand?.Environment.Kind == EnvironmentKinds.Production ? null : demand,
             request?.ConfirmMissingSecrets == true,
             missing => QuotaRefusable(() => Respond(rollback
                 ? deploy.Rollback(project, environmentId, approve, actor, request?.Tenant, request?.GuidedFailure, missing,

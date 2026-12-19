@@ -2,7 +2,8 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, effect, ElementRef, inject, input, output, signal, viewChild } from '@angular/core';
 import { OwnerStepUpComponent } from '../../../components/owner-step-up/owner-step-up';
 import { stepUpErrorCode } from '../../../services/step-up-error';
-import { templateLabel, templatePath, versionKey, type TemplateCatalog, type TemplateEntry, type TemplatePreview, type TemplateVersion } from '../team-template.model';
+import { templateLabel, versionKey, type TemplateEntry, type TemplateVersion } from '../../../models/team-template.model';
+import { TeamTemplateApi } from '../../../services/team-template-api';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import type { Observable } from 'rxjs';
 import { LoadingSurfaceComponent, PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
@@ -15,9 +16,11 @@ import { VersionHistoryComponent } from '../../decision-records/version-history/
 import { ChangePreviewComponent } from '../../change-impact/change-preview/change-preview.component';
 import { changePreviewHeaders, type ChangePreviewRequest } from '../../change-impact/change-impact.model';
 import { editorMemberMessage, editorPath, holdsRight, withNamingStrategy, type NamingStrategyValue, type RelationDraft, type RightMode, type TeamCheck, type TeamDefinition,
-  type TeamEditorMember, type TeamEditorState, type TeamIssue, type TeamPublication, type TeamRelation, type TeamScope } from '../team-editor.model';
+  type TeamEditorMember, type TeamEditorState, type TeamIssue, type TeamPublication, type TeamRelation, type TeamScope,
+  type TemplatePreview } from '../team-editor.model';
 
 const NO_ISSUES: readonly TeamIssue[] = [];
+const DESIGN_RIGHTS = ['design.rule.change', 'design.review.ui'] as const;
 
 @Component({
   selector: 'app-team-editor',
@@ -29,6 +32,7 @@ const NO_ISSUES: readonly TeamIssue[] = [];
 })
 export class TeamEditorComponent {
   private readonly http = inject(HttpClient);
+  private readonly templateApi = inject(TeamTemplateApi);
   private readonly destroyRef = inject(DestroyRef);
   readonly scope = input.required<TeamScope>();
   readonly scopeLabel = input.required<string>();
@@ -71,6 +75,15 @@ export class TeamEditorComponent {
     !!this.templateDraft() || JSON.stringify(this.definition()) !== JSON.stringify(this.loaded()?.definition));
   protected readonly errors = computed(() => this.result()?.issues.filter(issue => issue.severity === 'error').length ?? 0);
   protected readonly warnings = computed(() => this.result()?.issues.filter(issue => issue.severity === 'warning').length ?? 0);
+  protected readonly issueRows = computed(() => {
+    const occurrences = new Map<string, number>();
+    return (this.result()?.issues ?? []).map(issue => {
+      const identity = JSON.stringify([issue.severity, issue.code, issue.memberIds, issue.message]);
+      const ordinal = occurrences.get(identity) ?? 0;
+      occurrences.set(identity, ordinal + 1);
+      return { issue, key: identity + ':' + ordinal };
+    });
+  });
   protected readonly availableMembers = computed(() =>
     [...(this.loaded()?.members ?? []), ...(this.templateDraft()?.preview.members ?? [])]);
   protected readonly members = computed(() => new Map(this.availableMembers().map(member => [member.id, member])));
@@ -239,13 +252,39 @@ export class TeamEditorComponent {
     this.edit({ ...definition, rights });
   }
 
+  protected canAddDesignRights(issue: TeamIssue): boolean {
+    const member = this.members().get(issue.memberIds[0]);
+    return !!member?.handle && DESIGN_RIGHTS.every(kind => member.grantable.includes(kind));
+  }
+
+  protected addDesignRights(issue: TeamIssue): void {
+    const definition = this.definition();
+    const team = this.loaded()?.scope;
+    const id = issue.memberIds[0];
+    const member = this.members().get(id);
+    if (!definition || !team || !member || !definition.members.includes(id)
+      || !this.canAddDesignRights(issue) || this.busy() || this.adding() || this.connection()
+      || definition.rights.some(right => DESIGN_RIGHTS.some(kind => right.decisionKind === kind))) return;
+    const quality = definition.members.find(from => this.members().get(from)?.roleId === 'quality-lead'
+      && !definition.relations.some(relation => relation.kind === 'decides-disputes-of'
+        && relation.from === from && relation.to === id));
+    const relations = [...definition.relations];
+    if (quality && !relations.some(relation => relation.kind === 'second-opinion-for'
+      && relation.from === quality && relation.to === id)) {
+      relations.push({ kind: 'second-opinion-for', from: quality, to: id });
+    }
+    const rights = DESIGN_RIGHTS.map(decisionKind => ({ decisionKind, holder: member.handle, right: 'alone' as const, team }));
+    this.edit({ ...definition, relations, rights: [...definition.rights, ...rights] });
+    this.selectFromStructure(id);
+  }
+
   protected showTemplates(panel: 'save' | 'load'): void {
     this.templatePanel.set(panel);
     this.templateChoice.set('');
     this.templateNotice.set('');
     this.error.set('');
     if (panel === 'load') {
-      this.run('templates', this.http.post<TemplateCatalog>(templatePath(this.scope().workspaceId) + "/list", null),
+      this.run('templates', this.templateApi.list(this.scope().workspaceId),
         result => this.templates.set(result.templates));
     }
   }

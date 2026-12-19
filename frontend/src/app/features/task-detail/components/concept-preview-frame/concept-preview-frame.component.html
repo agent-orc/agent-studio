@@ -23,7 +23,7 @@
             [title]="maximized() ? 'Restore (Esc)' : 'Maximize'" (click)="maximize.emit()">{{ maximized() ? '⤡' : '⤢' }}</button>
   </div>
 
-  <div class="frame__stage" data-testid="concept-preview-stage" [style.height.px]="maximized() ? null : height()">
+  <div #stage class="frame__stage" data-testid="concept-preview-stage" [style.height.px]="maximized() ? null : height()">
     @if (showSource()) {
       @switch (sourceState()) {
         @case ('loading') { <p class="frame__note">Loading the source…</p> }
@@ -35,14 +35,18 @@
       }
     } @else {
       @for (nonce of [reloads()]; track nonce) {
-        <div class="frame__canvas" [style.width.px]="viewport().width" [class.frame__canvas--fit]="!viewport().width">
-          @if (preview().kind === 'html') {
-            <iframe #htmlFrame class="frame__iframe" data-testid="concept-preview-iframe" [attr.data-reload]="nonce"
-                    sandbox="allow-scripts" referrerpolicy="no-referrer" [title]="frameTitle()"></iframe>
-          } @else {
-            <iframe class="frame__iframe" data-testid="concept-preview-iframe" [attr.data-reload]="nonce"
-                    sandbox="allow-scripts" referrerpolicy="no-referrer" [title]="frameTitle()" [src]="frameSrc()"></iframe>
-          }
+        <div class="frame__canvas" data-testid="concept-preview-canvas" [class.frame__canvas--fit]="!viewport().width"
+             [style.width.px]="viewport().width ? viewport().width! * scale() : null" [attr.data-scale]="scale()">
+          <div class="frame__scaler" [style.width.px]="viewport().width" [style.height.%]="100 / scale()"
+               [style.transform]="scale() < 1 ? 'scale(' + scale() + ')' : null">
+            @if (preview().kind === 'html') {
+              <iframe #htmlFrame class="frame__iframe" data-testid="concept-preview-iframe" [attr.data-reload]="nonce"
+                      sandbox="allow-scripts" referrerpolicy="no-referrer" [title]="frameTitle()"></iframe>
+            } @else {
+              <iframe class="frame__iframe" data-testid="concept-preview-iframe" [attr.data-reload]="nonce"
+                      sandbox="allow-scripts" referrerpolicy="no-referrer" [title]="frameTitle()" [src]="frameSrc()"></iframe>
+            }
+          </div>
         </div>
       }
     }

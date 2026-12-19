@@ -1,6 +1,6 @@
 import { CardWaitingLineComponent } from '../../../../../../components/card-waiting-line/card-waiting-line';
 import {
-  ChangeDetectionStrategy, Component, DestroyRef, ElementRef, ViewChild, computed, effect, inject, input, output, signal,
+  ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal,
 } from '@angular/core';
 import { resolveProtocolImageSrc } from '../../../protocol-pane/protocol-image-resolver';
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
@@ -16,20 +16,17 @@ import { HumanReviewDecisionPanelComponent } from '../../../human-review-decisio
 import { OffStableGradeNoticeComponent } from '../../../off-stable-grade-notice/off-stable-grade-notice.component';
 import { ArchiveRequestNoticeComponent } from '../../../archive-request-notice/archive-request-notice.component';
 import { ReviewerSession } from '../../../../../../services/reviewer-session.service';
-import { CopyableTaskKeyComponent } from '../../../../../../components/copyable-task-key/copyable-task-key.component';
 import { ConceptPromotionComponent } from '../../../../../../components/concept-promotion/concept-promotion.component';
 import { TaskPromptPopoverComponent } from '../../task-prompt-popover/task-prompt-popover.component';
 import { DossierSliceLinkComponent } from '../../../../../../components/dossier-slice-link/dossier-slice-link';
 import { laneTone } from '../../../../../../models/lane-presentation';
-import { copyTextToClipboard } from '../../../../../../services/clipboard.util';
 import { lifecyclePhaseLabel } from '../../../../../../services/lifecycle-phase.util';
 import { NotificationService } from '@studio/ui/services/notification.service';
-import { ModalStackService } from '@studio/ui/services/modal-stack.service';
-import { projectIdentity } from '../../../../../../services/project-identity.util';
 import { TaskService } from '../../../../../../services/task.service';
 import { laneLabel } from '../overview-pane-formatters';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { lifecyclePhaseTone } from './lifecycle-phase-tone';
+import { DecisionKeyChipsComponent } from '../../../../../hover-inspector';
 
 /** Short unique id for a seeded create-modal attachment (mirrors the dialog's own). */
 function makeAttachmentId(): string {
@@ -40,9 +37,10 @@ function makeAttachmentId(): string {
 }
 
 /**
- * The Overview tab's hero block: the inline-editable title, the identity
- * sub-line (key, lane, phase, project, Dossier slice, prompt popover), and
- * the promote-to-coding affordance for a finished planning task.
+ * The Overview tab's hero block: the lane sub-line (lane, phase, Dossier
+ * slice, prompt popover), the summary and agent brief, and the promote-to-
+ * coding affordance for a finished planning task. The key, title (with its
+ * rename) and project sit in the Increment 3 task header (AGT-5021).
  *
  * Split out of `overview-pane.component.ts` in AGT-2819. It owns one coherent
  * job: naming the card and acting on that naming. Nothing here reads pipeline,
@@ -63,12 +61,12 @@ function makeAttachmentId(): string {
     HumanReviewDecisionPanelComponent,
     OffStableGradeNoticeComponent,
     ArchiveRequestNoticeComponent,
-    CopyableTaskKeyComponent,
     TaskPromptPopoverComponent,
     DisclosureMarkerComponent,
     MarkdownViewComponent,
     DossierSliceLinkComponent,
     StatusIndicatorComponent,
+    DecisionKeyChipsComponent,
   ],
   templateUrl: './overview-title-block.component.html',
   styleUrl: './overview-title-block.component.scss',
@@ -81,6 +79,8 @@ export class OverviewTitleBlockComponent {
   readonly job = input.required<TaskInfo>();
   /** Raw task prompt markdown, surfaced through the sub-line's popover. */
   readonly promptMarkdown = input<string | null | undefined>('');
+  /** AGT-5028: summary and brief, scanned for decision record keys. */
+  readonly decisionText = computed(() => [this.job().summary, this.promptMarkdown()].filter(Boolean).join('\n'));
   readonly isRunning = input(false);
   readonly summarySaved = output<void>();
   readonly summaryMaxLength = TASK_SUMMARY_MAX_LENGTH;
@@ -107,8 +107,6 @@ export class OverviewTitleBlockComponent {
    */
   readonly nowMs = input<number>(Date.now());
 
-  /** Fired after a successful title PUT so the parent can re-fetch the detail. */
-  readonly titleSaved = output<void>();
   readonly referencesChanged = output<void>();
 
   private readonly jobService = inject(TaskService);
@@ -116,28 +114,7 @@ export class OverviewTitleBlockComponent {
   /** AGT-3670: a Reviewer decides the review here; a further round is a run control it lacks. */
   readonly reviewsOnly = computed(() => this.reviewer.reviewsOnly(this.job().projectName));
   private readonly notifs = inject(NotificationService);
-  private readonly modalStack = inject(ModalStackService);
   private readonly createForm = inject(CreateTaskFormService);
-  private readonly destroyRef = inject(DestroyRef);
-
-  /** Title inline-edit state. Optimistic: `optimisticTitle` overrides the
-   *  displayed value the moment the user hits Enter / blurs, so there is no
-   *  spinner between PUT and the parent's re-fetch landing. */
-  readonly editingTitle = signal(false);
-  readonly titleDraft = signal('');
-  readonly savingTitle = signal(false);
-  private readonly optimisticTitle = signal<string | null>(null);
-  private modalStackDisposer: (() => void) | null = null;
-
-  /** Title the H1 renders. Falls back to the job id when no title is set. */
-  readonly displayedTitle = computed<string>(() => {
-    const opt = this.optimisticTitle();
-    if (opt != null) return opt;
-    return this.job().title || this.job().id;
-  });
-
-  /** Visual identity (initial + colour) of the project, for the sub-line. */
-  readonly identity = computed(() => projectIdentity(this.job().projectName));
 
   /** In-flight guard for the promote-to-coding fetch (payload + images). */
   readonly promoting = signal(false);
@@ -227,88 +204,6 @@ export class OverviewTitleBlockComponent {
     return pending;
   }
 
-  /** Clear the optimistic override once the real `job().title` catches up to
-   *  the saved value (parent re-fetched the detail after PUT). */
-  private clearOptimisticOnSync = effect(() => {
-    const opt = this.optimisticTitle();
-    if (opt == null) return;
-    const current = this.job().title || this.job().id;
-    if (current === opt) {
-      this.optimisticTitle.set(null);
-    }
-  });
-
-  @ViewChild('titleInput') private titleInputEl?: ElementRef<HTMLInputElement>;
-
-  private focusOnEdit = effect(() => {
-    if (this.editingTitle()) {
-      queueMicrotask(() => this.titleInputEl?.nativeElement.select());
-    }
-  });
-
-  startTitleEdit(): void {
-    if (this.editingTitle()) return;
-    this.titleDraft.set(this.displayedTitle());
-    this.editingTitle.set(true);
-    // Push a modal-stack entry so Escape closes the edit, not the detail
-    // panel. The detail view's own modal-stack entry only checks its
-    // editingTitle / editingPrompt signals (set by the detail-header), so
-    // without this Escape would bubble past our local cancel and close the
-    // whole detail view.
-    this.modalStackDisposer = this.modalStack.push('overview-title-edit', () => {
-      this.cancelTitleEdit();
-      return true;
-    });
-    this.destroyRef.onDestroy(() => this.disposeModalStack());
-  }
-
-  cancelTitleEdit(): void {
-    this.editingTitle.set(false);
-    this.savingTitle.set(false);
-    this.disposeModalStack();
-  }
-
-  saveTitle(): void {
-    if (!this.editingTitle()) return;
-    const trimmed = this.titleDraft().trim();
-    if (!trimmed) {
-      this.cancelTitleEdit();
-      return;
-    }
-    const current = this.displayedTitle();
-    if (trimmed === current) {
-      this.cancelTitleEdit();
-      return;
-    }
-    // Optimistic: paint the new title immediately, drop edit mode, fire the
-    // PUT without a spinner. Revert on error.
-    const job = this.job();
-    this.optimisticTitle.set(trimmed);
-    this.editingTitle.set(false);
-    this.savingTitle.set(false);
-    this.disposeModalStack();
-    this.jobService.setJobTitle(job.id, trimmed, job.watchPath).subscribe({
-      next: () => {
-        this.titleSaved.emit();
-      },
-      error: () => {
-        this.optimisticTitle.set(null);
-        this.notifs.warning(
-          'The new title could not be saved. The previous title was restored.',
-          'Title save failed',
-        );
-      },
-    });
-  }
-
-  copyTitle(): void {
-    const text = this.displayedTitle();
-    if (!text) return;
-    copyTextToClipboard(text).then(ok => {
-      if (ok) this.notifs.success('Task title copied to clipboard', 'Title copied');
-    });
-  }
-
   toggleBrief(): void {
     this.briefDisclosure.set(!this.briefOpen());
   }
@@ -333,18 +228,7 @@ export class OverviewTitleBlockComponent {
     });
   }
 
-  onTitleDraftInput(value: string): void {
-    this.titleDraft.set(value);
-  }
-
   phaseLabel(phase: string | null | undefined, entered?: string | null, steerSince?: string | null): string | null {
     return lifecyclePhaseLabel(phase, entered, steerSince, this.nowMs());
-  }
-
-  private disposeModalStack(): void {
-    if (this.modalStackDisposer) {
-      this.modalStackDisposer();
-      this.modalStackDisposer = null;
-    }
   }
 }

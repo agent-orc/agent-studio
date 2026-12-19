@@ -253,6 +253,17 @@ The Decision Desk links to that page from its queue, receipts and journal.
   `overridden` status. Earlier choices and reasons stay in the timeline.
   Retrying the same Owner, expected step count, choice and reason returns
   the current record without writing another step or lesson.
+  A revert proposal of the Organisation department is refused with 400
+  `revert-proposal-route`; its addressee answers it through
+  `POST /api/decision-records/{id}/revert` ([change watch](change-watch.md)).
+- Owner-only team-member chat proposals use
+  `POST /api/decision-records/{id}/resolve-chat-proposal` with `choice` from
+  the open record's options. The handler requires record read access,
+  `workspace.administer` and an active human Owner session. It records
+  the choice once and returns the current record on a retry of the same
+  choice. The
+  [chat proposal contract](../../concepts/orchestrator-chat.md#team-member-proposal-decisions-agt-5100)
+  defines the chat projection and refusal responses.
 - The override and its lesson recipients commit in a single transaction in
   the installation decision database. Each distinct deciding team member
   receives one Lesson note per override. Shadow verdicts do not get a lesson.
@@ -304,4 +315,25 @@ The installation decision store writes one `team-change` record for each complet
 
 An open `team-hire-approval` step includes `teamHireApproval` with the team, shortlist, candidate, estimated weekly cost, current weekly cost and team budget. `POST /api/decision-records/{id}/approve-team-hire` uses that record ID, needs a human Owner with activation step-up, and returns the settled decision after activation and onboarding. A repeated approval returns the settled record.
 
-The Owner sends `choice: "undo"` with the current `expectedSteps` and a reason to the existing override endpoint. Undo retires a hire, restores a retirement with its instance identity and notes, or restores the previous team version. A later team version or incompatible member lifecycle change returns 409. Retrying the same override returns the existing override record.
+An open `people-partner-proposal` step includes `memberProposal` with the member, its team, the proposal kind and change and who decides it (`addressedTo`). The team editor's `/proposals/{id}/accept` and `/decline` routes settle it ([People partner review](people-partner-review.md#proposals)); a retirement closes the member's open proposals with `choice: "withdrawn"`.
+
+The Owner sends `choice: "undo"` with the current `expectedSteps` and a reason to the existing override endpoint. Undo retires a hire, restores a retirement with its instance identity and notes, or restores the previous team version. Undoing a retirement also restores the team files its handover rewrote (`before.handover`) where they are unchanged since; moved goals and copied notes stay with their new holders. A later team version or incompatible member lifecycle change returns 409. Retrying the same override returns the existing override record.
+
+### Design decision records
+
+The initial `design-review-grounds` step includes `designGrounds` with
+`decisionKind`, `resultSha` and `shadow`. A `design.review.ui` record
+supplies `verdict`, `rules` (ID and statement), `screenshots` (paths
+relative to the card's results directory), and `references` (matching
+repository images and the screenshots each covers). A `design.rule.change`
+record supplies the repository-relative design-directory patch as `diff`.
+Older records omit this optional object.
+
+A waiver records `ruleId` and the reason on the deciding step and outcome.
+The Owner can answer an open active design decision after its team outcome
+has referred it to the owner using `POST /api/decision-records/{id}/override`.
+Use the current timeline count as `expectedSteps` and send `choice` and
+`reason` as for a settled decision. For `waive`, also send `ruleId` from
+the record's cited rules. An invalid rule yields HTTP 400
+`invalid-design-waiver`. A successful reply returns the updated Decision
+Record. Acceptance reads that record for the same delivery.

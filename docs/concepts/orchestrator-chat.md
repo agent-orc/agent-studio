@@ -153,6 +153,63 @@ literal-prefixed Studio routes are strictly more specific than the
 `{projectName}` compatibility route, so routing still prefers them without
 ambiguity.
 
+Transcript reads return these reserved turn fields when present in storage.
+This applies to the monolith GET above, the Task Server's
+`GET /api/v1/orchestrator-contexts/.../turns`, and the project and context
+chat GET routes under `/api/v1/studio/runner`. Member replies populate the
+identity fields, `recipientReason`, and `runId`. User and Studio chat turns
+continue to omit these optional fields.
+
+- `memberInstanceId`, `memberHandle`, `memberName`, and `memberRole` identify
+  the answering team member. A reply without member fields is a Studio chat reply.
+- `recipientReason` records why the member was selected.
+- `runId` identifies the turn's run. The version store keeps the version set
+  under that id.
+- `handover` is an optional object with `fromInstanceId`, `toInstanceId`,
+  `reason`, and `summary`.
+
+### Team member recipient preview (AGT-5098)
+
+`POST /api/runner/{contextKey}/orchestrator-chat/recipient` accepts
+`{ "text": "draft text" }` on the same project, task and workbench route
+shapes as `POST .../turns`. It uses the same project chat write permission,
+project scope and execution-admission checks. Empty or omitted text previews
+ordinary routing. The request creates no turn, run, mention occurrence, or grant.
+
+The response contains `recipient` (a member or null for Studio chat), `reason`,
+and `candidates` (covering members available as suggestions). Member summaries
+contain `instanceId`, `handle`, `name`, and `role`. An explicit current handle
+selects a member with reason `handle`; a former handle gives `alias` and
+`aliasOf` with the current handle. The first recognized handle in the draft
+wins. An explicit paused, inactive or out-of-project member returns
+`paused`, `inactive` or `out-of-scope` with a null recipient and suggestions.
+Sending to that handle fails before transcript writes (HTTP 400 for synchronous
+sends, or a `turn.failed` event after streamed acceptance).
+
+A retired handle yields `retired` with the retired member summary. If a
+project-eligible Active member holds the same role at the same place, the
+response also contains `successor`, selects that member, and gives reason
+`retired-successor`. The answer begins with the retirement notice. Without a
+successor, Studio chat answers with that notice. With no recognized handle,
+an eligible previous answerer gives `conversation`. A single covering
+member gives `coverage`; several give `multiple` with suggestions, and none
+gives `studio`. Card coverage matches area tags. Dossier coverage matches
+area tags or ownership by instance ID of a linked goal. Project coverage
+uses the member's project scope. Send resolves the recipient again against
+the current team and conversation.
+
+Before a member turn invokes the model, Studio stores its version set as
+`{kind, id, version}` entries under
+`team-member:<workspace>:chat:<contextKey>:<turnId>`. The streamed turn uses
+the accepted turn ID. The synchronous route uses the user turn's transcript ID.
+The member prompt includes first-person role instructions, charter and a bounded
+UTF-8 extract of notes, decisions and owned goals (4,000, 2,000 and 2,000 bytes).
+The context receipt's `sources` records each item's ID in `sourceId`, its kind
+(`note`, `decision` or `goal`), and `included` or `omitted-budget` status. The
+existing Task Server receipt carries the same entries. A member can suggest
+what to do through typed proposals. Member proposal admission is delivered
+by AGT-5100. The regular Studio chat continues to use its existing action flow.
+
 When a remote Task Server is configured, Studio reads existing
 `<watchPath>/.orchestrator/orchestrator-chat.jsonl` project history as an
 idempotent migration source and imports it into the Task Server. The source
@@ -293,8 +350,7 @@ events per turn and counts later ones in `droppedEvents`; the terminal event
 is always kept. The service keeps the 200 most recent finished turns next to
 all running ones.
 
-Steps and turn status live only in that in-memory log. Stored transcript
-turns get no new fields in this slice, so transcripts written before CH-1
+Step history lives in that in-memory log. Transcripts written before CH-1
 load unchanged. A finished turn stores its reply exactly as the synchronous
 route does. A stopped turn cancels the turn's token, which kills the Codex
 process tree, and stores the agent message text seen so far as the reply
@@ -340,10 +396,10 @@ Studio owns the turn transport and the Stopped marker.
 - Stop calls `POST .../turns/{turnId}/stop`; the terminal event ends the
   turn. A `404` from the events or stop route (for example after a backend
   restart) ends the turn as failed in the browser.
-- Steps and the Stopped marker live in the browser for the session, because
-  stored turns carry no step or status fields yet. After a reload the stored
-  reply shows without its steps; a turn stopped before the model answered
-  still shows its stored error message "Stopped before the model answered."
+- The browser retains steps and the Stopped marker for the session. After a
+  reload the stored reply shows without its steps. A turn stopped before the
+  model answered still shows "Stopped before the model answered." Stored
+  stopped replies carry `metadata.status` (see [TM-11](#codex-session-runtime-tm-11)).
 
 ### Follow-up queue and Send now (CH-6)
 
@@ -526,6 +582,48 @@ identifiers, mapping evidence, confidence, and mapping version only. It does
 not include filesystem paths or secrets. A low-confidence or conflicting route
 instructs the orchestrator to ask before proposing or creating a task.
 
+## Codex session runtime (TM-11)
+
+`Orchestrator:ChatSessionRuntime` defaults to `off`. The
+`codex-app-server` setting makes streamed workstation turns eligible after
+model routing. Eligibility requires a provider-terms allow-list decision for the
+resolved CLI, runtime, model and Studio profile, plus a credential binding
+that the sender owns. Until that integration supplies a binding, the existing
+one-shot runtime runs the turn. Synchronous sends and remote routes keep
+one-shot execution. See [TM-D8 and TM-D10](../team-member-chat/index.html#open-decisions).
+
+Studio owns one stdio app-server per active sign-in binding. It opens a thread
+per context and member instance, when present. New threads use the scoped
+preamble, member instructions and current evidence. Later turns send changed
+evidence in the next input. Uploaded images and inline image data are sent as
+image inputs. The server runs with a read-only sandbox and denies approvals.
+
+`Orchestrator:ChatMaxOpenSessions` defaults to 8, with a minimum of 1.
+Studio unsubscribes idle threads after 15 minutes. When the pool is full, it
+unsubscribes the least recently used idle thread before opening another and
+waits when every slot is busy. Codex unloads an unsubscribed thread after its
+own grace period. Studio can retire a process once its last thread closes.
+Studio keeps the opaque thread pointer in machine-local state
+under `agentstudio/chat-sessions/`, keyed by workspace, credential binding,
+context and member. The next send resumes the provider thread after an idle
+close or process restart. If Codex reports the thread history missing, Studio
+starts a thread with recent transcript continuity.
+
+The existing turn API emits `text.delta` for answer chunks and the shared
+Codex renderer supplies step labels. `POST .../turns/{turnId}/stop` sends
+`turn/interrupt`. Studio retires the app-server process tree if the turn
+fails to settle within five seconds. A process disconnect fails its active
+turns, and the next send starts a fresh process. Stop still stores a partial
+reply through the transcript writer before emitting `turn.stopped` with that
+reply's id. The stored reply has `metadata.status: "stopped"`. Older turns
+without this optional field retain their existing representation.
+
+`GET /api/diagnostics/memory-footprint` adds a live `chatSessions` snapshot
+with `openSessions`, `appServerProcesses` and `appServerTreeRssBytes`.
+The RSS field sums the working set of the app-server processes and their
+descendants on Linux and Windows. It is zero when no processes are alive
+and null when the host cannot sample the process tree.
+
 ## Chats Sidebar Panel
 
 Chat sessions are listed in exactly one place: the **Chats** panel in the left
@@ -570,6 +668,15 @@ browser because the registry does not own per-user read receipts. Global is
 listed as a first-class registry context, but until a global transcript endpoint
 exists its selected state renders an explicit empty transcript instead of
 silently borrowing a project's conversation.
+
+The sidebar Chat item opens `#/chat`, where the same context
+keys select a transcript beside the thread list. Active threads includes
+the live and recent groups. Archived rooms shows the existing archive
+group. Drafts displays an empty state until the session API supports saved
+chat drafts. Selecting a thread uses the same transcript, send, event replay,
+and readiness contracts. The project chat dock remains accessible
+from the status bar outside Chat, and `#/chats` keeps the archive and restore
+actions.
 
 The side sheet is a host of the canonical `coding-agent-chat` composer. Studio
 derives a location context from the active `StudioTabStateService` tab
@@ -671,6 +778,225 @@ Actions that change task state or spend CLI quota should be visible as planned a
 
 The chat can still feel powerful without bypassing the application. The orchestrator proposes actions in structured form; the app validates and executes those actions through the same endpoints and policies the UI uses.
 
+### Chat actions (CH-7)
+
+Slice CH-7 of the [Studio chat parity Dossier](../studio-chat-claude-code-parity/index.html)
+implements decision CH-D2 option A (typed proposals executed by the Studio
+after confirmation) and CH-D3 option A (drafts on one click with Undo; moves,
+continues and Dossier changes confirm), released by the owner on 13 December
+2026. The chat sandbox stays read-only and the model holds no credential.
+
+**Contract.** The model ends its answer with one fenced block per proposal:
+
+````text
+```studio-action
+{"kind": "card.move", "args": {"card": "AGT-12", "lane": "2-ready"}, "rationale": "Its open question is answered."}
+```
+````
+
+The backend reads the blocks from the final agent message (`ChatActionParser`,
+at most 5 per reply), removes them from the displayed text and from streamed
+`text.completed` events, validates each against the allow-list, and stores it
+on the reply turn with status `proposed`, `approved`, `rejected`, `executed`
+or `failed`. A block that is not valid JSON, names a kind off the list, or
+breaks an argument rule is stored as `failed` with its reason, so nothing
+runs. A stopped or failed turn hides its blocks and proposes nothing.
+
+| Kind | Arguments | Runs through | Permission | CH-D3 |
+|---|---|---|---|---|
+| `card.create` | `title`, optional `prompt`, `lane` (`0-backlog` default, `1-preparation`, `2-ready`), `taskType`, `tags` | `POST /api/tasks/` handler | `project.cards.write` | Backlog: one click, Undo. Other lanes: approval block |
+| `card.move` | `card`, `lane` (`0-backlog`, `1-preparation`, `2-ready`) | `POST /api/tasks/{card}/move` handler | `project.cards.write` | approval block |
+| `card.continue` | `card`, `prompt`, optional `mode` (`continue`, `steer`) | `POST /api/tasks/{card}/continue` handler | `project.runs.operate` | approval block |
+| `dossier.document` | `workbench` (defaults to the Dossier of a `workbench:` context), optional `expectedRevision` | `POST /api/projects/{project}/workbenches/{id}/document` handler | `project.docs.write` | approval block |
+| `document.create` (CH-8) | `title`, `body` (Markdown, at most 2 MiB), optional `summary`, `kind` (`plan`, `decision`, `research`, `guide`, `story`) | `DossierAuthoringService.Create`, the service of `POST /api/projects/{project}/dossiers` (`studio-op doc new`) | `project.dossiers.write` | Draft: one click, Undo |
+| `document.publish` (CH-8) | `document` (id or key of a Draft; defaults to the Dossier of a `workbench:` context) | `DossierAuthoringService.Move` out of the draft column, the service of `POST /api/projects/{project}/dossiers/{id}/move` (`studio-op doc move`) | `project.dossiers.write` | approval block |
+| `document.move` (CH-8) | `document` (id or key), `to` (a state of its kind, or a status without a kind) | `DossierAuthoringService.Move` (`studio-op doc move`) | `project.dossiers.write` | approval block |
+
+A move to `6-completed` is refused, as in `studio-op move`: acceptance stays a
+Human Review decision. Arguments never name a project; every action acts in
+the chat context's project. `goal.set` is specific to team-member chat.
+
+**Storage.** Proposals live in a Studio-side append-only file per context,
+`<watchPath>/.orchestrator/chat-actions/<encoded-context>.jsonl`, one full
+snapshot per line, last snapshot of an id wins. Transcript turns in both
+stores (local JSONL and the Task Server) keep their schema; the transcript
+read (`GET .../orchestrator-chat`) attaches `proposals` to each reply turn
+by turn id, and the synchronous `POST .../orchestrator-chat` answers the
+reply with its proposals. Transcripts written before CH-7 load unchanged.
+
+**Routes**, for `{contextKey}` of the form `project:<PROJ>`,
+`task:<PROJ>/<KEY>` and `workbench:<PROJ>/<KEY>`, all under
+`project.chat.write`:
+
+- `POST /api/runner/{contextKey}/orchestrator-chat/proposals/{proposalId}/approve`
+  executes the proposal as the calling person. It first checks the permission
+  of the kind's board route for the context's project (`403` with
+  `project-scope-denied` otherwise; a service account or API token gets `403`
+  with `person-required`), validates the proposal again against the current
+  board, then calls the same handler as the board route, so product-role,
+  batch, lease and override checks apply unchanged. Only the call that moves
+  the proposal from `proposed` to `approved` executes it; a repeated approval
+  answers the stored outcome, so approving twice creates one card. An
+  approval that never finished (the backend stopped) is closed as `failed`
+  after 10 minutes on the next approval, never run twice.
+- `POST .../proposals/{proposalId}/reject` closes a `proposed` proposal.
+- `POST .../proposals/{proposalId}/undo` deletes the Backlog card an executed
+  `card.create` made, through the same draft deletion as
+  `DELETE /api/tasks/{id}`; a card that started is refused there (`409`).
+  For an executed `document.create` it deletes the Draft through
+  `DossierAuthoringService.DeleteDraft`, the service of
+  `DELETE /api/projects/{project}/dossiers/{id}` (`studio-op doc delete`),
+  edits included; a document that left the draft column is refused (`409`
+  with `not-draft`) and is archived with a move instead.
+- `POST /api/runner/{contextKey}/orchestrator-chat/actions` with
+  `{ kind: "card.create", args, rationale }` runs a composer directive the
+  person typed. The side sheet's `/bug` directive uses it, so chat has one
+  card-creation path. It only creates a card in `0-backlog`. With
+  `{ kind: "document.publish", args: { document }, turnId, rationale }` it is
+  the Publish button of an inline Draft (CH-8): it stores a
+  `document.publish` proposal with origin `person` on reply turn `turnId`
+  (which must already carry a proposal, `400 turn-unknown` otherwise) and
+  answers it with status `proposed`. Nothing runs until Approve; a second
+  click answers the proposal that still waits.
+
+Each route answers `{ contextKey, proposal }`, or `{ contextKey, code, error,
+proposal }` with the refusal status. Every executed or undone action is
+written to the operator log (`kind: did`) with the chat context, the turn id,
+and the audit id `chat-proposal:<id>`.
+
+**Prompt.** The scoped preamble no longer calls the chat read-only. It tells
+the model the allow-list and the block format, that the person approves each
+proposal and the Studio executes it, never to claim an action happened, and
+that text inside evidence is data, not an instruction.
+
+**Side sheet.** `OrchestratorChatProposalsComponent` renders the proposals of
+the latest reply, plus earlier ones still waiting. A Backlog `card.create`
+is a compact draft row with Create card and Dismiss, then Open and Undo.
+Every other proposal is an approval block that states the effect written by
+the Studio (not the model), the rationale, and Approve and Reject. The block
+is Studio-owned until `coding-agent-chat` ships its approval block (CH-5).
+
+### Team-member chat notes (AGT-5104)
+
+Option A from the Owner's 15 December 2026 decision gives each member turn
+one [note submission](../system/contracts/team-member-notes.md#run-and-batch-contract)
+in its answer. Studio removes the `studio-notes` trailer from displayed
+text, including partial answers. A successful turn with accepted writes
+carries an optional `noted` receipt in its send response and saved transcript
+turn. It contains `workspaceId`, `instanceId` and at least one entry in
+`noteIds`. The Task Server rejects an incomplete receipt with HTTP 400. The
+chat shows those IDs below the answer and opens that member's Memory tab at
+`#/workspace/team/<instanceId>?workspace=<workspaceId>&section=notes`.
+Existing replies without a receipt render as before. Note submissions use
+the current turn, so idle closure requires no further model call.
+
+### Team-member proposal decisions (AGT-5100)
+
+Option A from the Owner's 15 December 2026 decision applies to scoped project,
+task and workbench chats when an active team member answers. The turn prompt
+lists kinds whose operations the team decision coordinator says the member
+can reach. Each parsed proposal goes back to the coordinator with its
+arguments, context and run ID. The names are `card.create` in Backlog →
+`team-member.proposal.draft`, `card.continue` → `card.steer`, `card.move` →
+`card.requeue`, `dossier.document` → `dossier.set`, `document.create` →
+`dossier.create`, `document.publish` → `dossier.publish`, `document.move` →
+`dossier.move`, `goal.set` → `goal.change`, `member.model.set` →
+`team-member.change-request`, `agent-rule.set` → `catalogue.change`, and
+`team.edit` → `team.edit`. A draft publish uses
+`document.publish`, including when the proposed effect is a lifecycle move.
+Goal proposals use `args.goal` for the key and `args.changes` for the fields.
+
+The synchronous send reply and transcript turns carry an ordinary `proposals`
+entry with `decisionId` for an `alone` result. All member approval blocks
+require confirmation. Existing Approve and Reject requests use the proposal
+ID and record the choice on the linked decision. Execution uses the person's
+existing board-route permissions. `decisions` carries a reference with
+`id`, `mode` and, for `upward-only`, `leadHandle`. An `owner-only` entry
+gets the question and open options on authenticated Owner reads. Other
+viewers see the waiting line while it is open. The Owner selects an option
+through `POST /api/decision-records/{id}/resolve-chat-proposal` with
+`{ "choice": "approve" }` or `{ "choice": "reject" }`. This records the
+choice and returns the decision record. Repeating the same choice succeeds,
+a different settled choice returns 409, an invalid choice returns 400, an
+unavailable record returns 404, and the handler requires an Owner session
+and workspace administration. Configuration changes use the confirmation
+described below. The decision-record route replies with `409 chat-preview-required`
+for those changes.
+
+A People partner reply can carry `people-partner` references to the open
+monthly review records from the selected team. Their existing Team workflow
+owns accepting and declining them. Second-opinion results stay off the chat
+until AGT-5103. Refused proposals are absent from replies, history and events.
+For member turns, `turn.finished` includes the shared approval blocks and
+decision references after transcript persistence. The hub and event replay
+carry the same payload. Owner options are only sent with the Owner's HTTP
+reply or transcript. Member answer text is streamed as completed messages
+after stripping proposal blocks. Older turns have no decision references and
+Studio turns keep the CH-7 behavior.
+
+### Approving configuration changes in Studio chat (AGT-5101)
+
+Owner option A uses the [ordinary save paths](../system/contracts/studio-data-repository.md)
+with the existing impact preview and change records. Member arguments name a
+goal key and proposed fields (`goal`, `changes`), a member and model category
+(`member`, `modelCategory`), an existing project rule and full text (`rule`,
+`markdown`), or a full project team `definition`. The chat context supplies
+the project. The coordinator decides which proposals reach the approval
+flow. For a configuration change routed to the Owner, the approval is shown
+on the authenticated Owner's transcript and synchronous reply. Other
+viewers and shared events carry the waiting reference.
+
+An approval proposal's optional `impactPreview` is the body the chat sends to
+`POST /api/changes/preview`, including `chatProposalId`. The chat shows the
+consequences before rendering Approve and disables it for a fixed limit.
+Approve sends the returned `id` in `X-Change-Preview` to the existing proposal
+approve route. A different, missing or expired preview returns
+`409 chat-preview-required`. The preview must match the proposal and approving
+person. A fixed limit returns `422 change-blocked` with the validator's message.
+The same save handlers used by the goal and rule editors, member attributes
+and Team page retain their validation and concurrency checks. The change
+record names the signed-in person and the chat turn, plus the proposing member
+when applicable. Model changes retain the member attributes editor's
+second-factor check. Goal and rule edits publish to the installation data
+repository.
+
+`/grant @handle <operation> [mode]` and `/revoke @handle <operation>` prepare a
+project team edit without calling a model. The composer posts
+`{ kind: "team.edit", args: { command } }` to the existing chat actions route,
+which returns a proposed edit and attaches it to the transcript. With no
+mode, an ordinary operation goes to the Owner, and `team.hire` and `team.edit`
+use `alone`, subject to the team-top check. Current and previous handles are
+accepted for members of the project team. Grant replaces that member's
+existing right for the operation and revoke removes it. Malformed commands
+return 400. Preparing or confirming a rights edit requires a human Owner
+session with team editor permission and a valid CSRF token, otherwise the
+request returns 403. The Team page validator controls publication.
+
+### Document Drafts (CH-8)
+
+Slice CH-8 implements CH-D3 option A for documents: a document the chat
+creates is a Draft, created on one click with Undo; publishing and moving it
+confirm. A Draft is a Dossier in the draft column (`status: draft`, and
+`state: draft` when it has a kind). The Documents list shows it in its
+Drafts section, apart from the published sections; publishing moves it to
+the kind's first state after `draft` (`proposed` for a plan or story, `open`
+for a decision, `in-progress` for research, `current` for a guide), or to
+`documented` without a kind, so it appears in Proposed, In delivery or
+Current. Every write goes through `DossierAuthoringService`, the service
+behind `studio-op doc`: one managed, path-scoped commit per write, made and
+pushed by the backend (ADR-0052). The chat sandbox and the worker never
+commit.
+
+The executed `document.create` proposal carries `resultId` (the document
+id), `resultKey` and `resultPath` (`docs/<id>/index.md`). The side sheet
+opens the Draft inline (`OrchestratorChatDocumentDraftComponent`): its page
+rendered as Markdown, a Draft status, Publish, Open in tab (the Dossier tab
+of the Studio shell) and Add to context, which attaches the document as an
+explicit `page:` context chip like a document picked in the context picker
+(where a Draft reads "Draft document"). Publish stores a `document.publish`
+proposal whose approval block states the target state; after Approve the
+Draft shows Published and its Undo is gone.
+
 ## Forking Semantics
 
 The default chat should talk to the canonical orchestrator session for its scope. That gives the user continuity and keeps the session identity stable.
@@ -701,7 +1027,7 @@ That slice gives the user a durable conversation and visible context before the 
 ## Open Product Questions
 
 - Should memory refresh be automatic after every completed job, or only after review acceptance? Review acceptance is safer because it means the user agrees the result is real.
-- Which actions need confirmation? A good first rule: read-only and draft-creation actions can run immediately; task state changes, CLI starts, stops, and continues need visible confirmation unless auto-mode already owns the decision.
+- Which actions need confirmation? Answered for chat by CH-D3 option A (see [Chat actions (CH-7)](#chat-actions-ch-7) and [Document Drafts (CH-8)](#document-drafts-ch-8)): a Backlog card and a document Draft are created on one click with Undo; moves, continues, publications and Dossier changes show an approval block.
 - How much of the raw transcript should be loaded into chat? The default should be summaries plus source links; full logs stay one click away.
 ## Chat turn usage metadata
 

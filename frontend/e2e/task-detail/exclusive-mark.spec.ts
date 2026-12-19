@@ -144,7 +144,9 @@ test('the task detail marks a card to run alone with a reason and allows paralle
 
   // After the write the card reloads with the mark and offers to clear it.
   await expect(async () => {
-    await page.keyboard.press('Escape');
+    // Escape closes a menu left open by the previous attempt; with no menu
+    // open it would close the card itself.
+    if (await overflowButton(page).getAttribute('aria-expanded') === 'true') await page.keyboard.press('Escape');
     await overflowButton(page).click();
     await expect(menuItem(page, 'exclusive-off')).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 20_000 });

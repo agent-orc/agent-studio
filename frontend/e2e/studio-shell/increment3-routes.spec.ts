@@ -20,8 +20,15 @@ interface RouteCase {
 
 const PROJECT = 'PROJ-001';
 const ROUTES: readonly RouteCase[] = [
-  { hash: '#/board', item: 'taskboard', title: /Board/ },
-  { hash: '#/decision-desk', item: 'decisions', title: /Decision Desk/ },
+  { hash: '#/board', item: 'taskboard', title: /^Taskboard$/ },
+  { hash: '#/decision-desk', item: 'decisions', title: /Decisions/ },
+  // AGT-5020: the Work area views and the Decisions tabs.
+  { hash: '#/overview', item: 'overview', title: /Overview/ },
+  { hash: '#/projects', item: 'projects', title: /Projects/ },
+  { hash: '#/decisions', item: 'decisions', title: /Decisions/ },
+  { hash: '#/decisions/log', item: 'decisions', title: /Decisions/ },
+  { hash: '#/decisions/changes', item: 'decisions', title: /Decisions/ },
+  { hash: '#/decisions/activity', item: 'decisions', title: /Decisions/ },
   { hash: '#/decisions/DEC-AGT-1', item: 'decisions', title: /DEC-AGT-1/ },
   { hash: '#/feed', item: 'overview', title: /Activity across projects/ },
   { hash: '#/chat-history', item: 'overview', title: /Chat sessions/, canonical: '#/chats' },
@@ -29,21 +36,41 @@ const ROUTES: readonly RouteCase[] = [
   { hash: '#/graph', item: 'insights', title: /Graph/ },
   { hash: '#/workbenches', item: 'documents', title: /Documents/ },
   { hash: '#/workspace/deployments', item: 'delivery', title: /Deployment dashboard/ },
+  // AGT-5023: the Run pages, a hash route per tab; the area route names its first tab.
+  { hash: '#/development', item: 'development', title: /Development/ },
+  { hash: '#/development/completed', item: 'development', title: /Development/ },
+  { hash: '#/development/hosts', item: 'development', title: /Development/ },
+  { hash: '#/development/usage', item: 'development', title: /Development/ },
+  { hash: '#/delivery', item: 'delivery', title: /Delivery/ },
+  { hash: '#/delivery/environments', item: 'delivery', title: /Delivery/, canonical: '#/delivery' },
+  { hash: '#/delivery/flow', item: 'delivery', title: /Delivery/ },
+  { hash: '#/delivery/history', item: 'delivery', title: /Delivery/ },
+  { hash: '#/operations', item: 'operations', title: /Operations/ },
+  { hash: '#/operations/monitoring', item: 'operations', title: /Operations/ },
+  { hash: '#/operations/backups', item: 'operations', title: /Operations/ },
   { hash: '#/workspace/team', item: 'team', title: /Team/ },
   { hash: `#/workspace/team/goals:${PROJECT}`, item: 'goals', title: /Goals/ },
   { hash: '#/workspace/operations/structure', item: 'operations', title: /Structure/ },
   { hash: '#/tasks/DEMO-3', item: 'taskboard', title: /Update the accessibility test baseline/ },
   { hash: '#/workspace/settings', item: 'settings', title: /Workspace settings/ },
-  { hash: '#/workspace/settings/access', item: 'users', title: /Workspace settings/ },
+  // AGT-5022: the overlay routes forward to the Users, Installation and Instructions pages.
+  { hash: '#/workspace/settings/access', item: 'users', title: /Users/, canonical: '#/users' },
+  { hash: '#/workspace/settings/first-run', item: 'installation', title: /Installation/, canonical: '#/installation/setup' },
+  { hash: '#/workspace/settings/prompts', item: 'instructions', title: /Instructions/, canonical: '#/instructions' },
+  { hash: '#/users', item: 'users', title: /Users/ },
+  { hash: '#/installation', item: 'installation', title: /Installation/ },
+  { hash: '#/instructions', item: 'instructions', title: /Instructions/ },
+  { hash: '#/settings', item: 'settings', title: /Workspace settings/, canonical: '#/workspace/settings' },
+  { hash: '#/workspace/settings/appearance', item: 'settings', title: /Workspace settings/ },
   { hash: '#/workspace/settings/tokens/analysis', item: 'settings', title: /Workspace settings/ },
   { hash: '#/magazine/installation', item: 'overview', title: /Magazine/ },
-  { hash: `#/projects/${PROJECT}/board`, item: 'taskboard', title: /Board/ },
+  { hash: `#/projects/${PROJECT}/board`, item: 'taskboard', title: /^Taskboard$/ },
   { hash: `#/projects/${PROJECT}/epics`, item: 'documents', title: /Documents/ },
   { hash: `#/projects/${PROJECT}/graph`, item: 'insights', title: /Graph/ },
   { hash: `#/projects/${PROJECT}/workbenches`, item: 'documents', title: /Documents/ },
   { hash: `#/projects/${PROJECT}/workbenches/export-retention`, item: 'documents', title: /./ },
   { hash: `#/projects/${PROJECT}/releases/latest`, item: 'delivery', title: /Releases/ },
-  { hash: `#/projects/${PROJECT}`, item: 'overview', title: /Deck/ },
+  { hash: `#/projects/${PROJECT}`, item: 'projects', title: /Deck/ },
   { hash: `#/projects/${PROJECT}/wiki`, item: 'wiki', title: /Wiki/ },
   { hash: `#/projects/${PROJECT}/git`, item: 'development', title: /Git View/ },
   { hash: `#/projects/${PROJECT}/settings`, item: 'projects', title: /Settings/ },
@@ -75,9 +102,9 @@ test('keeps Back and Forward between views opened from the sidebar', async ({ pa
   await page.goto('/#/board');
   await expect(page.getByTestId('studio-nav-taskboard')).toHaveAttribute('aria-current', 'page', { timeout: 30_000 });
   await page.getByTestId('studio-nav-delivery').click();
-  await expect.poll(() => new URL(page.url()).hash).toBe('#/workspace/deployments');
+  await expect.poll(() => new URL(page.url()).hash).toBe('#/delivery');
   await page.getByTestId('studio-nav-decisions').click();
-  await expect.poll(() => new URL(page.url()).hash).toBe('#/decision-desk');
+  await expect.poll(() => new URL(page.url()).hash).toBe('#/decisions');
 
   await page.goBack();
   await expect(page.getByTestId('studio-nav-delivery')).toHaveAttribute('aria-current', 'page');

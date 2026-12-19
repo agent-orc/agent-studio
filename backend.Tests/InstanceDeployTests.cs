@@ -175,6 +175,9 @@ public sealed class InstanceDeployTests : IDisposable
         builder.Logging.ClearProviders();
         builder.Services.AddSingleton(instance);
         builder.Services.AddSingleton(security);
+        var records = new DeployRecordStore(config, new AgentStudio.Infrastructure.Persistence.AtomicJsonFileWriter(),
+            new ControlPlaneAuditLog(Path.Combine(_root, "audit"), _clock), instance, _git!, _clock);
+        builder.Services.AddSingleton(records);
         await using var app = builder.Build();
         app.MapInstanceDeployEndpoints();
         await app.StartAsync();
@@ -204,6 +207,25 @@ public sealed class InstanceDeployTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, view.StatusCode);
         using var other = await client.GetAsync("/api/projects/other/deploy/instance");
         Assert.Equal(HttpStatusCode.NotFound, other.StatusCode);
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", secret);
+        foreach (var outcome in new[] { "succeeded", "failed", "rolled-back" })
+        {
+            _clock.Advance(TimeSpan.FromMinutes(1));
+            var id = "run-" + outcome;
+            using var start = await client.PostAsJsonAsync(InstanceDeployEndpoints.RunsPath, Start(id, Head()));
+            start.EnsureSuccessStatusCode();
+            for (var retry = 0; retry < 2; retry++)
+            {
+                using var finish = await client.PostAsJsonAsync(InstanceDeployEndpoints.RunsPath + "/" + id + "/finish",
+                    new InstanceDeployFinishRequest(outcome));
+                finish.EnsureSuccessStatusCode();
+            }
+        }
+        var history = records.Page(0, 25);
+        Assert.Equal(3, history.Total);
+        Assert.Equal(new[] { "failed", "rolled-back", "succeeded" }, history.Items.Select(row => row.Outcome).Order());
+        Assert.All(history.Items, row => Assert.Equal("deploy-scripts", row.Responsible));
 
         Assert.True(InstanceDeployEndpoints.IsReportRoute("POST", "/api/instance/deploy/runs"));
         Assert.True(InstanceDeployEndpoints.IsReportRoute("PUT", "/api/instance/deploy/runs/r/steps/build:server"));

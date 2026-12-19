@@ -26,13 +26,20 @@ export interface ChangePreview {
   weeklyCost: ChangeCost | null;
   violations: ChangeLimit[];
   blocked: boolean;
+  /** A retirement's possible successors: serving members of the same Agent role in its team (AGT-4984). */
+  successors?: ChangeUser[];
 }
+
+/** AGT-4984: a holder for one relation or decision right of a retiring member, or null to leave it empty. */
+export interface RelationChoice { team: string; kind: string; subject: string; newHolder: string | null }
 
 export interface ChangePreviewRequest {
   /** The version set kind: team, team-member, agent-role, goal, prompt, skill, rule or owner-preference. */
   kind: string;
   id: string;
   workspaceId?: string;
+  /** Binds a chat confirmation to the proposal that requested this preview. */
+  chatProposalId?: string;
   change?: {
     action?: 'settings' | 'retire' | 'adopt' | 'publish' | 'hire' | 'edit';
     modelCategory?: string | null;
@@ -42,6 +49,9 @@ export interface ChangePreviewRequest {
     candidate?: string;
     /** A team draft loaded from a template; its fixed limits come from the template check. */
     templateDraft?: boolean;
+    /** A retirement's successor (instance id) and relation choices; its fixed limits are checked with them. */
+    successor?: string | null;
+    relations?: RelationChoice[];
   };
 }
 

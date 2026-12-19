@@ -3,7 +3,6 @@
     @if (terminalSignIn.request(); as terminalSignInRequest) {
       @defer (on immediate) { <app-terminal-sign-in-confirm [linkCode]="terminalSignInRequest.code" /> }
     }
-    <app-offline-banner />
     <app-public-demo-banner />
     @defer (when codexSignInRequest() !== null) { <app-codex-sign-in-dialog /> }
     @defer (when claudeSignInRequest() !== null) { <app-claude-sign-in-dialog /> }
@@ -15,12 +14,28 @@
       dialogs) keep working unchanged.
     -->
       <div class="app-shell" data-testid="app-shell">
+      <ng-template #runSecurity>
+        @defer (on immediate) {
+          <app-operations-security #security (openTask)="onOpenJobDetailFromSheet($event)" />
+          @if (security.hidden()) {
+            <p role="status">Security posture is unavailable for this session.</p>
+          }
+        }
+      </ng-template>
+      <ng-template #runInfrastructure>
+        @defer (on immediate) {
+          <app-remote-hosts-panel [workspaces]="watchPaths()" (openTask)="onOpenJobDetailFromSheet($event)" />
+        }
+      </ng-template>
       <app-studio-shell #studioShell data-testid="studio-shell-root"
                         [knownProjectNames]="projectNames()"
                         [openTaskProjectName]="selectedJob()?.info?.projectName ?? detailPreview()?.projectName ?? null"
+                        [taskHeaderShown]="!detailPreview() && !!selectedJob()"
                         [pickupModes]="jobService.projectPickupModes()"
                         [projectWatchPaths]="watchPaths()"
                         (projectDeleted)="loadWatchPaths()"
+                        [runSecurityContent]="runSecurity"
+                        [runInfrastructureContent]="runInfrastructure"
                         (chatToggle)="toggleOrchestratorChat()"
                         (defaultCliChange)="onDefaultCliChange($event)"
                         (defaultModelChange)="onDefaultModelChange($event)"
@@ -33,15 +48,16 @@
         <app-orchestrator-side-sheet-host
           studioOrchestratorRail
           [open]="orchestratorPanelOpen()"
+          [thread]="studioShell.chatVisible() ? studioShell.chatView()?.selectedThread() ?? null : undefined"
           [projects]="projectNames()"
           [preferredProject]="orchSideSheetPreferredProject()"
           [requestedProject]="chatProjectRequest()"
           (projectRequestHandled)="onChatProjectRequestHandled($event)"
           [projectEntryRevision]="studioTabState.emptyProjectEntryRevision()"
-          [watchPaths]="watchPaths()" [pageContext]="pageContext.activePage()"
+          [watchPaths]="watchPaths()" [pageContext]="studioShell.chatVisible() ? null : pageContext.activePage()"
           [activeJobId]="pageContext.activePage() ? null : (selectedJob()?.info?.id ?? null)" [activeJobTitle]="pageContext.activePage() ? null : (selectedJob()?.info?.title ?? null)"
           [activeWatchPath]="pageContext.activePage() ? null : (selectedJob()?.info?.watchPath ?? null)" [activeJobKey]="pageContext.activePage() ? null : (selectedJob()?.info?.displayKey ?? selectedJob()?.info?.taskKey ?? null)" [activeJobState]="pageContext.activePage() ? null : (selectedJob()?.info?.state ?? null)"
-          [activeRun]="orchSideSheetActiveRun()"
+          [activeRun]="studioShell.chatVisible() ? null : orchSideSheetActiveRun()"
           [composerContext]="orchestratorComposerContext()"
           (openVerboseDebug)="onOpenVerboseDebugFromSheet($event)"
           (openJobDetail)="onOpenJobDetailFromSheet($event)"
@@ -51,7 +67,10 @@
              board gets filters + grouping + add-task; task views reuse the
              detail-pane toggles, pager and triage cluster. -->
         <div studioTabActions class="studio-tab-actions">
-          @if (studioTabState.activeTab()?.kind === 'workspace-settings') {
+          @if (studioTabState.activeTab()?.kind === 'board' && (!boardLoading() || jobService.jobs().length > 0)) {
+            <app-board-headline [groups]="laneGroups()" [switchable]="!groupByDossier()" />
+          }
+          @if (workspaceSettingsPageActive()) {
             <!-- System tools of the retired legacy header, now beside the settings they belong to. -->
             <div class="devtools-menu">
               <button #devtoolsTrigger type="button"
@@ -79,26 +98,16 @@
               [canNavigateForward]="studioTabState.canNavigateDocumentForward()"
               [documentHistoryLength]="studioTabState.activeDocumentHistoryLength()"
               [boardActionsVisible]="studioTabState.activeTab()?.kind === 'board'"
+              [boardQuery]="searchQuery()"
+              (boardQueryChange)="setSearchQuery($event)"
               [filtersOpen]="studioPanelState.filtersOpen()"
               [filterCount]="filterBadgeCount()"
               [groupByDossier]="groupByDossier()"
               [mutationsBlocked]="updateClient.mutationsBlocked()"
-              [task]="studioTabActionsTask()"
-              [runActivity]="studioRunActivityBadge()"
-              [panes]="shellPanesVisible()"
-              [pager]="studioTabActionsPager()"
-              [laneOptions]="studioLaneOptions"
-              [triage]="studioTabActionsTriage()"
               (navigateDocumentHistory)="projectHubUrls.navigateDocumentHistory($event)"
               (toggleFilters)="studioPanelState.toggleFilters()"
               (toggleGroupByDossier)="toggleGroupByDossier()"
-              (addTask)="openCreate()"
-              (togglePane)="onShellTogglePane($event)"
-              (previousTask)="onStudioPagerPrev()"
-              (nextTask)="onStudioPagerNext()"
-              (laneChange)="onStudioLaneChange($event)"
-              (triagePrimary)="onStudioTriagePrimary()"
-              (triageMenuItem)="onStudioTriageMenuItemClick($event)" />
+              (addTask)="openCreate()" />
           }
         </div>
         <div studioContent class="studio-projected-content" [class.studio-projected-content--hidden]="studioProjectedContentHidden()">
@@ -125,6 +134,7 @@
               <div class="studio-board-view" [class.studio-board-view--filters]="studioPanelState.filtersOpen()">
               @if (studioPanelState.filtersOpen()) {
                 <aside class="studio-board-view__filters" data-testid="studio-board-filters" aria-label="Board filters">
+                  <app-tag-filters [projectName]="boardProjectScope()" />
                   @defer (on immediate) {
                     <app-kanban-filter-sidesheet
                       [inline]="true"
@@ -151,8 +161,20 @@
               @if (boardLoading() && jobService.jobs().length === 0) {
                 <app-loading-surface kind="board" label="Loading board…" />
               } @else {
-              <app-active-board-filters [resultCount]="filteredTaskCount()" /><app-tag-filters [projectName]="boardProjectScope()" />
+              <app-active-board-filters [resultCount]="filteredTaskCount()" />
               <app-server-checkout-board-notice [projectScope]="boardProjectScope()" />
+              @if (hasBoardFilter()) {
+                <!-- AGT-5129: the slot keeps its height so the load status never moves the lanes. -->
+                <div class="board-filter-status" data-testid="board-filter-status">
+                  @if (loadingFilterMatches()) {
+                    <p role="status">Loading matching cards…</p>
+                  } @else if (filterLoadFailed()) {
+                    <p role="status">Some matching cards could not be loaded.
+                      <button type="button" class="btn" (click)="retryFilterMatches()">Retry</button>
+                    </p>
+                  }
+                </div>
+              }
               <ng-container [appBoardDocumentFocus]="dossierBoardTasks()" #documentFocus="boardDocumentFocus">
               @if (groupByDossier()) {
                 <main class="dashboard dashboard--studio dashboard--dossier-board"
@@ -162,6 +184,11 @@
                       [tasks]="dossierBoardTasks()"
                       (jobClick)="openDetail($event)" />
                   }
+                </main>
+              } @else if (boardView() === 'list') {
+                <main class="dashboard dashboard--studio dashboard--list" data-testid="studio-board-list">
+                  <app-board-task-list [groups]="laneGroups()" [nowMs]="nowMs()"
+                    [loadingMore]="jobService.loadingBoardPages()" (showMore)="showMoreBoardLane($event)" (jobClick)="openDetail($event)" />
                 </main>
               } @else {
               @if (singleGroupBoard()) {
@@ -179,16 +206,18 @@
                 }
               }
               <main class="dashboard dashboard--studio" data-testid="studio-board" [appScrollMemory]="'board:' + (boardProjectScope() ?? '*')"
-                    [class.dashboard--has-focus]="studioBoardFocus() !== null" [class.dashboard--single-group]="singleGroupBoard()">
+                    [class.dashboard--has-focus]="studioBoardFocus() !== null" [class.dashboard--single-group]="singleGroupBoard()"
+                    [class.dashboard--focus-decide]="!singleGroupBoard() && studioBoardFocus() === 'decide'">
                 @for (g of laneGroups(); track g.id) {
                   <section class="lane-group"
-                           [attr.data-testid]="'lane-group-' + g.id"
+                           [attr.data-testid]="'lane-group-' + g.id" [attr.data-group]="g.id"
                            [attr.data-states]="g.lanes.length > 0 ? g.lanes.map(l => l.state).join(',') : null"
                            [class.lane-group--focused]="studioBoardFocus() === g.id"
-                           [class.lane-group--hidden-by-focus]="studioBoardFocus() !== null && studioBoardFocus() !== g.id"
+                           [class.lane-group--hidden-by-focus]="singleGroupBoard() ? studioBoardFocus() !== g.id : !groupShown(g.id, studioBoardFocus())"
                            [style.flex-grow]="expandedLaneCount(g)">
                     <header class="lane-group__head">
                       <span class="lane-group__label">{{ g.label }}</span>
+                      <span class="lane-group__sum" [attr.data-testid]="'board-group-sum-' + g.id">{{ laneGroupSum(g) }}</span>
                     </header>
                     <div class="lane-group__lanes" [attr.data-testid]="'lane-group-lanes-' + g.id" [appScrollMemory]="'board:' + (boardProjectScope() ?? '*') + ':group:' + g.id">
                       @for (lane of g.lanes; track lane.state) {
@@ -198,13 +227,16 @@
                           [icon]="lane.icon"
                           [state]="lane.state"
                           [jobs]="lane.jobs"
-                          [allBoardJobs]="dossierBoardTasks()"
+                          [total]="lane.total"
+                          [loadingMore]="jobService.loadingBoardPages()"
+                          (showMore)="showMoreBoardLane(lane)"
+                          [allBoardJobs]="deliveryBoardTasks()"
                           [collapsed]="isLaneCollapsed(lane.state)"
-                          [compact]="effectiveCompactCards()"
-                          [archiving]="archivingInProgress()"
+                          [compact]="true"
+                          [archiving]="archivingInProgress() || loadingArchiveSelection()"
                           [highlightJobId]="justCreatedJobId()"
                           [sortStrategy]="laneSortStrategy(lane.state, lane.jobs)"
-                          [reorderDisabled]="laneReorderDisabled(lane.state, lane.jobs)" [mutationsBlocked]="updateClient.mutationsBlocked()"
+                          [reorderDisabled]="(lane.total ?? lane.jobs.length) > lane.jobs.length || laneReorderDisabled(lane.state, lane.jobs)" [mutationsBlocked]="updateClient.mutationsBlocked()"
                           [autoProject]="laneAutoProject(lane.state, lane.jobs)"
                           [projectScope]="boardProjectScope()"
                           [autoMode]="laneAutoMode(lane.state, lane.jobs)"
@@ -226,7 +258,7 @@
                 @defer (on immediate) {
                   <app-delivery-section #deliverySection class="lane-group" data-testid="lane-group-delivery"
                     [mobileColumnId]="singleLaneBoard() ? mobileLane().id : null"
-                    [class.lane-group--hidden-by-focus]="studioBoardFocus() !== null && studioBoardFocus() !== deliveryGroupId" [tasks]="dossierBoardTasks()"
+                    [class.lane-group--hidden-by-focus]="studioBoardFocus() !== null && studioBoardFocus() !== deliveryGroupId" [tasks]="deliveryBoardTasks()" [references]="deliveryBoardReferences()"
                     [projects]="boardProjectScope() ? [boardProjectScope()!] : projectNames()"
                     [mutationsBlocked]="updateClient.mutationsBlocked()" (jobClick)="openDetail($event)" />
                 }
@@ -251,16 +283,14 @@
                                   [detail]="detail"
                                   [mobilePrimary]="studioTabActionsTriage()"
                                   [watchPaths]="watchPaths()"
-                                  [lanePeers]="triageLanePeers()"
                                   [mutationsBlocked]="updateClient.mutationsBlocked()"
+                                  [routePane]="routeTaskPane()"
                                   [routeDetailTab]="routeDetailTab()"
-                                  [routeInspectorTab]="routeInspectorTab()"
+                                  [toolbar]="studioTaskToolbar()"
                                   (back)="closeDetail()"
                                   (mobilePrimaryRequest)="onStudioTriagePrimary()"
                                   (fileSaved)="onFileSaved()"
                                   (projectChanged)="onProjectChanged($event)"
-                                  (deleteRequested)="onDeleteFromDetail(detail.info)"
-                                  (navigateLaneRequested)="onNavigateLane($event)"
                                   (triageMoveRequested)="onTriageMove(detail.info, $event)"
                                   (triageMoveToTopRequested)="onTriageMoveToTop(detail.info, $event)"
                                   (triageDeleteRequested)="onTriageDelete(detail.info, $event)"
@@ -268,7 +298,11 @@
                                   (nextInLaneRequested)="onTriageNext(detail.info)"
                                   (prevInLaneRequested)="onTriagePrev(detail.info)"
                                   (detailTabChange)="onTaskDetailTabChange($event)"
-                                  (inspectorTabChange)="onTaskInspectorTabChange($event)" />
+                                  (paneChange)="onTaskPaneChange($event)"
+                                  (laneSelectChange)="onStudioLaneChange($event)"
+                                  (triagePrimaryRequested)="onStudioTriagePrimary()"
+                                  (triagePrimaryShortcut)="onStudioTriagePrimaryShortcut()"
+                                  (triageMenuItemRequested)="onStudioTriageMenuItemClick($event)" />
                 </main>
               } @else if (detailLoading()) {
                 <app-loading-surface kind="task-detail" label="Loading task details…" />
@@ -303,6 +337,7 @@
                   @defer (on immediate) {
                   <app-workbench-tab-host
                     mode="overview"
+                    [projectNames]="projectNames()"
                     [projectName]="tab.projectName"
                     [projectId]="tab.projectName ? projectHubUrls.projectIdForName(tab.projectName) : null"
                     (openWorkbench)="onWorkbenchOverviewOpen($event)" />
@@ -350,7 +385,7 @@
               }
             } } }
             @case ('workspace-settings') {
-              <app-workspace-overlays-host [inline]="true" [open]="workspaceOverlaysOpen()"
+              <app-workspace-overlays-host [open]="workspaceOverlaysOpen()"
                                       [watchPaths]="watchPaths()"
                                       (openTask)="onOpenTaskFromReel($event)"
                                       (openProjectSettings)="onOpenProjectSettingsFromUsage($event)"

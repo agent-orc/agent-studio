@@ -191,11 +191,9 @@ describe('card move rows follow the lane guard (AGT-3624)', () => {
 
   it('disables a refused move and names the reason as a tooltip', () => {
     const job = makeJob({ state: TaskState.HumanReview, integration: pending });
-    for (const target of [TaskState.Completed, TaskState.Archive]) {
-      const item = row(job, target);
-      expect(item?.disabled, target).toBe(true);
-      expect(item?.tooltip, target).toMatch(/^This card's work is not in develop yet\. /);
-    }
+    const item = row(job, TaskState.Completed);
+    expect(item?.disabled).toBe(true);
+    expect(item?.tooltip).toMatch(/^This card's work is not in develop yet\. /);
     expect(row(job, TaskState.Ready)?.disabled).toBe(false);
     expect(row(job, TaskState.Ready)?.tooltip).toBeUndefined();
   });
@@ -204,6 +202,13 @@ describe('card move rows follow the lane guard (AGT-3624)', () => {
     const job = makeJob({ state: TaskState.HumanReview, integration: { ...pending, status: 'integrated' } });
     expect(row(job, TaskState.Completed)?.disabled).toBe(false);
     expect(row(job, TaskState.Completed)?.tooltip).toBeUndefined();
+  });
+
+  it('keeps Archive of a started card enabled so the dialog offers Archive anyway (AGT-5128)', () => {
+    const item = row(makeJob({ state: TaskState.HumanReview, integration: pending }), TaskState.Archive);
+    expect(item?.disabled).toBe(false);
+    expect(item?.tooltip).toBe("This card's work is not in develop yet. Integrate its work first, "
+      + 'or archive it anyway with a written reason. The delivered commits stay on their branch.');
   });
 
   it('disables Archive on an unrun card whose work must integrate', () => {

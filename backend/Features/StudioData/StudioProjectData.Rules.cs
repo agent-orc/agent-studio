@@ -33,7 +33,7 @@ public sealed partial class StudioProjectData
     /// the data repository under the owner's name (E51) and keeps both versions for the change record.
     /// </summary>
     internal ProjectRuleView WriteRule(ProjectRecord project, string id, SetProjectRuleRequest body, StudioUser owner,
-        DateTime at, StudioDecisionStore? versions)
+        DateTime at, StudioDecisionStore? versions, string? reason = null)
     {
         if (body.Markdown is not { Length: > 0 } markdown)
             throw new SecurityOperationException(400, "invalid-project-rule", "The rule Markdown is required.");
@@ -58,7 +58,7 @@ public sealed partial class StudioProjectData
                 if (before is not null && versions?.KeptVersion(StudioVersionKinds.Rule, path, before.Version) is null)
                     versions?.KeepVersion(StudioVersionKinds.Rule, path, before.Version, at, before.Content);
                 versions?.KeepVersion(StudioVersionKinds.Rule, path, version, at, markdown,
-                    actor: new(StudioChangeActorKinds.Owner, "human:" + owner.Id, "Edited a rule for agents."));
+                    actor: new(StudioChangeActorKinds.Owner, "human:" + owner.Id, reason ?? "Edited a rule for agents."));
             }
             catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException)
             {

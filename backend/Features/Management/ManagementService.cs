@@ -530,9 +530,9 @@ public sealed class ManagementService
     private ManagementCommandResult UploadBackups(bool dry, string actor, string key)
     {
         var overview = Backups.Overview();
-        var pending = Backups.List().Count(record => record.Upload?.State != "uploaded");
         if (overview.OffHost.State is "not-configured" or "invalid")
             throw new ManagementException(409, "backup-target-not-configured");
+        var pending = Backups.CountPendingUploads(overview.OffHost);
         if (dry) return Result("backup-upload", true, pending, 0, $"{pending} backups would be copied to {overview.OffHost.Target}.", actor, key);
         var uploaded = Backups.UploadPendingAsync(force: true, BackupAudit.ManualPrefix + actor, CancellationToken.None).GetAwaiter().GetResult();
         return Result("backup-upload", false, pending, uploaded, $"Copied {uploaded} of {pending} backups to {overview.OffHost.Target}.", actor, key);

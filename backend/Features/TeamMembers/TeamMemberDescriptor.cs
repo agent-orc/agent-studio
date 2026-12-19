@@ -43,7 +43,13 @@ public sealed record TeamMemberDescriptorV1(
     public int? MaxPerPlace { get; init; }
 
     [DisallowNull, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProjectPlacementScope { get; init; }
+
+    [DisallowNull, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? Alarms { get; init; }
+
+    [DisallowNull, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<RoleSkillDeclaration>? Skills { get; init; }
 
     public bool AllowsPlace(string kind) => Places?.Contains(kind, StringComparer.Ordinal) ?? kind == TeamMemberPlaces.Workspace;
 
@@ -117,7 +123,11 @@ public static class TeamMemberAutonomy
     public const string Decide = "A2";
 
     private static readonly string[] ObserveOperations = ["observe", "team-member.item.publish", "team-member.report.publish", OperatorOperationIds.GoalDraft];
-    private static readonly string[] ProposeOperations = ["team-member.proposal.draft", "team-member.decision.request"];
+    private static readonly string[] ProposeOperations =
+    [
+        "team-member.proposal.draft", "team-member.decision.request",
+        OperatorOperationIds.DesignRuleChange, OperatorOperationIds.DesignReviewUi,
+    ];
 
     /// <summary>Operations only a manager at A2 may hold (PT-D6).</summary>
     public static readonly IReadOnlyList<string> ManagerOperations =
@@ -129,7 +139,7 @@ public static class TeamMemberAutonomy
 
     /// <summary>
     /// The named effect of the autonomy attribute: A0 publishes findings and
-    /// reports, A1 adds drafts and decision requests, A2 adds the manager
+    /// reports, A1 adds drafts and role-specific decision operations, A2 adds the manager
     /// operations. The result keeps the descriptor's order.
     /// </summary>
     public static IReadOnlyList<string> Grantable(TeamMemberDescriptorV1 descriptor, string autonomy)
@@ -147,6 +157,10 @@ public static class TeamMemberAutonomy
                 && (autonomy == Propose || op is SteeringPolicy.Read or SteeringPolicy.Publish)).ToList();
         if (descriptor.Kind == TeamMemberKinds.Dispatcher)
             return descriptor.Operations.Where(op => op is "observe" or "dispatch.shadow.record").ToList();
+        // AGT-5140: the Release manager starts deploy runs from A1 on; at A0 it only observes.
+        if (descriptor.Id == ReleaseManagerRole.Id)
+            return descriptor.Operations.Where(op => allowed.Contains(op)
+                || (op == ReleaseManagerRole.StartDeploy || op == OperatorOperationIds.DeployRecord) && autonomy != Observe).ToList();
         return descriptor.Operations.Where(allowed.Contains).ToList();
     }
 }
@@ -176,9 +190,10 @@ public static class TeamMemberDescriptorJson
 /// </summary>
 public static class TeamMemberDescriptorDigest
 {
+    // Activations and receipts carry digests computed over the earlier field names (AGT-4986).
     private static readonly JsonSerializerOptions DigestJson = new(TeamMemberDescriptorJson.Options)
     {
-        TypeInfoResolver = TeamMemberDataNames.StorageResolver,
+        TypeInfoResolver = TeamMemberDataNames.HashResolver,
     };
 
     public static string Compute(TeamMemberDescriptorV1 descriptor)
@@ -247,13 +262,19 @@ public static partial class TeamMemberDescriptorValidator
                 && places.All(place => place is TeamMemberPlaces.Installation or TeamMemberPlaces.Workspace or TeamMemberPlaces.Project),
                 "places must be a non-empty list of distinct installation, workspace, or project values.");
         Check(d.MaxPerPlace is null or >= 1, "maxPerPlace must be a positive integer.");
+        Check(d.ProjectPlacementScope is null || d.ProjectPlacementScope == "destination" && d.AllowsPlace(TeamMemberPlaces.Project),
+            "projectPlacementScope must be destination and requires the project place.");
+        RoleSkillValidator.Validate(d.Skills, errors);
         ValidateScope(d.Scope, errors);
         ValidateAttributes(d.Kind, d.Attributes, errors);
         Check(d.Operations is { Count: > 0 } && d.Operations.Distinct().Count() == d.Operations.Count
               && d.Operations.All(op => TeamMemberAutonomy.AllOperations.Contains(op)
                   || (d.Id == CardStewardRole.Id && op == CardStewardRole.Object)
                   || (d.Id == SteeringPolicy.Id && SteeringPolicy.Operations.Contains(op))
+                  || (d.Id == ReleaseManagerRole.Id && (op == ReleaseManagerRole.StartDeploy || op == OperatorOperationIds.DeployRecord))
                   || (d.Kind == TeamMemberKinds.Dispatcher && AgentStudio.Dispatch.DispatcherCapabilities.Operations.Contains(op))), "operations must be distinct catalogued team member operations.");
+        Check(d.Id == ReleaseManagerRole.Id || d.Operations?.Any(ReleaseManagerRole.DeployStartOperations.Contains) != true,
+            "only the Release manager starts deploy runs.");
         Check(d.Kind == TeamMemberKinds.Manager || d.Operations?.Any(TeamMemberAutonomy.ManagerOperations.Contains) != true,
             "only a manager holds manager operations.");
         Check(d.Model is not null && ThinkingLevels.Contains(d.Model.Thinking)

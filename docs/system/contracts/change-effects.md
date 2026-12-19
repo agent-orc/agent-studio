@@ -6,7 +6,8 @@ figures before and after, the windows, the overlap list and the one outcome
 [change records](decision-record-changes.md) of AGT-4976, the
 [version sets](decision-record-versions.md) of AGT-4975 and the team figures
 of AGT-4965 (`TeamFigures`, Q1 to Q9). The Organisation department's expected
-effect, verdict and revert proposal are AGT-4980.
+effect, verdict and revert proposal are [change watch](change-watch.md)
+(AGT-4980); a window that closes queues its event there.
 
 ## Affected area
 

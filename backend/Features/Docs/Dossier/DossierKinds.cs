@@ -78,6 +78,17 @@ public static class DossierKinds
         return Kind(kind)?.States.FirstOrDefault(item => item.Column == column)?.State;
     }
 
+    /// <summary>The column a Draft stands in; a Dossier there is not yet published.</summary>
+    public const string DraftColumn = "draft";
+
+    /// <summary>
+    /// Where publishing a Draft moves it (CH-8): the kind's first state after
+    /// the draft column, or the status <c>documented</c> for a Dossier without
+    /// a kind. The value is a valid <c>to</c> of the move route.
+    /// </summary>
+    public static string PublishTarget(string? kind) =>
+        Kind(kind)?.States.FirstOrDefault(item => item.Column != DraftColumn)?.State ?? "documented";
+
     /// <summary>
     /// The state a kind change lands in (E14): a draft stays a draft, an
     /// explicit rule of the map wins (Research becomes a Plan in proposed or a

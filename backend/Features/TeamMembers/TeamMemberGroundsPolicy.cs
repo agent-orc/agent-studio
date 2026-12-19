@@ -12,17 +12,17 @@ public static class TeamMemberGroundsPolicy
 
     internal static (IReadOnlyList<TeamMemberGroundDecisionV1>? Decisions, int Bytes) DecisionGrounds(
         IEnumerable<TeamMemberDecisionV1> decisions, int groundsBudget, JsonSerializerOptions json,
-        List<string>? omitted = null)
+        List<string>? omitted = null, int? byteLimit = null, int recentCount = RecentDecisionCount)
     {
         var rows = decisions.ToArray();
         var ordered = rows.Where(row => TeamMemberItemStates.IsDecidable(row.State))
             .OrderByDescending(row => row.CreatedAtUtc)
             .Concat(rows.Where(row => row.OwnerDecision is not null)
-                .OrderByDescending(row => row.OwnerDecision!.AtUtc).Take(RecentDecisionCount));
+                .OrderByDescending(row => row.OwnerDecision!.AtUtc).Take(recentCount));
         var omittedBefore = omitted?.Count ?? 0;
         var selected = new List<TeamMemberGroundDecisionV1>();
         // Include the property name, colon, separator and array brackets in the share.
-        var budget = (long)groundsBudget * DecisionGroundsPercent / 100;
+        var budget = byteLimit ?? (long)groundsBudget * DecisionGroundsPercent / 100;
         var bytes = "\"decisions\":[],"u8.Length;
         foreach (var row in ordered)
         {
@@ -43,11 +43,11 @@ public static class TeamMemberGroundsPolicy
 
     internal static (IReadOnlyList<TeamMemberGroundNoteV1>? Notes, int Bytes) NoteGrounds(
         IEnumerable<TeamMemberNoteView> notes, IReadOnlyList<string> areas, DateOnly today,
-        int groundsBudget, JsonSerializerOptions json, List<string>? omitted = null, string? noteProject = null)
+        int groundsBudget, JsonSerializerOptions json, List<string>? omitted = null, string? noteProject = null, int? byteLimit = null, bool useBareIds = false)
     {
         var omittedBefore = omitted?.Count ?? 0;
         var selected = new List<TeamMemberGroundNoteV1>();
-        var budget = (long)groundsBudget / 5;
+        var budget = byteLimit ?? (long)groundsBudget / 5;
         var bytes = "\"notes\":[],"u8.Length;
         foreach (var row in notes.Where(row => !row.Note.IsExpired(today) &&
                      TeamMemberNotesService.MatchesAreas(row.Note, areas))
@@ -59,7 +59,7 @@ public static class TeamMemberGroundsPolicy
             if (bytes + cost > budget || omitted?.Count > omittedBefore)
             {
                 if (omitted is null) break;
-                omitted.Add($"note:{noteProject}:{row.Note.Id}");
+                omitted.Add(useBareIds ? row.Note.Id : $"note:{noteProject}:{row.Note.Id}");
                 continue;
             }
             selected.Add(entry);
@@ -71,7 +71,7 @@ public static class TeamMemberGroundsPolicy
     internal static IReadOnlyList<StudioDecisionSource> DecisionSources(TeamMemberGroundsV1 grounds, JsonSerializerOptions? json = null) =>
     [
         .. grounds.Sources.Select(source => StudioDecisionSource.CaptureContext(
-            source.DocumentPath is null ? source.Kind : "document", source.Ref, source,
+            SourceKind(source), source.Ref, source,
             project: source.Project, key: source.DocumentPath, json: json)),
         .. (grounds.Decisions ?? []).Select(row => StudioDecisionSource.CaptureContext("decision", row.Id, row, json: json)),
         .. (grounds.Notes ?? []).Select(row => StudioDecisionSource.CaptureContext(
@@ -139,6 +139,8 @@ public static class TeamMemberGroundsPolicy
     private static readonly IReadOnlyDictionary<string, (string Area, string[] Terms)[]> Rules =
         new Dictionary<string, (string, string[])[]>(StringComparer.Ordinal)
         {
+            [PlatformRole.Id] = [(PlatformRole.Area,
+                ["hosting cluster", "k3s", "etcd", "kured", "system-upgrade-controller", "unattended-upgrades", "web-vm"])],
             ["security-officer"] = [("security.code", ["security", "vulnerab", "exploit"]),
                 ("security.dependencies", ["dependenc", "package"]), ("security.permissions", ["permission", "grant", "iam"]),
                 ("security.prompts", ["prompt", "injection"])],
@@ -171,8 +173,22 @@ public static class TeamMemberGroundsPolicy
 
     public static IReadOnlyList<TeamMemberGroundsSourceV1> Filter(TeamMemberActivationV1 activation,
         IEnumerable<TeamMemberGroundsSourceV1> sources)
-        => sources.Where(source => source.Area is null
+    {
+        var trimmed = activation.Settings.Scope?.ExcludedSources ?? [];
+        return sources.Where(source => (source.Area is null
             ? source.Kind is "typed-fact" or "prior-outcome"
             : activation.Scope.Areas.Contains(source.Area, StringComparer.Ordinal) &&
-              activation.Descriptor.Scope.Areas.Contains(source.Area, StringComparer.Ordinal)).ToArray();
+              activation.Descriptor.Scope.Areas.Contains(source.Area, StringComparer.Ordinal))
+            && (!Trimmable(SourceKind(source)) || !trimmed.Contains(SourceKind(source), StringComparer.Ordinal))).ToArray();
+    }
+
+    /// <summary>The kind a grounds source has in the read list of a run (profile value P6).</summary>
+    internal static string SourceKind(TeamMemberGroundsSourceV1 source) => source.DocumentPath is null ? source.Kind : "document";
+
+    /// <summary>
+    /// AGT-4984: a People partner trim proposal may stop evidence sources. Verified trigger facts,
+    /// the member's own decisions, notes and goals, and the trigger of the run stay.
+    /// </summary>
+    internal static bool Trimmable(string kind) =>
+        kind is not ("typed-fact" or "decision" or "note" or "goal" or "event" or "team-member-item" or "trigger" or "source");
 }

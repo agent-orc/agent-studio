@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
 import { api } from '../helpers/api';
+import { setTheme } from '../helpers/theme';
 
 /**
  * Verifies the per-project Settings rail renders the real
@@ -13,7 +14,7 @@ import { api } from '../helpers/api';
  * The default-agent card now labels the workspace value as a fallback because
  * Project Basics owns the editable per-project override. Usage caps remain
  * inherited and read-only. We assert both scope badges and that the "Open
- * Workspace settings" / "Manage usage caps" links open the global overlay on
+ * Workspace settings" / "Manage usage caps" links open the global settings page on
  * the right section. AGT-1812 adds a third,
  * editable "Orchestrator" card (workspace-default model + autonomy); we
  * assert it renders with interactive controls. The embedded project-detail
@@ -108,13 +109,10 @@ test('default-agent link opens the global Workspace-settings home', async ({ pag
 
   await page.getByTestId('project-settings-open-workspace').click();
 
-  await expect(page.getByTestId('workspace-settings-overlay')).toBeVisible();
-  await expect(page.getByTestId('workspace-settings-overview')).toBeVisible();
+  await expect(page.getByTestId('workspace-settings-inline')).toBeVisible();
+  await expect(page.getByTestId('workspace-settings-models-panel')).toBeVisible();
 
   await page.screenshot({ path: path.join(SCREENSHOT_DIR, '02-workspace-home.png'), fullPage: true });
-
-  await page.getByTestId('workspace-settings-close').click();
-  await expect(page.getByTestId('workspace-settings-overlay')).not.toBeVisible();
 });
 
 test('usage-caps link opens the global usage-caps section', async ({ page }) => {
@@ -124,13 +122,10 @@ test('usage-caps link opens the global usage-caps section', async ({ page }) => 
 
   await page.getByTestId('project-settings-open-caps').click();
 
-  await expect(page.getByTestId('workspace-settings-overlay')).toBeVisible();
+  await expect(page.getByTestId('workspace-settings-inline')).toBeVisible();
   await expect(page.getByTestId('cli-admin-panel')).toBeVisible();
 
   await page.screenshot({ path: path.join(SCREENSHOT_DIR, '03-usage-caps.png'), fullPage: true });
-
-  await page.getByTestId('workspace-settings-close').click();
-  await expect(page.getByTestId('workspace-settings-overlay')).not.toBeVisible();
 });
 
 test('owner can configure and test a production incident webhook', async ({ page }) => {
@@ -160,4 +155,33 @@ test('owner can configure and test a production incident webhook', async ({ page
   await expect(settings).toContainText('Test message delivered.');
   expect(tests).toBe(1);
   await settings.screenshot({ path: path.join(SCREENSHOT_DIR, '05-incident-webhook.png') });
+});
+
+
+test('Owner changes the deploy class and automatic hold', async ({ page }) => {
+  let settings = { deployClass: 'K2', holdAutomatic: false };
+  await page.route(/\/api\/projects\/[^/]+\/deploy\/settings$/, async route => {
+    if (route.request().method() === 'PUT') {
+      settings = route.request().postDataJSON() as typeof settings;
+      return route.fulfill({ json: settings });
+    }
+    await route.fulfill({ json: { ...settings, canEdit: true } });
+  });
+  await page.goto(`/#/projects/${slugFor(projectName)}/settings`);
+  const section = page.getByTestId('deploy-class-settings');
+  await expect(section.getByLabel('Deploy class')).toHaveValue('K2');
+  await section.getByLabel('Deploy class').selectOption('K1');
+  await section.getByLabel('Hold automatic K1 deployment').check();
+  await section.getByRole('button', { name: 'Save deploy settings' }).click();
+  await expect(section.getByRole('status')).toHaveText('Deploy settings saved.');
+  expect(settings).toEqual({ deployClass: 'K1', holdAutomatic: true });
+  const dir = process.env.JOB_RESULTS_DIR ?? SCREENSHOT_DIR;
+  fs.mkdirSync(dir, { recursive: true });
+  for (const [width, height] of [[1280, 900], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await section.screenshot({ path: path.join(dir, `deploy-class-settings-${width}-${theme}.png`) });
+    }
+  }
 });

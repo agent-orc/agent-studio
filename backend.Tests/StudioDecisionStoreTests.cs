@@ -69,7 +69,10 @@ public sealed class StudioDecisionStoreTests : IDisposable
                 route.RoutePattern.RawText?.StartsWith("/api/decision-records", StringComparison.Ordinal) == true).ToArray();
         // AGT-4976 added GET /changes, the decision log filter "Changes". AGT-4978 added GET and POST
         // /{id}/effect; its POST measures for any reader of the record and so declares project read.
-        Assert.Equal(13, endpoints.Length);
+        // AGT-4979 added GET and POST /{id}/comparison; its POST starts a paid run and is the Owner's.
+        // AGT-4980 added POST /{id}/revert, the addressee's answer to a revert proposal.
+        // AGT-5100 adds the Owner-only chat proposal choice.
+        Assert.Equal(17, endpoints.Length);
         Assert.All(endpoints, endpoint => Assert.Equal(
             endpoint.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.Contains("POST")
                 && endpoint.RoutePattern.RawText != "/api/decision-records/{id}/effect"

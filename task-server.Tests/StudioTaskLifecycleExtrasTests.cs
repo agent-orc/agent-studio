@@ -12,6 +12,33 @@ namespace TaskServer.Tests;
 public sealed class StudioTaskLifecycleExtrasTests(StudioClassFixture fixture) : IClassFixture<StudioClassFixture>
 {
     [Fact]
+    public async Task Move_with_expected_source_state_refuses_a_stale_repeat()
+    {
+        using var client = StudioTestClient.Create(fixture.Factory);
+        var store = fixture.Factory.Services.GetRequiredService<TaskServerStore>();
+        var project = await SeedProjectAsync(store, "Expected source lane");
+        var task = await store.CreateTaskAsync(project.ProjectId,
+            new CreateTaskRequest("Retry escalation", State: StudioTaskLanes.Escalated), "test", default);
+        var path = $"/api/v1/projects/{project.ProjectId}/tasks/{task.TaskId}";
+        var request = new MoveTaskRequest(StudioTaskLanes.Ready, RunIntent: "revoke")
+        {
+            ExpectedSourceState = StudioTaskLanes.Escalated,
+        };
+
+        using var moved = await client.PostAsJsonAsync($"{path}/move", request);
+        moved.EnsureSuccessStatusCode();
+        var ready = (await moved.Content.ReadFromJsonAsync<MoveTaskResponse>())!.Task;
+        Assert.Equal(StudioTaskLanes.Ready, ready.State);
+
+        using var stale = await client.PostAsJsonAsync($"{path}/move", request);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.Equal("lane-changed", (await stale.Content.ReadFromJsonAsync<ApiError>())!.Code);
+        var current = (await client.GetFromJsonAsync<TaskDto>(path))!;
+        Assert.Equal(ready.Version, current.Version);
+        Assert.Equal(StudioTaskLanes.Ready, current.State);
+    }
+
+    [Fact]
     public async Task Studio_summary_is_persisted_versioned_and_shared_by_task_and_board_reads()
     {
         using var client = StudioTestClient.Create(fixture.Factory);

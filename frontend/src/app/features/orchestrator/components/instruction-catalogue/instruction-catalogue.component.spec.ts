@@ -9,7 +9,7 @@ import { InstructionCatalogueComponent, UNOWNED } from './instruction-catalogue.
 import { CATALOG, CHANGED_ON_DEVELOP, LIVE_ON_PROD } from './testing/instruction-fixtures';
 import { instructionStateLines } from './instruction-product-state';
 
-async function mount(catalog: InstructionCatalogResponse = CATALOG, projectName: string | null = null) {
+async function mount(catalog: InstructionCatalogResponse = CATALOG, projectName: string | null = null, workspaceInstructions = false) {
   await TestBed.configureTestingModule({
     imports: [InstructionCatalogueComponent],
     providers: [
@@ -19,6 +19,7 @@ async function mount(catalog: InstructionCatalogResponse = CATALOG, projectName:
   }).compileComponents();
   const fixture = TestBed.createComponent(InstructionCatalogueComponent);
   fixture.componentRef.setInput('projectName', projectName);
+  fixture.componentRef.setInput('workspaceInstructions', workspaceInstructions);
   fixture.detectChanges();
   for (let i = 0; i < 4; i++) await Promise.resolve();
   fixture.detectChanges();
@@ -62,6 +63,59 @@ describe('InstructionCatalogueComponent', () => {
     fixture.detectChanges();
     expect(rowIds(host)).toEqual(['prompt-override:project:Beta:aspect-code-quality']);
     expect(host.querySelector('[data-testid="instruction-visible-count"]')?.textContent).toContain('1 of 6');
+  });
+
+  it('shows known revisions and leaves the version and telemetry empty for an unversioned override', async () => {
+    const catalogue: InstructionCatalogResponse = {
+      ...CATALOG,
+      items: CATALOG.items.map(item => item.type === 'charter' ? { ...item, revision: '2026.12.5' } : item),
+    };
+    const fixture = await mount(catalogue, null, true);
+    const host = fixture.nativeElement as HTMLElement;
+    const version = (id: string) => host.querySelector(
+      `[data-testid="instruction-row-${id}"] [data-testid="instruction-version"]`
+    )?.textContent?.trim();
+    expect(version('prompt:code-review-step.md')).toBe('aaaaaaa');
+    expect(version('charter:quality-lead')).toBe('2026.12.5');
+    expect(version('prompt-override:project:Alpha:aspect-code-quality')).toBe('');
+    expect(host.querySelector('[data-testid="instruction-renders"]')?.textContent?.trim()).toBe('');
+  });
+
+  it('fills the version column from the catalogue version without Git history and shows no history notice', async () => {
+    const withoutGit: InstructionCatalogResponse = {
+      ...CATALOG,
+      history: { state: 'unavailable', refreshedAt: null, reason: 'The installation has no Git checkout of the product source.', releasesKnown: false },
+      items: CATALOG.items.map(item => ({
+        ...item,
+        lastChange: null,
+        version: item.id === 'prompt:code-review-step.md' ? { label: 'v3', id: 'sha256:' + 'b'.repeat(64), source: 'kept' as const }
+          : item.type === 'skill' ? { label: 'c0ffee1', id: 'sha256:c0ffee1' + '0'.repeat(57), source: 'digest' as const }
+          : null,
+      })),
+    };
+    const fixture = await mount(withoutGit, null, true);
+    const host = fixture.nativeElement as HTMLElement;
+    const headers = [...host.querySelectorAll('thead th')].map(cell => cell.textContent?.trim());
+    expect(headers).toEqual(['Identifier', 'Version', 'Kind', 'Owner', '7d renders', 'State']);
+    const version = (id: string) => host.querySelector(
+      `[data-testid="instruction-row-${id}"] [data-testid="instruction-version"] code`);
+    expect(version('prompt:code-review-step.md')?.textContent?.trim()).toBe('v3');
+    expect(version('prompt:code-review-step.md')?.getAttribute('title')).toContain('Kept prompt version sha256:bbbb');
+    expect(version('skill:.agents/skills/visual-design/SKILL.md')?.textContent?.trim()).toBe('c0ffee1');
+    expect(host.querySelector('[data-testid="instruction-history-note"]')).toBeNull();
+    expect(host.textContent).not.toContain('No Git history');
+  });
+
+  it('keeps the last change column and the history notice on the project prompts page', async () => {
+    const withoutGit: InstructionCatalogResponse = {
+      ...CATALOG,
+      history: { state: 'unavailable', refreshedAt: null, reason: 'no checkout', releasesKnown: false },
+    };
+    const fixture = await mount(withoutGit);
+    const host = fixture.nativeElement as HTMLElement;
+    const headers = [...host.querySelectorAll('thead th')].map(cell => cell.textContent?.trim());
+    expect(headers).toEqual(['Instruction', 'Type', 'Owner', 'Last change', 'Review']);
+    expect(host.querySelector('[data-testid="instruction-history-note"]')?.textContent).toContain('No Git history: no checkout');
   });
 
   it('keeps only the scoped project overrides in a project view', async () => {

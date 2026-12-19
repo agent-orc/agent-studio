@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using AgentStudio.Security;
 
 namespace AgentStudio.Git;
 
@@ -45,19 +46,22 @@ public sealed class ManagedRepositoryMutationService
     private readonly WorkspaceArtifactPushQueue? _pushQueue;
     private readonly ILogger<ManagedRepositoryMutationService>? _logger;
     private readonly RefMutationLeaseService? _refLeases;
+    private readonly IConfiguration? _configuration;
 
     public ManagedRepositoryMutationService(
         GitService git,
         ProjectSettingsService? settings = null,
         WorkspaceArtifactPushQueue? pushQueue = null,
         ILogger<ManagedRepositoryMutationService>? logger = null,
-        RefMutationLeaseService? refLeases = null)
+        RefMutationLeaseService? refLeases = null,
+        IConfiguration? configuration = null)
     {
         _git = git;
         _settings = settings;
         _pushQueue = pushQueue;
         _logger = logger;
         _refLeases = refLeases;
+        _configuration = configuration;
     }
 
     /// <param name="precondition">
@@ -94,7 +98,7 @@ public sealed class ManagedRepositoryMutationService
 
         var root = Path.GetFullPath(repositoryRoot)
             .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        lock (RepositoryGates.GetOrAdd(root, static _ => new object()))
+        lock (RepositoryGate(root))
         {
             var before = _git.GetStatusForRepoRoot(root);
             if (before.IsRepo && before.Error != null)
@@ -217,6 +221,15 @@ public sealed class ManagedRepositoryMutationService
     {
         if (_pushQueue == null) return null;
 
+        // Live Dossier writes have their own publication obligation. Task
+        // auto-push preferences govern coding deliveries and other artifacts.
+        if (DossierPublicationPolicy.IsDossierWrite(operationId)
+            && _configuration is not null && SecurityProfiles.IsNetworked(_configuration)
+            && _git.HasOriginRemote(repositoryRoot))
+            return new WorkspaceArtifactPushRequest(repositoryRoot, operationId,
+                _git.ResolveDossierIntegrationBranch(repositoryRoot, _settings?.Get(projectName).IntegrationBranch),
+                Project: projectName);
+
         var strategy = AutoPushStrategies.AlwaysImmediate;
         if (_settings != null && !required)
         {
@@ -322,6 +335,9 @@ public sealed class ManagedRepositoryMutationService
 
     private static string NormalizePath(string path) =>
         path.Replace('\\', '/').Trim().TrimStart('/');
+
+    internal static object RepositoryGate(string root) => RepositoryGates.GetOrAdd(
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)), static _ => new object());
 
     private static StringComparer PathComparer => OperatingSystem.IsWindows()
         ? StringComparer.OrdinalIgnoreCase

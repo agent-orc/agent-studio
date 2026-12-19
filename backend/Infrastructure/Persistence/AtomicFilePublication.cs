@@ -26,14 +26,14 @@ internal enum ParentDirectoryPolicy
 /// Sibling-temp file publication shared by persistence writers (AGT-4866 write-core).
 ///
 /// <para>Content goes into a fresh <c>&lt;path&gt;.&lt;guid&gt;.tmp</c> beside the
-/// destination, is flushed to disk, and is then published by one rename. After the
-/// rename the directory is flushed on platforms that support it. The temp file is
-/// removed on every path, including a failed publication.</para>
+/// destination, is flushed to disk, and is then published by one namespace update.
+/// After publication the directory is flushed on platforms that support it.
+/// The temp file is removed on every path, including a failed publication.</para>
 ///
 /// <para>Two failure classes stay distinguishable. A plain <see cref="IOException"/>
-/// (or <see cref="UnauthorizedAccessException"/>) from the write or the rename means
+/// (or <see cref="UnauthorizedAccessException"/>) from the write or publication means
 /// nothing was published: the destination still holds its previous content. A
-/// <see cref="DirectoryDurabilityException"/> means the rename already happened and
+/// <see cref="DirectoryDurabilityException"/> means publication already happened and
 /// is visible, but its durability is unconfirmed: recover from disk before retrying
 /// and never acknowledge it.</para>
 /// </summary>
@@ -86,7 +86,7 @@ internal static class AtomicFilePublication
     }
 
     /// <summary>
-    /// Flow-local replacement of the publishing rename <c>(source, destination, overwrite)</c>
+    /// Flow-local replacement of the publishing operation <c>(source, destination, overwrite)</c>
     /// with an optional shorter retry budget, so a failed swap can be injected
     /// without waiting for the production budget.
     /// </summary>
@@ -187,13 +187,13 @@ internal static class AtomicFilePublication
 
     private const int LinkDestinationExists = 17; // EEXIST on Linux and macOS
 
-    private static void LinkNoReplace(string tempPath, string path)
+    private static bool TryLinkNoReplace(string tempPath, string path)
     {
-        if (link(tempPath, path) == 0) return;
+        if (link(Path.GetFullPath(tempPath), Path.GetFullPath(path)) == 0) return true;
         var error = Marshal.GetLastPInvokeError();
-        if (error == LinkDestinationExists)
-            throw new IOException($"The file '{path}' already exists.");
-        File.Move(tempPath, path, overwrite: false);
+        if (error == LinkDestinationExists) return false;
+        throw new IOException($"Could not publish '{path}' using a hard link.",
+            new System.ComponentModel.Win32Exception(error));
     }
 
     [DllImport("libc", SetLastError = true)] private static extern int link(string oldPath, string newPath);
@@ -229,8 +229,8 @@ internal static class AtomicFilePublication
     /// destination and then calls <c>rename(2)</c>, which replaces a file another
     /// writer published in between, so concurrent writers could all "win". Unix
     /// therefore publishes with <c>link(2)</c>, which fails with EEXIST when the
-    /// name exists; the temp name is removed afterwards like on every path. A file
-    /// system without hard links falls back to <c>File.Move(overwrite: false)</c>.
+    /// name exists. The temp name is removed afterwards like on every path. A file
+    /// system without hard links fails the publication.
     /// Windows <c>File.Move(overwrite: false)</c> is an atomic no-replace rename.
     /// A refusal while the destination exists is a lost race, reported as false
     /// and never retried.</para>
@@ -247,7 +247,7 @@ internal static class AtomicFilePublication
             {
                 if (injected is not null) injected.Move(tempPath, path, overwrite);
                 else if (overwrite || OperatingSystem.IsWindows()) File.Move(tempPath, path, overwrite);
-                else LinkNoReplace(tempPath, path);
+                else return TryLinkNoReplace(tempPath, path);
                 return true;
             }
             catch (IOException) when (!overwrite && File.Exists(path))

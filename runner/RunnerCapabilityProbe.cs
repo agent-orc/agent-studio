@@ -44,7 +44,17 @@ internal static class RunnerCapabilityProbe
         IReadOnlyList<(string Provider, string Model)>? configured = null,
         bool includeUnlisted = false)
         => ModelCandidates(options, InspectCli(options.ClaudeCliBin), InspectCli(options.CodexCliBin),
-            configured, includeUnlisted);
+            configured, includeUnlisted)
+            .Concat(AgyInstallation(options) is null ? [] :
+                GeminiCandidates(configured ?? RunnerModelAcceptanceProbe.Shared.ConfiguredModels)
+                    .Select(model => (CliSelection.GeminiCli, model)))
+            .ToArray();
+
+    private static string[] GeminiCandidates(IReadOnlyList<(string Provider, string Model)> routes)
+        => routes.Where(route => route.Provider == CliSelection.GeminiCli
+                && route.Model.StartsWith("gemini-", StringComparison.OrdinalIgnoreCase)
+                && RunnerModelAcceptanceProbe.IsProbeableModelId(route.Model))
+            .Select(route => route.Model).Distinct().ToArray();
 
     private static IReadOnlyList<(string Provider, string Model)> ModelCandidates(
         RunnerOptions options, CliInstallation? claude, CliInstallation? codex,
@@ -177,6 +187,23 @@ internal static class RunnerCapabilityProbe
         if (options.Role is "coding" or "review")
             list.Add(Capability(CapabilityProtocol.RepositoryCredentialAccess, "source", null, "GitHub App",
                 repositoryAccessRefusal is null ? "ready" : "unavailable", repositoryAccessRefusal));
+        var agy = AgyInstallation(options);
+        if (OperatingSystem.IsLinux() && (options.Role is "coding" or "review")
+            && File.Exists("/etc/agent-host/agy-release.json"))
+        {
+            const string pinnedPath = "/usr/local/bin/agy";
+            var pinned = agy?.Path == pinnedPath ? agy : InspectCli(pinnedPath, agy: true);
+            list.Add(Capability(CapabilityProtocol.HostAgyInstallation, "toolchain", pinned?.Version,
+                pinnedPath, pinned is null ? "unavailable" : "ready"));
+        }
+        if (agy is not null)
+        {
+            list.Add(Capability(CapabilityProtocol.CliExecution(CliSelection.GeminiCli),
+                "cli-execution", agy.Version, agy.Path));
+            foreach (var capability in RunnerModelAcceptanceProbe.Shared.Snapshot(
+                         CliSelection.GeminiCli, GeminiCandidates(RunnerModelAcceptanceProbe.Shared.ConfiguredModels)))
+                list.Add(capability);
+        }
         if (OperatingSystem.IsWindows())
         {
             AddToolchain(list, "toolchain:msbuild", "msbuild");
@@ -834,12 +861,22 @@ internal static class RunnerCapabilityProbe
     private static string? ToolVersion(string executable)
         => OnPath(executable) ? "available" : null;
 
-    private static CliInstallation? InspectCli(string executable)
+    internal static CliInstallation? AgyInstallation(RunnerOptions options)
+        => options.Role is "coding" or "review"
+            ? InspectCli(options.AgyCliBin, agy: true)
+            : null;
+
+    private static CliInstallation? InspectCli(string executable, bool agy = false)
     {
         var path = ResolveExecutable(executable);
         if (path is null) return null;
-        var result = ReadCliVersionOutput(path, 5_000);
-        if (result is null) return null;
+        var environment = agy ? new Dictionary<string, string?>
+        {
+            ["HOME"] = Environment.GetEnvironmentVariable("HOME"),
+            ["PATH"] = Environment.GetEnvironmentVariable("PATH"),
+        } : null;
+        var result = ReadCliVersionOutput(path, 5_000, environment: environment, agy: agy);
+        if (result is null || (agy && !result.Success)) return null;
         var output = $"{result.StdOut} {result.StdErr}";
         var match = Regex.Match(output, @"(?<!\d)(\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?)(?!\d)");
         return match.Success ? new CliInstallation(match.Groups[1].Value, path) : null;
@@ -848,7 +885,7 @@ internal static class RunnerCapabilityProbe
     // Host-owned metadata probe. The execution layer still owns all agent turns.
     internal static ProcessResult? ReadCliVersionOutput(
         string executable, int timeoutMilliseconds, string? workingDirectory = null,
-        IDictionary<string, string?>? environment = null, bool firstStdoutLineOnly = false)
+        IDictionary<string, string?>? environment = null, bool firstStdoutLineOnly = false, bool agy = false)
     {
         try
         {
@@ -870,6 +907,7 @@ internal static class RunnerCapabilityProbe
                 foreach (var entry in environment)
                     process.StartInfo.Environment[entry.Key] = entry.Value;
             }
+            if (agy) process.StartInfo.Environment[AgySandboxProbe.DisableAutoUpdate] = "true";
             process.StartInfo.ArgumentList.Add("--version");
             if (!process.Start()) return null;
             Task<string> stdout;
@@ -969,7 +1007,7 @@ internal static class RunnerCapabilityProbe
             .FirstOrDefault(File.Exists) is { } candidate ? Path.GetFullPath(candidate) : null;
     }
 
-    private sealed record CliInstallation(string Version, string Path);
+    internal sealed record CliInstallation(string Version, string Path);
     private sealed record ModelCatalogCache(
         string Version, string? CredentialGeneration, DateTime ObservedAt, IReadOnlyList<string>? Models);
 

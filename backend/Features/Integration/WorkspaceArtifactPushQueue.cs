@@ -158,6 +158,20 @@ public sealed class WorkspaceArtifactPushQueue
     internal bool IsPending(WorkspaceArtifactPushRequest request) =>
         request.Sha != null && File.Exists(ReceiptPath(request));
 
+    internal string IntegrationFolder(WorkspaceArtifactPushRequest request) =>
+        Path.ChangeExtension(ReceiptPath(request), ".integration");
+
+    internal IEnumerable<string> IntegrationFolders() => Directory.Exists(_outbox)
+        ? Directory.EnumerateDirectories(_outbox, "*.integration")
+        : [];
+
+    internal void CleanIntegrationFolder(WorkspaceArtifactPushRequest request)
+    {
+        var folder = IntegrationFolder(request);
+        if (Directory.Exists(folder) && !File.Exists(IntegrationGateJournal.PathFor(folder)))
+            Directory.Delete(folder, recursive: true);
+    }
+
     internal void Acknowledge(WorkspaceArtifactPushRequest request)
     {
         if (request.Sha == null) return;

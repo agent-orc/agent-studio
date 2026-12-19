@@ -2,10 +2,11 @@ import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
+import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
 
 /**
- * AGT-3032: the left sidebar "Chats" panel is the one place that lists
- * orchestrator chat sessions. Fully mocked; no backend required.
+ * The Chat workspace and the compatibility Chat sessions page use the same
+ * session API. Fully mocked; no Runner or CLI required.
  */
 test.use({ serviceWorkers: 'block', viewport: { width: 1440, height: 900 } });
 
@@ -126,8 +127,12 @@ function seedSessions(): MockSession[] {
   ];
 }
 
-async function stubWorkspace(page: Page): Promise<{ sessions: MockSession[]; archiveCalls: unknown[] }> {
-  const state = { sessions: seedSessions(), archiveCalls: [] as unknown[] };
+async function stubWorkspace(page: Page) {
+  const state = {
+    sessions: seedSessions(),
+    archiveCalls: [] as unknown[],
+    sent: [] as { scope: string; text: string }[],
+  };
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname;
     // The usage cockpit is not under test; an unavailable source keeps its chips quiet.
@@ -136,8 +141,10 @@ async function stubWorkspace(page: Page): Promise<{ sessions: MockSession[]; arc
       return;
     }
     let body: unknown = {};
+    if (path.endsWith('/milestones')) body = fixtureMilestoneList([]);
     if (/\/api\/(?:tags|v1\/workspaces|clients|v1\/projects)\/?$/.test(path)
       || path.startsWith('/api/bus/')
+      || path === '/api/deploy/run-hosts'
       || path === '/api/v1/management/links'
       || path === '/api/v1/management/remote-hosts') body = [];
     if (path === '/api/v1/studio/runner/status') body = { projects: {} };
@@ -193,18 +200,57 @@ async function stubWorkspace(page: Page): Promise<{ sessions: MockSession[]; arc
     if (!body.archived) session.hiddenAt = null;
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(session) });
   });
-  await page.route(/\/api\/runner\/[^/]+(?:\/[^/]+)?\/orchestrator-chat$/, route => route.fulfill({
-    status: 200,
-    contentType: 'application/json',
-    body: JSON.stringify({
-      project: PROJECT,
-      executionContext: null,
+  const chatPath = /\/api\/runner\/(.+)\/orchestrator-chat(?:\/(.*))?(?:\?.*)?$/;
+  await page.route(chatPath, async route => {
+    const request = route.request();
+    const [scope, suffix] = new URL(request.url()).pathname.match(chatPath)!.slice(1);
+    const contextKey = decodeURIComponent(scope);
+    const session = state.sessions.find(item => item.contextKey === contextKey);
+    const task = contextKey === `task:${PROJECT}/AGT-3032`;
+    const received = state.sent.filter(turn => turn.scope === contextKey);
+    const reply = 'The session list and composer now share the same thread.';
+    if (request.method() === 'POST' && suffix === 'turns') {
+      state.sent.push({ scope: contextKey, text: request.postDataJSON().text });
+      await route.fulfill({ status: 202, json: { turnId: 'live-turn' } });
+      return;
+    }
+    if (suffix === 'turns/live-turn/events') {
+      await route.fulfill({ json: {
+        contextKey, turnId: 'live-turn', status: 'completed', lastSeq: 1, droppedEvents: 0, events: [{
+          contextKey, turnId: 'live-turn', seq: 1, ts: minutesAgo(0),
+          type: 'turn.finished', payload: { status: 'completed', replyTurnId: 'reply-0' },
+        }],
+      } });
+      return;
+    }
+    await route.fulfill({ json: {
+      project: session?.projectId ?? PROJECT,
+      executionContext: {
+        executionKind: 'remote', hostName: 'agent-runner-01', branch: 'develop', headSha: '34a5b789',
+        state: 'ready', capturedAt: minutesAgo(1),
+      },
+      executionReadiness: contextKey === `project:${DOCS}`
+        ? { ready: false, code: 'runner-missing', reason: 'No Runner is configured for this project.' }
+        : { ready: true },
       turns: [
-        { id: 'turn-1', ts: minutesAgo(3), role: 'user', text: 'Move chat sessions into the left sidebar' },
-        { id: 'turn-2', ts: minutesAgo(3), role: 'orchestrator', text: 'One panel, three groups.', model: 'claude-opus-5-5' },
+        { id: 'turn-1', ts: minutesAgo(3), role: 'user', text: session?.summary || 'Plan the release notes for the sidebar chats' },
+        {
+          id: 'turn-2', ts: minutesAgo(3), role: 'orchestrator', model: 'claude-opus-5-5',
+          text: task ? 'One panel, three groups.' : `Conversation for ${contextKey}.`,
+          contextReceipt: task ? {
+            scope: 'task', contextKey, taskKey: session?.taskKey, capturedAt: minutesAgo(3),
+            includedBlocks: [session?.taskKey],
+            sources: [{ sourceId: contextKey, kind: 'task', status: 'included', freshness: 'current', estimatedTokens: 800 }],
+            budget: { estimatedIncludedTokens: 800 },
+          } : null,
+        },
+        ...received.flatMap((turn, index) => [
+          { id: `sent-${index}`, ts: minutesAgo(0), role: 'user', text: turn.text },
+          { id: `reply-${index}`, ts: minutesAgo(0), role: 'orchestrator', text: reply },
+        ]),
       ],
-    }),
-  }));
+    } });
+  });
   await page.route('**/hubs/**', route => route.abort());
   return state;
 }
@@ -332,5 +378,112 @@ for (const theme of ['light', 'dark'] as const) {
     const fullShot = join(RESULTS, `chat-sessions-studio-${theme}--mocked.png`);
     await page.screenshot({ path: fullShot });
     await testInfo.attach(`Studio with Chats panel ${theme}`, { path: fullShot, contentType: 'image/png' });
+  });
+}
+
+
+const TASK_THREAD = `task:${PROJECT}/AGT-3032`;
+const DOSSIER_THREAD = `workbench:${PROJECT}/AGT-W43`;
+const ARCHIVED_THREAD = `task:${PROJECT}/AGT-2401`;
+
+test('opens the Chat route, keeps scoped replies with their threads, and switches tabs', async ({ page }) => {
+  const state = await stubWorkspace(page);
+  await page.goto('/#/board');
+  await page.getByTestId('studio-nav-chat').click();
+
+  await expect(page).toHaveURL(/#\/chat$/);
+  await expect(page.getByTestId('studio-nav-chat')).toHaveAttribute('aria-current', 'page');
+  const list = page.getByTestId('chat-thread-list');
+  const thread = page.getByTestId('chat-thread');
+  const task = list.getByTestId(`chat-thread-${TASK_THREAD}`);
+  const dossier = list.getByTestId(`chat-thread-${DOSSIER_THREAD}`);
+  await expect(page.getByTestId('chat-tab-active-badge')).toHaveText('5');
+  await expect(list.getByTestId(`chat-thread-project:${PROJECT}`)).toBeVisible();
+  await expect(list.getByTestId(`chat-thread-project:${FRESH}`)).toHaveCount(0);
+
+  await task.click();
+  await expect(task).toHaveAttribute('aria-current', 'true');
+  await expect(thread.getByTestId('orchestrator-conversation')).toContainText('One panel, three groups.');
+  await expect(thread.getByTestId('cac-model-selector-trigger')).toBeVisible();
+  await thread.getByTestId('orch-context-inspect-toggle').click();
+  await expect(thread.getByTestId('orch-context-inspector')).toBeVisible();
+  await thread.getByTestId('orch-context-inspect-toggle').click();
+  const input = thread.getByTestId('chat-input');
+  await input.fill('Which rooms are ready to review?');
+
+  await dossier.click();
+  await expect(thread.getByTestId('orchestrator-conversation')).toContainText(DOSSIER_THREAD);
+  await expect(thread.getByTestId('orchestrator-conversation')).not.toContainText('One panel, three groups.');
+  await expect(input).toHaveValue('');
+
+  await task.click();
+  await expect(input).toHaveValue('Which rooms are ready to review?');
+  await thread.getByTestId('chat-send').click();
+  await expect(thread.getByTestId('orchestrator-conversation')).toContainText('The session list and composer now share the same thread.');
+  expect(state.sent).toEqual([{ scope: TASK_THREAD, text: 'Which rooms are ready to review?' }]);
+
+  await list.getByTestId(`chat-thread-project:${DOCS}`).click();
+  await expect(thread.getByTestId('orch-chat-runner-setup')).toContainText('No Runner is configured');
+  await expect(input).toBeDisabled();
+
+  await page.getByTestId('chat-tab-drafts').click();
+  await expect(page.getByTestId('chat-tab-drafts')).toHaveAttribute('aria-selected', 'true');
+  await expect(list).toContainText('Saved chat drafts are unavailable.');
+  await expect(thread.getByTestId('chat-input')).not.toBeVisible();
+
+  await page.getByTestId('chat-tab-archived').click();
+  await expect(page.getByTestId('chat-tab-archived-badge')).toHaveText('1');
+  await expect(list.getByTestId(`chat-thread-${ARCHIVED_THREAD}`)).toHaveAttribute('aria-current', 'true');
+  await expect(task).toHaveCount(0);
+  await expect(thread.getByTestId('orchestrator-conversation')).toContainText(ARCHIVED_THREAD);
+
+  await page.reload();
+  await expect(page.getByTestId('chat-view')).toBeVisible();
+  await expect(page.getByTestId('chat-tab-active')).toHaveAttribute('aria-selected', 'true');
+});
+
+test('closes the contextual dock when moving through Chat', async ({ page }) => {
+  await stubWorkspace(page);
+  await page.goto('/#/board');
+  const dockToggle = page.getByTestId('orch-side-sheet-toggle');
+  await dockToggle.click();
+  await expect(page.getByTestId('orch-side-sheet')).toBeVisible();
+  await page.getByTestId('studio-nav-chat').click();
+  await expect(page.getByTestId('chat-thread').getByTestId('orchestrator-conversation')).toBeVisible();
+  await expect(page.getByTestId('orch-side-sheet')).toHaveCount(0);
+  await page.getByTestId('studio-nav-taskboard').click();
+  await expect(dockToggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByTestId('orch-side-sheet')).not.toBeVisible();
+  await expect(page.getByTestId('chat-view')).toHaveCount(0);
+});
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`captures the Chat view in ${theme} theme`, async ({ page }, testInfo) => {
+    await page.addInitScript(selectedTheme => localStorage.setItem('atp.studio.theme', selectedTheme), theme);
+    await stubWorkspace(page);
+    const errors: string[] = [];
+    page.on('pageerror', failure => errors.push(failure.message));
+    await page.goto('/#/chat');
+    await page.getByTestId(`chat-thread-${TASK_THREAD}`).click();
+    await expect(page.getByTestId('orchestrator-conversation')).toContainText('One panel, three groups.');
+    await expect(page.getByTestId('chat-send')).toBeVisible();
+    await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
+    await page.evaluate(() => document.fonts.ready);
+    await page.mouse.move(0, 0);
+    const screenshot = join(RESULTS, `studio-chat-${theme}.png`);
+    await page.screenshot({ path: screenshot, animations: 'disabled' });
+    await testInfo.attach(`Studio Chat, ${theme}, 1440 × 900`, { path: screenshot, contentType: 'image/png' });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByTestId(`chat-thread-${TASK_THREAD}`).scrollIntoViewIfNeeded();
+    const chat = page.getByTestId('chat-view');
+    await expect.poll(() => chat.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+    const send = chat.getByTestId('chat-send');
+    await send.scrollIntoViewIfNeeded();
+    await expect(send).toBeInViewport({ ratio: 0.99 });
+    const phone = join(RESULTS, `studio-chat-phone-${theme}.png`);
+    await page.screenshot({ path: phone, animations: 'disabled' });
+    await testInfo.attach(`Studio Chat, ${theme}, 390 × 844`, { path: phone, contentType: 'image/png' });
+    expect(errors).toEqual([]);
   });
 }

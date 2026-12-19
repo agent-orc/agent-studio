@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { selectWorkspaceSettingsSection } from '../helpers/studio-nav';
 
 /**
  * F47 evidence capture — opens the Settings panel and screenshots the
@@ -15,7 +16,7 @@ test('captures light-theme screenshot of Settings Workspaces section', async ({ 
   await page.waitForLoadState('domcontentloaded');
   await page.waitForTimeout(400);
   await page.getByTestId('studio-nav-settings').click();
-  await page.getByTestId('workspace-settings-rail-workspaces').click({ timeout: 10_000 });
+  await selectWorkspaceSettingsSection(page, 'security', 'workspaces', { timeout: 10_000 });
   await expect(page.getByTestId('settings-workspaces')).toBeVisible({ timeout: 10_000 });
   await page.waitForFunction(
     () => document.querySelector('[data-testid="settings-workspaces"]')?.getAttribute('aria-busy') !== 'true',
@@ -36,7 +37,7 @@ test('captures dark-theme screenshot of Settings Workspaces section', async ({ p
   await page.waitForLoadState('domcontentloaded');
   await page.waitForTimeout(400);
   await page.getByTestId('studio-nav-settings').click();
-  await page.getByTestId('workspace-settings-rail-workspaces').click({ timeout: 10_000 });
+  await selectWorkspaceSettingsSection(page, 'security', 'workspaces', { timeout: 10_000 });
   await expect(page.getByTestId('settings-workspaces')).toBeVisible({ timeout: 10_000 });
   await page.waitForFunction(
     () => document.querySelector('[data-testid="settings-workspaces"]')?.getAttribute('aria-busy') !== 'true',

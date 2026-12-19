@@ -58,6 +58,7 @@ test('the short studio view starts below the header and view bar and ends above 
   } }));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
+  await page.getByRole('group', { name: 'Documents view' }).getByRole('button', { name: 'List' }).click();
   await expect(page.getByTestId('workbench-overview-empty')).toBeVisible();
   for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 844 });
@@ -119,6 +120,7 @@ test('Dossiers Review here stays above the phone footer and opens the Dossier', 
   } }));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
+  await page.getByRole('group', { name: 'Documents view' }).getByRole('button', { name: 'List' }).click();
   const action = page.getByTestId(`workbench-overview-open-${projectName}-${id}`);
   await expect(action).toBeVisible();
   for (const theme of ['light', 'dark'] as const) {

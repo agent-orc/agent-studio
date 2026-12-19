@@ -47,6 +47,26 @@ public sealed class TeamMemberProposalLifecycleTests : IDisposable
     }
 
     [Fact]
+    public void Accepted_design_walk_proposal_passes_the_walk_id_to_the_created_card()
+    {
+        var walkId = DesignWalkCapture.Id(Now);
+        var fixture = Build(TaskStates.HumanReview);
+        var item = fixture.Items.Upsert("main", "design-1", "design-lead", "occ-walk",
+            Draft() with
+            {
+                Kind = TeamMemberItemKinds.Proposal,
+                DossierKey = fixture.Source.Key ?? fixture.Source.Id,
+                DraftCard = true,
+                DesignWalk = new(walkId, [walkId + "/taskboard-dark.png"], ["DR-13"]),
+            }, 0, Now);
+        var accepted = fixture.Lifecycle.Decide("main", item.Id, new("accepted"), Now);
+        var card = fixture.Scanner.FindJob(accepted.PromotedTaskKey!, fixture.TaskStore)!;
+        Assert.Equal(TaskStates.Preparation, card.State);
+        using var task = JsonDocument.Parse(File.ReadAllText(Path.Combine(card.FolderPath, "task.json")));
+        Assert.Equal(walkId, task.RootElement.GetProperty("triggeredBy").GetString());
+    }
+
+    [Fact]
     public void Promoted_teamMember_proposal_and_concept_slice_carry_the_summary_and_the_guide_sections()
     {
         var fixture = Build(TaskStates.HumanReview);
@@ -138,6 +158,27 @@ public sealed class TeamMemberProposalLifecycleTests : IDisposable
         Assert.Equal("proposal-dossier-unavailable", Assert.Throws<TeamMemberDecisionConflictException>(() =>
             fixture.Lifecycle.Decide("main", orphan.Id, new TeamMemberItemDecision("accepted"), Now)).Code);
         Assert.Equal("draft", fixture.Items.Find("main", item.Id)!.State);
+    }
+
+    [Fact]
+    public void The_owner_accepts_an_environment_proposal_without_promoting_a_dossier_card()
+    {
+        var fixture = Build(TaskStates.HumanReview);
+        var item = fixture.Items.Upsert("main", PlatformRole.Id, PlatformRole.Id, "first", Draft() with
+        {
+            Kind = TeamMemberItemKinds.Proposal, Area = PlatformRole.Area,
+            DossierSection = null, DraftTitle = null, DraftPrompt = null,
+            EnvironmentPaths = ["clusters/hosting/infrastructure/k3s/upgrade.yaml"],
+        }, 0, Now);
+        var decision = new TeamMemberItemDecision("accepted");
+        Assert.Equal("platform-owner-approval-required", Assert.Throws<TeamMemberDecisionConflictException>(() =>
+            fixture.Lifecycle.Decide("main", item.Id, decision, Now, "manager", managerId: "manager")).Code);
+        Assert.Equal("draft", fixture.Items.Find("main", item.Id)?.State);
+        var accepted = fixture.Lifecycle.Decide("main", item.Id, decision, Now, "owner");
+        Assert.Equal("accepted", accepted.State);
+        Assert.Equal("owner", accepted.DecisionOutcome?.Actor);
+        Assert.Equal(item.EnvironmentPaths, accepted.EnvironmentPaths);
+        Assert.Null(accepted.PromotedTaskKey);
     }
 
     private static TeamMemberItemDraftV1 Draft() => new(TeamMemberItemKinds.Finding, "Backup gap",

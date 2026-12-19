@@ -26,8 +26,9 @@ exists.
 
 ## 2. Work through the first-run checklist
 
-While no project exists, Studio opens **Settings > First-run checklist** after
-sign-in. It is always available there later (`#/workspace/settings/first-run`).
+While no project exists, Studio opens the first-run checklist on the
+**Installation** page after sign-in. It is always available there later
+(sidebar Administration > Installation, `#/installation`).
 Each step shows **Verified** or **Pending**, read from the Task Server and
 fresh host probes; **Refresh** reads them again.
 

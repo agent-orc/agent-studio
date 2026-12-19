@@ -46,6 +46,29 @@ internal sealed record TeamMemberProfile(DateTime MemberSinceUtc, int Runs, int 
             ReadLastContext(entries), costs, NameHistory(member, since, history.FirstOrDefault()?.Actor ?? member.ActivatedBy));
     }
 
+    /// <summary>
+    /// The profile of one member as the profile route and the People partner monthly review
+    /// read it (AGT-4984): its log, current notes, decisions, ledger and this week's budget.
+    /// </summary>
+    internal static TeamMemberProfile Read(string workspace, TeamMemberActivationV1 member, TeamMemberSchedulingService scheduling,
+        TeamMemberNotesService notes, TeamMemberItemStore items, TeamMemberGoalDecisionStore goals, StudioDecisionStore decisions,
+        ITokenPricing pricing, DateTime now, bool projectNotes = true)
+    {
+        var id = member.InstanceId!;
+        var currentNotes = projectNotes && notes.IsAvailable(member)
+            ? notes.ReadForOwner(member).Select(row => row.Note).ToArray() : [];
+        var (log, ledger) = scheduling.ProfileRecords(workspace, member);
+        var budget = scheduling.Budget(workspace, now, null, [member]).TeamMembers.GetValueOrDefault(id);
+        return Build(member, log, currentNotes, MemberDecisions(workspace, id, items, goals),
+            decisions.List(StudioVersionKinds.TeamMember, id), ledger, budget, now, pricing);
+    }
+
+    /// <summary>The member's own decisions: its decision items and goal draft decisions.</summary>
+    internal static TeamMemberDecisionV1[] MemberDecisions(string workspace, string id, TeamMemberItemStore items,
+        TeamMemberGoalDecisionStore goals) =>
+        items.List(workspace).Where(item => item.InstanceId == id && TeamMemberDecisionV1.Includes(item))
+            .Select(TeamMemberDecisionV1.FromItem).Concat(goals.Read(id)).ToArray();
+
     private static bool InWeek(DateTime at, DateTime start, DateTime end) => at >= start && at < end;
 
     private static IEnumerable<DateTime> NoteDates(IEnumerable<TeamMemberLogEventV1> log, IReadOnlyList<TeamMemberNote> notes)
@@ -68,7 +91,8 @@ internal sealed record TeamMemberProfile(DateTime MemberSinceUtc, int Runs, int 
         var ids = decisions.Select(record => record.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var item in items.Where(item => item.DecisionId is null || !ids.Contains(item.DecisionId)))
             yield return FromItem(item);
-        foreach (var record in decisions)
+        // AGT-4984: a People partner proposal about the member is not one of its decisions.
+        foreach (var record in decisions.Where(record => record.Timeline[0].MemberProposal is null))
         {
             var last = record.Timeline[^1];
             if (record.Status == StudioDecisionStatuses.Overridden)

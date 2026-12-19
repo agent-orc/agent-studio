@@ -1507,9 +1507,12 @@ public sealed record BranchSweepSettings
     /// <summary>Window for <c>agent-studio/quarantine/*</c> refs.</summary>
     public int? QuarantineRetentionDays { get; init; }
 
+    /// <summary>Window for unintegrated result refs of completed or archived cards.</summary>
+    public int? ResultDays { get; init; }
+
     /// <summary>
     /// Window after which an unmerged task, runner, or delivery ref whose card
-    /// is archived or gone may be reclaimed.
+    /// is archived or gone may be reclaimed. Also applies to orphan result refs.
     /// </summary>
     public int? AbandonedRetentionDays { get; init; }
 }

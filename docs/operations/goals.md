@@ -142,7 +142,10 @@ Every state change appends an entry to `history`: actor, time (UTC), reason,
 previous state and new state. The reason is one line of 1 to 500 characters;
 the actor defaults to `Operator`. A governance change (rank, hard limit,
 threshold confirmation) also appends an entry; it carries `field` with
-`rank`, `hardLimit` or `threshold`. `lastStateChange` is the newest entry
+`rank`, `hardLimit` or `threshold`. A retirement handover that moves the goal
+to a successor or to the Owner appends an entry with `field: "owner"`; a goal
+held by the Owner has owner `owner` and `ownerName` `Owner`
+([retirement with handover](../system/contracts/people-partner-review.md#retirement-with-handover)). `lastStateChange` is the newest entry
 without `field`.
 
 ## Rank
@@ -285,7 +288,21 @@ no `errorCode`. A request body that is not JSON gets 400 without
 ## Goals page
 
 Studio shows the goals of a project in the Team view under "Goals by
-project", at `#/workspace/team/goals:<project>`. A grey Stale indicator
+project", at `#/workspace/team/goals:<project>`. The **Goals, decisions and
+cards** table shows each goal's owner, linked decisions and task cards, latest
+reported trend and status. Select a goal to read its threshold and linked
+work and reports. The table counts decisions that name the goal as a
+criterion and distinct task cards contained in a contributing Dossier or
+shaped by those decisions. Counts followed by a plus sign are lower bounds
+when the graph response reaches its node budget. Graph-backed links follow
+the [Focus Graph permission and report visibility rules](../system/contracts/focus-graph.md#response).
+
+**Trace on System Canvas** opens the selected goal in the graph within the
+Goals view. The **Goal board** groups Guardrails and Outcomes by lifecycle
+state and keeps rank or key order within each state. Existing `?focus=<goal>`
+links open the table with the named goal selected.
+
+A grey Stale indicator
 appears when the last owner report, or the goal's creation time before its
 first report, is older than its check interval. Time-based checks accept
 hourly, daily, weekly, monthly (30 days) or an ISO 8601 duration. Outcomes

@@ -222,40 +222,51 @@ public sealed class CodexOutputRenderer : ICliOutputRenderer
         if (!root.TryGetProperty("item", out var item) || item.ValueKind != JsonValueKind.Object)
             return new CodexItem(phase, null, null, CodexItemKinds.Other, "item", "item", null, false);
 
+        return ReadItem(item, phase);
+    }
+
+    internal static CodexItem ReadItem(JsonElement item, string phase)
+    {
         var id = item.TryGetProperty("id", out var idElement) && idElement.ValueKind == JsonValueKind.String
             ? idElement.GetString()
             : null;
         var itemType = item.TryGetProperty("type", out var ity) ? ity.GetString() : null;
         switch (itemType)
         {
+            case "agentMessage":
             case "agent_message":
                 return new CodexItem(phase, id, itemType, CodexItemKinds.AgentMessage, "Answer", "Answer",
                     ItemString(item, "text"), false);
             case "reasoning":
                 return new CodexItem(phase, id, itemType, CodexItemKinds.Reasoning, "Reasoning", "Reasoning",
                     ItemString(item, "text"), false);
+            case "commandExecution":
             case "command_execution":
             case "command_call":
             case "local_shell_call":
             {
                 var command = ItemString(item, "command");
-                var failed = item.TryGetProperty("exit_code", out var ec)
+                var failed = (item.TryGetProperty("exit_code", out var ec) || item.TryGetProperty("exitCode", out ec))
                              && ec.ValueKind == JsonValueKind.Number
                              && ec.TryGetInt64(out var code) && code != 0;
+                failed |= ItemString(item, "status") is "failed" or "declined";
                 var label = $"Run {CliMarkerFormat.TrimSingleLine(command)}".TrimEnd();
                 var (kind, stepLabel) = CommandStep(command);
                 return new CodexItem(phase, id, itemType, kind, label, stepLabel, null, failed);
             }
+            case "fileChange":
             case "file_change":
             {
                 var label = $"Edit {FileChangePath(item)}".TrimEnd();
                 return new CodexItem(phase, id, itemType, CodexItemKinds.FileChange, label, label, null, false);
             }
+            case "webSearch":
             case "web_search":
             {
                 var label = $"Search web {ItemString(item, "query")}".TrimEnd();
                 return new CodexItem(phase, id, itemType, CodexItemKinds.WebSearch, label, label, null, false);
             }
+            case "mcpToolCall":
             case "mcp_tool_call":
             {
                 var tool = string.Join('.', new[] { ItemString(item, "server"), ItemString(item, "tool") }
@@ -265,6 +276,7 @@ public sealed class CodexOutputRenderer : ICliOutputRenderer
                 return new CodexItem(phase, id, itemType, CodexItemKinds.ToolCall, itemType,
                     $"Tool {tool}".TrimEnd(), null, failed);
             }
+            case "plan":
             case "update_plan":
             case "todo":
             case "todo_list":

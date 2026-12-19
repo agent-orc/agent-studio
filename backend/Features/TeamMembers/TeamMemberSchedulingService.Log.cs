@@ -42,6 +42,12 @@ public sealed partial class TeamMemberSchedulingService
         RespectNullableAnnotations = true,
     };
 
+    // Entry digests of existing chains were computed over the earlier field names (AGT-4986).
+    private static readonly JsonSerializerOptions LogDigestJson = new(LogJson)
+    {
+        TypeInfoResolver = TeamMemberDataNames.HashResolver,
+    };
+
     internal TeamMemberLogPageV1 ReadLog(string scope, string instanceId, long? before, int limit)
     {
         lock (_gate)
@@ -118,6 +124,13 @@ public sealed partial class TeamMemberSchedulingService
                 entry.Event.Kind == "notes" && entry.Event.OccurrenceKey == key) ?? false;
     }
 
+    internal IReadOnlyList<string> NoteEventEntries(string scope, string instance, string key)
+    {
+        lock (_gate)
+            return Load(scope).Logs.GetValueOrDefault(instance)?.Entries.LastOrDefault(entry =>
+                entry.Event.Kind == "notes" && entry.Event.OccurrenceKey == key)?.Event.MemoryWrites ?? [];
+    }
+
     internal void RecordNoteEvent(string scope, TeamMemberActivationV1 activation, string key, DateTime now,
         IReadOnlyList<string> entries)
     {
@@ -126,6 +139,24 @@ public sealed partial class TeamMemberSchedulingService
             var row = WardenRun(scope, activation, key, now, TeamMemberOccurrenceStates.Completed) with { TriggerKinds = [] };
             if (HasNoteEvent(scope, row.InstanceId, key)) return;
             Save(scope, AppendRunEvent(Load(scope), row, "notes", now, memoryWrites: entries));
+        }
+    }
+
+    /// <summary>
+    /// AGT-4984: the People partner's monthly review in the member's log, once per review key:
+    /// its lines as memory writes and the proposal decision records as outputs.
+    /// </summary>
+    internal void RecordReviewEvent(string scope, TeamMemberActivationV1 activation, string key, DateTime now,
+        IReadOnlyList<string> lines, IReadOnlyList<string> proposals)
+    {
+        lock (_gate)
+        {
+            var row = WardenRun(scope, activation, key, now, TeamMemberOccurrenceStates.Completed) with { TriggerKinds = [] };
+            var state = Load(scope);
+            if (state.Logs.GetValueOrDefault(row.InstanceId)?.Entries.Any(entry =>
+                    entry.Event.Kind == PeoplePartnerReviews.LogKind && entry.Event.OccurrenceKey == key) == true)
+                return;
+            Save(scope, AppendRunEvent(state, row, PeoplePartnerReviews.LogKind, now, outputs: proposals, memoryWrites: lines));
         }
     }
 
@@ -180,7 +211,7 @@ public sealed partial class TeamMemberSchedulingService
 
     private static string Digest(TeamMemberLogEntryV1 entry)
         => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
-            entry with { Digest = "" }, LogJson)));
+            entry with { Digest = "" }, LogDigestJson)));
 
     // The receipt and its appended entries are committed by the same atomic store replacement.
     private static State AppendRunEvent(State state, TeamMemberOccurrenceReceipt row, string kind, DateTime at,

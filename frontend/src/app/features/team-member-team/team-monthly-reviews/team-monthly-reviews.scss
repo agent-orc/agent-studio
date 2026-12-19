@@ -1,0 +1,17 @@
+@use '../../../../styles/mixins' as m;
+
+@include m.action-buttons;
+
+:host { display: block; }
+
+h2, p { margin: 0; }
+.reviews { display: grid; gap: var(--studio-spacing-3); }
+.reviews__heading { display: grid; gap: var(--studio-compat-space-7); }
+.reviews__note, .reviews__date { color: var(--studio-text-muted); font-size: var(--studio-font-size-sm); }
+.reviews__error { padding: var(--studio-spacing-2); background: color-mix(in srgb, var(--studio-error) 10%, var(--studio-card-muted-bg)); }
+.reviews__list { display: grid; gap: var(--studio-spacing-2); margin: 0; padding: 0; list-style: none; }
+.reviews__line { @include m.deck-panel; display: grid; gap: var(--studio-spacing-2); }
+.reviews__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-spacing-2); }
+.reviews__summary { font-variant-numeric: tabular-nums; }
+.reviews__proposal { display: grid; gap: var(--studio-compat-space-7); padding-top: var(--studio-spacing-2); border-top: 1px solid var(--studio-card-muted-border); }
+.reviews__actions { display: flex; flex-wrap: wrap; gap: var(--studio-spacing-2); }

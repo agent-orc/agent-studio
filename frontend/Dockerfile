@@ -10,6 +10,9 @@ COPY frontend/ ./
 # emit dist/frontend directly - normalise both into /studio-dist.
 RUN corepack npm exec -- ng build frontend \
  && (test -d dist/frontend/browser && mv dist/frontend/browser /studio-dist || mv dist/frontend /studio-dist)
+# The Style system sidebar item opens the component catalogue at /catalogue/ (AGT-5022).
+RUN corepack npm exec -- ng build studio-ui-catalogue --base-href /catalogue/ \
+ && mv dist/studio-ui-catalogue/browser /studio-dist/catalogue
 
 FROM caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
 ARG VERSION=0.0.0-dev

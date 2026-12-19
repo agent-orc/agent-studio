@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Tasks;
 
@@ -152,7 +153,8 @@ public static class BoardSummaryPolicy
     /// stamp has not been confirmed since the process started.
     /// </summary>
     public static byte[] ComposeGrouped(
-        IReadOnlyList<BoardSummaryCard> cards, bool legacyReviewLane, DateTimeOffset? gitStateAt)
+        IReadOnlyList<BoardSummaryCard> cards, bool legacyReviewLane, DateTimeOffset? gitStateAt,
+        StudioBoardWindow? window = null)
     {
         IReadOnlyList<byte[]> SortLane(string lane) => cards
             .Where(card => card.State == lane)
@@ -162,7 +164,8 @@ public static class BoardSummaryPolicy
             .Select(card => card.Summary)
             .ToList();
         return BoardCardSummary.SerializeSummaryGrouped(
-            BoardCardSummary.GroupedLanes(SortLane, legacyReviewLane), gitStateAt, stale: true);
+            BoardCardSummary.GroupedLanes(SortLane, legacyReviewLane), gitStateAt, stale: true,
+            window, BoardCardSummary.Reference);
     }
     private static int HeldCount(BoardSummaryCard card)
     {
