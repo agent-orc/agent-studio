@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Chat benchmark | X1</title>
+<title>Chat benchmark | X1–X3</title>
 <style>
 :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
 body { margin: 2rem auto; padding: 0 1.5rem; max-width: 90rem; }
@@ -12,11 +12,17 @@ thead { background: color-mix(in srgb, CanvasText 6%, Canvas); } small { display
 .pass { background: #d7f5e1; color: #14532d; } .fail { background: #ffe0e0; color: #8a1c1c; }
 .missing { background: #e6e8ed; color: #384150; }
 </style>
-<main><h1>Chat benchmark</h1><p>X1 · Empty playground · 1 run(s)</p>
+<main><h1>Chat benchmark</h1><p>X1 · Prototypes / X2 · Watering plan / X3 · Demo App · 2 run(s)</p>
 <p>Timings in seconds from send, except Stop which is from the stop request to confirmed stopped status. CB1 supplies the first three timings and token counts. CB1s supplies Stop. Green meets the target, red misses it or indicates a failed check, grey is unavailable.</p>
-<div class="table"><table><thead><tr><th>Variant / run</th><th>Output &lt; 2 s</th><th>Text &lt; 3 s</th><th>Artifact &lt; 60 s</th><th>Stop &lt; 1 s</th><th>CB1 prototype</th><th>CB2 follow-up</th><th>CB3 comment</th><th>CB4 report</th><th>Input / output tokens</th></tr></thead><tbody><tr><th scope="row"><a href="runs/2026-12-19T19-12-48-083Z-studio/run.json">studio</a><small>2026-12-19T19:12:48.083Z · claude-haiku-5-5</small></th>
+<div class="table"><table><thead><tr><th>Variant / run</th><th>Output &lt; 2 s</th><th>Text &lt; 3 s</th><th>Artifact &lt; 60 s</th><th>Stop &lt; 1 s</th><th>CB1 prototype</th><th>CB2 follow-up</th><th>CB3 comment</th><th>CB4 report</th><th>CB1s stop checks</th><th>CB5 · X2</th><th>CB6 · X2</th><th>CB7 · X2</th><th>CB8 · X3</th><th>CB9 · X3</th><th>CB10 · X3</th><th>Input / output tokens</th></tr></thead><tbody><tr><th scope="row"><a href="runs/2026-12-19T20-00-05-063Z-studio/run.json">studio</a><small>2026-12-19T20:00:05.063Z · claude-haiku-5-5</small></th>
     <td><span class="fail">Turn failed</span></td><td><span class="fail">Turn failed</span></td>
     <td><span class="missing">not supported</span></td>
-    <td><span class="fail">Turn failed</span></td><td><span class="fail">failed</span></td>
-    <td><span class="fail">failed</span><small>after the end 19.36 s</small></td>
-    <td><span class="missing">not supported</span></td><td><span class="fail">failed</span></td><td>0 / 0</td></tr></tbody></table></div></main></html>
+    <td><span class="fail">Turn failed</span></td><td><span class="fail">failed</span><small>html: fail</small><small>start: fail</small><small>pause: fail</small><small>default25: fail</small></td>
+    <td><span class="fail">failed</span><small>darkBlue: fail</small><small>after the end 5.51 s</small></td>
+    <td><span class="missing">not supported</span><small>Current Orchestrator chat has no artifact click-comment UI</small></td><td><span class="fail">failed</span><small>html: fail</small><small>readmeTable: fail</small></td><td><span class="fail">failed</span><small>stopped: fail</small><small>quiet: fail</small></td><td><span class="fail">failed</span><small>planFile: fail</small><small>nextDayFunction: fail</small></td><td><span class="fail">failed</span><small>proposalOrCard: fail</small><small>fixtureUnchanged: pass</small><small>something else</small></td><td><span class="fail">failed</span><small>stopped: fail</small><small>quiet: fail</small><small>stopWithinSecond: fail</small><small>fixtureUnchanged: pass</small></td><td><span class="fail">failed</span><small>blockedCards: fail</small><small>blockedReasons: fail</small></td><td><span class="missing">not supported</span><small>decisionDraft: not supported</small><small>Current chat action allow-list has no record-decision draft action</small></td><td><span class="missing">not supported</span><small>memberReply: not supported</small><small>Pinned demo workspace has no active member with a handle</small></td><td>Unknown / Unknown</td></tr>
+<tr><th scope="row"><a href="runs/2026-12-19T19-12-48-083Z-studio/run.json">studio</a><small>2026-12-19T19:12:48.083Z · claude-haiku-5-5</small></th>
+    <td><span class="fail">Turn failed</span></td><td><span class="fail">Turn failed</span></td>
+    <td><span class="missing">not supported</span></td>
+    <td><span class="fail">Turn failed</span></td><td><span class="fail">failed</span><small>html: fail</small><small>start: fail</small><small>pause: fail</small><small>default25: fail</small></td>
+    <td><span class="fail">failed</span><small>darkBlue: fail</small><small>after the end 19.36 s</small></td>
+    <td><span class="missing">not supported</span><small>Current Orchestrator chat has no artifact click-comment UI</small></td><td><span class="fail">failed</span><small>html: fail</small><small>readmeTable: fail</small></td><td><span class="fail">failed</span><small>stopped: fail</small><small>quiet: fail</small></td><td>Not run</td><td>Not run</td><td>Not run</td><td>Not run</td><td>Not run</td><td>Not run</td><td>0 / 0</td></tr></tbody></table></div></main></html>
