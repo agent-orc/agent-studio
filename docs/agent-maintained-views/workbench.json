@@ -4,12 +4,12 @@
   "title": "Agent-maintained views as an alternative next to fixed Studio views",
   "summary": "Concept for a trial in which a team member keeps a Studio view current with a skill, shown as an alternative next to a fixed view that stays the default. Recommended format: a layout over a closed catalogue of Studio blocks bound to host-read facts, plus a separate assessment whose numbers are Studio-filled placeholders; actions only as proposals the owner confirms through existing APIs; storage in the Studio data repository. An example Next deploy view from a frozen sample passes its validator (5 of 5 injected faults rejected) and axe (0 violations in 4 runs); both AGT-4162 prototype validators reject their own examples since the AGT-4967 rename. Pilots: Next deploy, goal page, operator status, measured by time to answer, preference, fact errors, staleness, tokens and accessibility. Eight open decisions, eleven slices.",
   "entrypoint": "index.html",
-  "status": "decision-pending",
+  "status": "decided",
   "kind": "plan",
   "state": "proposed",
   "phase": "decision-ready",
   "pattern": "concept",
-  "updatedAt": "2026-12-19T16:00:00Z",
+  "updatedAt": "2026-12-19T17:45:52Z",
   "sourceTaskKeys": [
     "AGT-5157"
   ],
@@ -235,5 +235,6 @@
       "promptMarkdown": "## Goal\n\nThe operator attention area offers an alternative view answering \u0022Does anything need me now?\u0022, authored by the Operations warden, for four weeks, and the Dossier records the result of all three pilots.\n\n## Why\n\nThe owner asked on 19 December 2026 to try views that team members create and keep current with skills, next to the fixed views, as an alternative view. Concept card AGT-5157 designed the trial; its Dossier is \u0060docs/agent-maintained-views/index.html\u0060, with the example view in \u0060docs/agent-maintained-views/example/\u0060 and the schemas in \u0060docs/agent-maintained-views/schema/\u0060. Decision D8 recommends P3 last. The Operations warden already writes the operations assessment of the AGT-4162 prototypes. Apply the recorded owner decision of the Dossier; if none is recorded, use the recommended option and name the applied option in the delivery.\n\n## Do\n\n1. Extend the fact query catalogue with \u0060operator.attention\u0060, \u0060operator.decisions\u0060, \u0060operator.stalled-runs\u0060 and \u0060operator.gates\u0060, read in-process from the existing services.\n2. Place the switch in \u0060frontend/src/app/features/operator-attention/\u0060 for host \u0060operator.status\u0060.\n3. Add metric M7: attention items present in the facts but not shown in any block of the view, per week.\n4. Declare \u0060studio/view-authoring\u0060 for the Operations warden, run four weeks, and write a summary table of P1, P2 and P3 into the Dossier\u0027s implementation log.\n\n## Not in this card\n\n- New attention item types.\n\n## Acceptance\n\n- The pilot shows the switch in the operator attention area; four weekly folds including M7 are recorded.\n- The Dossier\u0027s implementation log contains the summary table of the three pilots.\n- A promote-or-retire decision record exists at the end of week four.\n"
     }
   ],
-  "key": "AGT-W3504"
+  "key": "AGT-W3504",
+  "editedBy": "AGT-5157"
 }
