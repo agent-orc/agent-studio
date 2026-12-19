@@ -72,6 +72,9 @@ internal sealed record BoardAuthoritySnapshot(
     ImmutableDictionary<string, BoardRunActivity>? Runs = null,
     ImmutableDictionary<string, DeliveryVerdictInput>? DeliveryVerdicts = null)
 {
+    // Monotonic across committed writes that can change retention facts.
+    public long BranchRetentionVersion { get; init; }
+
     public static readonly BoardAuthoritySnapshot Empty = new(
         ImmutableDictionary.Create<string, BoardReviewActivity>(StringComparer.OrdinalIgnoreCase),
         ImmutableHashSet.Create<string>(StringComparer.OrdinalIgnoreCase),
@@ -184,6 +187,7 @@ public sealed partial class AttemptAuthorityService
     private bool _journalRecoveryIncomplete;
     private string? _recoverySource;
     private BoardAuthoritySnapshot _boardSnapshot = BoardAuthoritySnapshot.Empty;
+    private bool _branchRetentionWriteFailed;
 
     /// <summary>
     /// Task keys and delivery refs per archive shard, read from disk once, by
@@ -683,7 +687,7 @@ public sealed partial class AttemptAuthorityService
             if (inventory is not null) run.Lease.Inventory = inventory;
             MarkCompletionPending(run, finalizing, now);
             run.IdempotencyKeys.Add(DeliveryKey("renew", write.IdempotencyKey));
-            PersistLocked();
+            PersistLocked(branchRetentionFactsUnchanged: !finalizing);
             return new AttemptWriteResult(AttemptWriteStatus.Accepted, run.AttemptId, RunAttempt: ToDto(run));
         }
     }
@@ -749,13 +753,13 @@ public sealed partial class AttemptAuthorityService
     }
 
     public AttemptWriteResult AcceptRunWrite(AttemptWriteReference write)
-        => ExecuteRunWrite(write, "write", expectedTaskKey: null, static () => { });
+        => ExecuteRunWrite(write, "write", expectedTaskKey: null, static () => { }, branchRetentionFactsUnchanged: true);
 
     public AttemptWriteResult RecordEvidenceDigest(AttemptWriteReference write, string digest)
     {
         if (Blank(digest)) return InvalidRun("Evidence digest is required.");
         return ExecuteRunWrite(
-            write, "evidence", expectedTaskKey: null, static () => { }, digest);
+            write, "evidence", expectedTaskKey: null, static () => { }, digest, branchRetentionFactsUnchanged: true);
     }
 
     /// <summary>
@@ -764,14 +768,16 @@ public sealed partial class AttemptAuthorityService
     /// persisted after the side effect succeeds. Side effects that can become
     /// durable independently of the authority store must therefore deduplicate
     /// on this delivery identity as well; log ingestion embeds such a receipt
-    /// in the same durable append.
+    /// in the same durable append. Only side effects that leave branch retention
+    /// facts unchanged, such as a CLI log append, may preserve the retention version.
     /// </summary>
     public AttemptWriteResult ExecuteRunWrite(
         AttemptWriteReference write,
         string operation,
         string? expectedTaskKey,
         Action sideEffect,
-        string? evidenceDigest = null)
+        string? evidenceDigest = null,
+        bool branchRetentionFactsUnchanged = false)
     {
         if (Blank(operation)) return InvalidRun("Write operation is required.");
         ArgumentNullException.ThrowIfNull(sideEffect);
@@ -794,7 +800,7 @@ public sealed partial class AttemptAuthorityService
             {
                 run.EvidenceDigests.Add(evidenceDigest!);
             }
-            PersistLocked();
+            PersistLocked(branchRetentionFactsUnchanged: branchRetentionFactsUnchanged);
             return new AttemptWriteResult(
                 AttemptWriteStatus.Accepted, run.AttemptId, RunAttempt: ToDto(run));
         }
@@ -1159,7 +1165,7 @@ public sealed partial class AttemptAuthorityService
             review.Lease.LastHeartbeat = now;
             review.Lease.LastSuccessfulReviewHeartbeatAt = now;
             review.IdempotencyKeys.Add(deliveryKey);
-            PersistLocked();
+            PersistLocked(branchRetentionFactsUnchanged: true);
             return new AttemptWriteResult(AttemptWriteStatus.Accepted, review.AttemptId, ReviewAttempt: ToDto(review));
         }
     }
@@ -3013,7 +3019,7 @@ public sealed partial class AttemptAuthorityService
     /// </summary>
     internal BoardAuthoritySnapshot ReadBoardAuthoritySnapshot() => Volatile.Read(ref _boardSnapshot);
 
-    private BoardAuthoritySnapshot BuildBoardSnapshotLocked()
+    private BoardAuthoritySnapshot BuildBoardSnapshotLocked(bool branchRetentionFactsUnchanged = false)
     {
         var known = ImmutableHashSet.CreateBuilder<string>(StringComparer.OrdinalIgnoreCase);
         var runs = ImmutableDictionary.CreateBuilder<string, BoardRunActivity>(StringComparer.OrdinalIgnoreCase);
@@ -3050,7 +3056,10 @@ public sealed partial class AttemptAuthorityService
         }
         foreach (var taskKey in _state.CurrentReviewByTask.Keys) known.Add(taskKey);
         return new BoardAuthoritySnapshot(BuildBoardReviewActivityLocked(), known.ToImmutable(), runs.ToImmutable(),
-            verdicts.ToImmutable());
+            verdicts.ToImmutable())
+        {
+            BranchRetentionVersion = _boardSnapshot.BranchRetentionVersion + (branchRetentionFactsUnchanged ? 0 : 1),
+        };
     }
 
     private ImmutableDictionary<string, BoardReviewActivity> BuildBoardReviewActivityLocked()
@@ -3742,11 +3751,17 @@ public sealed partial class AttemptAuthorityService
         .SelectMany(key => scopes.Select(scope => DeliveryKey(scope, key)))
         .ToHashSet(StringComparer.Ordinal);
 
-    private void PersistLocked(bool forceCompaction = false, bool flushJournalDirectory = false)
+    // Retention reads leased attempt identities and states (regardless of lease
+    // expiry), pending/retrying review subjects, run owners and delivery history.
+    // Heartbeats and receipt-only writes leave these facts unchanged. All other
+    // writes invalidate the collection by default, including compaction during
+    // a heartbeat or receipt. The board still receives every committed snapshot.
+    private void PersistLocked(bool forceCompaction = false, bool flushJournalDirectory = false,
+        bool branchRetentionFactsUnchanged = false)
     {
         if (_path is null)
         {
-            Volatile.Write(ref _boardSnapshot, BuildBoardSnapshotLocked());
+            Volatile.Write(ref _boardSnapshot, BuildBoardSnapshotLocked(branchRetentionFactsUnchanged));
             return;
         }
         try
@@ -3755,8 +3770,11 @@ public sealed partial class AttemptAuthorityService
             if (_journalRecoveryIncomplete)
                 throw new IOException("Attempt authority journal recovery is incomplete. Retry the write.");
             ExternalizeSubjects();
+            var archiveVersion = Interlocked.Read(ref _archiveWritesVersion);
             CompactTerminalAttemptsLocked(forceCompaction);
-            var boardSnapshot = BuildBoardSnapshotLocked();
+            var boardSnapshot = BuildBoardSnapshotLocked(branchRetentionFactsUnchanged
+                && !_branchRetentionWriteFailed
+                && archiveVersion == Interlocked.Read(ref _archiveWritesVersion));
             if (_useJournal && !forceCompaction && File.Exists(_path))
             {
                 if (AppendJournalDelta(flushJournalDirectory)
@@ -3772,9 +3790,13 @@ public sealed partial class AttemptAuthorityService
             // Publish only after the atomic write succeeds. Failed writes must
             // not expose speculative review state to concurrent board readers.
             Volatile.Write(ref _boardSnapshot, boardSnapshot);
+            _branchRetentionWriteFailed = false;
         }
         catch
         {
+            // Reload may observe a partially confirmed mutation. The next
+            // publication must invalidate retention even if it is a heartbeat.
+            _branchRetentionWriteFailed = true;
             RestoreAfterFailedWrite();
             throw;
         }

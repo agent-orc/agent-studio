@@ -129,12 +129,12 @@ public sealed class BranchSweepService
         }
 
         var candidates = classification.Refs.Select(item => item.Candidate).ToList();
-        var deletions = mode == BranchSweepModes.Reclaim
+        var (deletions, recheckReason) = mode == BranchSweepModes.Reclaim
             ? DeleteRefs(
                 project, classification.RepositoryPath!,
                 classification.Refs.Where(item => item.Candidate.Eligible).ToList(),
                 classification.Scope!, startedAt, windows, cancellationToken)
-            : [];
+            : ((IReadOnlyList<BranchSweepDeletion>)[], null);
 
         var deletedRefs = deletions.Where(d => d.Deleted).Select(d => d.Ref).ToHashSet(StringComparer.Ordinal);
         var report = new BranchSweepReport(
@@ -150,7 +150,8 @@ public sealed class BranchSweepService
             BranchSweepReportBuilder.AgeHistogram(candidates),
             candidates,
             deletions,
-            null);
+            null,
+            classification.AuthorityUnavailableReason ?? recheckReason);
 
         _reports.Write(report);
         Announce(report);
@@ -187,7 +188,8 @@ public sealed class BranchSweepService
             BranchSweepReportBuilder.AgeHistogram(candidates),
             candidates,
             [],
-            null);
+            null,
+            classification.AuthorityUnavailableReason);
     }
 
     /// <summary>
@@ -238,7 +240,7 @@ public sealed class BranchSweepService
 
         var actions = rejected
             .Concat(DeleteRefs(project, classification.RepositoryPath!, confirmed,
-                classification.Scope!, now, windows, cancellationToken))
+                classification.Scope!, now, windows, cancellationToken).Deletions)
             .ToList();
         var deleted = actions.Count(action => action.Deleted);
         _logger.LogInformation(
@@ -270,7 +272,8 @@ public sealed class BranchSweepService
         string? RepositoryPath,
         IReadOnlyList<ClassifiedRef> Refs,
         string? Error,
-        BranchRetentionBoundary.SweepScope? Scope = null);
+        BranchRetentionBoundary.SweepScope? Scope = null,
+        string? AuthorityUnavailableReason = null);
 
     /// <summary>
     /// Fact collection plus the pure decision for every remote ref. Containment
@@ -330,7 +333,7 @@ public sealed class BranchSweepService
             candidates.Add(new ClassifiedRef(observation, ClassifyRef(observation, authority, now, windows)));
         }
 
-        return new Classification(root, candidates, null, scope);
+        return new Classification(root, candidates, null, scope, authority.AuthorityUnavailableReason);
     }
 
     private static BranchSweepCandidate ClassifyRef(
@@ -361,7 +364,7 @@ public sealed class BranchSweepService
         return candidate;
     }
 
-    private IReadOnlyList<BranchSweepDeletion> DeleteRefs(
+    private (IReadOnlyList<BranchSweepDeletion> Deletions, string? AuthorityUnavailableReason) DeleteRefs(
         string project,
         string repositoryPath,
         IReadOnlyList<ClassifiedRef> candidates,
@@ -371,7 +374,7 @@ public sealed class BranchSweepService
         CancellationToken cancellationToken)
     {
         var byRef = candidates.ToDictionary(item => item.Candidate.Ref, StringComparer.Ordinal);
-        return _boundary.DeleteAtTip(
+        var outcomes = _boundary.DeleteAtTip(
                 project,
                 repositoryPath,
                 candidates.Select(item => (item.Candidate.Ref, item.Candidate.TipSha)).ToList(),
@@ -383,15 +386,19 @@ public sealed class BranchSweepService
                 {
                     var refreshed = ClassifyRef(byRef[branch].Observation, authority, now, windows);
                     return refreshed.Eligible ? null : refreshed.Reason;
-                })
-            .Select(outcome =>
+                });
+        var deletions = outcomes.Select(outcome =>
             {
                 var candidate = byRef[outcome.Branch].Candidate;
                 return new BranchSweepDeletion(
                     outcome.Branch, candidate.Class, candidate.TipSha,
-                    outcome.Deleted, outcome.Reason ?? candidate.Reason);
+                    outcome.Deleted, outcome.KeepDecision == BranchRetentionDecision.AuthorityUnavailable
+                        ? outcome.AuthorityUnavailableReason ?? candidate.Reason
+                        : outcome.Reason ?? candidate.Reason);
             })
             .ToList();
+        return (deletions, outcomes.FirstOrDefault(outcome => outcome.AuthorityUnavailableReason is not null)
+            ?.AuthorityUnavailableReason);
     }
 
     private GitRefLine? ResolveProtectedRef(string root, string branch)
@@ -409,9 +416,9 @@ public sealed class BranchSweepService
     private void Announce(BranchSweepReport report)
     {
         _logger.LogInformation(
-            "branch-sweep-complete project={Project} mode={Mode} refs={Refs} eligible={Eligible} deleted={Deleted} failed={Failed}",
+            "branch-sweep-complete project={Project} mode={Mode} refs={Refs} eligible={Eligible} deleted={Deleted} failed={Failed} authorityUnavailableReason={AuthorityUnavailableReason}",
             report.Project, report.Mode, report.TotalRefs, report.EligibleCount,
-            report.DeletedCount, report.DeleteFailedCount);
+            report.DeletedCount, report.DeleteFailedCount, report.AuthorityUnavailableReason);
         if (_bus is null) return;
         try
         {

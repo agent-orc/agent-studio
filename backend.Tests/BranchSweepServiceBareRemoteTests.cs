@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -42,6 +43,7 @@ public sealed class BranchSweepServiceBareRemoteTests : IDisposable
         var report = fixture.Sweep.Plan(Project);
 
         Assert.Null(report.Error);
+        Assert.Null(report.AuthorityUnavailableReason);
         var byRef = report.Candidates.ToDictionary(candidate => candidate.Ref, StringComparer.Ordinal);
 
         // Merged and aged: the ordinary reclaim.
@@ -349,6 +351,144 @@ public sealed class BranchSweepServiceBareRemoteTests : IDisposable
         Assert.Equal(nameof(BranchRetentionDecision.ResultRefAged), Candidate(fixture, latest).Decision);
     }
 
+    [Theory]
+    [InlineData("renew-run", true)]
+    [InlineData("renew-review", true)]
+    [InlineData("log-receipt", true)]
+    [InlineData("lease-run", false)]
+    [InlineData("pending-review", false)]
+    public void SweepChecksAuthorityAcrossCompletedCardIntegrationRead(string write, bool available)
+    {
+        var fixture = Seed();
+        var workspace = Path.Combine(_tempDir, "workspace");
+        var completed = SeedCard(workspace, TaskStates.Completed, "complete", "DEM-5");
+        const string latest = "agent-studio/results/attempt-2/fence-1/bbb";
+        var latestSha = TipSha(fixture.Repo, "origin/" + latest);
+        Assert.True(ContinuationBaseStore.Save(completed, new ContinuationBaseRecord(
+            "refs/heads/" + latest, latestSha, "continuation", "attempt-2", Now.UtcDateTime)));
+        var run = fixture.Attempts.AcquireRun("DEM-7", Project, null, "runner", "host", 60, "run").RunAttempt!;
+        var settled = fixture.Attempts.AcquireRun("DEM-8", Project, null, "runner", "host", 60, "review-run").RunAttempt!;
+        Assert.True(fixture.Attempts.SettleRun(new SettleRunAttemptRequest
+        {
+            Write = new AttemptWriteReference(settled.AttemptId, settled.LastFence, settled.AuthorityEpoch, "settle"),
+            Outcome = "done",
+            ResultSha = latestSha,
+        }).Accepted);
+        CreateReviewAttemptRequest ReviewRequest() => new(
+            "DEM-8", Project, latestSha, settled.AttemptId, "requirements", "policy", [], "review",
+            ResultRef: "refs/heads/" + latest);
+        ReviewAttemptDto? review = null;
+        if (write == "renew-review")
+        {
+            var pending = fixture.Attempts.CreateReviewAttempt(ReviewRequest()).ReviewAttempt!;
+            review = fixture.Attempts.ClaimReview(pending.AttemptId, "reviewer", "host", 60, "claim").ReviewAttempt!;
+        }
+        var before = fixture.Attempts.ReadBoardAuthoritySnapshot();
+        var invoked = false;
+        fixture.IntegrationStatus.TestStatusOverride = card =>
+        {
+            if (card.Key != "DEM-5" || invoked) return null;
+            invoked = true;
+            var runWrite = new AttemptWriteReference(run.AttemptId, run.LastFence, run.AuthorityEpoch, "during-sweep");
+            var result = write switch
+            {
+                "renew-run" => fixture.Attempts.RenewRun(runWrite, "runner", 120),
+                "renew-review" => fixture.Attempts.RenewReview(new AttemptWriteReference(
+                    review!.AttemptId, review.LastFence, review.AuthorityEpoch, "during-sweep"), "reviewer", 120),
+                "log-receipt" => fixture.Attempts.ExecuteRunWrite(runWrite, "log", "DEM-7", static () => { },
+                    branchRetentionFactsUnchanged: true),
+                "lease-run" => fixture.Attempts.AcquireRun("DEM-9", Project, null, "runner", "host", 60, "new-run"),
+                "pending-review" => fixture.Attempts.CreateReviewAttempt(ReviewRequest()),
+                _ => throw new ArgumentOutOfRangeException(nameof(write)),
+            };
+            Assert.Equal(AttemptWriteStatus.Accepted, result.Status);
+            return null;
+        };
+
+        var plan = fixture.Sweep.Plan(Project);
+
+        Assert.True(invoked);
+        Assert.NotSame(before, fixture.Attempts.ReadBoardAuthoritySnapshot());
+        var candidate = Assert.Single(plan.Candidates, item => item.Ref == "task/DEM-1");
+        Assert.Equal(available ? nameof(BranchRetentionDecision.Delete) : nameof(BranchRetentionDecision.AuthorityUnavailable),
+            candidate.Decision);
+        Assert.Equal(available, candidate.Eligible);
+        Assert.Equal(available ? null : "Board snapshot changed during collection.", plan.AuthorityUnavailableReason);
+    }
+
+    [Fact]
+    public void PlanNamesCardFolderLostAfterTheCardIndexRead()
+    {
+        Action? remove = null;
+        var fixture = Seed(() =>
+        {
+            remove?.Invoke();
+            return Now.UtcDateTime;
+        });
+        fixture.Attempts.WarmArchiveIndex();
+        var folder = Path.Combine(_tempDir, "workspace", "projects", Project, TaskStates.Progress, "two");
+        remove = () =>
+        {
+            remove = null;
+            Directory.Delete(folder, recursive: true);
+        };
+
+        var plan = fixture.Sweep.Plan(Project);
+
+        Assert.Equal("Missing card folder for DEM-2.", plan.AuthorityUnavailableReason);
+        Assert.Equal(nameof(BranchRetentionDecision.AuthorityUnavailable),
+            Assert.Single(plan.Candidates, candidate => candidate.Ref == "task/DEM-1").Decision);
+    }
+
+    [Fact]
+    public void PlanNamesPendingReviewWithUnreadableSubject()
+    {
+        var fixture = Seed();
+        var run = fixture.Attempts.AcquireRun("DEM-8", Project, null, "runner", "host", 60, "run").RunAttempt!;
+        Assert.True(fixture.Attempts.SettleRun(new SettleRunAttemptRequest
+        {
+            Write = new AttemptWriteReference(run.AttemptId, run.LastFence, run.AuthorityEpoch, "settle"),
+            Outcome = "done",
+            ResultSha = "invalid-sha",
+        }).Accepted);
+        var review = fixture.Attempts.CreateReviewAttempt(new CreateReviewAttemptRequest(
+            "DEM-8", Project, "invalid-sha", run.AttemptId, "requirements", "policy", [], "review")).ReviewAttempt!;
+        Assert.NotNull(review);
+
+        var plan = fixture.Sweep.Plan(Project);
+
+        Assert.Equal($"Unreadable pending-review subject for attempt {review.AttemptId}.", plan.AuthorityUnavailableReason);
+        Assert.Equal(nameof(BranchRetentionDecision.AuthorityUnavailable),
+            Assert.Single(plan.Candidates, candidate => candidate.Ref == "task/DEM-1").Decision);
+    }
+
+    [Fact]
+    public void ReclaimReportNamesCardIndexChangeDuringDeletionRecheck()
+    {
+        var fixture = Seed();
+        var workspace = Path.Combine(_tempDir, "workspace");
+        var completed = SeedCard(workspace, TaskStates.Completed, "complete", "DEM-5");
+        const string latest = "agent-studio/results/attempt-2/fence-1/bbb";
+        Assert.True(ContinuationBaseStore.Save(completed, new ContinuationBaseRecord(
+            "refs/heads/" + latest, TipSha(fixture.Repo, "origin/" + latest), "continuation", "attempt-2", Now.UtcDateTime)));
+        var reads = 0;
+        fixture.IntegrationStatus.TestStatusOverride = card =>
+        {
+            if (card.Key == "DEM-5" && ++reads == 2)
+                File.AppendAllText(Path.Combine(completed, "task.json"), " ");
+            return null;
+        };
+
+        var report = fixture.Sweep.Run(Project, BranchSweepModes.Reclaim);
+
+        Assert.Equal(2, reads);
+        Assert.True(report.EligibleCount > 0);
+        Assert.Equal(0, report.DeletedCount);
+        Assert.StartsWith("Card index task.json differs for DEM-5:", report.AuthorityUnavailableReason);
+        Assert.All(report.Deletions, deletion => Assert.False(deletion.Deleted));
+        Assert.Contains("task/DEM-1", RemoteBranches(fixture.Bare));
+    }
+
     [Fact]
     public void ExecuteKeepsAnAgedResultWhenItsCardReopensBetweenBatches()
     {
@@ -439,8 +579,76 @@ public sealed class BranchSweepServiceBareRemoteTests : IDisposable
         Assert.Equal("DEM-5", candidate.TaskKey);
         Assert.Equal(TaskStates.Completed, candidate.TaskState);
         Assert.Equal(expected.ToString(), candidate.Decision);
+        Assert.Equal(expected == BranchRetentionDecision.AuthorityUnavailable
+            ? "Archive index incomplete: 0 shards loaded, 1 shard files on disk."
+            : null, report.AuthorityUnavailableReason);
         Assert.False(candidate.Eligible);
         Assert.Contains(result, RemoteBranches(fixture.Bare));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PlanAndStoredReportExposeAuthorityReasonAndLog(bool unavailable)
+    {
+        var logger = new SweepLogger();
+        var fixture = Seed(logger: logger);
+        var workspace = Path.Combine(_tempDir, "workspace");
+        if (unavailable)
+        {
+            var metadata = Path.Combine(workspace, ".metadata");
+            Directory.CreateDirectory(metadata);
+            File.WriteAllText(Path.Combine(metadata, "attempt-authority.archive-broken.json"), "{");
+        }
+        else
+        {
+            SeedArchivedRuns(workspace, [("agent-studio/results/attempt-1/fence-1/aaa", "attempt-1", "DEM-3",
+                TipSha(fixture.Repo, "origin/agent-studio/results/attempt-1/fence-1/aaa"), 400)]);
+            var shard = Directory.GetFiles(Path.Combine(workspace, ".metadata"), "attempt-authority.archive-*.json").Single();
+            File.Copy(shard, shard + ".bak");
+        }
+        var expected = unavailable ? "Archive index incomplete: 0 shards loaded, 1 shard files on disk." : null;
+        var store = new BranchSweepReportStore(fixture.Configuration, NullLogger<BranchSweepReportStore>.Instance);
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton(fixture.Sweep);
+        builder.Services.AddSingleton(store);
+        await using var app = builder.Build();
+        app.MapBranchSweepEndpoints();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        const string route = "/api/git/branch-sweep/";
+
+        using var plan = JsonDocument.Parse(await client.GetStringAsync(route + $"plan?project={Project}"));
+        Assert.Equal(expected, plan.RootElement.GetProperty("authorityUnavailableReason").GetString());
+        Assert.Null(store.Latest(Project));
+        using var run = await client.PostAsync(route + $"run?project={Project}", null);
+        run.EnsureSuccessStatusCode();
+        using var latest = JsonDocument.Parse(await client.GetStringAsync(route + $"latest?project={Project}"));
+        Assert.Equal(expected, latest.RootElement.GetProperty("authorityUnavailableReason").GetString());
+        Assert.Equal(expected, store.Latest(Project)!.AuthorityUnavailableReason);
+        Assert.Equal(expected, logger.AuthorityUnavailableReason);
+        Assert.True(logger.Completed);
+        var markdown = File.ReadAllText(Directory.GetFiles(store.DirectoryFor(Project)!, "*.md").Single());
+        if (unavailable) Assert.Contains(expected!, markdown, StringComparison.Ordinal);
+        else Assert.DoesNotContain("Authority unavailable", markdown, StringComparison.Ordinal);
+    }
+
+    private sealed class SweepLogger : ILogger<BranchSweepService>
+    {
+        public bool Completed { get; private set; }
+        public string? AuthorityUnavailableReason { get; private set; }
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (!formatter(state, exception).StartsWith("branch-sweep-complete", StringComparison.Ordinal)) return;
+            var properties = Assert.IsAssignableFrom<IReadOnlyList<KeyValuePair<string, object?>>>(state);
+            AuthorityUnavailableReason = (string?)Assert.Single(properties,
+                property => property.Key == "AuthorityUnavailableReason").Value;
+            Completed = true;
+        }
     }
 
     [Fact]
@@ -725,14 +933,16 @@ public sealed class BranchSweepServiceBareRemoteTests : IDisposable
         BranchSweepService Sweep,
         GitBranchRetentionService Retention,
         AttemptAuthorityService Attempts,
-        IConfiguration Configuration);
+        IConfiguration Configuration,
+        TaskIntegrationStatusService IntegrationStatus);
 
     /// <summary>
     /// A bare remote plus a working clone carrying one ref per interesting
     /// class, and a task workspace whose cards make three of the task refs
     /// live, archived, and orphaned respectively.
     /// </summary>
-    private Fixture Seed(Func<DateTime>? authorityUtcNow = null, bool hasDevelop = true)
+    private Fixture Seed(Func<DateTime>? authorityUtcNow = null, bool hasDevelop = true,
+        ILogger<BranchSweepService>? logger = null)
     {
         var bare = Path.Combine(_tempDir, "remote.git");
         var repo = Path.Combine(_tempDir, "repo");
@@ -800,6 +1010,9 @@ public sealed class BranchSweepServiceBareRemoteTests : IDisposable
             NullLogger<ProjectSettingsService>.Instance, configuration);
         var attempts = new AttemptAuthorityService(configuration, NullLogger<AttemptAuthorityService>.Instance,
             authorityUtcNow);
+        var integrationStatus = new TaskIntegrationStatusService(git, settings,
+            new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance),
+            NullLogger<TaskIntegrationStatusService>.Instance, registry, attemptAuthority: attempts);
         var sweep = new BranchSweepService(
             git,
             registry,
@@ -807,16 +1020,14 @@ public sealed class BranchSweepServiceBareRemoteTests : IDisposable
             scanner,
             attempts,
             new BranchSweepReportStore(configuration, NullLogger<BranchSweepReportStore>.Instance),
-            NullLogger<BranchSweepService>.Instance,
-            new TaskIntegrationStatusService(git, settings,
-                new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance),
-                NullLogger<TaskIntegrationStatusService>.Instance, registry, attemptAuthority: attempts),
+            logger ?? NullLogger<BranchSweepService>.Instance,
+            integrationStatus,
             new FixedTimeProvider(Now),
             configuration: configuration);
         var retention = new GitBranchRetentionService(git, registry, configuration,
             NullLogger<GitBranchRetentionService>.Instance, new FixedTimeProvider(Now),
             tasks: scanner, attempts: attempts);
-        return new Fixture(repo, bare, git, settings, sweep, retention, attempts, configuration);
+        return new Fixture(repo, bare, git, settings, sweep, retention, attempts, configuration, integrationStatus);
     }
 
     private static string SeedCard(string workspace, string state, string slug, string key, bool requiresIntegration = true)
