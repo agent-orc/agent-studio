@@ -912,6 +912,29 @@ public class TaskRunnerService : BackgroundService
         return await ConfirmStartedRunAsync(response, info, jobId, watchPath, startedFrom, ct);
     }
 
+    internal ContinueJobResponse QueueAcceptanceRound(TaskInfo info, string prompt, string actor, string decisionId)
+    {
+        _executionAdmission?.Demand(ExecutionAdmissionPath.Continue);
+        var decision = FollowUpAdmissionPolicy.Decide(BuildFollowUpAdmissionFacts(info));
+        var existingBase = ContinuationBaseStore.Read(info.FolderPath);
+        var (fixRound, round, live, _) = DecideContinueBase(info, decision, baseRef: null);
+        if (live || decision.Action != FollowUpAdmissionAction.Queue || info.State != TaskStates.HumanReview
+            || round.Action is ContinueRoundBaseAction.RejectUnknownRef or ContinueRoundBaseAction.RejectNotClaimed)
+            throw new TaskOperationException("The acceptance round must wait for the attempt to settle.", 409);
+
+        var chosen = fixRound ?? round.Base;
+        var trigger = new RunTriggerMetadata(RunTriggers.OperatorContinue, actor,
+            "The acceptance verdicts require another round.", RunTriggerMetadata.PromptPreview(prompt));
+        return QueueFollowUp(info, info.Id, info.WatchPath, ContinueModes.Extend, prompt, decision, actor,
+            trigger, operationId: decisionId, decisionId: decisionId, roundId: decisionId, queueActor: actor,
+            beforePromote: () =>
+            {
+                if (chosen is not null && !ContinuationBaseStore.TrySaveWhen(info.FolderPath, existingBase,
+                    chosen, () => Directory.Exists(info.FolderPath)))
+                    throw new TaskOperationException("The acceptance continuation base changed before queueing.", 409);
+            });
+    }
+
     internal ContinueJobResponse QueueSettledDiagnostic(TaskInfo info, string prompt, string? resultRef, string operationId)
     {
         _executionAdmission?.Demand(ExecutionAdmissionPath.Continue);
@@ -1297,7 +1320,7 @@ public class TaskRunnerService : BackgroundService
         FollowUpAdmissionDecision decision,
         string? author = null,
         RunTriggerMetadata? triggerMetadata = null,
-        string? operationId = null, Action? beforePromote = null, string? decisionId = null, string? roundId = null)
+        string? operationId = null, Action? beforePromote = null, string? decisionId = null, string? roundId = null, string? queueActor = null)
     {
         var reason = decision.QueueReason ?? FollowUpQueueReasons.LaneNotRunnable;
         var hasPrompt = !string.IsNullOrWhiteSpace(prompt);
@@ -1320,7 +1343,7 @@ public class TaskRunnerService : BackgroundService
         var fromState = info.State;
         var position = _states.PromoteToReadyTop(
             jobId, watchPath,
-            expectedSourceState: operationId is null ? null : fromState,
+            cause: queueActor, expectedSourceState: operationId is null ? null : fromState,
             transitionCause: LaneChangeCauses.ForOperatorMove(fromState, TaskStates.Ready),
             transitionDetail: $"follow-up-queued-{reason}", operationId: operationId);
 

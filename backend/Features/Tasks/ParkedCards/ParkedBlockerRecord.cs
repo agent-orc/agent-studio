@@ -46,8 +46,7 @@ public static class ParkedBlockerStatuses
     /// <summary>The condition still holds; the card stays parked.</summary>
     public const string Blocked = "blocked";
 
-    /// <summary>The condition is gone. The card is REPORTED as recallable; it is
-    /// never requeued automatically.</summary>
+    /// <summary>The condition is gone. The card is recallable through its owning retry path.</summary>
     public const string Recallable = "recallable";
 
     /// <summary>No probe could decide (manual condition, missing parameters, an

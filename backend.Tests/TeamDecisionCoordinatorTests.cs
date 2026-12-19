@@ -146,6 +146,29 @@ public sealed class TeamDecisionCoordinatorTests : IDisposable
         Assert.Equal(("keep", Lead), (settled.Outcome, settled.DecidedBy));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Required_agreement_leaves_a_split_or_unavailable_opinion_with_the_owner(bool unavailable)
+    {
+        var runner = new FakeRunner();
+        runner.Answer(Member, "release", "Release it.", "not-sensitive");
+        if (unavailable) runner.Fail(Giver, new InvalidOperationException("No model response."));
+        else runner.Answer(Giver, "keep", "Keep it.");
+        var id = Create();
+
+        var result = await Decide(id, Plan(TeamDecisionRight.WithSecondOpinion, giver: Giver, dispute: Decider,
+            escalation: [Lead]) with { RequireAgreement = true }, runner,
+            effect: _ => throw new InvalidOperationException("A single or split verdict cannot apply an effect."));
+
+        Assert.Equal(TeamDecisionOutcomes.Owner, result.Status);
+        Assert.Equal([Member, Giver], runner.Calls.Order(StringComparer.Ordinal));
+        var record = _store.Read(id)!;
+        Assert.Equal(StudioDecisionStatuses.Open, record.Status);
+        Assert.Null(record.Choice);
+        Assert.Contains("owner", record.Reasons);
+    }
+
     [Fact]
     public async Task Upward_only_proposes_and_the_reports_to_member_decides_with_the_proposal()
     {

@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 
 using AgentStudio.Runner;
+using AgentStudio.DecisionRecords;
 
 using Xunit;
 
@@ -40,6 +41,163 @@ public sealed class FollowUpAdmissionServiceTests : IDisposable
     {
         try { Directory.Delete(_tempDir, recursive: true); }
         catch (Exception ex) { SilentCatch.Note(ex, "test teardown is best-effort"); }
+    }
+
+    [Fact]
+    public async Task RecallAncestry_QueuesOnceAndRecordsEvidence_AcrossSweepInstances()
+    {
+        WriteRecallCard("recall", ParkedBlockerConditionKinds.GitAncestor);
+        var harness = Build();
+        var config = new ConfigurationBuilder().AddInMemoryCollection().Build();
+
+        await RecallSweep(harness, config).RunOnceAsync();
+        await RecallSweep(harness, config).RunOnceAsync();
+
+        var card = harness.Scanner.FindJob("recall", _watchPath)!;
+        Assert.Equal(TaskStates.Ready, card.State);
+        var intent = ReadIntent(card.FolderPath)!;
+        Assert.Contains("git-ancestor", intent.Prompt);
+        Assert.Contains("develop is contained", intent.Prompt);
+        Assert.Contains(_clock.GetUtcNow().UtcDateTime.ToString("O"), intent.Prompt);
+        var receipt = Assert.Single(harness.Timeline.ReadAll(card.FolderPath), row =>
+            row.Actor == "studio-recall" && row.Details?.GetValueOrDefault("status") == "sent");
+        Assert.Equal("A1", receipt.Details!["autonomy"]);
+        Assert.Equal("git-ancestor", receipt.Details["conditionKind"]);
+        Assert.Equal("develop is contained", receipt.Details["probeEvidence"]);
+        Assert.Equal("start-continuation", receipt.Details["action"]);
+
+        // Recreate the same park without its queued intent, as a recovery or
+        // repair could do. The durable receipt still prevents a second round.
+        var parkedFolder = Path.Combine(_watchPath, TaskStates.HumanReview, card.Id);
+        Directory.Move(card.FolderPath, parkedFolder);
+        File.Delete(Path.Combine(parkedFolder, "pending-intent.json"));
+        WriteRecallCard(card.Id, ParkedBlockerConditionKinds.GitAncestor);
+        harness.Scanner.InvalidateCache();
+        await RecallSweep(harness, config).RunOnceAsync();
+        Assert.Equal(TaskStates.HumanReview, harness.Scanner.FindJob(card.Id, _watchPath)!.State);
+        Assert.Null(ReadIntent(parkedFolder));
+        Assert.Single(harness.Timeline.ReadAll(parkedFolder), row =>
+            row.Actor == "studio-recall" && row.Details?.GetValueOrDefault("status") == "sent");
+    }
+
+    [Fact]
+    public async Task RecallSwitch_OffObserveThenAct_UsesLiveConfiguration()
+    {
+        WriteRecallCard("recall", ParkedBlockerConditionKinds.GitAncestor);
+        var harness = Build();
+        var config = new ConfigurationBuilder().AddInMemoryCollection().Build();
+        config["ParkedCards:AutoRecall"] = "off";
+        var sweep = RecallSweep(harness, config);
+
+        await sweep.RunOnceAsync();
+        var parked = harness.Scanner.FindJob("recall", _watchPath)!;
+        Assert.Empty(harness.Timeline.ReadAll(parked.FolderPath).Where(row => row.Actor == "studio-recall"));
+        Assert.Null(ReadIntent(parked.FolderPath));
+
+        config["ParkedCards:AutoRecall"] = "observe";
+        await sweep.RunOnceAsync();
+        await sweep.RunOnceAsync();
+        Assert.Equal(TaskStates.HumanReview, harness.Scanner.FindJob("recall", _watchPath)!.State);
+        var proposed = Assert.Single(harness.Timeline.ReadAll(parked.FolderPath), row => row.Actor == "studio-recall");
+        Assert.Equal("would send", proposed.Details!["status"]);
+        Assert.Null(ReadIntent(parked.FolderPath));
+
+        config["ParkedCards:AutoRecall"] = "act";
+        await sweep.RunOnceAsync();
+        Assert.Equal(TaskStates.Ready, harness.Scanner.FindJob("recall", _watchPath)!.State);
+    }
+
+    [Theory]
+    [InlineData("manual", "recallable", false, false)]
+    [InlineData("git-ancestor", "undeterminable", false, false)]
+    [InlineData("git-ancestor", "blocked", false, false)]
+    [InlineData("git-ancestor", "recallable", true, false)]
+    [InlineData("git-ancestor", "recallable", false, true)]
+    public async Task RecallGuards_KeepTheCardParked(string kind, string status, bool ownerHold, bool activeRun)
+    {
+        WriteRecallCard("held", kind, ownerHold);
+        var harness = Build();
+        var card = harness.Scanner.FindJob("held", _watchPath)!;
+        if (activeRun)
+            Assert.NotNull(harness.Authority.AcquireRun(card.Key ?? card.TaskKey,
+                "repo", null, "runner", "host", 600, "active-recall-run").RunAttempt);
+
+        await RecallSweep(harness, new ConfigurationBuilder().Build(), status).RunOnceAsync();
+
+        Assert.Equal(TaskStates.HumanReview, harness.Scanner.FindJob("held", _watchPath)!.State);
+        Assert.Empty(harness.Timeline.ReadAll(card.FolderPath).Where(row => row.Actor == "studio-recall"));
+        Assert.Null(ReadIntent(card.FolderPath));
+    }
+
+    [Fact]
+    public async Task RecallGuard_OpenOwnerDecisionRecordPreventsDispatch()
+    {
+        WriteRecallCard("owner-held", ParkedBlockerConditionKinds.GitAncestor);
+        var harness = Build();
+        var card = harness.Scanner.FindJob("owner-held", _watchPath)!;
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TaskRepository"] = _workspaceRoot,
+        }).Build();
+        var registry = new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance);
+        var ownerDecisions = new StudioDecisionStore(config, registry);
+        Assert.NotNull(ownerDecisions.Create("test-owner-decision", ProjectName, "Choose the implementation",
+            [new("a", "A"), new("b", "B")], new StudioDecisionPlaces { CardKeys = [card.Key ?? card.TaskKey] },
+            new StudioDecisionStep("requested", _clock.GetUtcNow().UtcDateTime, StudioDecisionStatuses.Open,
+                null, "Waiting for the owner.", [])));
+
+        await new ParkedCardRecallSweep(harness.Scanner, new RecallProbe(ParkedBlockerStatuses.Recallable),
+            NullLogger<ParkedCardRecallSweep>.Instance, harness.Timeline, clock: _clock, attempts: harness.Authority,
+            decisions: AiOperatorDecisionGateway.ForTestHost(config), configuration: config, runner: harness.Service,
+            ownerDecisions: ownerDecisions).RunOnceAsync();
+
+        Assert.Equal(TaskStates.HumanReview, harness.Scanner.FindJob(card.Id, _watchPath)!.State);
+        Assert.Null(ReadIntent(card.FolderPath));
+        Assert.Empty(harness.Timeline.ReadAll(card.FolderPath).Where(row => row.Actor == "studio-recall"));
+    }
+
+    [Fact]
+    public async Task RecallBudget_IsFivePerProjectInARollingHour()
+    {
+        for (var index = 0; index < 6; index++)
+            WriteRecallCard($"recall-{index}", ParkedBlockerConditionKinds.GitAncestor);
+        var harness = Build();
+        var config = new ConfigurationBuilder().Build();
+        await RecallSweep(harness, config).RunOnceAsync();
+        Assert.Equal(5, harness.Scanner.ScanAllJobs().Count(card => card.State == TaskStates.Ready));
+
+        // A fresh sweep instance must honor receipts from the prior pass.
+        await RecallSweep(harness, config).RunOnceAsync();
+        Assert.Equal(5, harness.Scanner.ScanAllJobs().Count(card => card.State == TaskStates.Ready));
+        _clock.Advance(TimeSpan.FromHours(1));
+        await RecallSweep(harness, config).RunOnceAsync();
+        Assert.Equal(6, harness.Scanner.ScanAllJobs().Count(card => card.State == TaskStates.Ready));
+    }
+
+    private void WriteRecallCard(string slug, string kind, bool ownerHold = false)
+    {
+        WriteJob(slug, TaskStates.HumanReview);
+        var folder = Path.Combine(_watchPath, TaskStates.HumanReview, slug);
+        ParkedBlockerMarker.Write(folder, new ParkedBlockerRecord
+        {
+            Lane = TaskStates.HumanReview,
+            BlockerType = HumanReviewEscalationCategories.ReviewSubjectUnmaterializable,
+            ParkedAt = _clock.GetUtcNow().AddDays(-1).UtcDateTime,
+            Condition = new ParkedBlockerCondition { Kind = kind, Description = "The branch contains develop." },
+            Decision = ownerHold ? new ParkedDecisionRequest { Question = "Should we change scope?" } : null,
+        });
+    }
+
+    private ParkedCardRecallSweep RecallSweep(Harness harness, IConfiguration config,
+        string status = ParkedBlockerStatuses.Recallable)
+        => new(harness.Scanner, new RecallProbe(status), NullLogger<ParkedCardRecallSweep>.Instance,
+            harness.Timeline, clock: _clock, attempts: harness.Authority,
+            decisions: AiOperatorDecisionGateway.ForTestHost(config), configuration: config, runner: harness.Service);
+
+    private sealed class RecallProbe(string status) : IParkedBlockerProbe
+    {
+        public ParkedBlockerEvaluation Evaluate(ParkedBlockerCondition condition, ParkedBlockerContext context, DateTime now)
+            => new() { Status = status, At = now, Detail = "develop is contained" };
     }
 
     [Fact]

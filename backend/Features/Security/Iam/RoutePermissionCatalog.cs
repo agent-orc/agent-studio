@@ -517,6 +517,8 @@ public static class RoutePermissionCatalog
             "/api/runner/task:{}/{}/orchestrator-chat", "/api/runner/workbench:{}/{}/orchestrator-chat",
             "/api/runner/project:{}/orchestrator-chat/turns/**", "/api/runner/task:{}/{}/orchestrator-chat/turns/**",
             "/api/runner/workbench:{}/{}/orchestrator-chat/turns/**",
+            "/api/runner/project:{}/orchestrator-chat/follow-ups/**", "/api/runner/task:{}/{}/orchestrator-chat/follow-ups/**",
+            "/api/runner/workbench:{}/{}/orchestrator-chat/follow-ups/**",
             "/api/runner/project:{}/orchestrator-chat/recipient", "/api/runner/task:{}/{}/orchestrator-chat/recipient",
             "/api/runner/workbench:{}/{}/orchestrator-chat/recipient",
             // CH-7: chat proposals and the /bug directive; the handler also

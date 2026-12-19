@@ -1,0 +1,121 @@
+{
+  "schemaVersion": "studio-view/v1",
+  "id": "harbor-deploy-report",
+  "project": "harbor",
+  "host": "deploy.report",
+  "question": "What happens if I approve this deploy, what should I check on Staging, and what could go wrong?",
+  "revision": 1,
+  "author": {
+    "teamMember": "release-reporter",
+    "title": "Release reporter",
+    "skill": "studio/deploy-report@0.1.0"
+  },
+  "createdAt": "2026-12-18T17:10:00Z",
+  "model": {
+    "id": "gpt-6-luna",
+    "capabilityClass": "fast"
+  },
+  "sections": [
+    {
+      "id": "what",
+      "title": "What changes",
+      "blocks": [
+        {
+          "id": "figures",
+          "type": "figure-row",
+          "bind": "figures"
+        },
+        {
+          "id": "candidate",
+          "type": "release",
+          "bind": "candidate",
+          "compareWith": "live"
+        },
+        {
+          "id": "changes",
+          "type": "status-list",
+          "bind": "changes"
+        }
+      ]
+    },
+    {
+      "id": "cards",
+      "title": "Cards",
+      "blocks": [
+        {
+          "id": "card-list",
+          "type": "card-list",
+          "bind": "candidate.cards",
+          "groupBy": "plan",
+          "emphasis": [
+            "concerns",
+            "not-reviewed",
+            "migration"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "stage",
+      "title": "Stage",
+      "blocks": [
+        {
+          "id": "stage-env",
+          "type": "environment",
+          "bind": "stage"
+        },
+        {
+          "id": "stage-checks",
+          "type": "checklist",
+          "bind": "stage.checks"
+        }
+      ]
+    },
+    {
+      "id": "risks",
+      "title": "Risks",
+      "blocks": [
+        {
+          "id": "signals",
+          "type": "status-list",
+          "bind": "risk.signals",
+          "order": "open-first"
+        }
+      ]
+    },
+    {
+      "id": "evidence",
+      "title": "Evidence",
+      "blocks": [
+        {
+          "id": "gate",
+          "type": "checklist",
+          "bind": "gate.checks",
+          "order": "open-first"
+        },
+        {
+          "id": "class",
+          "type": "status-list",
+          "bind": "deploy-class"
+        },
+        {
+          "id": "history",
+          "type": "release-list",
+          "bind": "older.releases",
+          "limit": 3
+        }
+      ]
+    },
+    {
+      "id": "questions",
+      "title": "Open questions",
+      "blocks": [
+        {
+          "id": "approval",
+          "type": "decision",
+          "bind": "approval"
+        }
+      ]
+    }
+  ]
+}

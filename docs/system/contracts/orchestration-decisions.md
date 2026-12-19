@@ -141,6 +141,17 @@ inventory of every hosted service and its owner is
 the engine, `GET /healthz/orchestration-engine` answers `ready` or
 `engine-not-live`.
 
+The `parked-review-recall` decider also accepts ancestry-based recall facts
+(AGT-5160). Its frozen subject includes the condition kind, park cause key,
+source state and task-file write fence. A cleared `git-ancestor` condition
+selects `start-continuation`; an eligible `review-retry-available` watchdog
+park selects `return-to-auto-review`. Both require a cleared blocker, no
+human or active-run hold and remaining dispatch budget. Legacy payloads
+deserialize with the added fields absent and retain their original policy
+verdict. A pending legacy receipt without the new park fence is superseded at
+application; the next sweep can submit the current facts. The host writes the
+card-local A1 receipt and delegates to the existing owning action.
+
 AGT-3797: `StageDecisionPolicy.Coding` answers every settled delivery bound for
 Auto Review with `CreateReview`, but `TransitionDecisionPolicy.CreateReview`
 mints no remote ReviewAttempt for a planning or research card. While the engine
