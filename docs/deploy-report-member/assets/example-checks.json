@@ -1,0 +1,43 @@
+{
+ "capturedAt": "2026-12-19T17:33:21.423Z",
+ "pages": [
+  "docs/deploy-report-member/example/index.html",
+  "docs/deploy-report-member/example/facts-only.html"
+ ],
+ "requests": [],
+ "pageErrors": [],
+ "shots": [
+  "example-report-full-light.png",
+  "example-report-full-dark.png",
+  "example-report-phone-light.png",
+  "example-report-phone-dark.png",
+  "example-report-facts-only-light.png",
+  "example-report-facts-only-dark.png"
+ ],
+ "axe": [
+  {
+   "page": "index.html",
+   "theme": "light",
+   "violations": [],
+   "passes": 22
+  },
+  {
+   "page": "index.html",
+   "theme": "dark",
+   "violations": [],
+   "passes": 22
+  },
+  {
+   "page": "facts-only.html",
+   "theme": "light",
+   "violations": [],
+   "passes": 22
+  },
+  {
+   "page": "facts-only.html",
+   "theme": "dark",
+   "violations": [],
+   "passes": 22
+  }
+ ]
+}
