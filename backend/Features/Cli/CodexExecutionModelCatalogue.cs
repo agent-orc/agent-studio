@@ -75,7 +75,9 @@ internal static class CodexExecutionModelCatalogue
             Models = models.Values.Select(model =>
             {
                 var available = advertised.Contains(model.Id) && !model.Deprecated;
+                // GPT-6.3 Astra is newer than the routed GPT-6.2 pair, not superseded by it.
                 var superseded = !CodexRoutingPolicy.IsGpt62(model.Id)
+                    && !string.Equals(model.Id, CodexCliRelease.Gpt63Astra, StringComparison.OrdinalIgnoreCase)
                     && (ModelMetadataRegistry.Find(model.Id) is not null || model.Id == ModelIds.Gpt56Sol);
                 return model with
                 {
@@ -120,13 +122,24 @@ internal static class CodexExecutionModelCatalogue
     }
 
     internal static bool AcceptsClaudeModel(RunnerCapabilitySnapshotDto host, string model, DateTime now)
+        => AcceptsModel(host, CliTypes.Claude, model, now);
+
+    internal static bool AcceptsTeamMemberModel(RunnerCapabilitySnapshotDto host, string cli, string? model,
+        DateTime now, bool providerAware = true)
+        => model is not null && host.HostAdmission.AdmissionState == "open"
+            && TeamMemberLeaseProtocol.Supports(cli, providerAware
+                && host.Capabilities.Any(item => item.Key == TeamMemberLeaseProtocol.RoutedExecutor && Ready(item, now)))
+            && !(host.ProviderAuthorizationVetoes?.Contains(cli, StringComparer.OrdinalIgnoreCase) ?? false)
+            && AcceptsModel(host, cli, model, now);
+
+    private static bool AcceptsModel(RunnerCapabilitySnapshotDto host, string cli, string model, DateTime now)
     {
         if (host.Status != "active" || host.LastSeenAt <= now.AddMinutes(-3))
             return false;
-        var cliKey = CapabilityProtocol.CliExecution(CliTypes.Claude);
-        var modelKey = CapabilityProtocol.ModelAcceptance(CliTypes.Claude, model);
+        var cliKey = CapabilityProtocol.CliExecution(cli);
+        var modelKey = CapabilityProtocol.ModelAcceptance(cli, model);
         return host.Capabilities.Any(item => item.Key == cliKey && Ready(item, now)
-                && ClaudeCliRelease.Offers(model, item.Version))
+                && (cli != CliTypes.Claude || ClaudeCliRelease.Offers(model, item.Version)))
             && host.Capabilities.Any(item => item.Key == modelKey && item.AdvertisedStatus == "ready"
                 && Ready(item, now));
     }

@@ -13,6 +13,8 @@
  * `OrchestratorLogEntry`. Kinds: decision / action / observation /
  * intervention. Topics group entries in the UI feed.
  */
+import type { ChangePreviewRequest } from '../../change-impact';
+
 export interface OrchestratorLogEntry {
   /**
    * Present on workspace-wide feed responses. Null for a Watcher finding
@@ -25,6 +27,7 @@ export interface OrchestratorLogEntry {
   ts: string;
   kind: 'alert' | 'decision' | 'action' | 'observation' | 'intervention' | 'owner_action';
   dossierId?: string | null;
+  decisionId?: string | null;
   topic: string;
   summary: string;
   reasoning?: string | null;
@@ -91,6 +94,7 @@ export interface GlobalOrchestratorFeedResponse {
   ownerEntries?: OrchestratorLogEntry[];
   /** ED-11: scope-checked Magazine owner-attention rows, newest first. */
   magazineEntries?: OrchestratorLogEntry[];
+  teamEntries?: OrchestratorLogEntry[];
 }
 
 export interface OperationalStallCase {
@@ -205,6 +209,109 @@ export interface OrchestratorChatTurn {
   errorMessage?: string | null;
   contextReceipt?: OrchestratorContextReceipt | null;
   attachments?: OrchestratorChatAttachment[] | null;
+  /** Typed action proposals of this reply (CH-7), attached by the backend on read. */
+  proposals?: ChatActionProposal[] | null;
+  decisions?: ChatDecision[] | null;
+  noted?: { workspaceId: string; instanceId: string; noteIds: string[] } | null;
+}
+
+export interface ChatDecision {
+  id: string;
+  mode: 'upward-only' | 'owner-only' | 'people-partner';
+  leadHandle?: string | null;
+  question?: string | null;
+  choice?: string | null;
+  options?: { id: string; label: string }[] | null;
+}
+
+/**
+ * One typed action a reply proposed (CH-7, backend `ChatActionProposal`).
+ * `requiresApproval` is false only for the Drafts, `card.create` into Backlog
+ * and `document.create` (CH-8), which run on one click and offer Undo
+ * (decision CH-D3 option A).
+ */
+export interface ChatActionProposal {
+  id: string;
+  contextKey: string;
+  project: string;
+  turnId: string;
+  /** `person`: a control the person clicked, such as Publish on a Draft; it still waits for Approve. */
+  origin: 'model' | 'directive' | 'person';
+  /**
+   * `card.create`, `card.move`, `card.continue`, `dossier.document`, `document.create`,
+   * `document.publish` or `document.move`; a refused proposal may carry another kind.
+   */
+  kind: string;
+  args: Record<string, unknown>;
+  rationale: string;
+  effect: string;
+  requiresApproval: boolean;
+  undoable: boolean;
+  /** Lifecycle (`ChatActionStatuses`). */
+  status: 'proposed' | 'approved' | 'rejected' | 'executed' | 'failed';
+  createdAt: string;
+  decidedAt?: string | null;
+  decidedBy?: string | null;
+  finishedAt?: string | null;
+  resultKey?: string | null;
+  /** Card storage id, or the document id for `document.*`. */
+  resultId?: string | null;
+  /** Repository path of the touched document's page (`docs/<id>/index.md`). */
+  resultPath?: string | null;
+  error?: string | null;
+  undoneAt?: string | null;
+  undoneBy?: string | null;
+  decisionId?: string | null;
+  impactPreview?: ChangePreviewRequest | null;
+}
+
+/** Answer of the chat action routes (CH-7). */
+export interface ChatActionResponse {
+  contextKey: string;
+  proposal: ChatActionProposal | null;
+  code?: string | null;
+  error?: string | null;
+}
+
+/** Status of a streamed chat turn (CH-1, `OrchestratorChatTurnStatus`). */
+export type OrchestratorChatTurnStatus = 'running' | 'completed' | 'stopped' | 'failed';
+
+/** `202` answer of `POST /api/runner/{contextKey}/orchestrator-chat/turns`. */
+export interface OrchestratorChatTurnAccepted {
+  contextKey: string;
+  turnId: string;
+  status: OrchestratorChatTurnStatus;
+}
+
+/**
+ * One streamed chat turn event (CH-1, `OrchestratorChatTurnEvent`). It reaches
+ * the browser as the hub's `orchestratorChatTurnEvent` and through the replay
+ * route; `seq` starts at 1 and grows by one per event of the turn.
+ */
+export interface OrchestratorChatTurnStreamEvent {
+  type: 'step.started' | 'step.completed' | 'text.delta' | 'text.completed'
+    | 'turn.finished' | 'turn.stopped' | 'turn.failed';
+  contextKey: string;
+  turnId: string;
+  seq: number;
+  at: string;
+  label: string;
+  stepId?: string | null;
+  kind?: string | null;
+  status?: string | null;
+  text?: string | null;
+  replyTurnId?: string | null;
+  error?: string | null;
+}
+
+/** Answer of `GET .../orchestrator-chat/turns/{turnId}/events?after={seq}`. */
+export interface OrchestratorChatTurnEventPage {
+  contextKey: string;
+  turnId: string;
+  status: OrchestratorChatTurnStatus;
+  lastSeq: number;
+  droppedEvents: number;
+  events: OrchestratorChatTurnStreamEvent[];
 }
 
 export interface StudioChatTurnMetadata {

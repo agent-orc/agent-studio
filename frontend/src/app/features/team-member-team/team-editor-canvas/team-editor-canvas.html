@@ -1,0 +1,108 @@
+<section aria-label="Team structure" class="structure">
+  <div class="structure-head">
+    <h2>Team structure <span class="member-total">{{ ids().length }}</span></h2>
+    <div class="layer-controls" role="group" aria-label="Visible layers">
+      @for (layer of layers; track layer.id) {
+        <label class="layer-toggle">
+          <input type="checkbox" [checked]="visible().has(layer.id)" (change)="toggle(layer.id)" />
+          {{ layer.label }}
+        </label>
+      }
+    </div>
+  </div>
+  <div class="diagram">
+    <div class="legend" aria-label="Relation legend">
+      @for (kind of kinds; track kind) {
+        @if (show(kind)) {
+          <span><i [attr.data-relation]="kind" aria-hidden="true"></i>{{ relation[kind].label }}</span>
+        }
+      }
+    </div>
+    <div class="viewport" #viewport tabindex="0" role="region" aria-label="Team canvas" data-testid="team-canvas">
+      @let layout = graph();
+      <div class="canvas" [style.width.px]="layout.width" [style.min-height.px]="layout.height" [class.connecting]="drag()">
+        <svg [attr.viewBox]="'0 0 ' + layout.width + ' ' + layout.height" aria-hidden="true">
+          <defs>
+            @for (kind of kinds; track kind) {
+              <marker [attr.id]="'team-arrow-' + kind" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto" viewBox="0 0 7 6">
+                <path [attr.data-relation]="kind" class="arrow" d="M 0 0 L 7 3 L 0 6 Z" />
+              </marker>
+            }
+          </defs>
+          @for (edge of visibleEdges(); track edge.relation) {
+            <path class="edge" [attr.data-relation]="edge.relation.kind" [attr.d]="edge.path"
+              [attr.marker-end]="'url(#team-arrow-' + edge.relation.kind + ')'" />
+          }
+          @if (previewPath(); as path) {
+            <path class="edge preview" [attr.d]="path" />
+          }
+        </svg>
+        <div class="owner" [style.left.px]="layout.width / 2">
+          <strong>{{ owner() }}</strong>
+          <span>Owner · Final escalation</span>
+        </div>
+        @for (node of nodes(); track node.key) {
+          <div class="node" [style.left.px]="node.x" [style.top.px]="node.y" [style.width.px]="layout.nodeWidth"
+            [style.height.px]="layout.nodeHeight" [attr.data-team-node]="node.localId">
+            @if (node.external) {
+              <div class="node-content external"><strong>{{ node.name }}</strong><span>Workspace escalation</span></div>
+            } @else {
+              <button type="button" class="node-content" (click)="select(node.id)" [attr.aria-current]="selected() === node.id ? true : null"
+                [attr.data-testid]="'team-node-' + node.id">
+                <strong [title]="node.name">{{ node.name }}</strong>
+                <span [title]="node.role">{{ node.role }}</span>
+                <ng-container *ngTemplateOutlet="nodeStatus; context: { $implicit: node.id }" />
+              </button>
+              <button type="button" class="port" [disabled]="disabled()" [attr.aria-label]="'Connect ' + node.name"
+                [attr.data-testid]="'team-connect-' + node.id" (pointerdown)="start($event, node.id)" (pointermove)="move($event)"
+                (pointerup)="finish($event)" (lostpointercapture)="drag.set(null)" (click)="$event.detail === 0 && openConnection(node.id)">
+                <span aria-hidden="true">+</span>
+              </button>
+            }
+          </div>
+        } @empty {
+          <p class="empty-canvas">Add a team member to start the team.</p>
+        }
+      </div>
+    </div>
+    @if (ids().length > 1) {
+      <p class="canvas-help">Drag a connection handle to a team member, then choose the relation.</p>
+    }
+  </div>
+
+  <div class="outline">
+    <div class="outline-owner"><strong>{{ owner() }}</strong><span>Owner · Final escalation</span></div>
+    @if (outline().length) {
+      <h3>Team outline</h3>
+      <ul>
+        @for (row of outline(); track row.id) {
+          @let member = members().get(row.id);
+          <li [style.--team-depth]="row.depth > 5 ? 5 : row.depth">
+            <button type="button" [attr.aria-current]="selected() === row.id ? true : null" (click)="select(row.id, true)"
+              [attr.data-testid]="'team-outline-' + row.id">
+              <span class="outline-name"><strong>{{ member?.name ?? row.id }}</strong><span>{{ member?.role ?? 'Unavailable team member' }}</span></span>
+              <ng-container *ngTemplateOutlet="nodeStatus; context: { $implicit: row.id }" />
+            </button>
+          </li>
+        }
+      </ul>
+    } @else {
+      <p class="empty-outline">Add a team member to start the team.</p>
+    }
+  </div>
+</section>
+<ng-template #nodeStatus let-id>
+  <span class="node-status">
+    @if (issues().get(id); as memberIssues) {
+      @if (memberIssues[0].severity === 'error') {
+        <app-status-indicator tone="danger" [label]="memberIssues.length + (memberIssues.length === 1 ? ' error' : ' issues')" />
+      } @else {
+        <app-status-indicator tone="warning" [label]="memberIssues.length + (memberIssues.length === 1 ? ' warning' : ' warnings')" />
+      }
+    }
+    @if (visible().has('decisions')) {
+      @let count = rights().get(id) ?? 0;
+      <span class="rights-count" [title]="count + ' rights other than Alone'">{{ count }} restricted</span>
+    }
+  </span>
+</ng-template>

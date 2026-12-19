@@ -5,6 +5,8 @@
   "summary": "Host-owned inventory, four evidence-based probe outcomes, guided renewal, controlled rotation, deployment custody and three typed incident runbooks.",
   "entrypoint": "index.html",
   "status": "documented",
+  "kind": "plan",
+  "state": "current",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-06T12:00:00Z",

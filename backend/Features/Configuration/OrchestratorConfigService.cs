@@ -279,7 +279,7 @@ internal static class OrchestratorConfigCatalog
             "Auto-review lane gets reissue / accept-as-done / escalate decisions on a tick.",
             "bool",
             DefaultValue: false,
-            SourceFile: "backend/Services/Runner/ReviewDecisionOrchestrator.cs"),
+            SourceFile: "backend/Features/Review/ReviewDecisionOrchestrator.cs"),
         new(
             "ReviewDecisionOrchestrator:IntervalSeconds",
             "Orchestrator",
@@ -287,7 +287,7 @@ internal static class OrchestratorConfigCatalog
             "How often the review-decision orchestrator scans the auto-review lane.",
             "int",
             DefaultValue: 30,
-            SourceFile: "backend/Services/Runner/ReviewDecisionOrchestrator.cs"),
+            SourceFile: "backend/Features/Review/ReviewDecisionOrchestrator.cs"),
         new(
             "Orchestrator:PrepEnabled",
             "Orchestrator",
@@ -295,7 +295,7 @@ internal static class OrchestratorConfigCatalog
             "Hosted service that processes incoming orchestrator-prep jobs.",
             "bool",
             DefaultValue: false,
-            SourceFile: "backend/Services/Supervisor/OrchestratorPrepHostedService.cs"),
+            SourceFile: "backend/Features/Supervisor/OrchestratorPrepHostedService.cs"),
         new(
             "Orchestrator:SessionTurns:ActiveLimit",
             "Orchestrator",
@@ -311,7 +311,7 @@ internal static class OrchestratorConfigCatalog
             "Quiet-batch meta-cycle: pause, inspect evidence, write report, resume / queue / escalate.",
             "bool",
             DefaultValue: false,
-            SourceFile: "backend/Services/Supervisor/MetaCycleHostedService.cs"),
+            SourceFile: "backend/Features/Supervisor/MetaCycleHostedService.cs"),
         new(
             "Supervisor:SoftReasoningEnabled",
             "Supervisor",
@@ -319,7 +319,7 @@ internal static class OrchestratorConfigCatalog
             "Layer-2 soft-reasoning second-opinion pass over runner state.",
             "bool",
             DefaultValue: false,
-            SourceFile: "backend/Services/Supervisor/SoftReasoningHostedService.cs"),
+            SourceFile: "backend/Features/Supervisor/SoftReasoningHostedService.cs"),
         new(
             "Supervisor:HardCheckEnabled",
             "Supervisor",
@@ -327,7 +327,7 @@ internal static class OrchestratorConfigCatalog
             "Periodic deterministic health checks over the runner / workspace.",
             "bool",
             DefaultValue: true,
-            SourceFile: "backend/Services/Supervisor/HardHealthCheckHostedService.cs"),
+            SourceFile: "backend/Features/Supervisor/HardHealthCheckHostedService.cs"),
         new(
             "Supervisor:ChatNoteEnabled",
             "Supervisor",
@@ -335,7 +335,7 @@ internal static class OrchestratorConfigCatalog
             "Periodic [supervisor] chat-notes summarising recent observations.",
             "bool",
             DefaultValue: true,
-            SourceFile: "backend/Services/Supervisor/ChatNoteHostedService.cs"),
+            SourceFile: "backend/Features/Supervisor/ChatNoteHostedService.cs"),
         new(
             "Supervisor:AutoInterventionEnabled",
             "Auto-Intervention",
@@ -343,7 +343,7 @@ internal static class OrchestratorConfigCatalog
             "Promote selected advisories to automatic pause / cancel / fail / resume invocations. Gated by ADR-0017.",
             "bool",
             DefaultValue: false,
-            SourceFile: "backend/Services/Supervisor/AutoInterventionHostedService.cs"),
+            SourceFile: "backend/Features/Supervisor/AutoInterventionHostedService.cs"),
         new(
             "Supervisor:AutoInterventionRateLimit",
             "Auto-Intervention",
@@ -351,7 +351,7 @@ internal static class OrchestratorConfigCatalog
             "Maximum auto-intervention invocations per project per rolling hour.",
             "int",
             DefaultValue: 3,
-            SourceFile: "backend/Services/Supervisor/AutoInterventionHostedService.cs"),
+            SourceFile: "backend/Features/Supervisor/AutoInterventionHostedService.cs"),
         new(
             "Supervisor:AutoInterventionSeverityThreshold",
             "Auto-Intervention",
@@ -359,7 +359,7 @@ internal static class OrchestratorConfigCatalog
             "Minimum advisory severity that may trigger an auto-intervention.",
             "enum",
             DefaultValue: "High",
-            SourceFile: "backend/Services/Supervisor/AutoInterventionHostedService.cs",
+            SourceFile: "backend/Features/Supervisor/AutoInterventionHostedService.cs",
             EnumOptions: new[] { "Info", "Warn", "High" }),
     };
 }

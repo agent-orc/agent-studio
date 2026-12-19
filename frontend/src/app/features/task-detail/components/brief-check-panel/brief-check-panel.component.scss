@@ -1,0 +1,61 @@
+:host { display: contents; }
+
+.brief-check {
+  display: grid;
+  gap: var(--studio-spacing-2);
+  padding: var(--studio-spacing-4);
+  background: var(--studio-bg-elevated);
+  color: var(--studio-fg-strong);
+  border: 1px solid var(--studio-border-strong);
+  border-radius: var(--studio-compat-radius-5);
+}
+
+.brief-check > app-status-indicator { justify-self: start; }
+.brief-check p { margin: var(--studio-spacing-0); }
+.brief-check__text { color: var(--studio-fg-dim); font-size: var(--studio-compat-type-7); }
+
+.brief-check__findings {
+  display: grid;
+  gap: var(--studio-spacing-2);
+  margin: var(--studio-spacing-0);
+  padding: var(--studio-spacing-0);
+  list-style: none;
+}
+
+.brief-check__finding {
+  display: grid;
+  gap: var(--studio-spacing-1);
+  padding: var(--studio-spacing-2) var(--studio-spacing-3);
+  background: var(--studio-bg-editor);
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-compat-radius-5);
+}
+
+.brief-check__item { color: var(--studio-fg-dim); font-size: var(--studio-font-size-sm); font-weight: 600; }
+
+.brief-check__quote {
+  margin: var(--studio-spacing-0);
+  padding: var(--studio-spacing-1) var(--studio-spacing-2);
+  background: var(--studio-bg-hover);
+  border-radius: var(--studio-compat-radius-5);
+  font-family: var(--studio-mono);
+  font-size: var(--studio-font-size-sm);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.brief-check__proposal { font-size: var(--studio-compat-type-7); overflow-wrap: anywhere; }
+.brief-check__meta { color: var(--studio-fg-dim); font-size: var(--studio-font-size-sm); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.brief-check__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-spacing-2); }
+
+.brief-check__reason {
+  flex: 1 1 14rem;
+  min-height: 34px;
+  padding: var(--studio-spacing-1) var(--studio-spacing-2);
+  background: var(--studio-bg-editor);
+  color: var(--studio-fg-strong);
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-compat-radius-7);
+  font: inherit;
+  font-size: var(--studio-font-size-sm);
+}

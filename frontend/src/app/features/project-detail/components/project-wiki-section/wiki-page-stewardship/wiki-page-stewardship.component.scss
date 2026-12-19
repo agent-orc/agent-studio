@@ -1,0 +1,72 @@
+:host {
+  display: contents;
+}
+
+.wiki-stewardship {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+  flex-wrap: wrap;
+}
+
+// Compact rows keep the chips whole; the title beside them shrinks to its minimum first.
+.wiki-stewardship--compact {
+  flex: 0 0 auto;
+  gap: var(--studio-spacing-1);
+  flex-wrap: nowrap;
+}
+
+// The kind reads as a quiet chip; the tint comes from the theme's accent
+// tokens so both themes keep their contrast.
+.wiki-stewardship__kind {
+  --wiki-kind-tone: var(--studio-fg-muted);
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--studio-spacing-1);
+  border: 1px solid color-mix(in srgb, var(--wiki-kind-tone) 45%, transparent);
+  border-radius: var(--studio-compat-radius-6);
+  background: color-mix(in srgb, var(--wiki-kind-tone) 12%, transparent);
+  color: var(--studio-fg);
+  font-size: var(--studio-compat-type-89);
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.wiki-stewardship__kind[data-kind='plan'] { --wiki-kind-tone: var(--studio-accent); }
+.wiki-stewardship__kind[data-kind='decision'] { --wiki-kind-tone: var(--studio-accent-4); }
+.wiki-stewardship__kind[data-kind='research'] { --wiki-kind-tone: var(--studio-accent-3); }
+.wiki-stewardship__kind[data-kind='guide'] { --wiki-kind-tone: var(--studio-accent-success); }
+.wiki-stewardship__kind[data-kind='story'] { --wiki-kind-tone: var(--studio-accent-6); }
+
+.wiki-stewardship--compact .wiki-stewardship__kind {
+  font-size: var(--studio-compat-type-91);
+}
+
+.wiki-stewardship__owner-glyph {
+  font-size: var(--studio-compat-type-89);
+  line-height: 1;
+}
+
+.wiki-stewardship__owner {
+  min-width: 0;
+}
+
+// Tree rows: the product state as a dot in the badge's tone. On develop stays
+// quiet; only a page ahead of its release reads as a warning.
+.wiki-stewardship__state-dot {
+  --wiki-state-tone: var(--studio-fg-muted);
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--wiki-state-tone);
+}
+
+.wiki-stewardship__state-dot[data-tone='success'] { --wiki-state-tone: var(--studio-status-success); }
+.wiki-stewardship__state-dot[data-tone='info'] { --wiki-state-tone: var(--studio-status-info); }
+.wiki-stewardship__state-dot[data-tone='warning'] { --wiki-state-tone: var(--studio-status-warning); }
+.wiki-stewardship__state-dot[data-product-state='on-develop']:not([data-changed-after-release]) {
+  --wiki-state-tone: color-mix(in srgb, var(--studio-fg-muted) 55%, transparent);
+}

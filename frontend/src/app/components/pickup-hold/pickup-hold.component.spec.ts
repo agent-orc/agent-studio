@@ -165,6 +165,12 @@ describe('PickupHoldComponent', () => {
     return fixture.nativeElement as HTMLElement;
   }
 
+  async function renderDetail(hold: PickupHoldStatus): Promise<HTMLElement> {
+    const root = render(hold, 'detail');
+    await fixture.whenStable();
+    return root;
+  }
+
   it('renders nothing for a card that is genuinely pickable', () => {
     expect(render(null).querySelector('[data-testid="pickup-hold"]')).toBeNull();
   });
@@ -182,8 +188,8 @@ describe('PickupHoldComponent', () => {
       .toContain('not claiming: load 5.5 per core above 4.0 for 12 min');
   });
 
-  it('opens Project Settings at the execution location from a local coding hold', () => {
-    const root = render({
+  it('opens Project Settings at the execution location from a local coding hold', async () => {
+    const root = await renderDetail({
       classification: 'unsatisfiable',
       mechanism: 'execution-placement',
       reason: 'Project demo is placed at local execution, but local coding is disabled on this orchestrator.',
@@ -196,7 +202,7 @@ describe('PickupHoldComponent', () => {
         detail: 'Open Project Settings and choose an available runner under Execution location.',
         action: { kind: 'setting', target: 'execution-runner', project: 'demo' },
       }],
-    }, 'detail');
+    });
     const way = root.querySelector('[data-resolution-kind="route-to-remote-runner"]')!;
     const setting = way.querySelector<HTMLButtonElement>('[data-testid="pickup-hold-link-route-to-remote-runner"]')!;
 
@@ -239,8 +245,8 @@ describe('PickupHoldComponent', () => {
       .toContain('held for 34d');
   });
 
-  it('offers all three operator decisions for an unsatisfiable gate', () => {
-    const root = render(ARCHIVED_GATE, 'detail');
+  it('offers all three operator decisions for an unsatisfiable gate', async () => {
+    const root = await renderDetail(ARCHIVED_GATE);
 
     const items = Array.from(root.querySelectorAll('[data-resolution-kind]'));
     expect(items.map(item => item.getAttribute('data-resolution-kind')))
@@ -276,8 +282,8 @@ describe('PickupHoldComponent', () => {
     }
   });
 
-  it('renders a resolution without a typed action as explanation, never as a button', () => {
-    const root = render({
+  it('renders a resolution without a typed action as explanation, never as a button', async () => {
+    const root = await renderDetail({
       ...ARCHIVED_GATE,
       resolutions: [{
         kind: 'release-target',
@@ -285,16 +291,16 @@ describe('PickupHoldComponent', () => {
         detail: 'An older payload without an action.',
         targetKey: 'AGT-2372',
       }],
-    }, 'detail');
+    });
 
     expect(root.querySelector('[data-resolution-kind="release-target"]')?.textContent)
       .toContain('Release AGT-2372');
     expect(root.querySelector('button')).toBeNull();
   });
 
-  it('releases the target only after the operator confirms', () => {
+  it('releases the target only after the operator confirms', async () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
-    const root = render({
+    const root = await renderDetail({
       ...ARCHIVED_GATE,
       classification: 'satisfiable-soon',
       unsatisfiable: false,
@@ -302,7 +308,7 @@ describe('PickupHoldComponent', () => {
         kind: 'release-target', label: 'Release LIB-2', detail: 'Only an operator may decide that.',
         targetKey: 'LIB-2', action: api('release-task', 'LIB-2'),
       }],
-    }, 'detail');
+    });
     const release = root.querySelector<HTMLButtonElement>('[data-testid="pickup-hold-decision-release-target"]')!;
 
     release.click();
@@ -312,8 +318,8 @@ describe('PickupHoldComponent', () => {
     confirm.mockRestore();
   });
 
-  it('re-offers a refused card and links the capability fix to Execution Hosts', () => {
-    const root = render(REFUSED_DISPATCH, 'detail');
+  it('re-offers a refused card and links the capability fix to Execution Hosts', async () => {
+    const root = await renderDetail(REFUSED_DISPATCH);
 
     root.querySelector<HTMLButtonElement>('[data-testid="pickup-hold-decision-retry-dispatch"]')!.click();
     expect(taskService.clearDispatchRejection).toHaveBeenCalledWith('duplicate-cli-paths', '/workspace');
@@ -327,12 +333,12 @@ describe('PickupHoldComponent', () => {
   });
 
   // AGT-3840: the way out opens the refusing host and the key it lacks.
-  it('names and opens the refusing host and capability', () => {
+  it('names and opens the refusing host and capability', async () => {
     const action = { ...route('execution-hosts'), hostId: 'kori-review-01-runner', capability: 'provider-auth:codex' };
-    const root = render({
+    const root = await renderDetail({
       ...REFUSED_DISPATCH,
       resolutions: [{ ...REFUSED_DISPATCH.resolutions[0], action }],
-    }, 'detail');
+    });
 
     const link = root.querySelector<HTMLButtonElement>('[data-testid="pickup-hold-link-restore-runner-capability"]')!;
     expect(link.textContent).toContain('Open provider-auth:codex on kori-review-01-runner');
@@ -340,8 +346,8 @@ describe('PickupHoldComponent', () => {
     expect(navigation.open).toHaveBeenCalledWith(action);
   });
 
-  it('keeps a decision label as a heading when the click does something else', () => {
-    const root = render({
+  it('keeps a decision label as a heading when the click does something else', async () => {
+    const root = await renderDetail({
       ...REFUSED_DISPATCH,
       mechanism: 'crash-backoff',
       resolutions: [
@@ -349,7 +355,7 @@ describe('PickupHoldComponent', () => {
         { kind: 'assign-agent', label: 'Assign a CLI agent', detail: 'Change the agent.', action: api('set-cli-type') },
         { kind: 'await-target', label: 'Finish LIB-1', detail: 'The gate opens.', targetKey: 'LIB-1', action: route('task', 'LIB-1') },
       ],
-    }, 'detail');
+    });
 
     const start = root.querySelector<HTMLButtonElement>('[data-testid="pickup-hold-decision-wait-out-backoff"]')!;
     expect(start.textContent?.trim()).toBe('Start the run now');
@@ -366,8 +372,8 @@ describe('PickupHoldComponent', () => {
     }
   });
 
-  it('does not render a button when a handled edge action lacks its target', () => {
-    const root = render({
+  it('does not render a button when a handled edge action lacks its target', async () => {
+    const root = await renderDetail({
       ...ARCHIVED_GATE,
       resolutions: [{
         kind: 'drop-dependency',
@@ -375,16 +381,16 @@ describe('PickupHoldComponent', () => {
         detail: 'The malformed response omitted the target key.',
         action: api('edit-waits-on'),
       }],
-    }, 'detail');
+    });
 
     expect(root.querySelector('[data-resolution-kind="drop-dependency"]')?.textContent)
       .toContain('Drop the dependency');
     expect(root.querySelector('button')).toBeNull();
   });
 
-  it('wires every non-cycle actionable decision to its implemented mutation', () => {
+  it('wires every non-cycle actionable decision to its implemented mutation', async () => {
     const prompt = vi.spyOn(window, 'prompt').mockReturnValue('AGT-2400');
-    const root = render(ARCHIVED_GATE, 'detail');
+    const root = await renderDetail(ARCHIVED_GATE);
     const buttons = Array.from(root.querySelectorAll<HTMLButtonElement>('button'));
 
     buttons[0].click();
@@ -406,8 +412,8 @@ describe('PickupHoldComponent', () => {
     prompt.mockRestore();
   });
 
-  it('targets the selected source and target when dropping a cycle edge', () => {
-    const root = render({
+  it('targets the selected source and target when dropping a cycle edge', async () => {
+    const root = await renderDetail({
       ...ARCHIVED_GATE,
       reason: "This card's dependsOn chain forms a cycle.",
       resolutions: [
@@ -436,7 +442,7 @@ describe('PickupHoldComponent', () => {
           action: api('edit-waits-on', 'APP-3'),
         },
       ],
-    }, 'detail');
+    });
 
     const buttons = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-resolution-kind="drop-cycle-edge"] button'));
     expect(buttons.map(button => button.textContent?.trim())).toEqual([
@@ -477,9 +483,9 @@ describe('PickupHoldComponent', () => {
     expect(root.querySelector('[data-testid="pickup-hold-reason"]')).toBeNull();
   });
 
-  it('states the refusal reason on the detail variant, which has no other copy of it', () => {
-    const reason = render(REFUSED_DISPATCH, 'detail')
-      .querySelector('[data-testid="pickup-hold-reason"]')?.textContent ?? '';
+  it('states the refusal reason on the detail variant, which has no other copy of it', async () => {
+    const root = await renderDetail(REFUSED_DISPATCH);
+    const reason = root.querySelector('[data-testid="pickup-hold-reason"]')?.textContent ?? '';
 
     expect(reason).toContain('agent-runner-01');
     expect(reason).toContain('capability-mismatch');

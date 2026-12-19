@@ -82,6 +82,7 @@ async function stubNetworkedOwner(page: Page): Promise<ReturnType<typeof accessS
   await page.route('**/api/auth/users', route => json(route, state.users));
   // Operator agents and standing grants have their own spec (operator-agents.spec.ts); this server answers without them.
   await page.route(url => url.pathname.startsWith('/api/auth/iam/operator-agents') || url.pathname.startsWith('/api/auth/iam/operator-approvals')
+    || url.pathname.startsWith('/api/auth/iam/operator-confirmation-levels')
     || url.pathname.startsWith('/api/auth/audit/')
     || url.pathname === '/api/auth/iam/operator-catalogue' || url.pathname.startsWith('/api/auth/iam/standing-grants'),
     route => json(route, { message: 'Not found' }, 404));
@@ -112,7 +113,9 @@ async function stubNetworkedOwner(page: Page): Promise<ReturnType<typeof accessS
 
 async function openAccess(page: Page) {
   await page.goto('/#/workspace/settings/access', { waitUntil: 'domcontentloaded', timeout: 30_000 });
-  await expect(page.getByTestId('workspace-settings-rail-access')).toBeAttached({ timeout: 30_000 });
+  // AGT-5022: the overlay route forwards to the Users page.
+  await expect(page).toHaveURL(/#\/users$/, { timeout: 30_000 });
+  await expect(page.getByTestId('workspace-access-overlay')).toBeAttached({ timeout: 30_000 });
   const access = page.getByTestId('access-area');
   await expect(access.getByRole('heading', { name: /^People/ })).toBeVisible();
   return access;

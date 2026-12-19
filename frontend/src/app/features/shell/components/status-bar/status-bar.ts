@@ -9,6 +9,8 @@ import {
   inject,
   input,
   output,
+  signal,
+  viewChild,
 } from '@angular/core';
 import { TaskService } from '../../../../services/task.service';
 import { ShellAccessService } from '../../../../services/shell-access.service';
@@ -34,12 +36,19 @@ import { StatusbarItemComponent } from '../statusbar-item/statusbar-item.compone
 import { CrashRecoveryPromptComponent } from '../crash-recovery-prompt/crash-recovery-prompt.component';
 import { summarizeStatusBarHostLoad, summarizeStatusBarSlotsByRole } from './status-bar-host-load';
 import { describeStatusBarReviewLane, summarizeStatusBarReviewLane } from './status-bar-review-lane';
-import { withRouteSegment } from '../../../../services/url-hash.util';
+import { withRouteSegment } from '../../../../core/navigation/url-hash.util';
 import { browserTimeZone, formatZonedTime } from '../../../../services/usage-time.util';
 import { injectUsageClock } from '../../../usage-cockpit/usage-clock';
 import { nameWithVisibleText } from '@studio/ui/utils/accessible-name';
 
 const HOST_LOAD_REFRESH_MS = 30_000;
+const STALE_SUBSCRIPTION_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+function expiredSubscription(cli: UsageCli, now: number): boolean {
+  if (!(now - Date.parse(cli.fetchedAt ?? '') > STALE_SUBSCRIPTION_AGE_MS)) return false;
+  const resets = cli.windows.map(window => Date.parse(window.resetAtUtc ?? '')).filter(Number.isFinite);
+  return resets.length > 0 && resets.every(reset => reset < now);
+}
 
 export function formatRunningLabel(
   local: number,
@@ -75,9 +84,41 @@ export class StatusBarComponent implements OnInit, OnDestroy {
   constructor() { this.usage.connect(inject(DestroyRef)); }
 
   private readonly usageClock = injectUsageClock();
-  readonly visibleUsageClis = computed(() => (this.usage.snapshot()?.clis ?? []).filter(cli =>
-    cli.subscriptionKey || cli.probeFailedAt || cli.windows.some(window => window.usedPct !== null)
-    || (this.usage.snapshot()?.runs ?? []).some(run => run.effectiveCli === cli.cliId)));
+  readonly detailsOpen = signal(false);
+  private readonly recovery = viewChild<CrashRecoveryPromptComponent>('recovery');
+  readonly recoveryCount = computed(() => this.recovery()?.reviewPending().length ?? 0);
+
+  private readonly footerClis = computed(() => {
+    const snapshot = this.usage.snapshot();
+    return (snapshot?.clis ?? []).filter(cli =>
+      cli.subscriptionKey || cli.probeFailedAt || cli.windows.some(window => window.usedPct !== null)
+      || snapshot?.runs?.some(run => run.effectiveCli === cli.cliId));
+  });
+  readonly staleUsageClis = computed(() => this.footerClis().filter(cli => expiredSubscription(cli, this.usageClock())));
+  readonly visibleUsageClis = computed(() => {
+    const stale = new Set(this.staleUsageClis());
+    return this.footerClis().filter(cli => !stale.has(cli));
+  });
+  readonly weeklyQuotaAvailable = computed(() => this.visibleUsageClis()
+    .some(cli => findWindow(cli.windows, 'weekly')?.usedPct != null));
+  readonly lowestRemaining = computed(() => {
+    const now = this.usageClock();
+    let lowest = Infinity;
+    for (const cli of this.visibleUsageClis()) {
+      for (const window of cli.windows) {
+        const reset = Date.parse(window.resetAtUtc ?? '');
+        if (window.usedPct === null || reset <= now) continue;
+        lowest = Math.min(lowest, Math.max(0, 100 - window.usedPct));
+      }
+    }
+    return Number.isFinite(lowest) ? Math.round(lowest) : null;
+  });
+
+  closeDetails(summary: HTMLButtonElement, stale: HTMLButtonElement | undefined): void {
+    this.detailsOpen.set(false);
+    (summary.offsetWidth > 0 ? summary : stale)?.focus();
+  }
+
   readonly usageKey = usageCliKey;
   usageView(cli: UsageCli) {
     const timeZone = browserTimeZone();
@@ -95,7 +136,8 @@ export class StatusBarComponent implements OnInit, OnDestroy {
       name, view.detail, ...windows.map(window => `${window.text}: ${window.reset}`),
       view.state === 'stale' ? 'Refresh the usage source or check the provider connection in Execution Hosts.' : 'Open provider settings.',
     ].join('\n');
-    return { name, state: view.state, windows, age, ariaLabel, tooltip };
+    const weekly = formatUsedPct(findWindow(cli.windows, 'weekly')?.usedPct);
+    return { name, state: view.state, windows, weekly, age, ariaLabel, tooltip };
   }
 
   private footerWindows(cli: UsageCli, timeZone: string, now: number, weeklyTag: string, fableTag: string) {
@@ -241,6 +283,15 @@ export class StatusBarComponent implements OnInit, OnDestroy {
     const activeLabel = ceiling !== null ? `${active}/${ceiling}` : `${active}`;
     if (waiting > 0) return `review ${activeLabel} · ${waiting} waiting${integrationLabel}`;
     return `review ${activeLabel}${integrationLabel}`;
+  });
+
+  readonly reviewSummary = computed(() => {
+    const waiting = this.reviewWaiting();
+    if (waiting > 0) return `Review: ${waiting} waiting`;
+    const active = this.reviewActiveSlots();
+    if (active > 0) return `Review: ${active} active`;
+    const integration = this.reviewLane().integration;
+    return integration > 0 ? `Review: ${integration} integrating` : 'Review idle';
   });
 
   /** Tooltip for the review plane item. */

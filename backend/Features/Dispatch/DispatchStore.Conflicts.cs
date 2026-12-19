@@ -23,8 +23,8 @@ public sealed partial class DispatchStore
     {
         if (!record.Backfilled && ConflictAdmission(record.Project, record) is { } admission)
             record = record with { AdmittedLaterCard = admission.Card,
-                PersonaId = ReadShadow(record.Project).FirstOrDefault(p => p.DecisionId == admission.DecisionId)?.Plan.Persona,
-                PersonaMode = "live" };
+                TeamMemberId = ReadShadow(record.Project).FirstOrDefault(p => p.DecisionId == admission.DecisionId)?.Plan.TeamMember,
+                TeamMemberMode = "live" };
         var folder = Path.Combine(Project(record.Project), "conflicts");
         lock (ConflictLocks.GetOrAdd(folder, _ => new object()))
         {
@@ -59,7 +59,7 @@ public sealed partial class DispatchStore
         try { return Read<DispatchConflictRecordV1>(path); }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
-            AgentStudio.Diagnostics.SilentCatch.Warn(ex, $"Dispatch conflict record could not be read: {path}");
+            AgentStudio.Shared.SilentCatch.Warn(ex, $"Dispatch conflict record could not be read: {path}");
             return null;
         }
     }

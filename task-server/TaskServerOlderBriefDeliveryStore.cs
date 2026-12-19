@@ -94,6 +94,7 @@ public sealed partial class TaskServerStore
             await ExecuteAsync(connection, """
                 UPDATE tasks SET state = $target, version = version + 1, updated_at = $now WHERE id = $task;
                 UPDATE older_brief_deliveries SET status = $decision, decided_at = $now WHERE task_id = $task;
+                DELETE FROM coding_preparation_failures WHERE task_id = $task;
                 """, ct, transaction,
                 ("$target", target), ("$decision", decision), ("$now", Iso(now)), ("$task", task.TaskId));
             if (decision == "starting-point")

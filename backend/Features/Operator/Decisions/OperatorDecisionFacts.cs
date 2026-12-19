@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Globalization;
 using AgentStudio.Pipeline;
 using AgentStudio.Runner;
@@ -27,7 +28,7 @@ public static class OperatorDecisionFacts
     /// <summary>Watcher stall kinds that mean capacity is idle while cards wait.</summary>
     public static readonly IReadOnlySet<string> IdleWithReadyKinds = new HashSet<string>(StringComparer.Ordinal)
     {
-        "idle-capacity", "fleet-claim-stall",
+        "idle-capacity", "fleet-claim-stall", ProjectPreflightOutage.Kind,
     };
 
     private static readonly IReadOnlySet<BatchPhase> RunningPhases = new HashSet<BatchPhase>
@@ -64,7 +65,15 @@ public static class OperatorDecisionFacts
                     DecisionCardOccurrence(task, decision.History.Count),
                     task.ProjectName, card,
                     FirstText(decision.Question) ?? $"Decision card {card} is open.",
-                    Utc(task.CreatedAt), evidence, Title: task.Title));
+                    Utc(task.CreatedAt), evidence, Title: task.Title)
+                {
+                    DecisionId = decision.DecisionId,
+                    DecisionSource = $"card:{task.TaskKey}:{decision.History.Count}",
+                    DecisionOptions = decision.Options.Select(option =>
+                        new StudioDecisionOption(option.Id.Trim(), option.Label,
+                            string.Join("\n", new[] { option.Consequences, option.Effort, option.Risk }.OfType<string>())))
+                        .ToArray(),
+                });
             if (includeLegacyQuotaWait && task.QuotaWait is { } wait)
                 facts.Add(new OperatorDecisionFact(OperatorDecisionTypes.QuotaExhausted,
                     Key(OperatorDecisionTypes.QuotaExhausted, "card", task.ProjectName, card, Stamp(wait.StartedAt)),
@@ -244,6 +253,8 @@ public static class OperatorDecisionFacts
 
     private static string ReviewReason(TaskInfo task)
     {
+        if (task.ConceptReview is not null)
+            return "Waits for its concept review: decide the open decisions, comment, or approve.";
         if (task.OlderBriefDelivery is { Status: "pending" })
             return "Cannot be accepted: brief changed.";
         var grade = task.Tags.FirstOrDefault(tag => tag.StartsWith("code-review:grade-", StringComparison.OrdinalIgnoreCase));

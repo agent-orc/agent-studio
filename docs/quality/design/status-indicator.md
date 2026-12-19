@@ -7,8 +7,8 @@ state often looked the same (operator 2026-11-01, Settings > GitHub >
 Repositories, AGT-3402).
 
 This page extends the badge and dot rules of
-[R1](style-guide-hard-rules.md#r1---no-left-accent-lines-or-bars) and
-[R4](style-guide-hard-rules.md#r4---acute-signals-only-for-acute-states). The
+[DR-1](studio-design-rules.md#dr-1-no-coloured-left-accent-bars) and
+[DR-15](studio-design-rules.md#dr-15-acute-signals-only-for-acute-states). The
 hard rules still win. Every status display and its final form (migrated, or
 kept with a reason) lives in the
 [status display inventory](status-display-inventory.md); AGT-3403 moved the

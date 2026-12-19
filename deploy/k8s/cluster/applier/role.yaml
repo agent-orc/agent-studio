@@ -1,0 +1,30 @@
+# The rights Flux uses to apply a Studio overlay, bound to one namespace.
+# kustomize-controller impersonates the environment's applier ServiceAccount
+# (spec.serviceAccountName of the Flux Kustomization), so a release can change
+# only namespaced objects of these kinds in its own namespace and nothing
+# cluster-scoped. The read rights on pods, pods/log and events let the applier
+# grant the Studio Role (Kubernetes refuses a Role whose rights the creator
+# lacks). Applied by the operator (docs/operations/setup/k3s-install.md).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: studio-applier
+rules:
+  - apiGroups: [""]
+    resources: [configmaps, services, serviceaccounts, persistentvolumeclaims, resourcequotas]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [""]
+    resources: [pods, pods/log, events]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [apps]
+    resources: [replicasets]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses, networkpolicies]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings]
+    verbs: [get, list, watch, create, update, patch, delete]

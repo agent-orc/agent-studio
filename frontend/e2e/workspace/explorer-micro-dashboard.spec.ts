@@ -1,6 +1,8 @@
 import { test, expect, type Page } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { selectWorkspaceSettingsSection, openProjectDirectory, openWorkspaceSettings } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const resultsDir = process.env.RESULTS_DIR ?? path.join(process.cwd(), 'test-results');
 const projectName = 'Micro Dashboard';
@@ -36,6 +38,7 @@ function allJobs() {
 
 async function installRoutes(page: Page): Promise<void> {
   await page.route('**/api/**', route => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }).catch(() => undefined));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/board**', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(grouped()) }));
   await page.route('**/api/tasks', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(allJobs()) }));
   await page.route('**/api/tasks/archive**', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [], total: 0, offset: 0, limit: 50 }) }));
@@ -67,6 +70,8 @@ async function openStudio(page: Page): Promise<void> {
   await installRoutes(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
+  // The former Explorer tree is the Projects page (AGT-5019).
+  await openProjectDirectory(page);
   const counts = page.getByTestId(`studio-explorer-project-board-counts-${projectName}`);
   await expect(counts).toBeVisible({ timeout: 15_000 });
 }
@@ -74,17 +79,20 @@ async function openStudio(page: Page): Promise<void> {
 test('numbers default, dots toggle, cap, order, a11y, and both themes', async ({ page }) => {
   fs.mkdirSync(resultsDir, { recursive: true });
   await openStudio(page);
-  const sidebar = page.getByTestId('studio-sidebar');
+  const sidebar = page.getByTestId('studio-projects');
 
   for (const theme of ['light', 'dark'] as const) {
     await page.evaluate(value => { document.documentElement.dataset['studioTheme'] = value; }, theme);
     await sidebar.screenshot({ path: path.join(resultsDir, `tree-numbers-${theme}--mocked.png`) });
   }
 
-  await page.getByTestId('studio-titlebar-settings').click();
+  // The tree view preference sits in Workspace settings, Appearance
+  // (AGT-5022: Style system opens the component catalogue).
+  await openWorkspaceSettings(page);
+  await selectWorkspaceSettingsSection(page, 'appearance', 'appearance');
   await page.getByTestId('settings-tree-metrics-dots').click();
   await expect.poll(() => page.evaluate(() => localStorage.getItem('atp.studio.explorer.metrics'))).toBe('dots');
-  await page.getByTestId('studio-ab-explorer').click();
+  await openProjectDirectory(page);
 
   const dots = page.getByTestId(`studio-explorer-project-board-dots-${projectName}`);
   await expect(dots).toHaveAttribute('aria-label', '6 ready, 4 in progress, 12 human review');

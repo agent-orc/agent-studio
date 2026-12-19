@@ -2,8 +2,8 @@ extern alias Runner;
 
 using RInventory = Runner::AgentRunner.RunnerProcessInventoryTracker;
 using RLoadGate = Runner::AgentRunner.RunnerLoadGate;
-using RAction = Runner::AgentRunner.RunnerReconciliationAction;
-using RTelemetry = Runner::AgentRunner.HostTelemetrySample;
+using RAction = AgentStudio.TaskServer.Contracts.RunnerReconciliationAction;
+using RTelemetry = AgentStudio.TaskServer.Contracts.RunnerWire.HostTelemetrySample;
 
 using Xunit;
 

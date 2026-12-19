@@ -1,6 +1,7 @@
 import { test, expect, Page } from '@playwright/test';
 import * as path from 'path';
 import { setTheme } from '../helpers/theme';
+import { openPane, openPipeline } from '../helpers/task-panes';
 
 /**
  * Job-Details pipeline: every step name carries a "what happens here"
@@ -491,6 +492,7 @@ test.describe('Pipeline: per-step explanation tooltips', () => {
     );
     await dismissErrorDialog(page);
 
+    await openPipeline(page);
     const pipeline = page.getByTestId('overview-pipeline');
     await expect(pipeline).toBeVisible({ timeout: 10_000 });
     await expandAllPipelineSections(page);
@@ -599,6 +601,7 @@ test.describe('Pipeline: per-step explanation tooltips', () => {
       `/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`,
     );
     await dismissErrorDialog(page);
+    await openPipeline(page);
     const pipeline = page.getByTestId('overview-pipeline');
     await expect(pipeline).toBeVisible({ timeout: 10_000 });
     await expandAllPipelineSections(page);
@@ -607,9 +610,7 @@ test.describe('Pipeline: per-step explanation tooltips', () => {
     await expect(gate).toContainText('no build/test defined');
     await expect(gate).not.toHaveAttribute('data-attention-required', 'true');
 
-    await page.getByTestId('studio-pane-toggle-protocol').click();
-    await expect(page.getByTestId('pane-protocol')).toBeVisible();
-    await page.getByTestId('inspector-tab-protocol').click();
+    await openPane(page, 'result');
     const resultEvidence = page.getByTestId('result-test-evidence');
     await expect(resultEvidence).toHaveAttribute('data-evidence-state', 'not-applicable');
     await expect(resultEvidence).toContainText('No build/test defined');
@@ -621,6 +622,7 @@ test.describe('Pipeline: per-step explanation tooltips', () => {
           RESULTS_DIR,
           `agt-2518--task-detail-build-test-gate--not-applicable--${theme}--mocked.png`,
         );
+        await openPipeline(page);
         await pipeline.screenshot({ path: screenshotPath });
         await testInfo.attach(`task-detail-not-applicable--${theme}`, {
           path: screenshotPath,
@@ -630,6 +632,7 @@ test.describe('Pipeline: per-step explanation tooltips', () => {
           RESULTS_DIR,
           `agt-2518--task-result-build-test-gate--not-applicable--${theme}--mocked.png`,
         );
+        await openPane(page, 'result');
         await resultEvidence.screenshot({ path: resultScreenshotPath });
         await testInfo.attach(`task-result-not-applicable--${theme}`, {
           path: resultScreenshotPath,
@@ -641,13 +644,12 @@ test.describe('Pipeline: per-step explanation tooltips', () => {
     status = 'skipped';
     await page.reload();
     await dismissErrorDialog(page);
+    await openPipeline(page);
     await expect(pipeline).toBeVisible({ timeout: 10_000 });
     await expandAllPipelineSections(page);
     await expect(gate).toHaveAttribute('data-status', 'skipped');
     await expect(gate).toHaveAttribute('data-attention-required', 'true');
-    await page.getByTestId('studio-pane-toggle-protocol').click();
-    await expect(page.getByTestId('pane-protocol')).toBeVisible();
-    await page.getByTestId('inspector-tab-protocol').click();
+    await openPane(page, 'result');
     await expect(resultEvidence).toHaveAttribute('data-evidence-state', 'not-proven');
     await expect(resultEvidence).toContainText('Build/test gate skipped at d1649ce9');
 
@@ -658,6 +660,7 @@ test.describe('Pipeline: per-step explanation tooltips', () => {
           RESULTS_DIR,
           `agt-2518--task-detail-build-test-gate--skipped--${theme}--mocked.png`,
         );
+        await openPipeline(page);
         await pipeline.screenshot({ path: screenshotPath });
         await testInfo.attach(`task-detail-skipped--${theme}`, {
           path: screenshotPath,
@@ -667,6 +670,7 @@ test.describe('Pipeline: per-step explanation tooltips', () => {
           RESULTS_DIR,
           `agt-2518--task-result-build-test-gate--skipped--${theme}--mocked.png`,
         );
+        await openPane(page, 'result');
         await resultEvidence.screenshot({ path: resultScreenshotPath });
         await testInfo.attach(`task-result-skipped--${theme}`, {
           path: resultScreenshotPath,

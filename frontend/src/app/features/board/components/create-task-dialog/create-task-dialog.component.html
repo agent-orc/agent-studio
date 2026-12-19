@@ -143,8 +143,14 @@
                   data-roving-item
                   (click)="triggerFilePicker()"
                   [cacTooltip]="'Attach image (paste or drop also works)'">📎 Image</button>
+          <button type="button" class="create-dialog__attach-btn" data-testid="create-card-guide" data-roving-item
+                  [attr.aria-expanded]="guideOpen()" [disabled]="!guideProject()" (click)="guideOpen.set(!guideOpen())">
+            <app-disclosure-marker [open]="guideOpen()" />
+            How to write a card
+          </button>
         </div>
       </div>
+      <app-card-writing-guide-help [projectName]="guideProject()" [open]="guideOpen()" />
       <textarea #promptArea
                 class="field__input field__textarea"
                 aria-label="Prompt"

@@ -168,6 +168,8 @@ cmd_up() {
     "ATP_WORKTREE_TEST_BACKEND=1"
     "TaskRepository=${workspace}"
     "Runner__Role=test-subject"
+    # AGT-4727: no brief check model calls in the worktree test stack.
+    "BriefCheck__Enabled=false"
   )
   if [[ "${demo_mode}" -eq 1 ]]; then
     backend_env+=(

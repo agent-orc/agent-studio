@@ -34,7 +34,9 @@ public sealed record WorkerResourceEnvelope(
     double CoresPerSlot,
     int CpuQuotaPercent,
     int CpuWeight,
-    int TasksMax)
+    int TasksMax,
+    long? MemoryMaxBytes = null,
+    long? MemoryHighBytes = null)
 {
     /// <summary>cgroup v2 <c>cpu.max</c> accounting period, in microseconds (the kernel default).</summary>
     public const int CpuPeriodMicroseconds = 100_000;
@@ -95,6 +97,39 @@ public sealed record WorkerResourceEnvelope(
     /// </summary>
     public const double MinimumCoresPerSlot = 1.0;
 
+    /// <summary>
+    /// AGT-4234: memory the host keeps outside every worker envelope, for the
+    /// daemons, the Studio API and the page cache: this share of the host's
+    /// memory, and never less than <see cref="MinimumHostMemoryReserveBytes"/>.
+    /// On 27.11.2026 two test hosts reached 15 and 18 GB on a 62 GB host and
+    /// pushed everything else into swap; the reserve is what the rest of the
+    /// host is promised.
+    /// </summary>
+    public const double HostMemoryReserveFraction = 0.10;
+
+    public const long MinimumHostMemoryReserveBytes = 4L * 1024 * 1024 * 1024;
+
+    /// <summary>
+    /// Smallest <c>memory.max</c> a worker gets, however many slots share the
+    /// host: a build plus one focused test run of this repository fits in it.
+    /// Many slots on a small host therefore overcommit memory on purpose; the
+    /// claim admission on available memory (<see cref="HostMemoryAdmission"/>)
+    /// is what keeps the sum from tipping the host.
+    /// </summary>
+    public const long MinimumMemoryMaxBytes = 8L * 1024 * 1024 * 1024;
+
+    /// <summary>
+    /// <c>memory.high</c> as a share of <c>memory.max</c>: above it the kernel
+    /// reclaims and throttles the worker before it has to kill anything.
+    /// </summary>
+    public const double MemoryHighFraction = 0.9;
+
+    /// <summary>
+    /// <c>memory.swap.max</c> of every worker. A worker that outgrows its memory
+    /// is stopped inside its own envelope instead of swapping the whole host.
+    /// </summary>
+    public const long MemorySwapMaxBytes = 0;
+
     /// <summary>cgroup v2 bounds of <c>cpu.weight</c>; a boost outside them is refused, never clamped.</summary>
     public const int MinimumCpuWeight = 1;
     public const int MaximumCpuWeight = 10_000;
@@ -130,7 +165,34 @@ public sealed record WorkerResourceEnvelope(
     public string Describe() => string.Create(
         CultureInfo.InvariantCulture,
         $"cores={HostCores} slots={TotalSlots} coresPerSlot={CoresPerSlot:0.00} " +
-        $"cpuQuota={CpuQuotaPercent}% cpuWeight={CpuWeight} tasksMax={TasksMax}");
+        $"cpuQuota={CpuQuotaPercent}% cpuWeight={CpuWeight} tasksMax={TasksMax} {DescribeMemory()}");
+
+    private string DescribeMemory() => MemoryMaxBytes is { } max
+        ? $"memoryMax={FormatBytes(max)} memoryHigh={FormatBytes(MemoryHighBytes ?? max)} memorySwapMax={MemorySwapMaxBytes}"
+        : "memoryMax=none";
+
+    /// <summary>Operator-facing size, for example <c>11.2GiB</c>.</summary>
+    public static string FormatBytes(long bytes) => bytes >= 1024L * 1024 * 1024
+        ? string.Create(CultureInfo.InvariantCulture, $"{bytes / (1024d * 1024 * 1024):0.0}GiB")
+        : string.Create(CultureInfo.InvariantCulture, $"{bytes / (1024d * 1024):0}MiB");
+
+    /// <summary>
+    /// <c>memory.max</c> of one worker: the host's memory minus the reserve,
+    /// shared by every declared slot of both roles, at least
+    /// <see cref="MinimumMemoryMaxBytes"/> and never more than the host can give
+    /// without its reserve. Null when the host's memory is unknown, which leaves
+    /// the worker without a memory limit, as before AGT-4234.
+    /// </summary>
+    public static long? MemoryMaxFor(long? hostMemoryBytes, int totalSlots)
+    {
+        if (hostMemoryBytes is not > 0) return null;
+        var total = hostMemoryBytes.Value;
+        var reserve = Math.Max(MinimumHostMemoryReserveBytes, (long)(total * HostMemoryReserveFraction));
+        var usable = total - reserve;
+        if (usable <= 0) return null;
+        var share = usable / Math.Max(1, totalSlots);
+        return Math.Min(Math.Max(share, MinimumMemoryMaxBytes), usable);
+    }
 
     /// <summary>
     /// Derive one worker's envelope from the host's core count and the slot
@@ -142,7 +204,8 @@ public sealed record WorkerResourceEnvelope(
         int hostCores,
         int codingSlots,
         int reviewSlots,
-        double cpuBurst = DefaultCpuBurst)
+        double cpuBurst = DefaultCpuBurst,
+        long? hostMemoryBytes = null)
     {
         var cores = Math.Max(1, hostCores);
         var slots = Math.Max(1, Math.Max(0, codingSlots) + Math.Max(0, reviewSlots));
@@ -155,26 +218,49 @@ public sealed record WorkerResourceEnvelope(
         var tasks = (int)Math.Round(coresPerSlot * TasksPerCore, MidpointRounding.AwayFromZero);
         tasks = Math.Clamp(tasks, MinimumTasksMax, MaximumTasksMax);
 
+        var memoryMax = MemoryMaxFor(hostMemoryBytes, slots);
         return new WorkerResourceEnvelope(
             cores,
             slots,
             coresPerSlot,
             quota,
             WorkerCpuWeight,
-            tasks);
+            tasks,
+            memoryMax,
+            memoryMax is { } max ? (long)(max * MemoryHighFraction) : null);
     }
 
     /// <summary>
     /// The envelope this host's configuration implies. <see cref="Environment.ProcessorCount"/>
     /// is the same core count the host telemetry sampler reports, so admission and
-    /// enforcement never disagree about how big the machine is.
+    /// enforcement never disagree about how big the machine is. The memory is
+    /// <c>MemTotal</c> of <c>/proc/meminfo</c>, the total the sampler reports.
     /// </summary>
     public static WorkerResourceEnvelope FromOptions(RunnerOptions options)
         => Compute(
             Environment.ProcessorCount,
             options.HostCodingSlots,
             options.HostReviewSlots,
-            options.WorkerCpuBurst);
+            options.WorkerCpuBurst,
+            ReadHostMemoryBytes());
+
+    /// <summary><c>MemTotal</c> in bytes, or null off Linux or when <c>/proc/meminfo</c> is unreadable.</summary>
+    internal static long? ReadHostMemoryBytes(string meminfo = "/proc/meminfo")
+    {
+        if (!OperatingSystem.IsLinux()) return null;
+        try
+        {
+            foreach (var line in File.ReadLines(meminfo))
+            {
+                if (!line.StartsWith("MemTotal:", StringComparison.Ordinal)) continue;
+                var value = line["MemTotal:".Length..].Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                return value.Length > 0 && long.TryParse(value[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var kb)
+                    && kb > 0 ? kb * 1024 : null;
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
+        return null;
+    }
 
     /// <summary>
     /// Highest slot ceiling this host can still hand a full envelope to. The

@@ -33,7 +33,7 @@ public sealed class ModelInvocationChatTests
             {
                 ["TaskRepository"] = directory.FullName,
                 ["Security:Profile"] = "local",
-                ["InstallationPersonas:ModelCallLedgerUrl"] = "http://task-server",
+                ["InstallationTeamMembers:ModelCallLedgerUrl"] = "http://task-server",
                 ["ClaudeCli:Path"] = binary,
             }).Build();
             var projects = new ProjectRegistry(configuration, NullLogger<ProjectRegistry>.Instance);

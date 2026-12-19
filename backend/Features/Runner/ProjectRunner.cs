@@ -4,7 +4,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using AgentStudio.ExecutionPreparation;
+using AgentStudio.Projects;
 using AgentStudio.Pipeline;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -64,7 +64,7 @@ public sealed record RunnerCircuitBreakerOptions(
 /// this class is intentionally thin so the lifecycle and the planning concerns
 /// can be read and tested independently.
 /// </summary>
-public class ProjectRunner
+public partial class ProjectRunner
 {
     private const string AgentCliFooterUsageSource = "AGENT (CLI FOOTER) / reported";
     private const string AgentSessionTranscriptUsageSource = "AGENT (SESSION TRANSCRIPT) / reconstructed";
@@ -112,18 +112,18 @@ public class ProjectRunner
     // of a permanent "- -". Optional so test fixtures that build the runner
     // directly keep working; production DI always supplies an instance.
     private readonly AgentStudio.Pipeline.PipelineExecutionLog? _pipelineLog;
-    private readonly AgentStudio.Pipeline.ModelQualificationService? _modelQualification;
+    private readonly AgentStudio.ModelRouting.ModelQualificationService? _modelQualification;
     // AGT-2716: optional so existing test fixtures keep working; production DI
     // always supplies an instance. Null => the auto-migration check at run
     // admission is skipped (no catalog available), same as _modelQualification.
-    private readonly AgentStudio.Pipeline.ModelMigrationCatalogRegistry? _modelMigrationCatalog;
-    private readonly AgentStudio.Pipeline.IntegrationPushQueue? _integrationPushQueue;
+    private readonly AgentStudio.ModelRouting.ModelMigrationCatalogRegistry? _modelMigrationCatalog;
+    private readonly AgentStudio.Integration.IntegrationPushQueue? _integrationPushQueue;
     private readonly PromptEnrichmentService? _promptEnrichment;
     private readonly DossierMaintenanceService? _dossierMaintenance;
     private readonly IVisualQaService? _visualQa;
     private readonly FailureInterventionService? _failureInterventions;
     private readonly IReadOnlyList<ProjectUrlRecord> _projectUrls;
-    private readonly AgentStudio.Registry.IProjectUrlPortInspector? _projectUrlPortInspector;
+    private readonly AgentStudio.ProjectPreview.IProjectUrlPortInspector? _projectUrlPortInspector;
     private readonly RemoteDispatchRejectionStore? _dispatchRejections;
     private readonly CliRouter _router;
     private readonly SummaryGenerationService _summaryService;
@@ -484,18 +484,18 @@ public class ProjectRunner
         AgentStudio.Registry.OrchestratorDefaultsProvider? orchestratorDefaults = null,
         CliQuotaFallbackService? quotaFallback = null,
         ILoadThrottleGate? loadThrottle = null,
-        AgentStudio.Pipeline.ModelQualificationService? modelQualification = null,
-        AgentStudio.Pipeline.IntegrationPushQueue? integrationPushQueue = null,
+        AgentStudio.ModelRouting.ModelQualificationService? modelQualification = null,
+        AgentStudio.Integration.IntegrationPushQueue? integrationPushQueue = null,
         CliQuotaWaitPolicyService? quotaWaitPolicy = null,
         PromptEnrichmentService? promptEnrichment = null,
         DossierMaintenanceService? dossierMaintenance = null,
         IVisualQaService? visualQa = null,
         ProviderLimitRegistry? providerLimits = null,
         QuotaAdmissionService? quotaAdmission = null,
-        AgentStudio.Pipeline.ModelMigrationCatalogRegistry? modelMigrationCatalog = null,
+        AgentStudio.ModelRouting.ModelMigrationCatalogRegistry? modelMigrationCatalog = null,
         FailureInterventionService? failureInterventions = null,
         IReadOnlyList<ProjectUrlRecord>? projectUrls = null,
-        AgentStudio.Registry.IProjectUrlPortInspector? projectUrlPortInspector = null,
+        AgentStudio.ProjectPreview.IProjectUrlPortInspector? projectUrlPortInspector = null,
         RemoteDispatchRejectionStore? dispatchRejections = null,
         LocalRunClaimAdapter? localRunClaims = null,
         ILocalCodingAdmissionPolicy? localCodingAdmission = null,
@@ -507,8 +507,10 @@ public class ProjectRunner
         TaskIntegrationStatusService? dependencyIntegration = null,
         TaskListGitProjectionCache? dependencyGitProjection = null,
         OverlapDispatchGuard? overlapGuard = null,
-        RemoteResultFinalizationService? resultFinalization = null)
+        RemoteResultFinalizationService? resultFinalization = null,
+        AgentStudio.DecisionRecords.StudioDecisionStore? versions = null)
     {
+        _versions = versions;
         ProjectName = projectName;
         Entry = entry;
         _logger = logger;
@@ -577,7 +579,7 @@ public class ProjectRunner
         _sessionInspector = sessionInspector;
 
         // Listen across all CLI backends for completion of the active job.
-        _router.OnFinished += (cliType, jobKey, exec) => OnCliFinished(cliType, jobKey, exec);
+        _router.OnPostRun += OnCliFinished;
         // ADR-0013: typed events drive the phase-aware watchdog. Each
         // adapter advances the phase as its native protocol moves; the
         // runner stores per-job phase + last-event timestamp and uses
@@ -1802,7 +1804,9 @@ public class ProjectRunner
         var running = _activeRuns.RunningTasks().Select(row =>
             _scanner.FindJob(row.TaskId, Entry.Path) is { } live
                 ? row with { CardKey = live.Key ?? live.TaskKey, Version = OverlapComparisonSet.DeliveryVersion(live),
-                    Parallelism = _overlapGuard.IsLive(ProjectName) ? PredictParallelism(live) : row.Parallelism }
+                    // AGT-5029: an exclusive mark set while the card runs holds the project from then on.
+                    Parallelism = TaskScopePrediction.HonourExclusiveMark(live,
+                        _overlapGuard.IsLive(ProjectName) ? PredictParallelism(live) : row.Parallelism) }
                 : row).ToArray();
         return _overlapGuard.Decide(candidate, running,
             OverlapComparisonSet.For(candidate, inFlight), slotMax, window, "local",
@@ -3060,6 +3064,7 @@ public class ProjectRunner
                 acquiredPickupLockFolder = jobFolder;
             }
 
+            string? skillAttemptId = null;
             if (_localRunClaims is not null)
             {
                 localAuthorityTaskKey = !string.IsNullOrWhiteSpace(info.Key)
@@ -3081,6 +3086,7 @@ public class ProjectRunner
                 }
                 localAuthorityAcquired = true;
                 _localAuthorityTaskKeys[jobId] = localAuthorityTaskKey;
+                skillAttemptId = claim.Lease?.AttemptId;
                 _overlapGuard.Claimed(info, claim.Lease?.AttemptId);
             }
 
@@ -3143,6 +3149,19 @@ public class ProjectRunner
                 return RunOutcome.Reject(new RunRejection(
                     RunRejectReason.ProjectBusy,
                     $"Job '{jobId}' was claimed by another launch before admission completed."));
+            }
+            if (preparedPromptEnrichment?.Skills is { } skills)
+            {
+                var failure = AiOperatorDecisionGateway.AdmitSkillContext(skills.Receipt.Candidates);
+                var selection = RunSkillSelector.Bind(info, skills, skillAttemptId ?? Guid.NewGuid().ToString("N"),
+                    pin: failure is null);
+                if (failure is not null)
+                {
+                    await FailSkillRunAsync(info, failure);
+                    ReleaseRun(jobId);
+                    return RunOutcome.Reject(new RunRejection(RunRejectReason.SkillContextOverflow, failure));
+                }
+                preparedPromptEnrichment = preparedPromptEnrichment with { Skills = selection };
             }
             if (_localRunClaims is null) _overlapGuard.Claimed(info);
             // ASS-1732 "always-worktree": a CODING run mutates the source tree, so
@@ -3233,13 +3252,12 @@ public class ProjectRunner
                 var manifestPath = Path.Combine(
                     TaskPaths.ResultsDir(info.FolderPath),
                     ProjectPreparationPaths.ManifestFileName);
-                var preparation = await ProjectPreparationExecutor.RunAsync(
+                var preparation = await PrepareCodingCheckoutAsync(
                     preparationRun.WorkingDirectory!,
                     Path.Combine(BuildTestGateRunner.PreparationCacheRoot, "local", SafeProjectSegment(ProjectName)),
                     manifestPath,
                     _git.ReadHeadShaAt(preparationRun.WorktreePath!),
                     message => _logger.LogInformation("{ProjectPreparationMessage}", message),
-                    TimeSpan.FromMinutes(20),
                     ct);
                 if (preparation.Configured && !preparation.Succeeded)
                 {
@@ -3424,7 +3442,9 @@ public class ProjectRunner
                     plan, promptPath, info.FolderPath, followupPrompt, reason);
             }
 
-            var prompt = RenderPrompt(plan, info, runWorkingDir, preparedPromptEnrichment);
+            var prompt = RunSkillSelection.Preface(
+                preparedPromptEnrichment?.SkillPlatformRules, preparedPromptEnrichment?.Skills?.PromptText)
+                + RenderPrompt(plan, info, runWorkingDir, preparedPromptEnrichment);
             if (_activeRuns.Get(jobId) is { IsUiIterationPipeline: true } uiRun)
             {
                 prompt += UiIterationGate.BuildAgentInstructions(
@@ -3471,6 +3491,11 @@ public class ProjectRunner
                 activeRunAtSpawn.WorkerHeadShaBefore = _git.ReadHeadShaAt(runWorkingDir);
                 activeRunAtSpawn.WorkerBranchBefore = _git.ReadCurrentBranchAt(runWorkingDir);
                 activeRunAtSpawn.ProtectedRemoteTipsBefore = CaptureProtectedRemoteTips();
+                if (preparedPromptEnrichment?.Skills is { } selection)
+                {
+                    activeRunAtSpawn.SkillRun = new(selection, activeRunAtSpawn.WorkerHeadShaBefore);
+                    SaveSkillRun(info, activeRunAtSpawn.SkillRun);
+                }
             }
 
             // Capture the exact context handed to the agent for this run so the
@@ -3591,9 +3616,13 @@ public class ProjectRunner
                     }
                     using var modelAttribution = ModelInvocationPublisher.Attribute(new(
                         TaskModes.IsReadOnly(info.Mode) ? "research" : "coding", null, info.ProjectName, jobId,
-                        Guid.NewGuid().ToString("N"), plan.TriggerMetadata.TriggeredBy,
+                        consumedIntent?.IntentId ?? ModelInvocationPublisher.Current?.Correlation ?? Guid.NewGuid().ToString("N"),
+                        plan.TriggerMetadata.TriggeredBy,
                         plan.PromptTemplate, plan.PromptTemplate is { } template ? _prompts.TryGetEffectiveVersion(template) : null,
                         SelectionId: admissionPlan.SelectionEventId));
+                    StartCodingRunVersions(info, jobId, plan.PromptTemplate, cli.CliType, runModel, runThinkingLevel,
+                        preparedPromptEnrichment?.Skills?.Receipt.AttemptId ?? consumedIntent?.IntentId ?? activeRunForSpawn?.SelectionEventId,
+                        preparedPromptEnrichment?.Skills);
                     startResult = await cli.StartAsync(
                         jobId, GetJobKey(jobId), prompt, runWorkingDir,
                         effSessionToResume, effResumeFlag, runModel, runThinkingLevel,
@@ -3732,6 +3761,7 @@ public class ProjectRunner
                 Resumed = effResumeFlag,
                 Reason = admittedSessionReason,
                 HeadShaBefore = headShaBefore,
+                RunAttemptId = _activeRuns.Get(jobId)?.SkillRun?.Selection.Receipt.AttemptId,
                 ContextRef = contextRef
             }, Entry.Path);
             _timeline?.Append(
@@ -4639,6 +4669,8 @@ public class ProjectRunner
         if (!string.IsNullOrWhiteSpace(info.FolderPath))
         {
             recoveredRun.JobFolder = info.FolderPath;
+            recoveredRun.SkillRun = ReadSkillRun(info);
+            recoveredRun.WorkerHeadShaBefore = recoveredRun.SkillRun?.BaseSha;
             recoveredRun.WorkingDirectory = _router.Get(cliType).GetWorkingDirectory(GetJobKey(jobId));
             recoveredRun.WorktreePath = recoveredRun.WorkingDirectory;
             recoveredRun.RepositoryRoot = string.IsNullOrWhiteSpace(Entry.RepositoryPath)
@@ -4844,11 +4876,11 @@ public class ProjectRunner
 
         // Recent orchestrator activity, last 10 entries newest-first.
         var activity = new System.Text.StringBuilder();
-        var entries = _orchestratorLog.Read(Entry.Path);
+        var entries = _orchestratorLog.ReadLatest(Entry.Path, 10);
         if (entries.Count > 0)
         {
             activity.AppendLf("Recent orchestrator activity (newest first, latest 10):");
-            foreach (var e in entries.AsEnumerable().Reverse().Take(10))
+            foreach (var e in entries.AsEnumerable().Reverse())
                 activity.AppendLf($"- [{e.Kind}/{e.Topic}] {e.Summary}");
             activity.AppendLf();
         }
@@ -4981,8 +5013,11 @@ public class ProjectRunner
                 "[orchestrator] auto-deciding for {JobId} on model {Model} (session={SessionId})",
                 jobId, modelToUse, session?.SessionId ?? "<one-shot>");
 
+            var correlation = Guid.NewGuid().ToString("N");
+            var decisionId = _orchestratorLog.OpenModelDecision(info, correlation, outcome.Summary ?? "How should the card continue?");
             using var attribution = ModelInvocationPublisher.Attribute(new("orchestrator-decision", null,
-                info.ProjectName, jobId, Guid.NewGuid().ToString("N"), Mode: "live"));
+                info.ProjectName, jobId, correlation, Mode: "live", DecisionId: decisionId,
+                Decider: decisionId is null ? null : "orchestrator"));
             OrchestratorDecisionResult result;
             if (session != null && !string.IsNullOrWhiteSpace(session.SessionId))
             {
@@ -5032,6 +5067,7 @@ public class ProjectRunner
                     now: DateTime.UtcNow);
 
                 var why = result.ErrorMessage ?? "the orchestrator chose to defer this decision";
+                _orchestratorLog.SettleModelDecision(decisionId, "defer", why);
                 _chatLog.Append(info, OrchestratorMessageKind.Decision,
                     $"[orchestrator] Declined to auto-decide on agent's NEEDS_INPUT: {why}. Leaving the question for you.");
                 _orchestratorLog.Append(info.WatchPath, new OrchestratorLogEntry
@@ -5056,6 +5092,8 @@ public class ProjectRunner
             // the existing happy path - feed it back as a Continue. BLOCK
             // is the silent deferral preserved as a last resort.
             var parsed = OrchestratorReplyParser.Parse(result.ReplyText);
+            _orchestratorLog.SettleModelDecision(decisionId, parsed.Kind.ToString(),
+                parsed.ParseWarning ?? Truncate(parsed.ReplyText ?? "", 500));
 
             if (parsed.Kind == OrchestratorReplyKind.Block)
             {
@@ -5107,6 +5145,7 @@ public class ProjectRunner
                 _orchestratorLog.Append(info.WatchPath, new OrchestratorLogEntry
                 {
                     Kind = OrchestratorLogKinds.Decision,
+                    DecisionId = decisionId,
                     Topic = "agent-needs-input",
                     JobId = jobId,
                     Summary = $"Steered for \"{info.Title}\" (loop {nextLoopSteer.IterationCount}/{_stuckLoopBudget.MaxIterations}): {Truncate(parsed.Need ?? "", 140)}",
@@ -5168,6 +5207,7 @@ public class ProjectRunner
             _orchestratorLog.Append(info.WatchPath, new OrchestratorLogEntry
             {
                 Kind = OrchestratorLogKinds.Decision,
+                DecisionId = decisionId,
                 Topic = "agent-needs-input",
                 JobId = jobId,
                 Summary = $"Auto-decided for \"{info.Title}\" (loop {nextLoop.IterationCount}/{_stuckLoopBudget.MaxIterations}): {Truncate(reply, 140)}",
@@ -5211,6 +5251,11 @@ public class ProjectRunner
             // existing path (RunPlanner picks Resume vs Recovery based on
             // captured session id), so this is structurally identical to
             // the user typing the same reply in the chat.
+            var roundId = decisionId is null ? null : Guid.NewGuid().ToString("N");
+            if (roundId is not null && !_mutations.RecordDecisionRound(info.FolderPath, decisionId!, roundId, roundId))
+                throw new IOException("Could not save the continue round's decision link.");
+            using var continuationAttribution = roundId is null ? null : ModelInvocationPublisher.Attribute(new(
+                TaskModes.IsReadOnly(info.Mode) ? "research" : "coding", null, info.ProjectName, jobId, roundId));
             var continuation = await RunCliAsync(jobId, RunIntent.UserContinue, reply, reissueAttempt: 0,
                                                  mode: ContinueModes.Continue, CancellationToken.None,
                                                  new RunTriggerMetadata(
@@ -5227,7 +5272,7 @@ public class ProjectRunner
                     jobId, ContinueModes.Continue, reply,
                     reason: "loop-continuation-slot-wait",
                     activeJobId: continuation.Rejection.BusyJobId,
-                    watchPath: Entry.Path);
+                    watchPath: Entry.Path, intentId: roundId, decisionId: decisionId);
                 _logger.LogInformation(
                     "loop-continuation-queued project={Project} job={JobId} busyJob={BusyJob} occupied={Occupied}/{Max}",
                     ProjectName, jobId, continuation.Rejection.BusyJobId, _activeRuns.Count, SlotMax());
@@ -5403,7 +5448,7 @@ public class ProjectRunner
             || CodexRoutingPolicy.IsSupersededSolPreference(info.Model)) return info;
 
         var autoApplyEnabled = _orchestratorDefaults?.WorkspaceForProject(ProjectName).AutoApplyModelMigrations ?? true;
-        var migration = AgentStudio.Pipeline.ModelMigrationPolicy.DecideAutoMigration(
+        var migration = AgentStudio.ModelRouting.ModelMigrationPolicy.DecideAutoMigration(
             info.ModelExplicit, info.Model, autoApplyEnabled, _modelMigrationCatalog);
         if (migration == null) return info;
 
@@ -5525,7 +5570,7 @@ public class ProjectRunner
             _logger.LogWarning("integration-push enqueue skipped project={Project} job={JobId} reason=repository-root-unavailable", ProjectName, info.Id);
             return;
         }
-        var enqueued = _integrationPushQueue.Enqueue(new AgentStudio.Pipeline.IntegrationPushRequest(
+        var enqueued = _integrationPushQueue.Enqueue(new AgentStudio.Integration.IntegrationPushRequest(
             ProjectName, info.Id, info.FolderPath, repositoryRoot, branch));
         if (!enqueued)
             _logger.LogWarning("integration-push enqueue failed project={Project} job={JobId} branch={Branch}", ProjectName, info.Id, branch);
@@ -6214,15 +6259,16 @@ public class ProjectRunner
         return (long)Math.Round(n, MidpointRounding.AwayFromZero);
     }
 
-    private void OnCliFinished(string cliType, string jobKey, CliExecution execution)
+    private Task OnCliFinished(string cliType, string jobKey, CliExecution execution)
     {
         // Find the slot whose run this finish belongs to (by job key), so a
         // second parallel slot's finish is not dropped by a Single-based check.
         var finishedRun = _activeRuns.ByJobKey(GetJobKey, jobKey);
-        if (finishedRun == null) return;
-        if (finishedRun.CliType != null && !string.Equals(cliType, finishedRun.CliType, StringComparison.OrdinalIgnoreCase)) return;
+        if (finishedRun == null) return Task.CompletedTask;
+        if (finishedRun.CliType != null && !string.Equals(cliType, finishedRun.CliType, StringComparison.OrdinalIgnoreCase))
+            return Task.CompletedTask;
 
-        _ = Task.Run(async () =>
+        return Task.Run(async () =>
         {
             await finishedRun.StartHandshake.ConfigureAwait(false);
             await OnCliFinishedAsync(cliType, jobKey, execution, finishedRun.JobId).ConfigureAwait(false);
@@ -6243,6 +6289,7 @@ public class ProjectRunner
         var intentSnapshot = snapRun?.Intent ?? default;
         var followupSnapshot = snapRun?.Followup;
         var reissueAttemptSnapshot = snapRun?.ReissueAttempt ?? 0;
+        var startedSkillExtension = false;
         try
         {
             if (_activeRuns.Get(jobId) is not { } run) return;
@@ -6253,6 +6300,29 @@ public class ProjectRunner
             // closeout so the card does not proceed to review as a success.
             if (LocalStopRequested(jobId))
                 execution = execution with { Status = RunStatuses.Stopped, RunOutcome = "interrupted" };
+
+            if (run.SkillRun is { } skillRun && _scanner.FindJob(jobId, Entry.Path) is { } skillTask)
+            {
+                var turn = await CheckSkillDeliveryAsync(skillTask, jobKey, run, skillRun, execution);
+                startedSkillExtension = turn.Started;
+                if (startedSkillExtension) return;
+                if (turn.Failure is { } failure)
+                {
+                    WriteCliLog(skillTask, _router.Get(cliType));
+                    _sessions.CloseSessionEvent(jobId, new RunSessionCloseout
+                    {
+                        StartedAt = turn.Execution.StartedAt,
+                        FinishedAt = DateTime.UtcNow,
+                        Status = RunStatuses.Failed,
+                        Result = failure,
+                        ExitCode = turn.Execution.ExitCode,
+                        DurationSeconds = turn.Execution.DurationSeconds,
+                    }, Entry.Path);
+                    await FailSkillRunAsync(skillTask, failure);
+                    return;
+                }
+                execution = turn.Execution;
+            }
 
             // Slot ownership follows process life, not lane membership. Keep the
             // ActiveRun record for finalisation, but free its execution seat as
@@ -7508,6 +7578,7 @@ public class ProjectRunner
             _logger.LogError(ex,
                 "Runner finalization crashed for {JobId} on {Cli}: status={Status}, exitCode={ExitCode}, duration={Duration:F1}s; run outcome abandoned (reason={Reason})",
                 jobId, cliType, execution.Status, execution.ExitCode, execution.DurationSeconds ?? 0.0, ex.Message);
+            throw;
         }
         finally
         {
@@ -7519,7 +7590,7 @@ public class ProjectRunner
             // and its slot LEAKED (occ stayed high, eventually no free slot ->
             // no further pickups). Contains(jobId) is byte-identical at max==1
             // (one slot) and correct for N slots.
-            if (_activeRuns.Contains(jobId))
+            if (!startedSkillExtension && _activeRuns.Contains(jobId))
             {
                 ReleaseRun(jobId);
                 ApplyPendingModeIfAny(jobId);
@@ -9244,6 +9315,8 @@ public class ProjectRunner
         => AgentTypes.IsAutoPickupEligible(job.Agent)
            && !job.Fixture
            && !job.WaitingForEngineDecision
+           // AGT-4782: an operator park holds the card in Ready until it is unparked.
+           && job.OperatorPark is null
            && !IsUnpickableDecision(job)
            && !RetiredContainerTask.IsRetired(job)
            // Hard safety net for the human-decision-needed marker:
@@ -9255,6 +9328,8 @@ public class ProjectRunner
            // its exponential cooldown elapses (RapidCrashBreaker).
            && !IsInRapidCrashBackoff(job.Id)
            && IsPickupAllowed(job, intakeEnabled)
+           // AGT-4727: the brief check of the card is still open.
+           && !BriefCheckGate.Holds(job)
            // AGT-2029: don't pull a card whose waits-on (dependsOn) targets are
            // not yet fulfilled, or that sits on a dependency cycle. The card
            // falls out of the candidate list and stays visibly "waiting" on the
@@ -10974,10 +11049,12 @@ public class ProjectRunner
         => AgentTypes.IsAutoPickupEligible(job.Agent)
            && !job.Fixture
            && !job.WaitingForEngineDecision
+           && job.OperatorPark is null
            && !TaskKinds.IsDecision(job.Kind)
            && !RetiredContainerTask.IsRetired(job)
            && !TaskSlugs.IsHumanDecisionNeeded(job.Id)
            && IsPickupAllowed(job, intakeEnabled)
+           && !BriefCheckGate.Holds(job)
            && !HoldsOnWaitsOn(job, waitsOnIndex, integration, targetBranch);
 
     private static bool HoldsOnWaitsOn(TaskInfo job, TaskReferenceIndex waitsOnIndex,

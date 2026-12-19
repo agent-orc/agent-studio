@@ -54,7 +54,7 @@ public sealed class ProjectTestSelectionTests : IDisposable
         {
             Assert.Equal([Definition.Commands.Build[2]], result.Commands.Where(command => command.Kind == VerifyCommandKind.Build)
                 .Select(command => command.Command));
-            Assert.Equal(Definition.Commands.Lint, result.Commands.Where(command => command.Kind == VerifyCommandKind.Lint)
+            Assert.Equal([Definition.Commands.Lint[0]], result.Commands.Where(command => command.Kind == VerifyCommandKind.Lint)
                 .Select(command => command.Command));
             Assert.DoesNotContain(result.Commands, command => command.Command.Contains("dotnet"));
         }
@@ -142,7 +142,7 @@ public sealed class ProjectTestSelectionTests : IDisposable
     {
         var verify = VerifyCommandPlanner.Plan(Root, null);
         var expected = Plan("frontend/src/app/app.ts").Commands.Select(command => command.Command).ToArray();
-        var review = AgentStudio.Runner.V1ReviewPlaneEndpoints.FallbackPlan(Root, null, "develop",
+        var review = AgentStudio.Review.V1ReviewPlaneEndpoints.FallbackPlan(Root, null, "develop",
             ["frontend/src/app/app.ts"]);
         Assert.Equal(expected, review.Commands.Select(command => command.Arguments.Last()));
         Assert.Equal(["frontend-unit"], review.SuiteSelection!.SelectedSuites);

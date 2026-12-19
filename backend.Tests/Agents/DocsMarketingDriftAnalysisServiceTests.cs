@@ -1,3 +1,4 @@
+using AgentStudio.Reports;
 using System.Text;
 
 using Xunit;
@@ -315,7 +316,7 @@ public class DocsMarketingDriftAnalysisServiceTests : IDisposable
         var svc = new DocsMarketingDriftAnalysisService();
         var parse = svc.TryParseAgentResponse(raw);
 
-        Assert.Equal(DocsMarketingDriftParseStatus.Structured, parse.Status);
+        Assert.Equal(ReportParseStatus.Structured, parse.Status);
         Assert.Equal(DriftScoreBand.Watch, parse.ScoreBand);
         Assert.Equal(70, parse.OverallScore);
         Assert.Null(parse.ParseError);
@@ -324,7 +325,7 @@ public class DocsMarketingDriftAnalysisServiceTests : IDisposable
 
         var doc = parse.Dimensions!.Single(d => d.Type == DriftDimensionType.Documentation);
         Assert.Equal(65, doc.Score);
-        Assert.Equal(DriftSeverity.Warn, doc.Severity);
+        Assert.Equal(ReportSeverity.Warn, doc.Severity);
         Assert.Contains("README.md", doc.EvidenceRefs);
         Assert.Single(doc.RecommendedActions);
 
@@ -334,10 +335,10 @@ public class DocsMarketingDriftAnalysisServiceTests : IDisposable
         Assert.NotNull(parse.FollowUps);
         Assert.Equal(2, parse.FollowUps!.Count);
         var docFollowUp = parse.FollowUps.Single(f => f.RelatedDimension == DriftDimensionType.Documentation);
-        Assert.Equal(DriftFollowUpPriority.Normal, docFollowUp.Priority);
+        Assert.Equal(ReportFollowUpPriority.Normal, docFollowUp.Priority);
         Assert.Equal("Sync README with shipped capabilities", docFollowUp.Title);
         var marketingFollowUp = parse.FollowUps.Single(f => f.RelatedDimension == DriftDimensionType.Marketing);
-        Assert.Equal(DriftFollowUpPriority.Low, marketingFollowUp.Priority);
+        Assert.Equal(ReportFollowUpPriority.Low, marketingFollowUp.Priority);
     }
 
     [Fact]
@@ -354,7 +355,7 @@ public class DocsMarketingDriftAnalysisServiceTests : IDisposable
         var svc = new DocsMarketingDriftAnalysisService();
         var parse = svc.TryParseAgentResponse(raw);
 
-        Assert.Equal(DocsMarketingDriftParseStatus.Unstructured, parse.Status);
+        Assert.Equal(ReportParseStatus.Unstructured, parse.Status);
         Assert.Null(parse.ParseError);
         Assert.Equal("Docs / Marketing Drift", parse.Summary);
         Assert.Equal(DriftScoreBand.Unknown, parse.ScoreBand);
@@ -376,7 +377,7 @@ public class DocsMarketingDriftAnalysisServiceTests : IDisposable
         var svc = new DocsMarketingDriftAnalysisService();
         var parse = svc.TryParseAgentResponse(raw);
 
-        Assert.Equal(DocsMarketingDriftParseStatus.MalformedJson, parse.Status);
+        Assert.Equal(ReportParseStatus.MalformedJson, parse.Status);
         Assert.False(string.IsNullOrWhiteSpace(parse.ParseError));
         Assert.Contains("JSON sidecar failed", parse.ParseError, StringComparison.OrdinalIgnoreCase);
         Assert.Equal("Docs / Marketing Drift", parse.Summary);
@@ -387,9 +388,9 @@ public class DocsMarketingDriftAnalysisServiceTests : IDisposable
     public void TryParseAgentResponse_EmptyInputProducesUnstructuredWithoutCrashing()
     {
         var svc = new DocsMarketingDriftAnalysisService();
-        Assert.Equal(DocsMarketingDriftParseStatus.Unstructured,
+        Assert.Equal(ReportParseStatus.Unstructured,
             svc.TryParseAgentResponse(null).Status);
-        Assert.Equal(DocsMarketingDriftParseStatus.Unstructured,
+        Assert.Equal(ReportParseStatus.Unstructured,
             svc.TryParseAgentResponse("").Status);
     }
 
@@ -416,7 +417,7 @@ public class DocsMarketingDriftAnalysisServiceTests : IDisposable
             ```
             """;
         var parse = svc.TryParseAgentResponse(raw);
-        Assert.Equal(DocsMarketingDriftParseStatus.Structured, parse.Status);
+        Assert.Equal(ReportParseStatus.Structured, parse.Status);
 
         var report = svc.BuildReport(
             scope: scope,
@@ -424,7 +425,7 @@ public class DocsMarketingDriftAnalysisServiceTests : IDisposable
             reportId: "01HX0000000000000000000DM1",
             createdAt: new DateTime(2026, 5, 5, 13, 0, 0, DateTimeKind.Utc));
 
-        Assert.True(DriftReportValidator.TryValidate(report, out var error), error);
+        Assert.True(ReportValidator.TryValidate(report, out var error), error);
         Assert.Equal(DriftScoreBand.Healthy, report.ScoreBand);
         Assert.Equal(92, report.OverallScore);
         Assert.Single(report.Dimensions);
@@ -479,9 +480,9 @@ public class DocsMarketingDriftAnalysisServiceTests : IDisposable
             reportId: "01HX0000000000000000000DM2",
             createdAt: new DateTime(2026, 5, 5, 13, 30, 0, DateTimeKind.Utc));
 
-        Assert.True(DriftReportValidator.TryValidate(report, out var error), error);
+        Assert.True(ReportValidator.TryValidate(report, out var error), error);
         Assert.Equal("agent-taskboard", report.Project);
-        Assert.Equal(DriftReportTrigger.Manual, report.Trigger);
+        Assert.Equal(ReportTrigger.Manual, report.Trigger);
         Assert.Equal(DriftReportScopeKind.Project, report.Scope.Kind);
         Assert.Equal(DriftScoreBand.Watch, report.ScoreBand);
 
@@ -509,7 +510,7 @@ public class DocsMarketingDriftAnalysisServiceTests : IDisposable
         Assert.Single(report.FollowUpTaskSuggestions);
         var followUp = report.FollowUpTaskSuggestions[0];
         Assert.Equal("Sync README with shipped capabilities", followUp.Title);
-        Assert.Equal(DriftFollowUpPriority.Normal, followUp.Priority);
+        Assert.Equal(ReportFollowUpPriority.Normal, followUp.Priority);
         Assert.Equal(DriftDimensionType.Documentation, followUp.RelatedDimension);
     }
 
@@ -528,7 +529,7 @@ public class DocsMarketingDriftAnalysisServiceTests : IDisposable
             reportId: "01HX0000000000000000000DM3",
             createdAt: DateTime.UtcNow);
 
-        Assert.True(DriftReportValidator.TryValidate(report, out var error), error);
+        Assert.True(ReportValidator.TryValidate(report, out var error), error);
         Assert.Equal(DriftScoreBand.Unknown, report.ScoreBand);
         Assert.Single(report.Dimensions);
         Assert.Equal(DriftDimensionType.Documentation, report.Dimensions[0].Type);
@@ -545,7 +546,7 @@ public class DocsMarketingDriftAnalysisServiceTests : IDisposable
         var scope = svc.SelectScope("agent-taskboard", _projectRoot, _repoRoot);
         var parse = svc.TryParseAgentResponse(
             "# Drift\n\n```json\n{ \"verdict\": \"x\", \"scoreBand\": \"Watch\",\n```\n");
-        Assert.Equal(DocsMarketingDriftParseStatus.MalformedJson, parse.Status);
+        Assert.Equal(ReportParseStatus.MalformedJson, parse.Status);
 
         var report = svc.BuildReport(
             scope: scope,
@@ -553,7 +554,7 @@ public class DocsMarketingDriftAnalysisServiceTests : IDisposable
             reportId: "01HX0000000000000000000DM4",
             createdAt: DateTime.UtcNow);
 
-        Assert.True(DriftReportValidator.TryValidate(report, out var error), error);
+        Assert.True(ReportValidator.TryValidate(report, out var error), error);
         Assert.Equal(DriftScoreBand.Unknown, report.ScoreBand);
         Assert.Single(report.Dimensions);
         Assert.Contains("failed to parse", report.Dimensions[0].Summary, StringComparison.OrdinalIgnoreCase);
@@ -593,7 +594,7 @@ public class DocsMarketingDriftAnalysisServiceTests : IDisposable
             reportId: "01HX0000000000000000000DM5",
             createdAt: DateTime.UtcNow);
 
-        Assert.True(DriftReportValidator.TryValidate(report, out var error), error);
+        Assert.True(ReportValidator.TryValidate(report, out var error), error);
         Assert.NotNull(report.Scope.SourceRefs);
         Assert.Contains(
             report.Scope.SourceRefs!,

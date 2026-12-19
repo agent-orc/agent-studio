@@ -1,0 +1,159 @@
+{
+  "description": "Layer policy of the frontend import guard (AGT-4998, slice F01 of docs/frontend-layering). rootEntries are the only files that compose the app from src/app. publicEntries register the files a peer feature may import; a feature without an entry here can only be imported through a baseline exception.",
+  "rootEntries": [
+    "app.config.ts",
+    "app.ts"
+  ],
+  "publicEntries": {
+    "acceptance-readiness": [
+      "features/acceptance-readiness/index.ts"
+    ],
+    "backups": [
+      "features/backups/index.ts"
+    ],
+    "access": [
+      "features/access/index.ts"
+    ],
+    "board": [
+      "features/board/index.ts"
+    ],
+    "change-impact": [
+      "features/change-impact/index.ts"
+    ],
+    "claude": [
+      "features/claude/index.ts"
+    ],
+    "cli": [
+      "features/cli/index.ts"
+    ],
+    "deployments": [
+      "features/deployments/index.ts"
+    ],
+    "dev-tools": [
+      "features/dev-tools/index.ts"
+    ],
+    "dossier-reader": [
+      "features/dossier-reader/index.ts"
+    ],
+    "environment-health": [
+      "features/environment-health/index.ts"
+    ],
+    "focus-graph": [
+      "features/focus-graph/index.ts"
+    ],
+    "flow-health": [
+      "features/flow-health/index.ts"
+    ],
+    "git": [
+      "features/git/index.ts"
+    ],
+    "hover-inspector": [
+      "features/hover-inspector/index.ts"
+    ],
+    "operator-attention": [
+      "features/operator-attention/index.ts"
+    ],
+    "orchestrator": [
+      "features/orchestrator/index.ts"
+    ],
+    "plan-strip": [
+      "features/plan-strip/index.ts"
+    ],
+    "project-cycle-time": [
+      "features/project-cycle-time/index.ts"
+    ],
+    "project-detail": [
+      "features/project-detail/index.ts"
+    ],
+    "project-token-usage": [
+      "features/project-token-usage/index.ts"
+    ],
+    "progress-story": [
+      "features/progress-story/index.ts"
+    ],
+    "quota": [
+      "features/quota/index.ts"
+    ],
+    "regression-radar": [
+      "features/regression-radar/index.ts"
+    ],
+    "release-pages": [
+      "features/release-pages/index.ts"
+    ],
+    "remote-hosts": [
+      "features/remote-hosts/index.ts"
+    ],
+    "retention": [
+      "features/retention/index.ts"
+    ],
+    "run-timeline": [
+      "features/run-timeline/index.ts"
+    ],
+    "screenshots": [
+      "features/screenshots/index.ts"
+    ],
+    "server-checkout": [
+      "features/server-checkout/index.ts"
+    ],
+    "server-readiness": [
+      "features/server-readiness/index.ts"
+    ],
+    "session-events": [
+      "features/session-events/index.ts"
+    ],
+    "shell": [
+      "features/shell/index.ts"
+    ],
+    "studio-releases": [
+      "features/studio-releases/index.ts"
+    ],
+    "studio-shell": [
+      "features/studio-shell/index.ts"
+    ],
+    "summary": [
+      "features/summary/index.ts"
+    ],
+    "task-detail": [
+      "features/task-detail/index.ts"
+    ],
+    "task-pipeline": [
+      "features/task-pipeline/index.ts"
+    ],
+    "task-server": [
+      "features/task-server/index.ts"
+    ],
+    "task-timeline": [
+      "features/task-timeline/index.ts"
+    ],
+    "team-member-team": [
+      "features/team-member-team/index.ts"
+    ],
+    "test-evidence": [
+      "features/test-evidence/index.ts"
+    ],
+    "token-analysis": [
+      "features/token-analysis/index.ts"
+    ],
+    "tokens": [
+      "features/tokens/index.ts"
+    ],
+    "update": [
+      "features/update/index.ts"
+    ],
+    "usage-cockpit": [
+      "features/usage-cockpit/index.ts"
+    ],
+    "visible-cli-task": [
+      "features/visible-cli-task/index.ts"
+    ],
+    "watcher": [
+      "features/watcher/index.ts"
+    ],
+    "run-area": [
+      "features/run-area/index.ts"
+    ],
+    "work-area": [
+      "features/work-area/index.ts"
+    ]
+  }
+}

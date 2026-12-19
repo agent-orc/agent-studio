@@ -105,7 +105,7 @@ localhost HTTPS certificate, forwards the secure scheme and keeps the browser's
 Host header, so the real sign-in form stores the Secure `__Host-` session
 cookie. Nothing about auth, the registry or the watch paths is mocked. The
 Owner is bootstrapped through the API, invites a Product user on the first
-project, and that user signs in through the form, checks the Explorer, project
+project, and that user signs in through the form, checks the Projects page, project
 picker, Project Chat and Add task dialog, and files a card. A second Product
 user whose only binding is removed sees the no-project sentence. With
 `JOB_RESULTS_DIR` set, it writes light, dark and 390 px screenshots to
@@ -292,7 +292,6 @@ Do **not** select by CSS class names; they belong to styling and change often.
 | `backlog-lane-and-tags.spec.ts` | Backlog lane + task types + tags |
 | `board-search-screenshots.spec.ts` | board search - empty + filtered states |
 | `board-search.spec.ts` | Board search (header icon) |
-| `bug-cross-project-counter.spec.ts` | project chip strip: single-select switch |
 | `card-cooldown-retry.spec.ts` | DtC step 6 - CooldownRetry banner on the progress card |
 | `card-delete-button.spec.ts` | Card delete button |
 | `card-delivery-ref.spec.ts` | Review card delivery ref projection |
@@ -313,20 +312,20 @@ Do **not** select by CSS class names; they belong to styling and change often.
 | `effective-model-on-card.spec.ts` | job-card effective model |
 | `effective-model-screenshots.spec.ts` | effective model screenshots |
 | `execution-location-badge.spec.ts` | shows each concurrent task owner and limits warnings to the stale remote run |
-| `explorer-collapse-screenshots.spec.ts` | F27 visual evidence |
-| `explorer-collapse.spec.ts` | F27: Explorer-tree folder headers are all collapsible |
+| `explorer-collapse-screenshots.spec.ts` | F27 visual evidence (Projects page tree) |
+| `explorer-collapse.spec.ts` | F27: Projects page (former Explorer) tree folder headers are all collapsible |
 | `f39-running-card-themes.spec.ts` | F39 - running task-card across themes |
 | `failed-pickup-lane.spec.ts` | ADR-0051 failed-pickup lane is eliminated |
-| `filter-active-badge.spec.ts` | Filter-active badge (F59) |
+| `filter-active-badge.spec.ts` | Board toolbar Filters count (F59) |
 | `historical-review-chips.spec.ts` | review event history stays off status cards |
 | `info-button-lane-headers.spec.ts` | Info button on lane headers (selective placement) |
 | `integration-conflict-recovery.spec.ts` | conflict card queues the focused rebase steer round |
 | `job-card-polish.spec.ts` | F57 - Board-card polish |
 | `kanban-full-width.spec.ts` | Kanban full-width layout |
 | `kanban-lane-containers-screenshots.spec.ts` | Lane container visual evidence |
-| `kanban-lane-containers.spec.ts` | Kanban container header / focus-expand |
+| `kanban-lane-containers.spec.ts` | Kanban container header / keyboard focus-expand (1/2/3/0) |
 | `kanban-lane-grouping.spec.ts` | Kanban lane grouping and collapse |
-| `kanban-lane-overlap.spec.ts` | Kanban lane robustness across widths and during collapse |
+| `kanban-lane-overlap.spec.ts` | Kanban lane robustness across widths: 2D box-overlap check |
 | `kanban-lane-scroll-consistency.spec.ts` | Kanban lane scroll model stays consistent across every lane |
 | `kanban-ready-lane-width.spec.ts` | Ready lane width parity and lack of horizontal scrollbar |
 | `kanban-reorder-drop-on-top.spec.ts` | Kanban lane reorder: drop-on-top must set order=1 |
@@ -349,12 +348,12 @@ Do **not** select by CSS class names; they belong to styling and change often.
 | `signalr-jobs-hub.spec.ts` | SignalR jobs hub - push delivery |
 | `stale-status-badges.spec.ts` | task-card status badges follow current state |
 | `stalled-progress-card.spec.ts` | stalled Progress cards and lane subset are visible at a glance |
-| `task-filter-removed.spec.ts` | Task filter axis removed from filter list |
+| `task-filter-removed.spec.ts` | Task filter axis removed from the board filter panel |
 | `task-key-copy.spec.ts` | Task key click-to-copy |
 | `task-live-status.spec.ts` | task live status |
 | `thinking-level-indicator.spec.ts` | keeps 24 mixed-model cards scannable and exposes full execution context |
 | `token-popover-contrast.spec.ts` | Token popover WCAG-AA contrast |
-| `token-popover-viewport.spec.ts` | Token popover open/close + viewport (ASS-1700) |
+| `token-popover-viewport.spec.ts` | Token chip hover inspector open/close + viewport (ASS-1700, AGT-5028) |
 | `tooltip-standard.spec.ts` | canonical tooltip layer is lazy, instant, singleton, and visually shared across surfaces |
 
 ### `chat/` - 28 specs
@@ -453,19 +452,17 @@ Do **not** select by CSS class names; they belong to styling and change often.
 |------|---------|
 | `cli-model-selector-parity.spec.ts` | CLI + model selector parity across sites |
 | `drag-auto-scroll.spec.ts` | Drag auto-scroll |
-| `explorer-count-row-spacing.spec.ts` | Explorer count-row vertical spacing |
+| `explorer-count-row-spacing.spec.ts` | Projects page tree count-row vertical spacing |
 | `header-buttons-cleanup-screenshots.spec.ts` | header cleanup - visual snapshot |
-| `header-filter-dropdown.spec.ts` | Header filter dropdown |
-| `kanban-filter-sidesheet.spec.ts` | Kanban filter panel (activity bar) |
+| `board-filter-panel.spec.ts` | Board filter panel: type and tags, URL hash round-trip, card type chip |
+| `kanban-filter-sidesheet.spec.ts` | Kanban filter panel (board toolbar) |
 | `orchestrator-inside-shell.spec.ts` | orchestrator rail sits inside studio-shell body |
 | `orchestrator-phases-continuous.spec.ts` | orchestrator chat renders no inline phase/super-phase dividers |
 | `project-drag-between-workspaces.spec.ts` | Sidebar: drag a project onto a workspace folder |
 | `status-bar-host-load.spec.ts` | Status bar execution-host load companion signal |
 | `status-bar-menu-migration.spec.ts` | Header defaults control and More navigation |
-| `studio-sidebar-resize.spec.ts` | Studio sidebar resize |
-| `tasks-activity-panel-cleanup.spec.ts` | Tasks activity panel - removed |
+| `studio-sidebar-collapse.spec.ts` | Studio sidebar collapse |
 | `verify-orchestrator-inside-shell.spec.ts` | orchestrator side sheet renders inside studio-shell body grid |
-| `vscode-layout-flag.spec.ts` | Frontend:VsCodeLayout flag |
 | `workspace-settings-home.spec.ts` | Workspace settings home (Dach) |
 
 ### `menu/` - 1 spec
@@ -496,7 +493,7 @@ Do **not** select by CSS class names; they belong to styling and change often.
 | `orchestrator-chat-scroll-stability.spec.ts` | mixed-height streamed rows stay mounted without scrollbar correction |
 | `orchestrator-config-panel.spec.ts` | Orchestrator logic config (consolidated Settings, Admin/System entry) |
 | `orchestrator-context-header.spec.ts` | Orchestrator context header · where am I |
-| `orchestrator-feed-main-view.spec.ts` | Feed main view: route, Activity icon, fresh-alert badge, windowing, live stability, and responsive themes |
+| `orchestrator-feed-main-view.spec.ts` | Feed main view: route, Overview area Activity view tab, windowing, live stability, and responsive themes |
 | `orchestrator-feed-overlay.spec.ts` | global orchestrator feed: status bar opens it, filters, layout + contrast hold on both themes |
 | `orchestrator-model-picker.spec.ts` | full live GPT picker persists across Board and Task contexts |
 | `orchestrator-project-chat.spec.ts` | orchestrator project chat |
@@ -524,11 +521,11 @@ Do **not** select by CSS class names; they belong to styling and change often.
 
 | Spec | Summary |
 |------|---------|
-| `cli-permission-modes.spec.ts` | admin: CLI modes render with YOLO default + warning banner, toggle reaches the probe |
+| `cli-permission-modes.spec.ts` | CLI permission modes in the project hub Settings section (#/projects/<id>/settings): YOLO default + warning banner, toggle reaches the probe |
 | `lane-sort-strategy.spec.ts` | workflow: per-lane dropdowns render resolved strategy and persist a change |
 | `nav-level-and-prompt-overrides.spec.ts` | prompt overrides are explicit and filterable in both themes |
-| `nav-rebuild-t5a.spec.ts` | project rail: Pipeline / Workflow / Prompts shells in Config |
-| `nav-rebuild-t5b.spec.ts` | Project Settings no longer hosts the relocated sections |
+| `nav-rebuild-t5a.spec.ts` | project rail: Pipeline / Workflow / Prompts shells in Config (Admin destination shot retired) |
+| `nav-rebuild-t5b.spec.ts` | Project Settings hosts the CLI permission modes (studio-cli-permission-modes); relocated sections stay gone |
 | `ownership-routing.spec.ts` | Project Hub ownership routing |
 | `page-action-bar.spec.ts` | shared page action bar preserves placement, task source, chat context, and page-type icons |
 | `pipeline-cost-timeline.spec.ts` | token usage: pipeline cost-by-step-kind section renders legend + stacked trend |
@@ -537,7 +534,7 @@ Do **not** select by CSS class names; they belong to styling and change often.
 | `pipeline-page-evidence.spec.ts` | pipeline page: reworked panel shows health, steps, models, prompt bindings, per-step tokens |
 | `pipeline-step-config.spec.ts` | pipeline: pipeline-step section renders and a per-step model change persists |
 | `project-analysis-reports.spec.ts` | empty state renders manual triggers and schedule rows |
-| `project-cli-modes.spec.ts` | Admin CLI & Modelle toggles Codex to YOLO and the effective-mode probe reloads it |
+| `project-cli-modes.spec.ts` | Project hub Settings CLI modes toggle Codex to YOLO and the effective-mode probe reloads it |
 | `project-docs-section.spec.ts` | Project detail - Security & Architecture sections |
 | `project-docs-sections.spec.ts` | Project docs sections |
 | `project-drift-architecture-marble.spec.ts` | no architecture model: empty state with explanatory copy |
@@ -570,7 +567,7 @@ Do **not** select by CSS class names; they belong to styling and change often.
 | `wiki-pulse.spec.ts` | Wiki Pulse landing view (PULSE-2) |
 | `wiki-source-branch.spec.ts` | branch source is visible and read-only in both themes |
 | `workbench-overview-sort-filter.spec.ts` | Dossier sort and live filter share URL and session state across both overview scopes |
-| `workbench-readonly.spec.ts` | Dossier Explorer, isolated viewer, and Pulse lifecycle use real repository artifacts in both themes |
+| `workbench-readonly.spec.ts` | Dossiers on the Projects page, isolated viewer, and Pulse lifecycle use real repository artifacts in both themes |
 | `workflow-lanes-t6a.spec.ts` | Workflow rail renders lane list, transitions, and stage 2/3 placeholders |
 | `workspace-create-and-delete.spec.ts` | create dialog rejects empty + duplicate names client-side |
 | `workspace-token-timeline.spec.ts` | Workspace token timeline |
@@ -587,7 +584,7 @@ Do **not** select by CSS class names; they belong to styling and change often.
 |------|---------|
 | `access-area.spec.ts` | Settings > Access: invitation flow, factor activity, in-place disable confirmation, API token role, session step-up, denied reload, runner project binding; light, dark and 390 px (mocked) |
 | `access-pilot.spec.ts` | AGT-4029 · Access as the pilot page of the UI standard: service account detail with bindings and tokens, one-time token with copy, revoke confirmed in place, every earlier action, outline counts, empty states; writes the `after/` and `patterns/` captures (mocked, data in `access-pilot.fixture.ts`) |
-| `appearance-layout-toggles.spec.ts` | Settings - Appearance/Layout segmented toggles |
+| `appearance-layout-toggles.spec.ts` | Settings - Appearance theme and Sidebar (Full / Icons only) toggles |
 | `operator-agents.spec.ts` | AGT-3372 · Access operator agents: create, one-time session token, audited activity, chain and forwarding strip; AGT-3373 · kill switch: end one session, end all operator access, drill, acute states; light and dark (mocked) |
 | `structure-live.spec.ts` | AGT-4024 · Live structure view in Operations: select a node on the canvas, each of the five layers, one-click jump from the outline and the jump field to the container level, Back and Escape, drag, wheel, pinch and arrow keys, no bare box at the container level, facts per zoom level, place kept on layer switch and data refresh, not observed sources, phone sheet; light and dark (mocked) |
 | `quota-forecast.spec.ts` | AGT-3001 · CLI Management quota forecast: curve, rate, 100% time, session gauge, armed fallback (mocked) |
@@ -601,24 +598,19 @@ Do **not** select by CSS class names; they belong to styling and change often.
 
 | Spec | Summary |
 |------|---------|
-| `active-tab-auto-scroll.spec.ts` | studio-shell · active tab remains visible in the scrolling strip |
-| `activity-bar-board-removed.spec.ts` | studio-shell · All-projects board opens only via Explorer header |
-| `activity-bar-single-active.spec.ts` | studio-shell · Activity Bar marks exactly one active item |
 | `empty-state-refresh.spec.ts` | studio-shell · refreshed empty state |
-| `explorer-project-board-and-view-links.spec.ts` | Explorer · project links to Board / Deck / Wiki / Dossiers |
+| `explorer-project-board-and-view-links.spec.ts` | Projects page · project links to Board / Deck / Wiki / Dossiers |
 | `header-toolbar-polish.spec.ts` | Header toolbar polish |
 | `modal-focus-keyboard.spec.ts` | Needs you, Add task, escalation confirmation, project picker, card menu and usage sheet keep keyboard focus at 1280 px (AGT-3831) |
-| `hub-project-wiki-switch.spec.ts` | Project ⇄ Wiki switch with the Hub tab already open (AGT-2023) |
+| `hub-project-wiki-switch.spec.ts` | Project ⇄ Wiki switch with the Hub view already open (AGT-2023) |
 | `navigation-no-deadend.spec.ts` | studio-shell · navigation has no dead end |
 | `project-hub-git-view.spec.ts` | Project Hub · Git View (mocked) |
 | `project-hub-integration-view.spec.ts` | Project Hub Integration shows queue, publisher merges, and promotion file stat |
 | `project-hub-publish-badges.spec.ts` | PUB-1 · Project Hub publish badges (mocked) |
-| `project-urls.spec.ts` | Project URLs · Explorer tree row + Project Hub page |
+| `project-urls.spec.ts` | Project URLs · Projects page tree row + Project Hub page |
 | `reload-restores-current-view.spec.ts` | studio-shell · reload restores the current view (F5 bug) |
 | `route-restoration.spec.ts` | Studio route restoration |
-| `tab-hover-status-card-screenshots.spec.ts` | Open-Tabs hover - evidence screenshots |
-| `tab-hover-status-card.spec.ts` | Open-Tabs hover → TaskStatusCard popover |
-| `tab-label-tooltip-alignment.spec.ts` | restored task tab hides its watch path and uses the canonical tooltip in both themes |
+| `tab-label-tooltip-alignment.spec.ts` | restored task view hides its watch path in the view title in both themes |
 | `url-preview-failure-recovery.spec.ts` | offline 4184 is actionable, responsive, and links to quick setup |
 
 ### `system/` - 24 specs
@@ -663,11 +655,11 @@ Do **not** select by CSS class names; they belong to styling and change often.
 | `codex-activity-log-conversation.spec.ts` | Codex JSONL Activity Log Conversation renders readable agent text and summarized tools |
 | `delete-task.spec.ts` | Delete task |
 | `detail-chat-first-compression.spec.ts` | Detail page chat-first compression - Slice 1 |
-| `detail-compact-and-maximize.spec.ts` | Detail view - compact command bar, pane maximize, collapsible task list |
+| `detail-compact-and-maximize.spec.ts` | Detail view - compact command bar, pane maximize |
 | `detail-do-next.spec.ts` | Detail view - Do Next |
 | `detail-lane-dropdown.spec.ts` | Detail view - lane dropdown (navigation) |
 | `detail-panes-and-git.spec.ts` | Detail view - 3-pane layout + Git view |
-| `detail-view-lane-pager.spec.ts` | Detail view - lane pager |
+| `detail-view-lane-pager.spec.ts` | Detail view - view bar lane pager |
 | `detail-view-refresh.spec.ts` | Job detail view - F5 / page refresh |
 | `detail-view-status-dropdown.spec.ts` | Detail view - status dropdown (discoverability) |
 | `escalation-gave-up.spec.ts` | DtC step 6 - GaveUpToHuman escalation reason |
@@ -755,7 +747,7 @@ Do **not** select by CSS class names; they belong to styling and change often.
 | `demo-screenshot-tour.spec.ts` | screenshot tour - kanban board (multi-lane) |
 | `f18-diff-light-theme.spec.ts` | F18 - diff token wiring |
 | `f20-diff-syntax-highlighting.spec.ts` | F20 - diff body syntax highlighting |
-| `f23-shared-menu.spec.ts` | F23 shared <app-menu> migrations |
+| `f23-shared-menu.spec.ts` | F23 shared <app-menu> migrations, including the System tools menu in Workspace settings |
 | `job-screenshots-in-protocol.spec.ts` | Job artifacts harvesting (images-and-protocol) |
 | `presentation-capture.spec.ts` | presentation still 01 - cross-lane board |
 | `prompt-screenshot-attachment.spec.ts` | Prompt editor - screenshot attachments |
@@ -777,13 +769,13 @@ Do **not** select by CSS class names; they belong to styling and change often.
 
 | Spec | Summary |
 |------|---------|
-| `explorer-auto-pickup-indicator.spec.ts` | Explorer project rows show mixed auto-pickup states without changing row height |
+| `explorer-auto-pickup-indicator.spec.ts` | Projects page project rows show mixed auto-pickup states without changing row height |
 | `explorer-micro-dashboard.spec.ts` | numbers default, dots toggle, cap, order, a11y, and both themes |
-| `explorer-tree-nesting.spec.ts` | AGT-2057: Explorer tree destination nesting |
-| `project-board-lane-counters.spec.ts` | Explorer Project Board row shows subtle live lane counters |
+| `explorer-tree-nesting.spec.ts` | AGT-2057: Projects page tree destination nesting |
+| `project-board-lane-counters.spec.ts` | Projects page Project Board row shows subtle live lane counters |
 | `project-move-inputs.spec.ts` | project move input paths |
 | `project-onboarding-basics.spec.ts` | project onboarding and editable project basics |
 | `workspace-rename.spec.ts` | F46: workspace-header inline rename |
-| `workspace-tree.spec.ts` | F46: Explorer two-level workspace -> project tree |
+| `workspace-tree.spec.ts` | F46: Projects page (#/projects) two-level workspace -> project tree |
 
 <!-- COVERAGE-MAP-END -->

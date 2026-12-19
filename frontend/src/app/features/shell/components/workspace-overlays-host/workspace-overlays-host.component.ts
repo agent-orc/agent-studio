@@ -3,7 +3,7 @@ import type { WatchPathEntry } from '../../../../models/task.model';
 import type { TaskScreenshot } from '../../../screenshots';
 import { WorkspaceOverlaysComponent } from '../workspace-overlays/workspace-overlays.component';
 
-/** Loads workspace settings only after its route or legacy overlay opens. */
+/** Loads the Workspace settings pages only after one of their routes opens. */
 @Component({
   selector: 'app-workspace-overlays-host',
   standalone: true,
@@ -14,9 +14,8 @@ import { WorkspaceOverlaysComponent } from '../workspace-overlays/workspace-over
 })
 export class WorkspaceOverlaysHostComponent {
   readonly open = input(false);
-  readonly inline = input(false);
   readonly watchPaths = input<readonly WatchPathEntry[]>([]);
   readonly openTask = output<TaskScreenshot>();
   readonly openProjectSettings = output<string>();
-  readonly openJobDetail = output<{ jobId: string; watchPath: string }>();
+  readonly openJobDetail = output<{ jobId: string; watchPath: string; projectId?: string }>();
 }

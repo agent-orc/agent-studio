@@ -7,13 +7,17 @@ public sealed record BranchSweepSettingsResponse(
     BranchRetentionWindows Windows,
     BranchRetentionWindows Defaults);
 
-/// <summary>Body of <c>PUT /api/git/branch-sweep/settings</c>. Null days keep the shared default.</summary>
+/// <summary>
+/// Body of <c>PUT /api/git/branch-sweep/settings</c>. Null legacy day fields reset
+/// their windows. Null <c>resultDays</c> preserves the override for existing clients.
+/// </summary>
 public sealed record BranchSweepSettingsRequest(
     string? Mode,
     int? TaskRetentionDays,
     int? SalvageRetentionDays,
     int? QuarantineRetentionDays,
-    int? AbandonedRetentionDays);
+    int? AbandonedRetentionDays,
+    int? ResultDays = null);
 
 /// <summary>
 /// Operator surface for the stale-branch sweep (AGT-2794), used by the Project
@@ -91,6 +95,7 @@ public static class BranchSweepEndpoints
                 SalvageRetentionDays = req?.SalvageRetentionDays,
                 QuarantineRetentionDays = req?.QuarantineRetentionDays,
                 AbandonedRetentionDays = req?.AbandonedRetentionDays,
+                ResultDays = req?.ResultDays,
             });
             return Results.Ok(new BranchSweepSettingsResponse(
                 project,

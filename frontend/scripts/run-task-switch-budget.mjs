@@ -16,7 +16,7 @@ mkdirSync(outputDir, { recursive: true });
 const normalPath = resolve(outputDir, 'task-switch-budget.json');
 const isolatedPath = resolve(outputDir, 'task-switch-isolated.json');
 const coreBenchmark = spawnSync('dotnet',
-  ['test', '../backend.Tests/OrchestratorApi.Tests.slnf', '--no-build',
+  ['test', '../backend.Tests/Cross/OrchestratorApi.Cross.Tests.csproj', '--no-build',
     '--filter', 'FullyQualifiedName~TaskCoreEndpointTests.WarmCore_HandlerP95_OnProductionShapedSnapshot',
     '--nologo'],
   { stdio: 'inherit', env: { ...process.env,

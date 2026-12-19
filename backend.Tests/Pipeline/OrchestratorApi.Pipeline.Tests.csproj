@@ -5,6 +5,7 @@
        ../Directory.Build.props. -->
   <ItemGroup>
     <ProjectReference Include="..\Support\OrchestratorApi.Support.Tests.csproj" />
+    <ProjectReference Include="..\Cross\OrchestratorApi.Cross.Tests.csproj" />
   </ItemGroup>
 
 </Project>

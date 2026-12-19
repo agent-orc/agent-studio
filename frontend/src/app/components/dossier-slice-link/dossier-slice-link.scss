@@ -23,3 +23,27 @@
   outline: 2px solid var(--studio-accent);
   outline-offset: 2px;
 }
+
+.dossier-slice--toggle {
+  display: inline-block;
+  max-width: 100%;
+  padding: var(--studio-spacing-0) var(--studio-card-pill-padding-x);
+  border: 1px solid var(--document-color);
+  border-radius: var(--studio-card-pill-radius);
+  background: color-mix(in srgb, var(--document-color) 20%, var(--studio-bg-elevated));
+  color: var(--studio-fg);
+  font: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.dossier-slice--toggle[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--document-color) 40%, var(--studio-bg-elevated));
+}
+
+.dossier-slice--toggle:focus-visible {
+  outline: 2px solid var(--studio-accent);
+  outline-offset: 2px;
+}

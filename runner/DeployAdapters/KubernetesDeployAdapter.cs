@@ -1,70 +1,36 @@
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using AgentStudio.TaskServer.Contracts;
+
 namespace AgentRunner.DeployAdapters;
 
-/// <summary>Uses a provider-issued kubeconfig for one existing namespace.</summary>
-public sealed class KubernetesDeployAdapter(IDeploySecretResolver secrets, IDeployCommandRunner commands)
-    : IDeployTargetAdapter
+/// <summary>Updates the immutable image on an existing Deployment, retaining its provisioned pod settings.</summary>
+internal sealed class KubernetesDeployAdapter(DeployTargetTransport transport)
 {
-    public string Kind => "kubernetes";
-
-    public async Task DeployAsync(DeployTargetRequest request, CancellationToken ct)
+    internal async Task DeployAsync(FederatedDeployTarget target, string bearer, string image, CancellationToken ct)
     {
-        DeployArtifactVerifier.Verify(request);
-        if (request.Step.Step != "start-container")
-            throw new InvalidDataException("Kubernetes target needs a start-container step.");
-        var ns = DeployTargetValidation.Identifier(request.Target.Namespace);
-        var image = DeployTargetValidation.Image(request.Artifact);
-        var resource = DeployTargetValidation.Identifier(request.Target.ImageResource);
-        if (request.PackagePath is null || request.PackageArtifact is null)
-            throw new InvalidDataException("Kubernetes needs a manifest or chart package in the release snapshot.");
-        using var temp = new DeployTempDirectory();
-        var extracted = await VerifiedPackage.ExtractAsync(request, temp, ct);
-        var content = VerifiedPackage.RelativePath(extracted, request.Target.ManifestPath);
-        var kubeconfig = await temp.SecretFileAsync("kubeconfig",
-            await secrets.ResolveAsync(request.Target.CredentialSecret, ct), ct);
-        if (request.Target.HelmRelease is { } release)
+        var url = target.ClusterUrl!.TrimEnd('/') + $"/apis/apps/v1/namespaces/{target.Namespace}/deployments/{target.Deployment}";
+        using var read = DeployTargetTransport.Bearer(HttpMethod.Get, url, bearer);
+        using var deployment = await transport.JsonAsync(read, ct);
+        var template = DeployTargetTransport.Field(DeployTargetTransport.Field(deployment.RootElement, "spec"), "template");
+        var containers = DeployTargetTransport.Field(DeployTargetTransport.Field(template, "spec"), "containers");
+        if (containers.ValueKind != JsonValueKind.Array)
+            throw new FederationFailure("federation-response-invalid");
+        var matches = containers.EnumerateArray().Select((container, index) => (container, index))
+            .Where(item => DeployTargetTransport.ReadString(item.container, "name") == target.Container).Take(2).ToArray();
+        if (matches is not [var match])
+            throw new FederationFailure("federation-target-invalid");
+
+        // Refuse to update the wrong container if another writer reorders the array.
+        var path = $"/spec/template/spec/containers/{match.index}";
+        var patch = new[]
         {
-            // Render once and apply exactly the verified bytes; a second render by helm upgrade could differ.
-            release = DeployTargetValidation.Identifier(release);
-            var rendered = await commands.RunAsync("helm", ["--kubeconfig", kubeconfig, "--namespace", ns,
-                "template", release, content, "--set-string", "image.ref=" + image], null, ct);
-            if (rendered.Output.Contains("__AGENT_STUDIO_IMAGE__", StringComparison.Ordinal))
-                throw new InvalidDataException("Helm chart left an image placeholder unresolved.");
-            var renderedPath = Path.Combine(temp.Path, "rendered.yaml");
-            await File.WriteAllTextAsync(renderedPath, rendered.Output, ct);
-            await ApplyVerifiedAsync(kubeconfig, ns, renderedPath, resource, image, ct);
-            return;
-        }
-
-        // kubectl reads the same files recursively, so every replaced manifest is also applied.
-        var manifestFiles = (Directory.Exists(content)
-            ? Directory.EnumerateFiles(content, "*", SearchOption.AllDirectories)
-            : [content]).Where(IsYaml).ToArray();
-        if (manifestFiles.Length == 0)
-            throw new InvalidDataException("Manifest package needs YAML files.");
-        if (Directory.Exists(content) && Directory.EnumerateFiles(content, "*.json", SearchOption.AllDirectories).Any())
-            throw new InvalidDataException("Manifest package must not mix JSON manifests with YAML.");
-        var replaced = 0;
-        foreach (var file in manifestFiles)
-        {
-            var source = await File.ReadAllTextAsync(file, ct);
-            if (!source.Contains("__AGENT_STUDIO_IMAGE__", StringComparison.Ordinal)) continue;
-            await File.WriteAllTextAsync(file, source.Replace("__AGENT_STUDIO_IMAGE__", image, StringComparison.Ordinal), ct);
-            replaced++;
-        }
-        if (replaced == 0) throw new InvalidDataException("Manifest did not reference the release image.");
-        await ApplyVerifiedAsync(kubeconfig, ns, content, resource, image, ct);
+            new { op = "test", path = path + "/name", value = target.Container! },
+            new { op = "replace", path = path + "/image", value = image }
+        };
+        using var update = DeployTargetTransport.Bearer(HttpMethod.Patch, url, bearer);
+        update.Content = JsonContent.Create(patch, mediaType: new MediaTypeHeaderValue("application/json-patch+json"));
+        using var response = await transport.SendAsync(update, ct);
     }
-
-    private async Task ApplyVerifiedAsync(string kubeconfig, string ns, string source, string resource,
-        string image, CancellationToken ct)
-    {
-        await KubernetesManifestVerifier.VerifyAsync(commands, kubeconfig, ns, source, resource, image, ct);
-        await commands.RunAsync("kubectl", ["--kubeconfig", kubeconfig, "--namespace", ns,
-            "apply", "--recursive", "-f", source], null, ct);
-        await commands.RunAsync("kubectl", ["--kubeconfig", kubeconfig, "--namespace", ns,
-            "rollout", "status", "deployment/" + resource, "--timeout=300s"], null, ct);
-    }
-
-    private static bool IsYaml(string file) =>
-        file.EndsWith(".yaml", StringComparison.Ordinal) || file.EndsWith(".yml", StringComparison.Ordinal);
 }

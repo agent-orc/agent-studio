@@ -392,4 +392,69 @@ public sealed class VisualReviewScreenshotTests
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
+
+    [Fact]
+    public void Visual_prompt_prefers_the_studio_design_rules_file()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"visual-rules-{Guid.NewGuid():N}");
+        try
+        {
+            var design = Path.Combine(root, "docs/quality/design");
+            Directory.CreateDirectory(design);
+            File.WriteAllText(Path.Combine(design, "studio-design-rules.md"), "### DR-13: Full-bleed views use the viewport");
+            File.WriteAllText(Path.Combine(design, "style-guide-hard-rules.md"), "Moved to studio-design-rules.md.");
+
+            var prompt = VisualReviewScreenshotBundle.PromptSection(
+                "- bars/after.png: /review/visual-evidence/image-01.png", root);
+
+            Assert.Contains("(docs/quality/design/studio-design-rules.md)", prompt);
+            Assert.Contains("DR-13: Full-bleed views", prompt);
+            Assert.DoesNotContain("Moved to studio-design-rules.md.", prompt);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(12, false)]
+    public async Task Visual_prompt_lists_soft_rules_and_the_reference_within_the_image_limit(int screenshots, bool referenced)
+    {
+        var bytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", "visual-review", "clean-footer.png"));
+        var root = Path.Combine(Path.GetTempPath(), $"visual-design-{Guid.NewGuid():N}");
+        try
+        {
+            var repository = Path.Combine(root, "repo");
+            Directory.CreateDirectory(Path.Combine(repository, "docs/quality/design"));
+            Directory.CreateDirectory(Path.Combine(repository, DesignReviewReferences.ReferenceDirectory));
+            File.WriteAllText(Path.Combine(repository, DesignReviewReferences.RulesPath), """
+                ```design-rules
+                [
+                  { "id": "DR-1", "kind": "hard", "statement": "No coloured left accent line.", "check": "lint:design" },
+                  { "id": "DR-23", "kind": "soft", "statement": "Corners follow the six-step radius scale; no pill control shapes.", "check": "visual-review" }
+                ]
+                ```
+                """);
+            File.WriteAllText(Path.Combine(repository, DesignReviewReferences.RouteMapPath), """
+                { "views": [ { "view": "taskboard", "title": "Taskboard", "match": ["board"], "routes": ["#/board"] } ] }
+                """);
+            File.WriteAllBytes(Path.Combine(repository, DesignReviewReferences.ReferenceDirectory, "taskboard-dark.png"), bytes);
+            var artifacts = Enumerable.Range(0, screenshots)
+                .Select(i => Artifact($"image-{i}", $"board/after-{i:D2}-1440-dark.png", bytes)).ToArray();
+            var attempt = Path.Combine(root, "attempt");
+            var evidence = await VisualReviewScreenshotBundle.CaptureAsync(artifacts,
+                (artifact, _) => Task.FromResult<ArtifactContentDto?>(new ArtifactContentDto(artifact.ArtifactId,
+                    artifact.RunId, artifact.Name, artifact.MediaType, artifact.Sha256,
+                    Convert.ToBase64String(bytes), bytes.Length)), attempt, default);
+
+            var prompt = VisualReviewScreenshotBundle.PromptSection(evidence, repository, attempt);
+
+            Assert.Contains("- DR-23: Corners follow the six-step radius scale; no pill control shapes.", prompt);
+            Assert.DoesNotContain("- DR-1: ", prompt);
+            Assert.Contains("start the summary with the rule id", prompt);
+            var reference = Path.GetFullPath(Path.Combine(repository, DesignReviewReferences.ReferenceDirectory, "taskboard-dark.png"));
+            Assert.Equal(referenced, prompt.Contains(System.Text.Json.JsonSerializer.Serialize(reference), StringComparison.Ordinal));
+            if (!referenced) Assert.Contains("the image limit leaves no room", prompt);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
 }

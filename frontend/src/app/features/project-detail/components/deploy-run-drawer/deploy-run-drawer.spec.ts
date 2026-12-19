@@ -75,6 +75,21 @@ describe('DeployRunDrawerComponent', () => {
     expect(byTestId('deploy-run-approve')).toBeNull();
   });
 
+  it('shows the responsible member, class, approval time and evidence', async () => {
+    await render({ ...run('run-a-production'), responsibleMemberName: 'Release manager', deployClass: 'K2',
+      approvedAt: '2026-10-18T22:05:00Z', approvalRequest: {
+        commitSha: 'abc123', cardKeys: ['DEMO-1'],
+        evidence: { greenCheck: 'gate-7', stageRunId: 'stage-7', backupIds: ['backup-7'] },
+      } });
+    expect(text('deploy-run-responsible')).toBe('Release manager');
+    expect(text('deploy-run-class')).toBe('K2');
+    expect(text('deploy-run-approval')).toBe('Approved by local.owner');
+    expect(byTestId('deploy-run-approved-at')?.getAttribute('datetime')).toBe('2026-10-18T22:05:00Z');
+    expect(text('deploy-run-approval-evidence')).toContain('backup-7');
+    await render({ ...run('run-a-production'), deployClass: 'K1', automaticApproval: true, approvedBy: null });
+    expect(text('deploy-run-approval')).toBe('Automatic');
+  });
+
   it('names the approver and requester by display name, not by user id', async () => {
     TestBed.inject(ClientService).humanNames.set({ usr_ecaff70110: 'Ada Owner', usr_0b1d2c3e4f: 'Sam Maintainer' });
     await render({ ...run('run-a-production'), approvedBy: 'usr_ecaff70110', requestedBy: 'usr_0b1d2c3e4f' });

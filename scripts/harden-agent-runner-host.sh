@@ -50,6 +50,9 @@ if ((shared_studio_host)); then
 fi
 sudoers_source="$repo_root/deploy/agent-host/sudoers.d/agent-runner"
 helper_source="$repo_root/deploy/agent-host/agent-runner-deploy"
+agy_pin_source="$repo_root/deploy/agy/agy-release.json"
+agy_installer_source="$repo_root/deploy/agy/install-image-cli.sh"
+agy_unit_source="$repo_root/deploy/agent-host/systemd/30-agent-runner-agy.conf"
 policy_source="$repo_root/deploy/agent-host/agent-runner-config-policy"
 deps_validator_source="$repo_root/deploy/agent-host/agent-runner-deps-closure.py"
 launcher_source="$repo_root/deploy/agent-host/agent-work-launcher"
@@ -62,6 +65,9 @@ restart_guard_source="$repo_root/deploy/agent-host/systemd/20-agent-runner-revie
 for required_source in \
   "$sudoers_source" \
   "$helper_source" \
+  "$agy_pin_source" \
+  "$agy_installer_source" \
+  "$agy_unit_source" \
   "$policy_source" \
   "$deps_validator_source" \
   "$launcher_source" \
@@ -112,6 +118,9 @@ review_restart_guard="/etc/systemd/system/agent-runner-review.service.d/20-agent
   || cp -a "$review_restart_guard" "$backup_root/previous-agent-runner-review-restart-guard.conf"
 
 install -d -o root -g root -m 0755 /usr/local/sbin /usr/local/libexec
+[[ -d /etc/agent-host ]] || install -d -o root -g root -m 0755 /etc/agent-host
+install -o root -g root -m 0644 "$agy_pin_source" /etc/agent-host/agy-release.json
+install -o root -g root -m 0755 "$agy_installer_source" /usr/local/libexec/agent-runner-install-agy
 install -o root -g root -m 0755 "$helper_source" "$installed_helper"
 install -o root -g root -m 0755 "$policy_source" "$installed_policy"
 install -o root -g root -m 0755 "$deps_validator_source" "$installed_deps_validator"
@@ -130,6 +139,7 @@ rm -f -- "$legacy_sudoers"
 for unit in agent-runner.service agent-runner-review.service; do
   drop_in_directory="/etc/systemd/system/$unit.d"
   install -d -o root -g root -m 0755 "$drop_in_directory"
+  install -o root -g root -m 0644 "$agy_unit_source" "$drop_in_directory/30-agent-runner-agy.conf"
   install -o root -g root -m 0644 \
     "$handoff_source" "$drop_in_directory/10-agent-runner-hardening.conf"
 done
@@ -177,7 +187,7 @@ grep -Fq '/usr/local/sbin/agent-runner-deploy ""' <<<"$sudo_list" \
   || die "deploy helper is missing from the effective sudo policy"
 grep -Fq '/usr/local/sbin/agent-runner-deploy restart-review' <<<"$sudo_list" \
   || die "sanctioned Review replacement is missing from the effective sudo policy"
-grep -Fq '/usr/local/sbin/agent-runner-deploy update-clis 0.172.0 2.1.332' <<<"$sudo_list" \
+grep -Fq '/usr/local/sbin/agent-runner-deploy update-clis 0.177.4 2.1.332' <<<"$sudo_list" \
   || die "pinned CLI update is missing from the effective sudo policy"
 grep -Fq '/usr/local/sbin/agent-runner-deploy chown-results' <<<"$sudo_list" \
   || die "bounded result ownership repair is missing from the effective sudo policy"

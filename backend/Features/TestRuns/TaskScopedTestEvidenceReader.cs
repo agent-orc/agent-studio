@@ -157,14 +157,30 @@ internal static class TaskScopedTestEvidenceReader
                 integrationRef,
                 step => OutputLink(commandRows, step)))
             .ToList();
-        var buildResult = buildRows.Count == 0
+        // AGT-4808: a test command whose filter selected no tests ran green but
+        // proves nothing. It neither fails the build-tests evidence nor proves
+        // it; the other build-tests verdicts decide.
+        var emptySelectionSteps = buildRows
+            .Select((row, index) => (Row: row, Step: buildStepByRow[index]))
+            .Where(item => IsEmptyTestSelection(item.Row))
+            .Select(item => item.Step ?? "build-tests")
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var provingRows = buildRows.Where(row => !IsEmptyTestSelection(row)).ToList();
+        var buildResult = provingRows.Count == 0
             ? "not-proven"
-            : buildRows.Any(row => !row.Status.Equals("pass", StringComparison.OrdinalIgnoreCase)
-                                   && !IntegrationBranchRedFinding.IsIntegrationBranchDefect(row.Classification))
+            : provingRows.Any(row => !row.Status.Equals("pass", StringComparison.OrdinalIgnoreCase)
+                                     && !IntegrationBranchRedFinding.IsIntegrationBranchDefect(row.Classification))
                 ? "failed"
                 : integrationRed.Count > 0
                     ? IntegrationRedResult
                     : "passed";
+        var passedSteps = buildSteps
+            .Where(step => !emptySelectionSteps.Contains(step, StringComparer.OrdinalIgnoreCase))
+            .ToList();
+        var emptySelectionNote = emptySelectionSteps.Count > 0
+            ? " " + Sentence($"{NaturalList(emptySelectionSteps)} selected no tests")
+            : "";
         var buildResultLabel = buildResult switch
         {
             "passed" => "Pass",
@@ -175,9 +191,10 @@ internal static class TaskScopedTestEvidenceReader
         var buildReason = buildResult switch
         {
             IntegrationRedResult => string.Join(" ", integrationRed.Select(finding => finding.Sentence)),
-            "passed" when buildSteps.Count > 0 => Sentence($"{NaturalList(buildSteps)} passed"),
-            "passed" => "All build-tests verdicts passed.",
-            "failed" => FailedBuildReason(buildRows, buildStepByRow),
+            "passed" when passedSteps.Count > 0 => Sentence($"{NaturalList(passedSteps)} passed") + emptySelectionNote,
+            "passed" => "All build-tests verdicts passed." + emptySelectionNote,
+            "failed" => FailedBuildReason(buildRows, buildStepByRow) + emptySelectionNote,
+            _ when buildRows.Count > 0 => Sentence($"No build-tests verdict ran tests: {NaturalList(emptySelectionSteps)} selected no tests"),
             _ when commandSteps.Count > 0 => Sentence(
                 $"Build-tests verdict is missing for {NaturalList(commandSteps)}"),
             _ => "Build-tests command is missing from the Remote Review report.",
@@ -196,6 +213,8 @@ internal static class TaskScopedTestEvidenceReader
             Commit: commit,
             ObservedAt: observedAt,
             Outcome: string.IsNullOrWhiteSpace(outcome) ? null : outcome,
+            FailureClassification: frontmatter.GetValueOrDefault("failureClassification"),
+            Summary: frontmatter.GetValueOrDefault("summary"),
             VerdictRows: verdictRows,
             BuildResult: buildResult,
             BuildResultLabel: buildResultLabel,
@@ -331,7 +350,7 @@ internal static class TaskScopedTestEvidenceReader
             GuardFailures = ReadToken(text, "guardViolation") == "true"
                 && string.Equals(ReadToken(text, "expectedSha"), ReadToken(text, "testedSha"),
                     StringComparison.OrdinalIgnoreCase)
-                ? AgentStudio.Pipeline.GateFlakyRerunPolicy.ParseFailedTests(text) : null,
+                ? AgentStudio.Gates.GateFlakyRerunPolicy.ParseFailedTests(text) : null,
         };
     }
 
@@ -382,6 +401,14 @@ internal static class TaskScopedTestEvidenceReader
         || status.Equals("blocked", StringComparison.OrdinalIgnoreCase)
         || status.Equals("fail", StringComparison.OrdinalIgnoreCase)
         || status.Equals("failed", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The runner's verdict for a successful test command whose filter matched
+    /// no tests (RemoteReviewWorkspace, docs/system/domains/review.md).
+    /// </summary>
+    private static bool IsEmptyTestSelection(ReviewVerdictRow row) =>
+        row.Status.Equals("not-applicable", StringComparison.OrdinalIgnoreCase)
+        && row.Classification.Equals("EmptyTestSelection", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsBuildVerifyStep(string step) =>
         step.Length > "verify-".Length
@@ -469,7 +496,8 @@ internal static class TaskScopedTestEvidenceReader
     {
         var failures = rows
             .Select((row, index) => (Row: row, Step: index < steps.Count ? steps[index] : null))
-            .Where(item => !item.Row.Status.Equals("pass", StringComparison.OrdinalIgnoreCase))
+            .Where(item => !item.Row.Status.Equals("pass", StringComparison.OrdinalIgnoreCase)
+                           && !IsEmptyTestSelection(item.Row))
             .Select(item => $"{item.Step ?? "build-tests"} failed: {TrimSentence(item.Row.Summary)}")
             .ToList();
         return Sentence(failures.Count > 0
@@ -565,6 +593,8 @@ internal sealed record RemoteReviewAttemptFacts(
     string Commit,
     DateTime ObservedAt,
     string? Outcome,
+    string? FailureClassification,
+    string? Summary,
     IReadOnlyList<ReviewVerdictRow> VerdictRows,
     string BuildResult,
     string BuildResultLabel,

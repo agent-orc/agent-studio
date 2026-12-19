@@ -91,6 +91,19 @@ use the service environment lists. An opted-in group uses the runner account's n
 Codex settings and provider capabilities. Set both variables to `*` to use the
 normal tool configuration for all detached Codex coding launches.
 
+Every detached Codex coding launch also passes `-c approval_policy="never"`.
+Since codex-cli 0.174, `codex exec` uses the configured approval policy
+instead of forcing `never`. Since 0.176, approval requests go to a human
+reviewer by default. Nobody can answer an unattended run, so the runner keeps
+the behaviour from before 0.174: a command the sandbox refuses fails back to
+the model instead of producing a declined approval request.
+
+Codex 0.175 and later accept `-c` only for a frozen list of legacy keys and
+refuse to start on any other key. Every override the runner sends is on that
+list. The decision-turn output cap is not one of them: `model_max_output_tokens`
+was already ignored by 0.166, so the runner no longer sends it (see
+[orchestration decisions](../contracts/orchestration-decisions.md)).
+
 The runner resolves the switches at launch and stores them in the detached
 worker specification. Fresh runs and `exec resume` both apply them.
 Interactive Codex sessions, project chat, and review launches use their normal
@@ -188,6 +201,9 @@ launches a command is work, including when its script waits internally.
   subscription digest when multiple accounts need distinct rows. Host terminal output and
   credential material never cross this route. Gemini has no host-readable
   subscription quota and is shown as unavailable.
+  For Codex and Claude, a reset label that gives only a clock time uses the
+  host-local date. It rolls to tomorrow only when the time is more than
+  15 minutes past, so a probe at the reset boundary can still identify it.
   Claude uses its account UUID or, if needed, a locally hashed account email;
   Codex uses the ID token subject or account ID. If neither exposes a stable
   identity, the host hashes the provider name as the fallback subscription key.

@@ -63,7 +63,6 @@ test('operator edits, previews, runs, inspects, and restores retention data', as
   await page.route('**/api/v1/management/retention/plan', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(plan) }));
   await page.route('**/api/v1/management/retention/apply', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ runId: 'run-1', plan, appliedActions: 1, appliedBytes: 4096, errors: [], warnings: [] }) }));
 
-  await page.addInitScript(() => { localStorage.setItem('atp.flag.vsCodeLayout', '0'); });
   try {
     await page.goto('/#/workspace/settings/retention');
     await dismissDevErrorDialog(page);
@@ -91,8 +90,8 @@ test('operator edits, previews, runs, inspects, and restores retention data', as
     await page.getByTestId('retention-backup-guidance').scrollIntoViewIfNeeded();
     await page.getByTestId('workspace-retention-overlay').screenshot({ path: join(RESULT_DIR, 'retention-backup-guidance-390px.png') });
     expect(fullBackupRequests).toBe(0);
-    await page.getByTestId('workspace-settings-close').click();
     await page.setViewportSize({ width: 1600, height: 950 });
+    await page.getByTestId('studio-nav-taskboard').click();
 
     const row = page.getByTestId('archive-row').filter({ hasText: 'Retention archived task' });
     await expect(row).toBeVisible(); await expect(row).toContainText('cold'); await row.click();

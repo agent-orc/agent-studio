@@ -19,14 +19,67 @@ import uuid
 import zipfile
 
 
-CODEX_CLI_VERSION = "0.172.0"
+CODEX_CLI_VERSION = "0.177.4"
 CLAUDE_CLI_VERSION = "2.1.332"
 SERVER_OWNER = "STUDIO_NETWORKED_SWITCH_OWNER"
 IMAGE_REVISION = '{{index .Config.Labels "org.opencontainers.image.revision"}}'
+REVIEW_PLAN_LABEL = '{{index .Config.Labels "org.agent-studio.review-plan"}}'
 
 
 def fail(message):
     raise RuntimeError(message)
+
+
+class ArtifactDeliveryError(RuntimeError):
+    pass
+
+
+REGISTRY_HOST = r"[a-z0-9][a-z0-9.-]*(?::[0-9]+)?"
+REPOSITORY_PATH = r"[a-z0-9]+(?:[._-]+[a-z0-9]+)*(?:/[a-z0-9]+(?:[._-]+[a-z0-9]+)*)*"
+LEGACY_GHCR_REPOSITORIES = {"api": "ghcr.io/agent-orc/agent-studio-api",
+                            "web": "ghcr.io/agent-orc/agent-studio-web",
+                            "engine": "ghcr.io/agent-orc/agent-studio-orchestrator-engine"}
+
+
+def registry_repository(config, repository):
+    registry = config.get("artifactRegistry")
+    if not isinstance(registry, str) or not re.fullmatch(REGISTRY_HOST, registry) \
+            or not ("." in registry or ":" in registry) \
+            or registry.split(":")[0].rstrip(".") in ("ghcr.io", "docker.io", "registry-1.docker.io"):
+        fail("configure artifactRegistry with the identity-authenticated internal OCI registry host")
+    if not isinstance(repository, str) or not re.fullmatch(re.escape(registry) + "/" + REPOSITORY_PATH, repository):
+        fail("image repository must be under the configured internal artifactRegistry")
+    return repository
+
+
+def pinned_in(repository, image):
+    return isinstance(image, str) and re.fullmatch(re.escape(repository) + r"@sha256:[0-9a-f]{64}", image) is not None
+
+
+def mirror_ref(repository, image, legacy=None):
+    if pinned_in(repository, image):
+        return image
+    if legacy and pinned_in(legacy, image):
+        return repository + "@" + image.rsplit("@", 1)[1]
+    fail("image must be pinned in the internal repository or its declared legacy source")
+
+
+def stage_image(image):
+    try:
+        return image_identity(image)
+    except RuntimeError:
+        pass
+    # An explicit empty auths object suppresses Docker's default credential-store
+    # detection. The daemon presents its registry-specific machine certificate.
+    with tempfile.TemporaryDirectory(prefix="studio-registry-") as directory:
+        (Path(directory) / "config.json").write_text('{"auths":{"https://index.docker.io/v1/":{}}}')
+        try:
+            run(["docker", "--config", directory, "--host", "unix:///var/run/docker.sock",
+                 "pull", image], timeout=120)
+            return image_identity(image)
+        except (RuntimeError, OSError, subprocess.TimeoutExpired):
+            raise ArtifactDeliveryError(
+                f"internal artifact unavailable: {image}; check registry identity and digest replication") from None
 
 
 def run(argv, cwd=None, timeout=None):
@@ -117,7 +170,8 @@ def staged_env(path, changes):
 
 
 def compose(directory, env_file, *args):
-    run(["docker", "compose", "--env-file", env_file, "up", "-d", "--no-build", "--no-deps", *args], cwd=directory)
+    run(["docker", "compose", "--env-file", env_file, "up", "-d", "--no-build", "--no-deps",
+         "--pull", "never", *args], cwd=directory)
 
 
 def compose_ps(directory, env_file, service, *, include_stopped=False):
@@ -129,7 +183,7 @@ def verify_serving_candidate(image, workspace, home):
     if any(not path.is_absolute() or "," in str(path) for path in (workspace, home)):
         fail("serving candidate requires absolute workspace and home mount paths without commas")
     name = f"studio-serving-candidate-{uuid.uuid4().hex}"
-    argv = ["docker", "run", "--rm", "--name", name, "--network", "none", "--read-only",
+    argv = ["docker", "run", "--pull=never", "--rm", "--name", name, "--network", "none", "--read-only",
             "--user", "10001:1654", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
             "--env", "DOTNET_EnableDiagnostics=0",
             "--mount", f"type=bind,src={workspace},dst=/data/workspace,readonly",
@@ -264,7 +318,7 @@ def record_web_releases(root, staged_releases):
 
 def stage_web_assets(root, source, release, from_image):
     """Copy /srv/studio out of a web image or running container into the retained set."""
-    created = run(["docker", "create", source]) if from_image else None
+    created = run(["docker", "create", "--pull=never", source]) if from_image else None
     with tempfile.TemporaryDirectory(prefix="studio-web-") as staged:
         try:
             run(["docker", "cp", f"{created or source}:/srv/studio/.", staged], timeout=300)
@@ -380,6 +434,9 @@ def switch_server_locked(host, api_image, web_image, changes, env_file, check=No
         with staged_env(env_file, changes) as staged:
             rendered = json.loads(run(["docker", "compose", "--env-file", staged, "config", "--format", "json"],
                                       cwd=directory))["services"]
+            if "STUDIO_API_IMAGE_REPOSITORY" in changes and (
+                    rendered["api"].get("image") != api_image or rendered["frontend"].get("image") != web_image):
+                fail("installed Compose file does not use the staged internal API and frontend image references")
             if generation is not None and rendered["api"]["environment"].get("ServingGeneration__Requested") != str(generation):
                 fail("installed Compose file does not configure the verified serving generation")
             if not any(volume.get("target") == "/srv/retained" and volume.get("source") == str(files)
@@ -486,7 +543,10 @@ def review_release_id(commit, built_at):
     return f"{stamp}-review-{commit[:12]}"
 
 
-def review_dockerfile(base, commit, plan, release_id, built_at):
+def review_dockerfile(base, commit, plan, release_id, built_at, agy_pin, agy_installer):
+    version = json.loads(agy_pin)["version"]
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        fail("review image needs a valid agy release version")
     # Without these the copied agent host reported only its assembly version,
     # "0.9.5+sha.unknown", and Execution Hosts called an old build current (AGT-3689).
     return (f"FROM {base}\n"
@@ -495,6 +555,13 @@ def review_dockerfile(base, commit, plan, release_id, built_at):
             f"@anthropic-ai/claude-code@{CLAUDE_CLI_VERSION} "
             f'&& test "$(codex --version)" = "codex-cli {CODEX_CLI_VERSION}" '
             f'&& test "$(claude --version)" = "{CLAUDE_CLI_VERSION} (Claude Code)"\n'
+            f"ARG AGY_CLI_VERSION={version}\n"
+            "ENV AGY_CLI_DISABLE_AUTO_UPDATE=true\n"
+            # Embed the installer and pin so both are covered by the plan digest.
+            f"COPY <<'AGY_RELEASE_PIN' /tmp/agy-install/agy-release.json\n{agy_pin.rstrip()}\nAGY_RELEASE_PIN\n"
+            f"COPY <<'AGY_INSTALLER' /tmp/agy-install/install-image-cli.sh\n{agy_installer.rstrip()}\nAGY_INSTALLER\n"
+            "RUN sh /tmp/agy-install/install-image-cli.sh /tmp/agy-install/agy-release.json /usr/local/bin "
+            "&& rm -rf /tmp/agy-install\n"
             "USER agent\n"
             "COPY publish/ /opt/agent-host/\n"
             f"ENV RUNNER_RELEASE_ID={release_id} RUNNER_RELEASE_COMMIT={commit} "
@@ -521,12 +588,13 @@ def require_idle(host):
         fail("review host is busy")
 
 
-def running_image(container, repository):
+def running_image(container, repository, legacy=None):
     original = run(["docker", "inspect", "--format", "{{.Config.Image}}", container])
     image_id = run(["docker", "inspect", "--format", "{{.Image}}", container])
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", image_id):
         fail("running container has no image ID")
-    if re.fullmatch(re.escape(repository) + r"@sha256:[0-9a-f]{64}", original):
+    repositories = (repository, legacy) if legacy else (repository,)
+    if any(pinned_in(repo, original) for repo in repositories):
         pinned = original
     else:
         # A container from the prior Compose file may use a tag. Resolve the
@@ -542,8 +610,10 @@ def running_image(container, repository):
                                "{{json .RepoDigests}}", lookup]))
         if not isinstance(refs, list):
             fail("running image has no repository digests")
-        matches = [ref for ref in refs if isinstance(ref, str) and
-                   re.fullmatch(re.escape(repository) + r"@sha256:[0-9a-f]{64}", ref)]
+        source = original.split("@", 1)[0]
+        if ":" in source.rsplit("/", 1)[-1]:
+            source = source.rsplit(":", 1)[0]
+        matches = [ref for ref in refs if pinned_in(source if source in repositories else repository, ref)]
         if len(matches) != 1:
             fail(f"running image needs one digest for {repository}")
         pinned = matches[0]
@@ -575,7 +645,7 @@ def server_snapshot(host, config):
     revisions = set()
     for service, key in (("api", "api"), ("frontend", "web")):
         container = running_compose_service(host["composeProject"], service)
-        image = running_image(container, config["images"][key])
+        image = running_image(container, config["images"][key], LEGACY_GHCR_REPOSITORIES[key])
         images.update({key + "Image": image["image"], key + "Digest": image["digest"],
                        key + "ImageId": image["imageId"]})
         revisions.add(run(["docker", "inspect", "--format", IMAGE_REVISION, container]))
@@ -591,6 +661,65 @@ def server_snapshot(host, config):
     if len(revisions) != 1 or not re.fullmatch(r"[a-f0-9]{40}", next(iter(revisions))):
         fail("running API and web need the same exact commit")
     return {**images, "commit": revisions.pop(), "switchOwner": env_read(host["envFile"]).get(SERVER_OWNER)}
+
+
+def worker_repository(host, config):
+    review = host["role"] == "review"
+    repository = host["reviewImageRepository"] if review else config["images"]["engine"]
+    legacy = host.get("legacyReviewImageRepository") if review else LEGACY_GHCR_REPOSITORIES["engine"]
+    return registry_repository(config, repository), legacy
+
+
+def previous_worker_image(host, config, container):
+    repository, legacy = worker_repository(host, config)
+    observed = running_image(container, repository, legacy)
+    # Keep the source reference when pinned so existing snapshots still compare.
+    original = observed["image"]
+    if pinned_in(repository, original) or (legacy and pinned_in(legacy, original)):
+        return original
+    return f"{repository}@sha256:{observed['digest']}"
+
+
+def verify_image(label, image, expected):
+    if run(["docker", "image", "inspect", "--format", label, image]) != expected:
+        fail(f"staged image provenance mismatch: {image}")
+
+
+def prepare_images(host, config, spec):
+    prior = spec["previous"]
+    role = host["role"]
+    if role == "server":
+        for key in ("api", "web"):
+            repository = registry_repository(config, config["images"][key])
+            candidate = mirror_ref(repository, spec[key])
+            stage_image(candidate)
+            verify_image(IMAGE_REVISION, candidate, spec["commit"])
+            previous = mirror_ref(repository, f"{repository}@sha256:{prior[key + 'Digest']}")
+            if "sha256:" + stage_image(previous) != prior[key + "ImageId"]:
+                fail("internal rollback digest differs from the captured image")
+    elif role in ("engine", "review"):
+        repository, legacy = worker_repository(host, config)
+        candidate = mirror_ref(repository, spec["image"])
+        stage_image(candidate)
+        verify_image(IMAGE_REVISION, candidate, spec["commit"])
+        if role == "review":
+            verify_image(REVIEW_PLAN_LABEL, candidate, spec["plan"])
+        key = "image" if role == "review" else "engineVersion"
+        if key in prior:
+            stage_image(mirror_ref(repository, prior[key], legacy))
+    else:
+        fail("image preparation is only available for server, engine and review")
+    return {"prepared": True}
+
+
+def activate_worker_image(directory, env_file, changes, image, services):
+    with staged_env(env_file, changes) as staged:
+        rendered = json.loads(run(["docker", "compose", "--env-file", staged, "config", "--format", "json"],
+                                  cwd=directory))["services"]
+        if any(rendered.get(service, {}).get("image") != image for service in services):
+            fail("installed Compose file does not use the staged internal worker image")
+        os.replace(staged, env_file)
+    compose(directory, env_file, *services)
 
 
 def lease_path(env_file):
@@ -615,12 +744,18 @@ def require_no_foreign_lease(env_file, owner):
 def candidate_settings(host, fence):
     # The recorded gate release changes with the worker path it describes (AGT-4758).
     release = fence.get("gateRelease")
-    return {"STUDIO_API_DIGEST": fence["apiImage"].rsplit("@sha256:", 1)[1],
+    return {**server_repositories(fence["apiImage"], fence["webImage"]),
+            "STUDIO_API_DIGEST": fence["apiImage"].rsplit("@sha256:", 1)[1],
             "STUDIO_WEB_DIGEST": fence["webImage"].rsplit("@sha256:", 1)[1],
             "STUDIO_GATE_SSH_HOST": host["gateSshHost"],
             "STUDIO_GATE_WORKER_PATH": fence["workerPath"],
             "STUDIO_GATE_RELEASE": release, "STUDIO_GATE_REVISION": fence["commit"] if release else None,
             SERVER_OWNER: fence["owner"]}
+
+
+def server_repositories(api, web):
+    return {"STUDIO_API_IMAGE_REPOSITORY": api.rsplit("@", 1)[0],
+            "STUDIO_WEB_IMAGE_REPOSITORY": web.rsplit("@", 1)[0]}
 
 
 def owns_candidate(host, fence, env_file):
@@ -680,6 +815,13 @@ def restore_server(host, config, fence):
         fail("server rollback snapshot has invalid image digests")
     api_image = f'{config["images"]["api"]}@sha256:{api}'
     web_image = f'{config["images"]["web"]}@sha256:{web}'
+    for key in ("api", "web"):
+        registry_repository(config, config["images"][key])
+
+    def restore_images():
+        for image, key in ((api_image, "apiImageId"), (web_image, "webImageId")):
+            if "sha256:" + stage_image(image) != previous[key]:
+                fail("rollback digest does not identify the captured image")
 
     def verify(env_file):
         run(["curl", "-fsS", "--max-time", "5", host["healthUrl"]])
@@ -693,7 +835,8 @@ def restore_server(host, config, fence):
             if service == "api" and generation:
                 check_serving_generation(container, generation)
 
-    changes = {"STUDIO_API_DIGEST": api, "STUDIO_WEB_DIGEST": web,
+    changes = {**server_repositories(api_image, web_image),
+               "STUDIO_API_DIGEST": api, "STUDIO_WEB_DIGEST": web,
                "STUDIO_GATE_SSH_HOST": previous["gateSshHost"], "STUDIO_GATE_WORKER_PATH": previous["workerPath"],
                "STUDIO_GATE_RELEASE": previous.get("gateRelease"),
                "STUDIO_GATE_REVISION": previous.get("gateRevision")}
@@ -727,19 +870,13 @@ def restore_server(host, config, fence):
                         or not all(current.get(key) == value for key, value in changes.items()):
                     fail("server switch ownership changed before rollback activation")
 
-            for image, key in ((api_image, "apiImageId"), (web_image, "webImageId")):
-                run(["docker", "pull", image])
-                if "sha256:" + image_identity(image) != previous[key]:
-                    fail("rollback digest does not identify the captured image")
+            restore_images()
             switch_server_locked(host, api_image, web_image, {**changes, SERVER_OWNER: restored_owner},
                                  env_file, check)
         elif not owns_candidate(host, fence, env_file) or not running_images_allow_restore(host, fence):
             return {"owned": False, "restored": False}
         else:
-            for image, key in ((api_image, "apiImageId"), (web_image, "webImageId")):
-                run(["docker", "pull", image])
-                if "sha256:" + image_identity(image) != previous[key]:
-                    fail("rollback digest does not identify the captured image")
+            restore_images()
             switch_server_locked(host, api_image, web_image, {**changes, SERVER_OWNER: restored_owner},
                                  env_file, check)
         verify(env_file)
@@ -1024,10 +1161,10 @@ def advance_worker_roll(host, rollout, old, candidate, path, owner, expected, im
 
     return result()
 
-# Catalog generations a deploy keeps: its own and the one before. Readers of the
-# previous deploy are drained before the switch but can still hold unresolved work.
-CATALOG_GENERATIONS = 2
+# AGT-5032: retention follows live readers and rollback evidence, not a fixed number
+# of deploy generations. Deploy 77 evicted a generation that older review workers still read.
 CATALOG_ENTRY_POINTS = {"studio": "OrchestratorApi.dll", "gate": "OrchestratorApi.dll", "runner": "agent-host.dll"}
+CATALOG_READER_ROLES = ("studio", "task-server", "runner", "gate")
 # RuntimeAssetPublication refuses to extract archives beyond these limits.
 CATALOG_MAX_ENTRIES = 20000
 CATALOG_MAX_BYTES = 2 * 1024 * 1024 * 1024
@@ -1095,7 +1232,7 @@ def release_zip(source, root, role, prefix=""):
 
 def studio_release(image, scratch):
     """The API image's /app as a tar, read without starting the container."""
-    container = run(["docker", "create", image])
+    container = run(["docker", "create", "--pull=never", image])
     try:
         path = Path(scratch) / "studio.tar"
         with path.open("wb") as stream:
@@ -1126,34 +1263,155 @@ def studio_identity(files, image_revision):
     return manifest.get("tag"), published or manifest.get("commit"), manifest.get("integrity")
 
 
-def merge_catalog(existing, history, owner, records):
-    """Adds this deploy's records and prunes the records of deploy generations that fell out of retention.
+def known_reader(reader):
+    """A reader publication can resolve: RuntimeAssetPublication.HasReleaseIdentity."""
+    release, revision = reader.get("release"), reader.get("revision")
+    return isinstance(release, str) and bool(release.strip()) \
+        and isinstance(revision, str) and re.fullmatch(r"[0-9a-fA-F]{7,64}", revision) is not None
 
-    Records no deploy generation lists, such as rows an operator added by hand, stay.
+
+def reader_matches(record, reader):
+    """The catalog rows publication resolves for a reader: RuntimeAssetPublication.Matches."""
+    revision = record.get("revision")
+    return record.get("role") == reader.get("role") and record.get("release") == reader.get("release") \
+        and isinstance(revision, str) and re.fullmatch(r"[0-9a-fA-F]{40,64}", revision) is not None \
+        and revision.lower().startswith(reader["revision"].lower()) \
+        and (reader.get("integrity") is None or record.get("integrity") == reader["integrity"])
+
+
+def archive_resolves(root, record, checked):
+    """True when the record's archive exists below the catalog and has the recorded SHA-256."""
+    name, sha256 = record.get("archive"), record.get("sha256")
+    if not isinstance(name, str) or not name or Path(name).name != name \
+            or not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", sha256):
+        return False
+    if name not in checked:
+        path = root / name
+        checked[name] = digest(path) if path.is_file() else None
+    return checked[name] == sha256.lower()
+
+
+def add_generation(history, owner, metadata, records):
+    """Adds records to this deploy's generation. A retry or a later write of the same deploy adds nothing twice."""
+    generations = [dict(item, records=list(item["records"])) for item in history]
+    own = next((item for item in generations if item.get("owner") == owner), None)
+    if own is None:
+        own = {"owner": owner, "records": []}
+        generations.append(own)
+    own.update(metadata)
+    for record in records:
+        if catalog_key(record) not in own["records"]:
+            own["records"].append(catalog_key(record))
+    return generations
+
+
+def plan_retention(root, catalog, generations, owner, retention):
+    """Decides which deploy generations a checked retirement may prune (AGT-5032).
+
+    A generation stays while it is the candidate, the intended rollback, or holds a
+    record a live reader resolves to. Anything uncertain (an unknown reader, a reader
+    without exactly one record, a rollback without its generation, or a needed archive
+    whose bytes do not resolve) holds retirement, so nothing is pruned.
     """
-    added = {json.dumps(catalog_key(record)) for record in records}
-    generations = [item for item in history if item.get("owner") != owner]
-    generations.append({"owner": owner, "records": [catalog_key(record) for record in records]})
-    kept = generations[-CATALOG_GENERATIONS:]
-    retained = {json.dumps(key) for item in kept for key in item["records"]}
-    dropped = {json.dumps(key) for item in generations[:-CATALOG_GENERATIONS] for key in item["records"]} - retained
-    catalog, pruned = [], []
-    for record in existing:
-        key = json.dumps(catalog_key(record))
-        if key in added:
-            continue
-        (pruned if key in dropped else catalog).append(record)
-    catalog.extend(records)
-    return catalog, kept, pruned
+    def name(item):
+        return json.dumps(item)
+
+    held, observed, live = [], [], set()
+    for reader in retention["cohort"]:
+        entry = {key: reader.get(key) for key in ("role", "instance", "release", "revision", "integrity", "source")}
+        matches = [record for record in catalog if reader_matches(record, reader)] if known_reader(reader) else []
+        live.update(name(catalog_key(record)) for record in matches)
+        if not known_reader(reader):
+            held.append(f"{reader['role']} reader {reader['instance']} reports no release identity")
+        elif len(matches) != 1:
+            held.append(f"{reader['role']} {reader['release']} ({reader['revision']}) of {reader['instance']} "
+                        f"matches {len(matches)} catalog records")
+        observed.append({**entry, "archive": matches[0]["archive"] if len(matches) == 1 else None,
+                         "resolved": len(matches) == 1})
+    target = retention.get("rollback") or {}
+    earlier = [item for item in generations if item.get("owner") != owner]
+    exact = [item for item in earlier if target.get("commit") and item.get("commit") == target["commit"]
+             and item.get("apiDigest") == target.get("apiDigest")]
+    rollback = exact[-1] if exact else None
+    if rollback is None and earlier and "commit" not in earlier[-1]:
+        # Generations written before AGT-5032 carry no release identity: the newest one is the rollback.
+        rollback = earlier[-1]
+    if rollback is None and earlier:
+        held.append(f"the rollback release {target.get('commit')} has no catalog generation")
+    reasons = {}
+    for item in generations:
+        keys = {name(key) for key in item["records"]}
+        if item.get("owner") == owner:
+            reasons[item["owner"]] = "candidate"
+        elif item is rollback:
+            reasons[item["owner"]] = "rollback"
+        elif keys & live:
+            reasons[item["owner"]] = "live"
+    needed = live | {name(key) for item in generations if item["owner"] in reasons
+                     and reasons[item["owner"]] in ("candidate", "rollback") for key in item["records"]}
+    present = {name(catalog_key(record)) for record in catalog}
+    checked = {}
+    for record in catalog:
+        if name(catalog_key(record)) in needed and not archive_resolves(root, record, checked):
+            held.append(f"the archive {record.get('archive')} of {record.get('role')} {record.get('release')} "
+                        "does not resolve")
+    if rollback is not None:
+        missing = [key for key in rollback["records"] if name(key) not in present]
+        if missing:
+            held.append(f"the rollback generation lacks {len(missing)} catalog record(s)")
+    retired = [] if held else [item for item in generations if item["owner"] not in reasons]
+    kept = {name(key) for item in generations if item["owner"] in reasons for key in item["records"]}
+    prunable = {name(key) for item in retired for key in item["records"]} - kept - live
+    report = {
+        "status": "held" if held else "applied", "held": held, "observedReaders": observed,
+        "rollback": None if rollback is None else {
+            "owner": rollback["owner"], "commit": rollback.get("commit"), "apiDigest": rollback.get("apiDigest"),
+            "artifacts": [{"role": record["role"], "release": record["release"], "archive": record.get("archive")}
+                          for record in catalog if catalog_key(record) in rollback["records"]]},
+        "retained": [{"owner": item["owner"], "commit": item.get("commit"), "reason": reasons[item["owner"]]}
+                     for item in generations if item["owner"] in reasons],
+        "retired": [{"owner": item["owner"], "commit": item.get("commit")} for item in retired],
+    }
+    return prunable, {item["owner"] for item in retired}, report
+
+
+def candidate_blockers(cohort, studio, commit):
+    """Readers of this candidate that publication could not resolve. They keep its admission closed."""
+    blockers = []
+    studios = [reader for reader in cohort if reader.get("role") == "studio"]
+    if not studios or not all(known_reader(reader) and reader_matches(studio, reader) for reader in studios):
+        blockers.append("the reader cohort does not come from this installation's candidate Studio "
+                        f"{studio['release']} ({studio['revision']})")
+    for reader in cohort:
+        if reader.get("role") in ("runner", "gate") and known_reader(reader) \
+                and commit.startswith(reader["revision"].lower()) and not reader["resolved"]:
+            blockers.append(f"candidate {reader['role']} {reader['release']} of {reader['instance']} has no catalog record")
+    return blockers
 
 
 def runtime_catalog(host, config, spec, archives):
-    """Writes one catalog record and archive per reader release the deploy installed (AGT-4758)."""
+    """Writes the catalog records and archives of the reader releases a deploy installed (AGT-4758).
+
+    With a `retention` object it also retires generations no live reader, rollback
+    or candidate needs and prunes their records and archives (AGT-5032).
+    """
     owner, commit, image = spec["owner"], spec["commit"], spec["apiImage"]
     if not re.fullmatch(r"[0-9a-f]{32}", owner) or not re.fullmatch(r"[0-9a-f]{40}", commit):
         fail("runtime compatibility catalog needs the deploy owner and exact commit")
     if not re.fullmatch(re.escape(config["images"]["api"]) + r"@sha256:[0-9a-f]{64}", image):
         fail("runtime compatibility catalog needs the pinned candidate API image")
+    installation = spec.get("installation")
+    if installation is not None and (not isinstance(installation, str) or not installation):
+        fail("runtime compatibility catalog needs a named installation")
+    retention = spec.get("retention")
+    if retention is not None:
+        cohort = retention.get("cohort") if isinstance(retention, dict) else None
+        if installation is None or not isinstance(cohort, list) or not all(
+                isinstance(reader, dict) and reader.get("role") in CATALOG_READER_ROLES
+                and isinstance(reader.get("instance"), str) and type(reader.get("resolved")) is bool
+                and all(reader.get(key) is None or isinstance(reader[key], str)
+                        for key in ("release", "revision", "integrity")) for reader in cohort):
+            fail("runtime compatibility retention needs the installation and the observed reader cohort")
     data = Path(env_read(host["envFile"]).get("STUDIO_DATA_DIR", ""))
     if not data.is_absolute():
         fail("runtime compatibility catalog needs an absolute STUDIO_DATA_DIR")
@@ -1180,8 +1438,12 @@ def runtime_catalog(host, config, spec, archives):
             fail("runtime compatibility catalog is unreadable; rebuild it by hand before deploying")
         if not isinstance(existing, list) or not isinstance(history, list) \
                 or not all(isinstance(record, dict) for record in existing) \
-                or not all(isinstance(item, dict) and isinstance(item.get("records"), list) for item in history):
+                or not all(isinstance(item, dict) and isinstance(item.get("owner"), str)
+                           and isinstance(item.get("records"), list) for item in history):
             fail("runtime compatibility catalog is unreadable; rebuild it by hand before deploying")
+        foreign = {item["installation"] for item in history if item.get("installation") not in (None, installation)}
+        if installation is not None and foreign:
+            fail(f"runtime compatibility catalog belongs to installation {sorted(foreign)[0]}, not {installation}")
 
         records = []
         with tempfile.TemporaryDirectory(prefix="networked-catalog-") as scratch:
@@ -1205,20 +1467,45 @@ def runtime_catalog(host, config, spec, archives):
                 or not isinstance(studio["revision"], str) \
                 or not re.fullmatch(r"[0-9a-fA-F]{40,64}", studio["revision"]):
             fail("runtime compatibility catalog cannot write a studio record: its release or full revision is unknown")
-        unique = {json.dumps(catalog_key(record)): record for record in records}
-        catalog, kept, pruned = merge_catalog(existing, history, owner, list(unique.values()))
+        unique = list({json.dumps(catalog_key(record)): record for record in records}.values())
+        added = {json.dumps(catalog_key(record)) for record in unique}
+        # Candidate records are additive: a same-identity row is replaced, nothing else changes here.
+        catalog = [record for record in existing if json.dumps(catalog_key(record)) not in added] + unique
+        metadata = {"commit": commit, "apiDigest": image.rsplit("@sha256:", 1)[1]}
+        if installation is not None:
+            metadata["installation"] = installation
+        generations = add_generation(history, owner, metadata, unique)
+        checked = {}
+        if not all(archive_resolves(root, record, checked) for record in unique):
+            fail("runtime compatibility catalog cannot verify the candidate archives it wrote")
+        report, blockers, prunable, retired = None, [], set(), set()
+        if retention is not None:
+            cohort = [dict(reader, resolved=known_reader(reader) and sum(
+                reader_matches(record, reader) for record in catalog) == 1) for reader in retention["cohort"]]
+            blockers = candidate_blockers(cohort, studio, commit)
+            prunable, retired, report = plan_retention(root, catalog, generations, owner,
+                                                       {**retention, "cohort": cohort})
+            if blockers:
+                report.update(status="held", held=report["held"] + blockers, retired=[])
+                prunable, retired = set(), set()
+        pruned = [record for record in catalog if json.dumps(catalog_key(record)) in prunable]
+        catalog = [record for record in catalog if json.dumps(catalog_key(record)) not in prunable]
         # The catalog never names a missing archive: archives first, then the catalog,
-        # then retention, and only then removal of archives no record names.
+        # then the generations, and only after a checked retirement removal of archives no record names.
         write_catalog_file(catalog_path, catalog)
-        write_catalog_file(history_path, kept)
-        referenced = {record.get("archive") for record in catalog}
+        write_catalog_file(history_path, [item for item in generations if item["owner"] not in retired])
         removed = []
-        for path in root.iterdir():
-            if re.fullmatch(r"[0-9a-f]{64}\.zip", path.name) and path.name not in referenced:
-                path.unlink()
-                removed.append(path.name)
-    return {"records": list(unique.values()), "pruned": pruned, "removedArchives": sorted(removed),
-            "catalogSha256": digest(catalog_path)}
+        if report is not None and report["status"] == "applied":
+            referenced = {record.get("archive") for record in catalog}
+            for path in root.iterdir():
+                if re.fullmatch(r"[0-9a-f]{64}\.zip", path.name) and path.name not in referenced:
+                    path.unlink()
+                    removed.append(path.name)
+        if blockers:
+            fail("runtime compatibility catalog wrote the candidate records and pruned nothing, but admission "
+                 "stays closed: " + "; ".join(blockers))
+    return {"records": unique, "pruned": pruned, "removedArchives": sorted(removed),
+            "catalogSha256": digest(catalog_path), "retention": report}
 
 
 def main(request):
@@ -1239,15 +1526,20 @@ def main(request):
                               "roles": sorted(slot["controls"])}}
         if role == "engine":
             container = running_compose_service(host["engineComposeProject"], "orchestrator-engine")
-            return {"value": {"engineVersion": run(["docker", "inspect", "--format",
-                                                     "{{.Config.Image}}", container])}}
+            return {"value": {"engineVersion": previous_worker_image(host, config, container)}}
         if role == "gate":
             return {"value": {"workerPath": str(Path(host["gateCurrent"]).resolve())}}
         if role == "coding":
             return {"value": {"agentHostRelease": str(Path(host["runnerCurrent"]).resolve())}}
         if role == "review":
+            images = {previous_worker_image(host, config, compose_ps(host["reviewComposeDir"],
+                       host["reviewEnvFile"], service)) for service in host["reviewServices"]}
+            if len(images) != 1:
+                fail("review snapshot needs one running image shared by all review services")
             return {"value": {"agentHostRelease": str(Path(host["runnerCurrent"]).resolve()),
-                              "image": env_read(host["reviewEnvFile"])["REVIEW_IMAGE_REF"]}}
+                              "image": images.pop()}}
+    if action == "prepare_images":
+        return prepare_images(host, config, json.loads(fields[0]))
     if action == "worker_roll":
         return worker_roll(host, config, json.loads(fields[0]))
     if action == "drain":
@@ -1278,12 +1570,9 @@ def main(request):
         if not host.get("gateSshHost") or not os.path.isabs(worker):
             fail("server switch needs a gate SSH host and absolute worker path")
         for key, image in (("api", api), ("web", web)):
-            repository = config["images"][key]
-            if not re.fullmatch(re.escape(repository) + r"@sha256:[0-9a-f]{64}", image):
-                fail("candidate image must be pinned in the target manifest repository")
-            run(["docker", "pull", image])
-            if run(["docker", "image", "inspect", "--format", IMAGE_REVISION, image]) != fence["commit"]:
-                fail("candidate image revision differs from the approved commit")
+            repository = registry_repository(config, config["images"][key])
+            mirror_ref(repository, image)
+            verify_image(IMAGE_REVISION, image, fence["commit"])
 
         def check(env_file):
             require_no_foreign_lease(env_file, fence["owner"])
@@ -1305,12 +1594,11 @@ def main(request):
             fail("health target differs from the approved commit")
         return observe_candidate(host, fence)
     if action == "engine_switch":
-        image = fields[0]
-        if not re.search(r"@sha256:[0-9a-f]{64}$", image):
-            fail("engine image must be pinned")
-        run(["docker", "pull", image])
-        env_set(host["engineEnvFile"], {"ORCHESTRATOR_ENGINE_IMAGE_REF": image})
-        compose(host["engineComposeDir"], host["engineEnvFile"], "orchestrator-engine")
+        repository, _ = worker_repository(host, config)
+        image = mirror_ref(repository, fields[0])
+        verify_image(IMAGE_REVISION, image, fields[1])
+        activate_worker_image(host["engineComposeDir"], host["engineEnvFile"],
+                              {"ORCHESTRATOR_ENGINE_IMAGE_REF": image}, image, ["orchestrator-engine"])
         return {"switched": True}
     if action == "engine_health":
         expected = fields[0]
@@ -1373,33 +1661,6 @@ def main(request):
         archive, original, expected, commit = fields
         install_archive(archive, expected, host["runnerReleaseRoot"], commit)
         return {"sha256": expected}
-    if action == "review_build":
-        expected_commit, agent_sha, *rest = fields
-        release = Path(host["runnerReleaseRoot"]) / agent_sha
-        if installed_commit(release) != expected_commit:
-            fail("review release commit mismatch")
-        base = host["reviewBaseImage"]
-        if not re.fullmatch(r"[A-Za-z0-9./:_-]+@sha256:[0-9a-f]{64}", base):
-            fail("review base image must be pinned")
-        built_at = review_built_at(rest[0] if rest else "")
-        release_id = review_release_id(expected_commit, built_at)
-        # Hash the generated recipe before filling in its plan label.
-        recipe = review_dockerfile(base, expected_commit, "", release_id, built_at)
-        plan = hashlib.sha256(f"{agent_sha}\n{recipe}".encode()).hexdigest()
-        image = host["reviewImageRepository"]
-        with tempfile.TemporaryDirectory(prefix="networked-review-") as scratch:
-            root = Path(scratch)
-            (root / "Dockerfile").write_text(review_dockerfile(base, expected_commit, plan, release_id, built_at))
-            shutil.copytree(release, root / "publish")
-            metadata = root / "metadata.json"
-            run(["docker", "buildx", "build", "--push", "--metadata-file", str(metadata),
-                 "-t", f"{image}:{expected_commit}-{plan[:12]}", "."], cwd=root)
-            digest_value = json.loads(metadata.read_text())["containerimage.digest"]
-        if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest_value):
-            fail("review build did not return image digest")
-        return {"commit": expected_commit, "agentHostSha256": agent_sha,
-                "planDigest": plan, "imageRef": f"{image}@{digest_value}",
-                "releaseId": release_id, "builtAt": built_at}
     if action == "runtime_catalog":
         spec, runner_archive, runner_sha, gate_archive, gate_sha = fields
         return runtime_catalog(host, config, json.loads(spec), {"agent_host": (runner_archive, runner_sha),
@@ -1408,22 +1669,19 @@ def main(request):
         require_idle(host)
         return {"idle": True}
     if action == "review_recreate":
-        image, plan, agent_sha = fields
-        check_command(host, "reviewDrainCommand")
-        require_idle(host)
-        run(["docker", "pull", image])
-        observed_plan = run(["docker", "image", "inspect", "--format",
-                             '{{index .Config.Labels "org.agent-studio.review-plan"}}', image])
-        if observed_plan != plan:
-            fail("review image plan digest mismatch")
+        image, plan, agent_sha, prior = fields
+        repository, legacy = worker_repository(host, config)
+        mirror_ref(repository, image)
+        previous = mirror_ref(repository, json.loads(prior)["image"], legacy)
+        verify_image(REVIEW_PLAN_LABEL, image, plan)
         release = Path(host["runnerReleaseRoot"]) / agent_sha
         if not release.is_dir():
             fail("review release is missing")
-        prior = env_read(host["reviewEnvFile"])
-        previous = prior.get("REVIEW_PREVIOUS_IMAGE_REF") if prior.get("REVIEW_IMAGE_REF") == image else prior.get("REVIEW_IMAGE_REF")
-        env_set(host["reviewEnvFile"], {"REVIEW_IMAGE_REF": image,
-                                       "REVIEW_PREVIOUS_IMAGE_REF": previous})
-        compose(host["reviewComposeDir"], host["reviewEnvFile"], *host["reviewServices"])
+        check_command(host, "reviewDrainCommand")
+        require_idle(host)
+        activate_worker_image(host["reviewComposeDir"], host["reviewEnvFile"],
+                              {"REVIEW_IMAGE_REF": image, "REVIEW_PREVIOUS_IMAGE_REF": previous},
+                              image, host["reviewServices"])
         replace_link(host["runnerCurrent"], release)
         return {"recreated": True}
     if action == "review_verify":
@@ -1433,7 +1691,7 @@ def main(request):
         for service in host["reviewServices"]:
             container = compose_ps(host["reviewComposeDir"], host["reviewEnvFile"], service)
             revision = run(["docker", "inspect", "--format", '{{index .Config.Labels "org.opencontainers.image.revision"}}', container])
-            plan = run(["docker", "inspect", "--format", '{{index .Config.Labels "org.agent-studio.review-plan"}}', container])
+            plan = run(["docker", "inspect", "--format", REVIEW_PLAN_LABEL, container])
             if revision != commit:
                 fail("review running revision mismatch")
             configured_image = run(["docker", "inspect", "--format", "{{.Config.Image}}", container])
@@ -1452,18 +1710,24 @@ def main(request):
         previous = json.loads(fields[0])
         role = action.removeprefix("rollback_")
         if role == "review":
+            repository, legacy = worker_repository(host, config)
+            image = mirror_ref(repository, previous["image"], legacy)
+            stage_image(image)
+            release = Path(previous["agentHostRelease"])
+            if not release.is_dir() or not release.is_relative_to(host["runnerReleaseRoot"]):
+                fail("review rollback release is outside the release root or missing")
             check_command(host, "reviewDrainCommand")
             require_idle(host)
-            replace_link(host["runnerCurrent"], previous["agentHostRelease"])
-            env_set(host["reviewEnvFile"], {"REVIEW_IMAGE_REF": previous["image"]})
-            compose(host["reviewComposeDir"], host["reviewEnvFile"], *host["reviewServices"])
+            activate_worker_image(host["reviewComposeDir"], host["reviewEnvFile"],
+                                  {"REVIEW_IMAGE_REF": image}, image, host["reviewServices"])
             require_idle(host)
             for service in host["reviewServices"]:
                 container = compose_ps(host["reviewComposeDir"], host["reviewEnvFile"], service)
-                if run(["docker", "inspect", "--format", "{{.Config.Image}}", container]) != previous["image"]:
+                if run(["docker", "inspect", "--format", "{{.Config.Image}}", container]) != image:
                     fail("review rollback image mismatch")
                 if run(["docker", "inspect", "--format", "{{.State.Health.Status}}", container]) != "healthy":
                     fail("review rollback container is not healthy")
+            replace_link(host["runnerCurrent"], release)
         elif role == "coding":
             release = Path(previous["agentHostRelease"])
             if not release.is_dir() or not release.is_relative_to(host["runnerReleaseRoot"]):
@@ -1480,10 +1744,13 @@ def main(request):
                 fail("rollback differs from the approved snapshot")
             return restore_server(host, config, fence)
         elif role == "engine":
-            env_set(host["engineEnvFile"], {"ORCHESTRATOR_ENGINE_IMAGE_REF": previous["engineVersion"]})
-            compose(host["engineComposeDir"], host["engineEnvFile"], "orchestrator-engine")
+            repository, legacy = worker_repository(host, config)
+            image = mirror_ref(repository, previous["engineVersion"], legacy)
+            stage_image(image)
+            activate_worker_image(host["engineComposeDir"], host["engineEnvFile"],
+                                  {"ORCHESTRATOR_ENGINE_IMAGE_REF": image}, image, ["orchestrator-engine"])
             container = compose_ps(host["engineComposeDir"], host["engineEnvFile"], "orchestrator-engine")
-            if run(["docker", "inspect", "--format", "{{.Config.Image}}", container]) != previous["engineVersion"]:
+            if run(["docker", "inspect", "--format", "{{.Config.Image}}", container]) != image:
                 fail("engine rollback image mismatch")
             if run(["docker", "inspect", "--format", "{{.State.Health.Status}}", container]) != "healthy":
                 fail("engine rollback container is not healthy")

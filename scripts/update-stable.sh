@@ -9,7 +9,10 @@
 # Environment overrides:
 #   ATP_DEVSPACE_DIR             parent of the dev and stable checkouts
 #   ATP_STABLE_CHECKOUT          Stable checkout to update
-#   ATP_STABLE_REMOTE            Git remote to fetch (default: origin)
+#   ATP_STABLE_REMOTE            Local tracking ref namespace (default: origin)
+#   ATP_STABLE_READ_URL          Explicit read URL (default: public Agent Studio HTTPS)
+#   ATP_RELEASE_GIT_SCRIPT       Path to release-git.sh for a copied updater
+#   ATP_STABLE_EXPECTED_SHA      Exact target supplied by the main-advance watcher
 #   ATP_STABLE_BRANCH            remote branch to deploy (default: main)
 #   ATP_STOP_SCRIPT              external Stable stop wrapper
 #   ATP_START_SCRIPT             external Stable start wrapper
@@ -40,6 +43,8 @@ devspace_dir=${ATP_DEVSPACE_DIR:-$default_devspace}
 stable_checkout=${ATP_STABLE_CHECKOUT:-$devspace_dir/agent-taskboard-stable}
 stable_remote=${ATP_STABLE_REMOTE:-origin}
 stable_branch=${ATP_STABLE_BRANCH:-main}
+read_url=${ATP_STABLE_READ_URL:-https://github.com/agent-orc/agent-studio.git}
+release_git=${ATP_RELEASE_GIT_SCRIPT:-$script_dir/release/release-git.sh}
 stop_script=${ATP_STOP_SCRIPT:-$devspace_dir/stop-stable.sh}
 start_script=${ATP_START_SCRIPT:-$devspace_dir/start-stable.sh}
 task_server_start_script=${ATP_TASK_SERVER_START_SCRIPT:-$devspace_dir/start-task-server.sh}
@@ -83,8 +88,12 @@ fi
 
 head_before=$(git -C "$stable_checkout" rev-parse HEAD)
 log "Fetching $stable_remote/$stable_branch"
-git -C "$stable_checkout" fetch --quiet "$stable_remote" "$stable_branch"
-target=$(git -C "$stable_checkout" rev-parse "$stable_remote/$stable_branch")
+target=$("$release_git" fetch "$stable_checkout" "$read_url" \
+  "+refs/heads/$stable_branch:refs/remotes/$stable_remote/$stable_branch") \
+  || fail "Could not fetch the configured Stable read source."
+if [[ -n ${ATP_STABLE_EXPECTED_SHA:-} && "$target" != "$ATP_STABLE_EXPECTED_SHA" ]]; then
+  fail "Stable source advanced after the quiet-point check; a later tick will retry."
+fi
 
 node "$task_server_probe_script" \
   --config "$task_server_config" \

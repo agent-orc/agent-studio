@@ -1,3 +1,4 @@
+using AgentStudio.Reports;
 
 
 namespace AgentStudio.Drift;
@@ -12,7 +13,7 @@ namespace AgentStudio.Drift;
 ///
 /// <para>
 /// No duplication: this coordinator reuses the existing
-/// <c>*DriftAnalysisService</c> + <see cref="DriftReportStore"/>; only the
+/// <c>*DriftAnalysisService</c> + <see cref="ReportStore{DriftReport}"/>; only the
 /// trigger and per-step wiring are new. For the four LLM dimensions it walks
 /// the same SelectScope -&gt; BuildPrompt -&gt; (agent) -&gt;
 /// TryParseAgentResponse -&gt; BuildReport path the manual endpoint uses, but
@@ -41,8 +42,8 @@ public sealed class DriftPostStepRunner
     private static readonly TimeSpan PerDimensionTimeout = TimeSpan.FromMinutes(5);
 
     private readonly RuntimePromptService _prompts;
-    private readonly DriftReportStore _driftStore;
-    private readonly AnalysisReportStore _analysisStore;
+    private readonly ReportStore<DriftReport> _driftStore;
+    private readonly ReportStore<AnalysisReport> _analysisStore;
     private readonly AdrCodeDriftAnalysisService _adrCode;
     private readonly SoftwareArchitectureDriftAnalysisService _softwareArch;
     private readonly DocsMarketingDriftAnalysisService _docsMarketing;
@@ -70,8 +71,8 @@ public sealed class DriftPostStepRunner
 
     public DriftPostStepRunner(
         RuntimePromptService prompts,
-        DriftReportStore driftStore,
-        AnalysisReportStore analysisStore,
+        ReportStore<DriftReport> driftStore,
+        ReportStore<AnalysisReport> analysisStore,
         AdrCodeDriftAnalysisService adrCode,
         SoftwareArchitectureDriftAnalysisService softwareArch,
         DocsMarketingDriftAnalysisService docsMarketing,
@@ -246,7 +247,7 @@ public sealed class DriftPostStepRunner
         {
             var cpReport = _codePattern.Analyze(repoRoot);
             var markdown = _codePattern.RenderMarkdown(cpReport, project);
-            var report = MapCodePatternReport(cpReport, project, NewReportId(), DateTime.UtcNow, DriftReportTrigger.Scheduled);
+            var report = MapCodePatternReport(cpReport, project, NewReportId(), DateTime.UtcNow, ReportTrigger.Scheduled);
             await _driftStore.AppendAsync(workspace, project, report, markdown, ct).ConfigureAwait(false);
             var completedAt = DateTime.UtcNow;
             RecordStep(jobFolderPath, step.Id, model, PipelineStepStatus.Passed, null, null, startedAt, completedAt);
@@ -379,7 +380,7 @@ public sealed class DriftPostStepRunner
             Func<string, string, string, CancellationToken, Task> persist = async (agent, reportId, _, ct) =>
             {
                 var parse = _adrCode.TryParseAgentResponse(agent);
-                var report = _adrCode.BuildReport(scope, parse, reportId, DateTime.UtcNow, DriftReportTrigger.Scheduled);
+                var report = _adrCode.BuildReport(scope, parse, reportId, DateTime.UtcNow, ReportTrigger.Scheduled);
                 await _driftStore.AppendAsync(workspace, project, report, MarkdownFor(agent, report), ct).ConfigureAwait(false);
             };
             return (prompt, persist);
@@ -394,7 +395,7 @@ public sealed class DriftPostStepRunner
             Func<string, string, string, CancellationToken, Task> persist = async (agent, reportId, _, ct) =>
             {
                 var parse = _softwareArch.TryParseAgentResponse(agent);
-                var report = _softwareArch.BuildReport(scope, parse, reportId, DateTime.UtcNow, DriftReportTrigger.Scheduled);
+                var report = _softwareArch.BuildReport(scope, parse, reportId, DateTime.UtcNow, ReportTrigger.Scheduled);
                 await _driftStore.AppendAsync(workspace, project, report, MarkdownFor(agent, report), ct).ConfigureAwait(false);
             };
             return (prompt, persist);
@@ -409,7 +410,7 @@ public sealed class DriftPostStepRunner
             Func<string, string, string, CancellationToken, Task> persist = async (agent, reportId, _, ct) =>
             {
                 var parse = _docsMarketing.TryParseAgentResponse(agent);
-                var report = _docsMarketing.BuildReport(scope, parse, reportId, DateTime.UtcNow, DriftReportTrigger.Scheduled);
+                var report = _docsMarketing.BuildReport(scope, parse, reportId, DateTime.UtcNow, ReportTrigger.Scheduled);
                 await _driftStore.AppendAsync(workspace, project, report, MarkdownFor(agent, report), ct).ConfigureAwait(false);
             };
             return (prompt, persist);
@@ -423,7 +424,7 @@ public sealed class DriftPostStepRunner
             Func<string, string, string, CancellationToken, Task> persist = async (agent, reportId, _, ct) =>
             {
                 var parse = _specTask.TryParseAgentResponse(agent);
-                var report = _specTask.BuildReport(scope, parse, reportId, DateTime.UtcNow, DriftReportTrigger.Scheduled);
+                var report = _specTask.BuildReport(scope, parse, reportId, DateTime.UtcNow, ReportTrigger.Scheduled);
                 await _driftStore.AppendAsync(workspace, project, report, MarkdownFor(agent, report), ct).ConfigureAwait(false);
             };
             return (prompt, persist);
@@ -502,7 +503,7 @@ public sealed class DriftPostStepRunner
     /// <summary>
     /// Map the deterministic <see cref="CodePatternDriftReport"/> onto the
     /// shared <see cref="DriftReport"/> shape so the rule-based dimension lands
-    /// in <see cref="DriftReportStore"/> and the project Drift view alongside
+    /// in <see cref="ReportStore{DriftReport}"/> and the project Drift view alongside
     /// the LLM dimensions. The findings collapse into a single
     /// <see cref="DriftDimensionType.Process"/> dimension (one
     /// <see cref="DriftFinding"/> per drifted rule). Score follows the shared
@@ -513,16 +514,16 @@ public sealed class DriftPostStepRunner
         string project,
         string reportId,
         DateTime createdAt,
-        DriftReportTrigger trigger)
+        ReportTrigger trigger)
     {
         var maxSeverity = cp.Findings.Count == 0
-            ? DriftSeverity.Info
+            ? ReportSeverity.Info
             : cp.Findings.Max(f => f.OverallSeverity);
         var band = maxSeverity switch
         {
-            DriftSeverity.Critical => DriftScoreBand.Critical,
-            DriftSeverity.High => DriftScoreBand.Warn,
-            DriftSeverity.Warn => DriftScoreBand.Watch,
+            ReportSeverity.Critical => DriftScoreBand.Critical,
+            ReportSeverity.High => DriftScoreBand.Warn,
+            ReportSeverity.Warn => DriftScoreBand.Watch,
             _ => DriftScoreBand.Healthy,
         };
         var score = Math.Clamp(100 - Math.Min(cp.TotalDriftSites * 10, 100), 0, 100);
@@ -575,8 +576,8 @@ public sealed class DriftPostStepRunner
             Dimensions: new[] { dimension },
             Summary: summary,
             FollowUpTaskSuggestions: Array.Empty<DriftFollowUpSuggestion>(),
-            Producer: new DriftReportProducer(DriftReportProducerKind.Scheduled, Agent: CodePatternDriftAnalysisService.Topic),
-            ParseStatus: DriftReportParseStatus.Structured);
+            Producer: new ReportProducer(ReportProducerKind.Scheduled, Agent: CodePatternDriftAnalysisService.Topic),
+            ParseStatus: ReportParseStatus.Structured);
     }
 }
 

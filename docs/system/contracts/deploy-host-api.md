@@ -48,6 +48,40 @@ of an unexpected shape, or a refused or unreachable observed-state report is
 written to the host's stderr and never fails the job-less poll. A container
 whose inspect output cannot be read is reported as `failed`.
 
+## Federated deploy claims
+
+An updated deploy host adds `federatedDeployCapability: "federated-deploy-v1"`
+to `POST /api/deploy/jobs/claim`. A federated job requires this capability.
+With no matching job the claim returns the existing `200` with `null`.
+A claimed federated container job carries `credentialMode: "federated"`,
+`credentialLifetime: "short-lived"` and `federationTarget`. The latter
+includes `id`, `kind`, `audience` and the non-secret provider settings
+listed in the [setup guide](../../operations/setup/networked-deploy.md#federated-deploy-targets).
+Stored-mode container jobs carry `credentialMode: "stored-secret"` and
+`credentialLifetime: "long-lived"`. A missing mode from an older Studio
+server uses the stored path. The claim freezes the federated target until the
+job settles, including across a reclaim. A single schema 2 container step
+uses the provider adapter and reports its existing `deploy[0]:container`
+step name.
+
+After reading artifact provenance, the runner requests its assertion from
+`POST /api/runner/workload-identity/token`. It submits `federationTarget.id`
+as `target`, `federationTarget.audience` as `audience` and the claimed
+`project`, `id` (as `jobId`) and `leaseToken` under a `deploy-job`
+workload. See the [issuer contract](../../operations/security/overview.md#workload-identity-issuer-wi-2)
+for the response and approval checks. The provider exchanges use the issued
+assertion without sending the Runner bearer or claim lease to the provider.
+
+A federated failure reports `healthy: false` on the existing report route
+with a recognized issuance code, or one of `federation-target-invalid`,
+`federation-workload-unsupported`, `federation-issuer-refused`,
+`federation-token-refused`, `federation-target-refused`,
+`federation-target-redirect`, `federation-target-unreachable`,
+`federation-target-timeout`, `federation-response-invalid`,
+`federation-credential-lifetime-invalid`, or `federation-rollout-failed`.
+Unrecognized report text is discarded. Federated results require a live lease.
+Cloud deployments are excluded from the Docker container observation list.
+
 ## Run host identity and liveness
 
 On the run host, start `agent-host --request-enrollment <installation-url>
@@ -101,6 +135,69 @@ projects to schema 2. The backend supports the old host's `/renew` 404
 compatibility path during this rollout.
 Artifact provenance still names the underlying `container` or `static` kind.
 All SSH steps in one release must use the same artifact kind.
+
+For a normal SSH deploy, the claim includes `sshCredentialMode` and
+`sshCredentialLifetime`. An unconfigured target returns `stored-key`
+and `long-lived`. Older responses missing the mode use the same path.
+A target configured for `certificate` returns `short-lived` and only
+accepts a claim containing `sshCredentialCapability: "ssh-deploy-certificate-v1"`.
+An older runner leaves that job unclaimed. A reclaim preserves certificate
+mode. Health-only retries do not authenticate over SSH.
+
+### SSH certificate issuance
+
+`POST /api/runner/workload-identity/ssh-certificate` takes the claimed job's
+`project`, `jobId` and `leaseToken`, and the ephemeral Ed25519 `publicKey`.
+It uses the same Runner bearer, deploy scope, project, host, live lease and
+production approval checks as WI-2. The caller cannot select a different
+deploy principal or SSH target. A successful no-store response contains
+`certificate` (public OpenSSH certificate), `id` (revocation receipt ID),
+`keyId`, `expiresAt`, `login`, `address`, `port`,
+`trustHostCertificate`, `hostTrustKey` (the CA public key or pinned host
+key), and the base64 OpenSSH KRL in `revocationList`. A fresh signature has
+a new receipt and key ID. The runner keeps its private key local to the job.
+
+An invalid body or public key returns 400 with `workload-invalid` or
+`invalid-ssh-public-key`. Missing Runner credentials return 401
+`runner-authentication-required`. A refused binding returns the WI-2
+403 reason. A job that cannot use this endpoint returns 403
+`ssh-certificate-mode-required`. The networked profile rejects HTTP with
+426 `https-required`. Disabled issuance, invalid target settings, CA or
+authority failures, and audit failures return 503 with `issuer-disabled`,
+`ssh-target-unavailable`, `ssh-certificate-issuer-unavailable`, or
+`audit-unavailable`. The runner treats any issuance or verification failure
+as a deploy failure and uses no stored SSH credential.
+
+The existing operator route `POST /api/hosts/{id}/certificates` accepts
+`kind: "deploy-host"` with the enrolled target's configured host public key.
+It returns the existing host receipt shape. The signature is a host
+certificate for the target ID. An unregistered or incompatible target
+returns 404 `ssh-deploy-host-not-enrolled`. An invalid kind or key returns
+400 `invalid-host-certificate-request`. Omitting `kind` keeps the
+operations user certificate behavior. Both the deploy runner and operator
+receipts expose an `id` accepted as `certificateId` by the existing
+`POST /api/hosts/{id}/certificates/{certificateId}/revoke` route, using the
+same target ID as issuance. See the
+[target setup](../../operations/setup/networked-deploy.md#ssh-deploy-certificates).
+
+The built-in container template and SSH container executor use the registry
+reference only after provenance verification with the job lease. For an
+artifact under `ghcr.io`, set `STUDIO_ARTIFACT_REGISTRY` on the deploy poll
+process to the internal OCI host and optional port. The executor replaces the
+registry host while preserving the repository path and SHA-256 digest,
+including on rollback of an older GHCR release. A missing or invalid mirror
+setting fails before the target changes. For other private registries,
+publish through the internal registry and record its digest reference in the
+release. The Docker CLI uses the local Docker Engine socket at
+`unix:///var/run/docker.sock`. The deploy service account needs access to
+`/var/run/docker.sock` on the deploy host for the built-in container template
+and local container observation. For an SSH container step, the SSH user needs
+access to `/var/run/docker.sock` on the SSH target. The Docker target uses its
+registry-specific machine TLS identity with an isolated Docker CLI
+configuration. It stages the exact image before replacing a service and
+disables pulls during activation. A failed stage leaves the running service
+in place. SSH step logs and the local container executor's error output name
+the unavailable image and the checks to make.
 
 A tenant deployment requires a `tenantTargets[tenant]` entry in the release's
 committed environment declaration. Its `destination` and `healthUrl` must be

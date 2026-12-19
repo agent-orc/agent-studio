@@ -10,7 +10,8 @@ import { TaskSelectionService } from '../../task-detail/state/task-selection.ser
 import { AcceptanceRefusalActions } from '../../task-detail/runtime';
 import { laneLabelFor } from '../../task-detail/state/triage-actions.model';
 import { NotificationService } from '@studio/ui/services/notification.service';
-import { describeMoveRefusal, laneMoveRefusal, laneMoveRefusalText } from '../../../models/lane-move-guard';
+import { describeMoveRefusal, laneMoveRefusal, laneMoveRefusalText, type LaneMoveRefusal } from '../../../models/lane-move-guard';
+import { ArchiveAnywayActions } from '../../../services/archive-anyway-actions.service';
 import { confirmTaskDelete } from '../../../services/task-delete-confirm.util';
 import { readyQueueReorder, type QueueEdge } from './ready-queue-order';
 
@@ -39,6 +40,7 @@ export class BoardMutationsService {
   private readonly undo = inject(UndoController);
   private readonly notifications = inject(NotificationService);
   private readonly acceptanceRefusals = inject(AcceptanceRefusalActions);
+  private readonly archiveAnyway = inject(ArchiveAnywayActions);
 
   // ---------- drag-and-drop move ----------
 
@@ -64,8 +66,8 @@ export class BoardMutationsService {
     // AGT-2795: the decision lane guard refuses this move server-side; say
     // why up front instead of painting the card and snapping it back.
     const refusal = moving ? laneMoveRefusal(moving, event.targetState) : null;
-    if (refusal) {
-      this.notifications.warning(laneMoveRefusalText(refusal), 'Move refused');
+    if (moving && refusal) {
+      this.reportPredictedRefusal(moving, event.targetState, refusal);
       return;
     }
     const snapshot = this.jobService.applyOptimisticMove(event.jobId, event.watchPath, event.targetState, event.targetIndex);
@@ -100,7 +102,26 @@ export class BoardMutationsService {
       title: refusal ? `Cannot move to ${laneName(targetState)}` : 'Failed to move task',
       fallbackMessage: 'Failed to move task',
       source: `Task ${jobId}`,
-      refusal,
+      refusal: job ? this.archiveAnyway.dialogRefusal(job, refusal) : null,
+    });
+  }
+
+  /**
+   * A move the lane guard predicts the server refuses is never sent. The
+   * refusal toasts, except an Archive of a started card whose delivery is not
+   * integrated (AGT-5128): that opens the move-refused dialog with Archive
+   * anyway and a written reason.
+   */
+  private reportPredictedRefusal(job: TaskInfo, targetState: string, refusal: LaneMoveRefusal): void {
+    if (!refusal.archiveAnyway) {
+      this.notifications.warning(laneMoveRefusalText(refusal), 'Move refused');
+      return;
+    }
+    this.errorDialog.show(laneMoveRefusalText(refusal), {
+      title: `Cannot move to ${laneName(targetState)}`,
+      source: `Task ${job.id}`,
+      stackTrace: null,
+      refusal: this.archiveAnyway.dialogRefusal(job, refusal),
     });
   }
 
@@ -216,7 +237,7 @@ export class BoardMutationsService {
     if (!targetState || targetState === info.state) return;
     const refusal = laneMoveRefusal(info, targetState);
     if (refusal) {
-      this.notifications.warning(laneMoveRefusalText(refusal), 'Move refused');
+      this.reportPredictedRefusal(info, targetState, refusal);
       return;
     }
     // Capture the prev lane + slot BEFORE the optimistic move so the

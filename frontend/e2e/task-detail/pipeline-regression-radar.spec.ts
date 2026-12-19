@@ -1,5 +1,6 @@
 import { test, expect, Page } from '@playwright/test';
 import * as path from 'path';
+import { openPipeline } from '../helpers/task-panes';
 
 /**
  * Regression Radar as its own pipeline step.
@@ -337,6 +338,7 @@ test.describe('Regression radar pipeline step', () => {
     await dismissErrorDialog(page);
 
     // The Overview pipeline block is up.
+    await openPipeline(page);
     const pipeline = page.getByTestId('overview-pipeline');
     await expect(pipeline).toBeVisible({ timeout: 10_000 });
     await expandAllPipelineSections(page);
@@ -350,6 +352,7 @@ test.describe('Regression radar pipeline step', () => {
     await expect(radarRow).toContainText('TOOL');
 
     // Status pill carries the worst spec-change category as its verdict.
+    await openPipeline(page);
     await expect(radarRow.getByTestId('overview-pipeline-step-verdict')).toHaveText(RADAR_VERDICT);
 
     // Duration cell renders the recorded wall-clock time (acceptance: "Dauer").

@@ -294,12 +294,12 @@ this schema.
 |---|---|
 | `id` | Required and unique. Use 1 to 63 lowercase ASCII letters, digits or hyphens, beginning with a letter or digit. |
 | `kind`, `command` | Required. Use `build`, `test` or `lint` and the matching command text from that list. Each kind and command pair must appear exactly once in the command list and can bind to one stage. |
-| `memory` | Startup reservation in whole `MiB` or `GiB`, from 1 MiB to 1024 GiB inclusive. Required when a cap or measurement field is set. |
+| `memory` | Startup reservation in whole `MiB` or `GiB`, from 1 MiB to 1024 GiB inclusive. Required when a cap or measurement field is set. Remote review carries it, with the measurement fields, into the stage's review command: the review executor admits the command once the reservation fits beside the other running commands of the attempt, inside the worker's memory envelope (a reservation above the envelope waits for the whole envelope). The review host keeps no peak records, so it reserves the startup value. Commands without a declaration keep the worker envelope alone. |
 | `maxPerHost` | Optional integer from 1 to 64. Limits simultaneous instances of this project and stage across gate workers on the same host. |
 | `measuredFloor`, `peakMarginPercent` | Optional pair. The floor uses the same units as `memory` and ranges from 1 MiB to the startup reservation. The margin is an integer from 0 to 100. A warm reservation uses the greater of the floor and the recorded peak plus the margin, rounded up to a byte and then charged in host lease units. |
 | `measurementGroup` | Optional ID in the same format as `id`. Requires the measurement pair. Compatible stages sharing the group share peak evidence, including suite and shard invocations. |
-| `timeoutSeconds` | Optional integer from 1 to 43,200. Limits execution within the remaining gate-run budget, which also includes time waiting for admission. |
-| `environment` | Optional indented mapping of non-secret scalar strings. Names have 1 to 64 ASCII letters, digits or underscores and start with a letter or underscore. Names are unique regardless of case, and values are at most 4,096 characters with no control characters. Credential names, executor-owned variables and loader injection variables are reserved. |
+| `timeoutSeconds` | Optional integer from 1 to 43,200. Limits execution within the remaining gate-run budget, which also includes time waiting for admission. Remote review carries the value into the stage's review command, clamped to its 7,200-second ceiling; commands without a declaration, and preparation, keep 7,200 seconds. |
+| `environment` | Optional indented mapping of non-secret scalar strings. Names have 1 to 64 ASCII letters, digits or underscores and start with a letter or underscore. Names are unique regardless of case, and values are at most 4,096 characters with no control characters. Credential names, executor-owned variables and loader injection variables are reserved. Remote review starts the stage's review command, and its baseline and repeat runs, with these variables over the top-level `environment`; runner-owned variables such as ports and temp paths keep their values. |
 
 A valid repository definition takes precedence over the central build
 profile. If the repository definition is absent, a central build profile can
@@ -310,15 +310,19 @@ sanitized environment and cache bindings. A malformed declaration reports
 that exceeds the selected host's admissible capacity returns
 `stage-capacity` with the requested bytes and capacity.
 
-During rollout, projects with no stage declarations keep their current
-admission. The existing central defaults still reserve 16 GiB and set
-`GOMEMLIMIT=8GiB` for classified frontend builds. Classified .NET test
-invocations keep a 16 GiB startup reservation, a 4 GiB measured floor and a
-25% peak margin. Central requests still clamp to host capacity. The 1 GiB
-shared default still applies to preparation and lint without a classified
-or declared reservation. In a plan that opts into stage declarations, a
-build or test with neither an explicit reservation nor a classified
-fallback takes exclusive host-memory admission (GP-D7 B).
+The platform holds no memory value or command rule for any toolchain. Every
+reservation and environment value comes from the stage declarations; the
+Studio declares its own in `.agent-studio/project.yml` (AGT-4721). A command
+without its own binding uses the stage of the plan command with the same kind,
+directory and text. A narrowed invocation of a declared command, such as a
+class-filtered test run, a guard step, a scanner step or a targeted re-run,
+keeps that stage's reservation. Shards share the peak of their stage, and any
+other narrowed invocation records its own peak. Preparation, lint and any
+command without a declared source take the 1 GiB shared default, which clamps
+to host capacity. In a plan that opts into stage declarations, a build or test
+that the project lists without a reservation takes exclusive host-memory
+admission (GP-D7 B). A project without declarations runs every stage on the
+shared default.
 
 Both `GET /api/projects/{project}/build-profile` and
 `POST /api/projects/{project}/build-profile/validate` accept an optional

@@ -1,8 +1,9 @@
+using AgentStudio.DecisionRecords;
 using System.Buffers.Binary;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 
 namespace AgentStudio.Runner;
 
@@ -26,6 +27,13 @@ public class OrchestratorLog
     internal const string JournalDirectory = ".orchestrator-journal";
     internal const string LegacyRelativePath = ".orchestrator/orchestrator.jsonl";
     internal const string IndexName = "index-v1";
+
+    /// <summary>
+    /// Newest journal bytes read for <see cref="ReadLatest"/>. At the measured
+    /// average of 800 bytes per entry (AGT-4821) 2 MiB hold about 2,600
+    /// entries, more than the 500 the workspace feed shows.
+    /// </summary>
+    public const long RecentWindowBytes = 2L * 1024 * 1024;
     private const string IndexTempRelativePath = ".orchestrator/orchestrator-journal-index.tmp";
     private static readonly object[] JournalGates = Enumerable.Range(0, 64).Select(_ => new object()).ToArray();
 
@@ -33,6 +41,7 @@ public class OrchestratorLog
     private readonly long _maximumFileBytes;
     private readonly string? _workspaceRoot;
     private readonly AppendOnlyLogCache _logCache;
+    private readonly StudioDecisionStore? _decisions;
 
     private static readonly JsonSerializerOptions WriteOpts = new()
     {
@@ -47,12 +56,13 @@ public class OrchestratorLog
     };
 
     public OrchestratorLog(ILogger<OrchestratorLog> logger, IConfiguration? configuration = null,
-        AppendOnlyLogCache? logCache = null)
+        AppendOnlyLogCache? logCache = null, StudioDecisionStore? decisions = null)
     {
         _logger = logger;
         _maximumFileBytes = MaximumArtifactFileBytes(configuration);
         _workspaceRoot = configuration?["TaskRepository"];
         _logCache = logCache ?? new AppendOnlyLogCache(configuration);
+        _decisions = decisions;
     }
 
     internal static long MaximumArtifactFileBytes(IConfiguration? configuration) => Math.Clamp(
@@ -66,41 +76,15 @@ public class OrchestratorLog
     public bool Append(string watchPath, OrchestratorLogEntry entry)
         => Append(watchPath, entry, null);
 
-    internal bool Append(string watchPath, OrchestratorLogEntry entry, Predicate<OrchestratorLogEntry>? matchesReceipt)
+    internal bool Append(string watchPath, OrchestratorLogEntry entry, Predicate<OrchestratorLogEntry>? matchesReceipt,
+        StudioDecisionDecider? decider = null)
     {
         if (string.IsNullOrWhiteSpace(watchPath)) return false;
         try
         {
             lock (JournalGates[GateIndex(watchPath)])
             {
-                var directory = Path.Combine(watchPath, JournalDirectory);
-                var legacy = Path.Combine(watchPath, LegacyRelativePath);
-                var index = ReadIndex(directory);
-                var last = index.Last;
-                var durable = matchesReceipt != null;
-                // Replays still seal a torn tail and retry any failed durability flush.
-                var alreadyPublished = matchesReceipt != null
-                    && ReadEntries(watchPath, directory, legacy, last, requireComplete: true).Any(matchesReceipt.Invoke);
-                byte[] line = alreadyPublished ? [] : Encoding.UTF8.GetBytes(JsonSerializer.Serialize(entry, WriteOpts) + "\n");
-                if (last == 0 && !IsWorkspaceProject(watchPath)
-                    && TryAppendWithinLimit(legacy, line, _maximumFileBytes, FileMode.OpenOrCreate, durable))
-                    return true;
-
-                if (last == 0 && File.Exists(legacy))
-                {
-                    index = PrepareForEvidence(watchPath, _maximumFileBytes, migrateSmall: true);
-                    last = index.Last;
-                }
-
-                if (last != 0 && TryAppendWithinLimit(SegmentPath(directory, last), line, _maximumFileBytes, FileMode.Open, durable))
-                    return true;
-
-                using var pending = new MemoryStream();
-                if (last != 0 && NeedsNewline(SegmentPath(directory, last))) pending.WriteByte((byte)'\n');
-                pending.Write(line);
-                pending.Position = 0;
-                PublishSegments(watchPath, directory, index, pending, _maximumFileBytes);
-                return true;
+                return AppendEntry(watchPath, entry, matchesReceipt, decider);
             }
         }
         catch (Exception ex)
@@ -110,16 +94,92 @@ public class OrchestratorLog
         }
     }
 
+    internal string? OpenModelDecision(TaskInfo card, string correlation, string question) =>
+        _decisions?.Open(StudioDecisionWriter.Source("orchestrator-model", correlation), card.ProjectName,
+            question, DateTime.UtcNow, card.Key ?? card.Id);
+
+    internal void SettleModelDecision(string? id, string choice, string? reason)
+    {
+        if (id is not null)
+            _decisions?.Append(id, "verdict", StudioDecisionWriter.Step("orchestrator-model", DateTime.UtcNow,
+                choice, reason, "Orchestrator", "engine"));
+    }
+
+    private bool AppendEntry(string watchPath, OrchestratorLogEntry entry, Predicate<OrchestratorLogEntry>? matchesReceipt,
+        StudioDecisionDecider? decider)
+    {
+        var directory = Path.Combine(watchPath, JournalDirectory);
+        var legacy = Path.Combine(watchPath, LegacyRelativePath);
+        var index = ReadIndex(directory);
+        var last = index.Last;
+        var durable = matchesReceipt != null;
+        // Replays still seal a torn tail and retry any failed durability flush.
+        var alreadyPublished = matchesReceipt != null
+            && ReadEntries(watchPath, directory, legacy, last, requireComplete: true).Rows.Any(matchesReceipt.Invoke);
+        if (alreadyPublished || entry.Kind != OrchestratorLogKinds.Decision || entry.DecisionId is not null || _decisions is null)
+            return Save(entry);
+
+        var project = _decisions.ProjectForStorage(watchPath);
+        var identity = entry.ReceiptId ?? StudioDecisionWriter.Source("entry", entry.JobId, entry.Ts.ToString("O"), entry.Summary);
+        var source = StudioDecisionWriter.Source("orchestrator-journal", Path.GetFullPath(watchPath), entry.Topic, identity);
+        var step = StudioDecisionWriter.Step("orchestrator-journal", entry.Ts, entry.Summary, entry.Reasoning,
+            "Orchestrator", "engine");
+        if (decider is not null) step = step with { Deciders = [decider] };
+        return _decisions.WriteChoice(source, project, entry.Summary, entry.JobId, step,
+            id => Save(entry with { DecisionId = id })) is not null;
+
+        bool Save(OrchestratorLogEntry value)
+        {
+            byte[] line = alreadyPublished ? [] : Encoding.UTF8.GetBytes(JsonSerializer.Serialize(value, WriteOpts) + "\n");
+            if (last == 0 && !IsWorkspaceProject(watchPath)
+                && TryAppendWithinLimit(legacy, line, _maximumFileBytes, FileMode.OpenOrCreate, durable))
+                return true;
+
+            if (last == 0 && File.Exists(legacy))
+            {
+                index = PrepareForEvidence(watchPath, _maximumFileBytes, migrateSmall: true);
+                last = index.Last;
+            }
+
+            if (last != 0 && TryAppendWithinLimit(SegmentPath(directory, last), line, _maximumFileBytes, FileMode.Open, durable))
+                return true;
+
+            using var pending = new MemoryStream();
+            if (last != 0 && NeedsNewline(SegmentPath(directory, last))) pending.WriteByte((byte)'\n');
+            pending.Write(line);
+            pending.Position = 0;
+            PublishSegments(watchPath, directory, index, pending, _maximumFileBytes);
+            return true;
+        }
+    }
+
     /// <summary>
     /// Read all published entries, oldest first, skipping malformed lines.
     /// The parsed entries and the read position are kept in the shared
     /// <see cref="AppendOnlyLogCache"/>, so a repeated read of an unchanged
     /// journal reads no segment bytes and one after an append reads only the
-    /// new bytes (AGT-4796).
+    /// new bytes (AGT-4796). Callers that need the whole history, such as the
+    /// duplicate checks before an append, use this read.
     /// </summary>
-    public List<OrchestratorLogEntry> Read(string watchPath)
+    public List<OrchestratorLogEntry> Read(string watchPath) => Read(watchPath, long.MaxValue).Rows;
+
+    /// <summary>
+    /// The newest <paramref name="count"/> entries, oldest first (AGT-4821).
+    /// Reads only the newest <see cref="RecentWindowBytes"/> of the journal,
+    /// or serves them from a cached whole read; when that window holds fewer
+    /// entries and older content exists, the whole journal is read.
+    /// </summary>
+    public List<OrchestratorLogEntry> ReadLatest(string watchPath, int count)
     {
-        if (string.IsNullOrWhiteSpace(watchPath)) return [];
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(count);
+        var recent = Read(watchPath, RecentWindowBytes);
+        var rows = recent.Rows.Count < count && recent.Truncated ? Read(watchPath) : recent.Rows;
+        return rows.Count > count ? rows.GetRange(rows.Count - count, count) : rows;
+    }
+
+    private LogRows<OrchestratorLogEntry> Read(string watchPath, long windowBytes)
+    {
+        if (string.IsNullOrWhiteSpace(watchPath)) return new([], false);
         lock (JournalGates[GateIndex(watchPath)])
         {
             var directory = Path.Combine(watchPath, JournalDirectory);
@@ -127,11 +187,11 @@ public class OrchestratorLog
             var hasSource = File.Exists(legacy);
             try
             {
-                return ReadEntries(watchPath, directory, legacy, ReadIndex(directory).Last, requireComplete: hasSource);
+                return ReadEntries(watchPath, directory, legacy, ReadIndex(directory).Last, requireComplete: hasSource, windowBytes);
             }
             catch (Exception ex) when (hasSource && ex is FileNotFoundException or InvalidDataException)
             {
-                return ReadEntries(watchPath, directory, legacy, 0, requireComplete: true);
+                return ReadEntries(watchPath, directory, legacy, 0, requireComplete: true, windowBytes);
             }
         }
     }
@@ -141,22 +201,23 @@ public class OrchestratorLog
     /// one byte stream. Without <paramref name="requireComplete"/>, a missing
     /// segment of an artifact checkout breaks any record spanning the gap.
     /// </summary>
-    private List<OrchestratorLogEntry> ReadEntries(string watchPath, string directory, string legacy, int last, bool requireComplete)
+    private LogRows<OrchestratorLogEntry> ReadEntries(string watchPath, string directory, string legacy, int last,
+        bool requireComplete, long windowBytes = long.MaxValue)
     {
         var key = "orchestrator:" + Path.TrimEndingDirectorySeparator(Path.GetFullPath(watchPath));
         if (last == 0)
         {
-            try { return _logCache.Read(key, [new LogPart(legacy)], long.MaxValue, ParseEntry).Rows; }
+            try { return _logCache.Read(key, [new LogPart(legacy)], windowBytes, ParseEntry); }
             catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
             {
                 _logCache.Forget(key);
-                return [];
+                return new([], false);
             }
         }
         var parts = new LogPart[last];
         for (var number = 1; number <= last; number++)
             parts[number - 1] = new LogPart(SegmentPath(directory, number), Optional: !requireComplete);
-        return _logCache.Read(key, parts, long.MaxValue, ParseEntry).Rows;
+        return _logCache.Read(key, parts, windowBytes, ParseEntry);
     }
 
     private static OrchestratorLogEntry? ParseEntry(string line)
@@ -518,6 +579,8 @@ public record OrchestratorLogEntry
     /// <summary>Identity of a durable action that may be projected again after restart.</summary>
     public string? ReceiptId { get; init; }
 
+    public string? DecisionId { get; init; }
+
     public AgentStudio.TaskServer.Contracts.ResultPushReceipt? ResultPush { get; init; }
     public string? IncidentId { get; init; }
 
@@ -590,6 +653,8 @@ public static class OrchestratorLogTopics
 {
     public const string DecisionCard = "decision-card";
     public const string PipelineHealth = "pipeline-health";
+    /// <summary>AGT-4727: a brief check failed or timed out; the card runs anyway.</summary>
+    public const string BriefCheckUnavailable = "brief-check-unavailable";
     public const string FailureIntervention = "failure-intervention";
     public const string TaskQueued = "task-queued";
     public const string Watchdog = "watchdog";

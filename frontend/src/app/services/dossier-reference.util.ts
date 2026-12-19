@@ -1,5 +1,6 @@
 import type {
   ArticlePattern,
+  DocumentColumn,
   WorkbenchListItem,
   WorkbenchOverviewItem,
   WorkbenchStatus,
@@ -21,6 +22,9 @@ export interface DossierReference {
   key: string | null;
   title: string;
   status: WorkbenchStatus;
+  /** The stored state's product label and board column from the server. */
+  stateLabel?: string | null;
+  column?: DocumentColumn | null;
   phase: string | null;
   pattern: ArticlePattern | null;
   valid: boolean;
@@ -63,6 +67,8 @@ export function dossierReferenceFromItem(
     key: item.key ?? null,
     title: item.title,
     status: item.status,
+    stateLabel: item.stateLabel ?? null,
+    column: item.column ?? null,
     phase: item.phase ?? null,
     pattern: item.pattern ?? null,
     valid: item.valid,

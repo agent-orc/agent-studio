@@ -78,6 +78,9 @@ export CopilotCli__Path="${PW_E2E_WORKSPACE}/bin/copilot"
 export GeminiCli__Path="${PW_E2E_WORKSPACE}/bin/gemini"
 export AntigravityCli__Path="${PW_E2E_WORKSPACE}/bin/antigravity"
 export Runner__Role=test-subject
+# AGT-4727: the brief check would call the fake CLI on every Ready entry; specs
+# that need it enable it explicitly.
+export BriefCheck__Enabled="${BriefCheck__Enabled:-false}"
 # Enabling the batch gate requires a remote gate host (AGT-3708). The .invalid
 # host never resolves, so no gate leaves the isolated stack.
 export RemoteGate__SshHost=gate-e2e.invalid
@@ -171,7 +174,7 @@ case "${PW_E2E_PROFILE:-standard}" in
   # networked-https-demo: the networked-https stack seeded with the demo
   # cards, so role-scoped card reads (AGT-3669) meet real Ready and Human
   # Review cards.
-  demo|owner-day|public-demo|networked-https-demo)
+  demo|owner-day|public-demo|networked-https-demo|team-editor)
     if [[ "${PW_E2E_PROFILE}" == owner-day ]]; then
       # The seeded ledger is a frozen owner scene. Suppress the pilot's repair
       # and flight loop so it cannot change the red phase or contact a host.
@@ -201,10 +204,16 @@ case "${PW_E2E_PROFILE:-standard}" in
       # production public-demo rate limit remains unchanged.
       export Security__PublicDemoEdge__RateLimit__PermitLimit=2000
     fi
-    if [[ "${PW_E2E_PROFILE}" == networked-https-demo ]]; then
+    if [[ "${PW_E2E_PROFILE}" == networked-https-demo || "${PW_E2E_PROFILE}" == team-editor ]]; then
       export Security__Profile=networked
       export Security__TrustedProxyAddresses=127.0.0.1
       export Security__BootstrapCode="${PW_E2E_WORKSPACE##*/}-owner-code"
+    fi
+    if [[ "${PW_E2E_PROFILE}" == team-editor ]]; then
+      export DOTNET_ENVIRONMENT=Testing ASPNETCORE_ENVIRONMENT=Testing
+      export Hiring__LocalTrialEndpoint="http://127.0.0.1:${PW_E2E_HIRING_PROVIDER_PORT:?}/responses"
+      source "${REPO_ROOT}/scripts/networked-https-e2e-key.sh"
+      e2e_networked_https_key_prepare
     fi
     ;;
   first-run)

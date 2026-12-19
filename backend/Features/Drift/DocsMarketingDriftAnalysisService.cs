@@ -1,6 +1,5 @@
+using AgentStudio.Reports;
 using System.Text;
-using System.Text.Json;
-using System.Text.RegularExpressions;
 using AgentStudio.Prompts;
 
 namespace AgentStudio.Drift;
@@ -40,10 +39,10 @@ namespace AgentStudio.Drift;
 /// than a crash.
 /// </para>
 /// </remarks>
-public sealed class DocsMarketingDriftAnalysisService
+public sealed class DocsMarketingDriftAnalysisService()
+    : DriftAnalysisService<DocsMarketingDriftScope>(DocsMarketingDriftAnalysisService.Topic, DriftDimensionType.Documentation,
+        "Agent reply was empty; no structured docs / marketing drift analysis available.")
 {
-    public const int CurrentSchemaVersion = 1;
-
     /// <summary>Topic slug used to label the report and tag follow-ups.</summary>
     public const string Topic = "docs-marketing-drift";
 
@@ -52,9 +51,6 @@ public sealed class DocsMarketingDriftAnalysisService
 
     /// <summary>How many recent completed jobs to surface.</summary>
     public const int RecentCompletedLimit = 8;
-
-    /// <summary>How many recent reports to surface as evidence pointers.</summary>
-    public const int RecentReportLimit = 5;
 
     /// <summary>How many marketing docs to surface in the prompt (cap so a
     /// large external repository does not flood the rendered prompt).</summary>
@@ -75,17 +71,6 @@ public sealed class DocsMarketingDriftAnalysisService
 
     /// <summary>Lane sampled for recently shipped evidence.</summary>
     public const string RecentCompletedLane = TaskStates.Completed;
-
-    private static readonly Regex JsonFenceRegex = new(
-        @"```\s*json\s*\r?\n(?<body>[\s\S]*?)```",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase);
-
-    private static readonly JsonSerializerOptions ParseOptions = new(JsonSerializerDefaults.Web)
-    {
-        PropertyNameCaseInsensitive = true,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-    };
 
     /// <summary>Walks the canonical doc set, the mockup folders, the current
     /// queue, the recent-completed lane, and (when configured) the external
@@ -108,22 +93,20 @@ public sealed class DocsMarketingDriftAnalysisService
         string projectRoot,
         string repoRoot,
         string? marketingRepoRoot = null,
-        DriftReportStore? driftStore = null,
-        AnalysisReportStore? analysisStore = null,
+        ReportStore<DriftReport>? driftStore = null,
+        ReportStore<AnalysisReport>? analysisStore = null,
         string? workspaceRoot = null,
         DateTime? now = null)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(project);
-        ArgumentException.ThrowIfNullOrWhiteSpace(projectRoot);
-        ArgumentException.ThrowIfNullOrWhiteSpace(repoRoot);
+        ValidateScopeRoots(project, projectRoot, repoRoot);
 
         var canonicalDocs = BuildCanonicalDocList(repoRoot);
         var mockupDocs = BuildMockupDocList(repoRoot);
         var queueJobs = BuildQueueJobs(projectRoot);
-        var recentCompleted = BuildRecentCompleted(projectRoot);
+        var recentCompleted = ReadRecentTasks(projectRoot, new[] { RecentCompletedLane }, RecentCompletedLimit);
         var marketing = BuildMarketingScope(marketingRepoRoot);
-        var recentDrift = LookupRecentDriftReports(driftStore, workspaceRoot, project);
-        var recentAnalysis = LookupRecentAnalysisReports(analysisStore, workspaceRoot, project);
+        var recentDrift = LookupRecentReports(driftStore, workspaceRoot, project, static _ => "drift");
+        var recentAnalysis = LookupRecentReports(analysisStore, workspaceRoot, project, static report => report.Topic);
 
         return new DocsMarketingDriftScope
         {
@@ -141,225 +124,15 @@ public sealed class DocsMarketingDriftAnalysisService
         };
     }
 
-    /// <summary>Renders the prompt template with the assembled scope.</summary>
-    public string BuildPrompt(DocsMarketingDriftScope scope, string template)
+    protected override void AddPromptValues(DocsMarketingDriftScope scope, Dictionary<string, string?> values)
     {
-        ArgumentNullException.ThrowIfNull(scope);
-        ArgumentException.ThrowIfNullOrWhiteSpace(template);
-
-        var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
-        {
-            ["project"] = scope.Project,
-            ["captured_at"] = scope.CapturedAt.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ"),
-            ["repo_root"] = scope.RepoRoot,
-            ["project_root"] = scope.ProjectRoot,
-            ["canonical_docs"] = RenderRefList(scope.CanonicalDocs),
-            ["mockup_docs"] = RenderRefList(scope.MockupDocs),
-            ["queue_jobs"] = RenderQueueJobs(scope.QueueJobs),
-            ["recent_completed"] = RenderRecentTasks(scope.RecentCompleted),
-            ["marketing_status"] = RenderMarketingStatus(scope.Marketing),
-            ["marketing_docs"] = RenderMarketingDocs(scope.Marketing),
-            ["recent_drift_reports"] = RenderReportPointers(scope.RecentDriftReports),
-            ["recent_analysis_reports"] = RenderReportPointers(scope.RecentAnalysisReports),
-        };
-
-        return Regex.Replace(template, @"\{\{\s*(?<key>[A-Za-z0-9_]+)\s*\}\}", m =>
-        {
-            var key = m.Groups["key"].Value.Trim();
-            return values.TryGetValue(key, out var v) ? v ?? string.Empty : m.Value;
-        });
+        values["canonical_docs"] = RenderRefList(scope.CanonicalDocs);
+        values["mockup_docs"] = RenderRefList(scope.MockupDocs);
+        values["queue_jobs"] = RenderQueueJobs(scope.QueueJobs);
+        values["recent_completed"] = RenderTasks(scope.RecentCompleted, "(no recent completed tasks)");
+        values["marketing_status"] = RenderMarketingStatus(scope.Marketing);
+        values["marketing_docs"] = RenderMarketingDocs(scope.Marketing);
     }
-
-    /// <summary>Extracts a JSON sidecar from a free-form agent reply. Returns
-    /// the parse state, the typed dimensions, the verdict, and any parser
-    /// error. A failed parse never hides the Markdown body.</summary>
-    public DocsMarketingDriftParseResult TryParseAgentResponse(string? rawText)
-    {
-        if (string.IsNullOrWhiteSpace(rawText))
-        {
-            return new DocsMarketingDriftParseResult(
-                Status: DocsMarketingDriftParseStatus.Unstructured,
-                ScoreBand: DriftScoreBand.Unknown,
-                OverallScore: 0,
-                Summary: "Agent reply was empty; no structured docs / marketing drift analysis available.",
-                Dimensions: null,
-                FollowUps: null,
-                ParseError: null);
-        }
-
-        var match = JsonFenceRegex.Match(rawText);
-        if (!match.Success)
-        {
-            return new DocsMarketingDriftParseResult(
-                Status: DocsMarketingDriftParseStatus.Unstructured,
-                ScoreBand: DriftScoreBand.Unknown,
-                OverallScore: 0,
-                Summary: ExtractFirstHeadingOrLine(rawText)
-                    ?? "Agent reply contained no structured JSON sidecar.",
-                Dimensions: null,
-                FollowUps: null,
-                ParseError: null);
-        }
-
-        var jsonBody = match.Groups["body"].Value;
-        try
-        {
-            var dto = JsonSerializer.Deserialize<DocsMarketingDriftJsonDto>(jsonBody, ParseOptions);
-            if (dto is null)
-            {
-                return Malformed("JSON sidecar parsed to null.", rawText);
-            }
-            if (string.IsNullOrWhiteSpace(dto.Verdict))
-            {
-                return Malformed("JSON sidecar missing required field 'verdict'.", rawText);
-            }
-            var band = ParseScoreBand(dto.ScoreBand);
-            if (band is null)
-            {
-                return Malformed(
-                    $"scoreBand must be one of Healthy|Watch|Warn|Critical|Unknown (was '{dto.ScoreBand}').",
-                    rawText);
-            }
-            var overall = dto.OverallScore;
-            if (overall is < 0 or > 100)
-            {
-                return Malformed($"overallScore must be 0..100 (was {overall}).", rawText);
-            }
-
-            // Dimensions are optional in the agent's reply - a "no findings"
-            // verdict can omit the array entirely. BuildReport synthesises a
-            // single Documentation entry so the resulting record is still
-            // schema-valid (dimensions: minItems=1).
-            var dims = ParseDimensions(dto.Dimensions);
-
-            var followUps = (dto.FollowUpTaskSuggestions ?? Array.Empty<DocsMarketingDriftFollowUpDto>())
-                .Select(s => new DriftFollowUpSuggestion(
-                    Title: (s.Title ?? string.Empty).Trim(),
-                    Summary: (s.Summary ?? string.Empty).Trim(),
-                    Priority: ParseFollowUpPriority(s.Priority) ?? DriftFollowUpPriority.Normal,
-                    RelatedDimension: ParseDimensionType(s.RelatedDimension)))
-                .Where(s => !string.IsNullOrWhiteSpace(s.Title))
-                .ToArray();
-
-            return new DocsMarketingDriftParseResult(
-                Status: DocsMarketingDriftParseStatus.Structured,
-                ScoreBand: band.Value,
-                OverallScore: overall,
-                Summary: dto.Verdict.Trim(),
-                Dimensions: dims,
-                FollowUps: followUps,
-                ParseError: null);
-        }
-        catch (JsonException ex)
-        {
-            return Malformed($"JSON sidecar failed to parse: {ex.Message}", rawText);
-        }
-        catch (Exception ex)
-        {
-            return Malformed($"JSON sidecar failed validation: {ex.Message}", rawText);
-        }
-    }
-
-    /// <summary>Composes the typed <see cref="DriftReport"/> for one run.</summary>
-    public DriftReport BuildReport(
-        DocsMarketingDriftScope scope,
-        DocsMarketingDriftParseResult parse,
-        string reportId,
-        DateTime createdAt,
-        DriftReportTrigger trigger = DriftReportTrigger.Manual)
-    {
-        ArgumentNullException.ThrowIfNull(scope);
-        ArgumentNullException.ThrowIfNull(parse);
-        ArgumentException.ThrowIfNullOrWhiteSpace(reportId);
-
-        var sourceRefs = BuildSourceRefs(scope);
-
-        IReadOnlyList<DriftDimension> dimensions;
-        DriftScoreBand band;
-        int overall;
-
-        if (parse.Status == DocsMarketingDriftParseStatus.Structured)
-        {
-            dimensions = (parse.Dimensions is { Count: > 0 })
-                ? parse.Dimensions
-                : new[]
-                {
-                    new DriftDimension(
-                        Type: DriftDimensionType.Documentation,
-                        Score: 100,
-                        Severity: DriftSeverity.Info,
-                        Confidence: 0.5,
-                        SourceCoverage: 0.5,
-                        Status: DriftFindingStatus.New,
-                        Summary: "No drift findings reported; agent verdict is healthy.",
-                        EvidenceRefs: BuildEvidenceRefSnapshot(scope),
-                        RecommendedActions: Array.Empty<string>()),
-                };
-            band = parse.ScoreBand;
-            overall = parse.OverallScore;
-        }
-        else
-        {
-            dimensions = new[]
-            {
-                new DriftDimension(
-                    Type: DriftDimensionType.Documentation,
-                    Score: 0,
-                    Severity: DriftSeverity.Info,
-                    Confidence: 0,
-                    SourceCoverage: 0,
-                    Status: DriftFindingStatus.New,
-                    Summary: parse.Status == DocsMarketingDriftParseStatus.MalformedJson
-                        ? $"Agent JSON sidecar failed to parse; Markdown body remains the durable artifact. Reason: {parse.ParseError}"
-                        : "No agent narrative supplied; evidence-only scope assembled.",
-                    EvidenceRefs: BuildEvidenceRefSnapshot(scope),
-                    RecommendedActions: new[]
-                    {
-                        "Run the embedded prompt against a CLI agent and POST the reply back.",
-                    }),
-            };
-            band = DriftScoreBand.Unknown;
-            overall = 0;
-        }
-
-        var followUps = parse.FollowUps ?? Array.Empty<DriftFollowUpSuggestion>();
-
-        var parseStatus = parse.Status switch
-        {
-            DocsMarketingDriftParseStatus.Structured => DriftReportParseStatus.Structured,
-            DocsMarketingDriftParseStatus.MalformedJson => DriftReportParseStatus.MalformedJson,
-            _ => DriftReportParseStatus.Unstructured,
-        };
-
-        var report = new DriftReport(
-            ReportId: reportId,
-            Project: scope.Project,
-            CreatedAt: createdAt,
-            Trigger: trigger,
-            Scope: new DriftReportScope(
-                Kind: DriftReportScopeKind.Project,
-                SourceRefs: sourceRefs),
-            OverallScore: overall,
-            ScoreBand: band,
-            Dimensions: dimensions,
-            Summary: parse.Summary,
-            FollowUpTaskSuggestions: followUps,
-            SchemaVersion: CurrentSchemaVersion,
-            Producer: new DriftReportProducer(MapProducerKind(trigger), Agent: Topic),
-            ParseStatus: parseStatus,
-            ParseError: parse.ParseError);
-
-        return report;
-    }
-
-    private static DriftReportProducerKind MapProducerKind(DriftReportTrigger trigger) => trigger switch
-    {
-        DriftReportTrigger.Scheduled => DriftReportProducerKind.Scheduled,
-        DriftReportTrigger.MetaCycle => DriftReportProducerKind.MetaCycle,
-        DriftReportTrigger.SupportingAgent => DriftReportProducerKind.SupportingAgent,
-        DriftReportTrigger.ExternalMonitor => DriftReportProducerKind.ExternalMonitor,
-        _ => DriftReportProducerKind.Manual,
-    };
 
     // ------------------------------------------------------------------
     // Scope assembly
@@ -425,9 +198,9 @@ public sealed class DocsMarketingDriftAnalysisService
         return entries;
     }
 
-    private static IReadOnlyList<TaskRef> BuildQueueJobs(string projectRoot)
+    private static IReadOnlyList<DriftTaskRef> BuildQueueJobs(string projectRoot)
     {
-        var jobs = new List<TaskRef>();
+        var jobs = new List<DriftTaskRef>();
         foreach (var lane in QueueLanes)
         {
             var laneDir = Path.Combine(projectRoot, lane);
@@ -437,62 +210,13 @@ public sealed class DocsMarketingDriftAnalysisService
             foreach (var dir in Directory.EnumerateDirectories(laneDir).OrderBy(d => d, StringComparer.Ordinal))
             {
                 if (countInLane >= QueueJobsPerLaneLimit) break;
-                var entry = ReadJobRef(dir, lane);
+                var entry = ReadTaskRef(dir, lane);
                 if (entry is null) continue;
                 jobs.Add(entry);
                 countInLane++;
             }
         }
         return jobs;
-    }
-
-    private static IReadOnlyList<TaskRef> BuildRecentCompleted(string projectRoot)
-    {
-        var laneDir = Path.Combine(projectRoot, RecentCompletedLane);
-        if (!Directory.Exists(laneDir)) return Array.Empty<TaskRef>();
-
-        var entries = new List<TaskRef>();
-        foreach (var dir in Directory.EnumerateDirectories(laneDir))
-        {
-            var entry = ReadJobRef(dir, RecentCompletedLane);
-            if (entry is null) continue;
-            entries.Add(entry);
-        }
-        return entries
-            .OrderByDescending(t => t.LastWriteUtc ?? DateTime.MinValue)
-            .Take(RecentCompletedLimit)
-            .ToArray();
-    }
-
-    private static TaskRef? ReadJobRef(string dir, string lane)
-    {
-        var jobJson = Path.Combine(dir, "task.json");
-        if (!File.Exists(jobJson)) return null;
-
-        var id = Path.GetFileName(dir);
-        var title = id;
-        DateTime? touched = null;
-        try
-        {
-            var text = File.ReadAllText(jobJson);
-            using var doc = JsonDocument.Parse(text);
-            var root = doc.RootElement;
-            if (root.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String)
-                id = idEl.GetString() ?? id;
-            if (root.TryGetProperty("title", out var titleEl) && titleEl.ValueKind == JsonValueKind.String)
-                title = titleEl.GetString() ?? id;
-        }
-        catch (JsonException __ex)
-        {
-            SilentCatch.Note(__ex, "DocsMarketingDriftAnalysisService: Malformed task.json - still surface the slug as evidence so the");
-            // Malformed task.json - still surface the slug as evidence so the
-            // drift report can flag the queue dirty.
-        }
-
-        try { touched = Directory.GetLastWriteTimeUtc(dir); }
-        catch (Exception __ex) { SilentCatch.Note(__ex, "DocsMarketingDriftAnalysisService: best-effort"); /* best-effort */ }
-
-        return new TaskRef(id, title, lane, touched);
     }
 
     private static MarketingScope BuildMarketingScope(string? marketingRepoRoot)
@@ -561,42 +285,7 @@ public sealed class DocsMarketingDriftAnalysisService
                 : null);
     }
 
-    private static IReadOnlyList<ReportPointer> LookupRecentDriftReports(
-        DriftReportStore? store, string? workspaceRoot, string project)
-    {
-        if (store is null || string.IsNullOrWhiteSpace(workspaceRoot)) return Array.Empty<ReportPointer>();
-        return store.Snapshot(workspaceRoot, project)
-            .OrderByDescending(r => r.CreatedAt)
-            .Take(RecentReportLimit)
-            .Select(r => new ReportPointer(
-                ReportId: r.ReportId,
-                Topic: "drift",
-                CreatedAt: r.CreatedAt.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")))
-            .ToArray();
-    }
-
-    private static IReadOnlyList<ReportPointer> LookupRecentAnalysisReports(
-        AnalysisReportStore? store, string? workspaceRoot, string project)
-    {
-        if (store is null || string.IsNullOrWhiteSpace(workspaceRoot)) return Array.Empty<ReportPointer>();
-        return store.Snapshot(workspaceRoot, project)
-            .OrderByDescending(r => r.CreatedAt)
-            .Take(RecentReportLimit)
-            .Select(r => new ReportPointer(
-                ReportId: r.ReportId,
-                Topic: r.Topic,
-                CreatedAt: r.CreatedAt.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")))
-            .ToArray();
-    }
-
-    private static void AddIfExists(List<DriftRef> docs, string repoRoot, string relativePath, string label)
-    {
-        var full = Path.Combine(repoRoot, relativePath.Replace('/', Path.DirectorySeparatorChar));
-        if (File.Exists(full))
-            docs.Add(new DriftRef(relativePath, label));
-    }
-
-    private static IReadOnlyList<string> BuildSourceRefs(DocsMarketingDriftScope scope)
+    protected override IReadOnlyList<string> BuildSourceRefs(DocsMarketingDriftScope scope)
     {
         var refs = new List<string>(capacity: 64);
         foreach (var d in scope.CanonicalDocs) refs.Add(d.Path);
@@ -620,7 +309,7 @@ public sealed class DocsMarketingDriftAnalysisService
         return refs;
     }
 
-    private static IReadOnlyList<string> BuildEvidenceRefSnapshot(DocsMarketingDriftScope scope)
+    protected override IReadOnlyList<string> BuildEvidenceRefSnapshot(DocsMarketingDriftScope scope)
     {
         var refs = new List<string>(capacity: 8);
         if (scope.CanonicalDocs.Count > 0) refs.Add(scope.CanonicalDocs[0].Path);
@@ -634,32 +323,11 @@ public sealed class DocsMarketingDriftAnalysisService
     // Rendering
     // ------------------------------------------------------------------
 
-    private static string RenderRefList(IReadOnlyList<DriftRef> refs)
-    {
-        if (refs.Count == 0) return "(none found)";
-        var sb = new StringBuilder();
-        foreach (var r in refs)
-            sb.Append("- `").Append(r.Path).Append("` - ").AppendLf(r.Label);
-        return sb.ToString().TrimEnd();
-    }
-
-    private static string RenderQueueJobs(IReadOnlyList<TaskRef> jobs)
+    private static string RenderQueueJobs(IReadOnlyList<DriftTaskRef> jobs)
     {
         if (jobs.Count == 0) return "(no queued jobs)";
         var sb = new StringBuilder();
         foreach (var t in jobs)
-        {
-            sb.Append("- `").Append(t.Lane).Append('/').Append(t.JobId).Append("` - ")
-                .AppendLf(t.Title);
-        }
-        return sb.ToString().TrimEnd();
-    }
-
-    private static string RenderRecentTasks(IReadOnlyList<TaskRef> tasks)
-    {
-        if (tasks.Count == 0) return "(no recent completed tasks)";
-        var sb = new StringBuilder();
-        foreach (var t in tasks)
         {
             sb.Append("- `").Append(t.Lane).Append('/').Append(t.JobId).Append("` - ")
                 .AppendLf(t.Title);
@@ -688,127 +356,6 @@ public sealed class DocsMarketingDriftAnalysisService
         return sb.ToString().TrimEnd();
     }
 
-    private static string RenderReportPointers(IReadOnlyList<ReportPointer> reports)
-    {
-        if (reports.Count == 0) return "(none)";
-        var sb = new StringBuilder();
-        foreach (var r in reports)
-            sb.Append("- `").Append(r.ReportId).Append("` _(").Append(r.Topic).Append(", ").Append(r.CreatedAt).AppendLf(")_");
-        return sb.ToString().TrimEnd();
-    }
-
-    // ------------------------------------------------------------------
-    // Parsing helpers
-    // ------------------------------------------------------------------
-
-    private static DocsMarketingDriftParseResult Malformed(string error, string rawText)
-        => new(
-            Status: DocsMarketingDriftParseStatus.MalformedJson,
-            ScoreBand: DriftScoreBand.Unknown,
-            OverallScore: 0,
-            Summary: ExtractFirstHeadingOrLine(rawText)
-                ?? "Agent reply contained an unparseable JSON sidecar; Markdown body remains the durable artifact.",
-            Dimensions: null,
-            FollowUps: null,
-            ParseError: error);
-
-    private static string? ExtractFirstHeadingOrLine(string text)
-    {
-        if (string.IsNullOrWhiteSpace(text)) return null;
-        foreach (var raw in text.Split('\n'))
-        {
-            var line = raw.Trim();
-            if (line.Length == 0) continue;
-            if (line.StartsWith("```", StringComparison.Ordinal)) continue;
-            if (line.StartsWith("#", StringComparison.Ordinal))
-                return line.TrimStart('#').Trim();
-            return line.Length > 200 ? line[..200] + "..." : line;
-        }
-        return null;
-    }
-
-    private static IReadOnlyList<DriftDimension>? ParseDimensions(DocsMarketingDriftDimensionDto[]? raw)
-    {
-        if (raw is null || raw.Length == 0) return null;
-        var dims = new List<DriftDimension>(raw.Length);
-        foreach (var d in raw)
-        {
-            var type = ParseDimensionType(d.Type)
-                ?? throw new JsonException(
-                    $"dimension.type must be one of the schema's drift dimensions (was '{d.Type}').");
-            var severity = ParseSeverity(d.Severity)
-                ?? throw new JsonException(
-                    $"dimension.severity must be Info|Warn|High|Critical (was '{d.Severity}').");
-            var status = ParseFindingStatus(d.Status)
-                ?? throw new JsonException(
-                    $"dimension.status must be New|Accepted|Ignored|Tracked|Resolved (was '{d.Status}').");
-            if (d.Score is < 0 or > 100)
-                throw new JsonException($"dimension.score must be 0..100 (was {d.Score}).");
-            if (d.Confidence is < 0 or > 1)
-                throw new JsonException($"dimension.confidence must be 0..1 (was {d.Confidence}).");
-            if (d.SourceCoverage is < 0 or > 1)
-                throw new JsonException($"dimension.sourceCoverage must be 0..1 (was {d.SourceCoverage}).");
-            if (string.IsNullOrWhiteSpace(d.Summary))
-                throw new JsonException($"dimension.summary required for {type}.");
-
-            dims.Add(new DriftDimension(
-                Type: type,
-                Score: d.Score,
-                Severity: severity,
-                Confidence: d.Confidence,
-                SourceCoverage: d.SourceCoverage,
-                Status: status,
-                Summary: d.Summary.Trim(),
-                EvidenceRefs: (d.EvidenceRefs ?? Array.Empty<string>())
-                    .Where(r => !string.IsNullOrWhiteSpace(r))
-                    .Select(r => r.Trim()).ToArray(),
-                RecommendedActions: (d.RecommendedActions ?? Array.Empty<string>())
-                    .Where(a => !string.IsNullOrWhiteSpace(a))
-                    .Select(a => a.Trim()).ToArray()));
-        }
-        return dims;
-    }
-
-    private static DriftSeverity? ParseSeverity(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return DriftSeverity.Info;
-        return Enum.TryParse<DriftSeverity>(raw.Trim(), ignoreCase: true, out var v) ? v : null;
-    }
-
-    private static DriftFindingStatus? ParseFindingStatus(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return DriftFindingStatus.New;
-        return Enum.TryParse<DriftFindingStatus>(raw.Trim(), ignoreCase: true, out var v) ? v : null;
-    }
-
-    private static DriftDimensionType? ParseDimensionType(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return null;
-        return Enum.TryParse<DriftDimensionType>(raw.Trim(), ignoreCase: true, out var v) ? v : null;
-    }
-
-    private static DriftScoreBand? ParseScoreBand(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return DriftScoreBand.Unknown;
-        return Enum.TryParse<DriftScoreBand>(raw.Trim(), ignoreCase: true, out var v) ? v : null;
-    }
-
-    private static DriftFollowUpPriority? ParseFollowUpPriority(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return DriftFollowUpPriority.Normal;
-        return Enum.TryParse<DriftFollowUpPriority>(raw.Trim(), ignoreCase: true, out var v) ? v : null;
-    }
-
-    // ------------------------------------------------------------------
-    // Records used by SelectScope / BuildPrompt
-    // ------------------------------------------------------------------
-
-    public sealed record DriftRef(string Path, string Label);
-
-    public sealed record TaskRef(string JobId, string Title, string Lane, DateTime? LastWriteUtc);
-
-    public sealed record ReportPointer(string ReportId, string Topic, string CreatedAt);
-
     /// <summary>Snapshot of the (optional) external marketing repository.
     /// <see cref="Configured"/> distinguishes "no path supplied" from
     /// <see cref="Exists"/> "path supplied but missing on disk" so the
@@ -820,72 +367,17 @@ public sealed class DocsMarketingDriftAnalysisService
         string? Root,
         IReadOnlyList<DriftRef> Docs,
         string? Note);
-
-    // ------------------------------------------------------------------
-    // DTOs the JSON sidecar deserialises into
-    // ------------------------------------------------------------------
-
-    private sealed record DocsMarketingDriftJsonDto
-    {
-        public string? Verdict { get; init; }
-        public string? ScoreBand { get; init; }
-        public int OverallScore { get; init; }
-        public DocsMarketingDriftDimensionDto[]? Dimensions { get; init; }
-        public DocsMarketingDriftFollowUpDto[]? FollowUpTaskSuggestions { get; init; }
-    }
-
-    private sealed record DocsMarketingDriftDimensionDto
-    {
-        public string? Type { get; init; }
-        public int Score { get; init; }
-        public string? Severity { get; init; }
-        public double Confidence { get; init; }
-        public double SourceCoverage { get; init; }
-        public string? Status { get; init; }
-        public string? Summary { get; init; }
-        public string[]? EvidenceRefs { get; init; }
-        public string[]? RecommendedActions { get; init; }
-    }
-
-    private sealed record DocsMarketingDriftFollowUpDto
-    {
-        public string? Title { get; init; }
-        public string? Summary { get; init; }
-        public string? Priority { get; init; }
-        public string? RelatedDimension { get; init; }
-    }
 }
+
 
 /// <summary>Snapshot of the canonical doc + mockup + queue + recent-completed +
 /// optional-marketing evidence the action gathered before talking to the
 /// agent.</summary>
-public sealed class DocsMarketingDriftScope
+public sealed class DocsMarketingDriftScope : DriftAnalysisScope
 {
-    public required string Project { get; init; }
-    public required string ProjectRoot { get; init; }
-    public required string RepoRoot { get; init; }
-    public required IReadOnlyList<DocsMarketingDriftAnalysisService.DriftRef> CanonicalDocs { get; init; }
-    public required IReadOnlyList<DocsMarketingDriftAnalysisService.DriftRef> MockupDocs { get; init; }
-    public required IReadOnlyList<DocsMarketingDriftAnalysisService.TaskRef> QueueJobs { get; init; }
-    public required IReadOnlyList<DocsMarketingDriftAnalysisService.TaskRef> RecentCompleted { get; init; }
+    public required IReadOnlyList<DriftRef> CanonicalDocs { get; init; }
+    public required IReadOnlyList<DriftRef> MockupDocs { get; init; }
+    public required IReadOnlyList<DriftTaskRef> QueueJobs { get; init; }
+    public required IReadOnlyList<DriftTaskRef> RecentCompleted { get; init; }
     public required DocsMarketingDriftAnalysisService.MarketingScope Marketing { get; init; }
-    public required IReadOnlyList<DocsMarketingDriftAnalysisService.ReportPointer> RecentDriftReports { get; init; }
-    public required IReadOnlyList<DocsMarketingDriftAnalysisService.ReportPointer> RecentAnalysisReports { get; init; }
-    public required DateTime CapturedAt { get; init; }
 }
-
-public enum DocsMarketingDriftParseStatus
-{
-    Structured,
-    Unstructured,
-    MalformedJson,
-}
-
-public sealed record DocsMarketingDriftParseResult(
-    DocsMarketingDriftParseStatus Status,
-    DriftScoreBand ScoreBand,
-    int OverallScore,
-    string Summary,
-    IReadOnlyList<DriftDimension>? Dimensions,
-    IReadOnlyList<DriftFollowUpSuggestion>? FollowUps,
-    string? ParseError);

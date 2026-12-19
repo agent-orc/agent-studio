@@ -1,7 +1,8 @@
+import { DecisionRecordsService } from '../../../../services/decision-records.service';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
-import { TestBed } from '@angular/core/testing';
+import { type ComponentFixture, TestBed } from '@angular/core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { EMPTY, of } from 'rxjs';
 import type { WorkbenchDocument } from '../../../../models/project-docs.model';
@@ -17,7 +18,7 @@ import { JobsHubClient } from '../../../../services/jobs-hub-client.service';
 import { TaskService } from '../../../../services/task.service';
 import { TaskReferenceNavigationService } from '../../../../services/task-reference-navigation.service';
 import { NotificationService } from '@studio/ui/services/notification.service';
-import { WorkbenchDecisionDraftStore } from '../../state/workbench-decision-draft.store';
+import { WorkbenchDecisionDraftStore } from '../../../dossier-reader';
 import { WorkbenchViewerComponent } from './workbench-viewer.component';
 import { DossierAnchorRequestService } from '../../../../services/dossier-anchor-request.service';
 import { preserveOwnProperty } from '../../../../../testing/preserve-own-property';
@@ -45,9 +46,34 @@ const DOCUMENT: WorkbenchDocument = {
   fingerprint: null,
 };
 
+/**
+ * Answer the independent product-state and graph reads so `verify()`
+ * still checks that there are no outstanding requests.
+ */
+function answerDocumentContext(http: HttpTestingController, fixture: ComponentFixture<WorkbenchViewerComponent>) {
+  const request = http.expectOne(candidate => candidate.url === '/api/product-state');
+  expect([request.request.params.get('project'), request.request.params.get('documents')])
+    .toEqual(['Demo', DOCUMENT.workbench.id]);
+  request.flush({
+    project: 'Demo', availability: 'complete', detail: null, computedAtUtc: '2026-12-08T09:00:00Z',
+    branch: 'develop', tip: 'a'.repeat(40), environments: [], releases: [], cards: [], paths: [],
+    documents: [{ subject: DOCUMENT.workbench.id, kind: 'document', state: 'on-develop', release: null,
+      changedAfterRelease: false, environments: [], plannedNotDeployed: [] }],
+  });
+  fixture.detectChanges();
+  expect(fixture.nativeElement.querySelector('[data-testid="workbench-viewer-product-state"]')?.textContent?.trim())
+    .toBe('On develop');
+  for (const graph of http.match(candidate => candidate.url === '/api/projects/Demo/focus-graph')) {
+    expect(graph.request.params.get('focus')).toBe(`document:${DOCUMENT.workbench.id}`);
+    expect(graph.request.params.get('depth')).toBe('1');
+    if (!graph.cancelled) graph.flush({ project: 'Demo', nodes: [], edges: [], lineage: [] });
+  }
+}
+
 describe('WorkbenchViewerComponent', () => {
   preserveOwnProperty(navigator, 'clipboard');
   beforeEach(() => {
+    vi.spyOn(DecisionRecordsService.prototype, 'citing').mockReturnValue(of([]));
     sessionStorage.clear();
     localStorage.removeItem('atp.workbench-decision-drafts.v1');
     TestBed.overrideProvider(TaskReferenceNavigationService,
@@ -131,6 +157,47 @@ describe('WorkbenchViewerComponent', () => {
       legacyTaskKeys: [],
       items: [],
     }));
+  });
+
+  it('renders an index.md entrypoint with the wiki Markdown renderer instead of the frame (AGT-4761)', async () => {
+    await TestBed.configureTestingModule({
+      imports: [WorkbenchViewerComponent],
+      providers: [
+        provideZonelessChangeDetection(),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: TaskService, useValue: { getReferenceStatuses: () => of([]), getCliModelCatalog: () => of({ models: [], source: 'test' }), refresh: vi.fn() } },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(WorkbenchViewerComponent);
+    fixture.componentRef.setInput('projectName', 'Demo');
+    fixture.componentRef.setInput('workbenchId', 'retry-budget');
+    const opened = vi.fn();
+    fixture.componentInstance.openWiki.subscribe(opened);
+    fixture.detectChanges();
+    const markdown: WorkbenchDocument = {
+      ...DOCUMENT,
+      workbench: {
+        ...DOCUMENT.workbench, id: 'retry-budget', key: 'DEM-W9', status: 'draft', kind: 'decision',
+        entryPath: 'docs/retry-budget/index.md', entryFormat: 'markdown',
+      },
+      html: '# Retry budget\n\nSee [the guide](../guide/index.md).\n',
+    };
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne('/api/projects/Demo/workbenches/retry-budget').flush(markdown);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    http.match('/api/projects/Demo/workbenches/DEM-W9/references').forEach(request => request.flush({
+      projectName: 'Demo', workbenchKey: 'DEM-W9', workbenchId: 'retry-budget', legacyTaskKeys: [], items: [],
+    }));
+
+    const host = fixture.nativeElement as HTMLElement;
+    expect(host.querySelector('[data-testid="workbench-viewer-frame"]')).toBeNull();
+    const rendered = host.querySelector('[data-testid="workbench-viewer-markdown"]') as HTMLElement;
+    expect(rendered.querySelector('h1')?.textContent).toContain('Retry budget');
+    const link = rendered.querySelector('a') as HTMLAnchorElement;
+    link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    expect(opened).toHaveBeenCalledWith({ relPath: 'guide/index.md', reuse: 'replace-current' });
   });
 
   it('scrolls to the anchor a decision link asked for once the frame reports it (AGT-4756)', async () => {
@@ -372,6 +439,7 @@ describe('WorkbenchViewerComponent', () => {
     expect(fixture.componentInstance.document()?.workbench.summary).toBe(
       'Updated through the live viewer path.',
     );
+    answerDocumentContext(http, fixture);
     http.verify();
   });
 
@@ -427,6 +495,7 @@ describe('WorkbenchViewerComponent', () => {
     expect(fixture.nativeElement.querySelector('[data-testid="workbench-documentation-confirm"]')).toBeNull();
     expect(fixture.nativeElement.querySelector('[data-testid="workbench-documentation-blocked"]')?.textContent)
       .toContain('Still open: AGT-3');
+    answerDocumentContext(http, fixture);
     http.verify();
   });
 
@@ -592,6 +661,7 @@ describe('WorkbenchViewerComponent', () => {
 
     expect(fixture.nativeElement.querySelector('[data-testid="workbench-documentation-ready"]')).toBeNull();
     expect(fixture.nativeElement.querySelector('.decision-panel__stage')?.textContent).toContain('Documented');
+    answerDocumentContext(http, fixture);
     http.verify();
   });
 

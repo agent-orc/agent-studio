@@ -1,0 +1,22 @@
+@use '../team-editor-controls' as controls;
+
+:host { display: block; min-width: 0; }
+
+.naming {
+  @include controls.fields;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--studio-spacing-2);
+
+  label { min-width: 0; }
+
+  .names { flex: 1 1 16rem; }
+
+  textarea { width: 100%; }
+
+  small {
+    flex-basis: 100%;
+    color: var(--studio-text-secondary);
+  }
+}

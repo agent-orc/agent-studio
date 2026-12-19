@@ -379,6 +379,7 @@ public sealed class EnvironmentHealthServiceTests : IDisposable
         Assert.Contains("Deployed: 2026-10-19 07:30 UTC", prompt);
         Assert.Contains("Release cards: CARD-1, CARD-2", prompt);
         Assert.Contains("Restart count: 4", prompt);
+        CardBriefAssert.HasSummaryAndSections(card);
         Assert.Contains("process crashed", prompt);
         Assert.DoesNotContain(credential, prompt);
         Assert.Contains("#/projects/PROJ-002/deploy?view=operations&environmentId=stage&since=", prompt);
@@ -417,6 +418,7 @@ public sealed class EnvironmentHealthServiceTests : IDisposable
 
         var card = Assert.Single(fixture.Cards());
         Assert.StartsWith("Renew TLS certificate", card.Title);
+        CardBriefAssert.HasSummaryAndSections(card);
         Assert.Equal("certificate-warning", Assert.Single(fixture.Comments(card)).Details!["change"]);
         Assert.Equal(2, fixture.Activity().Count(entry => entry.Topic == OrchestratorLogTopics.EnvironmentCertificateExpiring));
         Assert.Equal(notAfter, Assert.Single(Assert.Single(fixture.Service.Read(Project)!.Environments).Checks).CertificateNotAfter);
@@ -804,6 +806,28 @@ public sealed class EnvironmentHealthServiceTests : IDisposable
         Assert.Null(state.Environments["stage"].OpenIncident);
         Assert.Empty(state.Checks);
         Assert.NotNull(Assert.Single(state.Environments["stage"].IncidentHistory).EndedAt);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Retention_keeps_completed_incidents_for_declared_and_removed_environments(bool declared)
+    {
+        var fixture = Build(extraDeclaration: declared ? Production() : null);
+        var opened = _clock.GetUtcNow().AddDays(-500);
+        var incident = new EnvironmentIncident("production/old", "production", "Production",
+            opened, opened.AddHours(1), EnvironmentKind: EnvironmentKinds.Production);
+        fixture.Store.Save(Project, new ProjectHealthState
+        {
+            Environments = new() { ["production"] = new() { IncidentHistory = [incident] } },
+        });
+
+        _target.Respond(HttpStatusCode.OK, "ok");
+        await fixture.Service.RunDueAsync();
+
+        var state = fixture.Store.Load(Project);
+        Assert.Equal(_clock.GetUtcNow(), state.LastRetentionAt);
+        Assert.Equal(incident, Assert.Single(state.Environments["production"].IncidentHistory));
     }
 
     [Fact]

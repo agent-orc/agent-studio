@@ -10,6 +10,7 @@ import type { ArchivedTaskInfo, CliExecution, TaskInfo, ProjectRunnerStatus } fr
 import { laneName } from '../../../../models/lane-presentation';
 import { AcceptanceReadinessStore } from '../../../acceptance-readiness';
 import { readinessItem } from '../../../acceptance-readiness/testing/acceptance-readiness.fixtures';
+import { WORKSPACE_DIRECTORY_PROVIDER } from '../../../../services/workspace-directory.provider';
 
 /**
  * Cycle 11c smoke. Compiles + instantiates the standalone component.
@@ -28,6 +29,7 @@ describe('TaskColumnComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskColumnComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -52,7 +54,7 @@ describe('TaskColumnComponent (smoke)', () => {
   it('Ready header counts all visible cards and names held stalled cards separately', async () => {
     await TestBed.configureTestingModule({
       imports: [TaskColumnComponent],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
     const fixture = TestBed.createComponent(TaskColumnComponent);
     fixture.componentRef.setInput('title', 'Ready');
@@ -84,6 +86,7 @@ describe('TaskColumnComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskColumnComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -380,6 +383,7 @@ describe('TaskColumnComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskColumnComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -399,6 +403,7 @@ describe('TaskColumnComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskColumnComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -430,6 +435,7 @@ describe('TaskColumnComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskColumnComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -452,6 +458,7 @@ describe('TaskColumnComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskColumnComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -490,7 +497,7 @@ describe('TaskColumnComponent (smoke)', () => {
   it('keeps the full count while mounting only the scroll window of a large lane', async () => {
     await TestBed.configureTestingModule({
       imports: [TaskColumnComponent],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
     const fixture = TestBed.createComponent(TaskColumnComponent);
     const jobs = Array.from({ length: 830 }, (_, index) => makeJob({
@@ -551,6 +558,7 @@ describe('TaskColumnComponent archive lane (ASS-1727)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskColumnComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -591,23 +599,23 @@ describe('TaskColumnComponent archive lane (ASS-1727)', () => {
 
     const req = httpMock.expectOne((r) => isArchiveReq(r.url));
     expect(req.request.params.get('offset')).toBe('0');
-    expect(req.request.params.get('limit')).toBe('50');
+    expect(req.request.params.get('limit')).toBe('20');
     expect(req.request.params.get('project')).toBe('Token Economy');
     req.flush({
       items: [makeArchived({ id: 'a1', title: 'Archived One' })],
-      total: 1,
+      total: 62,
       offset: 0,
-      limit: 50,
+      limit: 20,
     });
     fixture.detectChanges();
 
     expect(fixture.componentInstance.archiveItems().length).toBe(1);
-    expect(fixture.componentInstance.archiveTotal()).toBe(1);
+    expect(fixture.componentInstance.archiveTotal()).toBe(62);
     const host = fixture.nativeElement as HTMLElement;
     expect(host.querySelector('[data-testid="archive-row"]')).toBeTruthy();
     expect(host.textContent ?? '').toContain('Archived One');
-    // The header count reflects rendered archive rows, not the empty jobs() input.
-    expect(host.querySelector('.column__count')?.textContent?.trim()).toBe('1');
+    // The header reflects the server total even when only one row is loaded.
+    expect(host.querySelector('.column__count')?.textContent?.trim()).toBe('62');
     httpMock.verify();
   });
 
@@ -674,6 +682,7 @@ describe('TaskColumnComponent archive lane (ASS-1727)', () => {
 
     fixture.componentInstance.loadMoreArchive();
     const req2 = httpMock.expectOne((r) => isArchiveReq(r.url));
+    expect(req2.request.params.get('limit')).toBe('50');
     expect(req2.request.params.get('offset')).toBe('1'); // offset = items already loaded
     req2.flush({ items: [makeArchived({ id: 'a2' })], total: 2, offset: 1, limit: 50 });
     fixture.detectChanges();
@@ -788,7 +797,7 @@ describe('TaskColumnComponent acceptance readiness (AGT-3564)', () => {
   it('groups Human Review by readiness once checked and counts what the filter shows', async () => {
     await TestBed.configureTestingModule({
       imports: [TaskColumnComponent],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
     const jobs = ['a', 'b', 'c'].map(id => makeJob({
       id, taskKey: `test::${id}`, title: `Card ${id}`, state: '5-human-review', folderPath: `/tmp/watch/5-human-review/${id}`,
@@ -830,7 +839,7 @@ describe('TaskColumnComponent · escalation bursts (AGT-3585)', () => {
   it('groups an Escalated burst by cause with counts that add up to the lane and bulk actions per group', async () => {
     await TestBed.configureTestingModule({
       imports: [TaskColumnComponent],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
     const park = (blockerType: string) =>
       ({ blockerType, parkedAt: '2026-11-09T09:23:00Z' }) as TaskInfo['parkedBlocker'];

@@ -131,6 +131,9 @@ public sealed record DecisionContent
     /// </summary>
     public string? RecordPath { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DecisionId { get; init; }
+
     /// <summary>Append-only decision and reopen entries retained across cycles.</summary>
     public List<DecisionHistoryEntry> History { get; init; } = [];
 }
@@ -139,6 +142,9 @@ public sealed record DecisionHistoryEntry(
     string Status, string? OptionId, string? Rationale, string Actor,
     DateTime At, string? Note)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DecisionId { get; init; }
+
     /// <summary>How the apply step used this choice; see <see cref="DecisionApplyOutcomes"/>.</summary>
     public string? ApplyOutcome { get; init; }
 

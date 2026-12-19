@@ -61,12 +61,12 @@ public sealed record WorkspaceBusUsage(
     }
 
     /// <summary>
-    /// The project's ledger with its workspace rows merged in one at a time, so
+    /// The project's ledger with its workspace rows merged in one pass, so
     /// a row the ledger or an earlier workspace row already holds counts once.
     /// </summary>
     public IReadOnlyList<OrchestratorLogEntry> MergeInto(string project, IReadOnlyList<OrchestratorLogEntry> ledger)
-        => ByProject.TryGetValue(project, out var rows)
-            ? rows.Aggregate(ledger, (current, entry) => TokenLedgerMerge.WithoutDuplicates(current, [entry]))
+        => ByProject.TryGetValue(project, out var rows) && rows.Count > 0
+            ? TokenLedgerMerge.WithoutDuplicates(ledger, rows, collapseLaterDuplicates: true)
             : ledger;
 
     /// <summary>The same split keyed by display name, limited to <paramref name="projects"/>.</summary>

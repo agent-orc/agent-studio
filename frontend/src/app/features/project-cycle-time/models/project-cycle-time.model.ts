@@ -1,5 +1,5 @@
 /**
- * Wire model of `GET /api/projects/{project}/cycle-time?window=7d|30d|all`.
+ * Wire model of `GET /api/projects/{project}/cycle-time?window=1d|7d|30d|all`.
  * Mirrors `backend/Features/Projects/CycleTime/*` records (camelCase on the wire).
  */
 
@@ -117,6 +117,10 @@ export interface TaskCycleTimeRow {
   transitions?: TaskLaneTransition[] | null;
   /** Seconds per review aspect step (`aspect-*`) in Post Processing; absent from an older backend. */
   reviewAspectSeconds?: Record<string, number>;
+  /** The card's model (AGT-5116); null when the card names none, absent from an older backend. */
+  model?: string | null;
+  /** Set by the browser on the rows of a workspace-wide read: the project the row was read from. */
+  projectName?: string;
 }
 
 export type TransitionDirection = 'forward' | 'backward' | 'lateral';
@@ -257,7 +261,7 @@ export interface ProjectCycleTimeResponse {
   project: string;
   projectId: string | null;
   shortCode: string | null;
-  window: string;
+  window: CycleTimeWindow;
   capturedAt: string;
   since: string | null;
   coverage: ProjectCycleTimeCoverage;

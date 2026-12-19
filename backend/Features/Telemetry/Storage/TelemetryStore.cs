@@ -451,7 +451,7 @@ public sealed partial class TelemetryStore
     /// open after dispose (the reason <c>ProjectChatIndex</c> disables pooling).
     /// Returns null when <paramref name="create"/> is false and no database exists.
     /// </summary>
-    private static SqliteConnection? Open(string path, bool create)
+    private static SqliteConnection? Open(string path, bool create, bool collectorCounts = false)
     {
         if (!create && !File.Exists(path)) return null;
         if (create) Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -469,6 +469,19 @@ public sealed partial class TelemetryStore
             PRAGMA auto_vacuum = INCREMENTAL;
             PRAGMA journal_mode = WAL;
             PRAGMA synchronous = FULL;
+            """);
+        if (collectorCounts)
+        {
+            Execute(connection, null, """
+                CREATE TABLE IF NOT EXISTS ingest_commits (id TEXT PRIMARY KEY);
+                CREATE TABLE IF NOT EXISTS unmapped_namespaces (
+                  cluster TEXT NOT NULL, namespace TEXT NOT NULL, point_count INTEGER NOT NULL,
+                  PRIMARY KEY (cluster, namespace)
+                );
+                """);
+            return connection;
+        }
+        Execute(connection, null, """
             CREATE TABLE IF NOT EXISTS series (
               id INTEGER PRIMARY KEY,
               name TEXT NOT NULL,

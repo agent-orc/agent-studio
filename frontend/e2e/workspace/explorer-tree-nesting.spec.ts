@@ -1,6 +1,7 @@
 import { test, expect, Page } from '@playwright/test';
 import * as path from 'path';
 import * as fs from 'fs';
+import { openProjectDirectory } from '../helpers/studio-nav';
 
 /**
  * AGT-2057 regression: the Explorer workspace tree renders three visible
@@ -37,6 +38,8 @@ async function gotoStudio(page: Page): Promise<void> {
   await page.reload();
   await page.waitForLoadState('domcontentloaded');
   await expect(page.getByTestId('studio-sidebar')).toBeVisible({ timeout: 30_000 });
+  // The former Explorer tree is the Projects page (AGT-5019).
+  await openProjectDirectory(page);
   await expect(page.locator('[data-testid^="studio-explorer-project-row-"]').first())
     .toBeVisible({ timeout: 30_000 });
   await page.waitForTimeout(400);
@@ -144,7 +147,7 @@ test.describe('AGT-2057: Explorer tree destination nesting', () => {
       }
     }
     await page.waitForTimeout(250);
-    const sidebar = page.getByTestId('studio-sidebar');
+    const sidebar = page.getByTestId('studio-projects');
     await sidebar.screenshot({ path: path.join(dest, 'explorer-tree-nesting.png') });
   });
 });

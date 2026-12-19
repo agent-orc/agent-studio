@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { api } from '../helpers/api';
 import { createJob } from '../helpers/jobs';
+import { openPane } from '../helpers/task-panes';
 
 interface WatchPath { path: string; name?: string }
 
@@ -148,7 +149,7 @@ test.describe('Git pane — large-diff gutter must not escape the scroll contain
       await page.goto(`/?job=${encodeURIComponent(job.id)}&watchPath=${encodeURIComponent(watchPath)}`);
       await expect(page.getByTestId('pane-protocol')).toBeVisible({ timeout: 10_000 });
 
-      await page.getByTestId('pane-toggle-git').click();
+      await openPane(page, 'changes');
       await expect(page.getByTestId('pane-git')).toBeVisible();
       await expect(page.getByTestId('git-files-count')).toHaveText('1 files');
 
@@ -298,8 +299,8 @@ test.describe('Git pane — large-diff gutter must not escape the scroll contain
       });
 
       await page.goto(`/?job=${encodeURIComponent(job.id)}&watchPath=${encodeURIComponent(watchPath)}`);
-      await expect(page.getByTestId('pane-protocol')).toBeVisible({ timeout: 10_000 });
-      await page.getByTestId('pane-toggle-git').click();
+      await expect(page.getByTestId('task-header')).toBeVisible({ timeout: 10_000 });
+      await openPane(page, 'changes');
       await expect(page.getByTestId('pane-git')).toBeVisible();
 
       // Maximize the pane so the split layout gives the diff the full

@@ -59,10 +59,19 @@ internal static class GitRefObjectIds
         return refs;
     }
 
+    internal static SortedDictionary<string, string> ReadPackedReplacements(string packedRefs)
+    {
+        var refs = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        ReadPacked(packedRefs, refs, ["refs/replace/"]);
+        return refs;
+    }
+
     private static void ReadPacked(string path, SortedDictionary<string, string> refs, string[] prefixes)
     {
         if (!File.Exists(path)) return;
-        foreach (var line in File.ReadLines(path))
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(stream);
+        while (reader.ReadLine() is { } line)
         {
             if (line.Length == 0 || line[0] is '#' or '^') continue;
             var space = line.IndexOf(' ');

@@ -163,8 +163,9 @@ export function observeCost(cost: UsageCostProjection, now: number): UsageSource
 
 /** Every source in one snapshot. */
 export function observeSnapshot(snapshot: UsageCockpitResponse, now: number): UsageSourceObservation[] {
+  // A partial projection (an older or failing server) carries no CLI list; it observes nothing.
   return [
-    ...snapshot.clis.map(cli => observeCli(cli, now)),
+    ...(snapshot.clis ?? []).map(cli => observeCli(cli, now)),
     ...(snapshot.cost ? [observeCost(snapshot.cost, now)] : []),
   ];
 }

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Tasks;
 
@@ -99,7 +100,8 @@ internal static class BoardCardSummary
         IReadOnlyDictionary<string, IReadOnlyList<TaskInfo>> lanes,
         DateTimeOffset? gitStateAt,
         bool stale,
-        Func<TaskInfo, byte[]>? serializeCard = null)
+        Func<TaskInfo, byte[]>? serializeCard = null,
+        StudioBoardWindow? window = null)
     {
         serializeCard ??= Serialize;
         var cards = new Dictionary<string, byte[]>(StringComparer.Ordinal);
@@ -108,22 +110,26 @@ internal static class BoardCardSummary
             if (!cards.TryGetValue(job.TaskKey, out var bytes))
                 cards[job.TaskKey] = bytes = serializeCard(job);
             return bytes;
-        }, gitStateAt, stale);
+        }, gitStateAt, stale, window, Reference);
     }
 
     /// <summary>The grouped body from already serialized cards (the persisted board, S5).</summary>
     public static byte[] SerializeSummaryGrouped(
         IReadOnlyDictionary<string, IReadOnlyList<byte[]>> lanes,
         DateTimeOffset? gitStateAt,
-        bool stale)
-        => WriteGrouped(lanes, card => card, gitStateAt, stale);
+        bool stale, StudioBoardWindow? window = null, Func<byte[], StudioBoardCardReference>? reference = null)
+        => WriteGrouped(lanes, card => card, gitStateAt, stale, window, reference);
 
     private static byte[] WriteGrouped<T>(
         IReadOnlyDictionary<string, IReadOnlyList<T>> lanes,
         Func<T, byte[]> card,
         DateTimeOffset? gitStateAt,
-        bool stale)
+        bool stale,
+        StudioBoardWindow? window,
+        Func<T, StudioBoardCardReference>? reference)
     {
+        var totals = new Dictionary<string, int>();
+        var references = new Dictionary<string, IReadOnlyList<StudioBoardCardReference>>();
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream))
         {
@@ -132,9 +138,37 @@ internal static class BoardCardSummary
             {
                 writer.WritePropertyName(name);
                 writer.WriteStartArray();
-                foreach (var item in items)
+                IEnumerable<T> page = items;
+                if (window is not null)
+                {
+                    var done = name == "completed";
+                    var limit = window.Limit(name, items.Count, done);
+                    totals[name] = items.Count;
+                    if (done || (limit < items.Count && name != "review"))
+                    {
+                        var rows = items.Select(item => (Item: item, Reference: reference!(item)));
+                        if (done)
+                            rows = OrderCompleted(rows);
+                        var ordered = rows.ToList();
+                        if (limit < items.Count)
+                            references[name] = ordered.Select(row => row.Reference).ToList();
+                        page = ordered.Select(row => row.Item);
+                    }
+                    page = page.Take(limit);
+                }
+                foreach (var item in page)
                     writer.WriteRawValue(card(item), skipInputValidation: true);
                 writer.WriteEndArray();
+            }
+            if (window is not null)
+            {
+                writer.WritePropertyName("laneTotals");
+                JsonSerializer.Serialize(writer, totals, Json);
+                if (references.Count > 0)
+                {
+                    writer.WritePropertyName("laneReferences");
+                    JsonSerializer.Serialize(writer, references, Json);
+                }
             }
             writer.WritePropertyName("gitStateAt");
             JsonSerializer.Serialize(writer, gitStateAt, Json);
@@ -142,6 +176,26 @@ internal static class BoardCardSummary
             writer.WriteEndObject();
         }
         return stream.ToArray();
+    }
+
+    internal static IEnumerable<(T Item, StudioBoardCardReference Reference)> OrderCompleted<T>(
+        IEnumerable<(T Item, StudioBoardCardReference Reference)> rows)
+        => rows.OrderByDescending(row => row.Reference.EnteredLaneAt)
+            .ThenBy(row => row.Reference.Identity, StringComparer.Ordinal);
+
+    internal static StudioBoardCardReference Reference(TaskInfo job)
+        => new(job.ProjectName, job.Key ?? job.Id, job.EnteredLaneAt, job.Phase);
+
+    internal static StudioBoardCardReference Reference(byte[] summary)
+    {
+        using var document = JsonDocument.Parse(summary);
+        var card = document.RootElement;
+        var at = card.TryGetProperty("enteredLaneAt", out var entered) && entered.TryGetDateTime(out var enteredAt)
+            ? enteredAt : card.GetProperty("createdAt").GetDateTime();
+        return new(card.GetProperty("projectName").GetString()!,
+            card.TryGetProperty("key", out var key) ? key.GetString() ?? card.GetProperty("id").GetString()!
+                : card.GetProperty("id").GetString()!, at,
+            card.TryGetProperty("phase", out var phase) ? phase.GetString() : null);
     }
 
     /// <summary>Short SHA length on the card; consumers display seven characters.</summary>
@@ -334,6 +388,13 @@ internal static class BoardCardSummary
             };
         if (job.OlderBriefDelivery is { } olderBrief)
             fields["olderBriefDelivery"] = new { olderBrief.Status };
+        // AGT-4727: the board chip reads the status; the findings stay on /details/overview.
+        if (job.BriefCheck is { } briefCheck)
+            fields["briefCheck"] = new
+            {
+                briefCheck.Status,
+                findingCount = briefCheck.Findings.Count == 0 ? (int?)null : briefCheck.Findings.Count,
+            };
         // Small status projections used directly by board badges and filters.
         Add(fields, "execution", job.Execution);
         Add(fields, "quotaFallback", job.QuotaFallback);

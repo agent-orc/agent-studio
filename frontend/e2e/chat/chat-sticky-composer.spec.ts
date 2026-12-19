@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { listJobs } from '../helpers/jobs';
 import { api } from '../helpers/api';
+import { openPane } from '../helpers/task-panes';
 
 const SHOTS = 'screenshots/chat-sticky-composer';
 
@@ -153,6 +154,7 @@ test.describe('Chat sticky composer', () => {
     await page.goto(`/?job=${encodeURIComponent(target.id)}&watchPath=${encodeURIComponent(target.watchPath)}`);
     await page.waitForLoadState('domcontentloaded');
 
+    await openPane(page, 'runs');
     const activityTab = page.getByTestId('inspector-tab-activity');
     await expect(activityTab).toBeVisible({ timeout: 10_000 });
     await activityTab.click();

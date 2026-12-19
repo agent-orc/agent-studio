@@ -332,16 +332,16 @@ public sealed class InfraHaltLog
 {
     private readonly IConfiguration _configuration;
     private readonly ILogger<InfraHaltLog> _logger;
-    private readonly AgentStudio.Persistence.IJsonlAppender _appender;
+    private readonly AgentStudio.Infrastructure.Persistence.IJsonlAppender _appender;
 
     public InfraHaltLog(
         IConfiguration configuration,
         ILogger<InfraHaltLog> logger,
-        AgentStudio.Persistence.IJsonlAppender? appender = null)
+        AgentStudio.Infrastructure.Persistence.IJsonlAppender? appender = null)
     {
         _configuration = configuration;
         _logger = logger;
-        _appender = appender ?? new AgentStudio.Persistence.JsonlAppender();
+        _appender = appender ?? new AgentStudio.Infrastructure.Persistence.JsonlAppender();
     }
 
     public void Append(InfraHaltRecord record)

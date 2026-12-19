@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using AgentStudio.Git;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Pipeline;
 using AgentStudio.Security;
 using Microsoft.Extensions.Configuration;
@@ -78,7 +78,7 @@ public sealed class ExternalCompletionService
         string actor,
         CancellationToken ct = default)
     {
-        if (string.Equals(request?.Source?.Trim(), Personas.InstallationAssignmentRunner.ResultSource,
+        if (string.Equals(request?.Source?.Trim(), TeamMembers.InstallationAssignmentRunner.ResultSource,
             StringComparison.OrdinalIgnoreCase))
             return new(ExternalCompletionStatus.InvalidRequest, "This evidence source is reserved for the assignment runner.");
         if (_scanner.FindJob(jobId, watchPath) is not { } card ||
@@ -93,7 +93,7 @@ public sealed class ExternalCompletionService
     internal async Task<ExternalCompletionOutcome> PublishAssignmentAsync(string jobId, string watchPath,
         string report, Func<bool> authorised, Func<IDisposable?> acquirePublicationGuard, CancellationToken ct)
     {
-        const string source = Personas.InstallationAssignmentRunner.ResultSource;
+        const string source = TeamMembers.InstallationAssignmentRunner.ResultSource;
         await _assignmentPublications.WaitAsync(ct);
         try
         {

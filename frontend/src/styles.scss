@@ -3,6 +3,7 @@
 // purpose-named aliases (`--studio-*`, `--diff-*`, `--elevation-*`, `--severity-*`,
 // `--lane-*`). The two files are the single source of truth — components never
 // hardcode hex / rgba literals (enforced by stylelint).
+@use 'styles/fonts';
 @use 'styles/tokens-primitives';
 @use 'styles/tokens-semantic';
 @use 'styles/components-semantic';
@@ -18,9 +19,9 @@
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { height: 100%; }
 body {
-  background: #0f0f1a;
-  color: #e2e8f0;
-  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  background: var(--studio-bg-editor);
+  color: var(--studio-fg);
+  font-family: var(--font-ui);
   // Matches docs/mockups/vscode-layout/ui.html — the studio chrome
   // (statusbar, tree rows, tabs, side sheets) is designed for a 13 px
   // root. Without this override the browser default of 16 px scales
@@ -115,37 +116,38 @@ html[data-studio-theme='light'] {
 
   // Shared design tokens — every component that reads these flips
   // automatically.
-  --column-bg: #f8f8f8;
-  --card-bg: #ffffff;
-  --surface: #ffffff;
-  --surface-1: #ffffff;
-  --surface-2: #f3f3f3;
-  --border: #e1e1e1;
-  --border-subtle: #e1e1e1;
-  --text-primary: #1a1a1a;
-  --text-muted: #6e6e6e;
-  --bg-page: #f3f3f3;
-  --header-bg: #ffffff;
+  // AGT-5019: the shared surfaces read the Increment 3 tokens.
+  --column-bg: var(--studio-bg-editor);
+  --card-bg: var(--studio-bg-surface);
+  --surface: var(--studio-bg-surface);
+  --surface-1: var(--studio-bg-surface);
+  --surface-2: var(--studio-bg-elevated);
+  --border: var(--studio-border);
+  --border-subtle: var(--studio-border);
+  --text-primary: var(--studio-fg-strong);
+  --text-muted: var(--studio-fg-dim);
+  --bg-page: var(--studio-bg-editor);
+  --header-bg: var(--studio-bg-surface);
 
   body {
-    background: #f3f3f3;
-    color: #1a1a1a;
+    background: var(--studio-bg-editor);
+    color: var(--studio-fg-strong);
   }
   select, input, textarea { color-scheme: light; }
   select option, select optgroup {
-    background-color: #ffffff;
-    color: #1a1a1a;
+    background-color: var(--studio-bg-surface);
+    color: var(--studio-fg-strong);
   }
   ::-webkit-scrollbar-thumb { background: rgba(0,0,0,0.18); }
   ::-webkit-scrollbar-thumb:hover { background: rgba(0,0,0,0.32); }
 
   // ---- Board: job columns + cards ----
   .column {
-    background: #f8f8f8;
-    color: #1a1a1a;
+    background: var(--studio-bg-editor);
+    color: var(--studio-fg-strong);
   }
   .column__title,
-  .column__header { color: #1a1a1a; }
+  .column__header { color: var(--studio-fg-strong); }
   .task-card {
     background: var(--studio-card-bg);
     color: #1a1a1a;
@@ -182,38 +184,20 @@ html[data-studio-theme='light'] {
   // Card title now reads var(--studio-fg) component-side which already
   // resolves to dark in light theme — no bridge override needed.
   .dashboard,
-  .dashboard--studio { background: #f3f3f3; }
-  .lane-group { background: #ffffff; border-color: #e1e1e1; }
-  .lane-group__head { color: #1a1a1a; border-bottom-color: #e1e1e1; }
-  .lane-group__label { color: #1a1a1a; }
-
-  // ---- Header (legacy chrome — kept for flag-off and any inline header) ----
-  .header {
-    background: #ffffff;
-    color: #1a1a1a;
-    border-bottom-color: #e1e1e1;
-  }
-  .header__title-name { color: #1a1a1a; }
+  .dashboard--studio { background: var(--studio-bg-editor); }
+  .lane-group { background: var(--studio-bg-surface); border-color: var(--studio-border); }
+  .lane-group__head { color: var(--studio-fg-strong); border-bottom-color: var(--studio-border); }
+  .lane-group__label { color: var(--studio-fg-strong); }
 
   // ---- Detail view: top-level container + panes ----
-  .detail { background: #f3f3f3; color: #1a1a1a; }
-  .detail__header {
-    background: #ffffff;
-    border-bottom-color: #e1e1e1;
-    color: #1a1a1a;
-  }
-  .detail__title, .detail__project, .detail__meta { color: #1a1a1a; }
-  .pane {
-    background: transparent;
-    border: none;
-    color: #1a1a1a;
-  }
+  .detail { background: var(--studio-bg-editor); color: var(--studio-fg-strong); }
+  .pane { color: var(--studio-fg-strong); }
   .pane__header {
     background: transparent;
-    border-bottom-color: #e1e1e1;
-    color: #1a1a1a;
+    border-bottom-color: var(--studio-border);
+    color: var(--studio-fg-strong);
   }
-  .pane__title, .pane__body { color: #1a1a1a; }
+  .pane__title, .pane__body { color: var(--studio-fg-strong); }
 
   // ---- Job detail panes — deep override sweep ----
   // The job-detail SCSS files use unscoped classes with hardcoded
@@ -847,8 +831,46 @@ select option:hover {
   grid-template-columns: repeat(3, minmax(0, 1fr)) 72px;
 }
 
+/* AGT-5020: Plan, Run and Delivery fill their columns; Decide and the
+   finished work (Done) share the third column, Done below, where the old
+   "Done & Decide" column stacked them. */
+.studio .dashboard--studio > [data-group='backlog'],
+.studio .dashboard--studio > [data-group='active'],
+.studio .dashboard--studio > app-delivery-section {
+  grid-row: 1 / -1;
+}
+
+.studio .dashboard--studio > [data-group='decide'] {
+  grid-column: 3;
+  grid-row: 1;
+}
+
+.studio .dashboard--studio > [data-group='done'] {
+  grid-column: 3;
+  grid-row: 2;
+  border-top: 1px solid var(--studio-border);
+}
+
 .studio .dashboard--studio.dashboard--has-focus {
   grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.studio .dashboard--studio.dashboard--has-focus > .lane-group {
+  grid-column: 1;
+  grid-row: auto;
+}
+
+/* Focusing Decide on the wide board keeps Done below it. */
+.studio .dashboard--studio.dashboard--has-focus.dashboard--focus-decide {
+  grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
+}
+
+/* AGT-5020: the Taskboard List view is one table across the board width. */
+.studio .dashboard--studio.dashboard--list {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  padding: var(--studio-spacing-2) var(--studio-spacing-3) var(--studio-spacing-3);
 }
 
 .studio .dashboard--studio > .lane-group.lane-group--hidden-by-focus {

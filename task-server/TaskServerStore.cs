@@ -69,7 +69,7 @@ public sealed partial class TaskServerStore
     // 46 persists the last accepted TOTP step for each Studio user.
     // 47 persists the sibling-to-physical allocation and immutable CPU reservations.
     // 48 records Ready entry and current coding placement evidence.
-    public const int CurrentSchemaVersion = 48;
+    public const int CurrentSchemaVersion = 49;
 
     /// <summary>
     /// Reserved <c>projectId</c> route value meaning "resolve this task by id
@@ -454,7 +454,7 @@ public sealed partial class TaskServerStore
                 version,
                 _serverId,
                 ["studio", "runner", "review-runner", TaskServerProtocol.EngineClientKind, "management"],
-                ["coding-plane", "review-plane", "orchestration-plane", "host-orchestrator", "management-plane", "credential-observation-v2", "credential-health-v2", "credential-registry-github-v1", HostPlacementProtocol.Capability],
+                ["coding-plane", "review-plane", "orchestration-plane", "host-orchestrator", "management-plane", "credential-observation-v2", "credential-health-v2", "credential-registry-github-v1", HostPlacementProtocol.Capability, LiveProbeAdmissionProtocol.Capability],
                 [TaskServerHubProtocol.StudioRange()]),
             _startedAt,
             _outboxBacklog,
@@ -810,13 +810,19 @@ public sealed partial class TaskServerStore
                     ORDER BY cursor DESC LIMIT 1),
                    (SELECT json_extract(payload_json, '$.text') FROM events
                     WHERE run_id = r.id AND kind = $statusKind AND json_valid(payload_json)
-                    ORDER BY cursor DESC LIMIT 1)
+                    ORDER BY cursor DESC LIMIT 1),
+                   r.result_sha, r.repository_id, r.execution_choice_json
               FROM runs r WHERE r.task_id = $task ORDER BY r.created_at, r.id;
             """, ("$task", taskId), ("$statusKind", StatusCommandRunSummary.EventKind));
         await using var reader = await runCommand.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
         {
-            var run = ReadRun(reader);
+            var run = ReadRun(reader) with
+            {
+                ResultSha = reader.IsDBNull(11) ? null : reader.GetString(11),
+                RepositoryId = reader.IsDBNull(12) ? null : reader.GetString(12),
+                Execution = ReadExecutionChoice(reader, 13),
+            };
             var outcomePayload = reader.IsDBNull(9) ? null : reader.GetString(9);
             var decision = string.IsNullOrWhiteSpace(outcomePayload) ? null
                 : JsonSerializer.Deserialize<ExecutionOutcomeDecision>(outcomePayload, OutcomeJson);
@@ -877,6 +883,8 @@ public sealed partial class TaskServerStore
                     """, ct, transaction,
                     ("$task", updated.TaskId),
                     ("$delta", JsonSerializer.Serialize(request.MechanicalDelta)));
+            if (existing.State != updated.State || request.MechanicalDelta is not null)
+                await ClearCodingPreparationFailuresAsync(connection, transaction, updated.TaskId, ct);
             if (existing.State == "5e-escalated" && updated.State == "2-ready")
                 await ExecuteAsync(connection,
                     "DELETE FROM runner_infrastructure_failures WHERE task_id = $task;",
@@ -1823,6 +1831,10 @@ public sealed partial class TaskServerStore
             }
             if (modelSelection is not null && configuredRoute.CleanContext)
                 modelSelection = modelSelection with { RequiresCleanContext = true };
+            var providerCapability = CapabilityProtocol.ProviderAuthentication(modelSelection?.Route.CliType ?? configuredRoute.Provider);
+            if (!capabilityAdmission.Required.Contains(providerCapability, StringComparer.Ordinal)
+                && await ReadCapabilityRowAsync(connection, transaction, request.RunnerId, providerCapability, ct) is not null)
+                capabilityAdmission = capabilityAdmission with { Required = [.. capabilityAdmission.Required, providerCapability] };
             var fence = Convert.ToInt64(await ScalarAsync(connection,
                 "SELECT last_fence FROM fence_counters WHERE task_id = $task;", ct, transaction, ("$task", task.TaskId))
                 ?? 0L, CultureInfo.InvariantCulture) + 1;
@@ -2114,10 +2126,13 @@ public sealed partial class TaskServerStore
                 ?? throw new KeyNotFoundException("Run lease was not found.");
             ValidateLeaseReference(lease, request.RunnerId, request.InstanceId, request.LeaseId, request.Fence);
             var definitionRefusal = ProjectDefinitionCompatibilityPolicy.ParksPrelaunchRelease(request.Outcome);
-            if (definitionRefusal && lease.Status == "released"
+            var cardDefinitionRefusal = ProjectDefinitionCompatibilityPolicy.ParksCardDefinitionRelease(request.Outcome);
+            var repositoryPreparationFailure = request.Outcome == CodingPreparationFailure.ReleaseOutcome
+                && CodingPreparationFailure.IsPreparationFailure(request.Detail);
+            if ((definitionRefusal || cardDefinitionRefusal || repositoryPreparationFailure) && lease.Status == "released"
                 && string.Equals((string?)await ScalarAsync(connection,
                     "SELECT status FROM runs WHERE id = $run;", ct, transaction, ("$run", runId)),
-                    ProjectDefinitionIssueText.Incompatibility, StringComparison.Ordinal))
+                    request.Outcome, StringComparison.Ordinal))
             {
                 released = lease;
                 return;
@@ -2139,18 +2154,25 @@ public sealed partial class TaskServerStore
                 ("$task", lease.TaskId)), CultureInfo.InvariantCulture), "3-progress", StringComparison.Ordinal);
             var typedInfrastructureFailure = request.Outcome is
                 "runner-environment-preparation-failed" or "runner-salvage-failed" or "runner-results-handling-failed";
-            var infrastructureFailure = typedInfrastructureFailure && taskInProgress;
+            var infrastructureFailure = typedInfrastructureFailure && taskInProgress && !repositoryPreparationFailure;
             var continuationBaseUnavailable = taskInProgress
                 && ContinuationBaseReasons.IsUnavailable(request.Outcome);
             var incompatibleDefinition = taskInProgress && definitionRefusal;
+            // AGT-4822: a card-content fault parks at once and never enters
+            // runner_infrastructure_failures, the host's environment budget.
+            var invalidCardDefinition = taskInProgress && cardDefinitionRefusal;
             var diagnostic = (request.Detail ?? request.Outcome).Replace('\r', ' ').Replace('\n', ' ').Trim();
             if (diagnostic.Length > 1000) diagnostic = diagnostic[..1000];
             var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
                 $"{request.Outcome}:{diagnostic}".ToLowerInvariant())))[..16].ToLowerInvariant();
-            var host = Convert.ToString(await ScalarAsync(connection,
-                "SELECT host_id FROM runners WHERE id = $runner;", ct, transaction,
-                ("$runner", request.RunnerId)), CultureInfo.InvariantCulture)
+            var host = (string?)await ScalarAsync(connection,
+                """
+                SELECT COALESCE(coding_host_id, (SELECT host_id FROM runners WHERE id = $runner))
+                  FROM runs WHERE id = $run;
+                """, ct, transaction, ("$runner", request.RunnerId), ("$run", runId))
                 ?? request.RunnerId;
+            if (taskInProgress && repositoryPreparationFailure)
+                await RecordCodingPreparationFailureAsync(connection, transaction, lease, host, diagnostic, ct);
             var attempts = 0;
             if (infrastructureFailure)
             {
@@ -2176,7 +2198,7 @@ public sealed partial class TaskServerStore
                 await ExecuteAsync(connection,
                     "DELETE FROM runner_infrastructure_failures WHERE task_id = $task;",
                     ct, transaction, ("$task", lease.TaskId));
-            var targetState = incompatibleDefinition || continuationBaseUnavailable || (infrastructureFailure
+            var targetState = incompatibleDefinition || invalidCardDefinition || continuationBaseUnavailable || (infrastructureFailure
                 && attempts >= Math.Clamp(_options.RunnerInfrastructureFailureBudget, 1, 20))
                 ? "5e-escalated" : "2-ready";
             await ExecuteAsync(connection, """
@@ -2236,6 +2258,20 @@ public sealed partial class TaskServerStore
                     JsonSerializer.Serialize(evidence), ct);
                 await AppendLifecycleEventAsync(connection, transaction, runId, lease.TaskId,
                     request.Fence, "runner.project-definition.incompatible", evidence, ct);
+            }
+            else if (invalidCardDefinition)
+            {
+                var evidence = new
+                {
+                    category = ProjectDefinitionIssueText.CardDefinitionInvalid,
+                    reasonCode = ProjectDefinitionIssueText.CardDefinitionInvalid,
+                    detail = diagnostic,
+                    recoveryHint = ProjectDefinitionIssueText.CardDefinitionRecovery,
+                };
+                await AuditAsync(connection, transaction, actorId, request.Outcome, "task", lease.TaskId,
+                    JsonSerializer.Serialize(evidence), ct);
+                await AppendLifecycleEventAsync(connection, transaction, runId, lease.TaskId,
+                    request.Fence, "runner.card-definition.invalid", evidence, ct);
             }
             else if (continuationBaseUnavailable)
             {
@@ -2441,6 +2477,7 @@ public sealed partial class TaskServerStore
             request.Outcome, ExecutionOutcomeKind.MechanicalFallback.ToString(),
             StringComparison.OrdinalIgnoreCase);
         var transientModelCapacity = request.OutcomeDecision?.Outcome == ExecutionOutcomeKind.TransientModelCapacity;
+        var providerSignInExpired = request.OutcomeDecision?.Outcome == ExecutionOutcomeKind.ProviderSignInExpired;
         if (mechanicalFallback
             && (request.OutcomeDecision?.Outcome != ExecutionOutcomeKind.MechanicalFallback
                 || request.SessionContinuation is not
@@ -2454,7 +2491,7 @@ public sealed partial class TaskServerStore
         var gateItems = NormalizeGateItems(request.GateItems);
         var needsInput = !string.IsNullOrWhiteSpace(request.NeedsInputMessage);
         var providerRejected = request.OutcomeDecision?.Outcome == ExecutionOutcomeKind.ProviderRejectedRequest;
-        var nextState = mechanicalFallback || transientModelCapacity ? "2-ready"
+        var nextState = mechanicalFallback || transientModelCapacity || providerSignInExpired ? "2-ready"
             : needsInput || providerRejected ? "5-human-review" : "4-auto-review";
         var effectiveSummary = request.Summary;
         if (mechanicalFallback)
@@ -2672,8 +2709,10 @@ public sealed partial class TaskServerStore
                 effectiveSummary = providerRecovery.EscalationReason;
             }
             // A claim with no spawn acknowledgement has not consumed its round.
-            // It remains first in order for the next admitted run.
-            await RequeueClaimedContinuationAsync(connection, transaction, runId, ct);
+            // Claude can reject authentication after spawn, before consuming the prompt.
+            // That failure returns even an acknowledged round to its original queue position.
+            await RequeueClaimedContinuationAsync(connection, transaction, runId, ct,
+                includeConsumed: providerSignInExpired);
             var waitingRound = Convert.ToInt64(await ScalarAsync(connection, """
                 SELECT count(*) FROM continuation_intents
                  WHERE task_id = $task AND status = 'queued';
@@ -2688,7 +2727,7 @@ public sealed partial class TaskServerStore
             var currentBriefVersion = FollowUpPromptDigest.Compute(currentBody);
             var olderBrief = !string.IsNullOrWhiteSpace(claimedBriefVersion)
                 && !string.Equals(claimedBriefVersion, currentBriefVersion, StringComparison.OrdinalIgnoreCase);
-            if (olderBrief && !transientModelCapacity)
+            if (olderBrief && !transientModelCapacity && !providerSignInExpired)
             {
                 nextState = "5e-escalated";
                 effectiveSummary = "Delivered against an older brief; choose accept, use as a starting point, or discard.";
@@ -2704,6 +2743,7 @@ public sealed partial class TaskServerStore
                         result_ref = excluded.result_ref,
                         result_sha = excluded.result_sha,
                         reason = excluded.reason;
+                    DELETE FROM coding_preparation_failures WHERE task_id = $task;
                     """, ct, transaction,
                     ("$task", lease.TaskId), ("$run", runId),
                     ("$ref", request.SalvageBranch), ("$sha", request.SalvageCommitSha));
@@ -2749,7 +2789,7 @@ public sealed partial class TaskServerStore
                 ("$repositoryUrl", resultHandoff?.Envelope.RepositoryUrl),
                 ("$resultRef", resultHandoff?.Envelope.ImmutableRemoteRef),
                 ("$bundleSha", resultHandoff?.Envelope.SourceBundleDigest));
-            if (olderBrief && !transientModelCapacity)
+            if (olderBrief && !transientModelCapacity && !providerSignInExpired)
                 await ExecuteAsync(connection, """
                     INSERT INTO older_brief_deliveries(
                         task_id, run_id, brief_version, current_brief_version,
@@ -4133,6 +4173,14 @@ public sealed partial class TaskServerStore
                 observed_at TEXT NOT NULL,
                 PRIMARY KEY(project_id, runner_id)
             );
+            CREATE TABLE IF NOT EXISTS coding_preparation_failures(
+                task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+                host_id TEXT NOT NULL,
+                attempts INTEGER NOT NULL,
+                last_error TEXT NOT NULL,
+                retry_at TEXT,
+                PRIMARY KEY(task_id, host_id)
+            );
             CREATE TABLE IF NOT EXISTS runner_infrastructure_failures(
                 task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
                 fingerprint TEXT NOT NULL,
@@ -4176,6 +4224,7 @@ public sealed partial class TaskServerStore
                 attachments_json TEXT,
                 receipt_json TEXT,
                 metadata_json TEXT,
+                member_turn_json TEXT,
                 payload_sha256 TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS runners(
@@ -4344,6 +4393,18 @@ public sealed partial class TaskServerStore
                 canary_started_at TEXT,
                 canary_until TEXT
             );
+            CREATE TABLE IF NOT EXISTS live_probe_admissions(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                meter_label TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                runner_id TEXT NOT NULL,
+                instance_id TEXT NOT NULL,
+                admitted_at TEXT NOT NULL,
+                active_until TEXT NOT NULL,
+                cost_micro_usd INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS ix_live_probe_admissions_admitted
+                ON live_probe_admissions(meter_label, admitted_at);
             CREATE TABLE IF NOT EXISTS provider_health_items(
                 cohort_key TEXT NOT NULL,
                 credential_generation TEXT NOT NULL,
@@ -4995,6 +5056,7 @@ public sealed partial class TaskServerStore
         await EnsureColumnAsync(connection, "orchestration_runs", "task_version", "INTEGER NOT NULL DEFAULT 0", ct);
         await EnsureColumnAsync(connection, "orchestration_runs", "request_payload_json", "TEXT", ct);
         await EnsureColumnAsync(connection, "orchestrator_context_turns", "metadata_json", "TEXT", ct);
+        await EnsureColumnAsync(connection, "orchestrator_context_turns", "member_turn_json", "TEXT", ct);
         await ExecuteAsync(connection, """
             INSERT INTO runtime_capacity_settings(
                 host_id, max_parallelism, target_load_percent, ramp_strategy,
@@ -5064,6 +5126,7 @@ public sealed partial class TaskServerStore
         await ApplyStudioP2MigrationAsync(connection, ct);
         await EnsureColumnAsync(connection, "review_attempts", "required_capabilities_json", "TEXT NOT NULL DEFAULT '[]'", ct);
         await EnsureColumnAsync(connection, "review_attempts", "canary_capabilities_json", "TEXT NOT NULL DEFAULT '[]'", ct);
+        await ApplyAttemptExecutionChoiceMigrationAsync(connection, ct);
         await EnsureColumnAsync(connection, "tasks", "rank", "INTEGER NOT NULL DEFAULT 0", ct);
         await EnsureColumnAsync(connection, "studio_sessions", "expires_at", "TEXT", ct);
         await EnsureColumnAsync(connection, "studio_sessions", "absolute_expires_at", "TEXT", ct);
@@ -5139,6 +5202,7 @@ public sealed partial class TaskServerStore
             """, ct);
         await ApplyIdentityBootstrapMigrationAsync(connection, ct);
         await ApplyRunnerBindingMigrationAsync(connection, ct);
+        await EnsureColumnAsync(connection, "principals", "authentication_mode", "TEXT", ct);
         await ApplyCredentialReminderMigrationAsync(connection, ct);
         await ApplyStandaloneReviewLoopMigrationAsync(connection, ct);
         await SetMetaAsync(connection, null, "schema_version", CurrentSchemaVersion.ToString(CultureInfo.InvariantCulture), ct);

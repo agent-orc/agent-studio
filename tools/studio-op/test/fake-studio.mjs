@@ -2,6 +2,7 @@
 // Authorization header the request arrived with, so a command that prints a
 // response unredacted would leak the token.
 import http from 'node:http';
+import { goalRoutes, seedGoals } from './fake-goals.mjs';
 
 export function fakeToken(prefix = 'api') {
   // Assembled at runtime: never a provider-shaped literal in source.
@@ -39,7 +40,10 @@ export function card(key, overrides = {}) {
  * Starts the fake. `cards` maps a card key to { card, projection }. Returns
  * helpers to push decision events to open streams and to inspect requests.
  */
-export async function startFakeStudio({ cards = {}, preflightBlockers = [], dispatch = null, hosts = null } = {}) {
+export async function startFakeStudio({ cards = {}, preflightBlockers = [], dispatch = null, hosts = null, dossiers = null, roles = null, goalScenario = null } = {}) {
+  // AGT-4768: goals and the Dossiers that serve them; `goalScenario` overrides the seed; `governanceForbidden` answers the Owner-only route with 403.
+  const goalState = { goals: seedGoals(), invalid: [], governanceForbidden: false,
+    workbenches: [{ id: 'goal-dossier', key: 'DEMO-W3', title: 'Goal Dossier', status: 'accepted', goals: [] }], ...goalScenario };
   const requests = [];
   const streams = new Set();
   const events = [];
@@ -81,6 +85,9 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
     const path = url.pathname;
     const method = req.method;
     const cardMatch = path.match(/^\/api\/tasks\/([^/]+)(\/.*)?$/);
+    // AGT-4761: the Dossier routes of studio-op doc (test/dossier-fake.mjs).
+    if (dossiers?.handle(method, path, Object.fromEntries(url.searchParams), body, send)) return;
+    if (roles?.(method, path, body, req.headers['x-operator-approval'], send)) return;
     if (method === 'GET' && path === '/api/watch-paths')
       return send(200, [{ name: 'Demo App', path: '/demo/app' }]);
     if (path === '/api/test/unauthenticated') return send(401, { error: 'session-ended', message: 'The session ended. Run studio-op login.' });
@@ -195,6 +202,14 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
         applyDigest: 'frozen-request-digest',
       });
 
+    // AGT-4746: a direct step route change answers its undo id and each step's previous route.
+    if (method === 'POST' && /^\/api\/projects\/[^/]+\/step-routes$/.test(path))
+      return send(200, { id: body.dryRun ? null : 'sr-0123456789ab', dryRun: Boolean(body.dryRun), modelAcceptanceWarnings: [],
+        route: { cli: body.cliType, model: body.model, thinking: body.thinkingLevel, pin: body.pinMode },
+        steps: (body.steps ?? []).map(stepId => ({ pipelineType: 'task', stepId,
+          before: { cliType: null, model: null, thinkingLevel: null, pinMode: 'preference' },
+          after: { cliType: body.cliType, model: body.model, thinkingLevel: body.thinkingLevel, pinMode: body.pinMode } })) });
+
     if (method === 'GET' && /^\/api\/operator\/preflight\/(restart|deploy)$/.test(path))
       return preflightBlockers.length
         ? send(409, { operation: path.split('/').pop(), allowed: false, blockers: preflightBlockers })
@@ -227,6 +242,8 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
         switch: 'Settings > Access > Confirmation levels' });
     if (method === 'POST' && /^\/api\/projects\/[^/]+\/develop-check\/fresh-run$/.test(path))
       return send(200, { tipSha: '2bc014b2'.padEnd(40, '0'), requestedBy: 'operator-agent', reason: body?.reason });
+    if (method === 'POST' && path === '/api/operator/deploy/integration-switch-window')
+      return send(200, { gateBusy: true });
     if (method === 'POST' && path === '/api/operator/deploy/plan')
       return send(200, { createdAtUtc: '2026-11-05T10:00:00Z', expiresAtUtc: '2026-11-05T10:30:00Z',
         targetVersion: body?.targetVersion, steps: [
@@ -239,6 +256,7 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
     }
     if (method === 'GET' && path === '/api/operator/log')
       return send(200, { entries: log, cursor: log.length });
+    if (goalRoutes(goalState, method, path, body, send)) return;
     const article = path.match(/^\/api\/magazine\/([^/]+)\/([^/]+)$/);
     if (article) return magazine(req, method, decodeURIComponent(article[1]), decodeURIComponent(article[2]), body, send);
     if (method === 'POST' && /^\/api\/projects\/[^/]+\/batch-gate\/members\/[^/]+\/eject$/.test(path))
@@ -253,6 +271,15 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
       cards[entry.card.key] = entry;
       return send(200, { id, routing: null });
     }
+    // AGT-4782: the attempt authority's record of a card; a card without one has no attempts.
+    const attempts = path.match(/^\/api\/attempts\/tasks\/([^/]+)$/);
+    if (method === 'GET' && attempts) {
+      const name = decodeURIComponent(attempts[1]);
+      // A legacy card files its record under another key (attemptsKey).
+      const entry = Object.values(cards).find(item => item.attempts && (item.attemptsKey ?? item.card.key) === name);
+      return send(200, entry?.attempts ?? { taskKey: name, authorityEpoch: 1, currentRunAttempt: null, currentReviewSubject: null,
+        currentReviewAttempt: null, runAttempts: [], reviewAttempts: [], legacyTask: true });
+    }
     if (cardMatch) {
       const entry = cards[decodeURIComponent(cardMatch[1])];
       const rest = cardMatch[2] ?? '';
@@ -261,7 +288,10 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
         entry.warming -= 1;
         return send(202, { state: 'warming', reason: 'task-index-warming' });
       }
-      if (method === 'GET' && rest === '') return send(200, { info: entry.card, promptMarkdown: '' });
+      if (method === 'GET' && rest === '') {
+        Object.assign(entry.card, entry.detailReads?.shift());
+        return send(200, { info: entry.card, promptMarkdown: entry.brief ?? '' });
+      }
       if (method === 'GET' && rest === '/review-projection') return send(200, entry.projection ?? reviewProjection({ attempts: [] }));
       if (method === 'POST' && rest === '/attention')
         return send(200, { lease: { holder: 'service-account:demo' }, revision: `"r${revision}"` });
@@ -276,6 +306,41 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
       if (method === 'POST' && rest === '/continue')
         return send(202, { status: 'queued', base: { ref: 'refs/heads/agent-studio/results/run_demo/fence-1/abc', sha: 'b'.repeat(40), source: 'latest-result' } });
       if (method === 'PUT' && rest === '/title') { entry.card.title = body?.title; return send(200, { title: body?.title }); }
+      // AGT-4782: the same refusals as Studio: a local CLI run blocks the brief, the summary and a park.
+      const running = () => entry.liveRuns > 0 ? (entry.liveRuns -= 1, true) : false;
+      if (method === 'PUT' && rest === '/files/prompt.md') {
+        if (running()) return send(409, { message: 'Cannot edit while the CLI is running for this task - stop it first.' });
+        entry.brief = body?.content; return send(200, {});
+      }
+      if (method === 'PUT' && rest === '/summary') {
+        if (running()) return send(409, { error: 'task-running', message: 'Stop the run before editing the summary.' });
+        entry.card.summary = body?.summary; return send(200, { summary: body?.summary, revision: `"r${revision}"` });
+      }
+      if (method === 'POST' && rest === '/stop') { entry.stopped = true; return send(202, { state: 'stop-requested' }); }
+      if (method === 'POST' && rest === '/park') {
+        if (running()) return send(409, { error: 'run-live', message: 'The card has a live run; stop it before parking.' });
+        entry.card.operatorPark = { reason: body?.reason, parkedAt: '2026-12-07T10:00:00Z', parkedBy: 'service-account:demo' };
+        return send(200, { state: entry.card.state, operatorPark: entry.card.operatorPark, revision: `"r${revision}"` });
+      }
+      // AGT-5029: the exclusive mark, as Studio answers it.
+      if (method === 'PUT' && rest === '/exclusive') {
+        if (typeof body?.exclusive !== 'boolean') return send(400, { error: 'exclusive-required' });
+        if (body.exclusive && !body.reason) return send(400, { error: 'exclusive-reason-required' });
+        const before = entry.card.exclusive ?? null;
+        entry.card.exclusive = body.exclusive ? { reason: body.reason, at: '2026-12-13T10:00:00Z', by: 'service-account:demo' } : null;
+        return send(200, { key: entry.card.key, state: entry.card.state, exclusive: entry.card.exclusive,
+          changed: body.exclusive ? before?.reason !== body.reason : before !== null, revision: `"r${revision}"` });
+      }
+      if (method === 'POST' && rest === '/unpark') {
+        const wasParked = Boolean(entry.card.operatorPark);
+        entry.card.operatorPark = null;
+        return send(200, { state: entry.card.state, wasParked, revision: `"r${revision}"` });
+      }
+      if (method === 'DELETE' && rest === '') {
+        if (entry.deleteRefusal) return send(409, { error: 'card-delete-protected', message: entry.deleteRefusal });
+        delete cards[decodeURIComponent(cardMatch[1])];
+        res.writeHead(200); res.end(); return;
+      }
     }
     return send(404, { error: 'not-found' });
   }
@@ -317,6 +382,7 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
     approvalStates,
     articles,
     articleRaces,
+    goals: goalState,
     get lease() { return lease; },
     heartbeats,
     publish(type, overrides = {}) {

@@ -9,7 +9,7 @@ namespace AgentStudio.Tests;
 /// ("awaiting-canonical-review-executor") even while a review executor was
 /// registered, active, and idle, because nothing in that path ever asked the
 /// registry whether an executor actually existed. These tests pin
-/// <see cref="AgentStudio.Runner.V1ReviewExecutorRegistry.EvaluateReviewExecutorAvailability"/>,
+/// <see cref="AgentStudio.Review.V1ReviewExecutorRegistry.EvaluateReviewExecutorAvailability"/>,
 /// the coarse, immediate check that fix relies on.
 /// </summary>
 public sealed class V1ReviewExecutorAvailabilityTests
@@ -20,7 +20,7 @@ public sealed class V1ReviewExecutorAvailabilityTests
     [Fact]
     public void No_registration_reports_no_review_executor()
     {
-        var registry = new AgentStudio.Runner.V1ReviewExecutorRegistry();
+        var registry = new AgentStudio.Review.V1ReviewExecutorRegistry();
 
         var availability = registry.EvaluateReviewExecutorAvailability();
 
@@ -32,7 +32,7 @@ public sealed class V1ReviewExecutorAvailabilityTests
     [Fact]
     public void Freshly_registered_idle_executor_is_immediately_available()
     {
-        var registry = new AgentStudio.Runner.V1ReviewExecutorRegistry();
+        var registry = new AgentStudio.Review.V1ReviewExecutorRegistry();
         registry.Register(RunnerId, Registration());
 
         var availability = registry.EvaluateReviewExecutorAvailability();
@@ -45,7 +45,7 @@ public sealed class V1ReviewExecutorAvailabilityTests
     [Fact]
     public void A_coding_only_registration_is_never_counted_as_a_review_executor()
     {
-        var registry = new AgentStudio.Runner.V1ReviewExecutorRegistry();
+        var registry = new AgentStudio.Review.V1ReviewExecutorRegistry();
         registry.Register("agent-runner-01-coding", new Contract.RegisterRunnerRequest(
             "agent-runner-01-coding",
             "coding-host",
@@ -67,16 +67,16 @@ public sealed class V1ReviewExecutorAvailabilityTests
         // relative to the daemon's own re-registration/advertisement cadence,
         // not tied to the (much shorter) claim-poll interval, or ordinary
         // jitter would read as "no executor".
-        var registry = new AgentStudio.Runner.V1ReviewExecutorRegistry();
+        var registry = new AgentStudio.Review.V1ReviewExecutorRegistry();
         registry.Register(RunnerId, Registration());
 
         var justInsideBudget = registry.EvaluateReviewExecutorAvailability(
-            DateTime.UtcNow + AgentStudio.Runner.V1ReviewExecutorRegistry.ReviewExecutorHeartbeatStaleAfter
+            DateTime.UtcNow + AgentStudio.Review.V1ReviewExecutorRegistry.ReviewExecutorHeartbeatStaleAfter
                 - TimeSpan.FromSeconds(1));
         Assert.True(justInsideBudget.Available);
 
         var pastBudget = registry.EvaluateReviewExecutorAvailability(
-            DateTime.UtcNow + AgentStudio.Runner.V1ReviewExecutorRegistry.ReviewExecutorHeartbeatStaleAfter
+            DateTime.UtcNow + AgentStudio.Review.V1ReviewExecutorRegistry.ReviewExecutorHeartbeatStaleAfter
                 + TimeSpan.FromSeconds(1));
 
         Assert.True(pastBudget.AnyRegistered);
@@ -87,7 +87,7 @@ public sealed class V1ReviewExecutorAvailabilityTests
     [Fact]
     public void Whole_host_capability_drain_is_registered_but_not_available()
     {
-        var registry = new AgentStudio.Runner.V1ReviewExecutorRegistry();
+        var registry = new AgentStudio.Review.V1ReviewExecutorRegistry();
         registry.Register(RunnerId, Registration());
         registry.ReportCapabilityFailure(RunnerId, new Contract.CapabilityFailureRequest(
             RunnerId,
@@ -112,7 +112,7 @@ public sealed class V1ReviewExecutorAvailabilityTests
         // advertises" failure mode: availability must not require a specific
         // advertised capability key the way coding-admission does, because the
         // review role advertises a different capability set.
-        var registry = new AgentStudio.Runner.V1ReviewExecutorRegistry();
+        var registry = new AgentStudio.Review.V1ReviewExecutorRegistry();
         registry.Register(RunnerId, Registration());
 
         var availability = registry.EvaluateReviewExecutorAvailability();

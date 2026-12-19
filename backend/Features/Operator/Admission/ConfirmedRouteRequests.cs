@@ -1,6 +1,6 @@
 using System.Text.Json;
 using AgentStudio.Cli;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Pipeline;
 using AgentStudio.Projects;
 using AgentStudio.Registry;

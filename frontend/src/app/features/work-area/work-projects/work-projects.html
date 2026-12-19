@@ -1,0 +1,145 @@
+<section class="work-projects" data-testid="work-projects" aria-label="Projects">
+  <header class="work-projects__head">
+    <p class="work-projects__meta" data-testid="work-projects-meta">
+      {{ projectCount() }} projects@if (workspaceName(); as name) { in {{ name }} }
+      · {{ openCount() }} open cards · {{ completedCount() }} completed ({{ recentDays }} days)
+    </p>
+    <div class="work-projects__actions">
+      <input class="work-projects__filter" type="search" placeholder="Filter projects…" aria-label="Filter projects"
+             data-testid="work-projects-filter" [value]="query()" (input)="query.set($any($event.target).value)" />
+      <button type="button" class="work-projects__btn" data-testid="work-projects-open-board" (click)="openBoard.emit()">
+        Open taskboard ({{ openCount() }})
+      </button>
+    </div>
+  </header>
+  <section class="work-projects__panel work-projects__directory" aria-labelledby="project-portfolio-title">
+    <h2 class="work-projects__title" id="project-portfolio-title">
+      Project portfolio directory ({{ table().rows.length }} of {{ projectCount() }})
+    </h2>
+    <div class="work-projects__scroll">
+      <table class="portfolio" aria-labelledby="project-portfolio-title">
+        <thead>
+          <tr>
+            <th scope="col">Project</th>
+            <th scope="col" class="num">Completed ({{ recentDays }}d)</th>
+            <th scope="col" class="num">Open</th>
+            <th scope="col" class="num">Decisions <span class="portfolio__qualifier">Pending cards</span></th>
+            <th scope="col" class="num">Tokens (7d)</th>
+            <th scope="col">Operations</th>
+            <th scope="col">Human attention</th>
+          </tr>
+        </thead>
+        @for (group of portfolio(); track group.key) {
+          <tbody>
+            <tr class="portfolio__workspace"><th scope="rowgroup" colspan="7">{{ group.label }}</th></tr>
+            @for (row of group.rows; track row.project; let index = $index) {
+              @if (index === group.cutoff) {
+                <tr class="portfolio__further">
+                  <th scope="row">
+                    <button type="button" class="portfolio__disclosure"
+                            [attr.aria-expanded]="isExpanded(group.key)" (click)="toggleWorkspace(group.key)">
+                      <app-disclosure-marker [open]="isExpanded(group.key)" />
+                      {{ group.furtherCount }} further workspace {{ group.furtherCount === 1 ? 'project' : 'projects' }}
+                    </button>
+                  </th>
+                  @if (isExpanded(group.key)) {
+                    <td colspan="6"></td>
+                  } @else {
+                    <td class="num">{{ group.furtherCompleted | number }}</td>
+                    <td class="num" data-testid="work-project-open-count">{{ group.furtherOpen }}</td>
+                    <td class="num">{{ group.furtherDecisions | number }}</td>
+                    <td colspan="2"></td>
+                    <td>
+                      <span class="portfolio__attention">
+                        @if (group.furtherEscalated) { <app-status-indicator tone="danger" [label]="group.furtherEscalated + ' escalated'" /> }
+                        @if (group.furtherReview) { <app-status-indicator tone="info" [label]="group.furtherReview + ' review'" /> }
+                        @if (!group.furtherEscalated && !group.furtherReview) { <span class="portfolio__muted">None</span> }
+                      </span>
+                    </td>
+                  }
+                </tr>
+              }
+              @if (index < group.cutoff || isExpanded(group.key)) {
+                <tr data-testid="work-project-row" [attr.data-project]="row.project">
+                  <th scope="row">
+                    <button type="button" class="portfolio__project" data-testid="work-project-open"
+                            [attr.aria-label]="'Open project ' + row.project" (click)="openProject.emit(row.project)">
+                      @if (row.identity.shortCode) {
+                        <span class="portfolio__prefix">
+                          <span class="portfolio__dot" [style.background-color]="row.identity.color" aria-hidden="true"></span>
+                          {{ row.identity.shortCode }}
+                        </span>
+                      }
+                      <span>{{ row.project }}</span>
+                    </button>
+                  </th>
+                  <td class="num">{{ row.completedRecent | number }}</td>
+                  <td class="num" data-testid="work-project-open-count">{{ row.summary.total }}</td>
+                  <td class="num">{{ row.decisions | number }}</td>
+                  <td class="num">
+                    @if (row.metrics; as metrics) {
+                      @if (metrics.tokens?.freshness?.status === 'unavailable' || !metrics.tokens) {
+                        <span class="portfolio__muted">Unavailable</span>
+                      } @else if (metrics.tokens.hasData) {
+                        <strong>{{ metrics.tokens.last7dTotalTokens | number }}</strong>
+                        <span class="portfolio__qualifier">
+                          {{ metrics.tokens.last7dCalls | number }} {{ metrics.tokens.last7dCalls === 1 ? 'call' : 'calls' }}
+                        </span>
+                        @if (metrics.tokens.freshness?.status === 'partial') {
+                          <app-status-indicator tone="warning" label="Partial" [compact]="true" [detail]="metrics.tokens.freshness?.warning" />
+                        }
+                      } @else {
+                        <span class="portfolio__muted">No usage recorded</span>
+                      }
+                    } @else {
+                      <span class="portfolio__muted">Loading…</span>
+                    }
+                  </td>
+                  <td>
+                    @if (row.metrics; as metrics) {
+                      @if (metrics.operations.attention) {
+                        <app-status-indicator tone="warning" [label]="metrics.operations.label" [wrap]="true" />
+                      } @else {
+                        <span class="portfolio__muted">{{ metrics.operations.label }}</span>
+                      }
+                    } @else {
+                      <span class="portfolio__muted">Loading…</span>
+                    }
+                  </td>
+                  <td>
+                    <span class="portfolio__attention">
+                      @if (row.escalated) { <app-status-indicator tone="danger" [label]="row.escalated + ' escalated'" /> }
+                      @if (row.review) { <app-status-indicator tone="info" [label]="row.review + ' review'" /> }
+                      @if (!row.escalated && !row.review) { <span class="portfolio__muted">None</span> }
+                    </span>
+                  </td>
+                </tr>
+              }
+            }
+          </tbody>
+        } @empty {
+          <tbody><tr><td colspan="7" class="portfolio__muted">{{ query().trim() ? 'No matching projects.' : 'No projects yet.' }}</td></tr></tbody>
+        }
+        <tfoot>
+          <tr>
+            <th scope="row">Total</th>
+            <td class="num">{{ table().totals.completedRecent | number }}</td>
+            <td class="num" data-testid="work-project-total-open">{{ table().totals.open }}</td>
+            <td class="num">{{ filteredDecisions() | number }}</td>
+            <td colspan="3"></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  </section>
+  <section class="work-projects__panel work-projects__lanes">
+    <button type="button" class="portfolio__disclosure" data-testid="work-project-lanes-toggle"
+            [attr.aria-expanded]="showLanes()" (click)="showLanes.set(!showLanes())">
+      <app-disclosure-marker [open]="showLanes()" />
+      Lane counts by project
+    </button>
+    @if (showLanes()) {
+      <app-work-project-table [table]="table()" mode="lanes" (openProject)="openProject.emit($event)" />
+    }
+  </section>
+</section>

@@ -102,9 +102,10 @@ export declare class NotificationStackComponent {
 }
 /**
  * The viewport y below which a below-toolbar toast may sit: under the task
- * tab bar (`studio-tabbar`, which carries the toolbar), and under the card's
- * refusal banner and the open override form while they are on screen. Null
- * when no tab bar renders.
+ * header (`task-header`, which carries the task's actions since AGT-5021; the
+ * older `studio-tabbar` still counts), and under the card's refusal banner and
+ * the open override form while they are on screen. A header scrolled out of
+ * view docks the toast at the top. Null when neither bar renders.
  */
 export declare function toolbarDockTop(root: ParentNode, viewportHeight: number): number | null;
 ```
@@ -378,12 +379,14 @@ export declare class EmptyStateComponent {
 ## components/error-dialog/error-dialog.component.d.ts
 
 ```ts
-import { ErrorDialogState } from '../../models/error-dialog.model';
+import { ErrorDialogRefusalOverride, ErrorDialogState } from '../../models/error-dialog.model';
 /**
  * Error overlay used by the global ErrorDialogService. The parent
  * watches `errorDialog.activeError()` and renders this component when
  * an error is present. An expected refusal (AGT-3624) renders its plain
  * sentence and next action, with the raw payload behind Technical details.
+ * A refusal with an override (AGT-5128) offers it in place behind a
+ * one-line written reason; the caller's request answers in plain words.
  */
 export declare class ErrorDialogComponent {
     readonly error: import("@angular/core").InputSignal<ErrorDialogState>;
@@ -394,7 +397,19 @@ export declare class ErrorDialogComponent {
     readonly openCliConfig: import("@angular/core").OutputEmitterRef<void>;
     /** Technical details of a refusal start collapsed. */
     readonly technicalOpen: import("@angular/core").WritableSignal<boolean>;
+    /** AGT-5128: the override of the shown refusal; its form state resets with it. */
+    readonly override: import("@angular/core").Signal<ErrorDialogRefusalOverride | null>;
+    readonly overrideOpen: import("@angular/core").WritableSignal<boolean>;
+    readonly overrideReason: import("@angular/core").WritableSignal<string>;
+    readonly overrideBusy: import("@angular/core").WritableSignal<boolean>;
+    readonly overrideError: import("@angular/core").WritableSignal<string | null>;
+    readonly overrideReasonUsable: import("@angular/core").Signal<boolean>;
+    private readonly injector;
     constructor();
+    openOverride(): void;
+    /** Sends the override once per click; a short reason or a request in flight sends nothing. */
+    submitOverride(event?: Event): Promise<void>;
+    private send;
 }
 ```
 
@@ -898,6 +913,100 @@ export declare class PaneTabsComponent implements AfterViewInit, OnDestroy {
     closeOverflow(): void;
     onOverflowItemClick(event: MenuItemClickEvent): void;
 }
+```
+
+## components/product-state-badge/product-state-badge.component.d.ts
+
+```ts
+import { type ProductStateValue } from './product-state';
+/**
+ * The one product-state badge (AGT-4785): "Live on Production · 0.9.5",
+ * "Released · 0.9.5", "On develop", "Planned" or "Changed on develop, not
+ * released", on the shared status indicator. The tooltip lists every
+ * environment with its release and product version, planned environments that
+ * do not run the object yet, card counts and the object's own files. Cards,
+ * documents, Wiki pages, instructions and releases reuse it with an entry of
+ * `GET /api/product-state`.
+ *
+ *   <sui-product-state-badge [value]="entry" />
+ */
+export declare class ProductStateBadgeComponent {
+    readonly value: import("@angular/core").InputSignal<ProductStateValue>;
+    /** Icon and text without the chip, for dense rows. */
+    readonly compact: import("@angular/core").InputSignal<boolean>;
+    readonly testId: import("@angular/core").InputSignal<string>;
+    readonly label: import("@angular/core").Signal<string>;
+    readonly tone: import("@angular/core").Signal<import("../status-indicator/status-indicator.component").StatusTone>;
+    readonly detail: import("@angular/core").Signal<string>;
+}
+```
+
+## components/product-state-badge/product-state.d.ts
+
+```ts
+import type { StatusTone } from '../status-indicator/status-indicator.component';
+/**
+ * Product state of a card, document or repository file (AGT-4785), as
+ * `GET /api/product-state` returns it. Derived from delivery, never set by
+ * hand. Contract: docs/system/contracts/product-state.md.
+ */
+export type ProductStateName = 'planned' | 'on-develop' | 'released' | 'live' | 'no-delivery' | 'unknown';
+export type ProductEnvironmentStateName = 'live' | 'older' | 'partial' | 'not-deployed' | 'deploying' | 'failed' | 'rolled-back' | 'unknown';
+/** One deploy release and the product version (`VERSION` at its commit, nearest `v*` tag) it carries. */
+export interface ProductStateRelease {
+    id: string;
+    version: string;
+    commitSha: string;
+    createdAtUtc: string;
+    productVersion?: string | null;
+    productTag?: string | null;
+    commitsAfterTag?: number | null;
+}
+export interface ProductStateEnvironment {
+    environmentId: string;
+    name: string;
+    kind: string;
+    state: ProductEnvironmentStateName;
+    release?: ProductStateRelease | null;
+    sinceUtc?: string | null;
+    planned: boolean;
+    liveCount?: number | null;
+    total?: number | null;
+}
+export interface ProductStateCounts {
+    planned: number;
+    onDevelop: number;
+    released: number;
+    live: number;
+    noDelivery: number;
+    unknown: number;
+}
+/** The badge input: one entry of the product-state response. */
+export interface ProductStateValue {
+    subject?: string;
+    state: ProductStateName;
+    release?: ProductStateRelease | null;
+    changedAfterRelease: boolean;
+    environments: readonly ProductStateEnvironment[];
+    plannedNotDeployed: readonly string[];
+    lastChange?: {
+        sha: string;
+        atUtc: string;
+    } | null;
+    counts?: ProductStateCounts | null;
+    files?: readonly ProductStateValue[] | null;
+}
+/** The environment a live object names first: Production before others, then the latest in order. */
+export declare function productStateLiveEnvironment(value: ProductStateValue): ProductStateEnvironment | null;
+/** The product version of a release, falling back to the deploy release version. */
+export declare function productStateVersion(release: ProductStateRelease | null | undefined): string | null;
+/** The compact label: "Live on Production · 0.9.5", "On develop", "Planned", "Changed on develop, not released". */
+export declare function productStateLabel(value: ProductStateValue): string;
+export declare function productStateTone(value: ProductStateValue): StatusTone;
+/** Tooltip text: the label, then one line per environment, planned environments, card counts and own files. */
+export declare function productStateDetail(value: ProductStateValue): string;
+/** "2026.12.07.3 = 0.9.5, 12 commits after v0.9.5". */
+export declare function productStateReleaseText(release: ProductStateRelease): string;
 ```
 
 ## components/resizable-splitter/resizable-splitter.directive.d.ts
@@ -1550,6 +1659,28 @@ export interface ErrorDialogRefusal {
     sentence: string;
     /** What the operator can do next. */
     nextAction: string;
+    /** AGT-5128: an override the dialog offers in place, with a written reason. */
+    override?: ErrorDialogRefusalOverride | null;
+}
+/**
+ * AGT-5128: an action that resolves the refusal with a written reason, such
+ * as archiving a card whose delivery is not integrated. The caller owns the
+ * request; the dialog owns the reason field and its feedback.
+ */
+export interface ErrorDialogRefusalOverride {
+    /** Button that opens the reason field, e.g. "Archive anyway". */
+    actionLabel: string;
+    /** Label of the one-line reason field. */
+    reasonPrompt: string;
+    /** Button that sends the override. */
+    submitLabel: string;
+    /** The server's minimum reason length; a shorter trimmed reason sends nothing. */
+    minReasonLength: number;
+    /**
+     * Sends the override with the trimmed reason. Resolves null on success,
+     * which closes the dialog, or one plain sentence explaining the refusal.
+     */
+    submit: (reason: string) => Promise<string | null>;
 }
 export interface ErrorDialogOptions {
     title?: string;
@@ -1586,6 +1717,8 @@ export * from './components/menu/menu.types';
 export * from './components/notification/notification.component';
 export * from './components/pane-header/pane-header.component';
 export * from './components/pane-tabs/pane-tabs.component';
+export * from './components/product-state-badge/product-state';
+export * from './components/product-state-badge/product-state-badge.component';
 export * from './components/resizable-splitter/resizable-splitter.directive';
 export * from './components/row/row.component';
 export * from './components/section-header/section-header.component';
@@ -1611,7 +1744,7 @@ export * from './components/info-button/help-loader';
 ## services/confirm-dialog.service.d.ts
 
 ```ts
-import { ConfirmDialogKind, ConfirmDialogOptions, ConfirmDialogState } from '../models/app-dialog.model';
+import { ConfirmDialogOptions, ConfirmDialogState } from '../models/app-dialog.model';
 /**
  * App-wide confirm dialog. Replaces `window.confirm` so every confirmation
  * shares the Catppuccin-inspired look, focus trap, Esc/Enter handling, and
@@ -1648,9 +1781,6 @@ export declare class ConfirmDialogService {
     cancel(): void;
     private settle;
 }
-/** Public constants so call sites can express intent without magic strings. */
-export declare const CONFIRM_KIND_DANGER: ConfirmDialogKind;
-export declare const CONFIRM_KIND_PRIMARY: ConfirmDialogKind;
 ```
 
 ## services/media-lightbox.service.d.ts

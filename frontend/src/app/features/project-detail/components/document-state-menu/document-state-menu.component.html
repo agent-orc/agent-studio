@@ -1,0 +1,42 @@
+@if (document().workbench.kindLabel; as kindLabel) {
+  <span class="document-state__kind" [attr.data-kind]="document().workbench.kind" data-testid="workbench-viewer-kind">{{ kindLabel }}</span>
+}
+
+<div class="document-state__action">
+  <button type="button" class="document-state__trigger" data-testid="workbench-viewer-state" aria-haspopup="dialog"
+          [attr.aria-expanded]="open()"
+          [attr.aria-label]="'State: ' + label() + '. Change the state'"
+          [disabled]="readOnly() || options().length === 0"
+          (click)="toggle()">{{ label() }}</button>
+  @if (open()) {
+    <app-document-state-form class="document-state__popover" [projectName]="projectName()"
+      [id]="document().workbench.id" [currentState]="document().workbench.state ?? null" [options]="options()"
+      [readOnly]="readOnly()" [inline]="true" (busyChange)="saving.set($event)" (cancelled)="close()"
+      (saved)="onSaved()">
+      @if (recentHistory().length > 0) {
+        <section class="document-state__history" aria-label="Recent state changes" data-testid="workbench-state-history">
+          <strong>Recent changes</strong>
+          <ol>
+            @for (entry of recentHistory(); track $index) {
+              <li>
+                <span class="document-state__history-state">{{ entry.label }}</span>
+                <time [attr.datetime]="entry.editedAtUtc">{{ entry.when }}</time>
+                <span>{{ entry.editedBy }}</span>
+                @if (entry.note) { <span class="document-state__history-note">{{ entry.note }}</span> }
+              </li>
+            }
+          </ol>
+        </section>
+      }
+    </app-document-state-form>
+  }
+</div>
+
+@if (checkDetail(); as detail) {
+  <app-status-indicator class="document-state__check" tone="warning" label="check" [compact]="true"
+                        [detail]="detail" testId="workbench-viewer-check" />
+}
+
+@if (document().workbench.ownerTitle; as owner) {
+  <span class="document-state__owner" data-testid="workbench-viewer-owner" [appTooltip]="peopleDetail()">Owner: {{ owner }}</span>
+}

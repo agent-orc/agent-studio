@@ -3,7 +3,7 @@ using System.Net;
 using System.Text.Json;
 using AgentStudio.Magazine;
 using AgentStudio.Operator;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.Registry;
 using AgentStudio.Security;
 using Microsoft.Extensions.Configuration;
@@ -23,8 +23,8 @@ public sealed class DailyLeadArticleTests
     {
         using var host = new MagazineEndpointTests.Host();
         ConfigureCalendar(host);
-        Assert.DoesNotContain(Service<PersonaActivationStore>(host).List(host.AlphaWorkspaceId).Personas,
-            persona => persona.Activation is not null);
+        Assert.DoesNotContain(Service<TeamMemberActivationStore>(host).List(host.AlphaWorkspaceId).TeamMembers,
+            teamMember => teamMember.Activation is not null);
         var config = Service<IConfiguration>(host);
         config["DecisionDesk:CodingHosts:0:HostId"] = "coding-west";
         config["DecisionDesk:CodingHosts:0:Project"] = host.AlphaId;
@@ -67,7 +67,7 @@ public sealed class DailyLeadArticleTests
                 "Switch the review host", "west", "east", null, "Pending", "proposed", "prospective", "none", "routing", "manual")],
             [], OperatorBriefFacts.None), new HashSet<string> { host.AlphaId });
         new OperatorBriefPublisher(Service<MagazineStore>(host)).Publish(Scope(host), operatorBrief,
-            new("night.operator", new HashSet<string> { OperatorOperationIds.PersonaReportPublish }, true));
+            new("night.operator", new HashSet<string> { OperatorOperationIds.TeamMemberReportPublish }, true));
 
         var issues = Service<WeeklyIssueService>(host);
         var magazine = Service<MagazineStore>(host);
@@ -121,7 +121,7 @@ public sealed class DailyLeadArticleTests
 
         magazine.Upsert(Scope(host), lead.Slug, new("Later edit", "", "New text.", "decision-brief", null, []),
             "editor", expectedRevision: 1);
-        var html = await host.Send("GET", $"/api/workspaces/{host.AlphaWorkspaceId}/personas/issues/{issue.Id}/export",
+        var html = await host.Send("GET", $"/api/workspaces/{host.AlphaWorkspaceId}/team-members/issues/{issue.Id}/export",
             null, ownerSession);
         Assert.Equal(HttpStatusCode.OK, html.Status);
         Assert.Contains("Applied review routing", html.Body);
@@ -221,7 +221,7 @@ public sealed class DailyLeadArticleTests
         Service<WorkspaceSettingsService>(host).SetUsageCalendar(host.AlphaWorkspaceId, "Europe/Berlin", DayOfWeek.Monday);
 
     private static string ComposePath(MagazineEndpointTests.Host host) =>
-        $"/api/workspaces/{host.AlphaWorkspaceId}/personas/issues/compose?daily=true";
+        $"/api/workspaces/{host.AlphaWorkspaceId}/team-members/issues/compose?daily=true";
 
     private static async Task Publish(MagazineEndpointTests.Host host, MagazineScope scope, string slug, MagazineUpsertRequest copy)
     {

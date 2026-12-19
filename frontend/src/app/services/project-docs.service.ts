@@ -6,8 +6,10 @@ import {
   HttpParams,
 } from '@angular/common/http';
 import { catchError, map, of, throwError } from 'rxjs';
+import { DossierCatalogueService } from './dossier-catalogue.service';
 import {
   ArchitectureOverview,
+  CardWritingGuide,
   ProjectStyleGuideCatalogue,
   SecurityFileContent,
   SecurityMeta,
@@ -30,11 +32,16 @@ import {
   WikiTree,
   WorkbenchCatalogue,
   WorkbenchDocument,
+  WorkbenchPreviewList,
   DossierCardList,
   WorkbenchTaskReferences,
   WorkbenchOverview,
   RecordWorkbenchReviewRequest,
   WorkbenchReviewResult,
+  MoveDocumentStateRequest,
+  DocumentStateResult,
+  DocumentDecisionChange,
+  WorkbenchOverviewItem,
 } from '../models/project-docs.model';
 
 export interface WikiConditionalResponse<T> {
@@ -63,6 +70,7 @@ export function sanitizeWikiSearchSnippet(snippet: string): string {
 @Injectable({ providedIn: 'root' })
 export class ProjectDocsService {
   private readonly http = inject(HttpClient);
+  private readonly dossierCatalogue = inject(DossierCatalogueService);
   private readonly baseUrl = '/api';
 
   getSecurityOverview(projectName: string) {
@@ -101,6 +109,13 @@ export class ProjectDocsService {
   getProjectStyleGuides(projectName: string) {
     return this.http.get<ProjectStyleGuideCatalogue>(
       `${this.baseUrl}/projects/${encodeURIComponent(projectName)}/style-guides`
+    );
+  }
+
+  /** The effective card-writing guide: platform default plus the optional project addition. */
+  getCardWritingGuide(projectName: string) {
+    return this.http.get<CardWritingGuide>(
+      `${this.baseUrl}/projects/${encodeURIComponent(projectName)}/card-writing-guide`
     );
   }
 
@@ -198,9 +213,20 @@ export class ProjectDocsService {
   }
 
   /** Shared workspace-wide/project-scoped Dossier queue projection. */
-  getWorkbenchOverview(projectName: string | null = null) {
+  changeDocumentDecision({ projectName, workbench }: WorkbenchOverviewItem, change: DocumentDecisionChange) {
+    return this.http.post<{ changed: boolean; revision: string }>(
+      `${this.baseUrl}/projects/${encodeURIComponent(projectName)}/dossiers/${encodeURIComponent(workbench.id)}/decisions`,
+      { ...change, expectedRevision: workbench.decisionRevision },
+    );
+  }
+
+  getWorkbenchOverview(projectName: string | null = null, options?: { refresh?: boolean }) {
+    if (!projectName) {
+      if (options?.refresh) this.dossierCatalogue.invalidate();
+      return this.dossierCatalogue.getOverview();
+    }
     return this.http.get<WorkbenchOverview>(`${this.baseUrl}/workbenches`, {
-      params: projectName ? { project: projectName } : {},
+      params: { project: projectName },
     });
   }
 
@@ -210,10 +236,30 @@ export class ProjectDocsService {
     );
   }
 
+  /** The HTML files below the Dossier folder, for the Concept tab previews (AGT-5027). */
+  getWorkbenchPreviews(projectName: string, id: string) {
+    return this.http.get<WorkbenchPreviewList>(
+      `${this.baseUrl}/projects/${encodeURIComponent(projectName)}/workbenches/${encodeURIComponent(id)}/previews`,
+    );
+  }
+
+  /** The source of one file served by the sandboxed preview route, as text. */
+  getWorkbenchPreviewSource(url: string) {
+    return this.http.get(url, { responseType: 'text' });
+  }
+
   recordWorkbenchReview(projectName: string, id: string, review: RecordWorkbenchReviewRequest) {
     return this.http.put<WorkbenchReviewResult>(
       `${this.baseUrl}/projects/${encodeURIComponent(projectName)}/workbenches/${encodeURIComponent(id)}/review`,
       review,
+    );
+  }
+
+  /** Sets the document's state of record with a reason; the move lands in lifecycleHistory. */
+  moveDocumentState(projectName: string, id: string, request: MoveDocumentStateRequest) {
+    return this.http.post<DocumentStateResult>(
+      `${this.baseUrl}/projects/${encodeURIComponent(projectName)}/workbenches/${encodeURIComponent(id)}/state`,
+      request,
     );
   }
 

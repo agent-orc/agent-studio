@@ -17,13 +17,17 @@ public sealed record StagePayload(
     int? ReissuesUsed = null,
     ReviewRoundBudgetLedger? DeliveredRounds = null,
     int MaximumDeliveredRounds = 4,
-    string? ReviewSummary = null);
+    string? ReviewSummary = null,
+    ReviewDiagnosisRepeatDecision? DiagnosisRepeat = null);
 
 public sealed record StagePolicyDecision(OrchestrationAction Action, TransitionDecision? Transition = null);
 
 /// <summary>Stage protocol projection. The stage handlers only read facts and apply effects.</summary>
 public static class StageDecisionPolicy
 {
+    public static bool AbandonsCodingCompletion(string currentState)
+        => currentState == TaskStates.Backlog;
+
     public static TransitionFacts Facts(string taskId, int reissues, StagePayload payload)
     {
         var reissuesUsed = payload.ReissuesUsed ?? reissues;
@@ -40,7 +44,7 @@ public static class StageDecisionPolicy
                 payload.ResultRef is { Length: > 0 } resultRef && payload.ResultSha is { Length: > 0 } sha
                     ? new(resultRef, sha, payload.ReviewAttemptId ?? string.Empty) : null),
             new(payload.ReviewOutcome ?? ReviewOutcomeKinds.Pass, findings, payload.ReviewPlan, verdicts,
-                payload.FailureClassification, payload.ReviewSummary),
+                payload.FailureClassification, payload.ReviewSummary, payload.DiagnosisRepeat),
             new(payload.MaximumCardRounds, payload.MaximumConcernRounds,
                 payload.MaximumDeliveredRounds, MaximumReissues: payload.MaximumReissues),
             new(payload.AutomaticRoundsUsed ?? reissuesUsed, payload.ConcernRoundsUsed, reissuesUsed),

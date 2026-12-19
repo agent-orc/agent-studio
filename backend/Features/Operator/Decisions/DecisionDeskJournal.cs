@@ -24,10 +24,16 @@ internal sealed class DecisionDeskJournal(DecisionDeskReceiptStore receipts, Ope
             OperatorCoordinationStore.Redact($"{intent.SubjectKey}: {intent.Action}. {intent.Reason}"),
             [Redact(intent.SubjectKey)!], receipt.AuditSequence is { } sequence ? [$"operator:{sequence}"] : [])
         {
+            DecisionId = receipt.DecisionId,
             Decision = new OperatorJournalDecision(receipt.Id, attribution, Redact(receipt.Subject), intent.Action,
                 Redact(intent.Reason)!, Redact(receipt.DelegatedBy), Redact(receipt.GrantId), Redact(receipt.ApprovalId),
                 Redact(receipt.ApprovedBy), effect.Lane, effect.FollowUp, effect.NextRoundId,
-                Redact(intent.Instruction), receipt.Timeline) { OccurrenceId = Redact(intent.OccurrenceId) },
+                Redact(intent.Instruction), receipt.Timeline)
+            {
+                OccurrenceId = Redact(intent.OccurrenceId),
+                DecisionId = receipt.DecisionId,
+                SourceDecisionIds = receipt.DecisionId is null ? null : receipt.SourceDecisionIds,
+            },
         };
 
         try

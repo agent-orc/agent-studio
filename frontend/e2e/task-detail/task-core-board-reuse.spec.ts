@@ -2,6 +2,8 @@ import { test, expect, type Page } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
+import { openPaneTab } from '../helpers/task-panes';
 
 /**
  * AGT-2956 board record reuse (task-switch Dossier card 5).
@@ -103,6 +105,7 @@ async function installRoutes(page: Page): Promise<Traffic> {
   const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
 
   await page.route('**/api/**', route => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }).catch(() => undefined));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/auth/status', route => route.fulfill(json({
     profile: 'local', bootstrapRequired: false, authenticated: true, user: null,
   })));
@@ -185,8 +188,8 @@ function installPaintProbe(): void {
         && head('task-core-status').includes(`Status of ${target.id}`)
         && head('task-core-timeline').includes('Created') ? 'core' : null;
     }
-    // The detail header stays mounted when the selected inspector tab changes.
-    const title = task.querySelector('app-detail-header h2')?.textContent ?? '';
+    // The task header stays mounted when the selected pane changes.
+    const title = task.querySelector('[data-testid="task-header-title"]')?.textContent ?? '';
     return title.includes(target.title) ? 'rich-view' : null;
   };
   document.addEventListener('click', event => {
@@ -255,15 +258,8 @@ function card(page: Page, project: Project, i: number) {
 }
 
 async function backToBoard(page: Page): Promise<void> {
-  await page.getByTestId('studio-tab-board:__all__').click();
+  await page.getByTestId('studio-nav-taskboard').click();
   await expect(page.getByTestId('studio-board')).toBeVisible();
-}
-
-async function closeTaskTabs(page: Page): Promise<void> {
-  const tabs = page.getByTestId('studio-tab-list').locator('[data-tab-kind="task"]');
-  for (const tab of await tabs.all()) {
-    await tab.getByRole('button', { name: /^Close / }).click();
-  }
 }
 
 async function waitForTask(page: Page, title: string): Promise<void> {
@@ -366,7 +362,7 @@ test.describe('Task core board reuse (AGT-2956)', () => {
 
     releaseDocuments();
     await expect(sections).toHaveCount(0);
-    await expect(page.getByTestId('overview-title')).toContainText('Reuse task-10');
+    await expect(page.getByTestId('task-header-title')).toContainText('Reuse task-10');
     expect(traffic.legacyDetail).toBe(0);
   });
 
@@ -380,11 +376,11 @@ test.describe('Task core board reuse (AGT-2956)', () => {
 
     await card(page, REUSE, 4).click();
     await waitForTask(page, 'Reuse task-04');
-    await expect(page.getByTestId('overview-title')).toContainText('Reuse task-04');
+    await expect(page.getByTestId('task-header-title')).toContainText('Reuse task-04');
     await expect.poll(() => resources.filter(resource => resource === 'overview').length).toBe(1);
     expect(resources).not.toContain('review');
 
-    await page.getByTestId('prompt-tab-code-review').click();
+    await openPaneTab(page, 'code-review');
     await expect.poll(() => resources.filter(resource => resource === 'review').length).toBe(1);
     if (RESULTS_DIR) {
       fs.mkdirSync(RESULTS_DIR, { recursive: true });
@@ -424,7 +420,6 @@ test.describe('Task core board reuse (AGT-2956)', () => {
     await card(page, REUSE, 95).click();
     await waitForTask(page, 'Reuse task-95');
     await backToBoard(page);
-    await closeTaskTabs(page);
     await lane.evaluate(el => { el.scrollTop = 0; });
 
     // Uncached cohort: board click to a task outside every earlier lookahead
@@ -441,10 +436,9 @@ test.describe('Task core board reuse (AGT-2956)', () => {
       breakdown.network.push(parts.network);
       breakdown.tail.push(parts.tail);
       await waitForTask(page, `Reuse ${slug(i)}`);
+      // The Increment 3 shell renders only the active view, so earlier task
+      // views keep no live detail subscriptions (AGT-5019).
       await backToBoard(page);
-      // Keep the measured cache warm without accumulating thirty live tabs
-      // and their detail subscriptions in the browser under test.
-      await closeTaskTabs(page);
     }
 
     // Resident cohort: page back and forth over visited cores.

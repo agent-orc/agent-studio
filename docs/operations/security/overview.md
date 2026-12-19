@@ -978,7 +978,7 @@ This supersedes, for operator API tokens and operator agent sessions, the
 parts of the security model that gated routine work: SM-4 standing grants as
 the gate for T1, SM-5 per-request approvals for operations the Owner sets to
 `free` or `click`, and ES-3 terminal login as the only path to an operator
-principal. The SM-4 and SM-5 sections below stay valid for persona
+principal. The SM-4 and SM-5 sections below stay valid for team member
 principals, for the optional terminal session, and for every operation at
 `second-factor`.
 
@@ -1001,17 +1001,17 @@ principals, for the optional terminal session, and for every operation at
   state, not in code:
   - `free`: runs at once and is audited.
   - `click`: opens an approval request; the Owner approves it with a click in
-    Settings → Access → Approval requests, without a step-up.
+    Settings → Access → Waiting requests, without a step-up.
   - `second-factor`: opens an approval request; the Owner approves it after a
     fresh step-up (SM-5 below).
 
-  The operation list stays code. Persona and Steering operations are not
-  level-gated; they keep their persona grants.
+  The operation list stays code. Team member and Steering operations are not
+  level-gated; they keep their team member grants.
 - **Defaults** (the Owner can change them):
 
   | Level | Operations |
   |---|---|
-  | `free` | `observe`, `host.inspect`, `host.logs.collect`, `card.requeue`, `card.steer`, `card.attention`, `card.archive` (no unintegrated delivery), `card.accept` (a plain move into Completed or the Decision Desk accept, which the completion check admits only with green evidence), `attention.dismiss`, `operator-artifact.retry`, `operator-log.append`, `project.route-request.preview`, `project.route-request.apply` (card route or model, review step models, provider preference), `gate.rerun`, `host.drain`, `host.resume`, `service.restart`, `stage.deploy` (only with full gate evidence, SM-D2) |
+  | `free` | `observe`, `host.inspect`, `host.logs.collect`, `card.requeue`, `card.steer`, `card.attention`, `card.archive` (no unintegrated delivery), `card.accept` (a plain move into Completed or the Decision Desk accept, which the completion check admits only with green evidence), `attention.dismiss`, `operator-artifact.retry`, `operator-log.append`, `project.route-request.preview`, `project.route-request.apply` (a confirmed scoped route request), `card.route` (route or model of a card that is not running, AGT-4746), `card.prompt-append` (prompt append, AGT-4746), `card.exclusive` (mark a card to run alone in its project with a reason, or clear the mark, AGT-5029), `project.step-route.set` (review step models and their undo, AGT-4746), `routing.provider-preference` (provider preference for new and waiting cards, AGT-4746), `gate.rerun`, `host.drain`, `host.resume`, `service.restart`, `stage.deploy` (only with full gate evidence, SM-D2), `deploy.record` |
   | `click` | `card.accept-override`, `card.archive-override` (archive of a card with unintegrated delivery), `production.promote`, `host.configuration.apply`, `host.certificate.issue`, `host.certificate.revoke`, `project.testing.set`, `runner-capacity-trial`, `post-merge.stop-lift` |
   | `second-factor` | `secrets.change`, `keys.rotate`, `access.change`, `exposure.change`, `data.delete`, `history.rewrite`, `gate.bypass`, `host.enrollment`, `grant.change`, `catalogue.change` (changing a level), `deploy.blocker-override` |
 
@@ -1056,14 +1056,22 @@ principals, for the optional terminal session, and for every operation at
   |---|---|---|
   | `GET /api/auth/iam/operator-confirmation-levels` | `access.read` | Answers every level-gated operation: `operation`, `title`, `tier`, `level`, `defaultLevel`, `changeable`, `floor`, `refusedToOperatorSessions` (a hard refusal), `changedAt`, `changedBy`. |
   | `PUT /api/auth/iam/operator-confirmation-levels/{operation}` | `access.manage`, active Owner's Studio session, fresh step-up | Takes `level` (`free`, `click`, or `second-factor`) and an optional `note` (at most 500 characters). Answers the operation's entry. Refusals: 400 `invalid-confirmation-level` or `invalid-note`, 403 `human-session-required`, `owner-required`, or `step-up-required`, 404 `operation-not-catalogued`, 409 `confirmation-level-fixed` or `confirmation-level-below-floor`. |
+  | `PUT /api/auth/iam/operator-confirmation-levels` | `access.manage`, active Owner's Studio session, fresh step-up | One save of the levels page (AGT-4748): takes `changes` (1 or more `{ operation, level }`, each operation at most once) and an optional `note` for all of them. Every change is checked before the step-up is spent; one refused change refuses the whole save and leaves the step-up unspent. On success one step-up is spent and each change gets its own audit entry. Answers the changed entries in request order. Refusals: as the single change, except an unknown operation is 400 `operation-not-catalogued`; also 400 `invalid-confirmation-level-changes` (no changes or too many) and `duplicate-confirmation-level-change`. |
   | `GET /api/operator/access` | `workspace.read` | The calling principal: `actor`, `kind` (`api-token`, `operator-session`, `user`, or `local`), `delegatedBy`, `roles` (`role`, `scope`, `project`), `levels` (as above), and `switch`. |
   | `GET /api/operator/approvals/{id}` | `workspace.read`, the requesting token or session | The caller's own approval request: `id`, `operation`, `level`, `state`, `link`, `requestedAt`, `expiresAt`, `decidedBy`, `decidedAt`, `decisionNote`, `approvalExpiresAt`. Another principal's id answers 404 `approval-not-found`. |
 
   The `/api/auth/iam` routes are refused to every bearer principal
   (`token-route-denied`). A level change writes the IAM audit entry
   `operator-confirmation-level.change` with the level before and after and
-  the note. The Settings page for the levels is a follow-up card; until it
-  ships the Owner uses the API.
+  the note. The Owner changes levels in **Settings > Access > Confirmation
+  levels** (AGT-4748): every level-gated operation in its group (cards,
+  deploy and hosts, gates, models and routing, access, secrets and data) with
+  a plain label, one line, its default, its last change, and a three-way
+  switch. A fixed operation or a level below the floor stays visible and says
+  why it cannot be chosen. Changed rows stay a draft until the Owner saves;
+  a save asks for one second factor in place and sends one bulk `PUT`. The
+  link `#/workspace/settings/access?section=confirmation-levels` opens the
+  page at that section.
 - **Traceability.** Every operator token request runs in the token's actor
   scope: its audit line and every timeline event and control plane entry it
   writes name `service-account:<id>` as actor and the Owner who created the
@@ -1080,7 +1088,7 @@ principals, for the optional terminal session, and for every operation at
 - **Migration.** Existing operator tokens already bind the Operator agent
   role (AGT-3186, OP-1) and need no change. Existing standing grants, the
   terminal session path, and elevated classes keep working until they are
-  removed: grants can still be issued, renewed, and revoked, and persona
+  removed: grants can still be issued, renewed, and revoked, and team member
   principals still need them, but an operator token or session at level
   `free` needs none. Approval records written before the levels are decided
   with a second factor. Note the change in the deploy record of the release
@@ -1092,7 +1100,7 @@ principals, for the optional terminal session, and for every operation at
 > an operator token or operator session, the role and the confirmation level
 > decide; a standing grant no longer gates T1, and T2 waits for the Owner only
 > at `click` or `second-factor`. The tiers stay as the catalogue's risk
-> weight. The rules below still apply to persona principals.
+> weight. The rules below still apply to team member principals.
 
 Every operator session request passes the policy step in
 `AccessSecurityMiddleware` (security model SM-4, decisions SM-D2 option A,
@@ -1182,31 +1190,31 @@ refused before any role binding is read.
   rules, a rule that matches no mapped route, or a typed operation without a
   catalogue entry.
 
-### Persona principals and team stop (PT-2)
+### Team member principals and team stop (PT-2)
 
-Persona principals (PT-2, PT-D10 option B) use the same identity store and
-operator policy step. Each activated persona has an `opa_persona_*` service
-account of origin `persona`, linked to its role descriptor and workspace.
+Team member principals (PT-2, PT-D10 option B) use the same identity store and
+operator policy step. Each activated team member has an `opa_teamMember_*` service
+account of origin `teamMember`, linked to its role descriptor and workspace.
 Activation issues one T1 standing grant for its descriptor operations and
 project scope for seven days; deactivation revokes the grant and every
 occurrence session.
 The platform mints an `oas.*` session for one occurrence id, valid for at most
-30 minutes. Calls must carry the matching `X-Persona-Occurrence-Id`; the actor
-is `persona:<id>/session:<sid>` and `delegatedBy` names the activating Owner.
+30 minutes. Calls must carry the matching `X-TeamMember-Occurrence-Id`; the actor
+is `team member:<id>/session:<sid>` and `delegatedBy` names the activating Owner.
 The catalogue has four T1 publication operations and four T1 manager
 operations. The latter can only enter a manager descriptor's activation
 grant. Card, repository file and log instruction sources are admitted only
 for publication; manager actions reject them. PT-4 and PT-10 own the
 publication and manager handlers, which currently answer 501 after admission.
 
-`POST /api/workspaces/{id}/personas/stop-all` is an Owner action without
-step-up. It disables every persona principal in that workspace, revokes all
+`POST /api/workspaces/{id}/team-members/stop-all` is an Owner action without
+step-up. It disables every team member principal in that workspace, revokes all
 their sessions and grants in one access-state save, marks activations inactive
 while keeping their history, and writes a
-`persona.stop-all` IAM audit entry. `POST .../renew-grants` takes one fresh
-Owner step-up and renews the live grants of every active persona for seven
+`team-member.stop-all` IAM audit entry. `POST .../renew-grants` takes one fresh
+Owner step-up and renews the live grants of every active team member for seven
 days; an expired grant is replaced. The SM-2 End all operator access action
-also disables persona principals and revokes their sessions and grants.
+also disables team member principals and revokes their sessions and grants.
 
 ### Operator kill switch (security model SM-2)
 
@@ -1355,9 +1363,12 @@ with step-up; an optional push notification only links there).
   content that can propose but never authorize. The masked view is for
   review only; the digest binds the exact bytes.
 - **Deciding.** Only an active Owner approves or rejects, in Settings →
-  Access → Approval requests. Each decision consumes a fresh step-up
+  Access → Waiting requests. Each decision consumes a fresh step-up
   (`POST /api/auth/step-up` within the five minutes before, single use);
-  without one the decision is refused with 403 `step-up-required`. The
+  without one the decision is refused with 403 `step-up-required`. A
+  request at `click` needs no step-up (AGT-4747). Several selected requests
+  are decided in one bulk decision that spends one step-up for all of them
+  (AGT-4748). The
   deciding actor is the user of the authenticated Studio session. No header
   (`X-Client-Id` included) and no body field names it; a bearer principal
   (service account, API token, or operator session) is refused on these
@@ -1402,6 +1413,7 @@ with step-up; an optional push notification only links there).
   | `GET /api/auth/iam/operator-approvals?principalId=<opa id>` | `access.read` | Answers every approval, newest first: `id` (`apr_*`), `principalId`, `principalName`, `sessionId`, `actor`, `delegatedBy`, `operation`, `operationTitle`, `tier`, `method`, `path`, `query`, `parameters`, `parameterDigest`, `target`, `instructionSource`, `reason`, `requestedAt`, `expiresAt`, `state` (`pending`, `approved`, `rejected`, `used`, `expired`, or `cancelled`), `decidedBy`, `decidedAt`, `decisionNote`, `approvalExpiresAt`, `usedAt`, `resultStatus`, `cancelledAt`, and `cancelReason`. |
   | `POST /api/auth/iam/operator-approvals/{id}/approve` | `access.manage`, active Owner, fresh step-up | Takes optional `note` (at most 500 characters). Answers the approval. Refusals: 403 `owner-required`, `step-up-required`, or `human-session-required`; 404 `approval-not-found`; 409 `approval-expired`, `approval-decided`, `approval-cancelled`, or `approval-used`; 400 `invalid-note`. |
   | `POST /api/auth/iam/operator-approvals/{id}/reject` | `access.manage`, active Owner, fresh step-up | As approve. |
+  | `POST /api/auth/iam/operator-approvals/decide` | `access.manage`, active Owner's Studio session; a fresh step-up when any named request is decided at `second-factor` | Decides several waiting requests at once (AGT-4748). Takes `approve` (`true` or `false`, required) and `items` (1 to 100 `{ id, note? }`, each id at most once). A request that is no longer waiting is answered with its refusal and does not block the others. If any request to decide needs a second factor, one step-up covers them all and is spent once; without it nothing is decided (403 `step-up-required`). Each decision gets its own audit entry with `bulkSize`. Answers one outcome per item in request order: `id`, `approval` (the decided approval or `null`), `error`, and `message` (for example `approval-not-found`, `approval-decided`, `approval-expired`). Refusals: 400 `invalid-approval-decisions`, `duplicate-approval-decision`, or `invalid-note`; 403 `owner-required`, `step-up-required`, or `human-session-required`. |
 
   Settled approvals stay in the identity store for 30 days.
   `OperatorApprovalFlowTests` cover the end-to-end flow, the override
@@ -1555,10 +1567,10 @@ agent, operation, and digest; a mismatch emits
 spool and replay path.
 
 For a command outside this catalogue, an operator session with a covering
-host grant may request a user certificate at
+host grant may request an operations user certificate at
 `POST /api/hosts/{id}/certificates`. Studio's CA private key is mounted from a
-host secret outside the API data directory. It signs only `agent-operations`
-certificates with a fixed forced command, no extensions, and a validity
+host secret outside the API data directory. Operations certificates have the
+sole principal `agent-operations`, a fixed forced command, no extensions, and a validity
 interval ending 59 minutes after issue. The forced command accepts only the
 exact commands listed in `deploy/agent-host/agent-operations-command`.
 `POST /api/hosts/{id}/certificates/{certificateId}/revoke` builds an OpenSSH
@@ -1662,7 +1674,7 @@ decide the route family; the binding decides which work inside it.
 
 Security-model Dossier SM-11 implements decision SM-D6 option H2 (one host,
 separate users, per-attempt containers) and SM-D10 option A (no workflow
-permission on attempt tokens). The executor code is in
+permission by default on attempt tokens). The executor code is in
 [`runner/WorkContainers/`](../../../runner/WorkContainers/); the host setup is in
 the [work-container section of the Linux runner guide](../setup/linux-runner-host.md#per-attempt-containment-by-default-sm-11).
 
@@ -2013,6 +2025,43 @@ are redacted from Runner log ingestion. Production exceptions omit stack
 traces. Plaintext session, enrollment, and Runner secrets are never persisted
 and are returned only by their creation response.
 
+## Protected publication and continuous security checks (SM-10)
+
+SM-D3 option A keeps protected publication with the platform. Active GitHub
+rules split universal integrity checks from the platform App exception.
+`develop` and `main` reject deletion and non-fast-forward changes for every
+identity. Release tags are immutable. Only the dedicated platform App creates
+or advances a protected branch or creates a release tag. The integration
+publisher requires a gated candidate for `develop`. The promotion train
+requires full gate evidence on the commit already on `develop`, then signs
+and publishes `main` and the tags as one transaction. The Release workflow
+verifies the version tag against the platform's public signing allowlist.
+See the [GitHub App setup](../setup/github-app.md#protected-repository-publication-sm-10)
+and [promotion procedure](../develop-main-promotion.md#release-git-authority).
+
+SM-D10 option A gives regular repository tokens only Contents and Metadata.
+A delivery that changed workflow history needs the `changing-ci` card tag
+and a human SSH signature over the repository, ref transition and exact
+attempt. Verified transactions receive a dedicated one-repository token with
+Workflows write for the push. The transport revokes it on exit. Changed
+attempts or candidate ranges need new review. A retained fenced runner
+result uses a separately signed, create-only publication of its result and
+salvage refs. Integration still requires its own gate and approval.
+Promotion relies on review at protected `develop` and requests Workflows write
+only when the range from the current `main` tip to the gated candidate touches
+workflow history. The atomic push checks that `main` still has that tip.
+
+The release and nightly posture workflow checks full commit pins for external
+actions and reusable workflows, SHA-256 pins for container jobs and Dockerfile
+bases, active repository rules and bypass lists, HTTPS headers and certificate
+trust and expiry, and the declared route permission inventory. Refresh nearby
+pins with `python3 scripts/security/refresh-pins.py --write` and review the
+diff as a CI change. The Compose edge's Caddy version changes through its
+pinned image reference. Release checks preserve each status with the exact
+commit and publish to Quality Studio through its SARIF sensor. A missing
+check or unconfirmed Quality Studio import fails publication. See the
+[website setup](../setup/studio-website.md#release-security-posture-in-quality-studio).
+
 ## Repository hygiene (Quality Studio sensors)
 
 Quality Studio's `dependencies` and `gitleaks` sensors evaluate this checkout.
@@ -2350,7 +2399,8 @@ Owner decision of 06.12.2026: archiving is a routine operation for the
 operator role. This section supersedes the earlier statements that a plain
 move into Archive is not catalogued.
 
-- **Who.** An API token with the role `operator` and an operator agent session.
+- **Who.** An API token with the role `operator`, an operator agent session,
+  and since AGT-5016 a team member's occurrence session (see below).
   For a session the plain move into Archive is the T1 operation `card.archive`
   (project scope) and needs a standing grant that covers it. People keep their
   move path unchanged.
@@ -2380,8 +2430,367 @@ move into Archive is not catalogued.
   longer answers 500 when recording the session use cannot be saved; the read
   answers and the idle clock does not advance for that request.
 
+- **Team members (AGT-5016).** Owner decision of 13.12.2026: archiving is not
+  sensitive, so a team member's occurrence session (service account origin
+  `team-member`, actor naming the team member and its session, header
+  `X-TeamMember-Occurrence-Id`) archives by the same rule: the same one-line
+  reason (400 `archive-reason-required`), the same 409 `archive-needs-owner`
+  refusal and recorded request for the Owner, and the same timeline row and
+  `did` operator log entry, both naming the team member as actor. While the
+  Owner keeps `card.archive` at level `free`, the access middleware admits a
+  team member's `card.archive` without a standing grant, as for an operator
+  token or session; at a raised level the team member keeps its grant path,
+  which holds no archive, so the request is refused with `grant-required`.
+  Archive overrides (`card.archive-override`, T2) and acceptance stay with the
+  Owner. Other service accounts (no operator session, no API token origin) stay
+  outside this rule and keep their own role path, unchanged: no reason rule, no
+  `archive-needs-owner` check by this rule, no operator log entry.
+
 `OperatorApprovalFlowTests` cover the token archive with its reason and
 restore, the refusal and Owner confirmation, the session grant, the batch
-refusal texts and source text, and the batch read regression;
+refusal texts and source text, and the batch read regression; its
+`TeamMemberArchive` part covers the team member archive with and without a
+reason, the `archive-needs-owner` refusal, the raised level, and a plain
+service account that stays outside the rule;
 `DeliveryLanePolicyTests` cover the never-delivered rule;
 `OperatorOperationCatalogInventoryTests` cover the catalogue entry.
+
+### Workload identity issuer (WI-2)
+
+An enrolled Studio Runner requests a JWT-SVID with
+`POST /api/runner/workload-identity/token` and a JSON body containing
+`target`, `audience` and `workload`. It authenticates with its Runner bearer
+or its [host X.509-SVID](#host-identity-with-mutual-tls-wi-7). Studio matches the exact audience against the named target's
+allowlist. The workload object takes one of these forms:
+
+| `kind` | Required workload fields | Authority and SPIFFE subject |
+|---|---|---|
+| `task-run` | `taskKey`, `attemptId`, `leaseId` | The Runner has lease scope and holds that exact live coding lease. The subject is `spiffe://<td>/run/<project>/<card>/<attempt>`. |
+| `review-attempt` | `taskKey`, `attemptId`, `leaseId` | The Runner has lease scope and holds that exact live review lease. The subject uses the same run path with the review attempt ID. |
+| `deploy-job` | `project`, `jobId`, `leaseToken` | The Runner has deploy scope and matches the host of the claimed job. A production job also needs the persisted approval of its linked deployment. The subject is `spiffe://<td>/deploy/<project>/<environment>`. |
+| `host` | None | Studio uses the enrolled Runner ID from the credential and requires lease, deploy, gate or release scope. The subject is `spiffe://<td>/host/<host-id>`. |
+
+Run and deploy calls also require the Runner credential's project binding.
+Studio uses the registry project ID when available and the canonical card
+key when present. Legacy SPIFFE path segments outside the unreserved
+character set, or equal to a dot segment, use a leading `~` followed by the
+lowercase hex encoding of their UTF-8 bytes.
+
+The no-store success response contains `token`, `expiresAt` and `keyId`.
+The RS256 JWT contains `iss`, `sub`, the single requested `aud`, `iat`,
+`exp` and a fresh `jti`. It expires in at most ten minutes. Studio adds
+`studio_project`, `studio_environment`, `studio_release`, `studio_card`,
+`studio_run` and `studio_approval` when the authoritative record supplies
+them. `studio_run` is the attempt ID for coding or review and the job ID
+for a deploy. Deploy card attribution uses the linked incident card or a
+release with exactly one card. Approval identifies the recorded approver.
+
+Refusals use a JSON `error` code. A malformed workload returns 400
+`workload-invalid`. Missing Runner authentication returns 401
+`runner-authentication-required`. The 403 codes are `runner-scope-denied`,
+`runner-project-denied`, `workload-lease-invalid`,
+`workload-identity-denied`, `production-approval-required` and
+`audience-denied`. The networked profile requires TLS and returns 426
+`https-required` for cleartext. Setup, signing and audit failures return
+503 with `issuer-disabled`, `issuer-unavailable` or `audit-unavailable`.
+Existing Runner and deploy credentials and leases use their established
+contracts. Callers opt into issuance by making the new request.
+
+The control plane appends one `workload-identity-issue` entry per issuance
+decision before it returns the response. It records the authorized subject
+and audience, lease ID or job ID, and the expiry and key ID when issued.
+An unrecognized audience is represented by its digest. The entry carries
+the refusal code when applicable. It contains neither the JWT nor a deploy
+lease token. If the audit append fails, Studio withholds the JWT.
+
+GET `<issuer>/.well-known/openid-configuration` returns the configured
+issuer and the `jwks_uri` at `<issuer>/jwks.json`. Both reads are anonymous
+on Studio. The JWKS lists the public RSA verification parameters and key IDs.
+The next signing key becomes available in the JWKS at least 24 hours before
+activation. Studio retains the old public key through the latest expiry
+recorded before rotation. See the [issuer setup](../setup/networked-deploy.md#workload-identity-issuer).
+
+### Workload identity publication and trust setup (WI-3)
+
+The public Studio edge forwards anonymous GET and HEAD requests for
+`<issuer-path>/.well-known/openid-configuration` and `<issuer-path>/jwks.json`.
+These two reads bypass the interactive session check. Origin-pull TLS and the
+edge's other admission controls still apply. Discovery returns `issuer`,
+`jwks_uri`, `subject_types_supported: ["public"]`,
+`id_token_signing_alg_values_supported: ["RS256"]`, and
+`response_types_supported: ["id_token"]`. The JWKS returns `keys` with
+`kid`, `kty: "RSA"`, `alg: "RS256"`, `use: "sig"`, `n`, and `e`.
+Both serve `Cache-Control: no-store`, and HEAD has no response body.
+Studio refuses cleartext in the networked profile with 426 `https-required`.
+Configure the matching edge path, or map a writable publication directory
+to the operator's HTTPS host when Studio is private. Studio writes the JWKS before discovery and
+replaces each file atomically. Publication is retried at startup, at the
+five-minute rotation sweep and during signing and JWKS reads. With static
+publication, the next key cannot sign until 24 hours after successful export
+to the configured destination. Keep the two URLs reachable throughout
+rotation. A failed export fails signing and JWKS reads with
+`issuer-unavailable` until the directory is writable again.
+
+`GET /api/projects/{projectName}/workload-identity/targets` requires
+`project.settings.write`. It returns an array with one row per configured
+target audience for the project. Each row has `id`, `kind`, `environment`,
+`issuer`, `subject`, `audience`, `probeConfigured` and `setup`
+(an array of `{ label, text }`). `id` and `audience` are the exact inputs
+for the probe. `project-not-found` returns 404. A disabled issuer or a project
+with only pre-WI-3 audience allowlists returns an empty list. Project Settings
+uses the setup blocks as copyable provider configuration. Targets configured
+for inline JWKS have an additional public key export. Studio records a
+pending Owner feed notice when it stages each new signing key, and retries
+delivery after failures. The notice asks the Owner to upload the current
+JWKS before that key starts signing.
+
+`POST /api/runner/workload-identity/probe` accepts the WI-2 issuance body and
+Runner bearer. For this stage the workload must be a live claimed deploy job
+whose project and environment match the configured target. Production jobs
+require recorded approval. Studio returns the WI-2 refusal codes for failed
+issuance and also returns 400 `probe-target-unconfigured` for missing
+exchange settings or 403 `target-workload-mismatch` for the wrong subject.
+The networked profile requires TLS for both new operations. Their
+responses carry `Cache-Control: no-store`.
+
+After issuance, the probe submits the JWT directly to the configured target
+and returns HTTP 200 with `{ accepted, reason, targetStatus }`.
+`targetStatus` carries the target HTTP status, or `null` if no status was available. `reason` is
+`accepted`, an allowlisted provider error code, `target-http-<status>`,
+`target-redirect`, `invalid-target-response`, `target-timeout`, or
+`target-unreachable`. Provider descriptions and unknown reason strings are
+discarded because they can echo credentials. Kubernetes verifies the
+authenticated username via SelfSubjectReview. The assertion and any
+returned credential remain in memory during the request. Studio never returns
+or stores either credential from the probe. The issuance decision is audited
+through the existing WI-2 authority. Deploy and run adapters select their
+own credentials independently of the probe. See the [publication and provider setup guide](../setup/networked-deploy.md#publish-workload-identity-metadata-and-configure-target-trust).
+
+### Federated deploy credentials (WI-4)
+
+Studio selects a federated target by the stable project ID and declared
+environment. The deploy claim freezes the target ID, exact deploy audience,
+and public provider settings for that job. Its `credentialMode` is
+`federated` and `credentialLifetime` is `short-lived`. A runner advertises
+`federatedDeployCapability: "federated-deploy-v1"` when claiming. Older runners
+leave federated jobs queued. Reclaims keep the original binding and replace
+the lease token. The default `stored-secret` mode is `long-lived`. Stored
+targets use their established deploy and inventory paths, including holder,
+expiry, rotation plan and warnings as described in WI-1.
+
+After verifying release provenance, the deploy runner sends the claimed job
+ID and lease token to the WI-2 issuance endpoint. Studio matches the exact
+target and audience against the claim, returning 403
+`target-workload-mismatch` on a mismatched binding. The same endpoint keeps
+the live host and project checks and returns 403
+`production-approval-required` before signing for an unapproved production
+job. Project Settings displays the credential mode and lifetime returned by
+the WI-3 target list.
+
+The runner sends the signed Studio assertion only to the selected exchange
+or Kubernetes API. AWS requests a one-hour role session and uses a signed
+EKS authentication request. Google Cloud exchanges the file-backed external
+account assertion and impersonates the configured service account for up
+to one hour. Azure uses the assertion with the configured Entra application
+and AKS scope. The runner rejects provider-reported cloud credential
+lifetimes above one hour. Self-managed Kubernetes receives the Studio JWT
+directly. Target calls use HTTPS and reject redirects. The runner keeps the
+JWT in its private temporary directory and closes and deletes it on exit.
+Exchanged credentials are held only in memory and sent to the endpoints
+that need them.
+
+A target authentication rejection reports `federation-token-refused`.
+Runner reports retain only allowlisted issuance and federation outcome codes.
+Provider bodies and credentials stay out of logs, audit records, job
+reports, and result files. A failed exchange never triggers stored-secret
+authentication. See the [claim and report contract](../../system/contracts/deploy-host-api.md#federated-deploy-claims)
+and [federated target setup](../setup/networked-deploy.md#federated-deploy-targets).
+
+### SSH deploy certificates (WI-5)
+
+An SSH target can use `certificate` or `stored-key` in the installation's
+deploy target settings. The latter is the long-lived default for existing
+targets. In certificate mode, a claimed deploy job holds one ephemeral
+Ed25519 private key in a private temporary directory. Studio signs the
+public key with the host CA after the WI-2 checks for Runner scope, project,
+live lease, matching host and recorded production approval. The configured
+deploy login is the sole principal. The certificate has no extensions and
+expires five minutes after issuance. Its key ID contains the job ID and a
+unique certificate ID. The runner refreshes the certificate when a new
+connection needs more time and deletes the job's key directory on exit.
+OpenSSH reads the ephemeral identity with agent use and ambient SSH config
+disabled.
+
+An operator with the existing host certificate grant can request a server
+certificate using `kind: "deploy-host"` at `POST /api/hosts/{id}/certificates`.
+Studio signs the enrolled target's configured Ed25519 host public key for
+that target ID only. The server certificate lasts up to 30 days and is
+limited by any active break-glass window. The runner requires the matching
+host certificate and CA, or a pinned host key if the target explicitly uses
+`known-hosts`. A trust failure ends the connection. Revoke either SSH
+certificate by its receipt ID through the existing host KRL route. The deploy
+runner uses the current KRL when it obtains a certificate. Target Operations
+Agents distribute the KRL used by `sshd` to revoke deploy logins.
+
+Studio appends `deploy-ssh-certificate-issue` to the hash-chained run audit.
+Each issuance records job ID, principal, validity, key ID and receipt ID.
+Operator host signing records the corresponding target ID and signature
+metadata in `deploy-ssh-host-certificate-issue`. The audits omit certificate
+bytes and credentials. Studio withholds the response when audit persistence
+fails. See the [deploy host API contract](../../system/contracts/deploy-host-api.md#ssh-certificate-issuance)
+and [SSH target setup](../setup/networked-deploy.md#ssh-deploy-certificates).
+
+### Model API workload identity (WI-6)
+
+Studio-managed remote coding claims include `runSpec.federatedProviderAuth: true`
+when the resolved provider has a project target configured with
+`AttemptAuthMode: federated`. An omitted flag retains the host API-key or
+subscription login path. Federated claims require an enrolled Runner and a
+fresh `provider-federation:api` capability advertisement. This configuration is
+for API-billed organisations. The host can keep its existing credentials
+for other projects during migration.
+
+`POST /api/runner/workload-identity/provider/{provider}` accepts a Runner
+bearer and `{ workload: { kind, taskKey, attemptId, leaseId } }`. Supply
+`anthropic` or `openai` as the provider. Studio selects the target from the
+live attempt's project. The no-store response contains `mode: default`
+when the project has no federated target for that provider. A federated
+response contains `mode: federated`, `target`, `audience`,
+`lifetimeSeconds` and the configured public provider IDs or HTTPS endpoint
+metadata. A malformed, ambiguous or disabled federation configuration
+returns 503 `provider-federation-unconfigured`. A mismatched or ended lease
+returns the WI-2 lease refusal with HTTP 403. The Runner uses the returned
+`target` and `audience` with that same workload on the existing WI-2
+`/api/runner/workload-identity/token` route. Federated targets require a live
+attempt from the configured project. Every successful issue has a fresh
+`jti` and a ten-minute lifetime. The existing deploy probe remains available
+for targets used in the deploy flow.
+
+The Linux Runner uses a private attempt directory on verified tmpfs for
+the CLI home and identity delivery. It supplies Claude Code's native
+federation with a fresh assertion on each token-file read and gives its
+credential cache a read-only directory. Codex calls a
+Runner helper over an attempt-local socket. The Runner requests and stages
+a fresh assertion before exchanging it, then deletes the assertion file
+and returns the provider credential directly to the helper. Anthropic
+uses the RFC 7523 JWT bearer grant. OpenAI Platform requires the RFC 8693
+exchange grant. Studio never returns a provider access token. The daemon
+ends issuance on lease loss, and provider access already issued expires at
+the provider. The default provider lifetime is ten minutes and the
+supported maximum is one hour. The provider must enforce its configured
+lifetime. The OpenAI helper refuses tokens reporting a longer lifetime.
+
+The Runner logs the attempt's mode, CLI and names of removed inherited
+credential variables. Federated attempts use an empty CLI home and bypass
+host credential links and copied settings. The default login inventory
+and host credential probes retain their existing purpose. See the
+[provider setup guide](../setup/networked-deploy.md#federate-model-api-access-for-coding-attempts).
+
+### Host identity with mutual TLS (WI-7)
+
+Networked Studio and authenticated standalone Task Server installations can
+issue an X.509-SVID to an enrolled runner or gate host. The host generates a
+P-256 key pair. It sends a PKCS#10 certificate signing request containing
+the public key and a signature that proves possession. The private key
+stays in an owner-only file on the host.
+
+**Issuance and renewal.** Send `POST /api/v1/runner/host-certificate` over
+HTTPS with `Content-Type: application/json` and `signingRequest` containing
+a signed P-256 CSR in PEM. Standalone Task Server also requires its usual
+`X-Task-Protocol-Version` header. Authenticate the first request with the
+host's current bearer. Renew using mutual TLS with the current unexpired
+certificate. The 200 response has `Cache-Control: no-store` and a single
+`certificate` field containing the public leaf certificate in PEM. Use
+that leaf with the locally generated key on subsequent TLS connections.
+The issuer derives host ID, scopes and projects from the enrolled
+principal and assigns one URI SAN, `spiffe://<td>/host/<host-id>`, with a
+lifetime of 24 hours. The runner requests a fresh certificate and key from half-life on
+its next server call. The issued leaf and key are replaced together, and
+new requests use a new connection pool. A failed renewal keeps the current
+certificate until expiry and retries from the next eligible request after
+one minute.
+
+**Binding and refusals.** Studio uses its enrolled runner ID. Task Server
+uses the host ID established by enrolment or the first SM-9 registration.
+Each server matches the signed URI SAN to the live binding of the enrolled
+principal and enforces the same scopes, role and project rules as for
+bearer calls. Authentication checks the certificate's validity and the
+principal on every protected request, including requests on an open TLS
+connection. Revoking the Studio runner or its issuing credential chain,
+retiring the Studio runner, or revoking the Task Server principal ends
+certificate access and renewal immediately. Host-ID mismatches are refused
+by the same SM-9 checks. A failed TLS validation can end the connection
+before HTTP. An invalid or revoked certificate on an established connection
+receives 401. Issuance over HTTP receives 426. An invalid CSR receives 400
+`host-certificate-invalid-request`. Task Server requires at least one of
+the enrolled role's run, review, event-write or repository-write scopes.
+It returns 403 `insufficient-scope` if that scope check fails,
+`host-certificate-runner-required` for another principal kind, and
+`host-certificate-unbound` for a runner without a bound host.
+A disabled or unavailable
+authority returns 503 `host-certificate-disabled` or
+`host-certificate-unavailable`. Issuance is recorded before the public
+certificate is returned. Audit entries carry the subject, serial and
+expiry as metadata.
+
+**Trust and migration.** Enable a native HTTPS listener and set
+`HostCertificates:AuthorityFile` to an owner-only path outside the server's
+application data. The issuing key is separate from the server TLS key and
+JWT signing key. Studio follows the WI-2 trust domain. Task Server uses
+the configured `WorkloadIdentity:PublicHostName` or its installation ID.
+Each issuer trusts its own host certificates. HTTP proxies can continue
+to serve bearer clients. Mutual TLS clients connect directly to the
+issuer's TLS listener or through a TCP passthrough. Bearer credentials
+continue to work for enrolled hosts during migration. The Owner's
+`GET /api/auth/runners` in Studio or the management principal listing
+`GET /api/v1/management/principals` in Task Server includes the last
+accepted `authenticationMode` per runner (`bearer`, `certificate`, or null
+before an observation). See the [host setup and recovery procedure](../setup/networked-task-server.md#host-identity-with-mutual-tls-wi-7).
+
+### Hosted app runtime identity (WI-8)
+
+WI-D7 A keeps deploy-time delivery as the default. An edge container can
+opt in with `runtimeIdentity: true` in its approved hosting snapshot. Its
+desired state carries that flag and an empty `secretRefs` list, and its
+deploy lease grants no app secret values. The one app service in a project
+environment has subject `spiffe://<td>/app/<project-id>/<environment>/app`.
+The managed database host path remains restricted to generated database
+credentials for provisioning PostgreSQL.
+
+**Host issuance.** The enrolled run-target host sends
+`POST /api/runner/workload-identity/app` over HTTPS with its Runner bearer
+or enrolled host X.509-SVID and JSON `{project, environment, artifact, publicKey}`. The artifact is the
+exact deployed digest and `publicKey` is a base64-encoded RSA-2048
+SubjectPublicKeyInfo generated for this request. Studio checks the deploy
+scope, project binding, host placement and the opted-in, claimed or deployed
+snapshot. A retained previous revision can obtain an identity during a
+local crash rollback. A different host, an inactive placement or no eligible
+snapshot gives `403 app-deployment-denied`. Missing or invalid Runner credentials give
+`401 runner-authentication-required`. An invalid recipient key gives
+`400 app-recipient-invalid`. The app identity issuer is disabled in public demo.
+
+The success response is a JSON envelope with base64 fields `wrappedKey`,
+`nonce`, `ciphertext` and `tag`. The host decrypts the ephemeral key with
+RSA-OAEP-SHA256 and the JWT-SVID with AES-256-GCM using a 12-byte nonce and
+16-byte tag. The issuance audit stores the subject, audience, job, expiry,
+signing key ID and outcome. The response and audit omit the bearer value.
+WI-D5 A supplies a 24-hour lifetime. The host refreshes from the midpoint
+and keeps its last valid file if Studio is unavailable. The app receives the
+path through `IDENTITY_TOKEN_FILE` in a read-only directory mount on tmpfs
+or ramfs. Confirmed stop or removal deletes the token file. An already issued
+token can remain valid until expiry at a federated provider.
+
+**App resolution.** The app sends HTTPS
+`POST /api/workload-identity/app/secrets/resolve` with its JWT-SVID as the
+bearer and JSON `{name}`. Studio verifies the signing key, issuer, exact app
+audience and subject, lifetime, host and deployment. The request names a
+secret from the deployed environment. Studio supplies the matching approved
+reference to the secret provider, which applies the usual scope, version and
+revocation rules and audits metadata. A missing binding gives
+`403 reference-not-bound`, an invalid or no longer deployed identity gives
+`401 app-identity-denied`, and the authorized success response is
+`200 {value}`. Both operations use `Cache-Control: no-store` and return
+`426 https-required` for HTTP. The default audience is `studio:app-secrets`.
+App secrets are accessible during startup health checks, so a release can
+wait for them before traffic switches. See the [app setup](../setup/networked-deploy.md#enable-runtime-identity-for-an-edge-app)
+and [cloud database IAM flow](../hosted-data/README.md#cloud-database-iam).

@@ -1,0 +1,107 @@
+using AgentStudio.TaskServer.Contracts;
+
+namespace AgentStudio.Tasks;
+
+/// <summary>The route of one card: CLI, model, thinking level and pin mode.</summary>
+public sealed record CardRouteValue(string CliType, string? Model, string? ThinkingLevel, string PinMode);
+
+public enum CardRouteWriteStatus { Applied, NotFound, Running, Refused }
+
+/// <summary>The outcome of one card route write; <c>From</c> and <c>To</c> are set when it applied.</summary>
+public sealed record CardRouteWrite(CardRouteWriteStatus Status, CardRouteValue? From = null, CardRouteValue? To = null);
+
+public enum PromptAppendStatus { Appended, AlreadyPresent, NotFound }
+
+/// <summary>The outcome of one prompt append; the brief versions are set when it appended.</summary>
+public sealed record PromptAppendResult(PromptAppendStatus Status, string? Marker = null);
+
+public partial class TaskMutationService
+{
+    private readonly object _promptAppendLock = new();
+
+    /// <summary>
+    /// AGT-4746: sets the card's whole route in one write under the routing
+    /// fence and records it on the card timeline. A running card (leased,
+    /// picked up or in a running phase) is refused; a run already admitted
+    /// keeps the route it started with.
+    /// </summary>
+    public CardRouteWrite SetJobRoute(string jobId, string cliType, string? model, string? thinkingLevel,
+        string pinMode, string? watchPath = null, string? actor = null)
+    {
+        var known = _scanner.FindJob(jobId, watchPath);
+        if (known is null) return new(CardRouteWriteStatus.NotFound);
+        return WithRoutingCard(known, (current, _, busy) =>
+        {
+            if (busy) return new CardRouteWrite(CardRouteWriteStatus.Running);
+            var cli = CliTypes.Normalize(cliType);
+            var normalizedModel = ModelMetadataRegistry.NormalizeForCli(cli, model);
+            var level = ModelMetadataRegistry.ResolveThinkingLevel(cli, normalizedModel, thinkingLevel);
+            var from = new CardRouteValue(current.CliType, current.Model, current.ThinkingLevel, current.PinMode);
+            var fields = new Dictionary<string, object>
+            {
+                ["cliType"] = cli,
+                ["agent"] = cli,
+                ["model"] = normalizedModel ?? "",
+                ["modelExplicit"] = !string.IsNullOrWhiteSpace(model),
+                ["thinkingLevel"] = level ?? "",
+                ["thinkingLevelExplicit"] = !string.IsNullOrWhiteSpace(thinkingLevel),
+                ["pinMode"] = pinMode,
+            };
+            // A new CLI cannot resume the previous CLI's session.
+            if (!string.Equals(cli, current.CliType, StringComparison.OrdinalIgnoreCase)) fields["sessionName"] = "";
+            if (!WriteRoutingFields(current, fields)) return new CardRouteWrite(CardRouteWriteStatus.Refused);
+            var to = new CardRouteValue(cli, normalizedModel, level, pinMode);
+            AppendModelChangeMarker(current, ModelMetadataRegistry.NormalizeForCli(from.CliType, from.Model), normalizedModel);
+            _timeline?.Append(current.FolderPath, TimelineEventKinds.RouteChanged, actor ?? TimelineActors.System,
+                $"Route changed from {Describe(from)} to {Describe(to)}.",
+                details: new Dictionary<string, string>
+                {
+                    ["fromCliType"] = from.CliType,
+                    ["toCliType"] = to.CliType,
+                    ["fromModel"] = from.Model ?? "",
+                    ["toModel"] = to.Model ?? "",
+                    ["fromThinkingLevel"] = from.ThinkingLevel ?? "",
+                    ["toThinkingLevel"] = to.ThinkingLevel ?? "",
+                    ["fromPinMode"] = from.PinMode,
+                    ["toPinMode"] = to.PinMode,
+                });
+            RoutingUpdated(current);
+            return new CardRouteWrite(CardRouteWriteStatus.Applied, from, to);
+        }, new CardRouteWrite(CardRouteWriteStatus.Refused));
+
+        static string Describe(CardRouteValue route)
+            => $"{route.CliType}/{(string.IsNullOrWhiteSpace(route.Model) ? "default" : route.Model)}/"
+               + $"{(string.IsNullOrWhiteSpace(route.ThinkingLevel) ? "default" : route.ThinkingLevel)} ({route.PinMode})";
+    }
+
+    /// <summary>
+    /// AGT-4746: appends a section to the card's <c>prompt.md</c> unless the
+    /// prompt already holds the section's first non-blank line as a line of
+    /// its own, so a repeated append changes nothing. The write goes through
+    /// <see cref="UpdateJobFile"/>, which records the brief change on the
+    /// card timeline. The caller refuses a running card first.
+    /// </summary>
+    public PromptAppendResult AppendPromptSection(string jobId, string section, string? watchPath = null, string? actor = null)
+    {
+        var marker = PromptSectionMarker(section);
+        if (marker is null) throw new ArgumentException("The section is empty.", nameof(section));
+        lock (_promptAppendLock)
+        {
+            var info = _scanner.FindJob(jobId, watchPath);
+            if (info is null) return new(PromptAppendStatus.NotFound);
+            var path = Path.Combine(info.FolderPath, "prompt.md");
+            var prompt = File.Exists(path) ? File.ReadAllText(path) : string.Empty;
+            if (prompt.Split('\n').Any(line => string.Equals(line.Trim(), marker, StringComparison.Ordinal)))
+                return new(PromptAppendStatus.AlreadyPresent, marker);
+            var body = section.Replace("\r\n", "\n").Trim('\n').TrimEnd() + "\n";
+            var updated = string.IsNullOrWhiteSpace(prompt) ? body : prompt.TrimEnd() + "\n\n" + body;
+            return UpdateJobFile(jobId, "prompt.md", updated, watchPath, actor)
+                ? new(PromptAppendStatus.Appended, marker) : new(PromptAppendStatus.NotFound);
+        }
+    }
+
+    /// <summary>The first non-blank line of a section, trimmed; null for an empty section.</summary>
+    public static string? PromptSectionMarker(string? section)
+        => section?.Replace("\r\n", "\n").Split('\n').Select(line => line.Trim())
+            .FirstOrDefault(line => line.Length > 0);
+}

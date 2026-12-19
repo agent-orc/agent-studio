@@ -1,7 +1,9 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { selectWorkspaceSettingsSection } from '../helpers/studio-nav';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { setTheme } from '../helpers/theme';
+import { openPaneTab } from '../helpers/task-panes';
 
 const PROJECT = 'Route Project';
 const PROJECT_SLUG = 'route-project';
@@ -23,6 +25,9 @@ const WORKBENCH = {
   summary: 'Deep-link restoration proof.',
   status: 'active',
   phase: 'testing',
+  state: 'in-delivery',
+  stateLabel: 'In delivery',
+  column: 'in-delivery',
   updatedAtUtc: '2026-07-24T10:00:00Z',
   entryPath: 'docs/concepts/route-lab.html',
   valid: true,
@@ -330,6 +335,9 @@ async function stubRouteData(page: Page): Promise<void> {
           summary: 'Deep-link restoration proof.',
           status: 'active',
           phase: 'testing',
+          state: 'in-delivery',
+          stateLabel: 'In delivery',
+          column: 'in-delivery',
           updatedAtUtc: '2026-07-24T10:00:00Z',
           entryPath: 'docs/concepts/route-lab.html',
           valid: true,
@@ -414,8 +422,10 @@ test.describe('Studio route restoration', () => {
 
       await page.goto(`/#/tasks/${TASK_REFERENCE}`, { waitUntil: 'commit' });
       await expect.poll(() => new URL(page.url()).hash).toBe(`#/tasks/${TASK_REFERENCE}`);
-      await expect(page.getByTestId(`studio-tab-task:${TASK_KEY}`)).toBeVisible();
-      await expect(page.getByTestId('prompt-tab-overview')).toHaveAttribute('aria-selected', 'true');
+      await expect(page.getByTestId('studio-task')).toBeVisible();
+      await expect(page.getByTestId('studio-nav-taskboard')).toHaveAttribute('aria-current', 'page');
+      // The card opens on the pane its lane calls for (AGT-5021).
+      await expect(page.locator('[data-testid^="task-pane-tab-"][aria-selected="true"]')).toHaveCount(1);
 
       if (restored.name === 'board') {
         await setTheme(page, 'light');
@@ -432,9 +442,10 @@ test.describe('Studio route restoration', () => {
     { path: '/epics', canonical: '/workbenches', tab: 'workbenches:__all__' },
     { path: `/projects/${PROJECT_SLUG}/epics`, canonical: `/projects/${PROJECT_SLUG}/workbenches`, tab: `workbenches:${PROJECT}` },
   ]) {
-    test(`retired overview ${legacy.path} restores the Dossiers tab and canonical URL`, async ({ page }, testInfo) => {
+    test(`retired overview ${legacy.path} restores the Dossiers view and canonical URL`, async ({ page }, testInfo) => {
       await page.goto(`/#${legacy.path}`, { waitUntil: 'commit' });
-      await expect(page.getByTestId(`studio-tab-${legacy.tab}`)).toBeVisible();
+      await expect(page.getByTestId('studio-nav-documents')).toHaveAttribute('aria-current', 'page');
+      await expect(page.getByTestId('studio-view-title')).toContainText('Documents');
       await expect.poll(() => new URL(page.url()).hash).toBe(`#${legacy.canonical}`);
       await expect(page.getByTestId('error-dialog')).toHaveCount(0);
       await page.screenshot({
@@ -444,20 +455,22 @@ test.describe('Studio route restoration', () => {
     });
   }
 
-  test('Task detail route restores its tab state and survives reload', async ({ page }, testInfo) => {
+  test('Task detail route restores its pane and survives reload', async ({ page }, testInfo) => {
+    // AGT-5021: an old ?view= address opens the pane that holds its tab and
+    // is rewritten to that pane's path.
     await page.goto(`/#/tasks/${TASK_REFERENCE}?view=evidence%3Aprotocol`, { waitUntil: 'commit' });
 
+    await expect(page.getByTestId('task-pane-tab-review')).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByTestId('prompt-tab-evidence')).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByTestId('inspector-tab-protocol')).toHaveAttribute('aria-selected', 'true');
-    await expect.poll(() => new URL(page.url()).hash).toBe('#/tasks/AGT-2291?view=evidence%3Aprotocol');
+    await expect.poll(() => new URL(page.url()).hash).toBe('#/tasks/AGT-2291/review');
     await expect(page.getByTestId('error-dialog')).toHaveCount(0);
 
     await page.screenshot({ path: evidencePath(testInfo, 'route-restoration-task-tabs.png') });
-    await page.getByTestId('prompt-tab-timeline').click();
-    await expect.poll(() => new URL(page.url()).hash).toBe('#/tasks/AGT-2291?view=timeline%3Aprotocol');
+    await openPaneTab(page, 'timeline');
+    await expect.poll(() => new URL(page.url()).hash).toBe('#/tasks/AGT-2291/runs');
     await page.reload({ waitUntil: 'commit' });
-    await expect(page.getByTestId('prompt-tab-timeline')).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByTestId('inspector-tab-protocol')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('task-pane-tab-runs')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('inspector-tab-activity')).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByTestId('error-dialog')).toHaveCount(0);
   });
 
@@ -521,42 +534,20 @@ test.describe('Studio route restoration', () => {
       .toBe(`#/projects/${PROJECT_ID}/workbenches/route-lab`);
     await expect(page.getByTestId('error-dialog')).toHaveCount(0);
 
-    const projectRow = page.getByTestId(`studio-explorer-project-${PROJECT}`);
-    await expect(projectRow).toBeVisible();
-    await expect(projectRow).toHaveAttribute('aria-expanded', 'true');
-    await expect(page.getByTestId('studio-explorer-workspace-head')).toHaveAttribute('aria-expanded', 'true');
-    await expect(page.getByTestId('studio-explorer-ws-group-WS-ROUTE')).toHaveAttribute('aria-expanded', 'true');
-
-    const workbenchesRow = page.getByTestId(`studio-explorer-project-workbenches-${PROJECT}`);
-    const activeWorkbench = page.getByTestId(`studio-explorer-workbench-${PROJECT}-route-lab`);
-    await expect(workbenchesRow).toHaveAttribute('aria-expanded', 'true');
-    await expect(workbenchesRow).not.toHaveAttribute('aria-current', 'page');
-    await expect(activeWorkbench).toHaveAttribute('aria-current', 'page');
-    await expect(activeWorkbench).toBeInViewport();
-    await expect(activeWorkbench).toHaveAttribute('aria-label', /testing/);
-    await expect(activeWorkbench).not.toContainText(/updated|today|\d+d/);
-    await activeWorkbench.hover();
-    await expect(page.getByTestId(`studio-explorer-workbench-tooltip-${PROJECT}-route-lab`))
-      .toContainText(WORKBENCH_KEY);
+    // The Dossier is the one open view, owned by the sidebar Documents item.
+    await expect(page.getByTestId('studio-nav-documents')).toHaveAttribute('aria-current', 'page');
     await page.mouse.move(900, 500);
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
       await page.screenshot({
-        path: evidencePath(testInfo, `workbench-tree-after--mocked-${theme}.png`),
+        path: evidencePath(testInfo, `workbench-route-after--mocked-${theme}.png`),
       });
     }
-    await workbenchesRow.getByLabel('Collapse').click();
-    await expect(workbenchesRow).toHaveAttribute('aria-expanded', 'false');
-    await workbenchesRow.getByLabel('Expand').click();
-    await expect(activeWorkbench).toBeVisible();
 
     await page.reload({ waitUntil: 'commit' });
     await expect(page.frameLocator('iframe')
       .getByRole('heading', { name: 'Route Lab' })).toBeVisible();
-    await expect(page.getByTestId(`studio-explorer-project-workbenches-${PROJECT}`))
-      .toHaveAttribute('aria-expanded', 'true');
-    await expect(page.getByTestId(`studio-explorer-workbench-${PROJECT}-route-lab`))
-      .toHaveAttribute('aria-current', 'page');
+    await expect(page.getByTestId('studio-nav-documents')).toHaveAttribute('aria-current', 'page');
     await expect(page.getByTestId('error-dialog')).toHaveCount(0);
   });
 
@@ -567,6 +558,9 @@ test.describe('Studio route restoration', () => {
       summary: 'Tracks implementation through its documented outcome.',
       status: 'decided',
       phase: 'decision-ready',
+      state: 'in-delivery',
+      stateLabel: 'In delivery',
+      column: 'in-delivery',
       updatedAtUtc: '2026-08-09T10:00:00Z',
       entryPath: 'docs/concepts/route-lab.html',
       valid: true,
@@ -609,8 +603,7 @@ test.describe('Studio route restoration', () => {
     await page.goto(`/#/projects/${PROJECT_SLUG}/workbenches/route-lab`, { waitUntil: 'commit' });
     const notice = page.getByTestId('workbench-documentation-ready');
     await expect(notice).toContainText('All referenced cards are terminal');
-    await expect(page.getByTestId(`studio-explorer-workbench-${PROJECT}-route-lab`))
-      .toContainText('Delivery record');
+    await expect(page.getByTestId('workbench-viewer')).toContainText('Delivery record');
 
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
@@ -630,6 +623,9 @@ test.describe('Studio route restoration', () => {
       summary: 'Tracks implementation through its documented outcome.',
       status: 'decided',
       phase: 'decision-ready',
+      state: 'in-delivery',
+      stateLabel: 'In delivery',
+      column: 'in-delivery',
       updatedAtUtc: '2026-08-09T10:00:00Z',
       entryPath: 'docs/concepts/route-lab.html',
       valid: true,
@@ -723,7 +719,8 @@ test.describe('Studio route restoration', () => {
     await page.goto(`/#/projects/${PROJECT_SLUG}/board`, { waitUntil: 'commit' });
     await expect(page.getByTestId('studio-project-picker-trigger')).toContainText(PROJECT);
 
-    await page.getByTestId('studio-explorer-show-all-projects').click();
+    await page.getByTestId('studio-project-picker-trigger').click();
+    await page.getByTestId('studio-project-picker-item-__all__').click();
     await expect(page.getByTestId('studio-project-picker-trigger')).toContainText('All projects');
     await expect.poll(() => new URL(page.url()).hash).toMatch(/^#\/board(?:&|$)/);
 
@@ -775,26 +772,32 @@ test.describe('Studio route restoration', () => {
     await expect(page.getByTestId('project-shell-panel-settings')).toBeVisible();
   });
 
-  test('Wiki links reuse the current tab, keep per-tab history, and middle-click opens a new tab', async ({ page }, testInfo) => {
+  test('Wiki links reuse the current view, keep per-view history, and middle-click opens a new view', async ({ page }, testInfo) => {
     await page.addInitScript(() => {
       localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({ v: 1, tabs: [], activeKey: null }));
     });
+    // The Increment 3 shell keeps views in the persisted view state instead of a tab strip.
+    const wikiViews = () => page.evaluate(() => {
+      const raw = localStorage.getItem('atp.studio.tabs.v1');
+      const state = raw ? JSON.parse(raw) as { tabs: { kind: string; section?: string }[] } : { tabs: [] };
+      return state.tabs.filter(tab => tab.kind === 'hub' && tab.section === 'wiki').length;
+    });
     await page.goto(`/#/projects/${PROJECT_SLUG}/wiki`, { waitUntil: 'commit' });
     await expect(page.getByTestId('project-wiki-section')).toBeVisible();
-    const tabList = page.getByTestId('studio-tab-list');
-    await expect(tabList.getByRole('tab')).toHaveCount(1);
-    await tabList.screenshot({ path: evidencePath(testInfo, 'wiki-tab-strip-before-links.png') });
+    const viewbar = page.getByTestId('studio-viewbar');
+    await expect.poll(wikiViews).toBe(1);
+    await viewbar.screenshot({ path: evidencePath(testInfo, 'wiki-view-bar-before-links.png') });
     await page.getByTestId('project-wiki-chevron-concepts').click();
 
     for (const relPath of ['concepts/routing.md', 'concepts/history.md', 'concepts/gestures.md']) {
       await page.getByTestId(`project-wiki-file-${relPath}`).click();
       await expect(page.getByTestId('project-wiki-viewer-path')).toContainText(relPath);
-      await expect(tabList.getByRole('tab')).toHaveCount(1);
+      await expect.poll(wikiViews).toBe(1);
     }
 
     await expect(page.getByTestId('studio-document-history')).toHaveAttribute('data-history-length', '4');
     await expect(page.getByTestId('studio-document-back')).toBeEnabled();
-    await tabList.screenshot({ path: evidencePath(testInfo, 'wiki-tab-strip-after-three-links.png') });
+    await viewbar.screenshot({ path: evidencePath(testInfo, 'wiki-view-bar-after-three-links.png') });
 
     await page.getByTestId('studio-document-back').click();
     await expect(page.getByTestId('project-wiki-viewer-path')).toContainText('concepts/history.md');
@@ -802,9 +805,9 @@ test.describe('Studio route restoration', () => {
       .toContain('wiki?page=concepts%2Fhistory.md');
 
     await page.getByTestId('project-wiki-file-concepts/routing.md').click({ button: 'middle' });
-    await expect(tabList.getByRole('tab')).toHaveCount(2);
+    await expect.poll(wikiViews).toBe(2);
     await expect(page.getByTestId('project-wiki-viewer-path')).toContainText('concepts/routing.md');
-    await tabList.screenshot({ path: evidencePath(testInfo, 'wiki-tab-strip-after-middle-click.png') });
+    await viewbar.screenshot({ path: evidencePath(testInfo, 'wiki-view-bar-after-middle-click.png') });
   });
 
   test('Workspace Settings uses one canonical route, mirrors section changes, and survives reload', async ({ page }, testInfo) => {
@@ -815,7 +818,7 @@ test.describe('Studio route restoration', () => {
     await expect.poll(() => new URL(page.url()).hash)
       .toBe('#/workspace/settings/task-server');
 
-    await page.getByTestId('workspace-settings-rail-tokens').click();
+    await selectWorkspaceSettingsSection(page, 'guardrails', 'tokens');
     await expect(page.getByTestId('workspace-tokens-overlay')).toBeVisible();
     await expect.poll(() => new URL(page.url()).hash)
       .toBe('#/workspace/settings/tokens');

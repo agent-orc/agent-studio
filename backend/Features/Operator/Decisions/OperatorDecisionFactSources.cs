@@ -99,7 +99,7 @@ public sealed class OperatorDeployFactSource(WorkspaceQuotaService quota, Projec
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
                                           or System.Text.Json.JsonException or InvalidOperationException)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(exception, "OperatorDeployFactSource: deploy state unreadable");
+            AgentStudio.Shared.SilentCatch.Note(exception, "OperatorDeployFactSource: deploy state unreadable");
             return new Dictionary<string, AgentStudio.Deploy.DeployJobLabel>();
         }
     }
@@ -393,7 +393,7 @@ public sealed class OperatorPostMergeCoverageFactSource(Func<IReadOnlyList<PostM
 public sealed class OperatorPostMergeRedIncidentFactSource(
     Func<IEnumerable<(string Project, AgentStudio.TaskServer.Contracts.PostMergeProjectState State)>> states,
     Func<string, string, string?>? cardKey = null,
-    Func<IEnumerable<(string Project, AgentStudio.Personas.GuardianProjectState State)>>? guardianStates = null,
+    Func<IEnumerable<(string Project, AgentStudio.TeamMembers.GuardianProjectState State)>>? guardianStates = null,
     Func<string, string, string?>? cardState = null) : IOperatorDecisionFactSource
 {
     public IReadOnlyList<string> Types { get; } = [OperatorDecisionTypes.PostMergeRedIncident];

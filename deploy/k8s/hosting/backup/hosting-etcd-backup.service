@@ -1,0 +1,10 @@
+[Unit]
+Description=Copy and verify hosting etcd snapshots off host
+After=network-online.target k3s.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/usr/local/sbin/copy-hosting-etcd
+TimeoutStartSec=45min

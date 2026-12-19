@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { JobsHubClient } from '../../../services/jobs-hub-client.service';
 import { TaskService } from '../../../services/task.service';
 import type { OrchestratorContextSession, OrchestratorContextSessionsResponse } from '../models/orchestrator.model';
+import { OrchestratorPanelStateService } from './orchestrator-panel-state.service';
 import { OrchestratorChatSessionsStore } from './orchestrator-chat-sessions.store';
 import { ensureBrowserStorage } from '../../../../testing/browser-storage';
 
@@ -33,6 +34,7 @@ describe('OrchestratorChatSessionsStore', () => {
   afterEach(() => {
     TestBed.resetTestingModule();
     localStorage.removeItem('atp.chatSwitcher.seen.v1');
+    sessionStorage.removeItem('atp.studio.orchestratorOpen.v1');
     vi.useRealTimers();
   });
 
@@ -132,11 +134,14 @@ describe('OrchestratorChatSessionsStore', () => {
   it('relays panel requests to the side sheet', () => {
     const { store } = setup();
     const seen: string[] = [];
-    store.requests.subscribe(request => seen.push(`${request.kind}:${request.contextKey}`));
+    store.navigateRequests.subscribe(key => seen.push(key));
 
     store.requestOpen('project:A');
     store.requestNavigate('project:A');
 
-    expect(seen).toEqual(['open:project:A', 'navigate:project:A']);
+    expect(TestBed.inject(OrchestratorPanelStateService).open()).toBe(true);
+    expect(store.consumeOpenRequest()).toBe('project:A');
+    expect(store.consumeOpenRequest()).toBeNull();
+    expect(seen).toEqual(['project:A']);
   });
 });

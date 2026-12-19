@@ -12,7 +12,27 @@
     <ProjectReference Include="../contracts/TaskServer.Contracts/TaskServer.Contracts.csproj" />
     <ProjectReference Include="../orchestration-decisions/Orchestration.Decisions.csproj" />
   </ItemGroup>
+
   <ItemGroup>
-    <Compile Remove="HostSources/**/*.cs" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.9" />
+    <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="3.53.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="OrchestratorApi" />
+    <InternalsVisibleTo Include="agent-host" />
+    <InternalsVisibleTo Include="orchestrator-engine" />
+    <InternalsVisibleTo Include="OrchestratorApi.Pipeline.Tests" />
+    <InternalsVisibleTo Include="OrchestratorApi.Gates.Tests" />
+    <InternalsVisibleTo Include="OrchestratorApi.Runner.Tests" />
+    <InternalsVisibleTo Include="OrchestratorApi.Orchestration.Tests" />
+    <InternalsVisibleTo Include="OrchestratorApi.Tasks.Tests" />
+    <InternalsVisibleTo Include="OrchestratorApi.Projects.Tests" />
+    <InternalsVisibleTo Include="OrchestratorApi.Operations.Tests" />
+    <InternalsVisibleTo Include="OrchestratorApi.Agents.Tests" />
+    <InternalsVisibleTo Include="OrchestratorApi.Cross.Tests" />
+    <InternalsVisibleTo Include="OrchestratorApi.Guards.Tests" />
+    <InternalsVisibleTo Include="OrchestratorApi.Support.Tests" />
+    <InternalsVisibleTo Include="AgentRunner.Tests" />
   </ItemGroup>
 </Project>

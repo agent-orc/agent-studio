@@ -60,17 +60,17 @@ public sealed class WorkspaceSettingsService
         }
     }
 
-    public AgentStudio.Dispatch.DispatchWeightRevision ReviseDispatchReviewWeights(string workspaceId,
+    public AgentStudio.Shared.DispatchWeightRevision ReviseDispatchReviewWeights(string workspaceId,
         IReadOnlyDictionary<string, int> weights, double gate, string author, DateTimeOffset at, string? reason)
     {
-        AgentStudio.Dispatch.DispatchWeightRevision.Validate(weights, gate);
+        AgentStudio.Shared.DispatchWeightRevision.Validate(weights, gate);
         EnsureLoaded();
         lock (_lock)
         {
             var current = Get(workspaceId);
             var history = current.DispatchReviewWeights.Count == 0
-                ? new[] { AgentStudio.Dispatch.DispatchWeightRevision.Default } : current.DispatchReviewWeights;
-            var revision = new AgentStudio.Dispatch.DispatchWeightRevision($"w{history.Count + 1}", author, at,
+                ? new[] { AgentStudio.Shared.DispatchWeightRevision.Default } : current.DispatchReviewWeights;
+            var revision = new AgentStudio.Shared.DispatchWeightRevision($"w{history.Count + 1}", author, at,
                 reason, new Dictionary<string, int>(weights), gate);
             _cache[workspaceId] = current with { DispatchReviewWeights = [.. history, revision] };
             try { Persist(throwOnFailure: true); }

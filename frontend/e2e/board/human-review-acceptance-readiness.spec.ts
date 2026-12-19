@@ -1,6 +1,8 @@
 import * as path from 'node:path';
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
+import { selectWorkspaceSettingsSection, openProjectDirectory, openWorkspaceSettings } from '../helpers/studio-nav';
+import { openPaneTab } from '../helpers/task-panes';
 
 // AGT-3564: on 9 November 2026 the Human Review lane held 41 cards and the
 // operator had to try each completion to learn which 15 were ready. The lane
@@ -391,6 +393,8 @@ test.describe('Human Review acceptance readiness', () => {
     await openBoard(page, false);
     await page.getByTestId('task-card').filter({ hasText: fixture.title }).click();
     await expect(page.getByTestId('studio-task')).toBeVisible();
+    // The delivery claim and its next steps read in Brief's Overview (AGT-5021).
+    await openPaneTab(page, 'overview');
     await expect.poll(() => claims).toBeGreaterThan(0);
     const steps = page.getByTestId('acceptance-next-steps');
     await expect(steps.getByTestId('acceptance-readiness-fallback')).toContainText(/Checking acceptance readiness|Acceptance readiness is unavailable/);
@@ -423,24 +427,24 @@ test.describe('Human Review acceptance readiness', () => {
     const card = page.getByTestId('lane-5-human-review').getByTestId('task-card').first();
     await expect(card).toBeVisible();
     await card.click();
-    await expect(page.getByTestId('studio-tab-list')).toContainText('AGT-4101');
+    await expect(page.getByTestId('studio-view-title')).toContainText('AGT-4101');
     await expect(page.getByTestId('studio-task')).toBeVisible();
 
-    await page.getByTestId('studio-titlebar-settings').click();
-    await page.getByTestId('workspace-settings-rail-workspaces').click();
+    await openWorkspaceSettings(page);
+    await selectWorkspaceSettingsSection(page, 'security', 'workspaces');
     const projectRow = page.getByTestId('settings-project-row').filter({ hasText: PROJECT });
     await expect(projectRow).toBeVisible();
     await projectRow.getByTestId('settings-project-archive').click();
     await page.getByTestId('confirm-dialog').getByRole('button', { name: 'Archive project' }).click();
     await expect(projectRow).toHaveCount(0);
-    await page.getByTestId('studio-tab-list').getByRole('tab', { name: 'lane-filter-count' }).click();
+    // Back to the open card through its route (there is no tab strip).
+    await page.evaluate(() => { window.location.hash = '#/tasks/AGT-4101'; });
+    await expect(page.getByTestId('studio-task')).toBeVisible();
     await expect(page.getByTestId('studio-archived-project-notice')).toContainText('Readiness fixture is archived');
     await page.reload();
     await dismissDevErrorDialog(page);
 
     await expect(page.getByTestId('studio-archived-project-notice')).toContainText('Readiness fixture is archived');
-    await expect(page.getByTestId('studio-explorer-project-row-Readiness fixture')).toHaveCount(0);
-    await expect(page.getByTestId('studio-explorer-project-register-hint-Readiness fixture')).toHaveCount(0);
     await expect(page.getByTestId('studio-attention-count')).toHaveText('0');
     await page.getByTestId('studio-project-picker-trigger').click();
     await expect(page.getByRole('menuitem', { name: /Readiness fixture/ })).toHaveCount(0);
@@ -452,11 +456,16 @@ test.describe('Human Review acceptance readiness', () => {
     await dismissDevErrorDialog(page);
     await page.screenshot({ path: path.join(RESULTS_DIR, 'archived-project-open-human-review--dark--1280.png') });
     await page.setViewportSize({ width: 1024, height: 768 });
-    await expect(page.getByTestId('studio-tabbar')).toBeVisible();
+    await expect(page.getByTestId('task-header')).toBeVisible();
     await page.screenshot({ path: path.join(RESULTS_DIR, 'archived-project-open-human-review--dark--1024.png') });
     await setTheme(page, 'light');
     await dismissDevErrorDialog(page);
     await page.screenshot({ path: path.join(RESULTS_DIR, 'archived-project-open-human-review--light--1024.png') });
+
+    // The project directory lists no row and no register hint for it.
+    const directory = await openProjectDirectory(page);
+    await expect(directory.getByTestId('studio-explorer-project-row-Readiness fixture')).toHaveCount(0);
+    await expect(directory.getByTestId('studio-explorer-project-register-hint-Readiness fixture')).toHaveCount(0);
 
     await page.goto('/#/projects/readiness-fixture/board');
     await expect(page.getByText('This project is unavailable or archived.', { exact: false })).toBeVisible();
@@ -480,7 +489,7 @@ test.describe('Human Review acceptance readiness', () => {
     await expect(concern.getByTestId('acceptance-readiness-reason'))
       .toHaveText('The requirement-fit review returned concerns: The explorer total still skips parked cards in the Delivery group.');
     await expect(concern.getByTestId('acceptance-readiness-missing')).toContainText('project-rows.ts');
-    await expect(concern.getByTestId('acceptance-review-report')).toHaveAttribute('href', /\/tasks\/AGT-4104\?view=evidence:protocol/);
+    await expect(concern.getByTestId('acceptance-review-report')).toHaveAttribute('href', /\/tasks\/AGT-4104\/review$/);
     await expect(concern.getByTestId('acceptance-send-round')).toBeVisible();
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
@@ -504,7 +513,7 @@ test.describe('Human Review acceptance readiness', () => {
     await page.getByTestId('acceptance-filter-all').click();
 
     await concern.getByTestId('acceptance-review-report').click();
-    await expect.poll(() => page.evaluate(() => window.location.hash)).toContain('/tasks/AGT-4104?view=evidence:protocol');
+    await expect.poll(() => page.evaluate(() => window.location.hash)).toContain('/tasks/AGT-4104/review');
   });
 
   test('accepts the ready cards through the batch move and shows each result', async ({ page }) => {

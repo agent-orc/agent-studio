@@ -1,0 +1,15 @@
+@if (decisions(); as records) {
+  @let label = 'Cited in ' + records.length + (records.length === 1 ? ' decision' : ' decisions');
+  @if (records.length) {
+    <details>
+      <summary>{{ label }}</summary>
+      <ul>
+        @for (record of records; track record.id) {
+          <li><a [href]="'#/decisions/' + record.id">{{ record.id }} · {{ record.question }}</a></li>
+        }
+      </ul>
+    </details>
+  } @else {
+    <span>{{ label }}</span>
+  }
+}

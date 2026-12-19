@@ -3,16 +3,18 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 usage() {
-  echo 'Usage: setup.sh [--private | --cloudflare [--allow-direct-origin]] <release-version> <hostname> <absolute-data-directory>' >&2
+  echo 'Usage: setup.sh [--preloaded] [--private | --cloudflare [--allow-direct-origin]] <release-version> <hostname> <absolute-data-directory>' >&2
   exit 2
 }
 edge=public
 allow_direct=false
+preloaded=false
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --cloudflare) edge=cloudflare; shift ;;
     --private) edge=private; shift ;;
     --allow-direct-origin) allow_direct=true; shift ;;
+    --preloaded) preloaded=true; shift ;;
     --) shift; break ;;
     -*) usage ;;
     *) break ;;
@@ -80,6 +82,36 @@ case "${host_ca_dir%/}/" in "${data_dir%/}"/*) echo 'STUDIO_HOST_CA_DIR must lie
 case "$backup_key_dir" in /*) ;; *) echo 'STUDIO_BACKUP_KEY_DIR must be absolute' >&2; exit 2;; esac
 case "$backup_key_dir" in *[!0-9A-Za-z._/-]*) echo 'STUDIO_BACKUP_KEY_DIR contains unsupported characters' >&2; exit 2;; esac
 case "${backup_key_dir%/}/" in "${data_dir%/}"/*) echo 'STUDIO_BACKUP_KEY_DIR must lie outside the data directory' >&2; exit 2;; esac
+image_prefix="${STUDIO_IMAGE_PREFIX:-}"
+if [ "$preloaded" = false ] && [ -z "$image_prefix" ]; then
+  echo 'Set STUDIO_IMAGE_PREFIX to the internal OCI namespace, or use --preloaded with locally staged images.' >&2
+  exit 2
+fi
+if [ -n "$image_prefix" ]; then
+  registry="${image_prefix%%/*}"
+  if [[ ! "$image_prefix" =~ ^[a-z0-9][a-z0-9.-]*(:[0-9]+)?(/[a-z0-9]+([._-]+[a-z0-9]+)*)+$ ]] ||
+     [[ "$registry" != *.* && "$registry" != *:* ]] ||
+     [[ "${registry%%:*}" =~ ^(ghcr\.io|docker\.io|registry-1\.docker\.io)\.?$ ]]; then
+    echo 'STUDIO_IMAGE_PREFIX must name a namespace in the identity-authenticated internal OCI registry.' >&2
+    exit 2
+  fi
+fi
+if [ "$preloaded" = false ]; then
+  docker_config="$(mktemp -d)"
+  trap 'rm -rf -- "$docker_config"' EXIT
+  printf '%s\n' '{"auths":{"https://index.docker.io/v1/":{}}}' >"$docker_config/config.json"
+  stage_image() {
+    if ! docker --config "$docker_config" --host unix:///var/run/docker.sock pull "$1"; then
+      echo "Release image unavailable: $1. Check identity and digest replication for internal images." >&2
+      exit 1
+    fi
+  }
+  stage_image "$image_prefix/agent-studio-api@sha256:$STUDIO_API_DIGEST"
+  stage_image "$image_prefix/agent-studio-web@sha256:$STUDIO_WEB_DIGEST"
+  stage_image "$image_prefix/agent-operations-server@sha256:$STUDIO_OPERATIONS_SERVER_DIGEST"
+  stage_image "$image_prefix/agent-operations-agent@sha256:$STUDIO_OPERATIONS_AGENT_DIGEST"
+  stage_image "caddy@sha256:$STUDIO_EDGE_DIGEST"
+fi
 mkdir -p "$data_dir/workspace" "$data_dir/projects" "$data_dir/home/.local/share" "$data_dir/api-tmp" "$data_dir/host-certificates" "$data_dir/backups" "$data_dir/caddy-data" "$data_dir/caddy-config" "$data_dir/frontend-data" "$data_dir/frontend-config" "$data_dir/web-assets/files" "$data_dir/origin-pull" "$data_dir/operations-recovery"
 for operations_folder in data principals agent-secret client-secret agent-data; do mkdir -p "$data_dir/operations/$operations_folder"; done
 chmod 711 "$data_dir"
@@ -126,7 +158,7 @@ if [ "$(id -u)" -eq 0 ]; then
   chown -R 10001:10001 "$data_dir/workspace" "$data_dir/projects" "$data_dir/home" "$data_dir/api-tmp" "$data_dir/host-certificates" "$data_dir/backups" "$data_dir/caddy-data" "$data_dir/caddy-config" "$data_dir/frontend-data" "$data_dir/frontend-config" "$host_ca_dir" "$key_file" "$backup_key_dir" "$backup_target_dir"
   chown -R 1654:1654 "$data_dir/operations" "$data_dir/operations-recovery"
 else
-  docker run --rm --user 0 -v "$data_dir:/site" -v "$key_dir:/keys" -v "$host_ca_dir:/host-ca" -v "$backup_key_dir:/backup-key" -v "$backup_target_dir:/backup-target" --entrypoint sh "caddy@sha256:$STUDIO_EDGE_DIGEST" -c \
+  docker run --pull=never --rm --user 0 -v "$data_dir:/site" -v "$key_dir:/keys" -v "$host_ca_dir:/host-ca" -v "$backup_key_dir:/backup-key" -v "$backup_target_dir:/backup-target" --entrypoint sh "caddy@sha256:$STUDIO_EDGE_DIGEST" -c \
     'chown -R 10001:10001 /site/workspace /site/projects /site/home /site/api-tmp /site/host-certificates /site/backups /site/caddy-data /site/caddy-config /site/frontend-data /site/frontend-config /host-ca "/keys/$1" /backup-key /backup-target; chown -R 1654:1654 /site/operations /site/operations-recovery' \
     sh "$(basename "$key_file")"
 fi
@@ -147,6 +179,7 @@ STUDIO_RESTART_POLICY=$restart_policy
 STUDIO_BACKUP_KEY_DIR=$backup_key_dir
 STUDIO_BACKUP_TARGET=none
 STUDIO_BACKUP_DESTINATION=
+STUDIO_IMAGE_PREFIX=$image_prefix
 STUDIO_API_DIGEST=$STUDIO_API_DIGEST
 STUDIO_WEB_DIGEST=$STUDIO_WEB_DIGEST
 STUDIO_EDGE_DIGEST=$STUDIO_EDGE_DIGEST

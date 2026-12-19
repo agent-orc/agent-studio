@@ -6,7 +6,7 @@ namespace AgentStudio.TaskServer;
 internal sealed partial class ModelCallStore
 {
     private static readonly string[] BackfillSources =
-        ["bus", "card", "persona", "one-shot", "chat", "review", "selection", "session", "pipeline", "legacy-report"];
+        ["bus", "card", TeamMemberDataNames.LegacyKind, "team-member", "one-shot", "chat", "review", "selection", "session", "pipeline", "legacy-report"];
 
     internal async Task<ModelCallBackfillAck> StageBackfillAsync(
         ProjectDto project, ModelCallBackfillBatch batch, CancellationToken ct)
@@ -56,15 +56,17 @@ internal sealed partial class ModelCallStore
             read.Prepare();
 
             int inserted = 0, replayed = 0, expired = 0;
-            foreach (var fact in batch.Facts)
+            foreach (var supplied in batch.Facts)
             {
                 ct.ThrowIfCancellationRequested();
+                var fact = supplied with { Source = TeamMemberDataNames.CurrentToken(supplied.Source) };
                 if (fact.AtMs < cutoff)
                 {
                     expired++;
                     continue;
                 }
-                var hash = Digest(fact);
+                // Payload hashes recorded before AGT-4986 cover the earlier source name.
+                var hash = Digest(fact with { Source = TeamMemberDataNames.LegacyToken(fact.Source) });
                 Set("$source", fact.Source);
                 Set("$key", fact.SourceKey);
                 Set("$at", fact.AtMs);

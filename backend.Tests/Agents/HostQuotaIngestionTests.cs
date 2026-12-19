@@ -79,6 +79,43 @@ public sealed class HostQuotaIngestionTests : IDisposable
     }
 
     [Fact]
+    public void WeeklyDropAfterAResetMinuteReadingIsAcceptedImmediately()
+    {
+        var service = NewService();
+        var reset = new DateTime(2026, 12, 10, 7, 29, 0, DateTimeKind.Utc);
+        var inResetMinute = reset.AddSeconds(37);
+        var parsed = Assert.Single(AgentStudio.CliHosting.SubscriptionQuotaParser.ParseCodex(
+            "Weekly limit: 12% left (resets 07:29)", inResetMinute, TimeZoneInfo.Utc));
+
+        Ingest(85, reset.AddMinutes(-10).AddSeconds(24), reset);
+        Ingest(88, inResetMinute, parsed.ResetAt);
+        Ingest(5, reset.AddMinutes(10).AddSeconds(50), reset.AddDays(7));
+        AssertCurrent(5, reset.AddMinutes(10).AddSeconds(50));
+        Ingest(11, reset.AddMinutes(21).AddSeconds(3), reset.AddDays(7));
+        AssertCurrent(11, reset.AddMinutes(21).AddSeconds(3));
+
+        void Ingest(double used, DateTime observed, DateTime? resetAt)
+        {
+            _clock.SetUtcNow(observed);
+            service.IngestHostReading(Reading('a', used, observed) with
+            {
+                Windows = [new HostQuotaWindowDto("Weekly", used, resetAt, null)]
+            });
+        }
+
+        void AssertCurrent(double used, DateTime observed)
+        {
+            var snapshot = service.GetCachedFor("codex");
+            Assert.NotNull(snapshot);
+            Assert.False(snapshot.Suspicious);
+            Assert.Equal(observed, snapshot.FetchedAt);
+            var window = Assert.Single(snapshot.Windows);
+            Assert.Equal(used, window.UsedPct);
+            Assert.Equal(reset.AddDays(7), window.ResetAt);
+        }
+    }
+
+    [Fact]
     public void FailedHostReportUpdatesFailureTimeWithoutChangingLastObservation()
     {
         var service = NewService();
@@ -233,6 +270,51 @@ public sealed class HostQuotaIngestionTests : IDisposable
         Assert.Null(quota.GetCachedFor("codex"));
         Assert.Equal(SelectionOutcome.Refused, Select(quota).Outcome);
         Assert.Single(quota.GetCached().Snapshots);
+    }
+
+    [Fact]
+    public void SubscriptionRefreshKeepsAdmissionEvidenceFreshEverySecondForAnHour()
+    {
+        var quota = NewService();
+        var coordinator = new HostQuotaCoordinator();
+        var subscription = new string('a', 64);
+        var request = new HostQuotaClaimRequest("instance", "codex", subscription);
+        var hosts = new HashSet<string> { "host-a" };
+        var start = _clock.GetUtcNow().UtcDateTime;
+        var initial = coordinator.Claim("host-a", request, start, true, hosts);
+        Report(initial.ProbeId!, start);
+        quota.IngestHostReading(Assert.Single(coordinator.Readings()));
+
+        var nextClaim = start;
+        (string ProbeId, DateTime CompletesAt)? activeProbe = null;
+        for (var second = 0; second <= 3600; second++)
+        {
+            var now = _clock.GetUtcNow().UtcDateTime;
+            if (activeProbe is { } probe && now == probe.CompletesAt)
+            {
+                Report(probe.ProbeId, now);
+                activeProbe = null;
+            }
+            if (activeProbe is null && now >= nextClaim)
+            {
+                var claim = coordinator.Claim("host-a", request, now, true, hosts);
+                if (claim.Granted)
+                    activeProbe = (claim.ProbeId!, now.AddSeconds(15));
+                else
+                    nextClaim = Assert.IsType<DateTime>(claim.NextAt);
+            }
+            if (second % 30 == 14)
+                quota.IngestHostReading(Assert.Single(coordinator.Readings()));
+
+            var evidence = quota.GetRoutingEvidence("codex", subscription);
+            Assert.True(evidence.Kind == QuotaRoutingEvidenceKind.CurrentAccount,
+                $"Expected current quota evidence at {now:O}, got {evidence.Kind}.");
+            _clock.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        void Report(string probeId, DateTime at) => Assert.True(coordinator.Report("host-a",
+            new("instance", "codex", subscription, probeId, at, null, "Plus",
+                [new("Weekly", 20, null, null)], null), at, true));
     }
 
     [Fact]

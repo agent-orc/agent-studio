@@ -1,0 +1,8 @@
+# Studio namespace of PROD. Pods must meet the restricted Pod Security Standard.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: studio-prod
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest

@@ -5,6 +5,8 @@
   "summary": "Measured on 178 cards with run transcripts on agent-runner-01 (21 October to 3 November 2026): the frontend area of the prompt-enrichment selector fires on 97% of cards with 35% precision, the frontend-styling guide reached 1 of 45 frontend cards because two optional slots are filled in id order, 19 of 45 frontend cards opened none of the style sources, projects without docs/quality received no style rule, and review verdicts cannot cite rule ids. Recommended: rule packs in skill format under docs/quality/rules plus product-shipped workspace packs; deterministic selection from pins, source-card inheritance, prompt paths and word-boundary keywords inside pre-prompt-enrichment; a tiered budget with visible overflow; delivery as binding rules in the prompt, a selected-rules document in the card Docs and packs materialized into the per-card CLI skill root; a rule-fit review aspect citing rule ids plus deterministic guards; a rule ledger that proposes sharper or new rules. Pilot: the header-zone pack from AGT-3464. Nine implementation slices.",
   "entrypoint": "index.html",
   "status": "archived",
+  "kind": "plan",
+  "state": "archived",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-06T12:00:00Z",

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { CreateTaskDialogComponent } from './create-task-dialog.component';
@@ -178,5 +178,32 @@ describe('CreateTaskDialogComponent keyboard path (AGT-3834)', () => {
     expect(prompt).toBeGreaterThan(summary);
     expect(prompt).toBeLessThan(to);
     expect(to - from - 1).toBeLessThanOrEqual(10);
+  });
+});
+
+describe('CreateTaskDialogComponent card-writing guide (AGT-4726)', () => {
+  it('offers the guide help for the project of the selected watch path', async () => {
+    await TestBed.configureTestingModule({
+      imports: [CreateTaskDialogComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(CreateTaskDialogComponent);
+    fixture.componentRef.setInput('cliTypeDraft', 'claude');
+    fixture.componentRef.setInput('watchPaths', [{ path: '/tmp/alpha', name: 'Alpha', rootPath: '/tmp/alpha' }]);
+    fixture.detectChanges();
+    const control = () => (fixture.nativeElement as HTMLElement)
+      .querySelector('[data-testid="create-card-guide"]') as HTMLButtonElement;
+    expect(control().disabled).toBe(true);
+
+    fixture.componentInstance.newWatchPath.set('/tmp/alpha');
+    fixture.detectChanges();
+    expect(fixture.componentInstance.guideProject()).toBe('Alpha');
+    expect(control().disabled).toBe(false);
+    expect(control().closest('[role="toolbar"]')?.getAttribute('data-testid')).toBe('create-prompt-actions');
+
+    control().click();
+    fixture.detectChanges();
+    expect(control().getAttribute('aria-expanded')).toBe('true');
+    TestBed.inject(HttpTestingController).expectOne('/api/projects/Alpha/card-writing-guide');
   });
 });

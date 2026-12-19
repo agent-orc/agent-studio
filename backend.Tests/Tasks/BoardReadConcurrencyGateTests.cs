@@ -114,4 +114,116 @@ public sealed class BoardReadConcurrencyGateTests
         Assert.NotEqual(standard.ETag, fixtures.ETag);
         Assert.StartsWith("\"", standard.ETag, StringComparison.Ordinal);
     }
+    // ---- AGT-4798: byte budget ----------------------------------------------
+
+    private const long MiB = 1024L * 1024;
+
+    [Fact]
+    public void Default_budget_is_64_MiB()
+        => Assert.Equal(64 * MiB, new BoardReadConcurrencyGate().BudgetBytes);
+
+    [Fact]
+    public async Task Built_bodies_hold_the_byte_budget_with_large_bodies()
+    {
+        var cache = new BoardReadConcurrencyGate(budgetBytes: 4 * MiB);
+        for (var generation = 0; generation < 10; generation++)
+            await cache.GetOrBuildAsync($"generation-{generation}", "tasks/grouped",
+                () => new byte[MiB], CancellationToken.None);
+
+        Assert.InRange(cache.CachedBytes, MiB, 4 * MiB);
+        Assert.Equal(3, cache.CachedBodies);
+        var builds = cache.Builds;
+        await cache.GetOrBuildAsync("generation-9", "tasks/grouped", () => new byte[MiB], CancellationToken.None);
+        Assert.Equal(builds, cache.Builds);
+        await cache.GetOrBuildAsync("generation-0", "tasks/grouped", () => new byte[MiB], CancellationToken.None);
+        Assert.Equal(builds + 1, cache.Builds);
+        Assert.InRange(cache.CachedBytes, MiB, 4 * MiB);
+    }
+
+    [Fact]
+    public async Task The_body_read_most_recently_survives_newer_builds()
+    {
+        var cache = new BoardReadConcurrencyGate(budgetBytes: 4 * MiB);
+        var currentBuilds = 0;
+        byte[] Current()
+        {
+            Interlocked.Increment(ref currentBuilds);
+            return new byte[MiB];
+        }
+
+        var first = await cache.GetOrBuildAsync("current", "tasks/grouped", Current, CancellationToken.None);
+        for (var generation = 0; generation < 10; generation++)
+        {
+            await cache.GetOrBuildAsync($"generation-{generation}", "tasks/grouped",
+                () => new byte[MiB], CancellationToken.None);
+            Assert.Same(first, await cache.GetOrBuildAsync("current", "tasks/grouped", Current, CancellationToken.None));
+        }
+
+        Assert.Equal(1, currentBuilds);
+        Assert.InRange(cache.CachedBytes, MiB, 4 * MiB);
+    }
+
+    [Fact]
+    public async Task A_body_larger_than_the_budget_is_served_but_not_kept()
+    {
+        var cache = new BoardReadConcurrencyGate(budgetBytes: MiB);
+        var body = await cache.GetOrBuildAsync("generation-1", "tasks/grouped",
+            () => new byte[2 * MiB], CancellationToken.None);
+        var again = await cache.GetOrBuildAsync("generation-1", "tasks/grouped",
+            () => new byte[2 * MiB], CancellationToken.None);
+
+        Assert.Equal(2 * MiB, body.Bytes.Length);
+        Assert.NotSame(body, again);
+        Assert.Equal(2, cache.Builds);
+        Assert.Equal(0, cache.CachedBytes);
+    }
+
+    [Fact]
+    public async Task A_body_whose_waiters_all_canceled_is_charged_and_can_be_evicted()
+    {
+        var cache = new BoardReadConcurrencyGate(budgetBytes: 4 * MiB);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        byte[] Build()
+        {
+            started.TrySetResult();
+            release.Task.GetAwaiter().GetResult();
+            return new byte[MiB];
+        }
+        using (var canceled = new CancellationTokenSource())
+        {
+            var waiter = cache.GetOrBuildAsync("orphan", "tasks/grouped", Build, canceled.Token);
+            await started.Task;
+            canceled.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiter);
+        }
+        release.TrySetResult();
+
+        Assert.True(SpinWait.SpinUntil(() => cache.CachedBodies == 1, TimeSpan.FromSeconds(10)),
+            "the finished body was never charged against the budget");
+        Assert.InRange(cache.CachedBytes, MiB, 2 * MiB);
+
+        for (var generation = 0; generation < 10; generation++)
+            await cache.GetOrBuildAsync($"generation-{generation}", "tasks/grouped",
+                () => new byte[MiB], CancellationToken.None);
+        Assert.InRange(cache.CachedBytes, MiB, 4 * MiB);
+        Assert.Equal(3, cache.CachedBodies);
+        var builds = cache.Builds;
+        await cache.GetOrBuildAsync("orphan", "tasks/grouped", () => new byte[MiB], CancellationToken.None);
+        Assert.Equal(builds + 1, cache.Builds);
+    }
+
+    [Fact]
+    public async Task Small_bodies_stay_bounded_by_count()
+    {
+        var cache = new BoardReadConcurrencyGate();
+        for (var generation = 0; generation < 40; generation++)
+            await cache.GetOrBuildAsync($"generation-{generation}", "tasks/grouped", () => [1], CancellationToken.None);
+
+        Assert.Equal(BoardReadConcurrencyGate.MaxBodies, cache.CachedBodies);
+        var reading = Assert.Single(cache.CacheReadings());
+        Assert.Equal("board-bodies", reading.Name);
+        Assert.Equal(BoardReadConcurrencyGate.MaxBodies, reading.Entries);
+        Assert.Equal(cache.CachedBytes, reading.EstimatedBytes);
+    }
 }

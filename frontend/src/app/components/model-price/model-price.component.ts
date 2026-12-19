@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, untracked } from '@angular/core';
-import { ModelPriceStore, modelPriceLabel } from '../../features/tokens/model-prices';
+import { ModelPriceStore, modelPriceLabel } from '../../domain/tokens/model-prices';
 import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 
 /**

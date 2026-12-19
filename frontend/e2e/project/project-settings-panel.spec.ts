@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
 import { api } from '../helpers/api';
+import { setTheme } from '../helpers/theme';
 
 /**
  * Verifies the per-project Settings rail renders the real
@@ -13,7 +14,7 @@ import { api } from '../helpers/api';
  * The default-agent card now labels the workspace value as a fallback because
  * Project Basics owns the editable per-project override. Usage caps remain
  * inherited and read-only. We assert both scope badges and that the "Open
- * Workspace settings" / "Manage usage caps" links open the global overlay on
+ * Workspace settings" / "Manage usage caps" links open the global settings page on
  * the right section. AGT-1812 adds a third,
  * editable "Orchestrator" card (workspace-default model + autonomy); we
  * assert it renders with interactive controls. The embedded project-detail
@@ -108,13 +109,10 @@ test('default-agent link opens the global Workspace-settings home', async ({ pag
 
   await page.getByTestId('project-settings-open-workspace').click();
 
-  await expect(page.getByTestId('workspace-settings-overlay')).toBeVisible();
-  await expect(page.getByTestId('workspace-settings-overview')).toBeVisible();
+  await expect(page.getByTestId('workspace-settings-inline')).toBeVisible();
+  await expect(page.getByTestId('workspace-settings-models-panel')).toBeVisible();
 
   await page.screenshot({ path: path.join(SCREENSHOT_DIR, '02-workspace-home.png'), fullPage: true });
-
-  await page.getByTestId('workspace-settings-close').click();
-  await expect(page.getByTestId('workspace-settings-overlay')).not.toBeVisible();
 });
 
 test('usage-caps link opens the global usage-caps section', async ({ page }) => {
@@ -124,13 +122,10 @@ test('usage-caps link opens the global usage-caps section', async ({ page }) => 
 
   await page.getByTestId('project-settings-open-caps').click();
 
-  await expect(page.getByTestId('workspace-settings-overlay')).toBeVisible();
+  await expect(page.getByTestId('workspace-settings-inline')).toBeVisible();
   await expect(page.getByTestId('cli-admin-panel')).toBeVisible();
 
   await page.screenshot({ path: path.join(SCREENSHOT_DIR, '03-usage-caps.png'), fullPage: true });
-
-  await page.getByTestId('workspace-settings-close').click();
-  await expect(page.getByTestId('workspace-settings-overlay')).not.toBeVisible();
 });
 
 test('owner can configure and test a production incident webhook', async ({ page }) => {
@@ -160,4 +155,100 @@ test('owner can configure and test a production incident webhook', async ({ page
   await expect(settings).toContainText('Test message delivered.');
   expect(tests).toBe(1);
   await settings.screenshot({ path: path.join(SCREENSHOT_DIR, '05-incident-webhook.png') });
+});
+
+
+test('Owner changes the deploy class and automatic hold', async ({ page }) => {
+  let settings = { deployClass: 'K2', holdAutomatic: false };
+  await page.route(/\/api\/projects\/[^/]+\/deploy\/settings$/, async route => {
+    if (route.request().method() === 'PUT') {
+      settings = route.request().postDataJSON() as typeof settings;
+      return route.fulfill({ json: settings });
+    }
+    await route.fulfill({ json: { ...settings, canEdit: true } });
+  });
+  await page.goto(`/#/projects/${slugFor(projectName)}/settings`);
+  const section = page.getByTestId('deploy-class-settings');
+  await expect(section.getByLabel('Deploy class')).toHaveValue('K2');
+  await section.getByLabel('Deploy class').selectOption('K1');
+  await section.getByLabel('Hold automatic K1 deployment').check();
+  await section.getByRole('button', { name: 'Save deploy settings' }).click();
+  await expect(section.getByRole('status')).toHaveText('Deploy settings saved.');
+  expect(settings).toEqual({ deployClass: 'K1', holdAutomatic: true });
+  const dir = process.env.JOB_RESULTS_DIR ?? SCREENSHOT_DIR;
+  fs.mkdirSync(dir, { recursive: true });
+  for (const [width, height] of [[1280, 900], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await section.screenshot({ path: path.join(dir, `deploy-class-settings-${width}-${theme}.png`) });
+    }
+  }
+});
+
+test('Owner changes the automatic acceptance setting and daily cap', async ({ page }) => {
+  const pageErrors: string[] = [];
+  const consoleErrors: string[] = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  page.on('console', message => {
+    if (message.type() === 'error') consoleErrors.push(`${message.location().url} ${message.text()}`);
+  });
+  // The isolated fixture has no Quality Studio binding. Render the normal
+  // unavailable state without an unrelated missing-binding HTTP error.
+  await page.route('**/api/integrations/quality-studio/status**', route => route.fulfill({ json: {
+    state: 'unreachable', configured: false, owner: false, repositoryId: null,
+  } }));
+  let settings = { enabled: false, dailyCap: 10, canEdit: true };
+  let releaseSave: () => void = () => {};
+  const waitForSave = new Promise<void>(resolve => { releaseSave = resolve; });
+  await page.route(/\/api\/projects\/[^/]+\/acceptance-rail$/, async route => {
+    if (route.request().method() === 'PUT') {
+      await waitForSave;
+      settings = { ...route.request().postDataJSON(), canEdit: true };
+    }
+    await route.fulfill({ json: settings });
+  });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(`/#/projects/${slugFor(projectName)}/settings`);
+  const section = page.getByTestId('acceptance-rail-settings');
+  const save = section.getByTestId('acceptance-rail-save');
+  await expect(section.getByRole('switch')).not.toBeChecked();
+  await expect(section.getByLabel('Daily cap (UTC)')).toHaveValue('10');
+  await section.getByRole('switch').check();
+  await section.getByLabel('Daily cap (UTC)').fill('5');
+  const dir = process.env.JOB_RESULTS_DIR ?? SCREENSHOT_DIR;
+  fs.mkdirSync(dir, { recursive: true });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await setTheme(page, 'light');
+  await save.click();
+  try {
+    await expect(save).toHaveAttribute('aria-busy', 'true');
+    await expect(save).toBeDisabled();
+    await expect(section.getByRole('switch')).toBeDisabled();
+    expect(await save.evaluate(element => getComputedStyle(element, '::before').animationDuration)).toBe('0s');
+    await section.screenshot({ path: path.join(dir, 'acceptance-rail-settings-pending.png'), animations: 'disabled' });
+  } finally {
+    releaseSave();
+  }
+  await expect(section.getByRole('status')).toHaveText('Acceptance rail settings saved.');
+  await expect(save).toBeEnabled();
+  expect(settings).toEqual({ enabled: true, dailyCap: 5, canEdit: true });
+  for (const [width, height] of [[1280, 900], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      expect(await section.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+      const box = await section.boundingBox();
+      expect(box!.x + box!.width).toBeLessThanOrEqual(width + 1);
+      await section.screenshot({ path: path.join(dir, `acceptance-rail-settings-${width}-${theme}.png`), animations: 'disabled' });
+    }
+  }
+  settings = { ...settings, canEdit: false };
+  const loaded = page.waitForResponse(response => response.url().endsWith('/acceptance-rail')
+    && response.request().method() === 'GET');
+  await page.reload();
+  await loaded;
+  await expect(section).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
+  expect(consoleErrors).toEqual([]);
 });

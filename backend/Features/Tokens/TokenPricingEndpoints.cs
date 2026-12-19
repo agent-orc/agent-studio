@@ -63,7 +63,7 @@ public static class TokenPricingEndpoints
         app.MapPost("/api/token-pricing/what-if", (RoutingWhatIfRequest request, HttpContext context,
             WorkspaceRegistry workspaces, ProjectRegistry registry, ProjectTokenLedger ledger,
             AgentMessageBusStore bus, TaskScannerService scanner, IConfiguration configuration,
-            AgentStudio.Pipeline.ModelRoutingPolicyRegistry policy) =>
+            AgentStudio.ModelRouting.ModelRoutingPolicyRegistry policy) =>
         {
             if (!RoutingWhatIf.Valid(request))
                 return Results.BadRequest(new { error = "Choose UTC timestamps spanning at most 93 days, a consumer (coding, review-aspect, one-shot), and an alternative model." });

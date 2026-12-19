@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
 
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 /**
  * PUB-1: an accepted (6-completed) card whose merged work touches a publish
  * target shows a "publishable: npm, website" chip, listing the targets. A
@@ -58,6 +59,7 @@ const GROUPED_PAYLOAD = {
 async function installRoutes(page: Page) {
   const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   await page.route('**/api/**', r => r.fulfill(json([])).catch(() => undefined));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/board**', r => r.fulfill(json(GROUPED_PAYLOAD)));
   await page.route(/\/api\/tasks(\?|$)/, r => r.fulfill(json([])));
   await page.route('**/api/watch-paths**', r => r.fulfill(json([{ name: PROJECT, path: WATCH_PATH, rootPath: WATCH_PATH, repositoryPath: WATCH_PATH }])));
@@ -79,7 +81,7 @@ async function gotoBoard(page: Page): Promise<void> {
   await installRoutes(page);
   await page.goto('/?includeFixtures=true');
   await page.waitForLoadState('domcontentloaded');
-  await expect(page.locator('[data-testid="studio-board"], [data-testid="kanban-dashboard"]').first())
+  await expect(page.locator('[data-testid="studio-board"]').first())
     .toBeVisible({ timeout: 15_000 });
   await expect(page.locator('[data-testid="task-card"]').first()).toBeVisible({ timeout: 15_000 });
 }

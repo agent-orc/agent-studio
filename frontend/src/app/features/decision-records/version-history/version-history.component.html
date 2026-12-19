@@ -1,0 +1,40 @@
+<section [attr.aria-labelledby]="headingId" data-testid="version-history">
+  <h3 [id]="headingId">{{ heading() }}</h3>
+  @if (history(); as loaded) {
+    @if (loaded.entries.length === 0) {
+      <p class="muted">No versions recorded yet.</p>
+    } @else {
+      <ol class="version-history">
+        @for (entry of loaded.entries; track key(entry)) {
+          <li data-testid="version-history-entry">
+            <div class="version-history__head">
+              <strong class="numeric" [title]="entry.version ?? ''">{{ label(entry) }}</strong>
+              @if (isCurrent(loaded, entry)) {
+                <app-status-indicator tone="info" label="Current" />
+              }
+              <span class="muted numeric">{{ date(entry) }}</span>
+              @if (entry.change?.effect; as effect) {
+                <app-status-indicator data-testid="version-history-effect" [tone]="effectTone(effect)"
+                  [label]="'Effect: ' + effectLabel(effect)" />
+              }
+            </div>
+            @if (entry.change; as change) {
+              <p>
+                <a [href]="'#/decisions/' + change.decisionId">{{ change.question }}</a>
+                <span class="muted"> · {{ actor(change) }}</span>
+              </p>
+              @if (diff(change.change)) { <p class="muted">{{ diff(change.change) }}</p> }
+              @if (change.reason) { <p>{{ change.reason }}</p> }
+            } @else {
+              <p class="muted">No change record: the first recorded version, or a version from before change records.</p>
+            }
+          </li>
+        }
+      </ol>
+    }
+  } @else if (error()) {
+    <p role="status">The version history could not be loaded.</p>
+  } @else {
+    <app-loading-surface kind="list" label="Loading version history" />
+  }
+</section>

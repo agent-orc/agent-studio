@@ -21,7 +21,7 @@ import { ProjectLookupService } from '../../../../services/project-lookup.servic
 import { ProjectLifecycleDialogService } from '../../../../services/project-lifecycle-dialog.service';
 import { SectionHeaderComponent } from '@studio/ui/components/section-header/section-header.component';
 import { MenuComponent, type MenuItem, type MenuItemClickEvent } from '@studio/ui/components/menu/index';
-import { WorkspaceManagerService } from '../../state/workspace-manager.service';
+import { WorkspaceManagerService } from '../../../../core/workspace/workspace-manager.service';
 import { WorkspaceSettingsService } from '../../state/workspace-settings.service';
 import { WorkspaceQuotaDisclosureComponent } from '../../../quota/lazy';
 import { OperatorAttentionService } from '../../../operator-attention';

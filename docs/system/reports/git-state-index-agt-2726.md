@@ -31,7 +31,9 @@ One background index per repository, `GitStateIndexService`
   directory (`HEAD`, `refs/`, `packed-refs`, worktree `HEAD` files) plus
   `TaskWatcherService.OnJobChanged` (task-folder writes - an accepted
   integration or delivery is itself a change signal) trigger a debounced
-  (default 400 ms) refresh. A periodic sweep (default 45 s) re-checks a cheap
+  (default 400 ms) refresh. A repository's first debounce is capped at
+  10 seconds, so continuous events cannot postpone its first run indefinitely.
+  A periodic sweep (default 45 s) re-checks a cheap
   `GitRefSignature` per repository as a safety net for anything the watcher
   missed (network filesystems, git operations that bypass the normal
   ref-update path).
@@ -73,7 +75,11 @@ git-index-run repository=<name> spawns=<n> ms=<elapsed> trigger=<fs-watch|task-e
 A run slower than `GitStateIndex:SlowRunWarnMs` (default 5 s) also logs the
 slowest subcommand. `GET /api/admin/git-telemetry` surfaces per-endpoint
 p50/p95/spawn-rate plus per-repository index age, warning when
-`tasks/grouped` p95 exceeds 1 s or total spawns exceed 20/minute.
+`tasks/grouped` p95 exceeds 1 s or total spawns exceed 20/minute. It also names
+repositories waiting for their first run in the current process. The API logs
+`git-index-no-run-since-start` once per repository still waiting at five minutes.
+See the [telemetry contract](../domains/tasks.md#board-state-source-agt-2726)
+for the response fields.
 
 ## Verification
 

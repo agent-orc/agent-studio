@@ -4,7 +4,9 @@
   "title": "Task and board UI decisions",
   "summary": "Consolidation of the eight task and board UI Dossiers into one current Dossier (AGT-W55 D1). Three topics carry a recorded decision and are kept with date and card: the task-detail usage block (alternative A, 11.09.2026, AGT-2769), protocol condensation (three rules in force since 09.08.2026, CAC-21 and AGT-2526, including the no-inline-diff rule the Timeline work relies on) and status.md finalisation (application-owned finalisation with a typed degraded state, approved through AGT-2585, with two adjacent slices still owned elsewhere). Four topics stay open: the narrative reading view (W27), the Timeline presentation contract (W35), the escalation information architecture (W45), and the project scope control in three parts (W52). The recommended measured overflow menu from W21 is already implemented on develop. Evidence keeps the two real light and dark captures that carry the argument, the AGT-2577 event snapshot, the 1,782-card status.md inventory and the measured narrative input bundles; duplicated layout mockups and the Timeline glossary are dropped and stay readable in the sources.",
   "entrypoint": "index.html",
-  "status": "decision-pending",
+  "status": "draft",
+  "kind": "guide",
+  "state": "draft",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-06T12:00:00Z",
@@ -48,5 +50,14 @@
     "ui-ux",
     "decision"
   ],
-  "taggingStatus": "tagged"
+  "taggingStatus": "tagged",
+  "lifecycleHistory": [
+    {
+      "state": "draft",
+      "kind": "guide",
+      "editedBy": "AGT-4766",
+      "editedAt": "2026-12-08T12:00:00Z",
+      "note": "Kind guide has no proposed state; a guide in decision-pending is draft (Owner decision E14). Stored status was decision-pending."
+    }
+  ]
 }

@@ -117,6 +117,36 @@ public sealed class DurableLeaseAuthorityTests
     }
 
     [Fact]
+    public async Task Container_renewal_confirms_a_lease_that_expires_beyond_the_cancellation_timer_range()
+    {
+        // AGT-4829: a renewal deadline past the CancelAfter range threw before
+        // the request, so the heartbeat retried forever and never confirmed.
+        using var temp = new TempDirectory();
+        var now = new DateTime(2026, 12, 8, 8, 0, 0, DateTimeKind.Utc);
+        var options = Options(temp.Path);
+        var lease = Lease(now, DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Utc))
+            with { AttemptId = "container-attempt", AuthorityEpoch = 4 };
+        var authority = DurableLeaseAuthority.Open(temp.Path, lease.ExpiresAt, TimeSpan.FromMinutes(1),
+            initiallyConfirmed: false, () => now);
+        var handler = new CapturingRenewHandler(lease);
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://localhost") };
+        using var client = new TaskServerClient(http, options.RunnerId);
+        using var stop = new CancellationTokenSource();
+        var heartbeat = new LeaseHeartbeat(client, options, lease, _ => { }, (_, _) =>
+        {
+            stop.Cancel();
+            return Task.CompletedTask;
+        }, authority: authority, utcNow: () => now);
+
+        await heartbeat.RunAsync(stop, CancellationToken.None, exactContainerAuthority: true);
+
+        Assert.NotNull(handler.Request);
+        Assert.False(heartbeat.LeaseLost);
+        Assert.Equal("confirmed", authority.Snapshot.State);
+        await authority.WaitForConfirmedAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
     public async Task Controlled_time_keeps_the_generation_alive_for_ten_minutes_and_stops_before_expiry()
     {
         using var temp = new TempDirectory();

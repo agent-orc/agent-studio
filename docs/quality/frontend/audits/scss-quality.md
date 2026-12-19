@@ -53,7 +53,7 @@ The mockup tree (`src/mockups/**`) is exempt entirely; it's design scratch space
 
 **Box-shadow** is not in the rule's property list (multi-part shadows like `0 1px 2px var(--c)` are awkward for the per-token parser). It is policed by convention: any component shadow must be `var(--elevation-*)`. PR review enforces this until a custom rule covers it.
 
-CI runs `npm run lint:scss` as a blocking step ([.github/workflows/lint.yml](../../../.github/workflows/lint.yml)). A pull request that introduces a hex literal in a non-exempt component goes red.
+The [release workflow](../../../../.github/workflows/release.yml) and the [project gates](../../../../.agent-studio/project.yml) run Stylelint through `npm run lint`. A hex literal in a non-exempt component fails the check.
 
 ## 1. Current state (measured)
 

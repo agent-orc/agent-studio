@@ -1,0 +1,18 @@
+<section class="decisions-area" data-testid="decisions-area" [attr.data-view]="view()">
+  @if (view() === 'activity') {
+    <app-decision-activity [allowed]="allowed()" />
+  } @else {
+    @if (view() === 'changes') {
+      <p class="decisions-area__note" data-testid="decisions-changes-note">
+        Change records list what changed, who changed it and why. They carry no effect window yet, so no verdict after the window is shown.
+      </p>
+    }
+    <app-decision-desk [allowed]="allowed()" [view]="deskView()" [pageHeading]="pageHeading()"
+                       [queue]="r3.queue()" [panels]="r3.panels()"
+                       (showLog)="showLog.emit()"
+                       (openShortcuts)="openShortcuts.emit()"
+                       (openOwner)="openOwner.emit($event)"
+                       (openLinkedTask)="openLinkedTask.emit($event)"
+                       (openStandingGrants)="openStandingGrants.emit()" />
+  }
+</section>

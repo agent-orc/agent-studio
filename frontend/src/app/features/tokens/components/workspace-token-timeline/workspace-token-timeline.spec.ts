@@ -7,7 +7,7 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { HttpTestingController } from '@angular/common/http/testing';
 import { WorkspaceTokenTimelineComponent } from './workspace-token-timeline';
 import type { TokenTimeline } from '../../models/tokens.model';
-import type { UsageLedgerScope } from '../../../usage-cockpit';
+import type { UsageLedgerScope } from '../../../../core/navigation/usage-ledger-hash';
 
 /**
  * Cycle 11c smoke. Compiles + instantiates the standalone component.

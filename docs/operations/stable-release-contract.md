@@ -388,6 +388,11 @@ preflight.
 ### First tagged release from a legacy Windows Stable
 
 The release owner chooses and approves `<version>` and `<promoted-main-sha>`.
+For a newly promoted version, use the [central train's version tag option](develop-main-promotion.md#operator-checklist).
+The train records both the tag and the exact promoted SHA. After fetching that
+tag through the configured [Stable read source](develop-main-promotion.md#deploy-cron-handoff),
+use the manifest-generation step below. The manual tag commands apply to a
+previously promoted SHA under an independently authorized release owner.
 Run these commands from a clean checkout whose `HEAD` is the promoted `main`
 commit. Do not use the `release/<timestamp>` promotion marker as the Stable
 release tag.

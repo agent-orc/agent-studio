@@ -663,14 +663,13 @@ Queued at `agent-taskboard/2-ready/product-runtime-observability-contract/`, `ag
 
 ### Companion App
 
-Make the running task board reachable from a phone without exposing the local processor to the internet:
+The archived Companion App design explored making the running task board reachable from a phone:
 
 - A small public relay service holds the latest snapshot and a small command queue. The local processor pushes snapshots and pulls commands on a single outbound HTTPS tick (default 10 s). The phone PWA reads the snapshot and posts commands.
 - Pull-pull on the processor side is non-negotiable. The local box never accepts inbound connections; the relay is the only public surface.
 - V1 surface: pipeline overview per project, current task, token-spend summary, quota windows, open NEEDS_INPUT decisions, decision-answer command, new-task command, start-job command. No live log stream, no diff viewer, no push notifications.
 - V1 secrecy is shared bearer token over TLS. End-to-end encryption with a phone-paired symmetric key is V2; the relay sees plaintext until then.
-- The companion shipped on Fly.io. Railway is a documented fallback. The PWA is a separate Angular build, deployed as static assets.
-- Default-off in the local processor. Enabling it is a `Companion:Enabled=true` flip in `appsettings.Local.json`, so a fresh checkout never tries to phone home.
+- The standalone relay remains as reference code. The backend sync service and its `Companion` settings have been removed.
 
 The full V1 contract (endpoints, snapshot shape, command shape, sync cadence, file map) lives in [docs/concepts/companion-app-design.md](./docs/concepts/companion-app-design.md). [ADR-0018](./docs/system/architecture/decisions/adr-archive.md) captures the architectural decision.
 

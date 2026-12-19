@@ -31,6 +31,7 @@ public record GitCommitResult(bool Success, string? Sha, string? Error, CommitGa
 public record GitPushResult(bool Success, string Sha, string Status, string? Error)
 {
     public string? RuntimeCompatibilityReceipt { get; init; }
+    public string? RuntimeCompatibilityDetail { get; init; }
 }
 public record GitDiffLookupResult(bool Success, string Diff, string? Error);
 public record GitWorkerCommitCleanupResult(bool Success, string Status, string? Error);
@@ -189,6 +190,8 @@ public enum MergeIntoIntegrationOutcome
     AgentRoundRequired,
     /// <summary>An active quarantine holds the delivery; queue again without a repair round.</summary>
     BlockedFailingArea,
+    RuntimeCatalogWaiting,
+    RuntimeCatalogTimedOut,
 }
 
 public static class MergeIntoIntegrationOutcomePolicy
@@ -726,7 +729,7 @@ public record TaskHygieneContext(
 /// Thin wrapper around git CLI for the per-task Git view. Operates on the
 /// project's configured repository path, not on the job folder.
 /// </summary>
-public partial class GitService
+public partial class GitService : IApiBudgetedCache
 {
     private readonly ILogger<GitService> _logger;
     private readonly TaskScannerService _scanner;
@@ -739,8 +742,14 @@ public partial class GitService
     private readonly ProjectSettingsService? _projectSettings;
     private readonly GitRefLockJanitor? _lockJanitor;
     private readonly StudioCommitIdentity _studioCommitIdentity;
+    private readonly GitCommandRunner _commands;
+
+    /// <summary>
+    /// Runs one attempt of an integration fetch. The catch-up retry, ref-lock
+    /// retry and remote gate stay in <see cref="FetchWithCatchUpBudget"/>; this
+    /// delegate only replaces the attempt and defaults to the command runner.
+    /// </summary>
     internal Func<ProcessStartInfo, TimeSpan, CancellationToken, GitProcessResult> IntegrationFetchForTesting { get; set; }
-        = (start, timeout, ct) => GitProcessBoundary.Run(start, stdin: null, timeout, ct);
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> IntegrationRemoteGates = new(
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _checkoutLagStates = new(StringComparer.OrdinalIgnoreCase);
@@ -757,8 +766,41 @@ public partial class GitService
         ProjectSettingsService? projectSettings = null,
         GitRefLockJanitor? lockJanitor = null,
         CliOneShotRegistry? oneShotRegistry = null, AgentStudio.Dispatch.DispatchStore? dispatchStore = null,
-        RuntimeAssetPublication? runtimeAssetPublication = null)
+        RuntimeAssetPublication? runtimeAssetPublication = null,
+        TimeProvider? timeProvider = null)
+        : this(GitProcessBoundaryTransport.Instance, logger, scanner, config, prompts, usage, registry,
+            commitCandidateScanners, projectSettings, lockJanitor, oneShotRegistry, dispatchStore,
+            runtimeAssetPublication, timeProvider)
     {
+    }
+
+    /// <summary>
+    /// Builds the service on an explicit Git command transport. Tests pass a
+    /// scripted transport (GitServiceTestBuilder); production uses
+    /// <see cref="GitProcessBoundaryTransport"/>. <paramref name="timeProvider"/>
+    /// is the clock of the read caches; tests pass a fake clock to expire them.
+    /// </summary>
+    internal GitService(
+        IGitCommandTransport commandTransport,
+        ILogger<GitService> logger,
+        TaskScannerService scanner,
+        IConfiguration config,
+        RuntimePromptService? prompts = null,
+        AdHocUsageRecorder? usage = null,
+        ProjectRegistry? registry = null,
+        IEnumerable<ICommitCandidateScanner>? commitCandidateScanners = null,
+        ProjectSettingsService? projectSettings = null,
+        GitRefLockJanitor? lockJanitor = null,
+        CliOneShotRegistry? oneShotRegistry = null, AgentStudio.Dispatch.DispatchStore? dispatchStore = null,
+        RuntimeAssetPublication? runtimeAssetPublication = null,
+        TimeProvider? timeProvider = null)
+    {
+        // Reads run on their own runner. Every command of the facade itself
+        // passes InvalidateReadsAfterWrite, so a write through GitService drops
+        // the short-lived reads it may have changed (AGT-4853 slice git-read).
+        _readCache = new GitReadCache(ApiCacheBudgets.From(config), timeProvider ?? TimeProvider.System);
+        _commands = new GitCommandRunner(config, commandTransport, InvalidateReadsAfterWrite);
+        IntegrationFetchForTesting = (start, timeout, ct) => _commands.Run(start, stdin: null, timeout, ct);
         _logger = logger;
         _scanner = scanner;
         _config = config;
@@ -771,1825 +813,13 @@ public partial class GitService
         _projectSettings = projectSettings;
         _lockJanitor = lockJanitor;
         _studioCommitIdentity = StudioCommitIdentity.From(config);
+        _reader = new GitRepositoryReader(
+            new GitCommandRunner(config, commandTransport), _readCache, scanner, _registry, projectSettings, logger);
         _runtimeAssetPublication = runtimeAssetPublication ?? new RuntimeAssetPublication(null, string.Empty,
             _ => throw new InvalidDataException("The deployed reader cohort is unavailable."), typeof(GitService).Assembly);
         // Give the ambient git-spawn telemetry a logger for out-of-scope
         // slow-spawn warnings (the per-request rollup uses its own logger).
         GitProcessTelemetry.Logger ??= logger;
-    }
-
-    // The git toplevel of a directory is immutable for the lifetime of the
-    // process - a checkout's work-tree root does not move - so it is safe to
-    // memoize unconditionally. ResolveGitToplevel sits on the hot path of
-    // essentially every git-info endpoint (status, diff, hygiene, provenance,
-    // inventory, commits...); caching it removes one ~70ms `rev-parse
-    // --show-toplevel` spawn (Windows) from every one of those requests once
-    // warm. Only successful resolutions are cached, so a path that is not yet a
-    // repository keeps being probed until it becomes one.
-    private static readonly ConcurrentDictionary<string, string> _toplevelCache =
-        new(StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>
-    /// Drops the memoized <c>rev-parse --show-toplevel</c> results. Tests that
-    /// recreate a repository at a path they previously probed call this so a
-    /// stale toplevel can't leak across fixtures; production never needs it.
-    /// Only evict the owning fixture's tree: other collections can be measuring
-    /// warm Git reads concurrently in the same process.
-    /// </summary>
-    internal static void InvalidateToplevelCache(string fixtureRoot)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(fixtureRoot);
-        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(fixtureRoot));
-        var prefix = root + Path.DirectorySeparatorChar;
-        foreach (var path in _toplevelCache.Keys)
-        {
-            var fullPath = Path.GetFullPath(path);
-            if (string.Equals(fullPath, root, StringComparison.OrdinalIgnoreCase)
-                || fullPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-                _toplevelCache.TryRemove(path, out _);
-        }
-    }
-
-    // Task-detail status is polled and is commonly requested again while the
-    // user switches panes. A one-second cache removes every git spawn from that
-    // burst. Unlike commit history, working-tree status cannot be keyed only by
-    // HEAD because unstaged files do not move HEAD, so expiry is deliberately
-    // short and is the correctness boundary for external filesystem changes.
-    private readonly object _statusCacheLock = new();
-    private readonly Dictionary<string, (DateTime At, GitStatusResult Value)> _statusCache =
-        new(StringComparer.OrdinalIgnoreCase);
-    private static readonly TimeSpan StatusTtl = TimeSpan.FromSeconds(1);
-
-    internal int StatusCacheCount { get { lock (_statusCacheLock) return _statusCache.Count; } }
-
-    internal void InvalidateStatusCache()
-    {
-        lock (_statusCacheLock) _statusCache.Clear();
-    }
-
-    // Board tile summary (AGT-3793): the request reads the last published
-    // snapshot; a background refresh recomputes it when the observed ref and
-    // index files of a project moved, or when the snapshot is older than the
-    // working-tree bound below (unstaged edits move no Git file).
-    private readonly object _summaryLock = new();
-    private SummarySnapshot? _summary;
-    private Task<List<GitProjectSummary>>? _summaryRefresh;
-    internal static readonly TimeSpan SummaryWorkingTreeMaxAge = TimeSpan.FromSeconds(60);
-
-    private sealed record SummarySnapshot(List<GitProjectSummary> Summaries, IReadOnlyList<string> Keys, DateTime At);
-
-    // SHA-range answers (commits / file list / diff) are deterministic once
-    // a run has captured HeadShaBefore..HeadShaAfter: git history is
-    // content-addressed and the diff between two fixed SHAs never changes.
-    // The protocol pane re-asks for these the moment the user clicks back
-    // into a previously visible run, so a bounded LRU here keeps the
-    // run-git viewer instant on re-open. Keys include the resolved
-    // toplevel so two projects with overlapping SHAs (rare but possible
-    // with shared subtrees) cannot collide.
-    // AGT-4744: the entries are whole diffs and file contents, so the count
-    // alone did not bound the memory: 512 large diffs could pin gigabytes.
-    // The cache also holds an estimated byte budget, and an answer larger
-    // than one entry's share is returned without being kept.
-    private const int ShaRangeCacheLimit = 512;
-    internal const long ShaRangeCacheBudgetBytes = 64L * 1024 * 1024;
-    internal const long ShaRangeEntryMaxBytes = 8L * 1024 * 1024;
-    private readonly object _shaRangeLock = new();
-    private readonly LinkedList<string> _shaRangeOrder = new();
-    private readonly Dictionary<string, (LinkedListNode<string> Node, object Value, long Bytes)> _shaRangeCache = new(StringComparer.Ordinal);
-    private long _shaRangeBytes;
-
-    internal long ShaRangeCachedBytes { get { lock (_shaRangeLock) return _shaRangeBytes; } }
-
-    internal bool TryGetShaRangeCached<T>(string key, out T value) where T : class
-    {
-        lock (_shaRangeLock)
-        {
-            if (_shaRangeCache.TryGetValue(key, out var entry) && entry.Value is T typed)
-            {
-                _shaRangeOrder.Remove(entry.Node);
-                _shaRangeOrder.AddLast(entry.Node);
-                value = typed;
-                return true;
-            }
-        }
-        value = null!;
-        return false;
-    }
-
-    internal void StoreShaRangeCached(string key, object value)
-    {
-        var bytes = EstimatedCacheBytes(value);
-        lock (_shaRangeLock)
-        {
-            if (_shaRangeCache.Remove(key, out var existing))
-            {
-                _shaRangeOrder.Remove(existing.Node);
-                _shaRangeBytes -= existing.Bytes;
-            }
-            if (bytes > ShaRangeEntryMaxBytes) return;
-            var node = _shaRangeOrder.AddLast(key);
-            _shaRangeCache[key] = (node, value, bytes);
-            _shaRangeBytes += bytes;
-            while ((_shaRangeCache.Count > ShaRangeCacheLimit || _shaRangeBytes > ShaRangeCacheBudgetBytes)
-                   && _shaRangeOrder.First is { } first)
-            {
-                _shaRangeOrder.RemoveFirst();
-                if (_shaRangeCache.Remove(first.Value, out var evicted)) _shaRangeBytes -= evicted.Bytes;
-            }
-        }
-    }
-
-    /// <summary>Retained size estimate: UTF-16 text, or a per-item allowance for lists of commits and files.</summary>
-    internal static long EstimatedCacheBytes(object value) => value switch
-    {
-        string text => 32 + 2L * text.Length,
-        System.Collections.ICollection items => 64 + 256L * items.Count,
-        WikiDocGitInfo info => 64 + 256L * info.Commits.Count,
-        _ => 1024,
-    };
-
-    // ---- HEAD-keyed git memoization (AGT-2013, shared primitive with AGT-2007) ----
-    //
-    // Git history under a branch is immutable while HEAD does not move: the
-    // recent-edits directory walk and the per-file history for a given path
-    // return the identical answer until a new commit lands. So those answers are
-    // memoized keyed by a logical key and validated by the repo's HEAD sha - HEAD
-    // unchanged => cache hit, no `git log` spawn - paying only a single cheap
-    // `rev-parse HEAD` (itself briefly TTL-cached below) to decide hit vs miss.
-    // This is the CACHE half of AGT-2013's wiki-history work and is deliberately
-    // a general primitive so the task-detail git-info surface (AGT-2007) can key
-    // its own history reads off HEAD the same way rather than duplicating a cache.
-
-    private readonly ConcurrentDictionary<string, (DateTime At, string? Sha)> _headShaCache =
-        new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, (DateTime At, string? Sha)> _refShaCache =
-        new(StringComparer.OrdinalIgnoreCase);
-    private static readonly TimeSpan HeadShaTtl = TimeSpan.FromSeconds(2);
-
-    private readonly object _wikiSnapshotLock = new();
-    private readonly Dictionary<string, WikiBranchSnapshot> _wikiSnapshots = new(StringComparer.Ordinal);
-
-    private const int HeadKeyedCacheLimit = 256;
-    private readonly object _headKeyedLock = new();
-    private readonly LinkedList<string> _headKeyedOrder = new();
-    private readonly Dictionary<string, (LinkedListNode<string> Node, string Head, object Value)> _headKeyedCache =
-        new(StringComparer.Ordinal);
-
-    /// <summary>
-    /// HEAD sha at <paramref name="root"/>, cached for ~2s so a burst of wiki
-    /// requests (tree + recent + history when a page is opened) shares one
-    /// <c>rev-parse HEAD</c> spawn instead of one per call. Returns null when the
-    /// path is not a git repository. The spawn, when it does happen, still records
-    /// into the ambient <see cref="GitProcessTelemetry"/> scope.
-    /// </summary>
-    public string? GetHeadShaCached(string root)
-    {
-        if (string.IsNullOrWhiteSpace(root)) return null;
-        // AGT-3793: the ref files answer without a process and always name the
-        // current commit; the TTL only spares the Git fallback.
-        if (Directory.Exists(root))
-        {
-            switch (GitRefFiles.TryResolveHead(root, out var fromFiles))
-            {
-                case GitRefFileAnswer.Found: return fromFiles;
-                case GitRefFileAnswer.Absent: return null;
-            }
-        }
-        if (_headShaCache.TryGetValue(root, out var cached) && DateTime.UtcNow - cached.At < HeadShaTtl)
-            return cached.Sha;
-        var sha = ReadHeadShaAt(root);
-        _headShaCache[root] = (DateTime.UtcNow, sha);
-        return sha;
-    }
-
-    /// <summary>Resolves a branch or remote-tracking ref with the shared short TTL.</summary>
-    public string? GetRefShaCached(string root, string gitRef)
-    {
-        if (string.IsNullOrWhiteSpace(root) || string.IsNullOrWhiteSpace(gitRef)
-            || !IsLikelyBranchName(gitRef)) return null;
-        var key = root + CacheKeySep + gitRef;
-        if (_refShaCache.TryGetValue(key, out var cached) && DateTime.UtcNow - cached.At < HeadShaTtl)
-            return cached.Sha;
-        return GetRefShaFresh(root, gitRef);
-    }
-
-    /// <summary>
-    /// Resolves a ref with NO TTL window, then refreshes the shared cache with
-    /// the result. A caller that has just fetched must see the commit the fetch
-    /// wrote: reading through the two-second window would let a sync triggered
-    /// immediately after a merge report "already published" against the
-    /// pre-fetch SHA and silently miss a revision until the next tick.
-    /// </summary>
-    public string? GetRefShaFresh(string root, string gitRef)
-    {
-        if (string.IsNullOrWhiteSpace(root) || string.IsNullOrWhiteSpace(gitRef)
-            || !IsLikelyBranchName(gitRef)) return null;
-        var (output, _, code) = RunGitArgs(root, "rev-parse", "--verify", "--quiet", gitRef + "^{commit}");
-        var sha = code == 0 ? output.Trim() : null;
-        if (string.IsNullOrWhiteSpace(sha)) sha = null;
-        _refShaCache[root + CacheKeySep + gitRef] = (DateTime.UtcNow, sha);
-        return sha;
-    }
-
-    /// <summary>
-    /// Proves legacy content equivalence without checking out or updating a ref.
-    /// A conflicted merge or unavailable object is never integration proof.
-    /// </summary>
-    internal bool? IsIntegratedByContent(string root, string targetSha, string commitSha)
-    {
-        if (!ReviewSubjectStore.IsValidResultSha(targetSha)
-            || commitSha.Length is < 7 or > 40 || !commitSha.All(Uri.IsHexDigit)) return false;
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var (tree, _, treeCode) = RunGitArgs(root, timeout.Token, "rev-parse", "--verify", targetSha + "^{tree}");
-        if (treeCode != 0) return null;
-        var (merged, _, mergeCode) = RunGitArgs(root, timeout.Token,
-            "merge-tree", "--write-tree", targetSha, commitSha);
-        if (mergeCode > 1 || mergeCode < 0) return null;
-        return mergeCode == 0 && string.Equals(tree.Trim(), merged.Trim(), StringComparison.OrdinalIgnoreCase);
-    }
-
-    internal IReadOnlyList<string> GetCommitPathsAtRoot(string root, string sha)
-    {
-        if (sha.Length is < 7 or > 40 || !sha.All(Uri.IsHexDigit)) return [];
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var (paths, _, code) = RunGitArgs(root, timeout.Token,
-            "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-m", "-z", sha);
-        return code == 0 ? paths.Split('\0', StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.Ordinal).ToList() : [];
-    }
-
-    /// <summary>
-    /// Materializes docs/ from a configured ref without changing any checkout.
-    /// The immutable SHA is the cache key, so a warm wiki request performs no
-    /// archive work and a moved branch creates exactly one new snapshot.
-    /// </summary>
-    public WikiBranchSnapshot GetWikiBranchSnapshotCached(string repoRoot, string gitRef)
-    {
-        var root = ResolveGitToplevel(repoRoot) ?? repoRoot;
-        if (!Directory.Exists(root))
-            return new(gitRef, "", "", "", "Repository not found.");
-        var sha = GetRefShaCached(root, gitRef);
-        if (sha == null)
-            return new(gitRef, "", "", "", $"Git ref '{gitRef}' was not found. Fetch it or choose another wiki source.");
-
-        return MaterializeWikiSnapshot(root, gitRef, sha);
-    }
-
-    /// <summary>
-    /// Materializes docs/ at an ALREADY-RESOLVED commit. Hosted wiki publication
-    /// resolves the accepted revision once and then pins every read to that
-    /// commit, so it must be able to materialize a specific SHA instead of
-    /// re-resolving a ref that may have moved in the meantime.
-    /// </summary>
-    public WikiBranchSnapshot GetWikiSnapshotForShaCached(string repoRoot, string gitRef, string sha)
-    {
-        if (string.IsNullOrWhiteSpace(sha))
-            return new(gitRef, "", "", "", "No commit was resolved for the wiki source.");
-        var root = ResolveGitToplevel(repoRoot) ?? repoRoot;
-        if (!Directory.Exists(root))
-            return new(gitRef, sha, ShortSha(sha), "", "Repository not found.");
-        return MaterializeWikiSnapshot(root, gitRef, sha);
-    }
-
-    /// <summary>
-    /// Per-repository parent of the SHA-addressed wiki snapshot directories.
-    /// Exposed so the publication service can bound snapshot retention without
-    /// re-deriving the layout.
-    /// </summary>
-    public static string WikiSnapshotBaseDir(string repoRoot)
-    {
-        var normalized = string.IsNullOrWhiteSpace(repoRoot) ? "" : repoRoot;
-        var rootHash = Convert.ToHexString(
-            System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(normalized)))[..12];
-        return Path.Combine(Path.GetTempPath(), "agent-studio", "wiki-snapshots", rootHash);
-    }
-
-    private static string ShortSha(string sha) => sha[..Math.Min(8, sha.Length)];
-
-    private static void TryDeleteSnapshotStaging(string staging)
-    {
-        try
-        {
-            if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            SilentCatch.Note(ex, "Wiki snapshot staging folder could not be removed.");
-        }
-    }
-
-    private WikiBranchSnapshot MaterializeWikiSnapshot(string root, string gitRef, string sha)
-    {
-        var key = root + CacheKeySep + sha;
-        lock (_wikiSnapshotLock)
-        {
-            // The docs tree, not just the folder that holds it: an entry whose
-            // tree was removed (a temp sweep, an interrupted extraction) must
-            // rebuild rather than hand a reader a dead snapshot root.
-            if (_wikiSnapshots.TryGetValue(key, out var hit)
-                && Directory.Exists(Path.Combine(hit.RootPath, "docs")))
-                return hit;
-
-            var baseDir = WikiSnapshotBaseDir(root);
-            var snapshotRoot = Path.Combine(baseDir, sha);
-            var docsDir = Path.Combine(snapshotRoot, "docs");
-            if (!Directory.Exists(docsDir))
-            {
-                // Build in a staging folder and publish it with one directory
-                // move. A process that dies mid-extract therefore leaves an
-                // abandoned staging folder behind instead of a half-populated
-                // snapshot that the next reader would mistake for a complete
-                // tree. This is the atomicity the hosted-publication promotion
-                // relies on.
-                var staging = Path.Combine(baseDir, $".staging-{Guid.NewGuid():N}");
-                try
-                {
-                    Directory.CreateDirectory(staging);
-                    var archive = Path.Combine(staging, "docs.tar");
-                    var (_, error, code) = RunGitArgs(root, "archive", "--format=tar", $"--output={archive}", sha, "--", "docs");
-                    if (code != 0)
-                        return new(gitRef, sha, ShortSha(sha), snapshotRoot,
-                            string.IsNullOrWhiteSpace(error) ? "The selected ref has no readable docs/ tree." : error.Trim());
-                    TarFile.ExtractToDirectory(archive, staging, overwriteFiles: true);
-                    File.Delete(archive);
-                    if (!Directory.Exists(Path.Combine(staging, "docs")))
-                        return new(gitRef, sha, ShortSha(sha), snapshotRoot,
-                            "The selected ref has no readable docs/ tree.");
-                    // A leftover snapshotRoot without docs/ is the residue of an
-                    // earlier interrupted extraction; no reader can be inside it.
-                    if (Directory.Exists(snapshotRoot)) Directory.Delete(snapshotRoot, recursive: true);
-                    Directory.Move(staging, snapshotRoot);
-                }
-                catch (Exception ex)
-                {
-                    return new(gitRef, sha, ShortSha(sha), snapshotRoot,
-                        $"Could not materialize the wiki source: {ex.Message}");
-                }
-                finally
-                {
-                    TryDeleteSnapshotStaging(staging);
-                }
-            }
-
-            var snapshot = new WikiBranchSnapshot(gitRef, sha, ShortSha(sha), snapshotRoot, null);
-            _wikiSnapshots[key] = snapshot;
-            return snapshot;
-        }
-    }
-
-    /// <summary>
-    /// Serves <paramref name="compute"/>'s result from cache when the repo HEAD at
-    /// <paramref name="root"/> is unchanged since it was last computed for
-    /// <paramref name="logicalKey"/>, else recomputes and stores it. A new commit
-    /// moves HEAD and transparently invalidates every dependent entry. Bounded LRU.
-    /// When HEAD cannot be read (the path is not a repo) it falls back to a live
-    /// compute with no caching, so behaviour degrades to "always fresh", never to
-    /// a wrong cached hit. <paramref name="compute"/> must return a non-null
-    /// reference (a null result is not cached and is recomputed each call). The
-    /// compute runs outside the lock; a rare concurrent double-miss just computes
-    /// twice, which is harmless for these idempotent read-only lookups.
-    /// </summary>
-    public T MemoizeByHead<T>(string root, string logicalKey, Func<T> compute) where T : class
-    {
-        var head = GetHeadShaCached(root);
-        if (head == null) return compute();
-
-        lock (_headKeyedLock)
-        {
-            if (_headKeyedCache.TryGetValue(logicalKey, out var e) && e.Head == head && e.Value is T hit)
-            {
-                _headKeyedOrder.Remove(e.Node);
-                _headKeyedOrder.AddLast(e.Node);
-                return hit;
-            }
-        }
-
-        var value = compute();
-        if (value == null) return value;
-
-        lock (_headKeyedLock)
-        {
-            if (_headKeyedCache.TryGetValue(logicalKey, out var existing))
-            {
-                _headKeyedOrder.Remove(existing.Node);
-                _headKeyedCache.Remove(logicalKey);
-            }
-            var node = _headKeyedOrder.AddLast(logicalKey);
-            _headKeyedCache[logicalKey] = (node, head, value);
-            while (_headKeyedCache.Count > HeadKeyedCacheLimit && _headKeyedOrder.First is { } first)
-            {
-                _headKeyedOrder.RemoveFirst();
-                _headKeyedCache.Remove(first.Value);
-            }
-        }
-        return value;
-    }
-
-    /// <summary>
-    /// Expires the short time-to-live probes (HEAD and ref SHAs, working-tree
-    /// status) and keeps every cache keyed by an observed commit. Tests use it
-    /// to stand for the minutes between two live reads of an unchanged repository.
-    /// </summary>
-    internal void ExpireShortLivedProbesForTesting()
-    {
-        _headShaCache.Clear();
-        _refShaCache.Clear();
-        InvalidateStatusCache();
-    }
-
-    /// <summary>
-    /// Drops the HEAD-sha and HEAD-keyed memo caches. Tests that commit into a
-    /// fixture repo and then re-query within the 2s HEAD TTL call this so the new
-    /// commit is observed immediately; production just lets HEAD roll over.
-    /// </summary>
-    internal void InvalidateHeadKeyedCaches()
-    {
-        _headShaCache.Clear();
-        lock (_headKeyedLock)
-        {
-            _headKeyedCache.Clear();
-            _headKeyedOrder.Clear();
-        }
-    }
-
-    /// <summary>
-    /// Per-project summary for the board's tile pills. Starts no Git: it
-    /// returns the last published snapshot (empty before the first one) and
-    /// queues one background refresh when a project's observed HEAD, ref or
-    /// index files changed, or the snapshot is older than
-    /// <see cref="SummaryWorkingTreeMaxAge"/>. Before AGT-3793 every request
-    /// after a three-second expiry ran three Git processes per project on the
-    /// request (39 for 13 projects), past the read guard ceiling.
-    /// </summary>
-    public List<GitProjectSummary> GetSummaries()
-    {
-        var keys = ObserveSummaryKeys();
-        lock (_summaryLock)
-        {
-            var current = _summary;
-            if (current is null || !current.Keys.SequenceEqual(keys, StringComparer.Ordinal)
-                || DateTime.UtcNow - current.At >= SummaryWorkingTreeMaxAge)
-                StartSummaryRefreshLocked(keys);
-            return current?.Summaries ?? [];
-        }
-    }
-
-    /// <summary>Recomputes the summaries now, or joins the refresh in flight.</summary>
-    internal Task<List<GitProjectSummary>> RefreshSummariesAsync()
-    {
-        var keys = ObserveSummaryKeys();
-        lock (_summaryLock) return StartSummaryRefreshLocked(keys);
-    }
-
-    private Task<List<GitProjectSummary>> StartSummaryRefreshLocked(IReadOnlyList<string> keys)
-    {
-        if (_summaryRefresh is { IsCompleted: false } running) return running;
-        // The refresh belongs to no request: without the flow it would count
-        // against the read guard and telemetry scope of the request that saw
-        // the change.
-        using (ExecutionContext.SuppressFlow())
-        {
-            _summaryRefresh = Task.Run(() =>
-            {
-                using var telemetry = GitProcessTelemetry.BeginRequest("git/summary-refresh", _logger);
-                var list = ComputeSummaries();
-                lock (_summaryLock) _summary = new SummarySnapshot(list, keys, DateTime.UtcNow);
-                return list;
-            });
-        }
-        return _summaryRefresh;
-    }
-
-    /// <summary>
-    /// One key per project from file metadata only: the configured path, the
-    /// ref signature (HEAD, loose and packed refs) and the index file, which
-    /// moves on stage, commit, checkout and merge.
-    /// </summary>
-    private List<string> ObserveSummaryKeys()
-    {
-        var keys = new List<string>();
-        foreach (var entry in _scanner.GetWatchPaths())
-        {
-            var configured = ResolveConfiguredRepositoryPath(entry) ?? "";
-            var root = configured.Length == 0 ? null : GitRefFiles.WorkTreeRoot(configured) ?? configured;
-            var gitDirectory = GitRefSignature.ResolveGitDirectory(root);
-            var index = gitDirectory is null ? null : new FileInfo(Path.Combine(gitDirectory, "index"));
-            keys.Add(string.Join('\0', entry.Name, configured, GitRefSignature.Capture(root).ToString(),
-                index is { Exists: true } ? $"{index.LastWriteTimeUtc.Ticks}:{index.Length}" : "-"));
-        }
-        return keys;
-    }
-
-    private List<GitProjectSummary> ComputeSummaries()
-    {
-        var list = new List<GitProjectSummary>();
-        foreach (var entry in _scanner.GetWatchPaths())
-        {
-            var configured = ResolveConfiguredRepositoryPath(entry);
-            if (string.IsNullOrWhiteSpace(configured))
-            {
-                list.Add(new GitProjectSummary(entry.Name, "", null, false, null, 0, 0, 0));
-                continue;
-            }
-            var root = ResolveGitToplevel(configured);
-            if (root == null)
-            {
-                list.Add(new GitProjectSummary(entry.Name, configured, configured, false, null, 0, 0, 0));
-                continue;
-            }
-
-            var (statusOut, _, statusCode) = RunGitReadonly(root, "status --porcelain=v1");
-            var fileCount = statusCode == 0
-                ? statusOut.Split('\n').Count(l => !string.IsNullOrWhiteSpace(l))
-                : 0;
-
-            var branch = ReadBranchAt(root);
-            var (numOut, _, _) = RunGitReadonly(root, "diff --numstat HEAD");
-            var added = 0; var removed = 0;
-            foreach (var line in numOut.Split('\n'))
-            {
-                if (string.IsNullOrWhiteSpace(line)) continue;
-                var parts = line.Split('\t');
-                if (parts.Length < 3) continue;
-                if (int.TryParse(parts[0], out var a)) added += a;
-                if (int.TryParse(parts[1], out var r)) removed += r;
-            }
-
-            list.Add(new GitProjectSummary(
-                entry.Name, root, root, true,
-                string.IsNullOrWhiteSpace(branch) ? null : branch.Trim(),
-                fileCount, added, removed));
-        }
-        return list;
-    }
-
-    private readonly object _hygieneLock = new();
-    private readonly Dictionary<string, (DateTime At, GitHygieneStatus Value)> _hygieneCache = new();
-    private static readonly TimeSpan HygieneTtl = TimeSpan.FromSeconds(3);
-
-    /// <summary>
-    /// Project-level hygiene snapshot. Cached for ~3 s so a polling UI can
-    /// call freely without forking N git processes per render. Returns a
-    /// shape with <see cref="GitHygieneStatus.IsRepo"/> false when the
-    /// project is not a repo - callers can branch on that.
-    /// </summary>
-    public GitHygieneStatus GetProjectHygiene(string projectName)
-    {
-        if (string.IsNullOrWhiteSpace(projectName))
-            return new GitHygieneStatus { ProjectName = "", Error = "projectName is required" };
-
-        lock (_hygieneLock)
-        {
-            if (_hygieneCache.TryGetValue(projectName, out var cached) &&
-                DateTime.UtcNow - cached.At < HygieneTtl)
-            {
-                return cached.Value;
-            }
-        }
-
-        var fresh = ComputeProjectHygiene(projectName);
-        lock (_hygieneLock)
-        {
-            _hygieneCache[projectName] = (DateTime.UtcNow, fresh);
-        }
-        return fresh;
-    }
-
-    /// <summary>
-    /// Reads repository identity and integration distance at an explicit
-    /// working directory. The current branch's upstream wins as the comparison
-    /// ref. A branch without an upstream falls back to the project's remote
-    /// integration line, then its local integration line.
-    /// </summary>
-    public PreviewRepositoryContext GetPreviewContext(
-        string projectName,
-        string? workingDirectory,
-        string? configuredIntegrationBranch)
-    {
-        var seed = new PreviewRepositoryContext
-        {
-            ProjectName = projectName,
-            WorkingDirectory = workingDirectory,
-        };
-        if (string.IsNullOrWhiteSpace(workingDirectory))
-            return seed with { Error = "Preview working directory is not configured." };
-        if (!Directory.Exists(workingDirectory))
-            return seed with { Error = $"Preview working directory does not exist: {workingDirectory}" };
-
-        var root = ResolveGitToplevel(workingDirectory);
-        if (root == null)
-        {
-            return seed with
-            {
-                RepositoryName = Path.GetFileName(Path.TrimEndingDirectorySeparator(workingDirectory)),
-                IsRepo = false,
-                Error = "Preview working directory is not inside a Git repository.",
-            };
-        }
-
-        var (branchOut, _, branchCode) = RunGitArgs(root, "symbolic-ref", "--quiet", "--short", "HEAD");
-        var branch = branchCode == 0 && !string.IsNullOrWhiteSpace(branchOut)
-            ? branchOut.Trim()
-            : "detached HEAD";
-        var (headOut, headError, headCode) = RunGitArgs(root, "rev-parse", "HEAD");
-        if (headCode != 0 || string.IsNullOrWhiteSpace(headOut))
-        {
-            return seed with
-            {
-                RepositoryName = PreviewRepositoryName(root),
-                RepoRoot = root,
-                IsRepo = true,
-                Branch = branch,
-                Error = string.IsNullOrWhiteSpace(headError) ? "Git HEAD is unavailable." : headError.Trim(),
-            };
-        }
-
-        var headSha = headOut.Trim();
-        var comparisonRef = PreviewComparisonRef(root, configuredIntegrationBranch, out var comparisonKind);
-        var ahead = 0;
-        var behind = 0;
-        if (!string.IsNullOrWhiteSpace(comparisonRef))
-        {
-            var (countOut, _, countCode) = RunGitArgs(
-                root, "rev-list", "--left-right", "--count", $"HEAD...{comparisonRef}");
-            if (countCode == 0)
-            {
-                var parts = countOut.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-                if (parts.Length >= 2)
-                {
-                    int.TryParse(parts[0], out ahead);
-                    int.TryParse(parts[1], out behind);
-                }
-            }
-        }
-
-        var (statusOut, _, statusCode) = RunGitReadonly(root, "status --porcelain=v1");
-        return seed with
-        {
-            RepositoryName = PreviewRepositoryName(root),
-            WorkingDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workingDirectory)),
-            RepoRoot = root,
-            IsRepo = true,
-            Branch = branch,
-            HeadSha = headSha,
-            HeadShortSha = headSha[..Math.Min(8, headSha.Length)],
-            ComparisonRef = comparisonRef,
-            ComparisonKind = comparisonKind,
-            Ahead = ahead,
-            Behind = behind,
-            IsDirty = statusCode == 0 && !string.IsNullOrWhiteSpace(statusOut),
-        };
-    }
-
-    private string? PreviewComparisonRef(string repoRoot, string? configuredIntegrationBranch, out string? kind)
-    {
-        var (upstreamOut, _, upstreamCode) = RunGitArgs(
-            repoRoot, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}");
-        if (upstreamCode == 0 && !string.IsNullOrWhiteSpace(upstreamOut))
-        {
-            kind = "upstream";
-            return upstreamOut.Trim();
-        }
-
-        var integration = ResolveIntegrationBranch(repoRoot, configuredIntegrationBranch);
-        var remote = integration.StartsWith("origin/", StringComparison.Ordinal)
-            ? integration
-            : "origin/" + integration;
-        var (_, _, remoteCode) = RunGitArgs(repoRoot, "rev-parse", "--verify", "--quiet", remote);
-        if (remoteCode == 0)
-        {
-            kind = "integration";
-            return remote;
-        }
-        var (_, _, localCode) = RunGitArgs(repoRoot, "rev-parse", "--verify", "--quiet", integration);
-        if (localCode == 0)
-        {
-            kind = "integration";
-            return integration;
-        }
-
-        kind = null;
-        return null;
-    }
-
-    private static string PreviewRepositoryName(string repoRoot)
-    {
-        var (originOut, _, originCode) = RunGitArgs(repoRoot, "config", "--get", "remote.origin.url");
-        var source = originCode == 0 && !string.IsNullOrWhiteSpace(originOut)
-            ? originOut.Trim().TrimEnd('/', '\\')
-            : repoRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var separator = Math.Max(source.LastIndexOf('/'), Math.Max(source.LastIndexOf('\\'), source.LastIndexOf(':')));
-        var name = separator >= 0 ? source[(separator + 1)..] : source;
-        var normalized = name.EndsWith(".git", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name;
-        return string.IsNullOrWhiteSpace(normalized) ? "repository" : normalized;
-    }
-
-    /// <summary>
-    /// Job-scoped hygiene: project-level snapshot overlaid with whether the
-    /// job carries a platform-owned commit stamp, whether the job's lane plus
-    /// the live working tree imply accepted task work was left uncommitted,
-    /// and whether the stamped commit is still ahead of the upstream
-    /// (committed but unpushed). Used by the job-detail review/completed
-    /// hygiene strip.
-    ///
-    /// <para>
-    /// Worktree-isolation rule: <c>AcceptedTaskUncommitted</c> only fires
-    /// when the task is the runner's currently-active job for its project
-    /// (<paramref name="isActiveJob"/> = true). The working tree is shared
-    /// across the whole repository, so a dirty tree on a non-active task
-    /// is by definition not that task's concern - it belongs to whichever
-    /// task the agent is currently editing. Surfacing the warning on the
-    /// non-active task produces false alarms and trains operators to
-    /// ignore hygiene warnings, which masks the real ones.
-    /// </para>
-    /// </summary>
-    public GitHygieneStatus GetJobHygiene(string jobId, string? watchPath, bool isActiveJob = false)
-    {
-        using var _t = GitProcessTelemetry.BeginRequest("tasks/git/hygiene", _logger);
-        var info = _scanner.FindJob(jobId, watchPath);
-        if (info == null)
-        {
-            return new GitHygieneStatus { Error = $"Job not found: {jobId}" };
-        }
-        var project = GetProjectHygiene(info.ProjectName);
-        var jobCommitPresent = info.Commit != null && !string.IsNullOrWhiteSpace(info.Commit.Sha);
-
-        // "Accepted task work appears uncommitted" = the job has reached a
-        // post-progress lane (auto-review, human-review, completed, archive)
-        // and the working tree still has a dirty diff that wasn't recorded
-        // on the job. We don't gate on the auto-commit setting - the user's
-        // contract is that accepted task work must not silently sit dirty.
-        // We DO gate on whether this task is the active one (see method
-        // docstring): a non-active task can't be responsible for whatever
-        // the agent is currently leaving in the worktree.
-        var lane = info.State;
-        var isPostProgress =
-            lane == TaskStates.AutoReview ||
-            lane == TaskStates.HumanReview ||
-            lane == TaskStates.Escalated ||
-            lane == TaskStates.Completed ||
-            lane == TaskStates.Archive;
-        var acceptedUncommitted = isActiveJob && isPostProgress && project.IsRepo && project.IsDirty;
-
-        return project with
-        {
-            Job = new TaskHygieneContext(
-                JobId: info.Id,
-                State: info.State,
-                TaskInfoCommitPresent: jobCommitPresent,
-                StampedCommitSha: info.Commit?.Sha,
-                AcceptedTaskUncommitted: acceptedUncommitted)
-        };
-    }
-
-    private GitHygieneStatus ComputeProjectHygiene(string projectName)
-    {
-        var entry = _scanner.GetWatchPaths().FirstOrDefault(e => e.Name == projectName);
-        if (entry == null)
-        {
-            return new GitHygieneStatus { ProjectName = projectName, Error = "Unknown project" };
-        }
-        var configured = ResolveConfiguredRepositoryPath(entry);
-        if (string.IsNullOrWhiteSpace(configured))
-        {
-            return new GitHygieneStatus { ProjectName = projectName, IsRepo = false };
-        }
-        var root = ResolveGitToplevel(configured);
-        if (root == null)
-        {
-            return new GitHygieneStatus { ProjectName = projectName, RepoRoot = configured, IsRepo = false };
-        }
-
-        var (statusOut, _, statusCode) = RunGit(root, "status --porcelain=v1");
-        var staged = 0; var unstaged = 0; var untracked = 0;
-        if (statusCode == 0)
-        {
-            foreach (var line in statusOut.Split('\n'))
-            {
-                if (string.IsNullOrEmpty(line) || line.Length < 2) continue;
-                var x = line[0];
-                var y = line.Length > 1 ? line[1] : ' ';
-                if (x == '?' && y == '?') { untracked++; continue; }
-                if (x != ' ' && x != '?') staged++;
-                if (y != ' ' && y != '?') unstaged++;
-            }
-        }
-        var dirty = (staged + unstaged + untracked) > 0;
-
-        var (branchOut, _, _) = RunGit(root, "rev-parse --abbrev-ref HEAD");
-        var branch = string.IsNullOrWhiteSpace(branchOut) ? null : branchOut.Trim();
-
-        // Upstream + ahead/behind. `git rev-parse --abbrev-ref @{u}` returns
-        // exit-code != 0 when no upstream is configured; treat that as
-        // "no upstream" rather than an error. The numeric counts come from
-        // rev-list --left-right --count.
-        string? upstream = null;
-        var hasUpstream = false;
-        var ahead = 0; var behind = 0;
-        var (upOut, _, upCode) = RunGit(root, "rev-parse --abbrev-ref --symbolic-full-name @{u}");
-        if (upCode == 0 && !string.IsNullOrWhiteSpace(upOut))
-        {
-            upstream = upOut.Trim();
-            hasUpstream = !string.IsNullOrEmpty(upstream);
-            if (hasUpstream)
-            {
-                var (countOut, _, countCode) = RunGit(root, "rev-list --left-right --count HEAD..." + upstream);
-                if (countCode == 0 && !string.IsNullOrWhiteSpace(countOut))
-                {
-                    var parts = countOut.Trim().Split('\t', StringSplitOptions.RemoveEmptyEntries);
-                    if (parts.Length >= 2)
-                    {
-                        int.TryParse(parts[0], out ahead);
-                        int.TryParse(parts[1], out behind);
-                    }
-                }
-            }
-        }
-
-        // Last commit. Single git invocation, machine-parseable.
-        const char US = '\x1f';
-        var (lastOut, _, lastCode) = RunGit(root, $"log -1 --pretty=format:%H{US}%h{US}%aI{US}%s");
-        string? lastSha = null; string? lastShort = null; string? lastSubject = null; DateTime? lastAt = null;
-        if (lastCode == 0 && !string.IsNullOrWhiteSpace(lastOut))
-        {
-            var parts = lastOut.Split(US);
-            if (parts.Length >= 4)
-            {
-                lastSha = parts[0];
-                lastShort = parts[1];
-                if (DateTime.TryParse(parts[2], System.Globalization.CultureInfo.InvariantCulture,
-                        System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
-                        out var ts))
-                {
-                    lastAt = DateTime.SpecifyKind(ts, DateTimeKind.Utc);
-                }
-                lastSubject = parts[3];
-            }
-        }
-
-        return new GitHygieneStatus
-        {
-            ProjectName = projectName,
-            RepoRoot = root,
-            IsRepo = true,
-            Branch = branch,
-            Upstream = upstream,
-            HasUpstream = hasUpstream,
-            Ahead = ahead,
-            Behind = behind,
-            IsDirty = dirty,
-            StagedCount = staged,
-            UnstagedCount = unstaged,
-            UntrackedCount = untracked,
-            LastCommitSha = lastSha,
-            LastCommitShortSha = lastShort,
-            LastCommitSubject = lastSubject,
-            LastCommitAtUtc = lastAt
-        };
-    }
-
-    /// <summary>
-    /// Drops the in-memory hygiene cache. Tests use this to force a fresh
-    /// observation after they have mutated a fixture repo; production code
-    /// just lets the 3 s TTL roll over.
-    /// </summary>
-    public void InvalidateHygieneCache()
-    {
-        lock (_hygieneLock) _hygieneCache.Clear();
-    }
-
-    // ----- Project Hub Git View: branch + worktree + history inventory -----
-
-    private readonly object _inventoryLock = new();
-    private readonly Dictionary<string, InventoryCacheEntry> _inventoryCache =
-        new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, IReadOnlyList<GitGraphCommit>> _inventoryHistory =
-        new(StringComparer.OrdinalIgnoreCase);
-    private const int InventoryHistoryLimit = 400;
-    private readonly Channel<string> _inventoryRefreshQueue =
-        Channel.CreateUnbounded<string>(new UnboundedChannelOptions
-        {
-            SingleReader = true,
-            SingleWriter = false,
-        });
-    private int _inventoryRefreshQueueWrites;
-    internal int InventoryRefreshQueueWrites => Volatile.Read(ref _inventoryRefreshQueueWrites);
-    internal event Action<string>? InventoryRefreshed;
-
-    /// <summary>
-    /// Branch / worktree / first graph-page inventory for one project, backing
-    /// the Project Hub Git View. Read-only: it forks a bounded set of plumbing
-    /// commands (<c>worktree list</c>, <c>for-each-ref</c>, <c>log</c>) and never
-    /// mutates the repository. The request path only reads a cheap filesystem
-    /// ref signature and returns the last completed background snapshot. A
-    /// changed signature queues one refresh; concurrent callers coalesce.
-    /// Returns a shape
-    /// with <see cref="GitProjectInventory.IsRepo"/> false and a populated
-    /// <see cref="GitProjectInventory.Error"/> when the project is unknown, has
-    /// no configured repository, or the folder is not a git working tree - the
-    /// frontend branches on that for its empty/error state.
-    /// </summary>
-    public GitProjectInventory GetProjectInventory(string projectName)
-    {
-        if (string.IsNullOrWhiteSpace(projectName))
-            return EmptyInventory("", null, "projectName is required");
-
-        var configured = ConfiguredRepositoryPath(projectName);
-        if (configured.Error is not null)
-            return EmptyInventory(projectName, configured.Path, configured.Error);
-
-        var signature = GitRefSignature.Capture(configured.Path!);
-        GitProjectInventory value;
-        string decision;
-        bool stale;
-        lock (_inventoryLock)
-        {
-            if (!_inventoryCache.TryGetValue(projectName, out var cached))
-            {
-                cached = new InventoryCacheEntry(
-                    EmptyInventory(projectName, configured.Path, "Git inventory is warming."),
-                    signature);
-                _inventoryCache[projectName] = cached;
-            }
-
-            value = cached.Value;
-            if (value.ComputedAt is not null && cached.Signature == signature)
-            {
-                decision = "hit";
-            }
-            else if (cached.RefreshQueued || cached.RefreshTask is not null)
-            {
-                decision = "coalesced";
-            }
-            else
-            {
-                cached.RefreshQueued = true;
-                if (_inventoryRefreshQueue.Writer.TryWrite(projectName))
-                    Interlocked.Increment(ref _inventoryRefreshQueueWrites);
-                decision = "recompute";
-            }
-            stale = value.ComputedAt is null || cached.RefreshQueued || cached.RefreshTask is not null;
-        }
-
-        _logger.LogInformation(
-            "git-info request=git/inventory cacheDecision={CacheDecision} refCount={RefCount} computedAt={ComputedAt} spawns=0",
-            decision, value.Branches.Count, value.ComputedAt?.ToString("O") ?? "none");
-        if (stale != value.Stale) value = value with { Stale = stale };
-        return value;
-    }
-
-    private static GitProjectInventory EmptyInventory(string projectName, string? repoPath, string? error)
-        => new(projectName, repoPath, false, null, [], [], [], error);
-
-    internal async Task RunInventoryRefreshLoopAsync(CancellationToken stoppingToken)
-    {
-        foreach (var project in _scanner.GetWatchPaths().Select(entry => entry.Name))
-        {
-            lock (_inventoryLock)
-            {
-                if (!_inventoryCache.TryGetValue(project, out var cached))
-                {
-                    var configured = ConfiguredRepositoryPath(project);
-                    cached = new InventoryCacheEntry(
-                        EmptyInventory(project, configured.Path, "Git inventory is warming."),
-                        GitRefSignature.Capture(configured.Path));
-                    _inventoryCache[project] = cached;
-                }
-                if (cached.RefreshQueued || cached.RefreshTask is not null) continue;
-                cached.RefreshQueued = true;
-                if (_inventoryRefreshQueue.Writer.TryWrite(project))
-                    Interlocked.Increment(ref _inventoryRefreshQueueWrites);
-            }
-        }
-
-        await foreach (var project in _inventoryRefreshQueue.Reader.ReadAllAsync(stoppingToken))
-        {
-            try
-            {
-                await RefreshProjectInventoryAsync(project, stoppingToken).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                break;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Git inventory refresh failed for project {Project}", project);
-            }
-        }
-    }
-
-    internal Task<GitProjectInventory> RefreshProjectInventoryAsync(
-        string projectName,
-        CancellationToken cancellationToken = default)
-    {
-        lock (_inventoryLock)
-        {
-            if (!_inventoryCache.TryGetValue(projectName, out var cached))
-            {
-                var configured = ConfiguredRepositoryPath(projectName);
-                cached = new InventoryCacheEntry(
-                    EmptyInventory(projectName, configured.Path, "Git inventory is warming."),
-                    GitRefSignature.Capture(configured.Path));
-                _inventoryCache[projectName] = cached;
-            }
-            cached.RefreshQueued = false;
-            if (cached.RefreshTask is not null) return cached.RefreshTask;
-
-            cached.RefreshTask = Task.Run(() =>
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                using var telemetry = GitProcessTelemetry.BeginRequest("git/inventory-refresh", _logger);
-                var fresh = ComputeProjectInventory(projectName) with
-                {
-                    ComputedAt = DateTimeOffset.UtcNow,
-                };
-                var signature = GitRefSignature.Capture(fresh.RepositoryPath);
-                lock (_inventoryLock)
-                {
-                    cached.Value = fresh;
-                    cached.Signature = signature;
-                }
-                _logger.LogInformation(
-                    "git-info refresh=git/inventory cacheDecision=recompute refCount={RefCount} computedAt={ComputedAt}",
-                    fresh.Branches.Count, fresh.ComputedAt?.ToString("O"));
-                try
-                {
-                    InventoryRefreshed?.Invoke(projectName);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex,
-                        "Git inventory enrichment refresh failed for project {Project}", projectName);
-                }
-                return fresh;
-            }, cancellationToken);
-            _ = cached.RefreshTask.ContinueWith(_ =>
-            {
-                lock (_inventoryLock) cached.RefreshTask = null;
-            }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-            return cached.RefreshTask;
-        }
-    }
-
-    private (string? Path, string? Error) ConfiguredRepositoryPath(string projectName)
-    {
-        var entry = _scanner.GetWatchPaths().FirstOrDefault(candidate =>
-            string.Equals(candidate.Name, projectName, StringComparison.OrdinalIgnoreCase));
-        if (entry == null) return (null, "Unknown project");
-        var configured = ResolveConfiguredRepositoryPath(entry);
-        return string.IsNullOrWhiteSpace(configured)
-            ? (null, "Project has no configured repository path.")
-            : (configured, null);
-    }
-
-    private sealed class InventoryCacheEntry(GitProjectInventory value, GitRefSignature signature)
-    {
-        public GitProjectInventory Value { get; set; } = value;
-        public GitRefSignature Signature { get; set; } = signature;
-        public bool RefreshQueued { get; set; }
-        public Task<GitProjectInventory>? RefreshTask { get; set; }
-    }
-
-    private GitProjectInventory ComputeProjectInventory(string projectName)
-    {
-        var entry = _scanner.GetWatchPaths().FirstOrDefault(e => e.Name == projectName);
-        if (entry == null)
-            return EmptyInventory(projectName, null, "Unknown project");
-
-        var configured = ResolveConfiguredRepositoryPath(entry);
-        if (string.IsNullOrWhiteSpace(configured))
-            return EmptyInventory(projectName, null, "Project has no configured repository path.");
-
-        var root = ResolveGitToplevel(configured);
-        if (root == null)
-            return EmptyInventory(projectName, configured, $"Not a git repository: {configured}");
-
-        var (wtOut, _, wtCode) = RunGitArgs(root, "worktree", "list", "--porcelain");
-        var worktrees = wtCode == 0 ? ParseWorktreePorcelain(wtOut) : [];
-        // The primary porcelain entry already carries the checked-out branch.
-        // Reusing it avoids a separate rev-parse spawn on every cold inventory.
-        var currentBranch = worktrees.FirstOrDefault(worktree => worktree.IsPrimary)?.Branch;
-        var worktreeByBranch = worktrees
-            .Where(w => !string.IsNullOrEmpty(w.Branch))
-            .GroupBy(w => w.Branch!, StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => g.First().Path, StringComparer.Ordinal);
-
-        var branches = ReadBranchInventory(
-            projectName, root, currentBranch, worktreeByBranch, out var historyRefs);
-        var boundedHistory = ReadProjectHistoryPage(
-            root, offset: 0, pageSize: InventoryHistoryLimit, historyRefs);
-        lock (_inventoryLock) _inventoryHistory[root] = boundedHistory.Commits;
-        var history = PaginateHistory(boundedHistory.Commits, offset: 0, pageSize: 50);
-        var recent = history.Commits
-            .Select(commit => new GitCommitInfo(
-                commit.Sha,
-                commit.ShortSha,
-                commit.AuthorDateUtc,
-                commit.Author,
-                commit.Subject,
-                commit.FilesChanged,
-                commit.Added,
-                commit.Removed))
-            .ToList();
-
-        return new GitProjectInventory(
-            projectName, root, true, currentBranch, worktrees, branches, recent, null, history);
-    }
-
-    /// <summary>
-    /// Returns one page from the bounded history snapshot computed by the
-    /// inventory refresher. This request path never starts Git.
-    /// </summary>
-    public GitHistoryPage GetProjectHistory(string projectName, int offset, int pageSize)
-    {
-        offset = Math.Max(0, offset);
-        pageSize = Math.Clamp(pageSize, 10, 100);
-        var inventory = GetProjectInventory(projectName);
-        var root = inventory.IsRepo ? inventory.RepositoryPath : null;
-        if (root == null) return new GitHistoryPage(offset, pageSize, null, false, []);
-
-        IReadOnlyList<GitGraphCommit> commits;
-        lock (_inventoryLock)
-            commits = _inventoryHistory.TryGetValue(root, out var cached) ? cached : [];
-        return PaginateHistory(commits, offset, pageSize);
-    }
-
-    private static GitHistoryPage PaginateHistory(
-        IReadOnlyList<GitGraphCommit> commits,
-        int offset,
-        int pageSize)
-    {
-        var page = commits.Skip(offset).Take(pageSize).ToList();
-        var hasMore = offset + page.Count < commits.Count;
-        return new GitHistoryPage(
-            offset,
-            pageSize,
-            hasMore ? offset + page.Count : null,
-            hasMore,
-            page);
-    }
-
-    private GitHistoryPage ReadProjectHistoryPage(
-        string root,
-        int offset,
-        int pageSize,
-        IReadOnlyList<string> historyRefs)
-    {
-        if (historyRefs.Count == 0)
-            return new GitHistoryPage(offset, pageSize, null, false, []);
-        const char US = '\x1f';
-        const char RS = '\x1e';
-        var format = string.Join("%x1f",
-            "%H", "%h", "%P", "%aI", "%aN", "%s", "%D", "%b", "%cN", "%cI") + "%x00";
-        var args = new List<string>
-        {
-            "log",
-            "--topo-order",
-            "--date-order",
-            $"--max-count={pageSize + 1}",
-            $"--skip={offset}",
-            "--shortstat",
-            "--decorate=full",
-            "--decorate-refs=HEAD",
-        };
-        args.AddRange(historyRefs.Select(reference => $"--decorate-refs={reference}"));
-        args.Add($"--pretty=format:%x1e{format}");
-        args.AddRange(historyRefs);
-        args.Add("--");
-        var (output, _, code) = RunGitArgs(root, args.ToArray());
-        if (code != 0 || string.IsNullOrWhiteSpace(output))
-            return new GitHistoryPage(offset, pageSize, null, false, []);
-
-        var commits = new List<GitGraphCommit>();
-        foreach (var block in output.Replace("\r\n", "\n").Split(RS))
-        {
-            var nul = block.IndexOf('\0');
-            if (nul < 0) continue;
-            var metadata = block[..nul].TrimStart('\n', '\r');
-            var shortstatText = block[(nul + 1)..];
-            var parts = metadata.Split(US);
-            if (parts.Length < 10) continue;
-            if (!DateTime.TryParse(
-                    parts[3],
-                    System.Globalization.CultureInfo.InvariantCulture,
-                    System.Globalization.DateTimeStyles.AssumeUniversal
-                    | System.Globalization.DateTimeStyles.AdjustToUniversal,
-                out var parsedAt))
-                continue;
-            if (!DateTime.TryParse(
-                    parts[9].Trim(),
-                    System.Globalization.CultureInfo.InvariantCulture,
-                    System.Globalization.DateTimeStyles.AssumeUniversal
-                    | System.Globalization.DateTimeStyles.AdjustToUniversal,
-                    out var committedAt))
-                committedAt = parsedAt;
-            var shortstat = shortstatText.Split('\n')
-                .FirstOrDefault(line => line.Contains(" changed", StringComparison.Ordinal));
-            var (files, added, removed) = ParseShortstat(shortstat);
-            commits.Add(new GitGraphCommit
-            {
-                Sha = parts[0].Trim(),
-                ShortSha = parts[1].Trim(),
-                ParentShas = parts[2]
-                    .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
-                AuthorDateUtc = DateTime.SpecifyKind(parsedAt, DateTimeKind.Utc),
-                Author = parts[4],
-                Subject = parts[5],
-                Body = parts[7].Trim(),
-                Committer = parts[8].Trim(),
-                CommitterDateUtc = DateTime.SpecifyKind(committedAt, DateTimeKind.Utc),
-                FilesChanged = files,
-                Added = added,
-                Removed = removed,
-                Refs = ParseGraphRefs(parts[6]),
-            });
-        }
-
-        var hasMore = commits.Count > pageSize;
-        var page = commits.Take(pageSize).ToList();
-        return new GitHistoryPage(
-            offset,
-            pageSize,
-            hasMore ? offset + page.Count : null,
-            hasMore,
-            page);
-    }
-
-    internal static IReadOnlyList<GitCommitRef> ParseGraphRefs(string? decorations)
-    {
-        if (string.IsNullOrWhiteSpace(decorations)) return [];
-        var refs = new List<GitCommitRef>();
-
-        void Add(string raw)
-        {
-            var value = raw.Trim();
-            if (value.Length == 0) return;
-            if (value.StartsWith("HEAD -> ", StringComparison.Ordinal))
-            {
-                refs.Add(new GitCommitRef("HEAD", "head", false));
-                Add(value["HEAD -> ".Length..]);
-                return;
-            }
-            if (value == "HEAD")
-            {
-                refs.Add(new GitCommitRef("HEAD", "head", false));
-                return;
-            }
-            if (value.StartsWith("tag: refs/tags/", StringComparison.Ordinal))
-            {
-                refs.Add(new GitCommitRef(value["tag: refs/tags/".Length..], "tag", false));
-                return;
-            }
-            if (value.StartsWith("refs/heads/", StringComparison.Ordinal))
-            {
-                refs.Add(new GitCommitRef(value["refs/heads/".Length..], "branch", false));
-                return;
-            }
-            if (value.StartsWith("refs/remotes/", StringComparison.Ordinal))
-            {
-                refs.Add(new GitCommitRef(value["refs/remotes/".Length..], "branch", true));
-                return;
-            }
-            refs.Add(new GitCommitRef(value, "ref", false));
-        }
-
-        foreach (var decoration in decorations.Split(", ", StringSplitOptions.RemoveEmptyEntries))
-            Add(decoration);
-        return refs
-            .DistinctBy(item => $"{item.Kind}\0{item.Name}", StringComparer.Ordinal)
-            .ToList();
-    }
-
-    /// <summary>
-    /// Parses <c>git worktree list --porcelain</c> into typed entries. The first
-    /// block git emits is always the primary working tree (the repo root); it is
-    /// flagged <see cref="GitWorktreeEntry.IsPrimary"/>. Split out for unit
-    /// testing of the parse without a live repo.
-    /// </summary>
-    internal static List<GitWorktreeEntry> ParseWorktreePorcelain(string output)
-    {
-        var list = new List<GitWorktreeEntry>();
-        if (string.IsNullOrWhiteSpace(output)) return list;
-
-        string? path = null, head = null, branch = null;
-        var detached = false; var bare = false;
-        var first = true;
-
-        void Flush()
-        {
-            if (path == null) return;
-            string? normalized;
-            try { normalized = Path.GetFullPath(path); } catch { normalized = path; }
-            list.Add(new GitWorktreeEntry(
-                normalized,
-                branch,
-                head,
-                head is { Length: > 7 } ? head[..7] : head,
-                first,
-                detached,
-                bare));
-            first = false;
-            path = null; head = null; branch = null; detached = false; bare = false;
-        }
-
-        foreach (var raw in output.Replace("\r\n", "\n").Split('\n'))
-        {
-            var line = raw.TrimEnd();
-            if (line.Length == 0) { Flush(); continue; }
-            if (line.StartsWith("worktree ", StringComparison.Ordinal))
-            {
-                Flush();
-                path = line.Substring("worktree ".Length).Trim();
-            }
-            else if (line.StartsWith("HEAD ", StringComparison.Ordinal))
-                head = line.Substring("HEAD ".Length).Trim();
-            else if (line.StartsWith("branch ", StringComparison.Ordinal))
-            {
-                var refName = line.Substring("branch ".Length).Trim();
-                branch = refName.StartsWith("refs/heads/", StringComparison.Ordinal)
-                    ? refName.Substring("refs/heads/".Length)
-                    : refName;
-            }
-            else if (line == "detached") detached = true;
-            else if (line == "bare") bare = true;
-        }
-        Flush();
-        return list;
-    }
-
-    private List<GitBranchEntry> ReadBranchInventory(
-        string projectName,
-        string root,
-        string? currentBranch,
-        IReadOnlyDictionary<string, string> worktreeByBranch,
-        out IReadOnlyList<string> historyRefs)
-    {
-        // One pass covers local heads, tags, and only the protected origin
-        // lines. Result, quarantine, salvage, and ordinary feature remotes are
-        // intentionally absent even when thousands exist locally. Rows are folded
-        // by their branch name so the view can distinguish local-only,
-        // local+origin, and origin-only branches without a second git command.
-        // refs/backups/* stays outside the explicit patterns.
-        const char US = '';
-        var fmt = string.Join(US.ToString(), new[]
-        {
-            "%(refname)", "%(refname:short)", "%(objectname)", "%(objectname:short)",
-            "%(upstream:short)", "%(upstream:track)",
-            "%(committerdate:iso-strict)", "%(contents:subject)"
-        });
-        var args = new List<string>
-        {
-            "for-each-ref", "--sort=-committerdate", "--count=400",
-            $"--format={fmt}", "refs/heads", "refs/tags",
-        };
-        args.AddRange(InventoryRemoteRefPatterns(projectName));
-        var (output, _, code) = RunGitArgs(root, args.ToArray());
-        if (code != 0 || string.IsNullOrWhiteSpace(output))
-        {
-            historyRefs = [];
-            return [];
-        }
-
-        var byName = new Dictionary<string, BranchInventoryAccumulator>(StringComparer.Ordinal);
-        var order = new List<string>();
-        var includedRefs = new List<string>();
-        foreach (var raw in output.Replace("\r\n", "\n").Split('\n'))
-        {
-            if (string.IsNullOrWhiteSpace(raw)) continue;
-            var parts = raw.Split(US);
-            if (parts.Length < 8) continue;
-            var fullRef = parts[0].Trim();
-            includedRefs.Add(fullRef);
-            var remote = fullRef.StartsWith("refs/remotes/origin/", StringComparison.Ordinal);
-            if (fullRef == "refs/remotes/origin/HEAD") continue;
-            var name = remote
-                ? fullRef["refs/remotes/origin/".Length..]
-                : fullRef.StartsWith("refs/heads/", StringComparison.Ordinal)
-                    ? fullRef["refs/heads/".Length..]
-                    : parts[1].Trim();
-            if (name.Length == 0 || name == "HEAD") continue;
-
-            var (ahead, behind) = ParseAheadBehind(parts[5]);
-            DateTime? lastAt = null;
-            if (DateTime.TryParse(parts[6], System.Globalization.CultureInfo.InvariantCulture,
-                    System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
-                    out var ts))
-                lastAt = DateTime.SpecifyKind(ts, DateTimeKind.Utc);
-
-            if (!byName.TryGetValue(name, out var entry))
-            {
-                entry = new BranchInventoryAccumulator(name);
-                byName[name] = entry;
-                order.Add(name);
-            }
-
-            if (remote)
-            {
-                entry.HasRemote = true;
-                entry.RemoteTipSha = EmptyToNull(parts[2]);
-                entry.RemoteTipShortSha = EmptyToNull(parts[3]);
-                entry.RemoteSubject = EmptyToNull(parts[7]);
-                entry.RemoteAt = lastAt;
-            }
-            else
-            {
-                entry.IsLocal = true;
-                entry.LocalTipSha = EmptyToNull(parts[2]);
-                entry.LocalTipShortSha = EmptyToNull(parts[3]);
-                entry.Upstream = EmptyToNull(parts[4]);
-                entry.Ahead = ahead;
-                entry.Behind = behind;
-                entry.LocalSubject = EmptyToNull(parts[7]);
-                entry.LocalAt = lastAt;
-            }
-        }
-        historyRefs = includedRefs.Distinct(StringComparer.Ordinal).ToList();
-        return order.Select(name =>
-        {
-            var entry = byName[name];
-            return new GitBranchEntry(
-                Name: name,
-                Category: CategorizeBranch(name),
-                TipSha: entry.LocalTipSha ?? entry.RemoteTipSha,
-                TipShortSha: entry.LocalTipShortSha ?? entry.RemoteTipShortSha,
-                IsCurrent: string.Equals(name, currentBranch, StringComparison.Ordinal),
-                Upstream: entry.Upstream,
-                Ahead: entry.Ahead,
-                Behind: entry.Behind,
-                LastCommitSubject: entry.LocalSubject ?? entry.RemoteSubject,
-                LastCommitAtUtc: entry.LocalAt ?? entry.RemoteAt,
-                WorktreePath: worktreeByBranch.TryGetValue(name, out var wt) ? wt : null,
-                IsLocal: entry.IsLocal,
-                HasRemote: entry.HasRemote,
-                RemoteTipSha: entry.RemoteTipSha);
-        }).ToList();
-    }
-
-    private IReadOnlyList<string> InventoryRemoteRefPatterns(string projectName)
-    {
-        var branches = new HashSet<string>(StringComparer.Ordinal)
-        {
-            "main", "master", "develop", "dev", "integration", "release", "releases",
-        };
-        var configured = TaskIntegrationBranch.NormalizeRef(
-            _projectSettings?.Get(projectName).IntegrationBranch);
-        if (!string.IsNullOrWhiteSpace(configured)) branches.Add(configured);
-        return branches.Select(branch => $"refs/remotes/origin/{branch}").ToList();
-    }
-
-    private sealed class BranchInventoryAccumulator(string name)
-    {
-        public string Name { get; } = name;
-        public bool IsLocal { get; set; }
-        public bool HasRemote { get; set; }
-        public string? LocalTipSha { get; set; }
-        public string? LocalTipShortSha { get; set; }
-        public string? RemoteTipSha { get; set; }
-        public string? RemoteTipShortSha { get; set; }
-        public string? Upstream { get; set; }
-        public int Ahead { get; set; }
-        public int Behind { get; set; }
-        public string? LocalSubject { get; set; }
-        public string? RemoteSubject { get; set; }
-        public DateTime? LocalAt { get; set; }
-        public DateTime? RemoteAt { get; set; }
-    }
-
-    private static string? EmptyToNull(string s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
-
-    /// <summary>
-    /// Coarse branch classification for the Git View tree grouping. Mirrors the
-    /// project's branch conventions: <c>main</c>/<c>master</c> and
-    /// <c>develop</c>/<c>dev</c> are integration lines, <c>task/*</c> are ADR-0052
-    /// task branches, <c>feature/*</c> (and <c>feat/*</c>) are feature branches,
-    /// everything else is <c>other</c>.
-    /// </summary>
-    internal static string CategorizeBranch(string name)
-    {
-        if (string.IsNullOrWhiteSpace(name)) return "other";
-        if (name is "main" or "master") return "main";
-        if (name is "develop" or "dev") return "develop";
-        if (name.StartsWith("task/", StringComparison.Ordinal)) return "task";
-        if (name.StartsWith("runner/", StringComparison.Ordinal)) return "runner";
-        if (name.StartsWith("feature/", StringComparison.Ordinal) ||
-            name.StartsWith("feat/", StringComparison.Ordinal)) return "feature";
-        return "other";
-    }
-
-    /// <summary>
-    /// Parses git's <c>%(upstream:track)</c> string (e.g. <c>[ahead 2, behind 1]</c>,
-    /// <c>[ahead 3]</c>, <c>[behind 4]</c>, <c>[gone]</c>, or empty) into an
-    /// ahead/behind pair. Returns (0,0) when there is no upstream or nothing to
-    /// report. Internal for unit testing.
-    /// </summary>
-    internal static (int Ahead, int Behind) ParseAheadBehind(string? track)
-    {
-        if (string.IsNullOrWhiteSpace(track)) return (0, 0);
-        var ahead = 0; var behind = 0;
-        foreach (Match m in Regex.Matches(track, @"(ahead|behind)\s+(\d+)"))
-        {
-            if (!int.TryParse(m.Groups[2].Value, out var n)) continue;
-            if (m.Groups[1].Value == "ahead") ahead = n; else behind = n;
-        }
-        return (ahead, behind);
-    }
-
-    /// <summary>
-    /// Project-scoped file list for an already-recorded commit, resolved through
-    /// the project's configured repository (no job context). Backs the Project
-    /// Hub Git View so a selected history commit's changed files can be shown and
-    /// handed to the reused diff renderer. The SHA is validated through
-    /// <see cref="IsLikelyShaOrRef"/> first so a crafted argument cannot smuggle a
-    /// flag into the git invocation. Returns an empty list when the project or
-    /// SHA can't be resolved - never throws.
-    /// </summary>
-    public List<GitFileChange> GetProjectCommitFiles(string projectName, string sha)
-    {
-        if (string.IsNullOrWhiteSpace(sha) || !IsLikelyShaOrRef(sha)) return [];
-        var root = ResolveProjectRoot(projectName);
-        if (root == null) return [];
-        return GetCommitFilesAtRoot(root, sha);
-    }
-
-    /// <summary>
-    /// Project-scoped unified diff for an already-recorded commit, optionally
-    /// scoped to one path. Mirrors <see cref="GetCommitDiffResult"/> but resolves
-    /// the repository from the project name instead of a job, so the Project Hub
-    /// Git View can drive the shared diff renderer with a browsed commit.
-    /// </summary>
-    public GitDiffLookupResult GetProjectCommitDiffResult(string projectName, string sha, string? path)
-    {
-        if (string.IsNullOrWhiteSpace(sha) || !IsLikelyShaOrRef(sha))
-            return new GitDiffLookupResult(false, "", "Invalid commit SHA.");
-        var root = ResolveProjectRoot(projectName);
-        if (root == null)
-            return new GitDiffLookupResult(false, "", "Could not resolve repo root for project.");
-        return GetCommitDiffResultAtRoot(root, sha, path);
-    }
-
-    /// <summary>
-    /// Resolves a project's Git toplevel directly for mutation and explicit
-    /// detail operations. These callers cannot treat a cold background
-    /// inventory snapshot as proof that the repository is absent.
-    /// </summary>
-    private string? ResolveProjectRoot(string projectName)
-    {
-        var configured = ConfiguredRepositoryPath(projectName);
-        return configured.Error is null ? ResolveGitToplevel(configured.Path!) : null;
-    }
-
-    /// <summary>
-    /// Public counterpart to <see cref="ResolveProjectRoot"/>: the git toplevel a
-    /// project's Git-Management surfaces read, resolved the same way
-    /// <see cref="GetProjectInventory"/> does (scanner entry -> configured
-    /// repository path -> <c>rev-parse --show-toplevel</c>). The cleanup service
-    /// (<see cref="GitCleanupService"/>) uses this so the branches it analyses and
-    /// prunes always come from the same checkout the Git View shows. Returns null
-    /// when the project is unknown, has no configured repository, or the folder is
-    /// not a git working tree.
-    /// </summary>
-    public string? ResolveProjectRepoRoot(string projectName) => ResolveProjectRoot(projectName);
-
-    /// <summary>
-    /// Resolves one runner entry to its authoritative Git checkout root.
-    /// <c>RepositoryPath</c> wins over <c>RootPath</c>; the latter may be a
-    /// monorepo subfolder, while task storage in <c>Path</c> is never treated as
-    /// source. Returns null instead of handing a non-Git local folder to a
-    /// mutating run.
-    /// </summary>
-    public string? ResolveRepositoryRoot(WatchPathEntry entry)
-    {
-        var configured = ResolveConfiguredRepositoryPath(entry);
-        return string.IsNullOrWhiteSpace(configured) ? null : ResolveGitToplevel(configured);
-    }
-
-    /// <summary>Resolve the repository root for a job.</summary>
-    public string? ResolveRepoRoot(string jobId, string? watchPath)
-    {
-        var info = _scanner.FindJob(jobId, watchPath);
-        return info == null ? null : ResolveRepoRoot(info);
-    }
-
-    /// <summary>
-    /// <see cref="ResolveRepoRoot(string, string?)"/> for a card the caller
-    /// already holds. Skips the task lookup, which waits for a fresh task index
-    /// after every write and dominated per-card repair sweeps (AGT-4239).
-    /// </summary>
-    public string? ResolveRepoRoot(TaskInfo info)
-    {
-        var entry = _scanner.GetWatchPaths().FirstOrDefault(e => e.Name == info.ProjectName);
-        var configured = entry == null ? null : ResolveConfiguredRepositoryPath(entry);
-        if (string.IsNullOrWhiteSpace(configured)) return null;
-        return ResolveGitToplevel(configured) ?? configured;
-    }
-
-    /// <summary>The configured checkout path for filesystem reads. This does not inspect Git.</summary>
-    public string? ResolveConfiguredRepoPath(string jobId, string? watchPath)
-    {
-        var info = _scanner.FindJob(jobId, watchPath);
-        if (info == null) return null;
-        var entry = _scanner.GetWatchPaths().FirstOrDefault(e => e.Name == info.ProjectName);
-        return entry == null ? null : ResolveConfiguredRepositoryPath(entry);
-    }
-
-    /// <summary>
-    /// The resolved location a task's LIVE Git view should read: the task's own
-    /// worktree when it is running in one (parallel model, ADR-0052), otherwise
-    /// the project's main checkout. <see cref="Root"/> is the directory git is
-    /// invoked in; <see cref="IsWorktree"/> tells the view which it is so the
-    /// header can label it (<c>task/&lt;id&gt; (Worktree)</c> vs
-    /// <c>develop (Haupt-Checkout)</c>).
-    /// </summary>
-    private sealed record RunLocation(string Configured, string? Root, string? Branch, bool IsWorktree);
-
-    /// <summary>
-    /// Resolves the run-location for a task's live status/diff view. A task that
-    /// runs in its own <c>task/&lt;id&gt;</c> worktree must show THAT worktree's
-    /// branch + dirty tree, never the shared main checkout's - otherwise the view
-    /// cross-attributes a sibling run's uncommitted files to this task (the bug
-    /// this method exists to fix). Reuses the existing
-    /// <see cref="WorktreePathForBranch"/> lookup rather than re-deriving the
-    /// path. Falls back to the project's main checkout (toplevel) when the task
-    /// has no live worktree - a sequential run, or after the worktree was torn
-    /// down (the provenance/landed-state view then owns "where the work went").
-    /// Returns null only when the job or its configured repository can't be
-    /// resolved at all, mirroring <see cref="ResolveRepoRoot"/>'s null contract.
-    /// </summary>
-    private RunLocation? ResolveRunLocation(string jobId, string? watchPath)
-    {
-        var info = _scanner.FindJob(jobId, watchPath);
-        if (info == null) return null;
-        var entry = _scanner.GetWatchPaths().FirstOrDefault(e => e.Name == info.ProjectName);
-        var configured = entry == null ? null : ResolveConfiguredRepositoryPath(entry);
-        if (string.IsNullOrWhiteSpace(configured)) return null;
-
-        var mainRoot = ResolveGitToplevel(configured);
-        if (mainRoot == null) return new RunLocation(configured, null, null, false);
-
-        var branch = WorktreeTaskLifecycle.BranchFor(info.Id);
-        var worktree = WorktreePathForBranch(mainRoot, branch);
-        if (!string.IsNullOrEmpty(worktree) && Directory.Exists(worktree))
-            return new RunLocation(configured, worktree, branch, true);
-
-        return new RunLocation(configured, mainRoot, null, false);
-    }
-
-    /// <summary>
-    /// Resolve the repository root for a project by name without needing a
-    /// job context. Used by <see cref="AgentStudio.Runner.CrashRecoveryService"/>
-    /// at boot time to inspect the working tree before any job has been
-    /// loaded into the runtime.
-    /// </summary>
-    public string? ResolveRepoRootForProject(string projectName)
-    {
-        // Same resolution chain as the docs surface (ProjectDocsService), so
-        // the file-write target and the git commit root can never diverge.
-        var repo = ProjectRepoResolver.ResolveForProject(projectName, _scanner, _registry);
-        if (string.IsNullOrWhiteSpace(repo)) return null;
-        return ResolveGitToplevel(repo) ?? repo;
-    }
-
-    public string? ResolveRepoRootForWatchPath(string? watchPath)
-    {
-        var entry = FindWatchPathEntry(watchPath);
-        if (entry == null) return null;
-        var configured = ResolveConfiguredRepositoryPath(entry);
-        if (string.IsNullOrWhiteSpace(configured)) return null;
-        return ResolveGitToplevel(configured) ?? configured;
-    }
-
-    /// <summary>
-    /// True when the project of <paramref name="watchPath"/> names a server
-    /// checkout (repository or root path). Reads configuration only and never
-    /// starts Git. A project without one is never indexed by the Git state
-    /// index, so its cards carry no Git-derived integration verdict (AGT-3810).
-    /// </summary>
-    public bool HasConfiguredRepository(string? watchPath)
-        => FindWatchPathEntry(watchPath) is { } entry
-           && !string.IsNullOrWhiteSpace(ResolveConfiguredRepositoryPath(entry));
-
-    /// <summary>
-    /// Reads only filesystem facts to check whether the configured path can be
-    /// used as a server checkout for integration.
-    /// </summary>
-    public bool HasUsableConfiguredRepository(string? watchPath)
-        => FindWatchPathEntry(watchPath) is { } entry
-           && IntegrationWorktreeProvider.HasUsableCheckout(ResolveConfiguredRepositoryPath(entry));
-
-    private WatchPathEntry? FindWatchPathEntry(string? watchPath)
-    {
-        var entries = _scanner.GetWatchPaths();
-        if (string.IsNullOrWhiteSpace(watchPath))
-            return entries.Count == 1 ? entries[0] : null;
-        return entries.FirstOrDefault(e =>
-            string.Equals(e.Path, watchPath, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(e.RootPath, watchPath, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(e.RepositoryPath, watchPath, StringComparison.OrdinalIgnoreCase));
-    }
-
-    /// <summary>
-    /// True when <paramref name="path"/> lives inside a git working tree.
-    /// Diagnostic helper only: coding isolation must resolve the authoritative
-    /// repository through <see cref="ResolveRepositoryRoot"/> and fail closed
-    /// when it is absent. Cheap: a single <c>rev-parse --show-toplevel</c>.
-    /// </summary>
-    public bool IsGitRepo(string? path) => ResolveGitToplevel(path ?? string.Empty) != null;
-
-    /// <summary>
-    /// True when the repo at <paramref name="repoRoot"/> has any uncommitted
-    /// modifications (staged, unstaged, or untracked). Cheap-by-design helper
-    /// for <see cref="AgentStudio.Runner.CrashRecoveryService"/>.
-    /// </summary>
-    public bool RepoHasUncommittedChanges(string repoRoot)
-    {
-        if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot)) return false;
-        var (output, _, code) = RunGit(repoRoot, "status --porcelain=v1");
-        if (code != 0) return false;
-        return output.Split('\n').Any(l => !string.IsNullOrWhiteSpace(l));
-    }
-
-    /// <summary>
-    /// Stable porcelain status snapshot for containment checks. Returns null on
-    /// git failure so callers can fail open for observability-only guards.
-    /// </summary>
-    public string? GetPorcelainStatus(string repoRoot)
-    {
-        if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot)) return null;
-        var (output, _, code) = RunGit(repoRoot, "status --porcelain=v1");
-        return code == 0 ? NormalizePorcelainStatus(output) : null;
-    }
-
-    private static string NormalizePorcelainStatus(string output)
-        => string.Join("\n",
-            (output ?? string.Empty)
-                .Split('\n')
-                .Select(l => l.TrimEnd('\r'))
-                .Where(l => !string.IsNullOrWhiteSpace(l))
-                .OrderBy(l => l, StringComparer.Ordinal));
-
-    /// <summary>
-    /// Live working-tree status for a task. With <paramref name="preferRunLocation"/>
-    /// the view reads the task's own worktree when it has one (see
-    /// <see cref="ResolveRunLocation"/>) so a parallel run never shows a sibling
-    /// run's dirty files; the per-task Git pane passes true. Internal callers that
-    /// pair the status with the main-checkout root (auto-commit scoping,
-    /// read-only containment) leave it false and keep reading the main checkout.
-    /// </summary>
-    public GitStatusResult GetStatus(string jobId, string? watchPath, bool preferRunLocation = false)
-    {
-        if (preferRunLocation)
-        {
-            // Measure the endpoint-driven live status path (AGT-2007). Internal
-            // callers pass preferRunLocation=false and stay unmeasured to keep
-            // the rollup logs scoped to user-facing git-info requests.
-            using var _t = GitProcessTelemetry.BeginRequest("tasks/git/status", _logger);
-            var cacheKey = $"{watchPath}\n{jobId}";
-            lock (_statusCacheLock)
-            {
-                if (_statusCache.TryGetValue(cacheKey, out var cached) &&
-                    DateTime.UtcNow - cached.At < StatusTtl)
-                {
-                    return cached.Value;
-                }
-            }
-            var loc = ResolveRunLocation(jobId, watchPath);
-            if (loc == null)
-                return new GitStatusResult(false, null, 0, 0, 0, [], "Job not found or project has no RootPath configured.");
-            if (loc.Root == null)
-                return new GitStatusResult(false, null, 0, 0, 0, [], $"Not a git repository: {loc.Configured}");
-            var fresh = ReadStatusAtRoot(loc.Root, loc.IsWorktree);
-            lock (_statusCacheLock)
-            {
-                // AGT-4744: an expired answer is never served again, so it
-                // must not stay resident for every card ever opened.
-                var now = DateTime.UtcNow;
-                foreach (var expired in _statusCache.Where(entry => now - entry.Value.At >= StatusTtl)
-                             .Select(entry => entry.Key).ToList())
-                    _statusCache.Remove(expired);
-                _statusCache[cacheKey] = (now, fresh);
-            }
-            return fresh;
-        }
-
-        var configured = ResolveRepoRoot(jobId, watchPath);
-        if (configured == null)
-            return new GitStatusResult(false, null, 0, 0, 0, [], "Job not found or project has no RootPath configured.");
-        var root = ResolveGitToplevel(configured);
-        if (root == null)
-            return new GitStatusResult(false, null, 0, 0, 0, [], $"Not a git repository: {configured}");
-
-        return ReadStatusAtRoot(root);
-    }
-
-    public GitStatusResult GetStatusForRepoRoot(string repoRoot)
-    {
-        if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot))
-            return new GitStatusResult(false, null, 0, 0, 0, [], $"Repo root missing: {repoRoot}");
-        var root = ResolveGitToplevel(repoRoot);
-        if (root == null)
-            return new GitStatusResult(false, null, 0, 0, 0, [], $"Not a git repository: {repoRoot}");
-
-        return ReadStatusAtRoot(root);
     }
 
     public string? RepositoryWriteLockReason(string repoRoot, string branch)
@@ -2602,248 +832,6 @@ public partial class GitService
             if (File.Exists(path)) return $"Repository lock exists: {path}";
         }
         return null;
-    }
-
-    /// <summary>Path to two-letter status code, from <c>status --porcelain=v1</c>.</summary>
-    private static Dictionary<string, string> ParsePorcelainStatus(string statusOut)
-    {
-        var statusByPath = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var line in statusOut.Split('\n'))
-        {
-            if (string.IsNullOrEmpty(line) || line.Length < 3) continue;
-            var code = line[..2];
-            var path = line[3..].TrimEnd('\r', '\n').Trim();
-            if (path.StartsWith("\"") && path.EndsWith("\"") && path.Length >= 2)
-                path = path[1..^1]; // strip git's quoting for non-ASCII
-            statusByPath[path] = code;
-        }
-        return statusByPath;
-    }
-
-    /// <summary>
-    /// <see cref="GetStatusForRepoRoot"/>'s <c>IsRepo</c> and file paths, from
-    /// one porcelain status read. Callers that only ask whether a checkout is
-    /// clean need neither the branch nor the line counts, which cost three more
-    /// processes per call (AGT-3567). As there, a status read that fails is a
-    /// repository with no listed files.
-    /// </summary>
-    private static (bool IsRepo, IReadOnlyList<string> Paths) ReadChangedPathsAtRoot(string repoRoot)
-    {
-        if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot)) return (false, []);
-        var root = ResolveGitToplevel(repoRoot);
-        if (root == null) return (false, []);
-        var (statusOut, _, statusCode) = RunGitReadonly(root, "status --porcelain=v1");
-        if (statusCode != 0) return (true, []);
-        return (true, ParsePorcelainStatus(statusOut).Keys.OrderBy(path => path, StringComparer.OrdinalIgnoreCase).ToList());
-    }
-
-    private GitStatusResult ReadStatusAtRoot(string root, bool isWorktree = false)
-    {
-        // These four reads are independent: the porcelain status, the current
-        // branch, and the two numstat diffs share no state. Each is its own git
-        // process (~70-160ms of Windows spawn cost), so running them
-        // concurrently turns a serial ~500ms into roughly one spawn's wall-time
-        // (AGT-2007). Parsing below is unchanged - only the fetch is parallel.
-        var reads = RunGitParallel(
-            () => RunGitReadonly(root, "status --porcelain=v1"),
-            () => RunGitReadonly(root, "rev-parse --abbrev-ref HEAD"),
-            () => RunGitReadonly(root, "diff --numstat HEAD"),
-            () => RunGitReadonly(root, "diff --numstat"));
-
-        var (statusOut, statusErr, statusCode) = reads[0];
-        if (statusCode != 0)
-            return new GitStatusResult(true, null, 0, 0, 0, [], statusErr.Trim(), isWorktree);
-
-        var (branchOut, _, _) = reads[1];
-        var branch = branchOut.Trim();
-
-        var statusByPath = ParsePorcelainStatus(statusOut);
-
-        // numstat - combine staged + unstaged so we get a useful per-file count
-        // even for files only changed unstaged. Untracked files won't appear in
-        // diff output; we add zero counts for those.
-        var numstat = new Dictionary<string, (int Added, int Removed)>(StringComparer.Ordinal);
-        foreach (var (numOut, _, numCode) in new[] { reads[2], reads[3] })
-        {
-            if (numCode != 0) continue;
-            foreach (var line in numOut.Split('\n'))
-            {
-                if (string.IsNullOrWhiteSpace(line)) continue;
-                var parts = line.Split('\t');
-                if (parts.Length < 3) continue;
-                var added   = int.TryParse(parts[0], out var a) ? a : 0;
-                var removed = int.TryParse(parts[1], out var r) ? r : 0;
-                var path    = parts[2].Trim();
-                // Take the larger of the two diffs so a staged + unstaged
-                // change isn't double-counted.
-                if (numstat.TryGetValue(path, out var prev))
-                    numstat[path] = (Math.Max(prev.Added, added), Math.Max(prev.Removed, removed));
-                else
-                    numstat[path] = (added, removed);
-            }
-        }
-
-        var files = statusByPath
-            .Select(kv =>
-            {
-                var (added, removed) = numstat.TryGetValue(kv.Key, out var n) ? n : (0, 0);
-                return new GitFileChange(kv.Value, kv.Key, added, removed);
-            })
-            .OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        return new GitStatusResult(
-            true,
-            string.IsNullOrWhiteSpace(branch) ? null : branch,
-            files.Count,
-            files.Sum(f => f.Added),
-            files.Sum(f => f.Removed),
-            files,
-            null,
-            isWorktree);
-    }
-
-    public string GetDiff(string jobId, string? watchPath, string? path, bool preferRunLocation = false)
-    {
-        var result = GetDiffResult(jobId, watchPath, path, preferRunLocation);
-        return result.Success ? result.Diff : result.Error ?? "";
-    }
-
-    /// <summary>
-    /// Live working-tree diff for a task. With <paramref name="preferRunLocation"/>
-    /// the diff is read from the task's own worktree when it has one, matching
-    /// <see cref="GetStatus"/> so the per-task Git pane's file list and diffs come
-    /// from the same checkout. Defaults to the main checkout for internal callers.
-    /// </summary>
-    public GitDiffLookupResult GetDiffResult(string jobId, string? watchPath, string? path, bool preferRunLocation = false)
-    {
-        string? root;
-        using var _t = preferRunLocation
-            ? GitProcessTelemetry.BeginRequest("tasks/git/diff", _logger)
-            : null;
-        if (preferRunLocation)
-        {
-            var loc = ResolveRunLocation(jobId, watchPath);
-            if (loc == null) return new GitDiffLookupResult(false, "", "Could not resolve repo root.");
-            if (loc.Root == null) return new GitDiffLookupResult(false, "", $"Not a git repository: {loc.Configured}");
-            root = loc.Root;
-        }
-        else
-        {
-            var configured = ResolveRepoRoot(jobId, watchPath);
-            if (configured == null) return new GitDiffLookupResult(false, "", "Could not resolve repo root.");
-            root = ResolveGitToplevel(configured);
-            if (root == null) return new GitDiffLookupResult(false, "", $"Not a git repository: {configured}");
-        }
-        // HEAD diff catches both staged and unstaged. For untracked files we
-        // fall back to showing the file body so the panel isn't empty.
-        var (output, err, code) = string.IsNullOrWhiteSpace(path)
-            ? RunGitArgs(root, "diff", "HEAD")
-            : RunGitArgs(root, "diff", "HEAD", "--", path!);
-        if (code != 0)
-            return new GitDiffLookupResult(false, "", string.IsNullOrWhiteSpace(err) ? "git diff failed." : err.Trim());
-        if (!string.IsNullOrWhiteSpace(output)) return new GitDiffLookupResult(true, output, null);
-
-        if (!string.IsNullOrWhiteSpace(path))
-        {
-            var (status, bytes) = ReadWorkingTreeFile(root, path);
-            if (status == CheckoutFileStatus.Readable)
-                return new GitDiffLookupResult(true, Encoding.UTF8.GetString(bytes), null);
-        }
-        return new GitDiffLookupResult(true, output, null);
-    }
-
-    /// <summary>Largest working-tree file the Git pane reads for a preview or an untracked diff.</summary>
-    internal const long MaxWorkingTreeFileReadBytes = 4L * 1024 * 1024;
-
-    /// <summary>
-    /// Full working-tree text of a single file, for the git-pane's rendered
-    /// md/html preview (AGT-2008). <paramref name="preferRunLocation"/>
-    /// mirrors <see cref="GetDiffResult"/> so a per-task worktree run previews
-    /// its own file, never a sibling checkout's. Only a regular file inside the
-    /// checkout is read: a link, Git metadata and a file above
-    /// <see cref="MaxWorkingTreeFileReadBytes"/> are refused. A NUL-containing
-    /// file is reported as binary (Success=true, IsBinary=true) so the caller
-    /// can show a "not previewable" note rather than raw bytes.
-    /// </summary>
-    public GitFileContentResult GetFileContentResult(
-        string jobId, string? watchPath, string? path, bool preferRunLocation = false)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-            return new GitFileContentResult(false, "", false, "No file path given.");
-
-        var normalizedPath = path.Replace('\\', '/').TrimStart('/');
-        if (normalizedPath.Length == 0 || normalizedPath.Split('/').Contains(".."))
-            return new GitFileContentResult(false, "", false, "Invalid file path.");
-
-        string? root;
-        if (preferRunLocation)
-        {
-            var loc = ResolveRunLocation(jobId, watchPath);
-            if (loc?.Root == null) return new GitFileContentResult(false, "", false, "Could not resolve repo root.");
-            root = loc.Root;
-        }
-        else
-        {
-            var configured = ResolveRepoRoot(jobId, watchPath);
-            root = configured == null ? null : ResolveGitToplevel(configured) ?? configured;
-            if (root == null) return new GitFileContentResult(false, "", false, "Could not resolve repo root.");
-        }
-
-        var (status, bytes) = ReadWorkingTreeFile(root, normalizedPath);
-        return status switch
-        {
-            CheckoutFileStatus.Readable => ClassifyContent(Encoding.UTF8.GetString(bytes), bytes),
-            CheckoutFileStatus.Missing => new GitFileContentResult(false, "", false, "File is not present in the working tree."),
-            CheckoutFileStatus.TooLarge => new GitFileContentResult(false, "", false, "File is too large to preview."),
-            _ => new GitFileContentResult(false, "", false, "Invalid file path."),
-        };
-    }
-
-    /// <summary>
-    /// Reads one working-tree file through the checkout boundary shared by every
-    /// route that serves checkout content.
-    /// </summary>
-    private static (CheckoutFileStatus Status, byte[] Bytes) ReadWorkingTreeFile(string root, string relativePath)
-    {
-        string full;
-        try
-        {
-            if (Path.IsPathRooted(relativePath)) return (CheckoutFileStatus.Refused, []);
-            full = Path.GetFullPath(Path.Combine(root, relativePath));
-        }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
-        {
-            return (CheckoutFileStatus.Refused, []);
-        }
-        var status = FilesystemPathBoundary.CheckCheckoutFile(root, full, MaxWorkingTreeFileReadBytes);
-        if (status != CheckoutFileStatus.Readable) return (status, []);
-        try
-        {
-            var bytes = File.ReadAllBytes(full);
-            return bytes.LongLength > MaxWorkingTreeFileReadBytes
-                ? (CheckoutFileStatus.TooLarge, [])
-                : (CheckoutFileStatus.Readable, bytes);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return (CheckoutFileStatus.Missing, []);
-        }
-    }
-
-    /// <summary>
-    /// Classify a fetched blob as text or binary. A NUL byte in the first
-    /// slice is git's own heuristic for "binary"; we mirror it so the preview
-    /// declines control-byte content instead of rendering garbage.
-    /// </summary>
-    private static GitFileContentResult ClassifyContent(string content, byte[]? rawBytes = null)
-    {
-        var probe = rawBytes is { Length: > 0 }
-            ? rawBytes.AsSpan(0, Math.Min(rawBytes.Length, 8000)).IndexOf((byte)0) >= 0
-            : content.AsSpan(0, Math.Min(content.Length, 8000)).IndexOf('\0') >= 0;
-        return probe
-            ? new GitFileContentResult(true, "", true, null)
-            : new GitFileContentResult(true, content, false, null);
     }
 
     /// <summary>
@@ -3309,220 +1297,6 @@ public partial class GitService
     }
 
     /// <summary>
-    /// Returns the file list (status + path + numstat) for an already-recorded
-    /// SHA via <c>git show --name-status</c> + <c>git show --numstat</c>. Used
-    /// by the detail view to show what a past auto-commit touched without
-    /// re-deriving from the live working tree.
-    /// </summary>
-    public List<GitFileChange> GetCommitFiles(string jobId, string? watchPath, string sha)
-    {
-        if (string.IsNullOrWhiteSpace(sha) || !IsLikelyShaOrRef(sha)) return [];
-        var configured = ResolveRepoRoot(jobId, watchPath);
-        if (configured == null) return [];
-        var root = ResolveGitToplevel(configured);
-        if (root == null) return [];
-        return GetCommitFilesAtRoot(root, sha);
-    }
-
-    /// <summary>
-    /// Root-scoped core of <see cref="GetCommitFiles"/>: the <c>git show
-    /// --name-status</c> + <c>--numstat</c> parse against an already-resolved
-    /// git toplevel. Shared by the job-scoped and project-scoped
-    /// (<see cref="GetProjectCommitFiles"/>) entry points so both derive an
-    /// identical file list. Assumes <paramref name="sha"/> is already validated.
-    /// </summary>
-    internal List<GitFileChange> GetCommitFilesAtRoot(string root, string sha)
-    {
-        if (string.IsNullOrWhiteSpace(sha) || !IsLikelyShaOrRef(sha)) return [];
-        var (statusOut, _, statusCode) = RunGitArgs(root, "show", "--name-status", "--pretty=format:", sha);
-        if (statusCode != 0) return [];
-
-        var statusByPath = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var line in statusOut.Split('\n'))
-        {
-            if (string.IsNullOrWhiteSpace(line)) continue;
-            var parts = line.Split('\t');
-            if (parts.Length < 2) continue;
-            // Renames look like "R100\told\tnew" - index by the new path.
-            statusByPath[parts[^1].Trim()] = parts[0].Trim();
-        }
-
-        var numstat = new Dictionary<string, (int Added, int Removed)>(StringComparer.Ordinal);
-        var (numOut, _, numCode) = RunGitArgs(root, "show", "--numstat", "--pretty=format:", sha);
-        if (numCode == 0)
-        {
-            foreach (var line in numOut.Split('\n'))
-            {
-                if (string.IsNullOrWhiteSpace(line)) continue;
-                var parts = line.Split('\t');
-                if (parts.Length < 3) continue;
-                var added = int.TryParse(parts[0], out var a) ? a : 0;
-                var removed = int.TryParse(parts[1], out var r) ? r : 0;
-                numstat[parts[^1].Trim()] = (added, removed);
-            }
-        }
-
-        return statusByPath
-            .Select(kv =>
-            {
-                var (added, removed) = numstat.TryGetValue(kv.Key, out var n) ? n : (0, 0);
-                return new GitFileChange(kv.Value, kv.Key, added, removed);
-            })
-            .OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-    }
-
-    /// <summary>
-    /// Real change stat (files / +added / -removed) for a single
-    /// already-recorded SHA via <c>git show --shortstat</c>. The persisted
-    /// <see cref="AgentStudio.Shared.TaskCommitInfo"/> chain only caches a
-    /// file count, so an aspect-review diff summary built from that chain
-    /// reports "+0/-0" even for a large commit; this re-derives the genuine
-    /// line counts straight from git so the reviewer sees the real changeset.
-    /// Returns (0,0,0) when the repo or SHA cannot be resolved - never throws.
-    /// SHAs are validated through <see cref="IsLikelyShaOrRef"/> first so a
-    /// crafted argument cannot smuggle a flag into the git invocation.
-    /// </summary>
-    public (int FilesChanged, int Added, int Removed) GetCommitStat(string jobId, string? watchPath, string sha)
-    {
-        if (string.IsNullOrWhiteSpace(sha) || !IsLikelyShaOrRef(sha)) return (0, 0, 0);
-        var configured = ResolveRepoRoot(jobId, watchPath);
-        if (configured == null) return (0, 0, 0);
-        var root = ResolveGitToplevel(configured);
-        if (root == null) return (0, 0, 0);
-
-        // --pretty=format: drops the commit header so the only "changed" line
-        // in the output is the shortstat summary we want to parse.
-        var (output, _, code) = RunGit(root, $"show --shortstat --pretty=format: {sha}");
-        if (code != 0 || string.IsNullOrWhiteSpace(output)) return (0, 0, 0);
-        var statLine = output.Replace("\r\n", "\n").Split('\n')
-            .FirstOrDefault(l => l.Contains("changed", StringComparison.OrdinalIgnoreCase));
-        return ParseShortstat(statLine);
-    }
-
-    /// <summary>
-    /// Returns the unified diff for an already-recorded commit, optionally
-    /// scoped to a single path. Used by the detail view so a long-completed
-    /// task still surfaces "what changed in this commit" even after the
-    /// working tree has moved on.
-    /// </summary>
-    public string GetCommitDiff(string jobId, string? watchPath, string sha, string? path)
-    {
-        var result = GetCommitDiffResult(jobId, watchPath, sha, path);
-        return result.Success ? result.Diff : result.Error ?? "";
-    }
-
-    public GitDiffLookupResult GetCommitDiffResult(string jobId, string? watchPath, string sha, string? path)
-    {
-        if (string.IsNullOrWhiteSpace(sha) || !IsLikelyShaOrRef(sha))
-            return new GitDiffLookupResult(false, "", "Invalid commit SHA.");
-        var configured = ResolveRepoRoot(jobId, watchPath);
-        if (configured == null) return new GitDiffLookupResult(false, "", "Could not resolve repo root.");
-        var root = ResolveGitToplevel(configured);
-        if (root == null) return new GitDiffLookupResult(false, "", $"Not a git repository: {configured}");
-        return GetCommitDiffResultAtRoot(root, sha, path);
-    }
-
-    /// <summary>
-    /// Root-scoped core of <see cref="GetCommitDiffResult"/>: the <c>git show</c>
-    /// unified-diff lookup against an already-resolved git toplevel, optionally
-    /// path-scoped. Shared by the job-scoped and project-scoped
-    /// (<see cref="GetProjectCommitDiffResult"/>) entry points. Assumes
-    /// <paramref name="sha"/> is already validated.
-    /// </summary>
-    private GitDiffLookupResult GetCommitDiffResultAtRoot(string root, string sha, string? path)
-    {
-        var (output, err, code) = string.IsNullOrWhiteSpace(path)
-            ? RunGitArgs(root, "show", "--pretty=format:", sha)
-            : RunGitArgs(root, "show", "--pretty=format:", sha, "--", path!);
-        if (code != 0)
-            return new GitDiffLookupResult(false, "", string.IsNullOrWhiteSpace(err) ? "git show failed." : err.Trim());
-        return new GitDiffLookupResult(true, output, null);
-    }
-
-    /// <summary>
-    /// Aggregated file list for a curated set of task commits. Unlike a broad
-    /// <c>first^..last</c> range, this includes only the SHAs the task actually
-    /// owns, so manual attribution/exclusion cannot pull unrelated history into
-    /// the review pane.
-    /// </summary>
-    public List<GitFileChange> GetAggregateCommitFiles(string jobId, string? watchPath, IEnumerable<string> shas)
-    {
-        var filesByPath = new Dictionary<string, (string Status, int Added, int Removed)>(StringComparer.Ordinal);
-
-        foreach (var sha in NormalizeCommitShas(shas))
-        {
-            foreach (var file in GetCommitFiles(jobId, watchPath, sha))
-            {
-                var status = SimplifyAggregatedStatus(file.Status);
-                if (filesByPath.TryGetValue(file.Path, out var existing))
-                {
-                    filesByPath[file.Path] = (
-                        CombineAggregatedStatus(existing.Status, status),
-                        existing.Added + file.Added,
-                        existing.Removed + file.Removed);
-                }
-                else
-                {
-                    filesByPath[file.Path] = (status, file.Added, file.Removed);
-                }
-            }
-        }
-
-        return filesByPath
-            .Select(kv => new GitFileChange(kv.Value.Status, kv.Key, kv.Value.Added, kv.Value.Removed))
-            .OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-    }
-
-    /// <summary>
-    /// Aggregated patch text for a curated set of task commits. Patches are
-    /// concatenated commit-by-commit rather than computed as a broad range, so
-    /// the result remains exact even when the task's attributed commits are not
-    /// contiguous in repository history.
-    /// </summary>
-    public string GetAggregateCommitDiff(string jobId, string? watchPath, IEnumerable<string> shas, string? path)
-    {
-        var result = GetAggregateCommitDiffResult(jobId, watchPath, shas, path);
-        return result.Success ? result.Diff : result.Error ?? "";
-    }
-
-    public GitDiffLookupResult GetAggregateCommitDiffResult(string jobId, string? watchPath, IEnumerable<string> shas, string? path)
-    {
-        var parts = new StringBuilder();
-        foreach (var sha in NormalizeCommitShas(shas))
-        {
-            var result = GetCommitDiffResult(jobId, watchPath, sha, path);
-            if (!result.Success) return result;
-            var diff = result.Diff;
-            if (string.IsNullOrWhiteSpace(diff)) continue;
-            if (parts.Length > 0) parts.AppendLine();
-            parts.Append(diff.TrimEnd());
-            parts.AppendLine();
-        }
-        return new GitDiffLookupResult(true, parts.ToString(), null);
-    }
-
-    private static IEnumerable<string> NormalizeCommitShas(IEnumerable<string> shas) =>
-        (shas ?? [])
-            .Where(s => !string.IsNullOrWhiteSpace(s) && IsLikelyShaOrRef(s))
-            .Distinct(StringComparer.OrdinalIgnoreCase);
-
-    private static string SimplifyAggregatedStatus(string status)
-    {
-        if (string.IsNullOrWhiteSpace(status)) return "?";
-        var first = status[0];
-        return first is 'A' or 'D' or 'M' ? first.ToString() : "M";
-    }
-
-    private static string CombineAggregatedStatus(string existing, string next)
-    {
-        if (existing == next) return existing;
-        if ((existing == "A" && next == "D") || (existing == "D" && next == "A")) return "M";
-        return "M";
-    }
-
-    /// <summary>
     /// Convenience used by the auto-commit hook on the progress→review move:
     /// generates a Conventional Commit message via Haiku and commits in one
     /// go. Returns the commit result and the message that was used so the
@@ -3645,6 +1419,10 @@ public partial class GitService
         {
             _logger.LogInformation("Auto-push did not find origin/{Branch} before pushing {Sha}: {Error}", targetBranch, sha, remoteErr.Trim());
         }
+
+        if (targetBranch is ("develop" or "main") && PlatformPublicationRepository(root) is not null)
+            return Task.FromResult(new GitPushResult(false, sha, "platform-push-required",
+                "Protected branches require gated platform publication."));
 
         var lineageFailure = ValidateDirectMainAdvance(root, sha, targetBranch, ct);
         if (lineageFailure is not null)
@@ -3811,7 +1589,10 @@ public partial class GitService
         CancellationToken ct = default,
         string? approvedSha = null,
         string? expectedOrigin = null,
-        string? candidateParent = null)
+        string? candidateParent = null,
+        string? deliveryTaskKey = null,
+        string? deliveryWatchPath = null,
+        string? deliveryAttempt = null)
     {
         if (ct.IsCancellationRequested)
             return Task.FromResult(new GitPushResult(false, string.Empty, "cancelled", "Push cancelled."));
@@ -3899,10 +1680,6 @@ public partial class GitService
             return Task.FromResult(new GitPushResult(false, sha, "remote-rejected",
                 "The integration branch changed on origin after the gate was dispatched."));
 
-        if (target is not null && !IsAncestor(repoRoot, target, sha))
-            return Task.FromResult(new GitPushResult(false, sha, "remote-rejected",
-                "The candidate does not descend from the remote integration tip."));
-
         if (candidateParent is not null
             && !string.Equals(target, candidateParent, StringComparison.OrdinalIgnoreCase))
         {
@@ -3910,15 +1687,24 @@ public partial class GitService
                 "The published branch no longer matches the stacked candidate's first parent."));
         }
 
+        if (target is not null && !IsAncestor(repoRoot, target, sha))
+            return Task.FromResult(new GitPushResult(false, sha, "remote-rejected",
+                "The candidate does not descend from the remote integration tip."));
+
         var compatibility = VerifyRuntimeAssetPublicationAsync(repoRoot, branch, target, sha, ct)
             .GetAwaiter().GetResult();
         if (!compatibility.Allowed)
-            return Task.FromResult(new GitPushResult(false, sha, compatibility.Status, compatibility.Detail));
+            return Task.FromResult(new GitPushResult(false, sha, compatibility.Status, compatibility.Detail)
+            {
+                RuntimeCompatibilityDetail = compatibility.Detail,
+            });
 
         // An explicit lease is a compare-and-swap on the target used by the receipt.
         // An ancestry check above ensures this remains a fast-forward.
-        var (pushOut, pushErr, pushCode) = RunGitArgs(
-            repoRoot, ct, "push", $"--force-with-lease={refName}:{target}", "origin", $"{sha}:{refName}");
+        var (pushOut, pushErr, pushCode) = PushGatedIntegration(
+            repoRoot, branch, target, sha, ct, !string.IsNullOrWhiteSpace(approvedSha), () => deliveryTaskKey is null
+                ? []
+                : [new GatedDeliveryRange(sha, deliveryTaskKey, deliveryWatchPath, deliveryAttempt)]);
         if (pushCode == 0)
         {
             // A push by object ID does not advance origin/<branch> in every Git
@@ -3944,12 +1730,17 @@ public partial class GitService
             return Task.FromResult(new GitPushResult(false, sha, "cancelled", pushErr.Trim()));
 
         var err = string.IsNullOrWhiteSpace(pushErr) ? pushOut.Trim() : pushErr.Trim();
-        var status = err.Contains("non-fast-forward", StringComparison.OrdinalIgnoreCase)
-            || err.Contains("stale info", StringComparison.OrdinalIgnoreCase)
-            || err.Contains("fetch first", StringComparison.OrdinalIgnoreCase)
-            || err.Contains("rejected", StringComparison.OrdinalIgnoreCase)
+        var status = pushCode switch
+        {
+            42 => "ci-review-required",
+            43 => "platform-push-required",
+            _ => err.Contains("non-fast-forward", StringComparison.OrdinalIgnoreCase)
+                || err.Contains("stale info", StringComparison.OrdinalIgnoreCase)
+                || err.Contains("fetch first", StringComparison.OrdinalIgnoreCase)
+                || err.Contains("rejected", StringComparison.OrdinalIgnoreCase)
                 ? "remote-rejected"
-                : "failed";
+                : "failed",
+        };
         if (candidateParent is not null && status == "remote-rejected")
         {
             var (_, _, refreshed) = RunGitArgs(repoRoot, ct, "fetch", "origin", branch);
@@ -3977,25 +1768,6 @@ public partial class GitService
         }
     }
 
-    private bool RecordPushedIntegrationTip(string repoRoot, string branch, string pushedSha)
-    {
-        var trackingRef = $"refs/remotes/origin/{branch}";
-        for (var attempt = 0; attempt < 3; attempt++)
-        {
-            var current = GetRefShaFresh(repoRoot, trackingRef);
-            if (string.Equals(current, pushedSha, StringComparison.OrdinalIgnoreCase)
-                || current is not null && IsAncestor(repoRoot, pushedSha, current))
-                return true;
-            var (_, _, code) = RunGitArgs(repoRoot, "update-ref", trackingRef, pushedSha, current ?? string.Empty);
-            if (code == 0)
-            {
-                GetRefShaFresh(repoRoot, trackingRef);
-                return true;
-            }
-        }
-        return false;
-    }
-
     /// <summary>
     /// Lets the developer checkout's local <paramref name="branch"/> follow a
     /// gated integration result once it is published (AGT-2996). Called by the
@@ -4019,6 +1791,17 @@ public partial class GitService
         if (!IsLikelyShaOrRef(publishedSha))
             return DeveloperCheckoutRelease.Failed($"Invalid published commit '{publishedSha}'.");
 
+        // A Dossier writer holds this gate through its exact-path commit.
+        // Integration already holds the ref lease, so it must never wait here.
+        var gate = ManagedRepositoryMutationService.RepositoryGate(repoRoot);
+        if (!Monitor.TryEnter(gate))
+            return DeveloperCheckoutRelease.Failed("A managed repository write is in progress.");
+        try { return ReleasePublishedCheckout(repoRoot, branch, publishedSha); }
+        finally { Monitor.Exit(gate); }
+    }
+
+    private DeveloperCheckoutRelease ReleasePublishedCheckout(string repoRoot, string branch, string publishedSha)
+    {
         var localTip = GetBranchTip(repoRoot, $"refs/heads/{branch}");
         var originTip = HasRemote(repoRoot, "origin")
             ? GetBranchTip(repoRoot, $"refs/remotes/origin/{branch}")
@@ -4419,6 +2202,16 @@ public partial class GitService
         return files;
     }
 
+    internal IReadOnlyList<string> ReadSkillDeliveryPaths(string root, string baseSha)
+    {
+        if (!IsLikelyBranchName(baseSha)) throw new InvalidDataException("Invalid skill delivery base.");
+        var (changed, _, diffCode) = RunGitArgs(root, "diff", "--name-only", "--no-renames", "-z", baseSha, "--");
+        var (untracked, _, lsCode) = RunGitArgs(root, "ls-files", "--others", "--exclude-standard", "-z");
+        if (diffCode != 0 || lsCode != 0) throw new IOException("Could not read the skill delivery diff.");
+        return changed.Split('\0', StringSplitOptions.RemoveEmptyEntries)
+            .Concat(untracked.Split('\0', StringSplitOptions.RemoveEmptyEntries)).ToArray();
+    }
+
     /// <summary>
     /// Changed paths of a delivery relative to its merge base with the target
     /// (<c>git diff --name-only --no-renames target...source</c>). Both paths
@@ -4440,6 +2233,14 @@ public partial class GitService
         return output.Split('\0', StringSplitOptions.RemoveEmptyEntries)
             .Distinct(StringComparer.Ordinal)
             .ToArray();
+    }
+
+    internal string? DiffDirectoryAgainstMergeBase(string repoRoot, string targetRef, string sourceRef, string directory)
+    {
+        if (!Directory.Exists(repoRoot) || !IsLikelyBranchName(targetRef) || !IsLikelyBranchName(sourceRef)) return null;
+        var (output, _, code) = RunGitArgs(repoRoot, "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
+            $"{targetRef}...{sourceRef}", "--", directory);
+        return code == 0 ? output : null;
     }
 
     /// <summary>Exact added and removed text lines for a delivery against its merge base.</summary>
@@ -4777,143 +2578,6 @@ public partial class GitService
     }
 
     /// <summary>
-    /// True when the local branch <paramref name="branch"/> exists in
-    /// <paramref name="repoRoot"/>. ADR-0052: the parallel runner uses this to
-    /// decide whether a task already has a <c>task/&lt;id&gt;</c> branch from an
-    /// earlier run (which must be REUSED on resume/reissue, not re-cut).
-    /// </summary>
-    public bool BranchExists(string repoRoot, string branch)
-    {
-        if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot)) return false;
-        if (!IsLikelyBranchName(branch)) return false;
-        var full = $"refs/heads/{branch}";
-        var answer = GitRefFiles.TryResolve(repoRoot, full, out _);
-        if (answer != GitRefFileAnswer.Unknown) return answer == GitRefFileAnswer.Found;
-        var (_, _, code) = RunGitArgs(repoRoot, "rev-parse", "--verify", "--quiet", full);
-        return code == 0;
-    }
-
-    /// <summary>
-    /// Resolves the branch that task worktrees should branch from and merge back
-    /// into. The configured project branch wins when it exists; otherwise the
-    /// repository's default branch is used so main-only repositories do not fail
-    /// with "invalid reference: develop".
-    /// </summary>
-    public string ResolveIntegrationBranch(string repoRoot, string? configuredBranch)
-    {
-        var configured = string.IsNullOrWhiteSpace(configuredBranch)
-            ? string.Empty
-            : configuredBranch.Trim();
-
-        if (!string.IsNullOrWhiteSpace(configured)
-            && (BranchExists(repoRoot, configured) || RemoteBranchExists(repoRoot, configured)))
-            return configured;
-
-        var fallback = ResolveRepositoryDefaultBranch(repoRoot);
-        if (!string.IsNullOrWhiteSpace(fallback) && BranchExists(repoRoot, fallback))
-        {
-            _logger.LogInformation(
-                "Integration branch {ConfiguredBranch} does not exist at {RepoRoot}; using repository default branch {FallbackBranch}.",
-                configured,
-                repoRoot,
-                fallback);
-            return fallback;
-        }
-
-        return configured;
-    }
-
-    /// <summary>
-    /// Resolves the integration revision for read-only projections. Unlike
-    /// worktree mutation paths, these readers can consume a remote-tracking ref
-    /// when a clone has no corresponding local branch yet.
-    /// </summary>
-    internal string ResolveIntegrationReadRef(string repoRoot, string? configuredBranch)
-    {
-        var configured = string.IsNullOrWhiteSpace(configuredBranch)
-            ? string.Empty
-            : configuredBranch.Trim();
-
-        if (!string.IsNullOrWhiteSpace(configured))
-        {
-            if (BranchExists(repoRoot, configured)) return configured;
-            if (RemoteBranchExists(repoRoot, configured)) return "origin/" + configured;
-        }
-
-        var fallback = ResolveRepositoryDefaultBranch(repoRoot);
-        if (!string.IsNullOrWhiteSpace(fallback))
-        {
-            if (BranchExists(repoRoot, fallback)) return fallback;
-            if (RemoteBranchExists(repoRoot, fallback)) return "origin/" + fallback;
-        }
-
-        return configured;
-    }
-
-    /// <summary>
-    /// Resolves the remote-tracking ref for an integration/release branch.
-    /// Queue and promotion projections deliberately do not fall back to a local
-    /// branch: a local integration commit is still waiting until the publisher
-    /// has made it visible on <c>origin</c>.
-    /// </summary>
-    public string ResolveOriginReadRef(string branch)
-    {
-        var candidate = string.IsNullOrWhiteSpace(branch) ? "develop" : branch.Trim();
-        return candidate.StartsWith("origin/", StringComparison.Ordinal)
-            ? candidate
-            : "origin/" + candidate;
-    }
-
-    /// <summary>
-    /// True when <c>refs/remotes/origin/&lt;branch&gt;</c> exists. Internal
-    /// because the integration projection needs to tell "this repository has no
-    /// origin mirror of the branch" apart from "the mirror exists and simply does
-    /// not contain the delivery yet" (AGT-2849).
-    /// </summary>
-    internal bool RemoteBranchExists(string repoRoot, string branch)
-    {
-        if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot)) return false;
-        if (!IsLikelyBranchName(branch)) return false;
-        var full = $"refs/remotes/origin/{branch}";
-        var answer = GitRefFiles.TryResolve(repoRoot, full, out _);
-        if (answer != GitRefFileAnswer.Unknown) return answer == GitRefFileAnswer.Found;
-        var (_, _, code) = RunGitArgs(
-            repoRoot,
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            full);
-        return code == 0;
-    }
-
-    private string? ResolveRepositoryDefaultBranch(string repoRoot)
-    {
-        if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot))
-            return null;
-
-        var (remoteHead, _, remoteHeadCode) = RunGitArgs(repoRoot, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD");
-        if (remoteHeadCode == 0 && !string.IsNullOrWhiteSpace(remoteHead))
-        {
-            var branch = remoteHead.Trim();
-            const string originPrefix = "origin/";
-            if (branch.StartsWith(originPrefix, StringComparison.Ordinal))
-                branch = branch[originPrefix.Length..];
-            if (IsLikelyBranchName(branch))
-                return branch;
-        }
-
-        var (head, _, headCode) = RunGitArgs(repoRoot, "symbolic-ref", "--quiet", "--short", "HEAD");
-        if (headCode == 0)
-        {
-            var branch = head.Trim();
-            if (IsLikelyBranchName(branch))
-                return branch;
-        }
-
-        return null;
-    }
-
-    /// <summary>
     /// Attaches an <b>existing</b> local branch into a fresh worktree
     /// (<c>git worktree add &lt;path&gt; &lt;branch&gt;</c>, no <c>-b</c>). The
     /// reuse counterpart to <see cref="WorktreeAdd"/>: a task that already owns a
@@ -4938,43 +2602,6 @@ public partial class GitService
         }
         _logger.LogInformation("Worktree attached: existing branch {Branch} at {Path}", branch, worktreePath);
         return new GitWorktreeResult(true, worktreePath, null);
-    }
-
-    /// <summary>
-    /// The filesystem path of the worktree that currently has
-    /// <paramref name="branch"/> checked out, or null when the branch is not
-    /// checked out in any registered worktree. Parses
-    /// <c>git worktree list --porcelain</c>. Used by the parallel runner to find
-    /// (and reuse) a live task worktree on resume.
-    /// </summary>
-    public string? WorktreePathForBranch(string repoRoot, string branch)
-    {
-        if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot)) return null;
-        if (!IsLikelyBranchName(branch)) return null;
-        var (output, _, code) = RunGitArgs(repoRoot, "worktree", "list", "--porcelain");
-        if (code != 0 || string.IsNullOrWhiteSpace(output)) return null;
-
-        var wanted = $"refs/heads/{branch}";
-        string? currentPath = null;
-        foreach (var raw in output.Replace("\r\n", "\n").Split('\n'))
-        {
-            var line = raw.TrimEnd();
-            if (line.StartsWith("worktree ", StringComparison.Ordinal))
-                currentPath = line.Substring("worktree ".Length).Trim();
-            else if (line.StartsWith("branch ", StringComparison.Ordinal))
-            {
-                var refName = line.Substring("branch ".Length).Trim();
-                if (string.Equals(refName, wanted, StringComparison.Ordinal) && currentPath != null)
-                {
-                    // git emits forward-slash paths even on Windows; normalize to
-                    // the platform separator so callers can compare/round-trip it.
-                    try { return Path.GetFullPath(currentPath); } catch { return currentPath; }
-                }
-            }
-            else if (line.Length == 0)
-                currentPath = null;
-        }
-        return null;
     }
 
     /// <summary>
@@ -5007,11 +2634,11 @@ public partial class GitService
     public string? GetRootCommit(string repoRoot, string commitSha)
     {
         if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot)
-            || !AgentStudio.Pipeline.ReviewSubjectStore.IsValidResultSha(commitSha)) return null;
+            || !AgentStudio.Review.ReviewSubjectStore.IsValidResultSha(commitSha)) return null;
         var (output, _, code) = RunGitArgs(repoRoot, "rev-list", "--max-parents=0", commitSha);
         if (code != 0) return null;
         var roots = output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
-        return roots.Length == 1 && AgentStudio.Pipeline.ReviewSubjectStore.IsValidResultSha(roots[0]) ? roots[0] : null;
+        return roots.Length == 1 && AgentStudio.Review.ReviewSubjectStore.IsValidResultSha(roots[0]) ? roots[0] : null;
     }
 
     /// <summary>
@@ -5987,16 +3614,25 @@ public partial class GitService
         if (!ReviewSubjectStore.IsValidResultSha(deliverySha)
             || !ReviewSubjectStore.IsValidResultSha(publishedTip)) return null;
         if (TryIsAncestor(repoRoot, deliverySha, publishedTip) == true) return true;
+        return TryMergeDeliveryTree(repoRoot, deliverySha, publishedTip, () => ReadPublicationTree(repoRoot, publishedTip));
+    }
+
+    private string? ReadPublicationTree(string root, string tip)
+    {
+        var (tree, _, code) = RunGitArgs(root, "rev-parse", $"{tip}^{{tree}}");
+        return code == 0 ? tree.Trim() : null;
+    }
+
+    private bool? TryMergeDeliveryTree(string root, string delivery, string tip, Func<string?> readTree)
+    {
         // git cherry omits merge commits, including changes made while resolving
         // conflicts. A clean virtual merge contains the delivery's full tree.
         // It is published only when that merge adds nothing to the published tree.
         var (mergedTree, _, mergeCode) = RunGitArgs(
-            repoRoot, "merge-tree", "--write-tree", publishedTip, deliverySha);
+            root, "merge-tree", "--write-tree", tip, delivery);
         if (mergeCode != 0) return mergeCode == 1 ? false : null;
-        var (publishedTree, _, treeCode) = RunGitArgs(
-            repoRoot, "rev-parse", $"{publishedTip}^{{tree}}");
-        return treeCode == 0
-            ? string.Equals(mergedTree.Trim(), publishedTree.Trim(), StringComparison.Ordinal) : null;
+        return readTree() is { } tree
+            ? string.Equals(mergedTree.Trim(), tree, StringComparison.Ordinal) : null;
     }
 
     internal IntegrationBranchSyncResult FetchIntegrationBranch(
@@ -6091,7 +3727,9 @@ public partial class GitService
             expectedResultSha,
             integrationBranch,
             mergeSubject,
-            cancellationToken);
+            cancellationToken,
+            deliveryBranch.StartsWith(DossierDeliveryBranchPrefix, StringComparison.Ordinal)
+                ? _studioCommitIdentity.GitEnvironment() : null);
     }
 
     /// <summary>
@@ -6173,7 +3811,7 @@ public partial class GitService
     /// of the same repository, so the Studio-owned integration worktree works on
     /// a detached HEAD instead (see <see cref="EnterIntegrationHead"/>).
     /// </summary>
-    private static bool IsLinkedWorktree(string root)
+    private bool IsLinkedWorktree(string root)
     {
         // The repository files answer it for a work tree root; otherwise one
         // process answers both, one line each (AGT-3567: the merge path asks
@@ -6185,7 +3823,7 @@ public partial class GitService
         return lines.Length == 2 && !string.Equals(lines[0], lines[1], StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool IsIntegrationHeadAttached(string root, string integrationBranch)
+    private bool IsIntegrationHeadAttached(string root, string integrationBranch)
     {
         switch (GitRefFiles.TryReadAbbreviatedHead(root, out var fromFiles))
         {
@@ -6477,9 +4115,18 @@ public partial class GitService
         var status = GetDeveloperCheckoutStatus(repoRoot, branch);
         if (status.Status != "behind")
             return status;
+        return AdvanceObservedCheckout(repoRoot, branch, status, equivalent: false);
+    }
+
+    private DeveloperCheckoutSyncResult AdvanceObservedCheckout(
+        string repoRoot, string branch, DeveloperCheckoutSyncResult status, bool equivalent, bool allowDirtyFastForward = false)
+    {
         if (status.LockFile is not null) return status with { Status = "locked" };
-        if (status.DirtyFiles.Count > 0) return status with { Status = "dirty" };
-        var (_, error, code) = RunGitArgs(status.Checkout, "merge", "--ff-only", status.PublishedSha!);
+        if (status.DirtyFiles.Count > 0 && (equivalent || !allowDirtyFastForward))
+            return status with { Status = "dirty" };
+        var (_, error, code) = equivalent
+            ? RunGitArgs(status.Checkout, "reset", "--keep", status.PublishedSha!)
+            : RunGitArgs(status.Checkout, "merge", "--ff-only", status.PublishedSha!);
         if (code != 0)
             return GetDeveloperCheckoutStatus(repoRoot, branch) with
             {
@@ -6762,14 +4409,16 @@ public partial class GitService
         string sourceRef,
         string integrationBranch,
         string? mergeSubject,
-        CancellationToken ct)
+        CancellationToken ct,
+        IReadOnlyDictionary<string, string?>? environment = null)
     {
         var tipBeforeMerge = GetBranchTip(repoRoot, IntegrationLineAt(repoRoot, integrationBranch));
         var deliveryBeforeMerge = GetBranchTip(repoRoot, sourceRef);
         MergeIntoIntegrationResult merged;
         try
         {
-            merged = MergeRefIntoIntegrationCore(repoRoot, sourceRef, integrationBranch, mergeSubject, ct);
+            merged = MergeRefIntoIntegrationCore(repoRoot, sourceRef, integrationBranch, mergeSubject, ct,
+                environment: environment);
         }
         catch (IntegrationGitTimeoutException ex)
         {
@@ -6801,7 +4450,8 @@ public partial class GitService
         string integrationBranch,
         string? mergeSubject,
         CancellationToken ct,
-        string? detachedBase = null)
+        string? detachedBase = null,
+        IReadOnlyDictionary<string, string?>? environment = null)
     {
         // AGT-4784: every merge commit below, the fallbacks included, uses this message.
         mergeSubject = CoAuthoredMergeSubject(repoRoot, mergeSubject, sourceRef);
@@ -6899,7 +4549,7 @@ public partial class GitService
             .Concat(mergeSubject is null ? ["--no-edit"] : new[] { "-m", mergeSubject })
             .Append(sourceRef).ToArray();
         var (directMergeCode, directMergeOutput, directMergeError, _) = RunIntegrationMerge(
-            repoRoot, integrationTip, deliveryTip, directMergeArgs, ct);
+            repoRoot, integrationTip, deliveryTip, directMergeArgs, ct, environment);
         IReadOnlyList<string> directConflicts = directMergeCode == 0 ? [] : ListUnmergedFiles(repoRoot);
         TryCaptureIntegrationConflict(repoRoot, directConflicts);
         var reportOnlyConflict = directMergeCode != 0
@@ -6918,9 +4568,10 @@ public partial class GitService
                     return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Error,
                         error: $"Could not retain integration report paths: {restoreError.Trim()}");
                 }
-                var (_, commitError, commitCode) = mergeSubject is null
-                    ? RunGitArgs(repoRoot, "commit", "--no-edit", "--no-verify")
-                    : RunGitArgs(repoRoot, "commit", "-m", mergeSubject, "--no-verify");
+                var args = mergeSubject is null
+                    ? new[] { "commit", "--no-edit", "--no-verify" }
+                    : ["commit", "-m", mergeSubject, "--no-verify"];
+                var (_, commitError, commitCode) = RunGitArgs(repoRoot, args, stdin: null, environment);
                 if (commitCode != 0)
                 {
                     RunGitArgs(repoRoot, "merge", "--abort");
@@ -6949,7 +4600,7 @@ public partial class GitService
                 error: $"Direct merge failed before conflict recovery: {directMergeError.Trim()}");
         }
 
-        var mechanicalMerge = TryMechanicalMerge(repoRoot, sourceRef, mergeSubject, integrationTip, deliveryTip, ct);
+        var mechanicalMerge = TryMechanicalMerge(repoRoot, sourceRef, mergeSubject, integrationTip, deliveryTip, ct, environment);
         if (mechanicalMerge.Success)
         {
             _logger.LogInformation(
@@ -7010,7 +4661,7 @@ public partial class GitService
                 ? ["-c", "rerere.enabled=false", "merge", "--no-ff", "--no-edit", recovery.RebasedTip!]
                 : ["-c", "rerere.enabled=false", "merge", "--no-ff", "-m", mergeSubject, recovery.RebasedTip!];
         var (mergeCode, _, mergeErr, _) = RunIntegrationMerge(
-            repoRoot, integrationTip, recovery.RebasedTip!, finalMergeArgs, ct);
+            repoRoot, integrationTip, recovery.RebasedTip!, finalMergeArgs, ct, environment);
         if (mergeCode != 0)
         {
             var conflicted = ListUnmergedFiles(repoRoot);
@@ -7071,18 +4722,20 @@ public partial class GitService
         string? mergeSubject,
         string integrationTip,
         string deliveryTip,
-        CancellationToken ct)
+        CancellationToken ct,
+        IReadOnlyDictionary<string, string?>? environment)
     {
         var mergeArgs = new[] { "-c", "rerere.enabled=true", "-c", "rerere.autoupdate=true",
                 "merge", "--strategy=ort", "--no-ff" }
             .Concat(mergeSubject is null ? ["--no-edit"] : new[] { "-m", mergeSubject })
             .Append(sourceRef).ToArray();
-        var (mergeCode, _, mergeError, _) = RunIntegrationMerge(repoRoot, integrationTip, deliveryTip, mergeArgs, ct);
+        var (mergeCode, _, mergeError, _) = RunIntegrationMerge(repoRoot, integrationTip, deliveryTip, mergeArgs, ct, environment);
         if (mergeCode == 0)
             return MechanicalMergeAttempt.Applied(ReadHeadShaAt(repoRoot)!);
 
         var conflicted = ListUnmergedFiles(repoRoot);
         TryCaptureIntegrationConflict(repoRoot, conflicted);
+        var commitArgs = mergeSubject is null ? new[] { "commit", "--no-edit" } : ["commit", "-m", mergeSubject];
         if (conflicted.Count > 0)
         {
             // Per-feature registrations bound the individual merge fallback.
@@ -7090,9 +4743,7 @@ public partial class GitService
             var union = TryResolveAddAddConflicts(repoRoot, conflicted, registeredOnly: true);
             if (union.Resolved)
             {
-                var (_, unionError, unionCode) = mergeSubject is null
-                    ? RunGitArgs(repoRoot, "commit", "--no-edit")
-                    : RunGitArgs(repoRoot, "commit", "-m", mergeSubject);
+                var (_, unionError, unionCode) = RunGitArgs(repoRoot, commitArgs, stdin: null, environment);
                 if (unionCode == 0)
                     return MechanicalMergeAttempt.Applied(ReadHeadShaAt(repoRoot)!);
                 mergeError = unionError;
@@ -7103,9 +4754,7 @@ public partial class GitService
                 $"Mechanical three-way merge remained conflicted: {mergeError.Trim()}");
         }
 
-        var (_, commitError, commitCode) = mergeSubject is null
-            ? RunGitArgs(repoRoot, "commit", "--no-edit")
-            : RunGitArgs(repoRoot, "commit", "-m", mergeSubject);
+        var (_, commitError, commitCode) = RunGitArgs(repoRoot, commitArgs, stdin: null, environment);
         if (commitCode == 0)
             return MechanicalMergeAttempt.Applied(ReadHeadShaAt(repoRoot)!);
 
@@ -7390,7 +5039,8 @@ public partial class GitService
     /// <summary>Publish only the tested batch SHA with an exact remote pre-tip lease.</summary>
     public GitPushResult PublishBatchCandidate(
         string repoRoot, string integrationBranch, string preTipSha,
-        string testedCandidateSha, CancellationToken ct, Func<bool>? mutationFenceCurrent = null)
+        string testedCandidateSha, CancellationToken ct, Func<bool>? mutationFenceCurrent = null,
+        Func<IReadOnlyList<GatedDeliveryRange>>? deliveries = null)
     {
         if (!IsLikelyBranchName(integrationBranch)
             || !ReviewSubjectStore.IsValidResultSha(preTipSha)
@@ -7414,15 +5064,19 @@ public partial class GitService
         if (mutationFenceCurrent is not null && !mutationFenceCurrent())
             return new GitPushResult(false, testedCandidateSha, "lease-lost",
                 "Publication lease expired before the remote mutation.");
-        var refName = $"refs/heads/{integrationBranch}";
         // The candidate is a fast-forward of preTipSha. An explicit expected
         // ref turns this into a remote compare-and-swap even against writers
         // outside the shared ref lease.
-        var (_, pushError, pushCode) = RunGitArgs(repoRoot, ct,
-            "push", $"--force-with-lease={refName}:{preTipSha}", "origin",
-            $"{testedCandidateSha}:{refName}");
+        var (_, pushError, pushCode) = PushGatedIntegration(repoRoot, integrationBranch, preTipSha,
+            testedCandidateSha, ct, hasGateSubject: true, deliveries ?? (() => []), mutationFenceCurrent);
         if (pushCode != 0)
-            return new GitPushResult(false, testedCandidateSha, "stale-base", pushError.Trim());
+            return new GitPushResult(false, testedCandidateSha, pushCode switch
+            {
+                42 => "ci-review-required",
+                43 => "platform-push-required",
+                44 => "lease-lost",
+                _ => "stale-base",
+            }, pushError.Trim());
         var (after, verifyError, verifyCode) = RunGitArgs(
             repoRoot, ct, "ls-remote", "--heads", "origin", integrationBranch);
         var remoteAfter = verifyCode == 0 ? after.Split('\t')[0].Trim() : null;
@@ -8044,9 +5698,13 @@ public partial class GitService
     /// pattern is unsafe, the repo is missing, or nothing matches.
     /// </summary>
     public IReadOnlyList<GitRefLine> ListRefs(string repoRoot, string pattern)
+        => ListRefs(repoRoot, [pattern]);
+
+    internal IReadOnlyList<GitRefLine> ListRefs(string repoRoot, params string[] patterns)
     {
         if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot)) return [];
-        if (!IsLikelyRefPattern(pattern)) return [];
+        var validPatterns = patterns.Where(IsLikelyRefPattern).ToArray();
+        if (validPatterns.Length == 0) return [];
 
         const char US = '\x1f';
         var fmt = string.Join(US.ToString(), new[]
@@ -8054,7 +5712,7 @@ public partial class GitService
             "%(refname)", "%(refname:short)", "%(objectname)", "%(objectname:short)",
             "%(committerdate:unix)"
         });
-        var (output, _, code) = RunGitArgs(repoRoot, "for-each-ref", $"--format={fmt}", pattern);
+        var (output, _, code) = RunGitArgs(repoRoot, ["for-each-ref", $"--format={fmt}", .. validPatterns]);
         if (code != 0 || string.IsNullOrWhiteSpace(output)) return [];
 
         var list = new List<GitRefLine>();
@@ -8079,32 +5737,19 @@ public partial class GitService
         return list;
     }
 
-    /// <summary>
-    /// Fully-qualified names of the refs under <paramref name="pattern"/> whose
-    /// tip is contained in <paramref name="commit"/>
-    /// (<c>git for-each-ref --merged</c>). One process answers the containment
-    /// question for every ref at once; the stale-branch sweep classifies
-    /// thousands of refs per repository and cannot afford a
-    /// <c>merge-base --is-ancestor</c> spawn per ref per protected branch.
-    /// Returns an empty set when the repo, pattern, or commit is unusable.
-    /// </summary>
-    public IReadOnlySet<string> ListRefNamesMergedInto(string repoRoot, string pattern, string commit)
+    internal IReadOnlySet<string> ListBranchTipsMergedInto(string repoRoot, string commit)
     {
-        if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot))
-            return new HashSet<string>(StringComparer.Ordinal);
-        if (!IsLikelyRefPattern(pattern) || !IsLikelyShaOrRef(commit))
-            return new HashSet<string>(StringComparer.Ordinal);
+        var tips = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!IsLikelyShaOrRef(commit)) return tips;
 
-        var (output, _, code) = RunGitArgs(
-            repoRoot, "for-each-ref", "--format=%(refname)", "--merged", commit, pattern);
-        var names = new HashSet<string>(StringComparer.Ordinal);
-        if (code != 0 || string.IsNullOrWhiteSpace(output)) return names;
-        foreach (var raw in output.Replace("\r\n", "\n").Split('\n'))
-        {
-            var name = raw.Trim();
-            if (name.Length > 0) names.Add(name);
-        }
-        return names;
+        var (output, _, code) = RunGitArgs(repoRoot, "for-each-ref", $"--merged={commit}",
+            "--format=%(objectname)", "refs/heads", "refs/remotes/origin");
+        if (code != 0) return tips;
+
+        // Membership is by the observed tip, even if a ref with the same name moves.
+        tips.UnionWith(output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+
+        return tips;
     }
 
     /// <summary>
@@ -8216,58 +5861,6 @@ public partial class GitService
     }
 
     /// <summary>
-    /// Checks the <paramref name="branch"/> out into the worktree at
-    /// <paramref name="worktreePath"/>, creating it off <paramref name="baseRef"/>
-    /// when it does not exist yet. <c>--force</c> is used so a pooled worktree that
-    /// still carries the previous occupant's (already committed / integrated) HEAD
-    /// switches cleanly. This is the "checkout" half of the recycling-pool pre-step
-    /// (Slice A): an existing <c>task/&lt;id&gt;</c> branch is reused with its
-    /// commits (resume), a new one is cut fresh off the integration branch.
-    /// </summary>
-    public GitWorktreeResult CheckoutTaskBranch(string worktreePath, string branch, string baseRef)
-    {
-        if (string.IsNullOrWhiteSpace(worktreePath) || !Directory.Exists(worktreePath))
-            return new GitWorktreeResult(false, null, "Worktree path does not exist.");
-        if (!IsLikelyBranchName(branch))
-            return new GitWorktreeResult(false, null, $"Invalid branch name '{branch}'.");
-        if (!IsLikelyBranchName(baseRef))
-            return new GitWorktreeResult(false, null, $"Invalid base ref '{baseRef}'.");
-
-        var exists = RunGitArgs(worktreePath, "rev-parse", "--verify", "--quiet", $"refs/heads/{branch}").Code == 0;
-        var (_, err, code) = exists
-            ? RunGitArgs(worktreePath, "checkout", "--force", branch)
-            : RunGitArgs(worktreePath, "checkout", "--force", "-b", branch, baseRef);
-        if (code != 0)
-        {
-            _logger.LogWarning("Checkout of {Branch} (base {Base}) at {Path} failed: {Error}", branch, baseRef, worktreePath, err.Trim());
-            return new GitWorktreeResult(false, worktreePath, err.Trim());
-        }
-        return new GitWorktreeResult(true, worktreePath, null);
-    }
-
-    /// <summary>
-    /// Detaches HEAD in the worktree at <paramref name="worktreePath"/>
-    /// (<c>git checkout --detach</c>), freeing whatever branch it had checked out
-    /// so another pooled worktree can claim that branch. Used by the recycling
-    /// pool to release a <c>task/&lt;id&gt;</c> branch left checked out in an idle
-    /// slot before checking it out into the acquired slot (git forbids the same
-    /// branch in two live worktrees).
-    /// </summary>
-    public GitWorktreeResult DetachHead(string worktreePath)
-    {
-        if (string.IsNullOrWhiteSpace(worktreePath) || !Directory.Exists(worktreePath))
-            return new GitWorktreeResult(false, null, "Worktree path does not exist.");
-
-        var (_, err, code) = RunGitArgs(worktreePath, "checkout", "--detach");
-        if (code != 0)
-        {
-            _logger.LogWarning("Detach HEAD at {Path} failed: {Error}", worktreePath, err.Trim());
-            return new GitWorktreeResult(false, worktreePath, err.Trim());
-        }
-        return new GitWorktreeResult(true, worktreePath, null);
-    }
-
-    /// <summary>
     /// Aborts a merge or rebase a previous, interrupted integration left behind
     /// in <paramref name="worktreePath"/>. Preparing the Studio-owned
     /// integration worktree calls this first, so a crashed integration cannot
@@ -8363,37 +5956,24 @@ public partial class GitService
         return new GitWorktreeResult(false, worktreePath, result.Err.Trim());
     }
 
-    private (string Out, string Err, int Code) RollbackGitArgs(string worktreePath, params string[] args)
+    /// <summary>
+    /// Runs a rollback command (<c>reset</c>, <c>clean</c>) with the default
+    /// budget and, after a timeout, exactly once more with
+    /// <see cref="GitCommandRunner.RollbackRetryTimeout"/>. A rollback is not
+    /// cancellable: it restores a checkout its caller already changed.
+    /// </summary>
+    internal (string Out, string Err, int Code) RollbackGitArgs(string worktreePath, params string[] args)
     {
-        var psi = new ProcessStartInfo
+        var psi = GitCommandRunner.CreateStartInfo(worktreePath, args);
+        var result = _commands.Run(psi, stdin: null, GitCommandRunner.DefaultTimeout, CancellationToken.None);
+        if (result.FailureKind == GitProcessFailureKind.TimedOut)
         {
-            FileName = "git",
-            WorkingDirectory = worktreePath,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        foreach (var arg in args) psi.ArgumentList.Add(arg);
-        var result = RunRollbackGitWithRetry(
-            psi,
-            (start, timeout) => GitProcessBoundary.Run(start, timeout: timeout),
-            () =>
             _logger.LogWarning(
                 "Integration rollback git {Operation} timed out at {Path}; retrying once with a 120-second budget",
-                args[0], worktreePath));
+                args[0], worktreePath);
+            result = _commands.Run(psi, stdin: null, GitCommandRunner.RollbackRetryTimeout, CancellationToken.None);
+        }
         return (result.StandardOutput, result.StandardError, result.ExitCode);
-    }
-
-    internal static GitProcessResult RunRollbackGitWithRetry(
-        ProcessStartInfo startInfo,
-        Func<ProcessStartInfo, TimeSpan, GitProcessResult> run,
-        Action onTimeout)
-    {
-        var result = run(startInfo, GitNetworkProcessRunner.DefaultTimeout);
-        if (result.FailureKind != GitProcessFailureKind.TimedOut) return result;
-        onTimeout();
-        return run(startInfo, TimeSpan.FromSeconds(120));
     }
 
     /// <summary>
@@ -8477,453 +6057,6 @@ public partial class GitService
         return new GitWorktreeResult(true, worktreePath, null);
     }
 
-    /// <summary>
-    /// Returns the working tree's current HEAD SHA, or null when the path
-    /// is not a git repository or git is unavailable. Used by the run
-    /// timeline to capture the deterministic "before / after" SHAs that
-    /// give us a precise rev-list range for "commits made during this
-    /// run" - the wall-clock window in <see cref="GetCommitsBetween"/>
-    /// is a best-effort fallback for older runs / projects without a
-    /// repo configured.
-    /// </summary>
-    public string? GetHeadSha(string jobId, string? watchPath)
-    {
-        var configured = ResolveRepoRoot(jobId, watchPath);
-        if (configured == null) return null;
-        var root = ResolveGitToplevel(configured);
-        if (root == null) return null;
-        var (output, _, code) = RunGit(root, "rev-parse HEAD");
-        if (code != 0) return null;
-        var sha = output.Trim();
-        return string.IsNullOrWhiteSpace(sha) ? null : sha;
-    }
-
-    /// <summary>
-    /// Reads HEAD at an explicit repo or worktree root with no config-based
-    /// resolution. ADR-0052 integration steps drive git against paths the
-    /// orchestrator already holds (the main checkout, a task worktree), so they
-    /// need a direct HEAD read rather than the jobId/watchPath lookup
-    /// <see cref="GetHeadSha"/> performs. Returns null when the path is missing
-    /// or not a git repo.
-    /// </summary>
-    public string? ReadHeadShaAt(string root)
-    {
-        if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) return null;
-        switch (GitRefFiles.TryResolveHead(root, out var fromFiles))
-        {
-            case GitRefFileAnswer.Found: return fromFiles;
-            case GitRefFileAnswer.Absent: return null;
-        }
-        var (output, _, code) = RunGit(root, "rev-parse HEAD");
-        if (code != 0) return null;
-        var sha = output.Trim();
-        return string.IsNullOrWhiteSpace(sha) ? null : sha;
-    }
-
-    /// <summary>
-    /// Reads the checked-out branch at an explicit repository or worktree
-    /// root. A detached checkout returns <c>HEAD</c>; null means the path is
-    /// not a readable git repository.
-    /// </summary>
-    public string? ReadBranchAt(string root)
-    {
-        if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) return null;
-        switch (GitRefFiles.TryReadAbbreviatedHead(root, out var fromFiles))
-        {
-            case GitRefFileAnswer.Found: return fromFiles;
-            case GitRefFileAnswer.Absent: return null;
-        }
-        var (output, _, code) = RunGit(root, "rev-parse --abbrev-ref HEAD");
-        if (code != 0) return null;
-        var branch = output.Trim();
-        return string.IsNullOrWhiteSpace(branch) ? null : branch;
-    }
-
-    /// <summary>
-    /// Reads the local branch checked out at an explicit repo or worktree root.
-    /// Returns null for detached HEAD or when the path is not a repository.
-    /// </summary>
-    public string? ReadCurrentBranchAt(string root)
-    {
-        if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) return null;
-        var (output, _, code) = RunGitArgs(root, "symbolic-ref", "--quiet", "--short", "HEAD");
-        if (code != 0) return null;
-        var branch = output.Trim();
-        return string.IsNullOrWhiteSpace(branch) || !IsLikelyBranchName(branch) ? null : branch;
-    }
-
-    /// <summary>
-    /// Reads the configured origin URL at an explicit repository root. Commit
-    /// attribution persists this when no registered repository id is available.
-    /// </summary>
-    public string? ReadOriginUrlAt(string root)
-    {
-        if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) return null;
-        if (GitConfigScope.TryReadOrigin(root, out var indexedOrigin)) return indexedOrigin;
-        var (output, _, code) = RunGitArgs(root, "config", "--get", "remote.origin.url");
-        if (code != 0) return null;
-        var url = output.Trim();
-        return string.IsNullOrWhiteSpace(url) ? null : url;
-    }
-
-    /// <summary>
-    /// Lists commits in the SHA range <c>before..after</c> (exclusive of
-    /// <paramref name="beforeSha"/>, inclusive of <paramref name="afterSha"/>).
-    /// This is the *deterministic* commit-attribution path: the run
-    /// timeline captures HEAD before/after each CLI run, so this
-    /// method returns exactly the commits that landed during the run -
-    /// no wall-clock heuristic, no boundary slack, no double-attribution
-    /// when two runs share the same minute.
-    ///
-    /// Returns an empty list when either SHA is missing, equal, or the
-    /// repo is not a git repo. Callers should fall back to
-    /// <see cref="GetCommitsBetween"/> in those cases.
-    /// </summary>
-    public List<GitCommitInfo> GetCommitsInShaRange(string jobId, string? watchPath, string? beforeSha, string? afterSha)
-    {
-        if (string.IsNullOrWhiteSpace(beforeSha) || string.IsNullOrWhiteSpace(afterSha)) return [];
-        if (string.Equals(beforeSha, afterSha, StringComparison.OrdinalIgnoreCase)) return [];
-
-        var configured = ResolveRepoRoot(jobId, watchPath);
-        if (configured == null) return [];
-        var root = ResolveGitToplevel(configured);
-        if (root == null) return [];
-
-        // Defensive: reject anything that looks like a flag or path so
-        // git can't be coaxed into running an unrelated command via a
-        // crafted SHA argument.
-        if (!IsLikelyShaOrRef(beforeSha!) || !IsLikelyShaOrRef(afterSha!)) return [];
-
-        var cacheKey = $"commits|{root}|{beforeSha}|{afterSha}";
-        if (TryGetShaRangeCached<List<GitCommitInfo>>(cacheKey, out var cached)) return cached;
-
-        const char US = '';
-        var fmt = "%H%x1f%h%x1f%aI%x1f%aN%x1f%s";
-        var args = $"log --no-merges --shortstat --pretty=format:\"{fmt}\" {beforeSha}..{afterSha}";
-        var (output, _, code) = RunGit(root, args);
-        if (code != 0 || string.IsNullOrWhiteSpace(output)) return [];
-
-        var list = new List<GitCommitInfo>();
-        var raw = output.Replace("\r\n", "\n");
-        foreach (var block in raw.Split("\n\n", StringSplitOptions.None))
-        {
-            if (string.IsNullOrWhiteSpace(block)) continue;
-            string? recordLine = null;
-            string? shortstatLine = null;
-            foreach (var l in block.Split('\n'))
-            {
-                if (string.IsNullOrWhiteSpace(l)) continue;
-                if (recordLine == null) recordLine = l;
-                else { shortstatLine = l.Trim(); break; }
-            }
-            if (recordLine == null) continue;
-            var parts = recordLine.Split(US);
-            if (parts.Length < 5) continue;
-            if (!DateTime.TryParse(parts[2], System.Globalization.CultureInfo.InvariantCulture,
-                    System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
-                    out var ts))
-                continue;
-            var (files, added, removed) = ParseShortstat(shortstatLine);
-            list.Add(new GitCommitInfo(
-                Sha: parts[0],
-                ShortSha: parts[1],
-                AuthorDateUtc: DateTime.SpecifyKind(ts, DateTimeKind.Utc),
-                Author: parts[3],
-                Subject: parts[4],
-                FilesChanged: files,
-                Added: added,
-                Removed: removed));
-        }
-        StoreShaRangeCached(cacheKey, list);
-        return list;
-    }
-
-    /// <summary>
-    /// Single source of truth for the durable per-run worktree-commit body
-    /// trailer. Both the writer (<c>ProjectRunner.IntegrateWorktreeRunAsync</c>
-    /// crash-recovery commit) and the reader (<see cref="GetTaskRunCommits"/>
-    /// grep) MUST use this so reconstruction stays exact. <paramref name="jobId"/>
-    /// is the run's job id (= the <c>task/&lt;slug&gt;</c> branch suffix).
-    /// </summary>
-    public static string WorktreeRunCommitTrailer(string jobId)
-        => $"[parallel-slot worktree run; jobId={jobId}]";
-
-    /// <summary>
-    /// Reconstructs the full per-task commit history for a per-task-worktree
-    /// job by grepping every ref for the durable run trailer
-    /// (<see cref="WorktreeRunCommitTrailer"/>). This is the recoverable
-    /// source the collapsed per-run SHA ranges and the (empty-while-in-progress)
-    /// attribution chain cannot provide: <c>direct-merge</c> integration rebases
-    /// <c>task/&lt;id&gt;</c> onto develop and fast-forwards, so the branch never
-    /// retains more than its un-integrated tip - but the trailer survives the
-    /// rebase+FF and uniquely identifies each run's commit on the mainline.
-    /// Deduped by SHA, newest-first via the caller's sort. Empty when the repo
-    /// can't be resolved or no run commits exist (e.g. shared-checkout tasks).
-    /// </summary>
-    public List<GitCommitInfo> GetTaskRunCommits(string jobId, string? watchPath)
-    {
-        if (string.IsNullOrWhiteSpace(jobId)) return [];
-
-        var configured = ResolveRepoRoot(jobId, watchPath);
-        if (configured == null) return [];
-        var root = ResolveGitToplevel(configured);
-        if (root == null) return [];
-
-        var marker = WorktreeRunCommitTrailer(jobId);
-        var cacheKey = $"taskruncommits|{root}|{marker}";
-        if (TryGetShaRangeCached<List<GitCommitInfo>>(cacheKey, out var cached)) return cached;
-
-        var fmt = "%H%x1f%h%x1f%aI%x1f%aN%x1f%s";
-        // RunGitArgs passes args via ArgumentList (no shell re-split), so the
-        // marker's spaces/brackets reach git verbatim. --fixed-strings makes the
-        // bracketed trailer a literal, not a regex.
-        var (output, _, code) = RunGitArgs(root,
-            "log", "--all", "--no-merges", "--shortstat", "--fixed-strings",
-            "--grep=" + marker, "--pretty=format:" + fmt);
-        if (code != 0 || string.IsNullOrWhiteSpace(output)) return [];
-
-        var list = ParseCommitLogBlocks(output);
-        StoreShaRangeCached(cacheKey, list);
-        return list;
-    }
-
-    /// <summary>
-    /// Parses the <c>%H%x1f%h%x1f%aI%x1f%aN%x1f%s</c> + <c>--shortstat</c> block
-    /// stream git emits, into <see cref="GitCommitInfo"/> rows, deduped by SHA.
-    /// Mirrors the inline parse in <see cref="GetCommitsInShaRange"/>; kept
-    /// separate so the range query stays untouched.
-    /// </summary>
-    private static List<GitCommitInfo> ParseCommitLogBlocks(string output)
-    {
-        const char US = '\x1f';
-        var list = new List<GitCommitInfo>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var raw = output.Replace("\r\n", "\n");
-        foreach (var block in raw.Split("\n\n", StringSplitOptions.None))
-        {
-            if (string.IsNullOrWhiteSpace(block)) continue;
-            string? recordLine = null;
-            string? shortstatLine = null;
-            foreach (var l in block.Split('\n'))
-            {
-                if (string.IsNullOrWhiteSpace(l)) continue;
-                if (recordLine == null) recordLine = l;
-                else { shortstatLine = l.Trim(); break; }
-            }
-            if (recordLine == null) continue;
-            var parts = recordLine.Split(US);
-            if (parts.Length < 5) continue;
-            if (string.IsNullOrWhiteSpace(parts[0]) || !seen.Add(parts[0])) continue;
-            if (!DateTime.TryParse(parts[2], System.Globalization.CultureInfo.InvariantCulture,
-                    System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
-                    out var ts))
-                continue;
-            var (files, added, removed) = ParseShortstat(shortstatLine);
-            list.Add(new GitCommitInfo(
-                Sha: parts[0],
-                ShortSha: parts[1],
-                AuthorDateUtc: DateTime.SpecifyKind(ts, DateTimeKind.Utc),
-                Author: parts[3],
-                Subject: parts[4],
-                FilesChanged: files,
-                Added: added,
-                Removed: removed));
-        }
-        return list;
-    }
-
-    /// <summary>
-    /// Per-SHA enrichment for the commit-attribution step. Returns the full
-    /// commit message body and merge flag for each requested SHA in a single
-    /// <c>git show -s</c> call. Unknown SHAs are simply absent from the
-    /// result; an unavailable repo yields an empty dictionary. SHAs are
-    /// validated through <see cref="IsLikelyShaOrRef"/> first so a crafted
-    /// argument cannot smuggle a flag into the git invocation.
-    /// </summary>
-    public Dictionary<string, CommitMeta> GetCommitMeta(string jobId, string? watchPath, IEnumerable<string> shas)
-    {
-        var list = (shas ?? [])
-            .Where(s => !string.IsNullOrWhiteSpace(s) && IsLikelyShaOrRef(s))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        if (list.Count == 0) return new Dictionary<string, CommitMeta>(StringComparer.OrdinalIgnoreCase);
-
-        var configured = ResolveRepoRoot(jobId, watchPath);
-        if (configured == null) return new Dictionary<string, CommitMeta>(StringComparer.OrdinalIgnoreCase);
-        var root = ResolveGitToplevel(configured);
-        if (root == null) return new Dictionary<string, CommitMeta>(StringComparer.OrdinalIgnoreCase);
-        return GetCommitMetaAtRoot(root, list);
-    }
-
-    /// <summary>Root-scoped core of <see cref="GetCommitMeta"/> for an already-resolved git toplevel.</summary>
-    internal Dictionary<string, CommitMeta> GetCommitMetaAtRoot(string root, IEnumerable<string> shas)
-    {
-        var result = new Dictionary<string, CommitMeta>(StringComparer.OrdinalIgnoreCase);
-        var list = (shas ?? [])
-            .Where(s => !string.IsNullOrWhiteSpace(s) && IsLikelyShaOrRef(s))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        if (list.Count == 0) return result;
-
-        const char US = '';
-        const char RS = '';
-        var args = "show -s --no-patch --pretty=format:\"%H%x1f%P%x1f%aI%x1f%B%x1e\" " + string.Join(' ', list);
-        var (output, _, code) = RunGit(root, args);
-        if (code != 0 || string.IsNullOrEmpty(output)) return result;
-
-        foreach (var rec in output.Split(RS))
-        {
-            var block = rec.Trim('\n', '\r', ' ');
-            if (string.IsNullOrWhiteSpace(block)) continue;
-            var firstUs = block.IndexOf(US);
-            if (firstUs < 0) continue;
-            var sha = block[..firstUs];
-            var rest = block[(firstUs + 1)..];
-            var secondUs = rest.IndexOf(US);
-            if (secondUs < 0) continue;
-            var parents = rest[..secondUs];
-            rest = rest[(secondUs + 1)..];
-            var thirdUs = rest.IndexOf(US);
-            if (thirdUs < 0) continue;
-            if (!DateTime.TryParse(
-                    rest[..thirdUs],
-                    System.Globalization.CultureInfo.InvariantCulture,
-                    System.Globalization.DateTimeStyles.AssumeUniversal
-                    | System.Globalization.DateTimeStyles.AdjustToUniversal,
-                    out var authoredAt))
-                continue;
-            var body = rest[(thirdUs + 1)..];
-            var parentCount = parents.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
-            result[sha] = new CommitMeta(
-                body,
-                parentCount > 1,
-                DateTime.SpecifyKind(authoredAt, DateTimeKind.Utc));
-        }
-        return result;
-    }
-
-    /// <summary>
-    /// Aggregated file list for the SHA range <c>before..after</c>.
-    /// One row per path that any commit in the range touched, with the
-    /// combined +/- counts (the largest insertion / deletion seen, not
-    /// summed - a file rewritten twice in the same run shows the net
-    /// diff, not double-counted). Drives the file-tree side of the
-    /// run's git viewer modal.
-    /// </summary>
-    public List<GitFileChange> GetFilesChangedInShaRange(string jobId, string? watchPath, string? beforeSha, string? afterSha)
-    {
-        if (string.IsNullOrWhiteSpace(beforeSha) || string.IsNullOrWhiteSpace(afterSha)) return [];
-        if (!IsLikelyShaOrRef(beforeSha!) || !IsLikelyShaOrRef(afterSha!)) return [];
-        var configured = ResolveRepoRoot(jobId, watchPath);
-        if (configured == null) return [];
-        var root = ResolveGitToplevel(configured);
-        if (root == null) return [];
-
-        return GetFilesChangedInRangeAtRoot(root, beforeSha!, afterSha!);
-    }
-
-    /// <summary>
-    /// Project/root-scoped aggregate file stat for a ref range. This is the
-    /// promotion counterpart to the per-task SHA-range reader.
-    /// </summary>
-    public List<GitFileChange> GetFilesChangedInRangeAtRoot(string root, string beforeSha, string afterSha)
-    {
-        if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) return [];
-        if ((!IsLikelyShaOrRef(beforeSha) && !IsLikelyBranchName(beforeSha))
-            || (!IsLikelyShaOrRef(afterSha) && !IsLikelyBranchName(afterSha))) return [];
-
-        var cacheKey = $"files|{root}|{beforeSha}|{afterSha}";
-        if (TryGetShaRangeCached<List<GitFileChange>>(cacheKey, out var cached)) return cached;
-
-        // git diff --name-status + --numstat over the range: one git
-        // call each, merged by path. --diff-filter avoids type-change
-        // noise; we keep adds, deletes, modifies, renames, and copies.
-        var statusByPath = new Dictionary<string, string>(StringComparer.Ordinal);
-        var (statusOut, _, statusCode) = RunGit(root, $"diff --name-status --diff-filter=ACDMR {beforeSha}..{afterSha}");
-        if (statusCode == 0)
-        {
-            foreach (var line in statusOut.Replace("\r\n", "\n").Split('\n'))
-            {
-                if (string.IsNullOrWhiteSpace(line)) continue;
-                var parts = line.Split('\t');
-                if (parts.Length < 2) continue;
-                statusByPath[parts[^1].Trim()] = parts[0].Trim();
-            }
-        }
-
-        var numstat = new Dictionary<string, (int Added, int Removed)>(StringComparer.Ordinal);
-        var (numOut, _, numCode) = RunGit(root, $"diff --numstat {beforeSha}..{afterSha}");
-        if (numCode == 0)
-        {
-            foreach (var line in numOut.Replace("\r\n", "\n").Split('\n'))
-            {
-                if (string.IsNullOrWhiteSpace(line)) continue;
-                var parts = line.Split('\t');
-                if (parts.Length < 3) continue;
-                var added = int.TryParse(parts[0], out var a) ? a : 0;
-                var removed = int.TryParse(parts[1], out var r) ? r : 0;
-                numstat[parts[^1].Trim()] = (added, removed);
-            }
-        }
-
-        var result = statusByPath
-            .Select(kv =>
-            {
-                var (added, removed) = numstat.TryGetValue(kv.Key, out var n) ? n : (0, 0);
-                return new GitFileChange(kv.Value, kv.Key, added, removed);
-            })
-            .OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        StoreShaRangeCached(cacheKey, result);
-        return result;
-    }
-
-    /// <summary>
-    /// Unified diff for the SHA range, optionally scoped to one path.
-    /// Used by the run's git viewer when a file is selected. Empty
-    /// string is a valid result (no changes for that path in the
-    /// range) and should not be treated as an error.
-    /// </summary>
-    public string GetDiffInShaRange(string jobId, string? watchPath, string? beforeSha, string? afterSha, string? path)
-    {
-        if (string.IsNullOrWhiteSpace(beforeSha) || string.IsNullOrWhiteSpace(afterSha)) return "";
-        if (!IsLikelyShaOrRef(beforeSha!) || !IsLikelyShaOrRef(afterSha!)) return "";
-        var configured = ResolveRepoRoot(jobId, watchPath);
-        if (configured == null) return "";
-        var root = ResolveGitToplevel(configured);
-        if (root == null) return "";
-
-        var cacheKey = $"diff|{root}|{beforeSha}|{afterSha}|{path ?? ""}";
-        if (TryGetShaRangeCached<string>(cacheKey, out var cachedDiff)) return cachedDiff;
-
-        var pathArg = string.IsNullOrWhiteSpace(path)
-            ? ""
-            : $" -- \"{path!.Replace("\"", "\\\"")}\"";
-        var (output, err, code) = RunGit(root, $"diff {beforeSha}..{afterSha}{pathArg}");
-        var diff = code == 0 ? output : err;
-        // Cache successful diffs only; an err payload is usually a transient
-        // git error (lock contention, repo busy) we don't want to pin.
-        if (code == 0 && !string.IsNullOrEmpty(output))
-        {
-            StoreShaRangeCached(cacheKey, diff);
-        }
-        return diff;
-    }
-
-    private static bool IsLikelyShaOrRef(string s)
-    {
-        // Accept hex SHAs (full or short) and a small set of git refs.
-        // We never accept anything containing whitespace, slashes, or
-        // shell metacharacters - the SHA flows into a git argument list,
-        // and we want defence in depth even though RunGit doesn't shell.
-        if (string.IsNullOrEmpty(s)) return false;
-        foreach (var c in s)
-        {
-            if (!(char.IsLetterOrDigit(c) || c == '_' || c == '-' || c == '.' || c == '^')) return false;
-        }
-        return true;
-    }
-
     private static bool IsRetryablePushStatus(string status)
         => !string.Equals(status, "cancelled", StringComparison.OrdinalIgnoreCase)
            && !string.Equals(status, "invalid-sha", StringComparison.OrdinalIgnoreCase)
@@ -8931,740 +6064,6 @@ public partial class GitService
            && !string.Equals(status, "missing-sha", StringComparison.OrdinalIgnoreCase)
            && !string.Equals(status, "repo-missing", StringComparison.OrdinalIgnoreCase)
            && !string.Equals(status, "already-remote", StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>
-    /// The <c>--</c> terminator that tells <c>rev-list</c>, <c>log</c> and
-    /// <c>diff</c> that every preceding argument is a revision. Without it git
-    /// disambiguates each revision argument against the working tree
-    /// (<c>verify_non_filename</c> -> <c>lstat</c> of the literal argument,
-    /// relative to the checkout). On Windows that stat fails with
-    /// <c>ENAMETOOLONG</c> instead of <c>ENOENT</c> once checkout path plus
-    /// argument exceed MAX_PATH, and git dies with
-    /// <c>fatal: failed to stat '&lt;sha&gt;..&lt;ref&gt;': Filename too long</c> -
-    /// a valid revision range reported as exit 128. Long runner refs
-    /// (<c>runner/&lt;host&gt;/&lt;key&gt;-collision-&lt;sha&gt;-&lt;sha&gt;</c>,
-    /// immutable result envelopes) combined with a 40-character SHA cross
-    /// that limit on ordinary checkout depths, which emptied AGT-2220's review
-    /// subject. Append this to every revision-argument spawn whose refs can be
-    /// long; it is a no-op for git on every platform otherwise.
-    /// </summary>
-    private const string RevisionsOnly = "--";
-
-    /// <summary>
-    /// True when <paramref name="s"/> is a safe local branch name. Like
-    /// <see cref="IsLikelyShaOrRef"/> but additionally allows the slash that
-    /// namespaced branches need (e.g. <c>task/42</c>, <c>develop</c>). Still
-    /// rejects whitespace and shell metacharacters, a leading dash (so the
-    /// name can't be read as a flag), and git's invalid sequences
-    /// (<c>..</c>, leading/trailing slash, trailing <c>.lock</c>). The value
-    /// flows into a git argument list, not a shell, so this is defence in
-    /// depth rather than the only guard.
-    /// </summary>
-    private static bool IsLikelyBranchName(string s)
-    {
-        if (string.IsNullOrWhiteSpace(s)) return false;
-        if (s[0] == '-' || s[0] == '/' || s[^1] == '/') return false;
-        if (s.Contains("..", StringComparison.Ordinal)) return false;
-        if (s.EndsWith(".lock", StringComparison.Ordinal)) return false;
-        foreach (var c in s)
-        {
-            if (!(char.IsLetterOrDigit(c) || c == '_' || c == '-' || c == '.' || c == '/')) return false;
-        }
-        return true;
-    }
-
-    /// <summary>
-    /// True when <paramref name="s"/> is a safe fully-qualified ref namespace or
-    /// ref (e.g. <c>refs/heads/task</c>, <c>refs/remotes/origin/task</c>,
-    /// <c>refs/backups/2026-07-09</c>). Like <see cref="IsLikelyBranchName"/> it
-    /// allows the slashes a ref path needs while rejecting whitespace, shell
-    /// metacharacters, a leading dash (so the value can't be read as a flag), and
-    /// git's invalid <c>..</c> / <c>.lock</c> sequences. Defence in depth: the
-    /// value flows into a git argument list, not a shell.
-    /// </summary>
-    private static bool IsLikelyRefPattern(string s)
-    {
-        if (string.IsNullOrWhiteSpace(s)) return false;
-        if (s[0] == '-' || s[0] == '/' || s[^1] == '/') return false;
-        if (s.Contains("..", StringComparison.Ordinal)) return false;
-        if (s.EndsWith(".lock", StringComparison.Ordinal)) return false;
-        foreach (var c in s)
-        {
-            if (!(char.IsLetterOrDigit(c) || c == '_' || c == '-' || c == '.' || c == '/')) return false;
-        }
-        return true;
-    }
-
-    /// <summary>
-    /// True when the repository at <paramref name="repoRoot"/> names an
-    /// <c>origin</c> remote. Without one the local integration branch is the
-    /// whole published state: nothing can ever be pushed.
-    /// </summary>
-    public bool HasOriginRemote(string repoRoot)
-        => !string.IsNullOrWhiteSpace(repoRoot) && Directory.Exists(repoRoot) && HasRemote(repoRoot, "origin");
-
-    private static bool HasRemote(string repoRoot, string remote)
-    {
-        if (GitRefFiles.DefinesRemote(repoRoot, remote) == true) return true;
-        var (remotesOut, _, remotesCode) = RunGitArgs(repoRoot, "remote");
-        if (remotesCode != 0 || string.IsNullOrWhiteSpace(remotesOut)) return false;
-        return remotesOut
-            .Replace("\r\n", "\n")
-            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Contains(remote, StringComparer.Ordinal);
-    }
-
-    /// <summary>
-    /// Lists commits whose author date falls in the half-open interval
-    /// <c>[fromUtc, toUtc)</c>. Used by the per-run commit lookup so the
-    /// protocol-pane run timeline can show the software-side change set
-    /// for each run. Returns an empty list when the path is not a repo
-    /// or git is missing - callers should treat empty as "no commits in
-    /// this window", not a hard failure.
-    ///
-    /// <para>
-    /// The matching window is the run's wall-clock duration, not its
-    /// commit count: the agent may have authored a commit a few seconds
-    /// before <c>StartedAt</c> if the runner spawned the CLI before the
-    /// session-event line landed. We add a small buffer on each side
-    /// (<paramref name="paddingSeconds"/>) so a normal sequential run
-    /// captures its commits even when the wall-clock boundary slipped.
-    /// </para>
-    /// </summary>
-    public List<GitCommitInfo> GetCommitsBetween(
-        string jobId,
-        string? watchPath,
-        DateTime fromUtc,
-        DateTime toUtc,
-        int paddingSeconds = 5)
-    {
-        var configured = ResolveRepoRoot(jobId, watchPath);
-        if (configured == null) return [];
-        var root = ResolveGitToplevel(configured);
-        if (root == null) return [];
-
-        if (toUtc < fromUtc) (fromUtc, toUtc) = (toUtc, fromUtc);
-        var fromIso = fromUtc.AddSeconds(-paddingSeconds).ToString("yyyy-MM-ddTHH:mm:ssZ");
-        var toIso   = toUtc.AddSeconds(paddingSeconds).ToString("yyyy-MM-ddTHH:mm:ssZ");
-
-        // Single git invocation, machine-parseable. Records are separated
-        // by ASCII Record Separator (0x1E); fields by Unit Separator (0x1F).
-        // --shortstat is appended on its own line after the format string.
-        const char US = '';
-        var fmt = "%H%x1f%h%x1f%aI%x1f%aN%x1f%s";
-        var args = $"log --no-merges --since=\"{fromIso}\" --until=\"{toIso}\" --shortstat --pretty=format:\"{fmt}\"";
-        var (output, _, code) = RunGit(root, args);
-        if (code != 0 || string.IsNullOrWhiteSpace(output)) return [];
-
-        var list = new List<GitCommitInfo>();
-        // Records emitted by --pretty=format: are separated by newlines;
-        // when --shortstat is on, each record ends with a blank line then
-        // " N files changed, +X insertions(+), -Y deletions(-)".
-        var raw = output.Replace("\r\n", "\n");
-        var blocks = raw.Split("\n\n", StringSplitOptions.None);
-        foreach (var block in blocks)
-        {
-            if (string.IsNullOrWhiteSpace(block)) continue;
-            var blockLines = block.Split('\n');
-            // First non-empty line is the format record; subsequent lines
-            // (if any) are the shortstat. Some commits with no file
-            // changes (rare with --no-merges) won't have a shortstat line.
-            string? recordLine = null;
-            string? shortstatLine = null;
-            foreach (var l in blockLines)
-            {
-                if (string.IsNullOrWhiteSpace(l)) continue;
-                if (recordLine == null) recordLine = l;
-                else { shortstatLine = l.Trim(); break; }
-            }
-            if (recordLine == null) continue;
-            var parts = recordLine.Split(US);
-            if (parts.Length < 5) continue;
-            if (!DateTime.TryParse(parts[2], System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var ts))
-                continue;
-            var (files, added, removed) = ParseShortstat(shortstatLine);
-            list.Add(new GitCommitInfo(
-                Sha: parts[0],
-                ShortSha: parts[1],
-                AuthorDateUtc: DateTime.SpecifyKind(ts, DateTimeKind.Utc),
-                Author: parts[3],
-                Subject: parts[4],
-                FilesChanged: files,
-                Added: added,
-                Removed: removed));
-        }
-        return list;
-    }
-
-    /// <summary>
-    /// Per-file commit history (newest first) for a path relative to the
-    /// repository root. Backs the wiki "history / provenance" panel: which
-    /// commit (and thus which agent run) touched a document, when, and the
-    /// commit subject as the "why". <c>--follow</c> keeps a renamed document's
-    /// lineage intact. Returns an empty list when the repo or path can't be
-    /// resolved, mirroring the other read-only git lookups on this service.
-    /// </summary>
-    public List<GitCommitInfo> GetFileHistory(string repoRoot, string repoRelPath, int limit = 50, string? atRef = null)
-    {
-        if (string.IsNullOrWhiteSpace(repoRoot) || string.IsNullOrWhiteSpace(repoRelPath)) return [];
-        var root = ResolveGitToplevel(repoRoot) ?? repoRoot;
-        if (!Directory.Exists(root)) return [];
-        if (limit <= 0) limit = 50;
-
-        // Fields separated by Unit Separator (0x1F) so a commit subject with
-        // any printable char round-trips. --follow needs exactly one pathspec
-        // after `--`; args are passed verbatim so a path with spaces survives.
-        const string fmt = "%H%x1f%h%x1f%aI%x1f%aN%x1f%s";
-        var args = new List<string> {
-            "log", "--no-merges", $"--max-count={limit}", "--follow",
-            "--shortstat", $"--pretty=format:{fmt}"
-        };
-        if (!string.IsNullOrWhiteSpace(atRef)) args.Add(atRef);
-        args.Add("--");
-        args.Add(repoRelPath.Replace('\\', '/'));
-        var (output, _, code) = RunGitArgs(root, args.ToArray());
-        if (code != 0 || string.IsNullOrWhiteSpace(output)) return [];
-        return ParseLogBlocks(output);
-    }
-
-    /// <summary>
-    /// Walks the commit history under <paramref name="repoRelDir"/> and returns
-    /// the most-recent commit that touched each distinct file, newest first.
-    /// Backs the wiki dashboard's "recent edits" surface: which page changed
-    /// last, by whom (git author), and when. One entry per path; a file that
-    /// appears in several commits is reported only at its newest one. The walk
-    /// is bounded by <paramref name="commitScan"/> (how many commits to read)
-    /// and the result by <paramref name="limit"/> (how many distinct files to
-    /// return). Returns an empty list when the repo or directory can't be
-    /// resolved, mirroring the other read-only git lookups on this service.
-    /// </summary>
-    public List<GitRecentFileEdit> GetRecentEditsUnderPath(
-        string repoRoot, string repoRelDir, int limit = 20, int commitScan = 200, string? atRef = null)
-    {
-        if (string.IsNullOrWhiteSpace(repoRoot)) return [];
-        var root = ResolveGitToplevel(repoRoot) ?? repoRoot;
-        if (!Directory.Exists(root)) return [];
-        if (limit <= 0) limit = 20;
-        if (commitScan <= 0) commitScan = 200;
-        var fixedKey = !string.IsNullOrWhiteSpace(atRef) && LooksLikeImmutableSha(atRef)
-            ? string.Join(CacheKeySep, "wiki-recent-ref", root, atRef, repoRelDir, limit, commitScan)
-            : null;
-        if (fixedKey != null && TryGetShaRangeCached<List<GitRecentFileEdit>>(fixedKey, out var fixedHit))
-            return fixedHit;
-
-        // Records are separated by Record Separator (0x1E); fields inside the
-        // header line by Unit Separator (0x1F). --name-only lists each changed
-        // path on its own line after the header. Because git log is newest
-        // first, the first time we see a path is its most-recent commit.
-        const string fmt = "%x1e%H%x1f%h%x1f%aI%x1f%aN%x1f%s";
-        var pathspec = string.IsNullOrWhiteSpace(repoRelDir) ? "." : repoRelDir.Replace('\\', '/');
-        var args = new List<string> {
-            "log", "--no-merges", $"--max-count={commitScan}",
-            "--name-only", $"--pretty=format:{fmt}"
-        };
-        if (!string.IsNullOrWhiteSpace(atRef)) args.Add(atRef);
-        args.Add("--");
-        args.Add(pathspec);
-        var (output, _, code) = RunGitArgs(root, args.ToArray());
-        if (code != 0 || string.IsNullOrWhiteSpace(output)) return [];
-        var result = ParseRecentEdits(output, limit);
-        if (fixedKey != null) StoreShaRangeCached(fixedKey, result);
-        return result;
-    }
-
-    /// <summary>
-    /// Most-recent commit metadata for every tracked file below
-    /// <paramref name="repoRelDir"/>, cached by repository HEAD. This is the
-    /// complete variant of <see cref="GetRecentEditsUnderPath"/> used by wiki
-    /// folder listings: one batch <c>git log --name-only</c> walk supplies all
-    /// page dates, and subsequent folder requests reuse the same result while
-    /// HEAD is unchanged. It deliberately has no commit-count cap because an
-    /// old page may have last changed before the dashboard feed's bounded
-    /// recent-history window.
-    /// </summary>
-    public List<GitRecentFileEdit> GetLatestFileEditsUnderPathCached(
-        string repoRoot, string repoRelDir)
-    {
-        if (string.IsNullOrWhiteSpace(repoRoot)) return [];
-        var root = ResolveGitToplevel(repoRoot) ?? repoRoot;
-        var pathspec = string.IsNullOrWhiteSpace(repoRelDir)
-            ? "."
-            : repoRelDir.Replace('\\', '/');
-        var key = string.Join(CacheKeySep, "wiki-file-dates", root, pathspec);
-        return MemoizeByHead(root, key,
-            () => GetRecentEditsUnderPath(root, pathspec, int.MaxValue, int.MaxValue));
-    }
-
-    /// <summary>First additions below a path, collected in one history walk and cached by revision.</summary>
-    public IReadOnlyDictionary<string, DateTime> GetFirstFileAdditionsUnderPathCached(
-        string repoRoot, string repoRelDir, string? revision = null)
-    {
-        if (string.IsNullOrWhiteSpace(repoRoot)) return new Dictionary<string, DateTime>();
-        if (revision != null && (revision.Length != 40 || !revision.All(Uri.IsHexDigit)))
-            return new Dictionary<string, DateTime>();
-        var root = ResolveGitToplevel(repoRoot) ?? repoRoot;
-        var pathspec = string.IsNullOrWhiteSpace(repoRelDir) ? "." : repoRelDir.Replace('\\', '/');
-        var key = string.Join(CacheKeySep, "wiki-file-additions", root, revision ?? "HEAD", pathspec);
-        return MemoizeByHead(root, key, () =>
-        {
-            var (output, _, code) = RunGitArgs(root, "log", revision ?? "HEAD", "--no-renames", "--diff-filter=A", "--name-only",
-                "--pretty=format:%x1e%aI", "--", pathspec);
-            return code == 0 ? ParseFirstFileAdditions(output) : new Dictionary<string, DateTime>();
-        });
-    }
-
-    internal static Dictionary<string, DateTime> ParseFirstFileAdditions(string output)
-    {
-        var dates = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
-        foreach (var record in output.Replace("\r\n", "\n").Split('\x1e', StringSplitOptions.RemoveEmptyEntries))
-        {
-            var lines = record.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-            if (lines.Length < 2 || !DateTime.TryParse(lines[0].Trim(),
-                    System.Globalization.CultureInfo.InvariantCulture,
-                    System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
-                    out var date)) continue;
-            foreach (var path in lines.Skip(1))
-            {
-                var normalized = path.Trim();
-                if (normalized.EndsWith("/workbench.json", StringComparison.OrdinalIgnoreCase))
-                    dates[normalized] = DateTime.SpecifyKind(date, DateTimeKind.Utc);
-            }
-        }
-        return dates;
-    }
-
-    /// <summary>
-    /// Author dates (UTC, newest first) of up to <paramref name="maxCommits"/>
-    /// non-merge commits that touched any of <paramref name="repoRelPaths"/>.
-    /// Backs the wiki Pulse drift-grading heuristic (PULSE-1): how many code
-    /// commits have landed under the code roots since a knowledge page was last
-    /// refreshed. A single <c>git log</c> spawn that reads only the author date
-    /// (no diff / name walk) so it stays cheap even with the cap. Returns an
-    /// empty list when the repo or paths can't be resolved, mirroring the other
-    /// read-only git lookups on this service.
-    /// </summary>
-    public List<DateTime> GetCommitAuthorDatesUnderPaths(
-        string repoRoot, IReadOnlyCollection<string> repoRelPaths, int maxCommits = 500)
-    {
-        if (string.IsNullOrWhiteSpace(repoRoot) || repoRelPaths == null || repoRelPaths.Count == 0) return [];
-        var root = ResolveGitToplevel(repoRoot) ?? repoRoot;
-        if (!Directory.Exists(root)) return [];
-        if (maxCommits <= 0) maxCommits = 500;
-
-        var args = new List<string> { "log", "--no-merges", $"--max-count={maxCommits}", "--pretty=format:%aI", "--" };
-        foreach (var p in repoRelPaths)
-            if (!string.IsNullOrWhiteSpace(p)) args.Add(p.Replace('\\', '/'));
-        if (args[^1] == "--") return []; // no usable pathspec survived
-
-        var (output, _, code) = RunGitArgs(root, args.ToArray());
-        if (code != 0 || string.IsNullOrWhiteSpace(output)) return [];
-
-        var list = new List<DateTime>();
-        foreach (var line in output.Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (DateTime.TryParse(line.Trim(), System.Globalization.CultureInfo.InvariantCulture,
-                System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
-                out var ts))
-                list.Add(DateTime.SpecifyKind(ts, DateTimeKind.Utc));
-        }
-        return list;
-    }
-
-    /// <summary>
-    /// Parses <c>git log --name-only --pretty=format:&lt;RS&gt;%H&lt;US&gt;...</c>
-    /// output (see <see cref="GetRecentEditsUnderPath"/>) into per-file
-    /// most-recent-commit records. Split out for unit testing.
-    /// </summary>
-    internal static List<GitRecentFileEdit> ParseRecentEdits(string output, int limit)
-    {
-        const char RS = '\x1e';
-        const char US = '\x1f';
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var list = new List<GitRecentFileEdit>();
-        var raw = output.Replace("\r\n", "\n");
-        foreach (var record in raw.Split(RS, StringSplitOptions.RemoveEmptyEntries))
-        {
-            var lines = record.Split('\n');
-            if (lines.Length == 0) continue;
-            var header = lines[0];
-            var parts = header.Split(US);
-            if (parts.Length < 5) continue;
-            if (!DateTime.TryParse(parts[2], System.Globalization.CultureInfo.InvariantCulture,
-                    System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
-                    out var ts))
-                continue;
-            var when = DateTime.SpecifyKind(ts, DateTimeKind.Utc);
-            for (var i = 1; i < lines.Length; i++)
-            {
-                var path = lines[i].Trim();
-                if (string.IsNullOrEmpty(path)) continue;
-                if (!seen.Add(path)) continue;
-                list.Add(new GitRecentFileEdit(
-                    RepoRelPath: path,
-                    Sha: parts[0],
-                    ShortSha: parts[1],
-                    AuthorDateUtc: when,
-                    Author: parts[3],
-                    Subject: parts[4]));
-                if (list.Count >= limit) return list;
-            }
-        }
-        return list;
-    }
-
-    /// <summary>
-    /// Parses <c>git log --shortstat --pretty=format:%H&lt;US&gt;...</c> output
-    /// into <see cref="GitCommitInfo"/> records. Records are newline-separated;
-    /// when --shortstat is on each record is followed by a blank line then the
-    /// " N files changed, +X / -Y" summary. Fields inside a record use the
-    /// Unit Separator (0x1F).
-    /// </summary>
-    private static List<GitCommitInfo> ParseLogBlocks(string output)
-    {
-        const char US = '';
-        var list = new List<GitCommitInfo>();
-        var raw = output.Replace("\r\n", "\n");
-        var blocks = raw.Split("\n\n", StringSplitOptions.None);
-        foreach (var block in blocks)
-        {
-            if (string.IsNullOrWhiteSpace(block)) continue;
-            var blockLines = block.Split('\n');
-            string? recordLine = null;
-            string? shortstatLine = null;
-            foreach (var l in blockLines)
-            {
-                if (string.IsNullOrWhiteSpace(l)) continue;
-                if (recordLine == null) recordLine = l;
-                else { shortstatLine = l.Trim(); break; }
-            }
-            if (recordLine == null) continue;
-            var parts = recordLine.Split(US);
-            if (parts.Length < 5) continue;
-            if (!DateTime.TryParse(parts[2], System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var ts))
-                continue;
-            var (files, added, removed) = ParseShortstat(shortstatLine);
-            list.Add(new GitCommitInfo(
-                Sha: parts[0],
-                ShortSha: parts[1],
-                AuthorDateUtc: DateTime.SpecifyKind(ts, DateTimeKind.Utc),
-                Author: parts[3],
-                Subject: parts[4],
-                FilesChanged: files,
-                Added: added,
-                Removed: removed));
-        }
-        return list;
-    }
-
-    /// <summary>
-    /// Best-effort model/agent attribution for the most recent commit that
-    /// touched <paramref name="repoRelPath"/>, read from the commit's
-    /// <c>Co-authored-by</c> trailer (managed runs stamp the model there). The
-    /// address is stripped so the wiki provenance line shows just the model
-    /// name. Returns null for a hand-authored commit with no such trailer.
-    /// </summary>
-    public string? GetLatestModelForPath(string repoRoot, string repoRelPath, string? atRef = null)
-    {
-        if (string.IsNullOrWhiteSpace(repoRoot) || string.IsNullOrWhiteSpace(repoRelPath)) return null;
-        var root = ResolveGitToplevel(repoRoot) ?? repoRoot;
-        if (!Directory.Exists(root)) return null;
-
-        var args = new List<string> {
-            "log", "--no-merges", "--max-count=1",
-            "--pretty=format:%(trailers:key=Co-authored-by,valueonly,separator=%x1f)"
-        };
-        if (!string.IsNullOrWhiteSpace(atRef)) args.Add(atRef);
-        args.Add("--");
-        args.Add(repoRelPath.Replace('\\', '/'));
-        var (output, _, code) = RunGitArgs(root, args.ToArray());
-        if (code != 0 || string.IsNullOrWhiteSpace(output)) return null;
-        // AGT-4784: the project's human co-author is a person, not the model.
-        return ParseModelTrailer(output, CommitCoAuthorFor(root)?.Email);
-    }
-
-    /// <summary>
-    /// Extracts a display model name from a <c>Co-authored-by</c> trailer
-    /// value-list ("Name &lt;email&gt;", possibly several, US-separated). Takes
-    /// the first non-empty entry and strips the address. An entry with
-    /// <paramref name="humanCoAuthorEmail"/> is skipped. Split out for tests.
-    /// </summary>
-    internal static string? ParseModelTrailer(string trailerOutput, string? humanCoAuthorEmail = null)
-    {
-        if (string.IsNullOrWhiteSpace(trailerOutput)) return null;
-        var first = trailerOutput
-            .Replace("\r", "")
-            .Split('\n', '\x1f')
-            .FirstOrDefault(s => !string.IsNullOrWhiteSpace(s)
-                && (humanCoAuthorEmail is null
-                    || !s.Contains($"<{humanCoAuthorEmail}>", StringComparison.OrdinalIgnoreCase)));
-        if (string.IsNullOrWhiteSpace(first)) return null;
-        var lt = first.IndexOf('<');
-        var name = (lt > 0 ? first[..lt] : first).Trim();
-        return string.IsNullOrWhiteSpace(name) ? null : name;
-    }
-
-    // -------- Wiki file operations (content at a revision + commit-backed CRUD) --------
-
-    /// <summary>
-    /// Reads a file's content as it existed at <paramref name="sha"/> via
-    /// <c>git show &lt;sha&gt;:&lt;path&gt;</c>. Backs the wiki "view old revision"
-    /// action. The SHA is validated through <see cref="IsLikelyShaOrRef"/> first
-    /// so a crafted ref can't smuggle shell-meaningful input; the path is
-    /// forward-slashed for git's object syntax. Returns null when the repo, sha,
-    /// or path can't be resolved.
-    /// </summary>
-    public string? GetFileAtCommit(string repoRoot, string sha, string repoRelPath)
-    {
-        if (string.IsNullOrWhiteSpace(repoRoot) || string.IsNullOrWhiteSpace(repoRelPath)) return null;
-        if (string.IsNullOrWhiteSpace(sha) || !IsLikelyShaOrRef(sha)) return null;
-        var root = ResolveGitToplevel(repoRoot) ?? repoRoot;
-        if (!Directory.Exists(root)) return null;
-
-        var (output, _, code) = RunGitArgs(root, "show", $"{sha}:{repoRelPath.Replace('\\', '/')}");
-        return code == 0 ? output : null;
-    }
-
-    /// <summary>
-    /// True when <paramref name="repoRelPath"/> names a tracked file at
-    /// <paramref name="sha"/>; false when it does not or cannot be read. Uses
-    /// <c>git cat-file -e</c>, so a large file is never loaded.
-    /// </summary>
-    public bool FileExistsAtCommit(string repoRoot, string sha, string repoRelPath)
-    {
-        if (string.IsNullOrWhiteSpace(repoRoot) || string.IsNullOrWhiteSpace(repoRelPath)) return false;
-        if (string.IsNullOrWhiteSpace(sha) || !IsLikelyShaOrRef(sha) || sha.StartsWith('-')) return false;
-        var root = ResolveGitToplevel(repoRoot) ?? repoRoot;
-        if (!Directory.Exists(root)) return false;
-
-        var (_, _, code) = RunGitArgs(root, "cat-file", "-e", $"{sha}:{repoRelPath.Replace('\\', '/')}");
-        return code == 0;
-    }
-
-    /// <summary>
-    /// BD-1: the commits reachable from <paramref name="tip"/> but not from
-    /// <paramref name="exclusiveBase"/>, newest first and at most
-    /// <paramref name="maxCount"/>. A release uses them to find the cards it
-    /// adds. Empty when a revision is invalid or unknown.
-    /// </summary>
-    public IReadOnlyList<string> ListRevisions(string repoRoot, string tip, string? exclusiveBase, int maxCount)
-    {
-        if (string.IsNullOrWhiteSpace(repoRoot) || string.IsNullOrWhiteSpace(tip) || !IsLikelyShaOrRef(tip)
-            || tip.StartsWith('-')) return [];
-        if (exclusiveBase is not null && (!IsLikelyShaOrRef(exclusiveBase) || exclusiveBase.StartsWith('-'))) return [];
-        var root = ResolveGitToplevel(repoRoot) ?? repoRoot;
-        if (!Directory.Exists(root)) return [];
-        var arguments = new List<string> { "rev-list", $"--max-count={Math.Max(1, maxCount)}", tip };
-        if (exclusiveBase is not null) arguments.Add("^" + exclusiveBase);
-        arguments.Add(RevisionsOnly);
-        var (output, _, code) = RunGitArgs(root, [.. arguments]);
-        return code == 0
-            ? output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            : [];
-    }
-
-    /// <summary>
-    /// BD-2: commit, tree and message of each commit reachable from
-    /// <paramref name="tip"/> but not from <paramref name="exclusiveBase"/>,
-    /// newest first. The tree identifies the same content after a rebase or
-    /// squash; the message keeps any card key the rewrite retained. Both
-    /// revisions may be a SHA or a branch such as <c>origin/develop</c>.
-    /// Empty when a revision is invalid or unknown.
-    /// </summary>
-    public IReadOnlyList<RevisionDetail> ListRevisionDetails(string repoRoot, string tip, string? exclusiveBase,
-        int maxCount, bool includeMessages = true)
-    {
-        if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot) || !IsLikelyBranchName(tip)
-            || exclusiveBase is not null && !IsLikelyBranchName(exclusiveBase)) return [];
-        var format = includeMessages ? "--format=%H%x1f%T%x1f%B%x1e" : "--format=%H%x1f%T%x1e";
-        var arguments = new List<string> { "log", $"--max-count={Math.Max(1, maxCount)}", format, tip };
-        if (exclusiveBase is not null) arguments.Add("^" + exclusiveBase);
-        arguments.Add(RevisionsOnly);
-        var (output, _, code) = RunGitArgs(repoRoot, [.. arguments]);
-        if (code != 0) return [];
-        return output.Split('\x1e', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(entry => entry.Split('\x1f', 3))
-            .Where(fields => fields.Length >= 2)
-            .Select(fields => new RevisionDetail(fields[0], fields[1], fields.Length > 2 ? fields[2] : ""))
-            .ToArray();
-    }
-
-    /// <summary>
-    /// AGT-3879: commit, parents (first parent first) and message of each
-    /// commit reachable from <paramref name="tip"/> but not from
-    /// <paramref name="exclusiveBase"/>, newest first. The instance deploy view
-    /// walks the first-parent chain of a deploy range with them. Empty when a
-    /// revision is invalid or unknown.
-    /// </summary>
-    public IReadOnlyList<AgentStudio.Deploy.RangeCommit> ListRangeCommits(string repoRoot, string tip,
-        string? exclusiveBase, int maxCount)
-    {
-        if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot) || !IsLikelyBranchName(tip)
-            || exclusiveBase is not null && !IsLikelyBranchName(exclusiveBase)) return [];
-        var arguments = new List<string> { "log", $"--max-count={Math.Max(1, maxCount)}", "--format=%H%x1f%P%x1f%B%x1e", tip };
-        if (exclusiveBase is not null) arguments.Add("^" + exclusiveBase);
-        arguments.Add(RevisionsOnly);
-        var (output, _, code) = RunGitArgs(repoRoot, [.. arguments]);
-        if (code != 0) return [];
-        return output.Split('\x1e', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(entry => entry.Split('\x1f', 3))
-            .Where(fields => fields.Length >= 2)
-            .Select(fields => new AgentStudio.Deploy.RangeCommit(fields[0],
-                fields[1].Split(' ', StringSplitOptions.RemoveEmptyEntries), fields.Length > 2 ? fields[2] : ""))
-            .ToArray();
-    }
-
-    /// <summary>
-    /// BD-1: whether <paramref name="ancestor"/> is an ancestor of
-    /// <paramref name="descendant"/>, or null when git cannot answer. Unlike
-    /// <see cref="IsAncestor"/>, only exit code 1 of
-    /// <c>merge-base --is-ancestor</c> reads as "not an ancestor"; an unknown
-    /// commit, a git error, a timeout or an exhausted process budget is null,
-    /// so a release order check can refuse instead of failing open.
-    /// </summary>
-    public bool? TryIsAncestor(string repoRoot, string ancestor, string descendant)
-    {
-        if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot)) return null;
-        if (!IsLikelyBranchName(ancestor) || !IsLikelyBranchName(descendant)) return null;
-        var (_, _, code) = RunGitArgs(repoRoot, "merge-base", "--is-ancestor", ancestor, descendant);
-        return code switch { 0 => true, 1 => false, _ => null };
-    }
-
-    /// <summary>
-    /// BD-1: repository-relative paths of the files (blobs) directly inside
-    /// <paramref name="directory"/> at <paramref name="sha"/>. A release reads
-    /// its environment declarations this way, at the release commit. The
-    /// listing is NUL-separated, so git neither quotes nor escapes a path.
-    /// Empty when the directory does not exist there; null when the commit
-    /// cannot be read.
-    /// </summary>
-    public IReadOnlyList<string>? ListFilesAtCommit(string repoRoot, string sha, string directory)
-    {
-        if (string.IsNullOrWhiteSpace(repoRoot) || string.IsNullOrWhiteSpace(sha) || !IsLikelyShaOrRef(sha)
-            || sha.StartsWith('-') || string.IsNullOrWhiteSpace(directory)) return null;
-        var root = ResolveGitToplevel(repoRoot) ?? repoRoot;
-        if (!Directory.Exists(root)) return null;
-        var (output, _, code) = RunGitArgs(root, "ls-tree", "-z", sha, RevisionsOnly,
-            directory.Replace('\\', '/').TrimEnd('/') + "/");
-        if (code != 0) return null;
-        // Each entry is "<mode> <type> <object>\t<path>".
-        return output.Split('\0', StringSplitOptions.RemoveEmptyEntries)
-            .Select(entry => entry.Split('\t', 2))
-            .Where(parts => parts.Length == 2 && parts[0].Split(' ') is [_, "blob", _])
-            .Select(parts => parts[1])
-            .ToArray();
-    }
-
-    /// <summary>
-    /// Writes the uncompressed <c>git archive</c> of a full commit SHA to
-    /// <paramref name="outputFile"/>, limited to <paramref name="path"/> when
-    /// given. An integration release packs the gated tree this way. False when
-    /// git cannot read the commit or the path.
-    /// </summary>
-    public bool ArchiveCommit(string repoRoot, string sha, string? path, string outputFile)
-    {
-        if (string.IsNullOrWhiteSpace(repoRoot) || !Regex.IsMatch(sha, @"\A[0-9a-f]{40}\z")
-            || path is not null && !Regex.IsMatch(path,
-                AgentStudio.TaskServer.Contracts.ProjectDeploymentVocabulary.ArtifactPathPattern)) return false;
-        var root = ResolveGitToplevel(repoRoot) ?? repoRoot;
-        if (!Directory.Exists(root)) return false;
-        string[] args = path is null or "."
-            ? ["archive", "--format=tar", "-o", outputFile, sha]
-            : ["archive", "--format=tar", "-o", outputFile, sha, path];
-        var (_, _, code) = RunGitArgs(root, args);
-        return code == 0 && File.Exists(outputFile);
-    }
-
-    /// <summary>
-    /// Reads one tracked file from the first parent of a validated commit. The
-    /// Dossier maintenance gate uses this as the immutable baseline for proving
-    /// that a delivery only appended inside its bounded implementation log.
-    /// </summary>
-    public string? GetFileAtParentOfCommit(string repoRoot, string sha, string repoRelPath)
-    {
-        if (string.IsNullOrWhiteSpace(repoRoot) || string.IsNullOrWhiteSpace(repoRelPath)) return null;
-        if (string.IsNullOrWhiteSpace(sha) || !IsLikelyShaOrRef(sha)) return null;
-        var root = ResolveGitToplevel(repoRoot) ?? repoRoot;
-        if (!Directory.Exists(root)) return null;
-
-        var (output, _, code) = RunGitArgs(
-            root,
-            "show",
-            $"{sha}^:{repoRelPath.Replace('\\', '/')}");
-        return code == 0 ? output : null;
-    }
-
-    // ---- HEAD-cached wiki git reads (AGT-2013) ----
-    //
-    // The wiki dashboard + per-doc panels re-ask for the same recent-edits walk
-    // and file history on every navigation. These wrap the raw reads above in the
-    // HEAD-keyed memo so a warm (HEAD-unchanged) request serves them from memory
-    // with at most one `rev-parse HEAD` spawn instead of a fresh multi-hundred-ms
-    // `git log`. See <see cref="MemoizeByHead{T}"/>.
-
-    private const char CacheKeySep = '';
-
-    /// <summary>
-    /// The per-doc git provenance the wiki history panel needs: the file's commit
-    /// history (newest first) and the model that last touched it. Both raw reads
-    /// are folded into one HEAD-keyed memo entry so a warm history open costs zero
-    /// git spawns beyond the shared HEAD probe, instead of the two `git log`
-    /// spawns (history + trailer) it used to make on every open.
-    /// </summary>
-    public WikiDocGitInfo GetWikiDocGitInfoCached(string repoRoot, string repoRelPath, int limit = 50, string? atCommit = null)
-    {
-        var root = ResolveGitToplevel(repoRoot) ?? repoRoot;
-        var key = string.Join(CacheKeySep, "wiki-hist", root, repoRelPath, limit, atCommit ?? "HEAD");
-        if (!string.IsNullOrWhiteSpace(atCommit) && LooksLikeImmutableSha(atCommit))
-        {
-            if (TryGetShaRangeCached<WikiDocGitInfo>(key, out var fixedHit)) return fixedHit;
-            var fixedValue = new WikiDocGitInfo(
-                GetFileHistory(root, repoRelPath, limit, atCommit),
-                GetLatestModelForPath(root, repoRelPath, atCommit));
-            StoreShaRangeCached(key, fixedValue);
-            return fixedValue;
-        }
-        return MemoizeByHead(root, key, () => new WikiDocGitInfo(
-            GetFileHistory(root, repoRelPath, limit),
-            GetLatestModelForPath(root, repoRelPath)));
-    }
-
-    /// <summary>
-    /// HEAD-independent cached <see cref="GetFileAtCommit"/>: a file's bytes at a
-    /// concrete commit are content-addressed and never change, so the result is
-    /// cached permanently (bounded LRU, reusing the SHA-range cache) keyed by
-    /// (root, sha, path). Only caches when <paramref name="sha"/> is an immutable
-    /// object name (hex), never a symbolic ref like a branch that could move.
-    /// </summary>
-    public string? GetFileAtCommitCached(string repoRoot, string sha, string repoRelPath)
-    {
-        if (string.IsNullOrWhiteSpace(sha) || !IsLikelyShaOrRef(sha)) return null;
-        var root = ResolveGitToplevel(repoRoot) ?? repoRoot;
-        if (!LooksLikeImmutableSha(sha))
-            return GetFileAtCommit(root, sha, repoRelPath);
-
-        var key = string.Join(CacheKeySep, "wiki-rev", root, sha, repoRelPath.Replace('\\', '/'));
-        if (TryGetShaRangeCached<string>(key, out var cached)) return cached;
-        var content = GetFileAtCommit(root, sha, repoRelPath);
-        if (content != null) StoreShaRangeCached(key, content);
-        return content;
-    }
-
-    /// <summary>
-    /// True when <paramref name="sha"/> is a plain hex object name (a concrete,
-    /// immutable commit id), as opposed to a symbolic ref such as a branch or tag
-    /// whose target can move. Used to gate permanent caching of content-addressed
-    /// reads: an immutable sha is safe to cache forever; a movable ref is not.
-    /// </summary>
-    private static bool LooksLikeImmutableSha(string sha)
-    {
-        if (sha.Length is < 7 or > 40) return false;
-        foreach (var c in sha)
-        {
-            var isHex = c is >= '0' and <= '9' or >= 'a' and <= 'f' or >= 'A' and <= 'F';
-            if (!isHex) return false;
-        }
-        return true;
-    }
 
     /// <summary>
     /// Stages then commits the given repo-relative paths into the project repo.
@@ -9839,44 +6238,6 @@ public partial class GitService
     private static string NormalizeRel(string? rel) =>
         string.IsNullOrWhiteSpace(rel) ? "" : rel.Replace('\\', '/').Trim().TrimStart('/');
 
-    /// <summary>
-    /// Counts commits in the SHA range without deserialising any
-    /// metadata. Cheap enough for the per-job kanban aggregate path
-    /// (one process per non-trivial range). Returns 0 when the range is
-    /// empty, the SHAs are missing, or the repo is unavailable.
-    /// </summary>
-    public int CountCommitsInShaRange(string jobId, string? watchPath, string? beforeSha, string? afterSha)
-    {
-        if (string.IsNullOrWhiteSpace(beforeSha) || string.IsNullOrWhiteSpace(afterSha)) return 0;
-        if (string.Equals(beforeSha, afterSha, StringComparison.OrdinalIgnoreCase)) return 0;
-        if (!IsLikelyShaOrRef(beforeSha!) || !IsLikelyShaOrRef(afterSha!)) return 0;
-        var configured = ResolveRepoRoot(jobId, watchPath);
-        if (configured == null) return 0;
-        var root = ResolveGitToplevel(configured);
-        if (root == null) return 0;
-
-        var (output, _, code) = RunGit(root, $"rev-list --no-merges --count {beforeSha}..{afterSha}");
-        if (code != 0) return 0;
-        return int.TryParse(output.Trim(), out var n) ? n : 0;
-    }
-
-    private static (int Files, int Added, int Removed) ParseShortstat(string? line)
-    {
-        if (string.IsNullOrWhiteSpace(line)) return (0, 0, 0);
-        // Examples:
-        //   1 file changed, 4 insertions(+)
-        //   2 files changed, 12 insertions(+), 3 deletions(-)
-        //   1 file changed, 1 deletion(-)
-        int files = 0, added = 0, removed = 0;
-        var m1 = System.Text.RegularExpressions.Regex.Match(line, @"(\d+)\s+files?\s+changed");
-        if (m1.Success) int.TryParse(m1.Groups[1].Value, out files);
-        var m2 = System.Text.RegularExpressions.Regex.Match(line, @"(\d+)\s+insertions?\(\+\)");
-        if (m2.Success) int.TryParse(m2.Groups[1].Value, out added);
-        var m3 = System.Text.RegularExpressions.Regex.Match(line, @"(\d+)\s+deletions?\(-\)");
-        if (m3.Success) int.TryParse(m3.Groups[1].Value, out removed);
-        return (files, added, removed);
-    }
-
     public bool OpenInVsCode(string jobId, string? watchPath, out string? error)
     {
         error = null;
@@ -9981,132 +6342,51 @@ public partial class GitService
         return trimmed;
     }
 
-    /// <summary>
-    /// Resolves a configured project path to its git work-tree toplevel via
-    /// <c>git rev-parse --show-toplevel</c>. Returns the toplevel (which may
-    /// equal the input or be a parent directory) or null if the path is not
-    /// inside a git repository.
-    /// </summary>
-    /// <summary>The git toplevel of <paramref name="path"/>, or null when it is not a repository.</summary>
-    internal static string? ResolveToplevelOrNull(string path) => ResolveGitToplevel(path);
-
-    private static string? ResolveGitToplevel(string path)
-    {
-        if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)) return null;
-        if (_toplevelCache.TryGetValue(path, out var cachedRoot)) return cachedRoot;
-        if (GitRefFiles.WorkTreeRoot(path) is { } root) return _toplevelCache[path] = root;
-        var (output, _, code) = RunGit(path, "rev-parse --show-toplevel");
-        if (code != 0) return null;
-        var toplevel = output.Trim();
-        if (string.IsNullOrEmpty(toplevel)) return null;
-        var normalized = toplevel.Replace('/', Path.DirectorySeparatorChar);
-        _toplevelCache[path] = normalized;
-        return normalized;
-    }
-
-    private static string? ResolveConfiguredRepositoryPath(WatchPathEntry entry)
-    {
-        if (!string.IsNullOrWhiteSpace(entry.RepositoryPath)) return entry.RepositoryPath;
-        if (!string.IsNullOrWhiteSpace(entry.RootPath)) return entry.RootPath;
-        return null;
-    }
-
-    private static (string Out, string Err, int Code) RunGit(string cwd, string args, string? stdin = null)
-    {
-        var psi = new ProcessStartInfo
-        {
-            FileName = "git",
-            Arguments = args,
-            WorkingDirectory = cwd,
-            RedirectStandardInput = stdin != null,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
-
-        return RunGitProcess(psi, stdin);
-    }
+    // Process start, read-only environment, timeouts and cancellation are
+    // owned by GitCommandRunner (AGT-4853 slice git-command). These members
+    // keep the call sites of the facade unchanged.
+    private (string Out, string Err, int Code) RunGit(string cwd, string args, string? stdin = null)
+        => _commands.RunGit(cwd, args, stdin);
 
     /// <summary>
     /// Like <see cref="RunGit"/> but with <c>GIT_OPTIONAL_LOCKS=0</c>, so the
     /// spawn never takes the optional <c>index.lock</c> or writes the refreshed
     /// index back. Used for the read-only status/diff reads the live-status view
-    /// now fans out in parallel (AGT-2007): it guarantees a pure read - no
-    /// working-tree mutation even while a run agent is actively editing the same
-    /// checkout - and removes any index.lock contention between the concurrent
-    /// reads. Git treats the status index-refresh lock as optional, so this only
-    /// skips a stat-cache write; the porcelain/numstat output is unchanged.
+    /// fans out in parallel (AGT-2007).
     /// </summary>
-    private static (string Out, string Err, int Code) RunGitReadonly(string cwd, string args)
-    {
-        var psi = new ProcessStartInfo
-        {
-            FileName = "git",
-            Arguments = args,
-            WorkingDirectory = cwd,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
-        psi.EnvironmentVariables["GIT_OPTIONAL_LOCKS"] = "0";
-        return RunGitProcess(psi, null);
-    }
+    private (string Out, string Err, int Code) RunGitReadonly(string cwd, string args)
+        => _commands.RunGitReadonly(cwd, args);
 
     /// <summary>
     /// Like <see cref="RunGit"/> but passes each argument verbatim via
     /// <see cref="ProcessStartInfo.ArgumentList"/> instead of a single
     /// pre-joined string. Use this whenever an argument can contain a space
     /// or other character the string form would re-split (worktree paths,
-    /// branch names) - the OS receives the array unchanged, so there is no
-    /// quoting to get wrong and no shell to inject into.
+    /// branch names).
     /// </summary>
-    private static (string Out, string Err, int Code) RunGitArgs(string cwd, params string[] args)
-        => RunGitArgs(cwd, args, stdin: null);
+    private (string Out, string Err, int Code) RunGitArgs(string cwd, params string[] args)
+        => _commands.RunGitArgs(cwd, args);
 
-    private static (string Out, string Err, int Code) RunGitArgs(
+    private (string Out, string Err, int Code) RunGitArgs(
         string cwd,
         CancellationToken cancellationToken,
         params string[] args)
-        => RunGitArgs(cwd, args, stdin: null, environment: null, cancellationToken);
+        => _commands.RunGitArgs(cwd, args, cancellationToken: cancellationToken);
 
-    private static (string Out, string Err, int Code) RunGitArgs(string cwd, string[] args, string? stdin)
-        => RunGitArgs(cwd, args, stdin, environment: null);
+    private (string Out, string Err, int Code) RunGitArgs(string cwd, string[] args, string? stdin)
+        => _commands.RunGitArgs(cwd, args, stdin);
 
-    private static (string Out, string Err, int Code) RunGitArgs(
+    private (string Out, string Err, int Code) RunGitArgs(
         string cwd,
         string[] args,
         string? stdin,
         IReadOnlyDictionary<string, string?>? environment,
         CancellationToken cancellationToken = default)
-        => RunGitProcess(CreateGitStartInfo(cwd, args, stdin, environment), stdin, cancellationToken);
+        => _commands.RunGitArgs(cwd, args, stdin, environment, cancellationToken);
 
     private static ProcessStartInfo CreateGitStartInfo(
         string cwd, string[] args, string? stdin, IReadOnlyDictionary<string, string?>? environment)
-    {
-        var psi = new ProcessStartInfo
-        {
-            FileName = "git",
-            WorkingDirectory = cwd,
-            RedirectStandardInput = stdin != null,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
-        foreach (var a in args) psi.ArgumentList.Add(a);
-        if (environment != null)
-        {
-            foreach (var (key, value) in environment)
-            {
-                if (value == null) psi.Environment.Remove(key);
-                else psi.Environment[key] = value;
-            }
-        }
-
-        return psi;
-    }
+        => GitCommandRunner.CreateStartInfo(cwd, args, stdin, environment);
 
     /// <summary>
     /// AGT-2749: fetch with a catch-up retry. The 2026-09-06 overload night
@@ -10121,9 +6401,9 @@ public partial class GitService
         params string[] args)
     {
         using var remoteGate = EnterIntegrationRemoteGate(cwd, cancellationToken);
-        var timeout = TimeSpan.FromSeconds(IntegrationCommandTimeoutSeconds);
+        var timeout = _commands.IntegrationCommandTimeout;
         var catchUpTimeout = TimeSpan.FromSeconds(Math.Max(2 * timeout.TotalSeconds,
-            IntegrationFetchCatchUpTimeout.TotalSeconds));
+            _commands.IntegrationFetchCatchUpTimeout.TotalSeconds));
         var refLockRetries = 0;
         _lockJanitor?.BeforeFetch(cwd);
         while (true)
@@ -10161,7 +6441,7 @@ public partial class GitService
            && error.Contains("is at", StringComparison.OrdinalIgnoreCase)
            && error.Contains("but expected", StringComparison.OrdinalIgnoreCase);
 
-    private static IDisposable EnterIntegrationRemoteGate(string cwd, CancellationToken ct)
+    private IDisposable EnterIntegrationRemoteGate(string cwd, CancellationToken ct)
     {
         // Linked worktrees have different git dirs but one common ref store.
         var key = GitRefFiles.CommonDirectory(cwd);
@@ -10182,440 +6462,10 @@ public partial class GitService
         public void Dispose() => gate.Release();
     }
 
-    private TimeSpan IntegrationFetchCatchUpTimeout => TimeSpan.FromSeconds(Math.Clamp(
-        _config.GetValue<int?>("GitNetwork:IntegrationFetchCatchUpTimeoutSeconds") ?? 300,
-        30,
-        3600));
-
-    private static (string Out, string Err, int Code) RunGitProcess(
+    private (string Out, string Err, int Code) RunGitProcess(
         ProcessStartInfo psi,
         string? stdin,
         CancellationToken cancellationToken = default)
-    {
-        // The boundary guards, registers, budgets and times every spawn
-        // against the ambient git-info request scope (AGT-2007, AGT-3321).
-        var result = GitProcessBoundary.Run(psi, stdin, GitNetworkProcessRunner.DefaultTimeout, cancellationToken);
-        return (result.StandardOutput, result.StandardError, result.ExitCode);
-    }
-
-    /// <summary>
-    /// Runs several independent git invocations concurrently and returns their
-    /// results in input order. Each git call is its own OS process, so on
-    /// Windows - where a bare spawn already costs ~70-100ms - fanning the
-    /// independent reads of a status/provenance request out across the thread
-    /// pool collapses a serial sum into a single max. The ambient
-    /// <see cref="GitProcessTelemetry"/> scope flows into each task (captured
-    /// ExecutionContext), so per-request spawn accounting still adds up. The
-    /// callbacks must not throw (the git helpers already swallow their own
-    /// failures); a throwing callback surfaces via <see cref="Task.WaitAll"/>.
-    /// </summary>
-    private static T[] RunGitParallel<T>(params Func<T>[] work)
-    {
-        if (work.Length == 0) return [];
-        if (work.Length == 1) return [work[0]()];
-        var tasks = new Task<T>[work.Length];
-        for (var i = 0; i < work.Length; i++)
-        {
-            var w = work[i];
-            tasks[i] = Task.Run(w);
-        }
-        Task.WaitAll(tasks);
-        var results = new T[work.Length];
-        for (var i = 0; i < work.Length; i++) results[i] = tasks[i].Result;
-        return results;
-    }
-
-    /// <summary>
-    /// The set of commit SHAs reachable from <paramref name="tipRef"/> but not
-    /// from <paramref name="baseSha"/> (<c>git rev-list base..tip</c>), as full
-    /// SHAs. ONE git call regardless of how many commits are in the range - the
-    /// batch replacement for calling <c>merge-base --is-ancestor</c> once per
-    /// commit when classifying a task branch's merge-set (AGT-2007). Empty on
-    /// any failure or when the ref does not exist, matching the conservative
-    /// "unknown -> not contained" behaviour of the per-commit checks it
-    /// replaces.
-    /// </summary>
-    public HashSet<string> GetReachableShaSet(string repoRoot, string baseSha, string tipRef)
-    {
-        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot)) return set;
-        if (!IsLikelyShaOrRef(baseSha) || !IsLikelyBranchName(tipRef)) return set;
-        var (output, _, code) = RunGitArgs(repoRoot, "rev-list", $"{baseSha}..{tipRef}", RevisionsOnly);
-        if (code != 0 || string.IsNullOrWhiteSpace(output)) return set;
-        foreach (var line in output.Split('\n'))
-        {
-            var sha = line.Trim();
-            if (sha.Length > 0) set.Add(sha);
-        }
-        return set;
-    }
-
-    /// <summary>
-    /// The full set of commit SHAs reachable from <paramref name="tipRef"/>
-    /// (<c>git rev-list &lt;tip&gt;</c>) - i.e. every ancestor of the ref, tip
-    /// included. ONE git call regardless of history length. Membership in this
-    /// set is exactly "<c>sha</c> is an ancestor of (or equal to)
-    /// <paramref name="tipRef"/>", so the board can answer "is this task's anchor
-    /// in develop / main?" for MANY cards with an in-memory lookup instead of a
-    /// <c>merge-base --is-ancestor</c> spawn per card - the O(repos) batch that
-    /// keeps the board merge signal off the per-card spawn path (AGT-2046, same
-    /// spirit as <see cref="GetReachableShaSet"/> / AGT-2007). Empty on any
-    /// failure or when the ref does not exist, matching the conservative
-    /// "unknown -&gt; not contained" behaviour elsewhere.
-    /// </summary>
-    public HashSet<string> GetAncestorShaSet(string repoRoot, string tipRef)
-        => GetAncestorShaSet(repoRoot, (IReadOnlyCollection<string>)[tipRef]);
-
-    /// <summary>
-    /// Union of the commits reachable from several refs in one
-    /// <c>git rev-list --ignore-missing</c> process. Missing local/origin mirrors
-    /// do not discard the refs that do exist.
-    /// </summary>
-    public HashSet<string> GetAncestorShaSet(
-        string repoRoot,
-        IReadOnlyCollection<string> tipRefs)
-    {
-        TryGetAncestorShaSet(repoRoot, tipRefs, out var set);
-        return set;
-    }
-
-    internal bool TryGetAncestorShaSet(
-        string repoRoot,
-        IReadOnlyCollection<string> tipRefs,
-        out HashSet<string> set)
-    {
-        set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot)) return false;
-        var refs = tipRefs
-            .Where(IsLikelyBranchName)
-            .Distinct(StringComparer.Ordinal)
-            .ToArray();
-        if (refs.Length == 0) return false;
-
-        var args = new List<string> { "rev-list", "--ignore-missing" };
-        args.AddRange(refs);
-        args.Add(RevisionsOnly);
-        var (output, _, code) = RunGitArgs(repoRoot, args.ToArray());
-        if (code != 0) return false;
-        if (string.IsNullOrWhiteSpace(output)) return true;
-        foreach (var line in output.Split('\n'))
-        {
-            var sha = line.Trim();
-            if (sha.Length > 0) set.Add(sha);
-        }
-        return true;
-    }
-
-    /// <summary>
-    /// Commit parent graph reachable from all supplied refs in one git process.
-    /// Consumers can derive ancestry and edge distance for many ref pairs in
-    /// memory instead of spawning merge-base and rev-list once per card.
-    /// </summary>
-    public IReadOnlyDictionary<string, IReadOnlyList<string>> GetCommitParentGraph(
-        string repoRoot,
-        IReadOnlyCollection<string> tipRefs)
-    {
-        var graph = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
-        if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot)) return graph;
-        var refs = tipRefs.Where(IsLikelyBranchName).Distinct(StringComparer.Ordinal).ToArray();
-        if (refs.Length == 0) return graph;
-        var args = new List<string> { "rev-list", "--parents", "--ignore-missing" };
-        args.AddRange(refs);
-        args.Add(RevisionsOnly);
-        var (output, _, code) = RunGitArgs(repoRoot, args.ToArray());
-        if (code != 0) return graph;
-        foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
-        {
-            var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length > 0) graph[parts[0]] = parts.Skip(1).ToArray();
-        }
-        return graph;
-    }
-
-    /// <summary>
-    /// All curated integration commits reachable from the supplied test-run
-    /// revisions, grouped by task key. The committer timestamp is part of the
-    /// result because a key alone is not revision identity: consumers must
-    /// reject integrations older than the card's current attributed commit.
-    /// </summary>
-    public IReadOnlyDictionary<string, IReadOnlyList<GitIntegrationMerge>> GetIntegrationMergesByKey(
-        string repoRoot,
-        IReadOnlyCollection<string> tipRefs)
-    {
-        var map = new Dictionary<string, List<GitIntegrationMerge>>(StringComparer.OrdinalIgnoreCase);
-        if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot)) return
-            new Dictionary<string, IReadOnlyList<GitIntegrationMerge>>(StringComparer.OrdinalIgnoreCase);
-        var refs = tipRefs.Where(IsLikelyBranchName).Distinct(StringComparer.Ordinal).ToArray();
-        if (refs.Length == 0) return
-            new Dictionary<string, IReadOnlyList<GitIntegrationMerge>>(StringComparer.OrdinalIgnoreCase);
-
-        var args = new List<string>
-        {
-            "log",
-            "--no-color",
-            "-E",
-            "--grep=^merge(-recut)?\\(",
-            "--format=%H%x1f%cI%x1f%s",
-        };
-        args.AddRange(refs);
-        args.Add(RevisionsOnly);
-        var (output, _, code) = RunGitArgs(repoRoot, args.ToArray());
-        if (code != 0 || string.IsNullOrWhiteSpace(output)) return
-            new Dictionary<string, IReadOnlyList<GitIntegrationMerge>>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var line in output.Replace("\r\n", "\n").Split('\n'))
-        {
-            if (string.IsNullOrWhiteSpace(line)) continue;
-            var parts = line.Split('\x1f', 3);
-            if (parts.Length != 3) continue;
-            var sha = parts[0].Trim();
-            if (sha.Length == 0
-                || !DateTime.TryParse(
-                    parts[1],
-                    System.Globalization.CultureInfo.InvariantCulture,
-                    System.Globalization.DateTimeStyles.AssumeUniversal
-                        | System.Globalization.DateTimeStyles.AdjustToUniversal,
-                    out var committedAtUtc)
-                || ParseIntegrationMergeKey(parts[2]) is not { } key)
-            {
-                continue;
-            }
-            if (!map.TryGetValue(key, out var commits))
-            {
-                commits = [];
-                map[key] = commits;
-            }
-            if (!commits.Any(commit => string.Equals(commit.Sha, sha, StringComparison.OrdinalIgnoreCase)))
-                commits.Add(new GitIntegrationMerge(sha, committedAtUtc));
-        }
-
-        return map.ToDictionary(
-            pair => pair.Key,
-            pair => (IReadOnlyList<GitIntegrationMerge>)pair.Value,
-            StringComparer.OrdinalIgnoreCase);
-    }
-
-    /// <summary>
-    /// Curated publisher history on one integration ref, newest first. Unlike
-    /// the key-to-SHA lookup this retains subject, committer identity, and
-    /// commit timestamp for the operator-facing integration feed.
-    /// </summary>
-    public List<GitIntegrationMergeCommit> GetIntegrationMergeCommits(string repoRoot, string integrationRef)
-    {
-        var result = new List<GitIntegrationMergeCommit>();
-        if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot)) return result;
-        if (!IsLikelyBranchName(integrationRef)) return result;
-
-        const char US = '\x1f';
-        var (output, _, code) = RunGitArgs(
-            repoRoot,
-            "log",
-            "--no-color",
-            "-E",
-            "--grep=^merge(-recut)?\\(",
-            "--format=%H%x1f%h%x1f%cI%x1f%cN%x1f%s",
-            integrationRef);
-        if (code != 0 || string.IsNullOrWhiteSpace(output)) return result;
-
-        foreach (var line in output.Replace("\r\n", "\n").Split('\n'))
-        {
-            if (string.IsNullOrWhiteSpace(line)) continue;
-            var parts = line.Split(US);
-            if (parts.Length < 5) continue;
-            var key = ParseIntegrationMergeKey(parts[4]);
-            if (key == null) continue;
-            if (!DateTime.TryParse(parts[2], System.Globalization.CultureInfo.InvariantCulture,
-                    System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
-                    out var at)) continue;
-            result.Add(new GitIntegrationMergeCommit(
-                key, parts[0], parts[1], DateTime.SpecifyKind(at, DateTimeKind.Utc), parts[3], parts[4]));
-        }
-        return result;
-    }
-
-    /// <summary>
-    /// Extracts the task KEY from a curated integrator merge subject:
-    /// <c>merge(AGT-2202): ...</c> or <c>merge-recut(AGT-2202): ...</c> -&gt;
-    /// <c>AGT-2202</c>. Returns null when the subject is not a curated merge.
-    /// Case-insensitive on the <c>merge</c> prefix; the key is upper-cased so it
-    /// matches <see cref="AgentStudio.Shared.TaskInfo.Key"/>.
-    /// </summary>
-    internal static string? ParseIntegrationMergeKey(string subject)
-    {
-        if (string.IsNullOrWhiteSpace(subject)) return null;
-        var m = IntegrationMergeSubjectRegex.Match(subject.Trim());
-        return m.Success ? m.Groups["key"].Value.ToUpperInvariant() : null;
-    }
-
-    private static readonly System.Text.RegularExpressions.Regex IntegrationMergeSubjectRegex =
-        new(@"^merge(?:-recut)?\((?<key>[A-Za-z][A-Za-z0-9]*-\d+)\)",
-            System.Text.RegularExpressions.RegexOptions.IgnoreCase
-            | System.Text.RegularExpressions.RegexOptions.Compiled);
-
-    // ----- PUB-1: publish-target derivation primitives (read-only) -----
-
-    /// <summary>
-    /// The newest version tag (<c>v*</c>) in the repository, by descending
-    /// semantic-version order, or null when the package has never been tagged
-    /// (the "first publish pending" case). One <c>git tag</c> spawn. Returns the
-    /// raw tag name including the leading <c>v</c> (e.g. <c>v0.3.1</c>); callers
-    /// strip the prefix for display. Read-only; empty/failure yields null.
-    /// </summary>
-    public string? GetLatestVersionTag(string repoRoot)
-    {
-        TryGetLatestVersionTag(repoRoot, out var tag);
-        return tag;
-    }
-
-    internal bool TryGetLatestVersionTag(string repoRoot, out string? tag)
-    {
-        tag = null;
-        if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot)) return false;
-        var (output, _, code) = RunGitArgs(repoRoot, "tag", "--list", "v[0-9]*", "--sort=-v:refname");
-        if (code != 0) return false;
-        if (string.IsNullOrWhiteSpace(output)) return true;
-        foreach (var line in output.Replace("\r\n", "\n").Split('\n'))
-        {
-            var candidate = line.Trim();
-            if (candidate.Length > 0)
-            {
-                tag = candidate;
-                return true;
-            }
-        }
-        return true;
-    }
-
-    /// <summary>
-    /// UTC author date of a ref's tip commit (e.g. a Pages deploy branch tip),
-    /// or null when the ref does not resolve. PUB-1 treats a <c>gh-pages</c> tip
-    /// date as the "last website deploy" instant when no release tag anchors the
-    /// website target. Read-only; one spawn.
-    /// </summary>
-    public DateTime? GetTipCommitDateUtc(string repoRoot, string tipRef)
-    {
-        TryGetTipCommitDateUtc(repoRoot, tipRef, out var value);
-        return value;
-    }
-
-    internal bool TryGetTipCommitDateUtc(
-        string repoRoot,
-        string tipRef,
-        out DateTime? value)
-    {
-        value = null;
-        if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot)) return false;
-        if (!IsLikelyBranchName(tipRef)) return false;
-        var (output, _, code) = RunGitArgs(
-            repoRoot,
-            "log",
-            "--ignore-missing",
-            "-1",
-            "--pretty=format:%aI",
-            tipRef);
-        if (code != 0) return false;
-        if (string.IsNullOrWhiteSpace(output)) return true;
-        if (DateTime.TryParse(output.Trim(), System.Globalization.CultureInfo.InvariantCulture,
-                System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
-                out var ts))
-        {
-            value = DateTime.SpecifyKind(ts, DateTimeKind.Utc);
-            return true;
-        }
-        return false;
-    }
-
-    /// <summary>
-    /// First-parent (mainline) commits on <paramref name="branch"/> that touch a
-    /// publish target's path scope, newest first. Optionally bounded below by
-    /// <paramref name="sinceRef"/> (a tag or SHA: <c>sinceRef..branch</c>) and/or
-    /// <paramref name="sinceDateIso"/> (git <c>--since</c>). <c>--first-parent</c>
-    /// collapses each merged task branch to its single mainline commit, so the
-    /// result is "how many integrations touched this target since the reference",
-    /// not raw per-commit churn - the merge commit's SHA is exactly the anchor the
-    /// board records for that task, so a caller can answer "is task X publishable
-    /// to this target?" by set-membership without any per-task git spawn. Scope is
-    /// expressed as git pathspecs: <paramref name="includePrefixes"/> (empty =
-    /// whole tree) and <paramref name="excludePrefixes"/> (git <c>:(exclude)</c>
-    /// magic). Ref and path arguments are validated so a crafted value yields an
-    /// empty list rather than a smuggled flag. Read-only; one spawn.
-    /// </summary>
-    public List<GitCommitInfo> GetMainlineCommitsForScope(
-        string repoRoot,
-        string branch,
-        IReadOnlyList<string> includePrefixes,
-        IReadOnlyList<string> excludePrefixes,
-        string? sinceRef = null,
-        string? sinceDateIso = null)
-    {
-        TryGetMainlineCommitsForScope(
-            repoRoot,
-            branch,
-            includePrefixes,
-            excludePrefixes,
-            out var commits,
-            sinceRef,
-            sinceDateIso);
-        return commits;
-    }
-
-    internal bool TryGetMainlineCommitsForScope(
-        string repoRoot,
-        string branch,
-        IReadOnlyList<string> includePrefixes,
-        IReadOnlyList<string> excludePrefixes,
-        out List<GitCommitInfo> commits,
-        string? sinceRef = null,
-        string? sinceDateIso = null)
-    {
-        commits = [];
-        if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot)) return false;
-        if (!IsLikelyBranchName(branch)) return false;
-        if (!string.IsNullOrWhiteSpace(sinceRef) && !IsLikelyShaOrRef(sinceRef!)) return false;
-
-        const string fmt = "%H%x1f%h%x1f%aI%x1f%aN%x1f%s";
-        var args = new List<string> { "log", "--first-parent", "--shortstat", $"--pretty=format:{fmt}" };
-        if (!string.IsNullOrWhiteSpace(sinceDateIso)) args.Add($"--since={sinceDateIso}");
-        args.Add(string.IsNullOrWhiteSpace(sinceRef) ? branch : $"{sinceRef}..{branch}");
-
-        args.Add("--");
-        var addedInclude = false;
-        foreach (var inc in includePrefixes)
-        {
-            var p = NormalizePathspec(inc);
-            if (p == null) continue;
-            args.Add(p);
-            addedInclude = true;
-        }
-        if (!addedInclude) args.Add("."); // whole tree
-        foreach (var exc in excludePrefixes)
-        {
-            var p = NormalizePathspec(exc);
-            if (p == null) continue;
-            args.Add($":(exclude){p}");
-        }
-
-        var (output, _, code) = RunGitArgs(repoRoot, args.ToArray());
-        if (code != 0) return false;
-        if (string.IsNullOrWhiteSpace(output)) return true;
-        commits = ParseLogBlocks(output);
-        return true;
-    }
-
-    /// <summary>
-    /// Validates and normalises a repo-relative path prefix used as a git
-    /// pathspec: forward slashes, no leading slash, no <c>..</c> traversal, no
-    /// pathspec-magic leader (<c>:</c>). Returns null for an unusable value so it
-    /// is dropped rather than passed to git. Internal for unit testing.
-    /// </summary>
-    internal static string? NormalizePathspec(string? prefix)
-    {
-        if (string.IsNullOrWhiteSpace(prefix)) return null;
-        var p = prefix.Replace('\\', '/').Trim();
-        if (p.Length == 0) return null;
-        if (p[0] == '/' || p[0] == ':') return null;
-        if (p.Contains("..", StringComparison.Ordinal)) return null;
-        return p;
-    }
+        => _commands.RunTuple(psi, stdin, cancellationToken);
 
 }

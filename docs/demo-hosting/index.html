@@ -1,0 +1,941 @@
+<!doctype html>
+<html lang="en" data-document-pattern="concept">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Internal demo hosting and AGT-DEV team rehearsals | Dossier</title>
+  <style data-article-template="v3">
+    /* Dossier document style v3 (AGT-4770, decision E9). Copy this block
+       verbatim; add page-specific CSS in a second <style> block after it.
+       Every component is shown in article-document-v3-example.html. */
+    :root {
+      color-scheme: light dark;
+      --article-paper: light-dark(#ffffff, #0b1430);
+      --article-band-soft: light-dark(#e8edfb, #16214a);
+      --article-surface: light-dark(#f4f6fd, #111b3d);
+      --article-surface-strong: light-dark(#dce3f7, #22305f);
+      --article-ink: light-dark(#14161c, #eef1fa);
+      --article-muted: light-dark(#4a5068, #b8c1dd);
+      --article-faint: light-dark(#555b73, #a3acca);
+      --article-line: light-dark(#c9d1ea, #2c3a6b);
+      --article-link: light-dark(#2546b8, #a9bcff);
+      --article-link-soft: light-dark(#dfe6fb, #1c2a5e);
+      --article-good: light-dark(#18753a, #6fcf8a);
+      --article-good-soft: light-dark(#e3f3e8, #12301f);
+      --article-warn: light-dark(#8b5a00, #f0c060);
+      --article-warn-soft: light-dark(#fbf0d9, #33290f);
+      --article-bad: light-dark(#b72f2f, #ff8f8f);
+      --article-bad-soft: light-dark(#fbe7e7, #3a1a22);
+      /* Header band: solid royal blue in both themes, white text only. */
+      --article-band: #2c50d0;
+      --article-on-band: #ffffff;
+      --article-on-band-muted: #dfe6fb;
+      /* Categorical colours. One meaning per colour per page; the caption
+         or legend names it. --cat-N-ink is the text colour inside a fill. */
+      --cat-1: #257de0; --cat-1-ink: #000000;
+      --cat-2: #f47230; --cat-2-ink: #14161c;
+      --cat-3: #00b894; --cat-3-ink: #14161c;
+      --cat-4: #f2a600; --cat-4-ink: #14161c;
+      --cat-5: #ee7fac; --cat-5-ink: #14161c;
+      --cat-6: #008a17; --cat-6-ink: #ffffff;
+      --cat-7: #7b5cd6; --cat-7-ink: #ffffff;
+      --cat-8: #8a93a5; --cat-8-ink: #14161c;
+      --article-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+      --article-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+      --article-wide: 1120px;
+      --article-measure: 72ch;
+      --article-gutter: max(20px, calc((100% - var(--article-wide)) / 2));
+    }
+
+    * { box-sizing: border-box; }
+    html { background: var(--article-paper); scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 16.5px/1.65 var(--article-sans);
+      text-rendering: optimizeLegibility;
+    }
+    a { color: var(--article-link); text-underline-offset: 0.16em; }
+    :focus-visible { outline: 2px solid var(--article-link); outline-offset: 3px; border-radius: 3px; }
+    code {
+      padding: 0.08em 0.34em;
+      border-radius: 4px;
+      background: var(--article-surface-strong);
+      font: 0.86em/1.5 var(--article-mono);
+      overflow-wrap: anywhere;
+    }
+    pre {
+      overflow-x: auto;
+      margin: 20px 0;
+      padding: 14px 16px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    pre code { padding: 0; background: transparent; }
+
+    /* Header band: finding, proposal, date and sources, key figures, jump bar. */
+    .doc-band {
+      padding: 52px var(--article-gutter) 22px;
+      background: var(--article-band);
+      color: var(--article-on-band);
+      print-color-adjust: exact;
+    }
+    .doc-band :focus-visible { outline-color: var(--article-on-band); }
+    .doc-band a { color: var(--article-on-band); }
+    .doc-band h1 {
+      max-width: 34ch;
+      margin: 0 0 16px;
+      font-size: clamp(1.75rem, 4vw, 2.75rem);
+      font-weight: 750;
+      line-height: 1.14;
+      letter-spacing: -0.02em;
+      text-wrap: balance;
+    }
+    .doc-band .lede { max-width: 74ch; margin: 0 0 14px; font-size: 1.1rem; line-height: 1.6; }
+    .doc-band .meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 20px;
+      margin: 0;
+      color: var(--article-on-band-muted);
+      font-size: 0.85rem;
+    }
+    .doc-band .meta b { color: var(--article-on-band); font-weight: 650; }
+    .figures {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+      gap: 18px 28px;
+      margin: 34px 0 30px;
+      padding: 0;
+      list-style: none;
+    }
+    .figure { margin: 0; padding-top: 10px; border-top: 1px solid var(--article-on-band); }
+    .figure b {
+      display: block;
+      font-size: clamp(1.9rem, 3.4vw, 2.6rem);
+      font-weight: 750;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
+    }
+    .figure span { display: block; margin-top: 6px; color: var(--article-on-band-muted); font-size: 0.85rem; line-height: 1.4; }
+    .jump {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 16px;
+      border-top: 1px solid color-mix(in srgb, var(--article-on-band) 30%, var(--article-band));
+    }
+    .jump a {
+      padding: 5px 13px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--article-on-band) 10%, var(--article-band));
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .jump a:hover { background: color-mix(in srgb, var(--article-on-band) 16%, var(--article-band)); text-decoration: underline; }
+
+    /* Sections run full width and alternate white and light blue. Prose keeps
+       a bounded measure; tables, charts, and figures use the wide column. */
+    main > section { padding: 52px var(--article-gutter) 56px; scroll-margin-top: 8px; }
+    main > section:nth-of-type(even) { background: var(--article-band-soft); }
+    main > section > :is(p, ul, ol, h2, h3, h4, blockquote, dl, .callout, .box) { max-width: var(--article-measure); }
+    h2, h3, h4 { text-wrap: balance; }
+    h2 { margin: 0 0 12px; font-size: 1.6rem; line-height: 1.25; letter-spacing: -0.01em; }
+    h3 { margin: 30px 0 8px; font-size: 1.12rem; line-height: 1.35; }
+    h4 { margin: 0 0 6px; font-size: 0.96rem; }
+    p { margin: 0 0 16px; }
+    p:last-child { margin-bottom: 0; }
+    ul, ol { margin: 0 0 16px; padding-left: 22px; }
+    li + li { margin-top: 5px; }
+    .section-lede { color: var(--article-muted); font-size: 1.06rem; }
+    .dim { color: var(--article-muted); }
+    figure { margin: 26px 0; }
+    figcaption { margin-top: 10px; color: var(--article-muted); font-size: 0.84rem; line-height: 1.5; max-width: var(--article-measure); }
+    figcaption b { color: var(--article-ink); }
+
+    /* Tables: right-aligned tabular numbers, an ID column, stacked on phones. */
+    table {
+      width: 100%;
+      margin: 20px 0 8px;
+      border-collapse: collapse;
+      background: var(--article-paper);
+      font-size: 0.9rem;
+      line-height: 1.45;
+    }
+    th, td { padding: 9px 12px; border-bottom: 1px solid var(--article-line); text-align: left; vertical-align: top; }
+    thead th { background: var(--article-surface-strong); font-size: 0.8rem; font-weight: 700; white-space: nowrap; }
+    tbody th { font-weight: 650; }
+    tbody tr:hover > :not(.heat) { background: var(--article-surface); }
+    caption { padding: 0 0 8px; color: var(--article-muted); font-size: 0.84rem; text-align: left; caption-side: top; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .id { width: 1%; color: var(--article-faint); font: 0.8rem/1.6 var(--article-mono); white-space: nowrap; }
+    tfoot td, tfoot th { border-bottom: 0; border-top: 2px solid var(--article-line); font-weight: 700; }
+
+    /* Categorical colour classes, shared by bars, legends, diagram nodes. */
+    .c1 { --c: var(--cat-1); --c-ink: var(--cat-1-ink); }
+    .c2 { --c: var(--cat-2); --c-ink: var(--cat-2-ink); }
+    .c3 { --c: var(--cat-3); --c-ink: var(--cat-3-ink); }
+    .c4 { --c: var(--cat-4); --c-ink: var(--cat-4-ink); }
+    .c5 { --c: var(--cat-5); --c-ink: var(--cat-5-ink); }
+    .c6 { --c: var(--cat-6); --c-ink: var(--cat-6-ink); }
+    .c7 { --c: var(--cat-7); --c-ink: var(--cat-7-ink); }
+    .c8 { --c: var(--cat-8); --c-ink: var(--cat-8-ink); }
+    .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 14px; padding: 0; list-style: none; font-size: 0.86rem; }
+    .legend li { margin: 0; transition: opacity 0.15s; }
+    .legend li::before {
+      content: "";
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      margin-right: 7px;
+      border-radius: 3px;
+      background: var(--c);
+      vertical-align: -1px;
+    }
+
+    /* Stacked bars: one row per subject, one flex segment per category. */
+    .chart { margin: 26px 0; }
+    .stack-rows { display: grid; gap: 8px; }
+    .stack-row {
+      display: grid;
+      grid-template-columns: minmax(5.5rem, 10rem) minmax(0, 1fr) 3.5rem;
+      gap: 12px;
+      align-items: center;
+    }
+    .stack-label { color: var(--article-muted); font-size: 0.86rem; line-height: 1.3; }
+    .stack-total { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+    .stack { display: flex; gap: 2px; height: 30px; overflow: hidden; border-radius: 5px; }
+    .seg {
+      display: flex;
+      flex: var(--n, 1) 1 0;
+      align-items: center;
+      justify-content: center;
+      min-width: 3px;
+      overflow: hidden;
+      background: var(--c);
+      color: var(--c-ink);
+      font-size: 0.8rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      transition: opacity 0.15s;
+    }
+    .chart:has(.c1:hover) :is(.seg, .legend li):not(.c1),
+    .chart:has(.c2:hover) :is(.seg, .legend li):not(.c2),
+    .chart:has(.c3:hover) :is(.seg, .legend li):not(.c3),
+    .chart:has(.c4:hover) :is(.seg, .legend li):not(.c4),
+    .chart:has(.c5:hover) :is(.seg, .legend li):not(.c5),
+    .chart:has(.c6:hover) :is(.seg, .legend li):not(.c6),
+    .chart:has(.c7:hover) :is(.seg, .legend li):not(.c7),
+    .chart:has(.c8:hover) :is(.seg, .legend li):not(.c8) { opacity: 0.28; }
+
+    /* Matrix tables: cell background is a colour-mix by value (--v: 0% to 100%). */
+    .matrix { --matrix-hue: var(--cat-1); }
+    .matrix td.heat { background: color-mix(in srgb, var(--matrix-hue) calc(var(--v, 0%) * 0.5), var(--article-paper)); font-weight: 600; }
+    .matrix tbody tr:hover > * { box-shadow: inset 0 -2px 0 var(--article-link); }
+    .ramp { display: flex; align-items: center; gap: 8px; color: var(--article-muted); font-size: 0.8rem; }
+    .ramp i {
+      display: block;
+      width: 120px;
+      height: 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 3px;
+      background: linear-gradient(to right, var(--article-paper), color-mix(in srgb, var(--matrix-hue, var(--cat-1)) 50%, var(--article-paper)));
+    }
+
+    /* Inline SVG diagrams: boxes, labelled arrows, hover highlighting. */
+    .diagram-wrap {
+      margin: 26px 0 0;
+      padding: 14px;
+      overflow-x: auto;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    svg.diagram { display: block; width: 100%; min-width: 600px; height: auto; font-family: var(--article-sans); }
+    /* An uncoloured node is neutral; a .cN class gives it a categorical meaning. */
+    .diagram .node rect { fill: color-mix(in srgb, var(--c, var(--article-faint)) 14%, var(--article-paper)); stroke: var(--c, var(--article-faint)); stroke-width: 1.5; }
+    .diagram .node text { fill: var(--article-ink); font-size: 14px; font-weight: 650; }
+    .diagram .node text.sub { fill: var(--article-muted); font-size: 12px; font-weight: 400; }
+    .diagram .edge path { fill: none; stroke: var(--article-faint); stroke-width: 1.6; }
+    .diagram .edge text { fill: var(--article-muted); font-size: 12px; paint-order: stroke; stroke: var(--article-paper); stroke-width: 4px; stroke-linejoin: round; }
+    .diagram .arrowhead { fill: var(--article-faint); }
+    .diagram :is(.node, .edge) { transition: opacity 0.15s; }
+    .diagram .node { cursor: default; outline: none; }
+    .diagram .node:is(:hover, :focus-visible) rect { stroke-width: 3; }
+    .diagram[data-focus] :is(.node, .edge):not(.is-lit) { opacity: 0.22; }
+    .diagram .edge.is-lit path { stroke: var(--article-ink); }
+
+    /* Callouts and boxes: tinted surfaces, never a coloured left edge. */
+    .box,
+    .callout {
+      margin: 22px 0;
+      padding: 18px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-surface);
+    }
+    .callout > h3:first-child, .box > h3:first-child { margin-top: 0; }
+    .box.accent,
+    .callout[data-tone="accent"] { border-color: color-mix(in srgb, var(--article-link) 35%, var(--article-line)); background: var(--article-link-soft); }
+    .box.good,
+    .callout[data-tone="good"] { border-color: color-mix(in srgb, var(--article-good) 35%, var(--article-line)); background: var(--article-good-soft); }
+    .box.warn,
+    .callout[data-tone="warn"] { border-color: color-mix(in srgb, var(--article-warn) 35%, var(--article-line)); background: var(--article-warn-soft); }
+    .box.bad,
+    .callout[data-tone="bad"] { border-color: color-mix(in srgb, var(--article-bad) 35%, var(--article-line)); background: var(--article-bad-soft); }
+    .badge {
+      display: inline-block;
+      padding: 1px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.74rem;
+      font-weight: 700;
+      line-height: 1.6;
+      vertical-align: 0.1em;
+      white-space: nowrap;
+    }
+    .badge.good { background: var(--article-good-soft); color: var(--article-good); }
+    .badge.warn { background: var(--article-warn-soft); color: var(--article-warn); }
+    .badge.bad { background: var(--article-bad-soft); color: var(--article-bad); }
+    .badge.accent { background: var(--article-link-soft); color: var(--article-link); }
+
+    /* Alternatives and evidence, shared with the v2 contracts. */
+    .variant-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; margin: 22px 0; }
+    .variant {
+      min-width: 0;
+      padding: 18px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .variant h3 { margin: 0 0 8px; }
+    .variant img,
+    .variant svg { display: block; width: 100%; height: auto; margin-top: 12px; }
+    [data-document-pattern="ui"] .variant-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .evidence-list { display: grid; gap: 10px; margin: 22px 0; max-width: 860px; }
+    .evidence {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 10px 14px;
+      align-items: start;
+      padding: 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      text-decoration: none;
+    }
+    a.evidence:hover { border-color: var(--article-link); background: var(--article-link-soft); }
+    .evidence-class {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.72rem;
+      font-weight: 750;
+      white-space: nowrap;
+    }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="observed"] { background: var(--article-good-soft); color: var(--article-good); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="inferred"] { background: var(--article-warn-soft); color: var(--article-warn); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="proposed"] { background: var(--article-link-soft); color: var(--article-link); }
+    .evidence b { display: block; margin-bottom: 2px; font-size: 0.92rem; }
+    .evidence small { display: block; color: var(--article-muted); font-size: 0.82rem; line-height: 1.45; }
+
+    /* Screenshot evidence figures (contract: article-document-authoring.md). */
+    .breakout,
+    .media-breakout { width: 100%; }
+    .evidence-figure { margin: 32px 0; }
+    .evidence-captures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 12px; }
+    .evidence-capture {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    .evidence-capture > img { display: block; width: 100%; height: auto; }
+    .capture-theme,
+    .figure-annotation {
+      position: absolute;
+      z-index: 1;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-surface);
+      color: var(--article-muted);
+      font-size: 0.7rem;
+      font-weight: 750;
+      line-height: 1.35;
+    }
+    .capture-theme { top: 10px; left: 10px; padding: 3px 8px; }
+    .figure-annotation {
+      right: 12px;
+      bottom: 12px;
+      max-width: min(28ch, calc(100% - 24px));
+      padding: 5px 10px;
+      border-color: color-mix(in srgb, var(--article-link) 45%, var(--article-line));
+      background: var(--article-link-soft);
+      color: var(--article-link);
+    }
+    .figure-claim { display: block; color: var(--article-ink); font-size: 0.86rem; }
+    .figure-as-of { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; color: var(--article-faint); font-size: 0.76rem; }
+
+    /* Decision points: the Studio viewer enhances data-decision-* markup. */
+    .decision {
+      max-width: 880px;
+      margin: 22px 0;
+      padding: 20px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .decision > h3 { margin: 0 0 6px; }
+    .decision label[data-option-id] {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      margin-top: 10px;
+      padding: 12px 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    .decision label[data-option-id]:has(input:checked) {
+      border-color: color-mix(in srgb, var(--article-link) 55%, var(--article-line));
+      background: var(--article-link-soft);
+    }
+    .decision label[data-option-id] input { margin-top: 0.3em; accent-color: var(--article-band); }
+    .decision .d { display: block; color: var(--article-muted); font-size: 0.9rem; }
+    .decision [data-comment] { margin-top: 12px; }
+    .decision textarea {
+      width: 100%;
+      min-height: 3.2em;
+      padding: 8px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 8px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: inherit;
+      font-size: 0.9rem;
+    }
+    .decision .decision-record { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--article-line); font-size: 0.92rem; }
+
+    .implementation-log { max-width: var(--article-measure); }
+    .implementation-log li span { display: block; color: var(--article-muted); font-size: 0.92rem; }
+
+    /* Optional clickable references: blocks with data-ref and a selection bar. */
+    [data-ref] { position: relative; border-radius: 10px; }
+    [data-ref].is-ref-selected { outline: 2px solid var(--article-link); outline-offset: 8px; }
+    .ref-toggle {
+      position: absolute;
+      top: 0;
+      right: 0;
+      z-index: 2;
+      padding: 2px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-muted);
+      font: 650 0.74rem/1.6 var(--article-sans);
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    [data-ref]:is(:hover, :focus-within) > .ref-toggle,
+    .ref-toggle[aria-pressed="true"] { opacity: 1; }
+    .ref-toggle[aria-pressed="true"] { border-color: var(--article-link); background: var(--article-link-soft); color: var(--article-link); }
+    .ref-bar {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      z-index: 10;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      align-items: center;
+      width: max-content;
+      max-width: calc(100% - 24px);
+      padding: 8px 10px 8px 16px;
+      border-radius: 16px;
+      background: var(--article-ink);
+      color: var(--article-paper);
+      box-shadow: 0 8px 28px rgb(0 0 0 / 0.28);
+      font-size: 0.86rem;
+      transform: translateX(-50%);
+    }
+    .ref-bar[hidden] { display: none; }
+    .ref-bar output { min-width: 0; max-width: 60ch; overflow-wrap: anywhere; user-select: all; }
+    .ref-bar button {
+      padding: 4px 12px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 650 0.8rem/1.5 var(--article-sans);
+      cursor: pointer;
+    }
+
+    @media (hover: none) {
+      .ref-toggle { opacity: 1; }
+    }
+
+    @media (max-width: 640px) {
+      body { font-size: 16px; }
+      .doc-band { padding-top: 34px; }
+      main > section { padding-top: 38px; padding-bottom: 42px; }
+      h2 { font-size: 1.4rem; }
+      .stack-row { grid-template-columns: minmax(0, 1fr) 3rem; }
+      .stack-label { grid-column: 1 / -1; }
+      .evidence { grid-template-columns: 1fr; }
+      .evidence-captures,
+      [data-document-pattern="ui"] .variant-grid { grid-template-columns: 1fr; }
+      /* Phone tables: each row becomes a block, labels come from the header. */
+      table:not(.keep-grid),
+      table:not(.keep-grid) :is(caption, thead, tbody, tfoot, tr, th, td) { display: block; }
+      table:not(.keep-grid) { background: transparent; }
+      table:not(.keep-grid) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      table:not(.keep-grid) tr { margin: 0 0 10px; padding: 6px 0; border: 1px solid var(--article-line); border-radius: 10px; background: var(--article-paper); }
+      table:not(.keep-grid) :is(td, th) { border: 0; padding: 4px 14px; text-align: left; white-space: normal; width: auto; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id) { display: grid; grid-template-columns: minmax(7em, 42%) minmax(0, 1fr); gap: 12px; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id)::before { content: attr(data-label); color: var(--article-faint); font: 600 0.8rem/1.6 var(--article-sans); }
+      table:not(.keep-grid) th[scope="row"] { padding-top: 6px; font-size: 0.98rem; }
+      table:not(.keep-grid) .num { text-align: right; }
+      table:not(.keep-grid) td.id { display: block; padding-bottom: 0; }
+      table:not(.keep-grid) td.id::before { content: none; }
+      table:not(.keep-grid) td.id:empty { display: none; }
+      table:not(.keep-grid) .num::before { text-align: left; }
+      table.keep-grid { display: block; overflow-x: auto; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *,
+      *::before,
+      *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; }
+    }
+
+    @media print {
+      .jump, .ref-toggle, .ref-bar { display: none !important; }
+      main > section { break-inside: avoid-page; }
+    }
+  </style>
+  <style>
+    .breakable, .evidence-table a, .doc-band .meta code { overflow-wrap: anywhere; }
+    .doc-band .figures a { color: inherit; }
+    .sources { margin-block-start: 0.6em; }
+    .sources a { font-size: 0.85em; }
+    .included { background: color-mix(in srgb, var(--cat-7) 22%, var(--article-paper)); }
+    .flow {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 1rem;
+      max-width: none;
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+    .flow li {
+      display: grid;
+      gap: 0.4rem;
+      align-content: start;
+      padding: 1rem;
+      margin: 0;
+      border: 1px solid var(--article-line);
+      border-radius: 0.55rem;
+      background: var(--article-surface);
+    }
+    .flow-kind { font-size: 0.8rem; color: var(--article-muted); }
+    .flow-kind::before {
+      content: "";
+      display: inline-block;
+      width: 0.65em;
+      height: 0.65em;
+      margin-inline-end: 0.45em;
+      border-radius: 50%;
+      background: var(--c);
+    }
+    @media (max-width: 760px) {
+      .flow { grid-template-columns: 1fr; }
+    }
+    .doc-band .meta code { background: transparent; padding: 0; color: inherit; }
+    .evidence-table td:last-child { overflow-wrap: anywhere; }
+    .flow { gap: 1.65rem; }
+    .flow li { position: relative; }
+    .flow-arrow {
+      position: absolute;
+      inset-inline-start: calc(100% + 0.2rem);
+      inset-block-start: calc(50% - 0.5rem);
+      inline-size: 1.2rem;
+      block-size: 1rem;
+      fill: none;
+      stroke: var(--article-faint);
+      stroke-width: 1.5;
+    }
+    @media (max-width: 760px) {
+      .flow-arrow {
+        inset-inline-start: calc(50% - 0.6rem);
+        inset-block-start: calc(100% + 0.37rem);
+        transform: rotate(90deg);
+      }
+    }
+    @media (max-width: 640px) {
+      table.evidence-table td:last-child[data-label] { display: block; }
+      table.evidence-table td:last-child[data-label]::before { display: none; }
+    }
+  </style>
+</head>
+<body>
+<header class="doc-band" id="top">
+  <h1>Card previews need a run zone before the team can open demo websites.</h1>
+  <p class="lede">Build example sites from reviewed card deliveries, serve them for up to seven days in a dedicated KORI namespace, and give the Owner and team internal links over ZeroTier. In AGT-DEV, run the same set of rehearsal cards with four team templates and compare the results.</p>
+  <p class="meta"><span><b>Updated</b> <time datetime="2026-12-14">14 December 2026</time></span><span><b>Sources</b> AGT-5048, AGT-5015, AGT-5030, AGT-5033 and pinned develop <code>50e51048ff</code></span><span><b>Status</b> decision pending</span><span><b>Phase</b> decision ready</span></p>
+  <ul class="figures" aria-label="Key figures from develop">
+    <li class="figure"><b>0</b><span>shipped preview run-zone adapters · <a href="#e1">E1</a></span></li>
+    <li class="figure"><b>7 days</b><span>expiry since the preview revision was queued · <a href="#e2">E2</a></span></li>
+    <li class="figure"><b>20</b><span>default active-preview ceiling · <a href="#e2">E2</a></span></li>
+    <li class="figure"><b>25</b><span>bundled team member descriptors · <a href="#e7">E7</a></span></li>
+  </ul>
+  <nav class="jump" aria-label="Sections">
+    <a href="#alternatives">Alternatives</a>
+    <a href="#recommendation">Recommendation</a>
+    <a href="#lifecycle">Demo lifecycle</a>
+    <a href="#rehearsal">Team rehearsal</a>
+    <a href="#evidence">Evidence</a>
+    <a href="#open-decisions">Open decisions</a>
+    <a href="#implementation">Implementation</a>
+  </nav>
+</header>
+<main>
+  <section id="alternatives" data-document-section="alternatives" data-concept-section="alternatives">
+    <h2>Alternatives</h2>
+    <p class="section-lede">Placement is the first decision. It determines who can claim jobs, where website code runs, and which edge can serve it. The remaining options are in <a href="#open-decisions">Open decisions</a>.</p>
+    <table>
+      <caption>Placement options and their operating boundaries. Sources E1, E3, E5 and E6.</caption>
+      <thead><tr><th class="id">ID</th><th>Placement</th><th>Boundary</th><th>Work to qualify it</th></tr></thead>
+      <tbody>
+        <tr><td class="id">DH-D1 A</td><th scope="row">Dedicated KORI k3s namespace</th><td>AGT-DEV owns the queue. <code>studio-dev-previews</code> has separate workload identities, policy and quota.</td><td>Implement the adapter, qualify a sandbox runtime and provision private TLS ingress. Recommended.</td></tr>
+        <tr><td class="id">DH-D1 B</td><th scope="row">runner-01 run target</th><td>AGT-3229 supplies Compose and Caddy primitives. The brief identifies runner-01 as the PROD edge host.</td><td>Still needs an adapter. A host ID assigned to Production is refused by the preview queue and claim. Sharing the machine would also couple the rollout to PROD capacity and edge operations.</td></tr>
+        <tr><td class="id">DH-D1 C</td><th scope="row">AGT-DEV only, inside <code>studio-dev</code></th><td>Preview workloads share the Studio namespace and its existing quota and policy boundary.</td><td>Still needs an adapter and routes. A preview failure or capacity spike can affect the Studio before any cross-namespace boundary intervenes.</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="recommendation" data-document-section="recommendation" data-concept-section="recommendation">
+    <h2>Recommendation</h2>
+    <div class="callout" data-tone="accent">
+      <h3>A dedicated KORI preview namespace</h3>
+      <p>Use AGT-DEV to run and review the cards. An enrolled DEV deploy host claims preview jobs and serves their static bundles in <code>studio-dev-previews</code>. A private Traefik entry point offers the Owner and team a ZeroTier-only HTTPS link per card. The namespace gives demos separate identities and resource limits while reusing the DEV control plane.</p>
+    </div>
+    <p><strong>Proposed hosting owner.</strong> <code>deployment-hosting</code> (Deployment and hosting) owns preview capacity, route and certificate health, and retirement evidence. The Owner assigns this remit through the card to be created “Deployment and hosting team member for the AGT team: owns deploys, environments and demo previews”. The role definition is absent from the bundled catalog at the pinned revision (E7).</p>
+    <p><strong>Rollout dependency.</strong> Qualify the adapter on an isolated fixture first. Enable the pilot after the AGT-5033 installation and DEV isolation check, runtime class verification, and the private DNS, TLS and ZeroTier reachability checks in DH-2. The operator uses the DEV deployment path from AGT-5030 and AGT-5033 (E5).</p>
+  </section>
+
+  <section id="lifecycle">
+    <h2>Demo lifecycle</h2>
+    <figure data-ref="F1 Proposed demo lifecycle">
+      <ol class="flow" aria-label="Proposed sequence from coding to retirement">
+        <li><span class="flow-kind c8">Existing queue</span><b>Verify a delivery</b><span>The card produces an immutable result SHA. A matching passed build/test gate qualifies it.</span><svg class="flow-arrow" viewBox="0 0 24 16" aria-hidden="true"><path d="M2 8h19m-6-6 6 6-6 6"/></svg></li>
+        <li><span class="flow-kind c3">New run zone</span><b>Publish and check</b><span>An isolated job builds <code>dist/</code>. Check the exact revision, then capture its PNG before reporting ready.</span><svg class="flow-arrow" viewBox="0 0 24 16" aria-hidden="true"><path d="M2 8h19m-6-6 6 6-6 6"/></svg></li>
+        <li><span class="flow-kind c3">New run zone</span><b>Open and update</b><span>The Owner and team open the card's HTTPS address. A newer qualified delivery replaces the revision at the same address.</span><svg class="flow-arrow" viewBox="0 0 24 16" aria-hidden="true"><path d="M2 8h19m-6-6 6 6-6 6"/></svg></li>
+        <li><span class="flow-kind c3">New pilot policy</span><b>Retire the preview</b><span>Expiry or archive queues cleanup even after integration. The existing queue and tombstone record removal.</span></li>
+      </ol>
+      <figcaption><b>F1 · Proposed delivery sequence.</b> Grey marks existing Studio queue behaviour from E1–E3. Teal marks proposed run-zone and pilot lifecycle behaviour.</figcaption>
+    </figure>
+
+    <h3>Build and access</h3>
+    <p>Use one schema 2 <code>static</code> artifact at <code>dist/</code> in <code>.agent-studio/project.yml</code> and a checked-in, deterministic build command. Assign the DEV deploy host via a <code>kind: preview</code> declaration. DH-4 gives previews a declaration read that accepts this schema 2 artifact without release steps. The existing committed-declaration path requires release deploy steps even for a preview (E4). The pilot uses preview declarations only. The runner fetches the immutable ref, verifies the SHA, then builds inside a bounded sandbox. A trusted publisher hands the bundle to a fixed read-only static server by digest (E1, E2, E4).</p>
+    <p>Set DEV <code>Preview:BaseDomain</code> to <code>preview.kori.internal</code>. For an illustrative card <code>DEMO-1</code> in <code>demo-sites</code>, the resulting URL is <code class="breakable">https://demo-1.demo-sites.preview.kori.internal</code>. Use private wildcard DNS and a trusted private-CA certificate scoped to <code class="breakable">*.demo-sites.preview.kori.internal</code>. Each added project needs its own wildcard certificate or explicit names because the address has two labels before the base domain. Authorize a small ZeroTier group of Owner and team devices at the ingress and firewall. A Studio session does not determine access under this option. Use only synthetic content and a different origin from Studio, with no Studio cookies or credentials on the demo hosts (E2, E5).</p>
+    <p>The trusted deploy host owns resources for one project/card key at a time and binds the candidate revision to its lease. It probes the candidate over the same routing path with the expected host and revision, captures with an isolated headless browser, and publishes only a healthy, captured revision. Failed updates preserve the last healthy revision until the next successful update or retirement. A late retry or cleanup must not replace or delete a newer revision (E1, E3).</p>
+
+    <h3>Lifetime and capacity</h3>
+    <table>
+      <caption>Pilot limits are proposed operating settings. The seven-day window comes from CardPreviewPolicy (E2).</caption>
+      <thead><tr><th class="id">ID</th><th>Limit</th><th class="num">Value</th><th>Operating rule</th></tr></thead>
+      <tbody>
+        <tr><td class="id">L1</td><th scope="row">Preview window</th><td class="num">7 days</td><td>Starts when the current delivery is queued. Viewing the site does not extend it. A new qualifying SHA starts a fresh window.</td></tr>
+        <tr><td class="id">L2</td><th scope="row">Active previews</th><td class="num">3</td><td>Set DEV <code>Preview:MaxActive=3</code> with <code>Hosting:MaxEnvironments</code> unset for the pilot, or verify its override preserves this ceiling. Reserve separate space for one update candidate.</td></tr>
+        <tr><td class="id">L3</td><th scope="row">Concurrent builds</th><td class="num">1</td><td>Serialize builds. Start with a per-build limit of 1 CPU, 512 MiB RAM and 5 minutes. Defer excess work and show the queue status in the pilot report.</td></tr>
+        <tr><td class="id">L4</td><th scope="row">Bundle size</th><td class="num">10 MiB</td><td>Cap the expanded artifact. Use a disposable build workspace, a fixed unprivileged static server and ephemeral served content.</td></tr>
+      </tbody>
+    </table>
+    <p>Human acceptance normally follows integration, and a card can already be integrated before the first preview sweep (E2, E11). For explicitly allowed AGT-DEV demo projects, let a matching green delivery create or retain the preview across integration and acceptance. Keep the existing expiry clock with archive as the early-retirement action, including after acceptance. The removal job deletes the route, workload and bundle binding. The deploy report removes the PNG and the retired link returns 404 or 410 at the private edge. A later trial needs a new reviewed card or delivery. The tombstoned SHA cannot recreate the preview (E2, E3).</p>
+
+    <h3>Example sites</h3>
+    <table>
+      <caption>Proposed pilot briefs in one new private DEV Git repository, <code>agent-orc/agt-dev-demo-sites</code>. The name is proposed. Each site has its own coding card, directory and preview URL.</caption>
+      <thead><tr><th class="id">ID</th><th>Site and source directory</th><th>Trial</th><th>Example hostname</th></tr></thead>
+      <tbody>
+        <tr><td class="id">S1</td><th scope="row">Cafe menu <code>sites/cafe-menu/</code></th><td>Exercise visual review, responsive navigation and a copy fix round using an invented menu.</td><td><code class="breakable">demo-1.demo-sites.preview.kori.internal</code></td></tr>
+        <tr><td class="id">S2</td><th scope="row">Event programme <code>sites/event-programme/</code></th><td>Exercise test evidence and first review with keyboard navigation and a deterministic schedule filter.</td><td><code class="breakable">demo-2.demo-sites.preview.kori.internal</code></td></tr>
+        <tr><td class="id">S3</td><th scope="row">Service status <code>sites/service-status/</code></th><td>Exercise two preview revisions and retirement using fixed incident fixtures and a visible revision marker.</td><td><code class="breakable">demo-3.demo-sites.preview.kori.internal</code></td></tr>
+      </tbody>
+    </table>
+    <p>Register the repository as <code>demo-sites</code> in AGT-DEV. The project build gives each independently reviewed card a stable root with links to the sites in that exact revision. Build the whole bundle using the same project definition for all three sites. Keep site card work sequential in this project. Record the trial from the active delivery even after the card integrates, within the expiry window. Archive the card through the supported workflow only after the planned trial, unless the seven-day expiry retires the preview first.</p>
+  </section>
+
+  <section id="rehearsal">
+    <h2>Team rehearsal</h2>
+    <p>Apply a versioned template to a fresh rehearsal project or to a fresh demo project in AGT-DEV. Use the same Owner approvals and unchanged review requirements for every profile. These are proposed project team definitions; role keys are present and project-placeable in the bundled descriptors (E7).</p>
+    <table>
+      <caption>Proposed templates. Standard is the comparison baseline. Violet indicates a role included in the template. The Owner retains decision rights in all four profiles.</caption>
+      <thead><tr><th class="id">ID</th><th>Template</th><th>Review lead</th><th>Quality lead</th><th>Design lead</th><th>Reliability engineer</th><th>Cost controller</th><th class="num">Members</th></tr></thead>
+      <tbody>
+        <tr><td class="id">T1</td><th scope="row">Minimal</th><td class="included">Yes</td><td>No</td><td>No</td><td>No</td><td>No</td><td class="num">1</td></tr>
+        <tr><td class="id">T2</td><th scope="row">Standard</th><td class="included">Yes</td><td class="included">Yes</td><td>No</td><td>No</td><td>No</td><td class="num">2</td></tr>
+        <tr><td class="id">T3</td><th scope="row">Design-heavy</th><td class="included">Yes</td><td class="included">Yes</td><td class="included">Yes</td><td>No</td><td>No</td><td class="num">3</td></tr>
+        <tr><td class="id">T4</td><th scope="row">Operations-heavy</th><td class="included">Yes</td><td class="included">Yes</td><td>No</td><td class="included">Yes</td><td class="included">Yes</td><td class="num">4</td></tr>
+      </tbody>
+    </table>
+    <p>In DEV, the Owner checks and publishes the selected version to an empty destination with <code>POST /api/workspaces/{workspaceId}/team-templates/place</code> and a stable placement ID. The project editor's load, check and publish flow handles an already-published team with version checks and step-up when activating roles. Use template origin, template version, project team version and project ID in the rehearsal manifest. Scope activations to that project and route escalations to the same Owner. Keep allowances within DEV workspace limits and review matching report schedules before kicking off the run (E7, E8).</p>
+
+    <h3>Comparison window</h3>
+    <p>Run a seven-day UTC pilot with the same six frozen briefs in each profile, copied to four fresh projects from the same synthetic baseline. Record the card keys and an exclusive cutoff before work starts. Alternate the profile order between brief groups on the same DEV capacity. Hold release, review gates, model and reasoning routing, quotas, runner slots and Owner review slots constant. Capture exceptions and team-template versions in the manifest. Use separate projects for attribution and keep demo hosting ownership constant across all four runs (E8–E10).</p>
+    <table>
+      <caption>Measures and denominators for the same cohort. These figures are to be collected in AGT-DEV.</caption>
+      <thead><tr><th class="id">ID</th><th>Measure</th><th>Definition</th><th>Existing inputs</th></tr></thead>
+      <tbody>
+        <tr><td class="id">M1</td><th scope="row">Throughput</th><td>Distinct cards with a real completion in the window, divided by seven calendar days. Include cards later archived after completion and exclude rejected archives and re-acceptance artefacts. Report count and elapsed days.</td><td>Project throughput and completion anchors (E9).</td></tr>
+        <tr><td class="id">M2</td><th scope="row">Model cost per accepted card</th><td>Sum priced card-attributed model USD in the window across all cohort cards, including retries and work on unaccepted cards, and divide by M1's completion count. Report price coverage and withhold the full-cost ratio if prices or required receipts are missing, or no card completed.</td><td>Card Token Analysis slices, grouped by UTC day with cost and pricing coverage (E9).</td></tr>
+        <tr><td class="id">M3</td><th scope="row">First review pass rate</th><td>Cards whose first substantive terminal Remote Review passed, divided by cards with a first substantive result in the pilot. Use earliest recorded Pass or ProductFailure in creation order across SHAs. Report pending, missing and other excluded outcomes separately, including infrastructure and superseded attempts.</td><td>Archive-inclusive review attempt projection (E10). This measures Remote Review, before human acceptance.</td></tr>
+      </tbody>
+    </table>
+    <p>Record metric numerators, denominators, missing inputs and known-cost subtotals. Keep workspace-level team decision spend visible as context outside M2, which measures card-attributed model spend. The existing template structural comparison and Q1–Q9 team-version figures add context for changed roles or decision costs. Use the first run to document the operating differences. Rerun matched briefs before recommending a permanent team (E8–E10).</p>
+  </section>
+
+  <section id="evidence" data-document-section="evidence" data-concept-section="evidence">
+    <h2>Evidence</h2>
+    <p>Repository evidence is pinned to <code>50e51048ffdcaa3c6e3a43f3798d76400edc2608</code>. On 14 December 2026, <code>git ls-remote origin refs/heads/develop</code> returned the same SHA as the checkout. Host observations below are the Owner's reported inventory from AGT-5048. The installation runbooks supply the documented prerequisites and placement.</p>
+    <table class="evidence-table">
+      <caption>Code measurements, documented settings and reported host facts. Source links point to the pinned develop revision.</caption>
+      <thead><tr><th class="id">ID</th><th>Evidence</th><th class="num">Value</th><th>Finding and source</th></tr></thead>
+      <tbody>
+        <tr id="e1"><td class="id">E1</td><th scope="row">Run-zone implementation</th><td class="num">0 shipped</td><td>A develop-wide symbol search found a runner interface and its deploy-host consumer, with a test fake and no shipped implementation. Both CLI entry points use the default null adapter. The preview branch refuses that configuration. AGT-5015 also records this as the obstacle to preview deployment.<div class="sources"><a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/runner/PreviewRunZone.cs#L3-L19" title="runner/PreviewRunZone.cs"><code>PreviewRunZone.cs</code></a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/runner/Program.cs#L60-L74" title="runner/Program.cs"><code>Program.cs</code></a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/runner/DeployHostCommand.cs#L58-L67" title="runner/DeployHostCommand.cs"><code>DeployHostCommand.cs</code></a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/runner/DeployHostCommand.cs#L164-L189" title="runner/DeployHostCommand.cs"><code>DeployHostCommand.cs</code> (execution)</a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/runner.Tests/DeployHostCommandTests.cs#L734-L754" title="runner.Tests/DeployHostCommandTests.cs"><code>DeployHostCommandTests.cs</code></a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/docs/operations/testing/product-scenario.md#L150-L154" title="docs/operations/testing/product-scenario.md"><code>product-scenario.md</code></a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/docs/prototype-lifecycle/index.html#L809-L825" title="docs/prototype-lifecycle/index.html"><code>index.html</code></a></div></td></tr>
+        <tr id="e2"><td class="id">E2</td><th scope="row">Preview eligibility and defaults</th><td class="num">7 d / 20</td><td>A matching passed build/test gate qualifies an immutable delivery. Preview:BaseDomain defaults to preview.internal and Preview:HostId to preview-host. The sweep counts queued, deploying, updating, ready, failed and removing previews. Hosting:MaxEnvironments, when set, overrides Preview:MaxActive and subtracts deployed environments. The one-minute sweep uses the seven-day revision timestamp and tombstones removals.<div class="sources"><a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/backend/Features/Deploy/Previews/CardPreviewPolicy.cs#L9-L75" title="backend/Features/Deploy/Previews/CardPreviewPolicy.cs"><code>CardPreviewPolicy.cs</code></a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/backend/Features/Deploy/Previews/CardPreviewService.cs#L41-L99" title="backend/Features/Deploy/Previews/CardPreviewService.cs"><code>CardPreviewService.cs</code> (41)</a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/backend/Features/Deploy/Previews/CardPreviewService.cs#L185-L245" title="backend/Features/Deploy/Previews/CardPreviewService.cs"><code>CardPreviewService.cs</code> (185)</a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/docs/system/domains/pipeline.md#L5197-L5225" title="docs/system/domains/pipeline.md"><code>pipeline.md</code></a></div></td></tr>
+        <tr id="e3"><td class="id">E3</td><th scope="row">Deploy reporting and isolation</th><td class="num">2,000,000 bytes</td><td>The deploy queue refuses a Production host ID at enqueue and claim. The matching lease fences the report. Becoming ready requires a healthy report and a PNG at most 2,000,000 bytes and 4,096 pixels on either axis. A healthy removal clears the image and slot. The service rejects overlapping Stage or Production secret references.<div class="sources"><a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/backend/Features/Projects/Environments/ProjectEnvironmentService.cs#L957-L1008" title="backend/Features/Projects/Environments/ProjectEnvironmentService.cs"><code>ProjectEnvironmentService.cs</code> (957)</a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/backend/Features/Projects/Environments/ProjectEnvironmentService.cs#L1259-L1279" title="backend/Features/Projects/Environments/ProjectEnvironmentService.cs"><code>ProjectEnvironmentService.cs</code> (1259)</a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/backend/Features/Projects/Environments/ProjectEnvironmentService.cs#L1417-L1422" title="backend/Features/Projects/Environments/ProjectEnvironmentService.cs"><code>ProjectEnvironmentService.cs</code> (1417)</a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/backend/Features/Projects/Environments/ProjectEnvironmentService.cs#L1654-L1689" title="backend/Features/Projects/Environments/ProjectEnvironmentService.cs"><code>ProjectEnvironmentService.cs</code> (1654)</a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/backend/Features/Projects/Environments/ProjectEnvironmentService.cs#L2004-L2028" title="backend/Features/Projects/Environments/ProjectEnvironmentService.cs"><code>ProjectEnvironmentService.cs</code> (2004)</a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/backend/Features/Deploy/Previews/CardPreviewService.cs#L155-L207" title="backend/Features/Deploy/Previews/CardPreviewService.cs"><code>CardPreviewService.cs</code> (155)</a></div></td></tr>
+        <tr id="e4"><td class="id">E4</td><th scope="row">Project inputs</th><td class="num">2 artifact kinds</td><td>Schema 2 supports static bundle paths and container Dockerfiles. The preview spec reads the source commit&#x27;s definition, takes the first static or container artifact, chooses pipeline.build before commands.build and then the build-profile fallback. An existing preview declaration can set the target host and template. DeclarationsAtCommit applies release declaration projection to schema 2 and throws if deploy steps are absent. A preview-only schema 2 starter needs the narrow declaration-reader change in DH-4.<div class="sources"><a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/docs/app/schemas/project-execution.schema.json#L398-L466" title="docs/app/schemas/project-execution.schema.json"><code>project-execution.schema.json</code></a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/docs/app/schemas/project-environment.schema.json#L9-L28" title="docs/app/schemas/project-environment.schema.json"><code>project-environment.schema.json</code></a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/backend/Features/Deploy/Previews/CardPreviewService.cs#L185-L229" title="backend/Features/Deploy/Previews/CardPreviewService.cs"><code>CardPreviewService.cs</code> (185)</a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/backend/Features/Projects/Environments/ProjectEnvironmentService.cs#L346-L379" title="backend/Features/Projects/Environments/ProjectEnvironmentService.cs"><code>ProjectEnvironmentService.cs</code> (346)</a></div></td></tr>
+        <tr id="e5"><td class="id">E5</td><th scope="row">KORI and AGT-DEV</th><td class="num">8 cores / 16 GiB configured</td><td>AGT-5048 reports k3s v1.37.3 in kori-docker, RuntimeClasses kata and gvisor, local-path, no ingress controller yet, and LAN plus ZeroTier reachability. AGT-5030 and AGT-5033 document k3s v1.37, kata, local-path and Traefik as an install step. The DEV overlay targets studio-dev.kori.internal in studio-dev and the DEV runbook lists an 8-core, 16-GiB cap. The precise patch version, gvisor availability, ingress status, network reachability and AGT-DEV live status are reported or planned values and require operator preflight.<div class="sources"><a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/docs/operations/setup/k3s-install.md#L1-L56" title="docs/operations/setup/k3s-install.md"><code>k3s-install.md</code></a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/docs/operations/agt-dev/install.md#L1-L38" title="docs/operations/agt-dev/install.md"><code>install.md</code> (1)</a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/docs/operations/agt-dev/install.md#L65-L128" title="docs/operations/agt-dev/install.md"><code>install.md</code> (65)</a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/docs/operations/agt-dev/install.md#L292-L319" title="docs/operations/agt-dev/install.md"><code>install.md</code> (292)</a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/deploy/k8s/overlays/dev/kustomization.yaml#L10-L32" title="deploy/k8s/overlays/dev/kustomization.yaml"><code>kustomization.yaml</code></a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/docs/operations/setup/dev-prod-identities.md" title="docs/operations/setup/dev-prod-identities.md"><code>dev-prod-identities.md</code></a></div></td></tr>
+        <tr id="e6"><td class="id">E6</td><th scope="row">Existing run target and PROD edge</th><td class="num">—</td><td>AGT-3229 supplies Caddy route rendering, domain claims and Compose app and edge rendering. The networked package has a public Caddyfile, and the PROD monolith placement guide names agent-runner-01. The current public Caddy edge on runner-01 comes from the AGT-5048 brief.<div class="sources"><a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/runner/RunTargets/RunTargetCaddyfile.cs" title="runner/RunTargets/RunTargetCaddyfile.cs"><code>RunTargetCaddyfile.cs</code></a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/runner/RunTargets/RunTargetComposeFile.cs" title="runner/RunTargets/RunTargetComposeFile.cs"><code>RunTargetComposeFile.cs</code></a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/deploy/compose/monolith-networked/Caddyfile.public" title="deploy/compose/monolith-networked/Caddyfile.public"><code>Caddyfile.public</code></a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/docs/operations/setup/monolith-control-plane-docker.md#L1-L6" title="docs/operations/setup/monolith-control-plane-docker.md"><code>monolith-control-plane-docker.md</code></a></div></td></tr>
+        <tr id="e7"><td class="id">E7</td><th scope="row">Member catalog and inventory</th><td class="num">25 descriptors</td><td>Counting backend/Policies/team-members/*.team-member.json at the pinned commit gives 25. deployment-hosting is absent. The workspace GET /api/workspaces/{id}/team-members calls store.List(id), and the workspace instances route is also mapped. Policy definitions for the five proposed profile roles all admit project placement. An AGT-DEV operator should check its actual catalog and activation budget before placement.<div class="sources"><a href="https://github.com/agent-orc/agent-studio/tree/50e51048ffdcaa3c6e3a43f3798d76400edc2608/backend/Policies/team-members" title="backend/Policies/team-members"><code>team-members</code></a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/backend/Features/TeamMembers/TeamMemberCatalogue.cs#L12-L52" title="backend/Features/TeamMembers/TeamMemberCatalogue.cs"><code>TeamMemberCatalogue.cs</code></a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/backend/Features/TeamMembers/TeamMemberEndpoints.cs#L28-L37" title="backend/Features/TeamMembers/TeamMemberEndpoints.cs"><code>TeamMemberEndpoints.cs</code> (routes)</a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/backend/Features/TeamMembers/TeamMemberEndpoints.cs#L226-L237" title="backend/Features/TeamMembers/TeamMemberEndpoints.cs"><code>TeamMemberEndpoints.cs</code> (list)</a></div></td></tr>
+        <tr id="e8"><td class="id">E8</td><th scope="row">Definitions, team files and templates</th><td class="num">schema 1</td><td>AGT-4962 stores workspace and project team.json in the installation&#x27;s Studio Data Git repository. AGT-4964 stores immutable installation/team-templates/&lt;id&gt;/&lt;version&gt;.json files and a team-template.json origin beside each placed definition. The catalog offers list, place and structural compare; publication checks membership, budget, current version and Owner authority. List also includes stored team-version decision figures (Q1–Q9, AGT-4965).<div class="sources"><a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/docs/system/contracts/studio-data-repository.md#L1-L33" title="docs/system/contracts/studio-data-repository.md"><code>studio-data-repository.md</code></a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/docs/system/contracts/team-definition.md#L202-L312" title="docs/system/contracts/team-definition.md"><code>team-definition.md</code></a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/backend/Features/TeamMembers/TeamDefinition.cs" title="backend/Features/TeamMembers/TeamDefinition.cs"><code>TeamDefinition.cs</code></a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/backend/Features/TeamMembers/TeamDefinitionReader.cs#L13-L53" title="backend/Features/TeamMembers/TeamDefinitionReader.cs"><code>TeamDefinitionReader.cs</code></a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/backend/Features/TeamMembers/TeamTemplate.cs#L22-L41" title="backend/Features/TeamMembers/TeamTemplate.cs"><code>TeamTemplate.cs</code></a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/backend/Features/TeamMembers/TeamTemplateEndpoints.cs#L10-L23" title="backend/Features/TeamMembers/TeamTemplateEndpoints.cs"><code>TeamTemplateEndpoints.cs</code></a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/backend/Features/TeamMembers/TeamTemplateCatalog.cs#L26-L45" title="backend/Features/TeamMembers/TeamTemplateCatalog.cs"><code>TeamTemplateCatalog.cs</code></a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/backend/Features/TeamMembers/TeamFigures.cs#L17-L55" title="backend/Features/TeamMembers/TeamFigures.cs"><code>TeamFigures.cs</code></a></div></td></tr>
+        <tr id="e9"><td class="id">E9</td><th scope="row">Throughput and card cost</th><td class="num">24 h / 7 d</td><td>GET /api/projects/{projectName}/throughput reports rolling completion counts and recent completions by card. Completion comes from real lane anchors, with a fallback for legacy cards still completed. GET /api/projects/{projectName}/token-usage/analysis/cards/{jobId} exposes card costs and price coverage with UTC-day slices. The review statistics cost rollup covers review spend and uses the completed and archive lanes as its candidate set. Use the card cost slices and real completion anchors for the proposed comparison.<div class="sources"><a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/backend/Features/Projects/ProjectOperatorDashboardEndpoints.cs" title="backend/Features/Projects/ProjectOperatorDashboardEndpoints.cs"><code>ProjectOperatorDashboardEndpoints.cs</code></a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/backend/Features/Projects/CycleTime/ProjectThroughputService.cs#L53-L109" title="backend/Features/Projects/CycleTime/ProjectThroughputService.cs"><code>ProjectThroughputService.cs</code></a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/backend/Features/Tokens/Analysis/TokenAnalysisEndpoints.cs#L85-L111" title="backend/Features/Tokens/Analysis/TokenAnalysisEndpoints.cs"><code>TokenAnalysisEndpoints.cs</code></a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/backend/Features/Tokens/Analysis/TokenAnalysisModels.cs#L4-L42" title="backend/Features/Tokens/Analysis/TokenAnalysisModels.cs"><code>TokenAnalysisModels.cs</code></a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/backend/Features/Tokens/ReviewStatisticsService.cs#L24-L58" title="backend/Features/Tokens/ReviewStatisticsService.cs"><code>ReviewStatisticsService.cs</code></a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/backend/Features/Tokens/Aggregation/ReviewStatisticsFold.cs#L104-L126" title="backend/Features/Tokens/Aggregation/ReviewStatisticsFold.cs"><code>ReviewStatisticsFold.cs</code></a></div></td></tr>
+        <tr id="e10"><td class="id">E10</td><th scope="row">First Remote Review evidence</th><td class="num">—</td><td>The review plane already reads the archive-inclusive task projection and sorts structured review attempts. Each attempt has creation and terminal times and a terminal outcome, including Pass, ProductFailure, infrastructure and superseded outcomes. The comparison derives a cohort first-pass rate from the existing attempts. It cannot infer first review from the latest verification sidecar or from a cost total.<div class="sources"><a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/backend/Features/Review/V1ReviewPlaneEndpoints.cs#L3709-L3717" title="backend/Features/Review/V1ReviewPlaneEndpoints.cs"><code>V1ReviewPlaneEndpoints.cs</code></a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/backend/Features/Review/ReviewAttemptChainSummary.cs#L12-L70" title="backend/Features/Review/ReviewAttemptChainSummary.cs"><code>ReviewAttemptChainSummary.cs</code></a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/backend/Features/Review/ReviewVerificationStore.cs#L82-L98" title="backend/Features/Review/ReviewVerificationStore.cs"><code>ReviewVerificationStore.cs</code></a></div></td></tr>
+        <tr id="e11"><td class="id">E11</td><th scope="row">Integration precedes acceptance</th><td class="num">—</td><td>Normal coding acceptance requires an integrated delivery and performs a lane move. The existing preview policy also suppresses creation for an already integrated delivery. Simply waiting to accept a card cannot guarantee the Owner a preview window.<div class="sources"><a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/docs/system/domains/pipeline.md#L3205-L3223" title="docs/system/domains/pipeline.md"><code>pipeline.md</code></a> · <a href="https://github.com/agent-orc/agent-studio/blob/50e51048ffdcaa3c6e3a43f3798d76400edc2608/backend/Features/Deploy/Previews/CardPreviewPolicy.cs#L27-L54" title="backend/Features/Deploy/Previews/CardPreviewPolicy.cs"><code>CardPreviewPolicy.cs</code></a></div></td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="open-decisions" data-document-section="open-decisions" data-concept-section="open-decisions">
+    <h2>Open decisions</h2>
+    <p class="section-lede">The selected recommendation is the working choice for each promoted card unless the Owner records another option.</p>
+    <div class="decision" id="dh-d1" data-decision-id="placement" data-decision-kind="single" data-decision-label="DH-D1 Placement" data-recommended-option-id="A">
+      <h3>DH-D1 · Where does the demo run zone belong?</h3>
+      <label data-option-id="A" data-option-label="A · Dedicated KORI k3s namespace (recommendation)"><input type="radio" name="placement" value="A" checked><span><b>A · Dedicated KORI k3s namespace</b> <span class="badge accent">Recommended</span><span class="d">Use AGT-DEV as the control plane and studio-dev-previews as the workload namespace. Give preview builds and serving explicit limits and keep them off the PROD edge.</span></span></label>
+      <label data-option-id="B" data-option-label="B · runner-01 run target"><input type="radio" name="placement" value="B"><span><b>B · runner-01 run target</b><span class="d">Reuse the AGT-3229 Compose and Caddy patterns. The live PROD placement described in the brief makes this unsuitable for the pilot, and a Production deploy host ID cannot claim preview work.</span></span></label>
+      <label data-option-id="C" data-option-label="C · AGT-DEV namespace only"><input type="radio" name="placement" value="C"><span><b>C · AGT-DEV namespace only</b><span class="d">Run in studio-dev with the Studio API, runners and other components. This saves an extra namespace but shares the resource and policy boundary.</span></span></label>
+      <p data-recommendation-reason>A isolates demo workloads while reusing the planned DEV control plane. Both alternatives still need an IPreviewRunZone adapter. See E1, E3, E5 and E6.</p>
+      <div data-comment="Note (optional)"><textarea aria-label="Note (optional)" placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" id="dh-d2" data-decision-id="access" data-decision-kind="single" data-decision-label="DH-D2 URL and access" data-recommended-option-id="A">
+      <h3>DH-D2 · Which audience may open an internal preview URL?</h3>
+      <label data-option-id="A" data-option-label="A · Private ZeroTier access (recommendation)"><input type="radio" name="access" value="A" checked><span><b>A · Private ZeroTier access</b> <span class="badge accent">Recommended</span><span class="d">Use https://&lt;card&gt;.&lt;project&gt;.preview.kori.internal on private DNS and HTTPS, reachable by an authorized ZeroTier device group on the private KORI ingress. Keep a certificate per project wildcard or exact host.</span></span></label>
+      <label data-option-id="B" data-option-label="B · Access proxy with an email allowlist"><input type="radio" name="access" value="B"><span><b>B · Access proxy with an email allowlist</b><span class="d">Use the same per-card host naming under an access proxy with allowlisted identities. This adds identity integration, maintenance and a revocation process, and could serve users without ZeroTier.</span></span></label>
+      <label data-option-id="C" data-option-label="C · Studio login with project access"><input type="radio" name="access" value="C"><span><b>C · Studio login with project access</b><span class="d">Use a preview authentication bridge on the separate preview origin and enforce the Studio project read grant. This adds session and permission integration across origins.</span></span></label>
+      <p data-recommendation-reason>A fits the Owner and team pilot with synthetic data. ZeroTier membership and the private ingress supply admission without an additional identity provider. See E2 and E5.</p>
+      <div data-comment="Note (optional)"><textarea aria-label="Note (optional)" placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" id="dh-d3" data-decision-id="artifact" data-decision-kind="single" data-decision-label="DH-D3 Demo artifact" data-recommended-option-id="A">
+      <h3>DH-D3 · What does a website card deliver?</h3>
+      <label data-option-id="A" data-option-label="A · Static site bundle (recommendation)"><input type="radio" name="artifact" value="A" checked><span><b>A · Static site bundle</b> <span class="badge accent">Recommended</span><span class="d">Reuse the project.yml schema 2 static artifact and deterministic build commands. Serve HTML, CSS, JS and bundled assets with a fixed unprivileged server.</span></span></label>
+      <label data-option-id="B" data-option-label="B · Container artifact"><input type="radio" name="artifact" value="B"><span><b>B · Container artifact</b><span class="d">Reuse the schema 2 container artifact for server-side examples. This adds project-supplied runtime code, image build and patching, and more isolation and resource checks.</span></span></label>
+      <label data-option-id="C" data-option-label="C · Static by default with a container exception"><input type="radio" name="artifact" value="C"><span><b>C · Static by default with a container exception</b><span class="d">Give a named demo explicit permission for server-side code. Both paths would need support, admission and coverage during the pilot.</span></span></label>
+      <p data-recommendation-reason>A covers the three trial briefs with synthetic fixtures and keeps runtime state and secrets out of the platform path. See E1, E2 and E4.</p>
+      <div data-comment="Note (optional)"><textarea aria-label="Note (optional)" placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" id="dh-d4" data-decision-id="lifetime" data-decision-kind="single" data-decision-label="DH-D4 Lifetime and limits" data-recommended-option-id="A">
+      <h3>DH-D4 · When does a demo retire, and how much capacity does it get?</h3>
+      <label data-option-id="A" data-option-label="A · Keep demo previews through integration (recommendation)"><input type="radio" name="lifetime" value="A" checked><span><b>A · Keep demo previews through integration</b> <span class="badge accent">Recommended</span><span class="d">Opt in a small set of DEV projects using installation configuration. A green delivery can publish before or after integration. Retire on archive or expiry seven days after the revision was queued. Cap the pilot at three active previews, one concurrent build and 10 MiB per expanded bundle.</span></span></label>
+      <label data-option-id="B" data-option-label="B · Retire on integration"><input type="radio" name="lifetime" value="B"><span><b>B · Retire on integration</b><span class="d">Keep current card preview policy. This needs a planned pre-integration trial, since the current acceptance rail requires Git integration and does not hold a card for the preview.</span></span></label>
+      <label data-option-id="C" data-option-label="C · Add a separate accepted-release URL"><input type="radio" name="lifetime" value="C"><span><b>C · Add a separate accepted-release URL</b><span class="d">Give an accepted digest a separate publication record, expiry, revoke action and quotas for longer-lived demos. Budget a separate approval and serving lifecycle.</span></span></label>
+      <p data-recommendation-reason>A keeps one link per card and gives the Owner time to test it after integration, including deliveries the sweep sees only after integration. It reuses the fenced retirement queue and changes timing only for explicitly selected DEV projects. See E2, E3 and E11.</p>
+      <div data-comment="Note (optional)"><textarea aria-label="Note (optional)" placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" id="dh-d5" data-decision-id="portfolio" data-decision-kind="single" data-decision-label="DH-D5 Pilot sites and repositories" data-recommended-option-id="A">
+      <h3>DH-D5 · Which examples should the Owner try first, and where should they live?</h3>
+      <label data-option-id="A" data-option-label="A · Three examples in one private DEV repository (recommendation)"><input type="radio" name="portfolio" value="A" checked><span><b>A · Three examples in one private DEV repository</b> <span class="badge accent">Recommended</span><span class="d">Build Cafe menu, Event programme and Service status in agent-orc/agt-dev-demo-sites as three independently reviewed cards. Use one project definition and directory per site.</span></span></label>
+      <label data-option-id="B" data-option-label="B · A private repository for each example"><input type="radio" name="portfolio" value="B"><span><b>B · A private repository for each example</b><span class="d">Use the same three sites, each with its own codebase and project. This gives independent release and team placement at the cost of more setup.</span></span></label>
+      <label data-option-id="C" data-option-label="C · Examples in the Studio repository"><input type="radio" name="portfolio" value="C"><span><b>C · Examples in the Studio repository</b><span class="d">Put the same sources beside Studio documentation. This ties demo updates to the product review and repository permission boundary.</span></span></label>
+      <p data-recommendation-reason>A keeps demo changes inside one DEV project and keeps site work small. The separate team rehearsal projects supply independent team versions. See E4–E6 and E8.</p>
+      <div data-comment="Note (optional)"><textarea aria-label="Note (optional)" placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" id="dh-d6" data-decision-id="team-types" data-decision-kind="single" data-decision-label="DH-D6 Team types and placement" data-recommended-option-id="A">
+      <h3>DH-D6 · Which team types should AGT-DEV offer?</h3>
+      <label data-option-id="A" data-option-label="A · Four reusable project team templates (recommendation)"><input type="radio" name="team-types" value="A" checked><span><b>A · Four reusable project team templates</b> <span class="badge accent">Recommended</span><span class="d">Publish Minimal, Standard, Design-heavy and Operations-heavy. Use Standard as the baseline, and place the selected version on the target rehearsal or demo project using the existing template workflow.</span></span></label>
+      <label data-option-id="B" data-option-label="B · Minimal and Standard only"><input type="radio" name="team-types" value="B"><span><b>B · Minimal and Standard only</b><span class="d">Start with a two-team comparison. This saves rehearsal runs and leaves the design and operations roles untested.</span></span></label>
+      <label data-option-id="C" data-option-label="C · Edit one team between runs"><input type="radio" name="team-types" value="C"><span><b>C · Edit one team between runs</b><span class="d">Change an existing team&#x27;s definition between runs. This saves project setup and carries team history, version changes and activation state into the comparison.</span></span></label>
+      <p data-recommendation-reason>A covers the Owner&#x27;s different team types with versioned project placements and a common baseline. Bundled role definitions support all four profiles. See E7 and E8.</p>
+      <div data-comment="Note (optional)"><textarea aria-label="Note (optional)" placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" id="dh-d7" data-decision-id="comparison" data-decision-kind="single" data-decision-label="DH-D7 Comparison method" data-recommended-option-id="A">
+      <h3>DH-D7 · How should the Owner compare the team types?</h3>
+      <label data-option-id="A" data-option-label="A · Matched seven-day rehearsal (recommendation)"><input type="radio" name="comparison" value="A" checked><span><b>A · Matched seven-day rehearsal</b> <span class="badge accent">Recommended</span><span class="d">Use frozen briefs, one project per team version, matched conditions, and existing completion, price and review evidence. Report coverage and raw counts alongside the three ratios.</span></span></label>
+      <label data-option-id="B" data-option-label="B · Compare existing aggregate project history"><input type="radio" name="comparison" value="B"><span><b>B · Compare existing aggregate project history</b><span class="d">Retrospective aggregates cost less to produce. Differences in briefs, releases, team versions and review requirements make attribution weak.</span></span></label>
+      <label data-option-id="C" data-option-label="C · Use team-version figures alone"><input type="radio" name="comparison" value="C"><span><b>C · Use team-version figures alone</b><span class="d">Compare the existing Q1–Q9 measures. These record decision behaviour and per-decision cost, and omit the requested cohort throughput and first-review pass rate.</span></span></label>
+      <p data-recommendation-reason>A gives each profile the same work and uses existing measurements. It shows when a missing verdict or cost makes a comparison incomplete. See E8–E10.</p>
+      <div data-comment="Note (optional)"><textarea aria-label="Note (optional)" placeholder="Note (optional)"></textarea></div>
+    </div>
+  </section>
+
+  <!-- agent-studio:implementation-section:start -->
+  <section id="implementation" data-document-section="implementation">
+    <h2>Implementation</h2>
+    <p>The companion descriptor specifies the delivery order, enforced dependencies and acceptance checks. DH-1 is the first hosting slice. DH-6 can proceed on AGT-DEV independently of hosting.</p>
+    <table>
+      <caption>Delivery slices and enforced predecessor cards.</caption>
+      <thead><tr><th class="id">ID</th><th>Card</th><th>Predecessor</th><th>Result</th></tr></thead>
+      <tbody>
+        <tr><td class="id">DH-1</td><th scope="row">Implement IPreviewRunZone for the recommended demo zone</th><td>Independent</td><td>Implement the missing deploy-host adapter for static previews in the dedicated KORI preview namespace.</td></tr>
+        <tr><td class="id">DH-2</td><th scope="row">Publish private KORI preview routes</th><td>DH-1</td><td>Connect the KORI run zone to the internal URL the Owner and team will use.</td></tr>
+        <tr><td class="id">DH-3</td><th scope="row">Keep DEV demo previews through integration and verify retirement</th><td>DH-2</td><td>Provide a bounded trial even when a demo card integrates before the tester opens it.</td></tr>
+        <tr><td class="id">DH-4</td><th scope="row">Create the static demo project template</th><td>DH-3</td><td>Deliver a minimal repository starter for DEV demo website cards.</td></tr>
+        <tr><td class="id">DH-5</td><th scope="row">Rehearse the three demo websites</th><td>DH-4</td><td>Run the Owner&#x27;s demo workflow on three independently reviewed small website cards.</td></tr>
+        <tr><td class="id">DH-6</td><th scope="row">Publish AGT-DEV project team templates</th><td>Independent</td><td>Publish four reusable project team types in AGT-DEV.</td></tr>
+        <tr><td class="id">DH-7</td><th scope="row">Produce the AGT-DEV team comparison report</th><td>DH-6</td><td>Build a reproducible, read-only team rehearsal report on existing Studio statistics.</td></tr>
+        <tr><td class="id">DH-8</td><th scope="row">Run the matched AGT-DEV team rehearsal</th><td>DH-7</td><td>Execute one matched sample with the four project team types in AGT-DEV.</td></tr>
+      </tbody>
+    </table>
+    <ol class="implementation-log">
+<!-- agent-studio:implementation-log:start -->
+<!-- agent-studio:implementation-log:end -->
+    </ol>
+  </section>
+  <!-- agent-studio:implementation-section:end -->
+</main>
+<script data-article-template="v3">
+  // Dossier v3 behaviour. Inline only; it loads nothing and does nothing on a
+  // page without tables, diagrams, or data-ref blocks.
+  (function () {
+    var each = function (list, fn) { Array.prototype.forEach.call(list, fn); };
+
+    // Phone tables read their cell labels from the header row.
+    each(document.querySelectorAll('table'), function (table) {
+      var labels = [];
+      each(table.querySelectorAll('thead tr:last-child th'), function (th) {
+        for (var span = th.colSpan || 1; span > 0; span -= 1) labels.push(th.textContent.trim());
+      });
+      if (!labels.length) return;
+      each(table.querySelectorAll('tbody tr, tfoot tr'), function (row) {
+        var column = 0;
+        each(row.children, function (cell) {
+          if (!cell.hasAttribute('data-label') && labels[column]) cell.setAttribute('data-label', labels[column]);
+          column += cell.colSpan || 1;
+        });
+      });
+    });
+
+    // Diagrams light a hovered or focused node, its edges, and its neighbours.
+    each(document.querySelectorAll('svg.diagram'), function (svg) {
+      var nodes = svg.querySelectorAll('[data-node]');
+      var edges = svg.querySelectorAll('[data-edge]');
+      var clear = function () {
+        svg.removeAttribute('data-focus');
+        each(svg.querySelectorAll('.is-lit'), function (el) { el.classList.remove('is-lit'); });
+      };
+      var light = function (id) {
+        clear();
+        var lit = [id];
+        each(edges, function (edge) {
+          var ends = (edge.getAttribute('data-edge') || '').split(/\s+/);
+          if (ends.indexOf(id) < 0) return;
+          edge.classList.add('is-lit');
+          lit = lit.concat(ends);
+        });
+        each(nodes, function (node) {
+          if (lit.indexOf(node.getAttribute('data-node')) >= 0) node.classList.add('is-lit');
+        });
+        svg.setAttribute('data-focus', id);
+      };
+      each(nodes, function (node) {
+        var id = node.getAttribute('data-node');
+        node.addEventListener('pointerenter', function () { light(id); });
+        node.addEventListener('pointerleave', clear);
+        node.addEventListener('focus', function () { light(id); });
+        node.addEventListener('blur', clear);
+      });
+    });
+
+    // Optional references: select data-ref blocks, copy one reference line.
+    var refs = document.querySelectorAll('[data-ref]');
+    if (!refs.length) return;
+    var prefix = document.body.getAttribute('data-ref-prefix') || 'Regarding';
+    var documentName = document.title.split(' | ')[0];
+    var bar = document.createElement('div');
+    bar.className = 'ref-bar';
+    bar.setAttribute('role', 'region');
+    bar.setAttribute('aria-label', 'Selected references');
+    bar.hidden = true;
+    var text = document.createElement('output');
+    var copy = document.createElement('button');
+    var reset = document.createElement('button');
+    copy.type = reset.type = 'button';
+    copy.textContent = 'Copy';
+    reset.textContent = 'Clear';
+    bar.append(text, copy, reset);
+    document.body.append(bar);
+    var selected = [];
+    var render = function () {
+      bar.hidden = selected.length === 0;
+      text.value = prefix + ' ' + documentName + ': ' + selected.join('; ');
+      copy.textContent = 'Copy';
+    };
+    each(refs, function (block) {
+      var label = block.getAttribute('data-ref');
+      var toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'ref-toggle';
+      toggle.textContent = label.split(' ')[0];
+      toggle.setAttribute('aria-pressed', 'false');
+      toggle.setAttribute('aria-label', 'Select reference ' + label);
+      toggle.addEventListener('click', function () {
+        var on = selected.indexOf(label) < 0;
+        selected = on ? selected.concat([label]) : selected.filter(function (item) { return item !== label; });
+        toggle.setAttribute('aria-pressed', String(on));
+        block.classList.toggle('is-ref-selected', on);
+        render();
+      });
+      block.append(toggle);
+    });
+    var copied = function () { copy.textContent = 'Copied'; };
+    var fallback = function () {
+      var area = document.createElement('textarea');
+      area.value = text.value;
+      document.body.append(area);
+      area.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+      area.remove();
+      if (ok) copied(); else copy.textContent = 'Select the text to copy';
+    };
+    copy.addEventListener('click', function () {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text.value).then(copied, fallback);
+      else fallback();
+    });
+    reset.addEventListener('click', function () {
+      selected = [];
+      each(document.querySelectorAll('.ref-toggle'), function (toggle) { toggle.setAttribute('aria-pressed', 'false'); });
+      each(refs, function (block) { block.classList.remove('is-ref-selected'); });
+      render();
+    });
+  })();
+</script>
+</body>
+</html>

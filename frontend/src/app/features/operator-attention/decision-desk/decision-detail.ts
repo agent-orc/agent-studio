@@ -91,7 +91,7 @@ export interface DecisionDelivery {
 }
 
 export interface DecisionPersonStep {
-  kind: 'publication-proof' | 'persona-activation' | 'approval' | 'runner-principal'
+  kind: 'publication-proof' | 'team-member-activation' | 'approval' | 'runner-principal'
     | 'host-enrollment' | 'provider-sign-in' | 'host';
   status: 'required' | 'running' | 'waiting' | 'observed';
   title: string;

@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
 import { api } from '../helpers/api';
+import { selectWorkspaceSettingsSection, openProjectDirectory, openWorkspaceSettings } from '../helpers/studio-nav';
 
 /**
  * End-to-end coverage for the "create + delete workspace" flow using the
@@ -74,7 +75,8 @@ test('create workspace via "+" button persists to registry and shows in settings
     await page.goto('/');
     await expect(page.getByTestId('app-root')).toBeVisible({ timeout: 10_000 });
 
-    const addButton = page.getByTestId('studio-sidebar-add-workspace');
+    await openProjectDirectory(page);
+    const addButton = page.getByTestId('studio-projects-add-workspace');
     await addButton.click();
 
     const dialog = page.getByTestId('workspace-create-dialog');
@@ -104,11 +106,10 @@ test('create workspace via "+" button persists to registry and shows in settings
     // Open the Settings panel and verify the workspace row appears.
     // The new workspace sorts after the default (which has inline
     // project rows and can be tall), so scroll it into view first.
-    const settingsTab = page.getByTestId('studio-titlebar-settings');
-    await settingsTab.click();
+    await openWorkspaceSettings(page);
     // AGT-2035: workspace management moved into the Workspaces section of the
     // consolidated Settings view.
-    await page.getByTestId('workspace-settings-rail-workspaces').click({ timeout: 10_000 });
+    await selectWorkspaceSettingsSection(page, 'security', 'workspaces', { timeout: 10_000 });
     const wsList = page.getByTestId('settings-workspaces-list');
     await expect(wsList).toBeVisible({ timeout: 5_000 });
     const wsRow = wsList.getByTestId('settings-workspace-rename').filter({ hasText: newName });
@@ -120,8 +121,8 @@ test('create workspace via "+" button persists to registry and shows in settings
     // Reload and verify persistence survives a page refresh.
     await page.reload();
     await expect(page.getByTestId('app-root')).toBeVisible({ timeout: 10_000 });
-    await page.getByTestId('studio-titlebar-settings').click();
-    await page.getByTestId('workspace-settings-rail-workspaces').click({ timeout: 10_000 });
+    await openWorkspaceSettings(page);
+    await selectWorkspaceSettingsSection(page, 'security', 'workspaces', { timeout: 10_000 });
     const wsListAfter = page.getByTestId('settings-workspaces-list');
     await expect(wsListAfter).toBeVisible({ timeout: 5_000 });
     const wsRowAfter = wsListAfter.getByTestId('settings-workspace-rename').filter({ hasText: newName });
@@ -146,7 +147,8 @@ test('create dialog rejects empty + duplicate names client-side', async ({ page 
     await page.goto('/');
     await expect(page.getByTestId('app-root')).toBeVisible({ timeout: 10_000 });
 
-    await page.getByTestId('studio-sidebar-add-workspace').click();
+    await openProjectDirectory(page);
+    await page.getByTestId('studio-projects-add-workspace').click();
     const dialog = page.getByTestId('workspace-create-dialog');
     await expect(dialog).toBeVisible();
 

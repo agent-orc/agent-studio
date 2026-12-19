@@ -1,0 +1,146 @@
+<div class="installation" data-testid="installation-overview">
+  <div class="installation__actions">
+    <button type="button" class="studio-button studio-button--secondary"
+            [appPendingButton]="loading()" (click)="reload()">Refresh status</button>
+    <button type="button" class="studio-button studio-button--secondary"
+            (click)="overlays.select('first-run')">First-run checklist</button>
+  </div>
+
+  <dl class="installation__metrics" aria-label="Installation summary">
+    <div>
+      <dt>Studio</dt>
+      <dd>
+        @if (studio()) {
+          <app-status-indicator tone="success" label="Running" />
+        } @else if (!loading()) {
+          <app-status-indicator tone="neutral" label="Status unavailable" />
+        }
+      </dd>
+      @if (studio(); as info) {
+        <dd>{{ info.version }} @if (info.commit; as commit) { <code>{{ commit }}</code> }</dd>
+      }
+    </div>
+    <div>
+      <dt>Projects with open cards</dt>
+      @if (!loadingBoard() && !boardError()) {
+        <dd class="installation__metric-value">{{ openCards().projects }}</dd>
+        <dd>{{ openCards().total }} open cards visible to you</dd>
+      } @else if (boardError()) {
+        <dd>Board counts unavailable</dd>
+      }
+    </div>
+    @let roles = roster();
+    @if (roles !== null) {
+      <div>
+        <dt>Installation team</dt>
+        <dd class="installation__metric-value">{{ roles }}</dd>
+        <dd>Installation roles</dd>
+      </div>
+    }
+    <div>
+      <dt>Operator CLI</dt>
+      <dd class="installation__metric-value"><code>studio-op</code></dd>
+    </div>
+  </dl>
+
+  <div class="installation__body">
+    <section aria-labelledby="installation-services">
+      <h2 id="installation-services">Services and hosts</h2>
+      @if (loading()) { <app-loading-surface label="Reading installation status" /> }
+      <div class="installation__table-scroll">
+        <table>
+          <thead>
+            <tr><th scope="col">Service</th><th scope="col">Host or endpoint</th><th scope="col">Version</th><th scope="col">State</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Studio API and web</th>
+              <td>{{ environment()?.controlHost || origin }}</td>
+              <td>{{ studio()?.version || '—' }}</td>
+              <td>
+                @if (studio()) {
+                  <app-status-indicator tone="success" label="Healthy" />
+                } @else if (!loading()) {
+                  <app-status-indicator tone="neutral" label="Unavailable" />
+                }
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Task Server</th>
+              <td>{{ connection()?.url || 'Unavailable' }}</td>
+              <td>{{ connection()?.version || '—' }}</td>
+              <td>
+                @if (connection(); as server) {
+                  <app-status-indicator [tone]="serverTone(server.health)" [label]="serverLabel(server.health)" />
+                } @else if (!loading()) {
+                  <app-status-indicator tone="neutral" label="Unavailable" />
+                }
+              </td>
+            </tr>
+            @if (releases(); as hosts) {
+              @for (host of hosts; track host.runnerId) {
+                @let state = hostState(host);
+                <tr>
+                  <th scope="row">{{ host.name }} <small>{{ host.role }}</small></th>
+                  <td>{{ host.hostId }}</td>
+                  <td>{{ host.release?.version || '—' }}</td>
+                  <td><app-status-indicator [tone]="state.tone" [label]="state.label" /></td>
+                </tr>
+              } @empty {
+                <tr><th scope="row">Execution hosts</th><td colspan="3">No hosts reported.</td></tr>
+              }
+            } @else if (!loading()) {
+              <tr><th scope="row">Execution hosts</th><td colspan="3">Host inventory unavailable.</td></tr>
+            }
+            @for (gate of environment()?.gateWorkers ?? []; track gate.id) {
+              @let reporting = gateWorkerReporting(gate.lastHeartbeat);
+              <tr>
+                <th scope="row">Gate worker</th>
+                <td>{{ gate.name }}</td>
+                <td>—</td>
+                <td>
+                  <app-status-indicator [tone]="reporting ? 'success' : 'warning'"
+                                        [label]="reporting ? 'Reporting' : 'Heartbeat stale'" />
+                  @if (reporting) { <small>{{ gate.busy }}/{{ gate.slots }} slots in use</small> }
+                </td>
+              </tr>
+            } @empty {
+              @if (environment()?.gateHost; as host) {
+                <tr>
+                  <th scope="row">Gate worker</th>
+                  <td>{{ host }}</td>
+                  <td>—</td>
+                  <td><app-status-indicator tone="neutral" label="SSH host configured" /></td>
+                </tr>
+              }
+            }
+            <tr>
+              <th scope="row">Backups</th>
+              <td>{{ backup()?.offHost?.kind || '—' }}</td>
+              <td>—</td>
+              <td>
+                @if (backup(); as snapshot) {
+                  <app-status-indicator [tone]="backupTone(snapshot.state)" [label]="backupLabel(snapshot)" />
+                } @else if (!loading()) {
+                  <app-status-indicator tone="neutral" label="Unavailable" />
+                }
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section aria-labelledby="installation-access">
+      <h2 id="installation-access">Operator access</h2>
+      <dl class="installation__access">
+        <dt>Studio origin</dt><dd><code>{{ origin }}</code></dd>
+        <dt>Operator CLI</dt><dd><code>studio-op</code> can watch decisions, continue rounds and accept cards.</dd>
+        @if (connection(); as server) {
+          <dt>Task Server access</dt><dd>{{ server.authMode }}</dd>
+        }
+        <dt>Users and access</dt><dd><a href="#/users">Manage users and operator credentials</a></dd>
+      </dl>
+    </section>
+  </div>
+</div>

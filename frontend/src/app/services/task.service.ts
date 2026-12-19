@@ -8,8 +8,10 @@ import { sortLaneLikeBoard } from './lane-sort.util';
 import type { TaskCore, TaskResource, ResourceName } from '../models/task-core.model';
 import type {
   ArchivedTasksResponse,
+  BoardCardReference,
   BatchMoveItemInput,
   BatchMoveJobResponse,
+  BriefCheckRecord,
   CreateTaskRequest,
   GroupedJobs,
   GroupedJobsResponse,
@@ -22,6 +24,7 @@ import type {
   TaskFileSourceScope,
   TaskDetail,
   TaskInfo,
+  ExclusiveMark,
   FileGenerationMeta,
   WatchPathEntry,
   RegistryWorkspaceListItem,
@@ -54,7 +57,7 @@ import type {
   ProjectTesting,
   TestingStrategy,
 } from '../models/task.model';
-import { TaskState } from '../models/task.model';
+import { boardCardReferenceKey, STATE_TO_LANE, TaskState } from '../models/task.model';
 import type { CouncilFindingAction, CouncilReactionDisposition } from '../models/council-review.model';
 import type { ClaudeSessionResponse } from '../features/claude';
 import type { CliModelCatalog, CliCompletionContract, CliUsageReport, ModelMigrationCatalog } from '../features/cli';
@@ -65,6 +68,8 @@ import type {
   OrchestratorContextDigest,
   OrchestratorChatResponse,
   OrchestratorChatTurn,
+  OrchestratorChatTurnAccepted,
+  OrchestratorChatTurnEventPage,
 } from '../features/orchestrator';
 import type {
   ProjectTokenUsageSummary,
@@ -80,7 +85,7 @@ import type {
   RunFilesResponse,
   RunDiffResponse,
   RunContextResponse,
-} from '../features/run-timeline';
+} from '../domain/tokens/run-timeline.model';
 import type { TaskTimelineEvent } from '../features/task-timeline';
 import type {
   TaskPipelineResponse,
@@ -207,7 +212,7 @@ export interface IntegrationRecoveryResponse {
  * true: no review slot is spent by this action.
  */
 export interface IntegrationRetryResponse {
-  status: 'integrated' | 'failed';
+  status: 'integrated' | 'failed' | 'queued';
   reason: string;
   outcome: string | null;
   /** Ladder rung this replay spent; 0 for an operator replay, which restarts the ladder. */
@@ -239,28 +244,7 @@ export type TaskStoreEvent =
   | { kind: 'bulk' }
   | { kind: 'reconnected' }
   | { kind: 'snapshot' };
-// ADR-0025: state strings use the new seven-lane order.
-// ADR-0026: 1a-orchestrator-prep joins the catalog. The 1b-needs-human-review
-// bounce lane has been retired (its "Human decision needed" concept was
-// obsoleted; the backend boot-migrates stray 1b folders to 2-ready).
-// ADR-0051 drain-era plumbing: 3a-failed-pickup is retired (no live path
-// populates it, board no longer renders it). The mapping stays so a
-// historical folder still parses into its group while the boot drain empties
-// the lane.
-const STATE_TO_LANE: Record<string, LaneKey> = {
-  [TaskState.Backlog]: 'backlog',
-  [TaskState.Preparation]: 'preparation',
-  [TaskState.OrchestratorPrep]: 'orchestratorPrep',
-  [TaskState.Ready]: 'ready',
-  [TaskState.Progress]: 'progress',
-  [TaskState.FailedPickup]: 'failedPickup',
-  [TaskState.CodeNotComplete]: 'codeNotComplete',
-  [TaskState.AutoReview]: 'autoReview',
-  [TaskState.HumanReview]: 'humanReview',
-  [TaskState.Escalated]: 'escalated',
-  [TaskState.Completed]: 'completed',
-  [TaskState.Archive]: 'archive',
-};
+const EMPTY_ARCHIVE: TaskInfo[] = [];
 
 /** Select only lanes, including when the Task Server sends a generatedAt timestamp. */
 function boardLanes(snapshot: Partial<GroupedJobs>): GroupedJobs {
@@ -277,14 +261,13 @@ function boardLanes(snapshot: Partial<GroupedJobs>): GroupedJobs {
     humanReview: snapshot.humanReview ?? [],
     escalated: snapshot.escalated ?? [],
     completed: snapshot.completed ?? [],
-    archive: snapshot.archive ?? [],
+    archive: snapshot.archive?.length ? snapshot.archive : EMPTY_ARCHIVE,
   };
 }
 
 /**
- * The grouped response already contains every live board task. Build the flat
- * signal from that same snapshot so one refresh cannot launch two equivalent
- * backend enrichment pipelines. The legacy `review` lane aliases
+ * Build the flat signal from the same lane snapshot so one refresh cannot
+ * launch two equivalent backend enrichment pipelines. The legacy `review` lane aliases
  * `autoReview`, hence the identity-based de-duplication.
  *
  * Board cards leave out `taskKey` when it is `{watchPath}::{id}` (the
@@ -440,6 +423,20 @@ class RefreshQueue {
   }
 }
 
+/** AGT-4727: effective brief check setting of a project (backend `BriefCheckSettingsResponse`). */
+export interface BriefCheckSettings {
+  enabled: boolean;
+  cliType: string;
+  model: string;
+  thinkingLevel: string;
+  configured: {
+    enabled?: boolean | null;
+    cliType?: string | null;
+    model?: string | null;
+    thinkingLevel?: string | null;
+  } | null;
+}
+
 @Injectable({ providedIn: 'root' })
 export class TaskService {
   private readonly session = inject(AuthSessionState);
@@ -549,6 +546,28 @@ export class TaskService {
   }
 
   readonly jobs = signal<TaskInfo[]>([]);
+  private readonly publishedBoardWindow = signal<{
+    laneTotals?: GroupedJobsResponse['laneTotals'];
+    laneReferences?: GroupedJobsResponse['laneReferences'];
+    loaded?: GroupedJobs;
+  }>({});
+  readonly boardWindow = computed(() => {
+    const { laneTotals, laneReferences, loaded } = this.publishedBoardWindow();
+    if (!laneTotals || !loaded) return { laneTotals, laneReferences };
+
+    // Preserve immediate counts when a visible card moves or is deleted before
+    // the next server snapshot. The unseen portion stays in the server total.
+    const current = this.grouped();
+    const adjusted = { ...laneTotals };
+    for (const lane of Object.keys(laneTotals) as LaneKey[]) {
+      adjusted[lane] = (laneTotals[lane] ?? 0) + current[lane].length - loaded[lane].length;
+    }
+    return { laneTotals: adjusted, laneReferences };
+  });
+  private readonly boardPages = signal<Partial<Record<keyof GroupedJobs, number>>>({});
+  readonly loadingBoardPages = signal(false);
+  private requestedBoardPages = this.boardPages();
+
   readonly grouped = signal<GroupedJobs>(boardLanes({}));
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
@@ -611,15 +630,46 @@ export class TaskService {
     if (this.shellAccess.operator()) this.refreshRunnerStatus(silent);
   }
 
+  /** Expand just this lane in the next coherent, conditional board snapshot. */
+  showMoreBoardLane(lane: keyof GroupedJobs): void {
+    if (this.loadingBoardPages()) return;
+    this.requestedBoardPages = {
+      ...this.boardPages(), [lane]: (this.boardPages()[lane] ?? 0) + 1,
+    };
+    this.loadingBoardPages.set(true);
+    this.refreshGrouped(false);
+  }
+
+  getFullBoard(): Observable<GroupedJobs> {
+    return this.readBoard(new HttpParams().set('full', true)).pipe(map(body => {
+      const grouped = boardLanes(body);
+      uniqueJobsFromGrouped(grouped);
+      return grouped;
+    }));
+  }
+
+  getBoardCards(references: readonly BoardCardReference[]): Observable<TaskInfo[]> {
+    const params = new HttpParams().appendAll({ card: references.map(boardCardReferenceKey) });
+    return this.readBoard(params).pipe(map(body => uniqueJobsFromGrouped(boardLanes(body))));
+  }
+
+  private readBoard(params: HttpParams): Observable<GroupedJobsResponse> {
+    return this.http.get<GroupedJobsResponse>('/api/v1/studio/board', {
+      params: params.set('includeLegacyReviewLane', false),
+    });
+  }
+
   /**
-   * Keep the expensive board snapshot single-flight. Runner and SignalR
-   * events can request another refresh while a slow response is outstanding;
-   * collapse all of them into one trailing read instead of allowing an
-   * unbounded queue of full snapshots to build up behind the backend.
+   * Keep the board snapshot single-flight. A slow poll and concurrent runner
+   * or SignalR refresh requests share one trailing read.
    */
   private refreshGrouped(silent: boolean, allowPushRetry = true): void {
     if (!this.groupedRefreshQueue.tryStart(silent)) return;
 
+    const pages = this.requestedBoardPages;
+    const expands = Object.entries(pages).map(([lane, count]) => `${lane}:${count}`).join(',');
+    let params = new HttpParams().set('includeLegacyReviewLane', false);
+    if (expands) params = params.set('expand', expands);
     const revisionAtStart = this.boardRevision;
     const versionAtStart = this.mutationVersion;
     let retryAfterPushRace = false;
@@ -649,7 +699,7 @@ export class TaskService {
 
     this.http.get<GroupedJobsResponse>('/api/v1/studio/board', {
       headers,
-      params: new HttpParams().set('includeLegacyReviewLane', false),
+      params,
       observe: 'response',
     }).pipe(
       finalize(() => this.finishGroupedRefresh(silent, retryAfterPushRace)),
@@ -663,6 +713,10 @@ export class TaskService {
           const jobs = uniqueJobsFromGrouped(grouped);
           this.grouped.set(grouped);
           this.jobs.set(jobs);
+          this.publishedBoardWindow.set({
+            laneTotals: body.laneTotals, laneReferences: body.laneReferences, loaded: grouped,
+          });
+          this.boardPages.set(pages);
           this.gitStateAt.set(body.gitStateAt ?? null);
           this.gitStateStale.set(body.stale ?? false);
           this.groupedETag = response.headers.get('ETag');
@@ -710,6 +764,8 @@ export class TaskService {
     const queuedSilent = this.groupedRefreshQueue.finish();
     if (queuedSilent === null && !retryAfterPushRace) {
       this.loading.set(false);
+      this.loadingBoardPages.set(false);
+      this.requestedBoardPages = this.boardPages();
       return;
     }
 
@@ -995,6 +1051,7 @@ export class TaskService {
     runIntent: 'revoke' | 'steer' = 'revoke',
     withdrawFromBatch = false,
     reissueInstructions?: { findings: string[]; note: string },
+    expectedSourceState?: string,
   ) {
     const body: {
       targetState: string;
@@ -1003,12 +1060,14 @@ export class TaskService {
       operatorOverride?: boolean;
       runIntent: 'revoke' | 'steer';
       withdrawFromBatch?: boolean;
+      expectedSourceState?: string;
       reissueInstructions?: { findings: string[]; note: string };
     } = { targetState, runIntent };
     if (typeof targetIndex === 'number') body.targetIndex = targetIndex;
     if (reason?.trim()) body.reason = reason.trim();
     if (operatorOverride) body.operatorOverride = true;
     if (withdrawFromBatch) body.withdrawFromBatch = true;
+    if (expectedSourceState) body.expectedSourceState = expectedSourceState;
     if (reissueInstructions) body.reissueInstructions = reissueInstructions;
     return this.http.post(
       `${this.taskV1Url(jobId)}/move`,
@@ -1057,6 +1116,43 @@ export class TaskService {
     return this.http.post(
       `${this.taskV1Url(jobId)}/older-brief-delivery/decision`,
       { decision },
+      this.withWatchPath(watchPath),
+    ).pipe(this.afterMutation(jobId, watchPath));
+  }
+
+  /** AGT-4727: the effective brief check setting of a project and its stored override. */
+  getBriefCheckSettings(projectName: string) {
+    return this.http.get<BriefCheckSettings>(`${this.baseUrl}/projects/${encodeURIComponent(projectName)}/brief-check`);
+  }
+
+  /** AGT-4727: store the brief check setting; null fields use the defaults. */
+  setBriefCheckSettings(projectName: string, setting: NonNullable<BriefCheckSettings['configured']>) {
+    return this.http.put<BriefCheckSettings>(
+      `${this.baseUrl}/projects/${encodeURIComponent(projectName)}/brief-check`, setting);
+  }
+
+  /** AGT-4727: run a card despite its brief check findings; owner or operator only. */
+  runDespiteBriefCheck(jobId: string, reason?: string, watchPath?: string) {
+    return this.http.post<{ briefCheck: BriefCheckRecord | null }>(
+      `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/brief-check/run-anyway`,
+      { reason: reason ?? null },
+      this.withWatchPath(watchPath),
+    ).pipe(this.afterMutation(jobId, watchPath));
+  }
+
+  disagreeWithCardSteward(jobId: string, reason: string, watchPath?: string) {
+    return this.http.post<{ briefCheck: BriefCheckRecord | null }>(
+      `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/brief-check/disagree`,
+      { reason },
+      this.withWatchPath(watchPath),
+    ).pipe(this.afterMutation(jobId, watchPath));
+  }
+
+  /** AGT-4727: exempt a card from the brief check; owner or operator only. */
+  skipBriefCheck(jobId: string, reason?: string, watchPath?: string) {
+    return this.http.post<{ briefCheck: BriefCheckRecord | null }>(
+      `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/brief-check/skip`,
+      { reason: reason ?? null },
       this.withWatchPath(watchPath),
     ).pipe(this.afterMutation(jobId, watchPath));
   }
@@ -1561,6 +1657,18 @@ export class TaskService {
       { released },
       this.withWatchPath(watchPath),
     );
+  }
+
+  /**
+   * AGT-5029: mark the card to run alone in its project with a reason, or
+   * clear the mark. The answer carries the stored mark (null once cleared).
+   */
+  setExclusive(jobId: string, exclusive: boolean, reason: string | null, watchPath?: string) {
+    return this.http.put<{ key: string; state: string; exclusive: ExclusiveMark | null; changed: boolean }>(
+      `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/exclusive`,
+      exclusive ? { exclusive, reason } : { exclusive },
+      this.withWatchPath(watchPath),
+    ).pipe(this.afterMutation(jobId, watchPath));
   }
 
   /** AGT-3580: clear a recorded runner refusal so the next dispatch tick offers the card again. */
@@ -3195,6 +3303,7 @@ export class TaskService {
       queuedAt: string;
       startedAt: string | null;
       reason: string | null;
+      queuePosition?: number | null;
     } | null>(`${this.baseUrl}/runner/project-chat/status`, {
       params: { projectName, contextKey },
     });
@@ -3234,11 +3343,12 @@ export class TaskService {
 
   /**
    * MC-2 (Concept §4): send a user message scoped to a navigation context.
-   * Hits `POST /api/runner/{contextKey}/orchestrator-chat` so a task context's
-   * turns land in and are read back from its own thread, while a `project:`
-   * context resolves to the same canonical per-project thread
-   * {@link sendOrchestratorChat} writes to. Prompt execution and usage
-   * accounting remain project-scoped while persistence stays context-scoped.
+   * Since CH-3 the send goes through the streamed turns route of CH-1,
+   * `POST /api/runner/{contextKey}/orchestrator-chat/turns`, which answers
+   * `202` with the turn id before the model finishes. The turn's steps and
+   * text then arrive as `orchestratorChatTurnEvent` on the hub and through
+   * {@link getOrchestratorChatTurnEvents}; the reply is stored in the
+   * context's own thread exactly as the synchronous route stores it.
    */
   sendOrchestratorChatByContext(
     contextKey: string,
@@ -3257,13 +3367,66 @@ export class TaskService {
       selectionSource?: 'explicit' | 'inherited';
     },
   ) {
-    return this.http.post<{
-      project: string;
-      reply: OrchestratorChatTurn;
-      executionContext?: import('../features/orchestrator').ChatExecutionContext | null;
-    }>(
-      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat`,
+    return this.http.post<OrchestratorChatTurnAccepted>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/turns`,
       body,
+    );
+  }
+
+  /** Replay a streamed turn's events whose `seq` is greater than `after` (CH-1). */
+  getOrchestratorChatTurnEvents(contextKey: string, turnId: string, after: number) {
+    return this.http.get<OrchestratorChatTurnEventPage>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/turns/${encodeURIComponent(turnId)}/events`,
+      { params: { after: String(after) } },
+    );
+  }
+
+  /**
+   * Approve, reject or undo one chat action proposal (CH-7):
+   * `POST /api/runner/{contextKey}/orchestrator-chat/proposals/{id}/{decision}`.
+   * Approve executes the action as the calling person through the board's
+   * own route; a repeated approval returns the stored outcome.
+   */
+  decideChatActionProposal(contextKey: string, proposalId: string, decision: 'approve' | 'reject' | 'undo',
+    headers: Record<string, string> = {}) {
+    return this.http.post<import('../features/orchestrator').ChatActionResponse>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/proposals/${encodeURIComponent(proposalId)}/${decision}`,
+      {}, { headers },
+    );
+  }
+
+  /**
+   * Run a composer directive the person typed (the `/bug` workflow, CH-7):
+   * `POST /api/runner/{contextKey}/orchestrator-chat/actions`. It creates the
+   * card through the same execution path as an approved chat proposal.
+   */
+  runChatDirectiveAction(
+    contextKey: string,
+    body: { kind: 'card.create' | 'team.edit'; args: Record<string, unknown>; rationale?: string | null },
+  ) {
+    return this.http.post<import('../features/orchestrator').ChatActionResponse>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/actions`,
+      body,
+    );
+  }
+
+  /**
+   * The Publish button of an inline Draft (CH-8): stores a `document.publish`
+   * proposal on the reply turn that created the Draft. It runs only after
+   * Approve, like every publication (decision CH-D3 option A).
+   */
+  proposeChatDocumentPublish(contextKey: string, turnId: string, document: string) {
+    return this.http.post<import('../features/orchestrator').ChatActionResponse>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/actions`,
+      { kind: 'document.publish', args: { document }, turnId, rationale: 'Publish button on the Draft in chat.' },
+    );
+  }
+
+  /** Stop a streamed turn; the backend keeps the answer text seen so far (CH-1). */
+  stopOrchestratorChatTurn(contextKey: string, turnId: string) {
+    return this.http.post<OrchestratorChatTurnAccepted>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/turns/${encodeURIComponent(turnId)}/stop`,
+      {},
     );
   }
 

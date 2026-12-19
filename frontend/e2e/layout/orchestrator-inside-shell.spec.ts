@@ -3,80 +3,72 @@ import { writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
- * Ad-hoc verification: orchestrator side-sheet is now hosted inside
- * studio-shell (right-edge grid column of studio-body) instead of
- * being a sibling of studio-shell in .app-shell. Drives the page,
- * opens the rail via the titlebar "Project Chat" button, then asserts
- * that the rail's bounding box is contained within studio-shell's box
- * (specifically: rail.right <= shell.right + tolerance, rail.top >=
- * titlebar.bottom, rail.bottom <= statusbar.top). Captures a
- * full-page screenshot as evidence.
+ * The orchestrator side sheet is hosted inside studio-shell: the trailing
+ * grid column beside the main column of the Increment 3 shell (AGT-5019).
+ * Opens the rail through the sidebar Chat item, then asserts that the rail
+ * sits inside the shell, beside the header and the view, above the footer
+ * that spans the whole shell. Captures a screenshot as evidence.
  */
 
 test('orchestrator rail sits inside studio-shell body', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.goto('/');
-  // Wait for studio-shell to mount.
   await expect(page.locator('[data-studio="root"]')).toBeVisible({ timeout: 15_000 });
 
-  const titlebarChat = page.getByTestId('studio-titlebar-chat');
-  await expect(titlebarChat).toBeVisible();
-  await titlebarChat.click();
+  const chat = page.getByTestId('orch-side-sheet-toggle');
+  await expect(chat).toBeVisible();
+  await chat.click();
+  await expect(chat).toHaveAttribute('aria-pressed', 'true');
 
-  // The orchestrator host gets .is-open when toggled open. Use the
-  // element selector since the host has no data-testid; the host's
-  // animated width grows from 0 → ~640.
+  // The host gets .is-open when toggled open; its width grows from 0.
   const rail = page.locator('app-orchestrator-side-sheet');
   await expect(rail).toHaveClass(/is-open/, { timeout: 5_000 });
-  // Give the width transition a moment to settle.
   await page.waitForTimeout(400);
 
   const studio = page.locator('[data-studio="root"]');
-  const titlebar = page.locator('.studio-titlebar');
+  const header = page.getByTestId('studio-titlebar');
   const statusbar = page.getByTestId('studio-statusbar');
+  const sidebar = page.getByTestId('studio-sidebar');
 
-  const [studioBox, titleBox, statusBox, railBox] = await Promise.all([
+  const [studioBox, headerBox, statusBox, railBox, sidebarBox] = await Promise.all([
     studio.boundingBox(),
-    titlebar.boundingBox(),
+    header.boundingBox(),
     statusbar.boundingBox(),
     rail.boundingBox(),
+    sidebar.boundingBox(),
   ]);
 
-  if (!studioBox || !titleBox || !statusBox || !railBox) {
+  if (!studioBox || !headerBox || !statusBox || !railBox || !sidebarBox) {
     throw new Error(
-      `Missing bounding boxes: studio=${!!studioBox} title=${!!titleBox} status=${!!statusBox} rail=${!!railBox}`
+      `Missing bounding boxes: studio=${!!studioBox} header=${!!headerBox} status=${!!statusBox} rail=${!!railBox} sidebar=${!!sidebarBox}`
     );
   }
 
-  // Evidence dump.
   const outDir = join(process.cwd(), 'test-results', 'orch-inside-shell');
   mkdirSync(outDir, { recursive: true });
   writeFileSync(
     join(outDir, 'boxes.json'),
-    JSON.stringify({ studio: studioBox, titlebar: titleBox, statusbar: statusBox, rail: railBox }, null, 2)
+    JSON.stringify({ studio: studioBox, header: headerBox, statusbar: statusBox, rail: railBox, sidebar: sidebarBox }, null, 2)
   );
   await page.screenshot({ path: join(outDir, 'shell-with-orchestrator.png'), fullPage: false });
 
-  // Containment: rail must be inside studio-shell box, and inside
-  // the body (between titlebar bottom and statusbar top).
   const tol = 2; // sub-pixel rounding tolerance
-  expect(railBox.x, 'rail left should be within studio-shell').toBeGreaterThanOrEqual(studioBox.x - tol);
-  expect(railBox.x + railBox.width, 'rail right should be within studio-shell').toBeLessThanOrEqual(
+  // The rail docks on the shell's right edge, beside the header and the view.
+  expect(railBox.x + railBox.width, 'rail right should be the studio-shell right edge').toBeLessThanOrEqual(
     studioBox.x + studioBox.width + tol
   );
-  expect(railBox.y, 'rail top should be below titlebar').toBeGreaterThanOrEqual(titleBox.y + titleBox.height - tol);
-  expect(railBox.y + railBox.height, 'rail bottom should be above statusbar').toBeLessThanOrEqual(
-    statusBox.y + tol
+  expect(railBox.x + railBox.width, 'rail docks on the right edge').toBeGreaterThanOrEqual(
+    studioBox.x + studioBox.width - tol
   );
+  expect(headerBox.x + headerBox.width, 'header ends where the rail begins').toBeLessThanOrEqual(railBox.x + tol);
+  expect(sidebarBox.x, 'sidebar stays on the left edge').toBeLessThanOrEqual(studioBox.x + tol);
+  // The footer spans the whole shell below the rail.
+  expect(railBox.y + railBox.height, 'rail bottom should be above the footer').toBeLessThanOrEqual(statusBox.y + tol);
+  expect(statusBox.width, 'footer should span studio-shell width').toBeGreaterThanOrEqual(studioBox.width - tol);
 
-  // Titlebar and statusbar should span the full studio-shell width.
-  expect(titleBox.width, 'titlebar should span studio-shell width').toBeGreaterThanOrEqual(studioBox.width - tol);
-  expect(statusBox.width, 'statusbar should span studio-shell width').toBeGreaterThanOrEqual(studioBox.width - tol);
-
-  // Probe: close the rail again via the same toggle. The host should
-  // animate back to width 0 so the editor reclaims the space; the
-  // trailing `auto` grid track must not retain phantom width.
-  await titlebarChat.click();
+  // Closing through the same item collapses the rail back to ~0 width so
+  // the view reclaims the space.
+  await chat.click();
   await expect(rail).not.toHaveClass(/is-open/, { timeout: 5_000 });
   await page.waitForTimeout(400);
   const closedRailBox = await rail.boundingBox();

@@ -21,7 +21,7 @@ internal enum ReviewLeaseRecoveryAction
 
     /// <summary>
     /// The attempt is gone or was superseded on purpose. No fence can be
-    /// regained; the run reports what it has and lets the server reject it.
+    /// regained; the host stops the worker and settles terminal cleanup.
     /// </summary>
     Abandon,
 }

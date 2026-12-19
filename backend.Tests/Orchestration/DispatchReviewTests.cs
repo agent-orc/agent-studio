@@ -15,8 +15,8 @@ public sealed class DispatchReviewTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "dispatch-review-" + Guid.NewGuid().ToString("N"));
     private IConfiguration Config => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["TaskRepository"] = _root }).Build();
     private static readonly DateTimeOffset At = new(2026, 11, 20, 0, 0, 0, TimeSpan.Zero);
-    private static DispatchReviewRaw Raw(string persona, double conflicts, double parallelism, int count = 40) => new(
-        persona, persona == "queue-keeper" ? DispatchStrategies.LaneEntry : DispatchStrategies.OnePerArea,
+    private static DispatchReviewRaw Raw(string teamMember, double conflicts, double parallelism, int count = 40) => new(
+        teamMember, teamMember == "queue-keeper" ? DispatchStrategies.LaneEntry : DispatchStrategies.OnePerArea,
         "shadow", count, Enumerable.Range(1, count).Select(i => $"card-{i}").ToArray(),
         new Dictionary<string, double?>
         {
@@ -52,7 +52,7 @@ public sealed class DispatchReviewTests : IDisposable
         foreach (var (name, expected) in new[] { ("Packer", 67), ("Area warden, forecast modules", 65),
             ("Area warden, keyword areas", 45), ("Queue keeper (baseline)", 17) })
         {
-            var row = projection.Personas.Single(r => r.Raw.Persona == name);
+            var row = projection.TeamMembers.Single(r => r.Raw.TeamMember == name);
             Assert.InRange(row.Value!.Value, expected - 2, expected + 2);
             Assert.Null(row.Scores["ownCost"]);
             Assert.Null(row.Scores["explanation"]);
@@ -64,14 +64,14 @@ public sealed class DispatchReviewTests : IDisposable
     {
         var window = new DispatchReviewWindow("p", At, At.AddDays(30), [Raw("queue-keeper", 20, 1), Raw("warden", 0, .4)]);
         var result = DispatchReviewScoring.Score(window, DispatchWeightRevision.Default, [DispatchWeightRevision.Default]);
-        var warden = result.Personas.Single(r => r.Raw.Persona == "warden");
+        var warden = result.TeamMembers.Single(r => r.Raw.TeamMember == "warden");
         Assert.Equal(100, warden.Scores["conflicts"]);
         Assert.Equal(100, warden.Scores["tokens"]);
         Assert.Equal(52, warden.Scores["forecast"]);
         Assert.Equal(40, warden.Scores["parallelism"]);
         Assert.Equal(.5, warden.GateMultiplier);
         Assert.Equal(warden.PlainValue / 2, warden.Value);
-        Assert.Equal(0, result.Personas.Single(r => r.Raw.Persona == "queue-keeper").Scores["conflicts"]);
+        Assert.Equal(0, result.TeamMembers.Single(r => r.Raw.TeamMember == "queue-keeper").Scores["conflicts"]);
     }
 
     [Theory]
@@ -80,8 +80,8 @@ public sealed class DispatchReviewTests : IDisposable
     public void Values_require_forty_integrated_cards(int count, bool scored)
     {
         var result = DispatchReviewScoring.Score(new("p", At, At.AddDays(30), [Raw("queue-keeper", 0, .8, count)]), DispatchWeightRevision.Default, []);
-        Assert.Equal(scored, result.Personas[0].Value.HasValue);
-        Assert.Equal(scored ? "scored" : "too few cards", result.Personas[0].Status);
+        Assert.Equal(scored, result.TeamMembers[0].Value.HasValue);
+        Assert.Equal(scored ? "scored" : "too few cards", result.TeamMembers[0].Status);
     }
 
     [Fact]
@@ -90,9 +90,9 @@ public sealed class DispatchReviewTests : IDisposable
         var baseline = Raw("queue-keeper", 10, 1);
         var other = Raw("warden", 0, .8) with { Criteria = new Dictionary<string, double?>(baseline.Criteria) { ["tokens"] = null, ["conflicts"] = 0, ["parallelism"] = .8 } };
         var result = DispatchReviewScoring.Score(new("p", At, At.AddDays(30), [baseline, other]), DispatchWeightRevision.Default, []);
-        Assert.Null(result.Personas.Single(r => r.Raw.Persona == "warden").Scores["tokens"]);
+        Assert.Null(result.TeamMembers.Single(r => r.Raw.TeamMember == "warden").Scores["tokens"]);
         Assert.Equal((30 * 100 + 10 * 100 + 10 * 52 + 10 * 80 + 5 * 100 + 5 * 100 + 5 * 100) / 75.0,
-            result.Personas.Single(r => r.Raw.Persona == "warden").PlainValue);
+            result.TeamMembers.Single(r => r.Raw.TeamMember == "warden").PlainValue);
     }
 
     [Fact]
@@ -112,8 +112,8 @@ public sealed class DispatchReviewTests : IDisposable
         var persisted = new DispatchStore(Config).ReadReviewWindow("p", At, At.AddDays(30))!;
         var old = DispatchReviewScoring.Score(persisted, reloaded.DispatchReviewWeights[0], reloaded.DispatchReviewWeights);
         var current = DispatchReviewScoring.Score(persisted, revision, reloaded.DispatchReviewWeights);
-        Assert.Equal(100, current.Personas.Single(r => r.Raw.Persona == "warden").Value);
-        Assert.NotEqual(old.Personas.Single(r => r.Raw.Persona == "warden").Value, current.Personas.Single(r => r.Raw.Persona == "warden").Value);
+        Assert.Equal(100, current.TeamMembers.Single(r => r.Raw.TeamMember == "warden").Value);
+        Assert.NotEqual(old.TeamMembers.Single(r => r.Raw.TeamMember == "warden").Value, current.TeamMembers.Single(r => r.Raw.TeamMember == "warden").Value);
         Assert.Equal(.52, persisted.Raw[1].Criteria["forecast"]);
         Assert.Null(store.ReadReviewWindow("other-project", At, At.AddDays(30)));
     }
@@ -150,8 +150,8 @@ public sealed class DispatchReviewTests : IDisposable
         var raw = Raw("queue-keeper", 0, 1);
         raw = raw with { Criteria = new Dictionary<string, double?>(raw.Criteria) { ["parallelism"] = null } };
         var result = DispatchReviewScoring.Score(new("p", At, At.AddDays(1), [raw]), DispatchWeightRevision.Default, []);
-        Assert.Null(result.Personas[0].Value);
-        Assert.Equal("missing parallelism evidence", result.Personas[0].Status);
+        Assert.Null(result.TeamMembers[0].Value);
+        Assert.Equal("missing parallelism evidence", result.TeamMembers[0].Status);
     }
 
     [Fact]
@@ -170,11 +170,11 @@ public sealed class DispatchReviewTests : IDisposable
         Assert.False(DispatchReviewService.ExplanationPasses(entry with { FactsDigest = "" }));
         Assert.False(DispatchReviewService.ExplanationPasses(entry with { PassedOver = [new("other", "", null)] }));
         store.WriteReviewWindow(new("p", At, At.AddDays(1), [Raw("queue-keeper", 0, 1)]));
-        store.RateExplanation("p", new(entry.Id, entry.PersonaId, 80, "owner", At));
+        store.RateExplanation("p", new(entry.Id, entry.TeamMemberId, 80, "owner", At));
         Assert.Null(store.ReadReviewWindow("p", At, At.AddDays(1)));
         Assert.Equal(80, Assert.Single(new DispatchStore(Config).ReadExplanationRatings("p")).Score);
-        Assert.Throws<ArgumentException>(() => store.RateExplanation("p", new(entry.Id, entry.PersonaId, 101, "owner", At)));
-        Assert.Throws<ArgumentException>(() => store.RateExplanation("p", new("unknown", entry.PersonaId, 80, "owner", At)));
+        Assert.Throws<ArgumentException>(() => store.RateExplanation("p", new(entry.Id, entry.TeamMemberId, 101, "owner", At)));
+        Assert.Throws<ArgumentException>(() => store.RateExplanation("p", new("unknown", entry.TeamMemberId, 80, "owner", At)));
     }
 
     [Theory]

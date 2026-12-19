@@ -16,11 +16,23 @@ return `concerns` naming the missing screenshot evidence. If an image cannot be
 opened, return `concerns` naming that image. Do not infer a pass from filenames.
 
 The executor also includes the applicable rules from
-`docs/quality/design/style-guide-hard-rules.md` and
+`docs/quality/design/studio-design-rules.md` and
 `docs/operations/admin-design-guideline/index.html`. Apply those rules to the
 visible surface. Prefer `concerns` for a visible layout defect such as a run-on
 footer; use `block` for a severe, broadly unusable layout. A clean layout with
 adequate theme and width evidence passes.
+
+The executor lists the soft design rules (`DR-<n>` id and statement) as a
+checklist and, for each delivered screenshot of a view mapped in
+`docs/design/reference/routes.json`, attaches the Increment 3 reference image
+of that view in the same theme. Check every after screenshot against each soft
+rule. For each soft-rule violation return `concerns`, start the summary with
+the rule id (for example `DR-23: the filter chips use pill shapes`) and name
+the rule id, screenshot and region in `evidence_checked`. Compare the
+screenshot with its reference, but report a difference from the reference only
+when a soft rule covers it, and cite that rule. Hard rules are enforced by lint;
+do not judge them here. A screenshot that meets every soft rule raises no
+design-rule concern.
 
 ## Project / Job
 
@@ -49,7 +61,7 @@ adequate theme and width evidence passes.
 ```
 
 Emit a short finding. Cite the screenshot filename **and the affected region**
-for every visual concern or block. For missing evidence, cite the changed
+for every visual concern or block, and the rule id for every soft-rule concern. For missing evidence, cite the changed
 template or style path and name the missing screenshots in `missing`.
 
 ```

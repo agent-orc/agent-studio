@@ -1,0 +1,1841 @@
+{
+  "area": "Preparation and build",
+  "developSha": "40f1888923802806e48f3442dc69ac64e3c25e22",
+  "entries": [
+    {
+      "id": "PRE-1",
+      "files": [
+        "backend/Features/Review/V1ReviewPlaneEndpoints.cs:3758-3770",
+        "backend/Features/Review/V1ReviewPlaneEndpoints.cs:3787-3817"
+      ],
+      "decision": "The Remote Review fallback assigns a fixed two-hour deadline to every inferred preparation and verification command.",
+      "assumes": "tuned number",
+      "currentValue": "TimeoutSeconds is 7200 for both DTOs even where the source stage declares its own timeout.",
+      "breaksFor": "A five-minute lint can hang for two hours and a very large build can need a different budget.",
+      "proposedProjectData": "stages[].timeoutSeconds: 300 for lint and 2700 for the main build, plus preparation.timeoutSeconds: 900.",
+      "platformMechanism": "Resolve stage deadlines within host safety ceilings and record the time consumed.",
+      "owningRole": "review",
+      "impact": "high",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-2",
+      "files": [
+        "backend/Features/Pipeline/GateHostMemory.cs:22-39",
+        "backend/Features/Pipeline/GateHostMemory.cs:149-167"
+      ],
+      "decision": "Unbound gate work receives fixed reservation defaults based on where the command came from.",
+      "assumes": "tuned number",
+      "currentValue": "Listed build/test commands without a reservation are exclusive when the plan opts into stages; other unbound commands get 1 GiB shared and clamped.",
+      "breaksFor": "A large added check can be over-admitted, while a lightweight unbound declared stage can occupy an entire host.",
+      "proposedProjectData": "gate.resources.unbound: { declaredBuildOrTest: 'exclusive', generated: '4 GiB' }, with explicit reservations on normal stages.",
+      "platformMechanism": "Resolve an explicit default, acquire slots and report the reservation source.",
+      "owningRole": "integration",
+      "impact": "high",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-3",
+      "files": [
+        "backend/Features/Pipeline/VerifyCommandPlanner.cs:349-357",
+        "backend/Features/Pipeline/VerifyDefinition/VerifyDefinitionPolicy.cs:76-109"
+      ],
+      "decision": "The platform counts only build and test commands for repository gate applicability even though valid plans also accept lint.",
+      "assumes": "team habit",
+      "currentValue": "HasRepositoryBuildOrTestCommands accepts Build or Test and disregards Lint; declared-empty status requires a valid explicitly empty definition.",
+      "breaksFor": "A documentation or static-policy project whose only blocking check is lint may not get the expected integration check.",
+      "proposedProjectData": "verification.requiredFor: { integration: [repository-lint] }.",
+      "platformMechanism": "Determine gate applicability from the declared required stages and preserve the explicit no-checks decision.",
+      "owningRole": "integration",
+      "impact": "high",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-4",
+      "files": [
+        "contracts/TaskServer.Contracts/ProjectTestSelectionPolicy.cs:42-57",
+        "contracts/TaskServer.Contracts/ProjectTestSelectionPolicy.cs:82-101",
+        "backend/Features/Pipeline/GeneratedTestProjectMap.cs:45-70"
+      ],
+      "decision": "Affected verification promotes built-in .NET input names to full-suite triggers before consulting project rows.",
+      "assumes": "toolchain",
+      "currentValue": ".agent-studio/, Directory.Build.*, .props, .targets, .proj, .csproj, .sln/.slnx/.slnf, root global.json and NuGet.config are global in the shared selector.",
+      "breaksFor": "A .NET monorepo cannot keep a leaf project edit local, while known shared changes in another ecosystem depend on add-on matching.",
+      "proposedProjectData": "testSelection.globalInputs: ['.agent-studio/','Directory.Build.props','pnpm-lock.yaml']; leave leaf project inputs in their owning rows.",
+      "platformMechanism": "Apply project-declared global scope and fail closed for unmapped paths.",
+      "owningRole": "integration",
+      "impact": "high",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-5",
+      "files": [
+        "backend/Features/Pipeline/DeterministicTestScope.cs:274-332",
+        "backend/Features/Review/V1ReviewPlaneEndpoints.cs:3730-3738",
+        "backend/Features/Pipeline/VerifyCommandPlanner.cs:153-183",
+        "backend/Features/Pipeline/PerCardVerifyPlanner.cs:165-174"
+      ],
+      "decision": "The selected test project inherits the first declared dotnet test command's non-target flags and stage while existing build commands are taken as sufficient.",
+      "assumes": "toolchain",
+      "currentValue": "An undeclared .csproj inherits flags such as --no-build, plus the first test stage binding; the compiled-build fallback exits as soon as any build is in the plan.",
+      "breaksFor": "AGT-4860: tools/dependency-map/tests/DependencyMap.Tests.csproj is outside agent-taskboard.sln, so the selected test may have no built assembly even after the solution builds.",
+      "proposedProjectData": "testTargets.dependency-map: { command: 'dotnet test tools/dependency-map/tests/DependencyMap.Tests.csproj --no-build', requires: [dependency-map-build] }; the dependency stage builds that exact project.",
+      "platformMechanism": "Resolve the declared prerequisite graph and run prerequisites before selected stages.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-6",
+      "files": [
+        "backend/Features/Pipeline/IntegrationCompilePlan.cs:11-16",
+        "backend/Features/Pipeline/IntegrationCompilePlan.cs:40-63"
+      ],
+      "decision": "The integration compile planner embeds Studio's path-to-build and path-to-prepare routing when integrationBuild is absent.",
+      "assumes": "repository",
+      "currentValue": "Match the exact ordered commands dotnet build agent-taskboard.sln --no-restore, bash scripts/check-release-build.sh, bash scripts/npm-frontend.sh run build, and the seven sentinel files. frontend/, .nvmrc and scripts/npm-frontend.sh select build index 2 and bash .agent-studio/prepare-integration.sh frontend. The enumerated .NET inputs and repository roots select indexes 0 and 1 and bash .agent-studio/prepare-integration.sh backend.",
+      "breaksFor": "A renamed frontend or a different monorepo cannot get its own narrow preparation and builds from this fallback.",
+      "proposedProjectData": "integrationBuild: [{ paths: ['frontend/','.nvmrc','scripts/npm-frontend.sh'], build: [2], prepare: ['bash .agent-studio/prepare-integration.sh frontend'] }], with a second row for the existing .NET path set.",
+      "platformMechanism": "Match declared paths and run the full declared plan when coverage is incomplete.",
+      "owningRole": "integration",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-7",
+      "files": [
+        "backend/Features/Pipeline/IntegrationBackendGuardCheck.cs:13-50",
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:836-863"
+      ],
+      "decision": "The fast integration scanner hard-codes the project, test classes, trigger paths and build considered sufficient for them.",
+      "assumes": "repository",
+      "currentValue": "Pipeline:FastIntegrationBackendGuards selects backend.Tests/OrchestratorApi.Tests.csproj with (Category!=MachineBound)&(FullyQualifiedName~AgentStudio.Tests.CliInvocationCentralizationGuardTests.|FullyQualifiedName~AgentStudio.Tests.WikiPathCentralizationGuardTests.). The exact root dotnet build agent-taskboard.sln --no-restore is assumed to build that assembly; otherwise add dotnet build backend.Tests/OrchestratorApi.Tests.csproj --no-restore.",
+      "breaksFor": "A project with different guard classes, roots, test runner or solution membership cannot use the scanner profile.",
+      "proposedProjectData": "integration.guards: [{ paths: ['backend/','contracts/'], stage: backend-scanners, requires: [backend-scanners-build] }] with the full trigger list and exact command in stages.",
+      "platformMechanism": "Resolve a declared trigger, schedule prerequisites and require proof on the exact integration tree.",
+      "owningRole": "integration",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-8",
+      "files": [
+        "backend/Features/Pipeline/VerifyCommandPlanner.cs:153-192",
+        "backend/Features/Pipeline/VerifyCommandPlanner.cs:212-228",
+        "backend/Features/Pipeline/DotNetWorkPackagePlanner.cs:34-59"
+      ],
+      "decision": "The compiled-delivery fallback guesses .NET build targets and commands when the plan has no build stage.",
+      "assumes": "toolchain",
+      "currentValue": "Extensions .cs, .csproj, .fsproj, .vbproj, .props, .targets, .sln, .slnx, .razor, .cshtml and .resx trigger dotnet build of the first ordinal root .sln/.slnx, else the nearest first .csproj per changed path, else plain dotnet build.",
+      "breaksFor": "A multi-solution repository, an F# layout or a project with an external build wrapper can get an unrelated or invalid build.",
+      "proposedProjectData": "buildSelection.rules: [{ paths: ['services/payments/**'], stages: [payments-build] }], with payments-build invoking the project wrapper.",
+      "platformMechanism": "Select declared build stages for changed paths and surface uncovered inputs.",
+      "owningRole": "build",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-9",
+      "files": [
+        "backend/Features/Pipeline/VerifyCommandPlanner.cs:153-158",
+        "backend/Features/Pipeline/VerifyCommandPlanner.cs:180-210"
+      ],
+      "decision": "The compiled-delivery fallback guesses Node build roots and commands from source extensions.",
+      "assumes": "toolchain",
+      "currentValue": ".ts, .tsx, .jsx, .vue, .svelte, .scss, .sass and .less map to npm run build in the nearest ancestor with package.json, falling back to the repository root.",
+      "breaksFor": "A TypeScript project using Deno or a pnpm workspace with a central build can receive an unusable npm command.",
+      "proposedProjectData": "buildSelection.rules: [{ paths: ['apps/web/**'], stages: [web-build] }], with web-build running pnpm --filter web build.",
+      "platformMechanism": "Match paths to declared build stages and working directories.",
+      "owningRole": "build",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-10",
+      "files": [
+        "backend/Features/Pipeline/VerifyCommandPlanner.cs:311-328",
+        "backend/Features/Pipeline/VerifyCommandPlanner.cs:403-479"
+      ],
+      "decision": "Legacy verify discovery treats a root .NET entry point as enough authority to run whole-root build and test commands.",
+      "assumes": "toolchain",
+      "currentValue": "When no valid definition or command-bearing profile wins, a tracked root .sln/.slnx or .csproj yields dotnet build followed by dotnet test.",
+      "breaksFor": "A repo with several root solutions, a partial solution or a separately built test suite can fail or silently verify the wrong scope.",
+      "proposedProjectData": "commands.build: ['dotnet build src/Product.slnx']; commands.test: ['bash scripts/check-tests.sh']; choose an onboarding preset separately.",
+      "platformMechanism": "Read and validate declared execution plans and report when a plan is missing.",
+      "owningRole": "build",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-11",
+      "files": [
+        "backend/Features/Pipeline/VerifyCommandPlanner.cs:231-245",
+        "backend/Features/Pipeline/VerifyCommandPlanner.cs:404-435",
+        "backend/Features/Pipeline/VerifyCommandPlanner.cs:481-563"
+      ],
+      "decision": "Legacy verify discovery derives an npm plan from package manifests and script names.",
+      "assumes": "toolchain",
+      "currentValue": "A tracked root or one-level package.json yields npm run build, npm test and npm run lint where present; a test command containing 'no test specified' is suppressed and common output directories are skipped.",
+      "breaksFor": "A pnpm or Yarn monorepo with packages two levels deep, custom script names or a central orchestrator gets an incomplete or wrong plan.",
+      "proposedProjectData": "commands: { build: ['pnpm -r build'], test: ['pnpm -r test:ci'], lint: ['pnpm lint'] }.",
+      "platformMechanism": "Read and run declared stages and report missing plans.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-12",
+      "files": [
+        "backend/Features/Review/V1ReviewPlaneEndpoints.cs:3729-3770",
+        "backend/Features/Pipeline/VerifyCommandPlanner.cs:285-308",
+        "backend/Features/Pipeline/GatePreparationPlanner.cs:58-97"
+      ],
+      "decision": "The Remote Review fallback composes preparation from the legacy profile or command heuristics even when the verify plan carries commands.prepare.",
+      "assumes": "toolchain",
+      "currentValue": "FallbackPlan passes only the legacy profile and selected verify commands to GatePreparationPlanner; the builder maps those results to bash -lc DTOs.",
+      "breaksFor": "A project whose declared script provisions a compiler, generated code or Python dependencies cannot rely on its preparation for these review commands.",
+      "proposedProjectData": "Use existing commands.prepare: .agent-studio/prepare, with review stage prerequisites such as [python-prepare] for scoped plans.",
+      "platformMechanism": "Carry revision-pinned preparation stages into the remote plan.",
+      "owningRole": "build",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-13",
+      "files": [
+        "backend/Features/Pipeline/GatePreparationPlanner.cs:49-50",
+        "backend/Features/Pipeline/GatePreparationPlanner.cs:81-97"
+      ],
+      "decision": "Legacy preparation infers a root .NET restore from command text.",
+      "assumes": "toolchain",
+      "currentValue": "Without profile.InstallCmd, a .NET ecosystem command or a custom command containing dotnet triggers plain dotnet restore if root .NET entry-point discovery succeeds.",
+      "breaksFor": "A nested solution, a locked-mode project or a team using a private restore wrapper gets an incomplete or wrong restore.",
+      "proposedProjectData": "commands.prepare: .agent-studio/prepare running dotnet restore src/App.slnx --locked-mode.",
+      "platformMechanism": "Run the declared prerequisite command in the declared directory.",
+      "owningRole": "build",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-14",
+      "files": [
+        "backend/Features/Pipeline/GatePreparationPlanner.cs:99-145",
+        "backend/Features/Pipeline/GatePreparationPlanner.cs:178-195",
+        "backend/Features/Pipeline/GatePreparationPlanner.cs:227-260"
+      ],
+      "decision": "Legacy preparation infers npm installation scope and cache-skip eligibility from selected commands and lockfile names.",
+      "assumes": "toolchain",
+      "currentValue": "Node commands or npm tokens select working directories or valid npm --prefix roots, otherwise prefer a root package; npm ci runs only for tracked package-lock.json or npm-shrinkwrap.json and is marked fully covered by the cache scope.",
+      "breaksFor": "A pnpm workspace, lockfile-less project or wrapper providing additional setup receives no suitable preparation.",
+      "proposedProjectData": "preparation.scopes: [{ directory: 'apps/web', command: 'pnpm install --frozen-lockfile', inputs: ['pnpm-lock.yaml'], skipWhenVerified: true }].",
+      "platformMechanism": "Resolve declared dependency scopes, validate their inputs and skip only when declared coverage is verified.",
+      "owningRole": "build",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-15",
+      "files": [
+        "backend/Features/Pipeline/FrontendWorkPackagePlanner.cs:14-58",
+        "backend/Features/Pipeline/FrontendWorkPackagePlanner.cs:110-155",
+        "backend/Features/Pipeline/FrontendWorkPackagePlanner.cs:260-294"
+      ],
+      "decision": "Focused frontend review scopes Angular analysis to Studio's repository layout.",
+      "assumes": "repository",
+      "currentValue": "Only frontend/ participates; package.json and tsconfig.json are read there, source is taken under frontend/src or frontend/projects, and feature grouping assumes frontend/src/app/features/.",
+      "breaksFor": "An Angular application in apps/web, a React/Vite project or a workspace with separate tsconfig paths loses or mis-scopes focused testing.",
+      "proposedProjectData": "testSelection.frontend: { root: 'apps/web', inputs: ['src/'], tsconfig: 'tsconfig.spec.json', featureRoots: ['src/features/'] }.",
+      "platformMechanism": "Collect declared files and pass them to the selected test selection adapter.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-16",
+      "files": [
+        "backend/Features/Pipeline/FrontendWorkPackagePlanner.cs:53-110",
+        "backend/Features/Pipeline/FrontendWorkPackagePlanner.cs:303-330"
+      ],
+      "decision": "Focused frontend review infers the test provider and synthesizes npm and Angular arguments.",
+      "assumes": "toolchain",
+      "currentValue": "Prefer test:ci then test when the script invokes ng test or exactly node scripts/run-unit-tests.mjs; invoke npm inside frontend/ with --include arguments and add --watch=false --progress=false to the test fallback.",
+      "breaksFor": "A Vitest or Jest workspace, a custom Angular wrapper or a Yarn project cannot express the right command with this inference.",
+      "proposedProjectData": "testTargets.web-unit: { command: 'pnpm test:ci', sliceScript: 'scripts/check-selected-web-tests.sh' }.",
+      "platformMechanism": "Pass a declared selection to the project's test command and preserve stage bindings.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-17",
+      "files": [
+        "backend/Features/Pipeline/GuardFirst/GuardFirstGatePlan.cs:14-67",
+        "backend/Features/Review/V1ReviewPlaneEndpoints.cs:3739-3752"
+      ],
+      "decision": "The platform invents early guard test commands and special-cases backend/ changes in Remote Review.",
+      "assumes": "toolchain",
+      "currentValue": "Filterable dotnet test steps are cloned with FullyQualifiedName~.Architecture.|Category=Guard; fallback Remote Review injects them for changes under backend/ when no shared or fixed scope applies.",
+      "breaksFor": "A project with guards under a different category, source root or runner will omit mandatory guards or execute an empty guard slice.",
+      "proposedProjectData": "testSelection.guards: [{ paths: ['services/**'], stage: architecture-check }], with architecture-check running the project's guard command.",
+      "platformMechanism": "Run declared early stages and require evidence according to declared triggers.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-18",
+      "files": [
+        "backend/Features/Review/V1ReviewPlaneEndpoints.cs:3772-3783",
+        "backend/Features/Review/V1ReviewPlaneEndpoints.cs:3801-3817"
+      ],
+      "decision": "Remote Review decides when the Studio operator tool contract runs and treats it differently from the other tests.",
+      "assumes": "repository",
+      "currentValue": "Run exact node tools/studio-op/tools-contract.mjs first and without baseline comparison for unknown diff or changes to tools/studio-op/, .nvmrc, .agent-studio/project.yml, frontend/package.json, frontend/package-lock.json, contracts/TaskServer.Contracts/TaskStates.cs, scripts/release/promotion-full-gate.sh or .github/workflows/release.yml.",
+      "breaksFor": "A moved tool contract or another team's contract checks never receive the same trigger or evidence treatment.",
+      "proposedProjectData": "testSelection.reviewContracts: [{ stage: tools-contract, paths: ['tools/studio-op/','contracts/TaskServer.Contracts/TaskStates.cs'], compareToBaseline: false, order: first }], with the remaining current paths in the declaration.",
+      "platformMechanism": "Apply declared triggers, order and baseline comparison modes.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-19",
+      "files": [
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:1762-1800",
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:1985-2004"
+      ],
+      "decision": "The preparation executor fixes which technology cache bindings exist and what repository inputs key them.",
+      "assumes": "toolchain",
+      "currentValue": "npm uses NPM_CONFIG_CACHE and package-lock.json; NuGet uses NUGET_PACKAGES and packages.lock.json or *.csproj; Playwright uses PLAYWRIGHT_BROWSERS_PATH and package-lock.json; activation uses hard-coded stack or discovered manifest rules and hard-coded tool manifest names.",
+      "breaksFor": "A Python/uv, pnpm or Maven build cannot bind its equivalent cache, and a NuGet configuration change outside those inputs can reuse stale content.",
+      "proposedProjectData": "preparation.caches: [{ id: 'uv', env: 'UV_CACHE_DIR', inputs: ['uv.lock','pyproject.toml'], toolVersions: ['uv'] }].",
+      "platformMechanism": "Provision isolated cache bindings and hash declared inputs with host compatibility identity.",
+      "owningRole": "build",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-20",
+      "files": [
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:2036-2134",
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:1522-1530"
+      ],
+      "decision": "Preparation uses built-in Node and .NET version probes, matching rules and nvm lookup.",
+      "assumes": "toolchain",
+      "currentValue": "Use --version for each manifest key, with node and dotnet/dotnetSdk aliases. Read NVM_DIR or ~/.nvm for versions/node/v<version>/bin, prepend it to PATH and set NVM_BIN. Compare the Node manifest or .NET SDK JSON using a version prefix. Other tool keys get a presence check without a manifest comparison.",
+      "breaksFor": "An asdf, mise or Python project cannot describe its tool command, version resolution or compatibility semantics with only a manifest path.",
+      "proposedProjectData": "toolChecks: [{ id: node, manifest: '.nvmrc', command: 'bash scripts/check-node-version.sh', setup: 'bash scripts/resolve-node-path.sh' }].",
+      "platformMechanism": "Execute declared version probes, record their results and refuse mismatches.",
+      "owningRole": "build",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-21",
+      "files": [
+        "runner/AuthorCheckWorker.cs:402-434"
+      ],
+      "decision": "Remote author checks implement a fixed .NET operation recipe instead of invoking a declared build stage.",
+      "assumes": "toolchain",
+      "currentValue": "Map dotnet-restore/build/test/format to fixed dotnet invocations with /opt/author-check/feed, NuGetAudit=false and build-server flags where relevant; test fixes RestoreSources and format uses --no-restore --verify-no-changes.",
+      "breaksFor": "A Node, Python or private NuGet project cannot reproduce its author verification with this recipe.",
+      "proposedProjectData": "authorChecks.commands: [{ id: 'build', command: './scripts/author-build.sh', acceptsTarget: true, image: 'registry.example/ci:1' }].",
+      "platformMechanism": "Validate a requested command ID and arguments, execute it in the declared environment and record evidence.",
+      "owningRole": "build",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-22",
+      "files": [
+        "backend/Features/Pipeline/GateSharding/GateShardCommand.cs:33-86",
+        "runner/PostMergeRunCommand.cs:337-350",
+        "runner/PostMergeRunCommand.cs:411-424"
+      ],
+      "decision": "Gate and post-merge sharding identify executable slices by inspecting dotnet test command grammar.",
+      "assumes": "toolchain",
+      "currentValue": "Gate requires a simple single-project invocation containing --no-build, excludes --settings and --list-tests, and generates a VSTest .runsettings with FullyQualifiedName predicates. Post-merge decides .NET sharding with the literal dotnet test substring.",
+      "breaksFor": "pytest, Playwright and wrapped .NET suites cannot declare independently built shards through these paths.",
+      "proposedProjectData": "testSuites[].sharding: { strategy: 'project-script', command: 'scripts/run-test-shard.sh', requires: ['test-build'] }.",
+      "platformMechanism": "Distribute declared shards, enforce prerequisites and combine evidence.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-23",
+      "files": [
+        "backend/Features/Deploy/ReleaseCandidateGate.cs:40-70",
+        "backend/Features/Deploy/ReleaseCandidateGate.cs:157-170"
+      ],
+      "decision": "Release gate proof includes a fixed Studio promotion script in the candidate policy fingerprint.",
+      "assumes": "team habit",
+      "currentValue": "The candidate digest hashes project.yml plus scripts/release/promotion-full-gate.sh at that commit, and missing-verdict guidance names the same script.",
+      "breaksFor": "Editing another project's gate script does not change this fingerprint, and the missing-verdict instructions name a command that the project may not have.",
+      "proposedProjectData": "release.gate: { command: 'bash scripts/verify-release.sh', evidenceFormat: 'studio-gate-v1' }.",
+      "platformMechanism": "Read required evidence from the configured release gate and bind it to the candidate commit.",
+      "owningRole": "release",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-24",
+      "files": [
+        "runner/ReviewTargetedRerunPolicy.cs:99-112",
+        "runner/RemoteReviewWorkspace.VerifyReceipts.cs:314-332",
+        "runner/RemoteReviewWorkspace.cs:3652-3677"
+      ],
+      "decision": "Review reruns and receipt reuse infer the prerequisite build from its position instead of a declared dependency.",
+      "assumes": "toolchain",
+      "currentValue": "For a running --no-build test, remove the preceding inferred .NET build from the reuse set; the selector scans prior tool steps and picks the last matching dotnet build-looking command without checking that it produces the test target.",
+      "breaksFor": "A plan containing separate server and test-project builds, or a build wrapper, can rerun or uncache the wrong stage.",
+      "proposedProjectData": "stages[].requires: [dependency-map-build] and stages[].produces: ['dependency-map-test-assembly'].",
+      "platformMechanism": "Link declared prerequisites and invalidate reusable evidence for the stages that actually supply required outputs.",
+      "owningRole": "review",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-25",
+      "files": [
+        "backend/Features/Review/V1ReviewPlaneEndpoints.cs:3785-3817",
+        "backend/Features/Pipeline/VerifyCommandPlanner.cs:303-308",
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:2731-2738"
+      ],
+      "decision": "The fallback Remote Review DTO drops declared stage resource and environment bindings while converting the verify commands.",
+      "assumes": "team habit",
+      "currentValue": "The mapper emits shell argv, a fixed timeout, baseline mode, working directory and required tests; it does not carry Stage.Resources or Stage.Environment from VerifyCommand.Stage.",
+      "breaksFor": "Studio's 16 GiB frontend memory and GOMEMLIMIT=8GiB are effective in the local gate but the fallback Review plan cannot convey them to stage admission, and another project can have similar overrides silently lost.",
+      "proposedProjectData": "Use existing stages[].memory, stages[].environment and stages[].timeoutSeconds as the inputs for every fallback review stage.",
+      "platformMechanism": "Transport declared stage bindings to the executor and enforce them before launch.",
+      "owningRole": "review",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-26",
+      "files": [
+        "contracts/TaskServer.Contracts/ReviewToolStepDependencies.cs:57-77",
+        "contracts/TaskServer.Contracts/ReviewToolStepDependencies.cs:114-157",
+        "contracts/TaskServer.Contracts/ReviewToolStepDependencies.cs:186-213",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:424-440"
+      ],
+      "decision": "Remote Review infers the tool-step dependency graph from executable names, flags and recognized script bodies.",
+      "assumes": "toolchain",
+      "currentValue": "A .NET build or test without --no-build waits for prior .NET steps; --no-build waits for preceding .NET builds and same-project tests. Node steps serialize with each other. Opaque commands serialize with every step. Exact release-build loop and corepack npm frontend wrapper bodies receive special recognition.",
+      "breaksFor": "A wrapper with an innocuous body change may serialize a whole plan, while a Node stage and a .NET stage sharing generated output can run concurrently without the needed dependency.",
+      "proposedProjectData": "stages[].requires: [generate-client]; stages[].uses: [frontend-npm-cache]; declare shared output or cache groups directly.",
+      "platformMechanism": "Validate and schedule the declared dependency graph and serialize unknown relationships safely.",
+      "owningRole": "review",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-27",
+      "files": [
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:219-253",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:576-594"
+      ],
+      "decision": "Remote Review keeps build and test in the per-card lane for changes to a fixed Studio verification inventory.",
+      "assumes": "repository",
+      "currentValue": ".agent-studio/project.yml, frontend/package.json, frontend/angular.json and backend/OrchestratorApi.csproj always block deferral. In backend.Tests/, inspect .csproj files and Directory.Build.props/targets for changes beyond copy-content items and keep verification when inspection is unavailable.",
+      "breaksFor": "A different monorepo or renamed project can change its verification inventory without triggering its per-card controls.",
+      "proposedProjectData": "verification.review.mustRunOn: [\".agent-studio/project.yml\",\"apps/web/package.json\",\"services/api/Tests.csproj\"]; optionally attach a declared inventory-change probe.",
+      "platformMechanism": "Evaluate declared changes against pinned revisions and show which rule made per-card verification mandatory.",
+      "owningRole": "review",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-28",
+      "files": [
+        "backend/Features/ExecutionPreparation/ProjectDefinitionProposalService.cs:157-162",
+        "backend/Features/ExecutionPreparation/ProjectDefinitionProposalService.cs:223-226"
+      ],
+      "decision": "The .NET onboarding recipe chooses restore and build commands.",
+      "assumes": "toolchain",
+      "currentValue": "Generate dotnet restore and dotnet build --no-restore at the root.",
+      "breaksFor": "A repo with several .NET solutions or a required locked restore gets an invalid proposal.",
+      "proposedProjectData": "onboarding.presets.dotnet: { prepare: 'dotnet restore src/App.slnx --locked-mode', build: ['dotnet build src/App.slnx --no-restore'] }.",
+      "platformMechanism": "Render the declared recipe as a proposal.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-29",
+      "files": [
+        "backend/Features/ExecutionPreparation/ProjectDefinitionProposalService.cs:157-162"
+      ],
+      "decision": "The .NET onboarding recipe prescribes a Studio-style test category exclusion and suite shape.",
+      "assumes": "team habit",
+      "currentValue": "dotnet test --no-build --filter Category!=MachineBound, suite backend/unit tagged with a 600-second expected duration.",
+      "breaksFor": "A team with separate projects or different test categories can skip required checks or test unbuilt binaries.",
+      "proposedProjectData": "onboarding.presets.dotnet.testSuites: [{ id: 'api', category: 'routine', expectedDurationSeconds: 180, command: 'dotnet test src/Tests.csproj' }].",
+      "platformMechanism": "Render declared suite defaults for confirmation.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-30",
+      "files": [
+        "backend/Features/ExecutionPreparation/ProjectDefinitionProposalService.cs:163-175",
+        "backend/Features/ExecutionPreparation/ProjectDefinitionProposalService.cs:216-230"
+      ],
+      "decision": "The Node onboarding recipe assumes npm scripts, installation mode and cache layout.",
+      "assumes": "toolchain",
+      "currentValue": "Run npm --prefix for non-root packages, discover build/test/lint by exact script names, use npm ci --prefer-offline, propose node_modules cache paths and a unit suite estimated at 300 seconds.",
+      "breaksFor": "A Yarn Plug'n'Play or pnpm repository may get a nonfunctional install, incorrect cache paths or missing checks.",
+      "proposedProjectData": "onboarding.presets.node: { prepare: 'corepack pnpm install --frozen-lockfile', test: ['pnpm test:ci'], cachePaths: ['.pnpm-store'] }.",
+      "platformMechanism": "Render explicit project recipes and paths for approval.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-31",
+      "files": [
+        "backend/Features/ExecutionPreparation/ProjectDefinitionProposalService.cs:186-192",
+        "backend/Features/ExecutionPreparation/ProjectDefinitionProposalService.cs:232-237"
+      ],
+      "decision": "The Playwright onboarding recipe chooses the package, browser and suite.",
+      "assumes": "toolchain",
+      "currentValue": "Prefer a package with playwright.config.ts for npm exec -- playwright test, otherwise the first package or root; install chromium from the first package or root, with suite playwright/e2e at 900 seconds.",
+      "breaksFor": "A multi-package workspace can install in the wrong directory, and a Firefox-only suite gets the wrong browser.",
+      "proposedProjectData": "onboarding.presets.playwright: { prepare: 'pnpm --dir apps/web exec playwright install firefox', test: 'pnpm --dir apps/web exec playwright test', expectedDurationSeconds: 1200 }.",
+      "platformMechanism": "Render declared preparation and test commands and their duration estimates.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-32",
+      "files": [
+        "backend/Features/ExecutionPreparation/ProjectDefinitionProposalService.cs:194-224",
+        "backend/Features/ExecutionPreparation/ProjectDefinitionProposalService.cs:311-315"
+      ],
+      "decision": "The proposal generator prescribes tool manifest names, Linux capability and CI environment.",
+      "assumes": "team habit",
+      "currentValue": "Emit toolVersions.node only for .nvmrc and dotnetSdk only for global.json, derive the project id from the checkout name, and emit capabilities: [linux], CI=true and a POSIX script.",
+      "breaksFor": "A Windows-only repository or a project using .tool-versions gets an unsuitable starter definition.",
+      "proposedProjectData": "onboarding.defaults: { capabilities: ['windows'], toolVersions: { node: '.tool-versions' }, environment: { CI: 'true' } }.",
+      "platformMechanism": "Render project-selected defaults into a validated proposal.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-33",
+      "files": [
+        "backend/Features/Pipeline/VerifyDefinition/VerifyDefinitionPolicy.cs:189-211",
+        "backend/Features/Pipeline/VerifyDefinition/VerifyDefinitionPolicy.cs:214-235"
+      ],
+      "decision": "The missing-definition notice prescribes stack-specific example commands and a custom test script path.",
+      "assumes": "toolchain",
+      "currentValue": "Examples use dotnet build/test --no-build and restore on one target, npm test/ci, pip plus pytest, go build/test/mod download, cargo build/test/fetch, mvn -B verify/dependency:go-offline, make test or ./scripts/test.sh; prepare is emitted as sh.",
+      "breaksFor": "A UV, pnpm, Gradle or repo-specific script project can copy an example that restores or verifies the wrong thing.",
+      "proposedProjectData": "onboarding.presets.python-uv: { prepare: 'uv sync --locked', test: ['uv run pytest'] }, with similar project-selectable presets for the other stacks.",
+      "platformMechanism": "Show the selected preset without executing inferred commands.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-34",
+      "files": [
+        "backend/Features/Pipeline/GateDependencyCache.cs:26-44",
+        "contracts/TaskServer.Contracts/DependencyPreparation.cs:929-961",
+        "contracts/TaskServer.Contracts/DependencyPreparation.cs:981-997"
+      ],
+      "decision": "The dependency transfer cache seeds scopes from Node commands and always preserves Angular and npm directories.",
+      "assumes": "toolchain",
+      "currentValue": "Node working directories become scopes even without lockfiles; scope/node_modules and scope/.angular are implicit transfer candidates in addition to preserve globs.",
+      "breaksFor": "A non-Angular Node project can retain unwanted files and a project using .yarn/cache or target caches needs a separate legacy override.",
+      "proposedProjectData": "preparation.scopes[].preserve: ['.yarn/cache'] or ['node_modules','.angular/cache'] declared against the owning directory.",
+      "platformMechanism": "Transfer declared cache paths under containment and verify the applied scope.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-35",
+      "files": [
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:2007-2033"
+      ],
+      "decision": "Preparation cache input discovery skips a fixed set of directory names.",
+      "assumes": "toolchain",
+      "currentValue": "The recursive scan omits .git, node_modules, bin, obj, dist and test-results and skips the actual cache root.",
+      "breaksFor": "A monorepo with a package under a legitimate dist/ or bin/ directory will omit relevant cache inputs.",
+      "proposedProjectData": "preparation.caches[].exclude: ['node_modules/**','**/obj/**'], while keeping the platform's own cache root excluded by containment.",
+      "platformMechanism": "Walk bounded file sets using declared includes and excludes.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-36",
+      "files": [
+        "contracts/TaskServer.Contracts/TestEnvelope.cs:11-31",
+        "contracts/TaskServer.Contracts/TestEnvelope.cs:60-89"
+      ],
+      "decision": "Test-envelope canary recognition is tied to a Studio test class.",
+      "assumes": "repository",
+      "currentValue": "The built-in canary is TestEnvelopeCanaryTests and the reference shard marker is reference=1.",
+      "breaksFor": "A team using a different canary test or a script emitting its own proof cannot opt into the same reliability check.",
+      "proposedProjectData": "testEnvelope.canary: { test: 'ResourceEnvelopeContractTests', referenceShardPlan: 'reference=1' }.",
+      "platformMechanism": "Match and record the declared environment proof.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-37",
+      "files": [
+        "backend/Features/Pipeline/DeterministicTestScope.cs:290-336",
+        "backend/Features/Pipeline/TestSelectionPlanner.cs:542-575",
+        "backend/Features/Pipeline/PerCardVerifyPlanner.cs:165-174"
+      ],
+      "decision": "Focused .NET checks impose class-filter syntax and can add a Studio-specific test exclusion.",
+      "assumes": "toolchain",
+      "currentValue": "Build FullyQualifiedName~ expressions from selected classes, combine with the first declared dotnet test filter where needed and append Category!=MachineBound in the fast .NET review path.",
+      "breaksFor": "A project with a different test filter grammar or required MachineBound tests can lose coverage.",
+      "proposedProjectData": "testTargets[].selection: { script: 'scripts/run-selected-tests.sh', excludeTraits: [] }; keep Category!=MachineBound in the Studio test recipe if intended.",
+      "platformMechanism": "Pass selected test identifiers and preserve the declared filter strategy.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-38",
+      "files": [
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:131-151",
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:478-511",
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:786-822"
+      ],
+      "decision": "The .NET reference selector embeds a test trait, a Studio test class and companion source conventions.",
+      "assumes": "team habit",
+      "currentValue": "ProcessReference is the opt-in trait for process references. A production change in task-server/TaskServer.csproj explicitly adds ConnectorNegativeMatrixTests when runnable and not MachineBound. Nearby fixture and sibling discovery follows fixed source conventions.",
+      "breaksFor": "Another team can use a different end-to-end harness or fixture layout and miss relevant tests.",
+      "proposedProjectData": "testSelection.dotnet: { processReferenceTrait: 'ProcessReference', requiredProcessTests: ['ConnectorNegativeMatrixTests'], companionPatterns: ['*.Tests.cs'] }.",
+      "platformMechanism": "Apply the project's declared source-to-test expansion rules.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-39",
+      "files": [
+        "backend/Features/Pipeline/PerCardVerifyPlanner.cs:15-17",
+        "backend/Features/Pipeline/PerCardVerifyPlanner.cs:55-68",
+        "backend/Features/Pipeline/PerCardVerifyPlanner.cs:106-144"
+      ],
+      "decision": "Fast .NET review caps optional reference coverage by a fixed changed-test-source file budget.",
+      "assumes": "tuned number",
+      "currentValue": "Over 32 distinct optional class source files, optional tests are deferred to the post-merge routine suite; mandatory classes stay eligible.",
+      "breaksFor": "A small repository may want all references and a much larger one may need a lower cap.",
+      "proposedProjectData": "testSelection.review.maxOptionalReferenceFiles: 32.",
+      "platformMechanism": "Count candidate source files and apply the declared budget while reporting deferred work.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-40",
+      "files": [
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:273-288",
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:526-552",
+        "backend/Features/Pipeline/PerCardVerifyPlanner.cs:109-125",
+        "backend/Features/Pipeline/DotNetWorkPackagePlanner.cs:30-39"
+      ],
+      "decision": "The .NET selectors use fixed limits for broad selection, filter length and sibling discovery.",
+      "assumes": "tuned number",
+      "currentValue": "Select at most 50 percent of a project before broadening; 16,384 filter characters govern fallback and batching; sibling analysis uses a cap of 20 files.",
+      "breaksFor": "A test runner with shorter argument limits or a dense source layout may broaden unnecessarily or exceed command limits.",
+      "proposedProjectData": "testSelection.dotnet.budgets: { maxSelectedShare: 0.5, maxFilterCharacters: 12000, maxSiblingFiles: 30 }.",
+      "platformMechanism": "Count scope, batch declared filters and report broadening when budgets are exceeded.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-41",
+      "files": [
+        "backend/Features/Pipeline/FastCheckPlanner.cs:26-104"
+      ],
+      "decision": "Fast check discovers extra Node checks and borrows an invocation wrapper by script name.",
+      "assumes": "team habit",
+      "currentValue": "Look for typecheck and format:check in affected package manifests, reuse a detected npm lint/build/test prefix or fall back to npm run, and keep declared lint commands repository-wide.",
+      "breaksFor": "A project with pnpm check, dotnet format or a per-area lint strategy gets no equivalent fast checks.",
+      "proposedProjectData": "fastChecks: [{ paths: ['web/'], commands: ['pnpm --dir web check','pnpm --dir web lint'] }].",
+      "platformMechanism": "Match declared fast-check triggers and execute their commands.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-42",
+      "files": [
+        "backend/Features/Pipeline/IntegrationContinuationPrompt.cs:10-23",
+        "backend/Features/Review/ReviewDecisionOrchestrator.cs:7140-7169"
+      ],
+      "decision": "Platform recovery prompts prescribe Studio's author check and build commands.",
+      "assumes": "repository",
+      "currentValue": "The integration continuation names scripts/agent-check.sh; review correction text tells the author to build backend/OrchestratorApi.csproj and optionally run npm run build from frontend/.",
+      "breaksFor": "A Python project or moved frontend is told to run commands unrelated to its failure.",
+      "proposedProjectData": "verification.authorHelp: { compile: 'bash scripts/check-build.sh', focused: 'bash scripts/check-scope.sh' }.",
+      "platformMechanism": "Render the failed declared stage and project-owned recovery guidance.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-43",
+      "files": [
+        "runner/PostMergeAttributor.cs:29-114"
+      ],
+      "decision": "Post-merge isolated failure attribution guesses how to rebuild and narrow a test command.",
+      "assumes": "toolchain",
+      "currentValue": "For a .csproj it derives dotnet build <project> --no-restore and a FullyQualifiedName filter; Node tooling is recognized by fixed npm/npx/pnpm/yarn/ng or npm-wrapper tokens and narrowed through Vitest-style arguments.",
+      "breaksFor": "A project using Maven, pytest or a custom build wrapper gets incomplete or wrong attribution.",
+      "proposedProjectData": "testSuites[].failureProbe: { build: 'scripts/rebuild-test-target.sh', rerun: 'scripts/rerun-failed-tests.sh' }.",
+      "platformMechanism": "Rebuild and rerun declared targets against the selected comparison revisions.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-44",
+      "files": [
+        "runner/ReviewTargetedRerunPolicy.cs:20-97",
+        "backend/Features/Pipeline/GateFlakyRerun/GateFlakyRerunPolicy.cs:66-82",
+        "backend/Features/Pipeline/GateFlakyRerun/GateFlakyRerunPolicy.cs:137-170"
+      ],
+      "decision": "Gate and Review targeted reruns hard-code .NET filter and logger conventions.",
+      "assumes": "toolchain",
+      "currentValue": "Gate appends --no-build when absent and injects a FullyQualifiedName filter; Review handles plain dotnet or a matching shell command and adds console;verbosity=normal to prove the selected tests passed.",
+      "breaksFor": "A non-VSTest suite or a .NET project using another output path or logging adapter cannot provide equivalent targeted evidence.",
+      "proposedProjectData": "testSuites[].rerun: { command: 'scripts/rerun-tests.sh', reporter: 'junit', requires: ['test-build'] }.",
+      "platformMechanism": "Run the declared retry command and validate its named test evidence.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-45",
+      "files": [
+        "backend/Features/Pipeline/GateFlakyRerun/GateFlakyRerunPolicy.cs:67-124",
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:1908-1951"
+      ],
+      "decision": "The gate limits flaky retries to one attempt for a small named failure set.",
+      "assumes": "tuned number",
+      "currentValue": "At most 10 failed tests can be rerun once on the same budget; the integration scanner is excluded and sharded tests settle per shard.",
+      "breaksFor": "A large suite with 11 correlated transient failures, or a team prohibiting targeted retries, cannot declare its own cutoff here.",
+      "proposedProjectData": "testSuites[].retry: { attempts: 1, maxFailedTests: 10, reuseBuild: true }; scanners can set attempts: 0.",
+      "platformMechanism": "Apply bounded retry policy and report both attempts.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-46",
+      "files": [
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:1554-1577",
+        "backend/Features/Runner/ProjectRunner.cs:3235-3246",
+        "runner/RemoteTaskRunner.cs:1937-1945"
+      ],
+      "decision": "Preparation uses fixed local coding and remote coding time limits.",
+      "assumes": "tuned number",
+      "currentValue": "Executor default 15 minutes for a nonpositive limit; both coding runners pass 20 minutes. The gate passes its gate-wide timeout when using the project preparation executor.",
+      "breaksFor": "A small script can hang for 20 minutes while a large browser/toolchain preload may need a higher budget.",
+      "proposedProjectData": "preparation.timeoutSeconds: 1200, with named stage or lane overrides for cold provisioning.",
+      "platformMechanism": "Enforce the declared execution deadline and report timeout evidence.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-47",
+      "files": [
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:1562-1595",
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:1687-1710",
+        "contracts/TaskServer.Contracts/PreparationBuildServerFence.cs:49-87"
+      ],
+      "decision": "Preparation logs progress at a fixed deadline-relative point with a fixed line cap.",
+      "assumes": "tuned number",
+      "currentValue": "The halfway observation uses half the preparation budget; the phase tracker keeps the last observed line up to 200 characters.",
+      "breaksFor": "A long dependency restore may need more frequent progress and enough text to identify the relevant package.",
+      "proposedProjectData": "preparation.progress: { observationAfterPercent: 50, lastLineCharacters: 400 }.",
+      "platformMechanism": "Sample process progress and bound the emitted evidence.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-48",
+      "files": [
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:1341-1369",
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:2489-2518"
+      ],
+      "decision": "Preparation keeps fixed evidence limits for output and classification.",
+      "assumes": "tuned number",
+      "currentValue": "32,000 characters for classifier output, 4,000 for the manifest tail and 600 for the failure reason tail.",
+      "breaksFor": "A long compiler diagnostic can lose its relevant source or command context.",
+      "proposedProjectData": "preparation.evidence: { classificationCharacters: 32000, manifestTailCharacters: 8000, reasonTailCharacters: 1000 }.",
+      "platformMechanism": "Bound and preserve stage diagnostics within platform storage ceilings.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-49",
+      "files": [
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:1358-1369",
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:2286-2323"
+      ],
+      "decision": "Content-addressed preparation cache locks have a fixed wait and polling cadence.",
+      "assumes": "tuned number",
+      "currentValue": "Wait at most 2 seconds or the shorter preparation timeout, polling up to every 25 milliseconds before treating an entry as busy.",
+      "breaksFor": "Large caches with slow network or spinning storage can repeatedly miss a usable entry.",
+      "proposedProjectData": "preparation.cacheLocks: { waitMilliseconds: 5000, pollMilliseconds: 50 }.",
+      "platformMechanism": "Acquire locks within declared bounds and record contention.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-50",
+      "files": [
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:1350-1355",
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:2341-2361"
+      ],
+      "decision": "Preparation emits a cache-binding warning after a fixed number of unused runs.",
+      "assumes": "tuned number",
+      "currentValue": "An empty bound cache that remains unused across three preparations produces a warning; the counter is read from the previous manifest.",
+      "breaksFor": "Intermittent dependency setup may produce noise for normal warm runs, while a mandatory cache may deserve a warning on the first miss.",
+      "proposedProjectData": "preparation.caches[].warnUnusedAfterRuns: 3.",
+      "platformMechanism": "Count consecutive observations and emit warnings at the declared threshold.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-51",
+      "files": [
+        "contracts/TaskServer.Contracts/ProjectPreparationCacheRetention.cs:34-77",
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:1629-1636"
+      ],
+      "decision": "Published preparation cache retention has global defaults and host environment overrides only.",
+      "assumes": "tuned number",
+      "currentValue": "Maximum age 30 days and maximum size 20 GiB; read AGENT_STUDIO_PREPARE_CACHE_MAX_AGE_DAYS and AGENT_STUDIO_PREPARE_CACHE_MAX_GIB.",
+      "breaksFor": "A large monorepo can thrash under a shared 20 GiB setting while a small project may need a tighter quota.",
+      "proposedProjectData": "preparation.cacheRetention: { maxAgeDays: 14, maxBytes: '40 GiB' }, bounded by the host aggregate quota.",
+      "platformMechanism": "Sweep inactive content using declared project limits and platform disk ceilings.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-52",
+      "files": [
+        "contracts/TaskServer.Contracts/ProjectPreparationCacheRetention.cs:305-337",
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:1363-1369",
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:1728-1731"
+      ],
+      "decision": "Preparation retains stale per-run directories for a fixed grace period.",
+      "assumes": "tuned number",
+      "currentValue": "DefaultRunRootRetention is 24 hours for abandoned run roots; the executor asks the shared sweep to prune them.",
+      "breaksFor": "A small runner can run out of disk earlier, while a long-lived build that needs forensic files may want more retention.",
+      "proposedProjectData": "preparation.cacheRetention.orphanRunAgeHours: 24.",
+      "platformMechanism": "Keep active roots protected and reclaim expired abandoned roots.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-53",
+      "files": [
+        "runner/RunnerPreparationCopies.cs:9-14",
+        "runner/RunnerPreparationCopies.cs:188-219"
+      ],
+      "decision": "The runner uses a fixed baseline for preparation copy storage and sweep scheduling.",
+      "assumes": "tuned number",
+      "currentValue": "Default copy quota is 20,000,000,000 bytes, effective capacity may be capped at 15 percent of the disk, and the sweep ticks every 5 minutes.",
+      "breaksFor": "A project with very large restored output or a tight disk profile may thrash or retain copies longer than it can afford.",
+      "proposedProjectData": "preparation.copyRetention: { targetBytes: '12 GiB', sweepSeconds: 180 }, under a host quota.",
+      "platformMechanism": "Measure copy usage, protect active copies and sweep according to declared retention.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-54",
+      "files": [
+        "backend/Features/Pipeline/GateSourceCacheRetention.cs:4-55",
+        "runner/HostSourceObjectCache.cs:8-17",
+        "runner/HostSourceObjectCache.cs:282-316"
+      ],
+      "decision": "Source object caches use centrally fixed space and count limits.",
+      "assumes": "tuned number",
+      "currentValue": "Gate and runner use 4 GiB and 8 entries; the gate additionally clears old inactive warm mirror directories after 24 hours.",
+      "breaksFor": "A large Git monorepo can churn the cache while a small repository on a cramped runner may need a smaller share.",
+      "proposedProjectData": "verification.sourceCache: { maxBytes: '8 GiB', maxEntries: 4, staleAgeHours: 24 } subject to host-wide quotas.",
+      "platformMechanism": "Measure cache bytes, preserve live leases and evict inactive entries under declared limits.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-55",
+      "files": [
+        "backend/Features/Pipeline/GateHostMemory.cs:12-13",
+        "backend/Features/Pipeline/GateHostMemory.cs:42-46",
+        "backend/Features/Pipeline/GateHostMemory.cs:119-123",
+        "backend/Features/Pipeline/GateHostMemory.cs:175-182",
+        "backend/Features/Pipeline/GateHostMemory.cs:221-233"
+      ],
+      "decision": "Gate host memory admission uses fixed headroom and slot granularity.",
+      "assumes": "tuned number",
+      "currentValue": "Reserve 10 percent of detected memory, use slots of at least 1 GiB and at most 64 total, and charge cgroup headroom after reclaimable inactive file bytes. An absent maxPerHost falls back to 64.",
+      "breaksFor": "A large build with a sharp peak or a host with a stricter headroom requirement may be over-admitted or refused despite a valid stage estimate.",
+      "proposedProjectData": "gate.resources: { minimumHeadroomPercent: 15, minimumReservationUnit: '1 GiB', defaultMaxPerHost: 4 } within host capacity.",
+      "platformMechanism": "Read host capacity, round reservations and apply host and project limits before admission.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-56",
+      "files": [
+        "backend/Features/Pipeline/GateHostMemory.cs:25-36",
+        "backend/Features/Pipeline/GateHostMemory.cs:131-147",
+        "backend/Features/Pipeline/GateHostMemory.cs:270-278"
+      ],
+      "decision": "Gate memory learning dictates which samples are shared and keeps the largest measured peak indefinitely within an identity.",
+      "assumes": "team habit",
+      "currentValue": "Samples are keyed by project, group or stage, revision, capacity and core count; shards share a stage sample, narrowed commands key separately, and RecordPeakAsync only replaces with a larger value.",
+      "breaksFor": "A build that changes its memory profile within a revision or a logically equivalent filtered invocation may stay over-reserved or relearn unnecessary samples.",
+      "proposedProjectData": "stages[].measurement: { group: 'backend', shareAcross: ['shards'], peakPolicy: 'max', maxAgeHours: 168 }.",
+      "platformMechanism": "Fingerprint compatible observations and aggregate them under declared rules.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-57",
+      "files": [
+        "backend/Features/Pipeline/GateHostMemory.cs:149-167",
+        "backend/Features/Pipeline/GateHostMemory.cs:205-208",
+        "backend/Features/Pipeline/PreDevelopBuildGate.cs:151-155",
+        "backend/Features/Pipeline/PreDevelopBuildGate.cs:196-209"
+      ],
+      "decision": "Gate memory admission and capacity retry have fixed polling delays.",
+      "assumes": "tuned number",
+      "currentValue": "Check memory leases every 250 milliseconds and wait 15 seconds before retrying an integration capacity refusal when the transition policy allows it.",
+      "breaksFor": "A contended high-throughput gate may need less polling overhead and a quick-running project may want a shorter retry delay.",
+      "proposedProjectData": "gate.admission: { pollMilliseconds: 500, capacityRetrySeconds: 15 }.",
+      "platformMechanism": "Wait cancellably and apply a bounded, declared retry cadence.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-58",
+      "files": [
+        "backend/Features/Pipeline/GateRunBudgetPolicy.cs:9-18",
+        "backend/Features/Pipeline/GateRunBudgetPolicy.cs:36-60",
+        "backend/Features/Pipeline/MergeIntoDevelopRunner.cs:2359-2379"
+      ],
+      "decision": "The fallback gate deadline uses a fixed run-history sizing recipe.",
+      "assumes": "tuned number",
+      "currentValue": "Default 3600 seconds; after 20 samples use ceil(nearest-rank p95 × 1.5) unless an explicit override wins.",
+      "breaksFor": "A slow or highly variable monorepo can have a poor initial budget or insufficient headroom after learning.",
+      "proposedProjectData": "gate.budget: { coldSeconds: 5400, minimumSamples: 20, percentile: 95, margin: 1.5 }.",
+      "platformMechanism": "Measure run history and resolve the declared budget under the host ceiling.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-59",
+      "files": [
+        "backend/Features/Pipeline/GateRunBudgetPolicy.cs:74-94",
+        "gate-slots/GateSlotFairnessPolicy.cs:25-39"
+      ],
+      "decision": "Remote gate classes have a hard-coded history-based timeout cap.",
+      "assumes": "tuned number",
+      "currentValue": "Cap at 3 times the class median with a 20-minute floor when sufficient history exists; class history requires 3 samples and uses 10 recent runs.",
+      "breaksFor": "A class mixing light and rare heavy builds may kill healthy work, while a short green class can hang for the full floor.",
+      "proposedProjectData": "gate.budget.byClass.compileOnly: { medianMultiplier: 3, floorSeconds: 900, minimumSamples: 5, historySize: 20 }.",
+      "platformMechanism": "Resolve the measured class deadline and enforce the lower configured bound.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-60",
+      "files": [
+        "backend/Features/Pipeline/GateStageStallWatch.cs:36-67",
+        "backend/Features/Pipeline/GateStageStallWatch.cs:78-110",
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:2894-2924"
+      ],
+      "decision": "The gate treats low CPU and silent output as a stall using centrally fixed thresholds.",
+      "assumes": "tuned number",
+      "currentValue": "Default 10-minute window and progress floor of 5 percent of one CPU core; gate resource samples use operation-dependent polling, including 250 milliseconds for OOM observation when available.",
+      "breaksFor": "A network-bound build can make useful progress silently and a normally chatty compiler can die much sooner than the window.",
+      "proposedProjectData": "stages[].stall: { windowSeconds: 900, minimumCpuShare: 0.02, sampleSeconds: 2 }.",
+      "platformMechanism": "Observe declared progress signals, terminate a stalled stage and report evidence.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-61",
+      "files": [
+        "backend/Features/Pipeline/GateSharding/GateShardHangPolicy.cs:4-17"
+      ],
+      "decision": "The shard watchdog uses fixed idle and post-completion grace periods.",
+      "assumes": "tuned number",
+      "currentValue": "Idle threshold is the greater of 10 minutes and twice the estimate (estimate term capped at one day); completed shards get two more minutes to exit.",
+      "breaksFor": "A hanging fast shard can hold capacity too long and a legitimately slow test teardown may need different grace.",
+      "proposedProjectData": "testSuites[].hang: { minimumIdleSeconds: 300, expectedDurationMultiplier: 2, completedGraceSeconds: 120 }.",
+      "platformMechanism": "Monitor progress and enforce declared idle and exit-grace rules.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-62",
+      "files": [
+        "backend/Features/Pipeline/GateSharding/GateShardCommand.cs:98-107",
+        "backend/Features/Pipeline/GateSharding/GateShardCommand.cs:182-220"
+      ],
+      "decision": "The gate shard inventory scans source under fixed size and count limits.",
+      "assumes": "tuned number",
+      "currentValue": "At most 4096 directories and 4096 source files, 32 MiB of source total and 1 MiB per file.",
+      "breaksFor": "A generated test suite or a large monorepo can lose sharding and fall back to a slow whole suite.",
+      "proposedProjectData": "testSuites[].discoveryBudget: { maxDirectories: 5000, maxFiles: 5000, maxBytes: '40 MiB', maxFileBytes: '2 MiB' }.",
+      "platformMechanism": "Run bounded declared inventory collection with a safe fallback.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-63",
+      "files": [
+        "backend/Features/Pipeline/GateSharding/GateShardContracts.cs:16-55",
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:182-192",
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:597-620"
+      ],
+      "decision": "Sharding has fixed project-facing limits on execution fan-out and inventory size.",
+      "assumes": "tuned number",
+      "currentValue": "A suite has at most 16 declared shards; a split uses up to 8 hosts, 16 suites, 8192 classes per suite and a 1 MiB serialized plan.",
+      "breaksFor": "A large approved test inventory can need batching or an explicit higher project limit even on a well provisioned host.",
+      "proposedProjectData": "testSelection.shardLimits: { maxShardsPerSuite: 12, maxSuitesPerRun: 16, maxClassesPerSuite: 8000 }, bounded by transport ceilings.",
+      "platformMechanism": "Validate declared workload against host and protocol ceilings and offer bounded batching.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-64",
+      "files": [
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:3340-3350",
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:3381-3402",
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:466-473"
+      ],
+      "decision": "Gate change filtering has hard-coded source exclusions and a Node-only directory heuristic.",
+      "assumes": "repository",
+      "currentValue": "Ignore .orchestrator/, docs/ and selected document/image extensions and require a hard-coded source/config extension for code-diff detection; a non-test Node command with a subdirectory runs only for changes under that prefix.",
+      "breaksFor": "Documentation-site inputs or root config changes can affect a build without matching the built-in paths.",
+      "proposedProjectData": "verification.paths: { buildInputs: ['docs/**','pnpm-lock.yaml','site/**'], ignored: ['assets/generated/**'] }.",
+      "platformMechanism": "Classify changed paths using declared rules and execute all affected stage dependencies.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-65",
+      "files": [
+        "backend/Features/Pipeline/BatchGate/BatchPreCheckPlanner.cs:6-48"
+      ],
+      "decision": "Batch precheck chooses early tests and filters using .NET and Studio guard conventions.",
+      "assumes": "repository",
+      "currentValue": "Include declared builds, rewrite every matching dotnet test to (Category!=MachineBound)&(FullyQualifiedName~.Architecture.|Category=Guard), and add lint and format only for paths under frontend/.",
+      "breaksFor": "A non-.NET repository or a team with different guard traits has no way to set equivalent cheap prechecks through the fallback.",
+      "proposedProjectData": "testSelection.batchPrecheck: { stages: ['fast-guards'], matcher: 'scripts/select-prechecks.sh' }.",
+      "platformMechanism": "Match and run declared early checks with explicit coverage evidence.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-66",
+      "files": [
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:565-573",
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:2247-2259",
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:2585-2623"
+      ],
+      "decision": "Gate workspace setup and recovery use fixed fallback infrastructure and cleanup limits.",
+      "assumes": "tuned number",
+      "currentValue": "Infrastructure defaults to 2 minutes, fallback outer hold derives from run and infrastructure budgets or 2 minutes, and worktree removal is attempted three times with 100 ms times the attempt between tries.",
+      "breaksFor": "A repository on a slow filesystem can exceed the setup allowance even when its build normally succeeds.",
+      "proposedProjectData": "gate.workspace: { setupTimeoutSeconds: 240, cleanupAttempts: 3, cleanupBackoffMilliseconds: 100 }.",
+      "platformMechanism": "Apply the declared budget to workspace operations and report exhausted cleanup.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-67",
+      "files": [
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:873-898",
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:1016-1030",
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:3215-3230",
+        "runner/RemoteReviewWorkspace.cs:2446-2459"
+      ],
+      "decision": "Cache recovery uses fixed retry counts and tool-specific eviction triggers.",
+      "assumes": "tuned number",
+      "currentValue": "A preparation cache failure reruns once; an environment failure matching the NuGet cache signature evicts the published nuget block; a restored remote review dependency cache is quarantined on missing-tool evidence.",
+      "breaksFor": "A project with unreliable package mirrors or different corrupt-cache signatures cannot tune recovery or distinguish a broken install from a transient source.",
+      "proposedProjectData": "preparation.retry: { cacheFailureAttempts: 1, evictionRules: ['nuget-cache-missing','review-tool-missing'] }.",
+      "platformMechanism": "Classify observed failures and execute declared bounded retry and eviction rules.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-68",
+      "files": [
+        "runner/RemoteReviewWorkspace.cs:2071-2097",
+        "runner/RemoteReviewWorkspace.cs:2786-2798",
+        "runner/RunnerOptions.cs:139-157"
+      ],
+      "decision": "The remote review executor derives a fixed no-CPU-progress fraction and clamps step duration.",
+      "assumes": "tuned number",
+      "currentValue": "Step time is clamped to 1–7200 seconds. When the watchdog is enabled, use the larger of the configured floor and half that budget.",
+      "breaksFor": "A build doing silent network waits may be killed too early, and a short broken command may wait too long.",
+      "proposedProjectData": "stages[].watchdog: { noCpuProgressSeconds: 180, maxBudgetFraction: 0.5 }.",
+      "platformMechanism": "Monitor and report progress within declared step and host execution ceilings.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-69",
+      "files": [
+        "backend/Features/Pipeline/GateResultCache.cs:34-40",
+        "backend/Features/Pipeline/GateResultCache.cs:64-135",
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:1425-1455",
+        "runner/ReviewBaselineResultCache.cs:65-75"
+      ],
+      "decision": "Gate and baseline evidence caches use fixed retention and entry limits.",
+      "assumes": "tuned number",
+      "currentValue": "GateResultCache keeps up to 128 entries per project, 2,000,000 bytes per entry, 30 days and a retest window of 4,096 entries; diagnostic baseline reuse allows 15 minutes and Review baseline results expire after 24 hours.",
+      "breaksFor": "A policy-bound repository may need a shorter evidence reuse window and a heavily active one may evict useful evidence quickly.",
+      "proposedProjectData": "verification.evidenceRetention: { gateEntries: 128, gateMaxAgeDays: 14, diagnosticBaselineMinutes: 10, reviewBaselineHours: 12 }.",
+      "platformMechanism": "Validate cache identity and apply declared reuse and retention limits.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-70",
+      "files": [
+        "backend/Features/Pipeline/ProjectStackDetector.cs:10-42",
+        "backend/Features/Pipeline/ProjectStackDetector.cs:66-119",
+        "backend/Features/Pipeline/LintScssRunner.cs:96-109"
+      ],
+      "decision": "Pipeline stack probing recognizes a fixed set of markers and scan boundaries.",
+      "assumes": "toolchain",
+      "currentValue": "Test angular.json, package.json and .sln/.slnx/.csproj in Angular, .NET, Node order with ancestor depth 3, 512 directories and 8192 entries; skip dot paths, conventional build outputs and reparse points.",
+      "breaksFor": "A Rust project or deep monorepo cannot make its stack-specific verification discoverable through this probe.",
+      "proposedProjectData": "stackDetection: { manifests: { angular: ['apps/admin/angular.json'] }, maxDepth: 5, maxDirectories: 512, maxEntries: 8192 }.",
+      "platformMechanism": "Use explicit stack declarations and bounded project-selected probes when facts need discovery.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-71",
+      "files": [
+        "backend/Features/Pipeline/TestSelectionPlanner.cs:477-523",
+        "backend/Features/Pipeline/TestSelectionPlanner.cs:530-565"
+      ],
+      "decision": "Legacy test impact analysis composes standalone .NET test commands instead of dispatching a declared per-target command.",
+      "assumes": "toolchain",
+      "currentValue": "For each impacted project generate dotnet test '<relative .csproj>' with a filter suffix derived from the declared .NET plan and copy matching or inherited stage metadata; the command does not preserve the declared wrapper and its other flags.",
+      "breaksFor": "A project relying on a particular configuration, custom logger, wrapper, or test host can run a different suite or rebuild when that was not intended.",
+      "proposedProjectData": "testTargets[].invoke: { stage: 'backend-tests', selectionScript: 'scripts/run-selected-dotnet-tests.sh' }.",
+      "platformMechanism": "Pass selections to per-target declared commands and preserve command semantics.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-72",
+      "files": [
+        "backend/Features/Pipeline/GateSharding/GateShardPlanner.cs:84-115",
+        "runner/PostMergeShards.cs:18-28"
+      ],
+      "decision": "Automatic shard count targets a fixed duration and count ceiling.",
+      "assumes": "tuned number",
+      "currentValue": "Ceiling of duration divided by 360 seconds, at most eight auto shards; gate can use timing history before the declared duration and both cap by available classes.",
+      "breaksFor": "A suite with high process startup cost or scarce test devices needs a different target and concurrency ceiling.",
+      "proposedProjectData": "testSuites[].autoShard: { targetSeconds: 480, maxShards: 4 }.",
+      "platformMechanism": "Derive a deterministic partition count from declared settings and measured durations.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-73",
+      "files": [
+        "runner/ReviewTargetedRerunPolicy.cs:92-102"
+      ],
+      "decision": "The Review failure-control selector uses fixed cutoffs for safe class filtering.",
+      "assumes": "tuned number",
+      "currentValue": "At most 10 failed tests and 5 distinct classes are targetable; failures must satisfy its test-name pattern.",
+      "breaksFor": "A suite with six small failing classes gets a broader retry and a project with a different test naming convention cannot use the same path.",
+      "proposedProjectData": "testSuites[].reviewRerun: { maxFailures: 10, maxClasses: 5, adapter: 'vstest' }.",
+      "platformMechanism": "Apply declared selection limits and fall back to a safe whole-stage control.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-74",
+      "files": [
+        "runner/CoverageRunPlan.cs:36-68"
+      ],
+      "decision": "Coverage preparation, build and suite execution use built-in priority and deadline values.",
+      "assumes": "tuned number",
+      "currentValue": "Run under nice -n 19; prepare and build get 45 minutes each and release-category suites get max(10 minutes, 2 × expectedDurationSeconds).",
+      "breaksFor": "A large project may miss its coverage run and an interactive host may need different CPU priority.",
+      "proposedProjectData": "coverage.execution: { nice: 15, setupTimeoutSeconds: 3600, suiteFloorSeconds: 600, suiteDurationMultiplier: 2 }.",
+      "platformMechanism": "Schedule declared coverage steps with requested resource priority and bounded deadlines.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-75",
+      "files": [
+        "runner/BuildNodeSweep.cs:50-109",
+        "runner/BuildNodeSweep.cs:165-197"
+      ],
+      "decision": "Runner build process cleanup recognizes fixed .NET daemon shapes and cadence.",
+      "assumes": "tuned number",
+      "currentValue": "The hourly sweep considers nodes at least 30 minutes old and uses MSBuild/dotnet command signatures and ownership evidence to qualify orphan build nodes.",
+      "breaksFor": "A different build daemon can leak resources without being recognized, or a team can need a different safe grace period.",
+      "proposedProjectData": "toolCleanup: [{ adapter: 'msbuild', orphanAgeSeconds: 1800, sweepSeconds: 3600 }].",
+      "platformMechanism": "Observe ownership and terminate only abandoned processes that match the declared cleanup policy.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-76",
+      "files": [
+        "runner/RemoteReviewWorkspace.cs:174-204"
+      ],
+      "decision": "Review bounds repository environment resolution to a fixed snapshot capture size.",
+      "assumes": "tuned number",
+      "currentValue": "A Git tree listing or definition stdout at or above 2 MiB is treated as incomplete and throws SnapshotUnavailable.",
+      "breaksFor": "A monorepo with a very large tracked tree can be unable to run verification even with a small project.yml.",
+      "proposedProjectData": "verification.snapshotRead: { maximumBytes: '8 MiB' } within an executor cap, or use a project-declared narrow manifest input set.",
+      "platformMechanism": "Read pinned files with a bounded strategy and refuse unverifiable snapshots.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-77",
+      "files": [
+        "contracts/TaskServer.Contracts/ProjectExecutionStage.cs:17-27",
+        "contracts/TaskServer.Contracts/ProjectExecutionStage.cs:78-93",
+        "backend/Features/Pipeline/RemoteBuildTestGateRunner.cs:75-92"
+      ],
+      "decision": "Stage validation and remote gate submission apply fixed duration and resource bounds.",
+      "assumes": "tuned number",
+      "currentValue": "Stage timeouts are 1–43200 seconds, memory 1 MiB–1 TiB, maxPerHost 1–64 and peak margins 0–100 percent; remote gate admission rejects nonpositive budgets or budgets over 12 hours.",
+      "breaksFor": "A long overnight build or a memory-intensive build on a large dedicated machine needs an explicitly reviewed exception under host ceilings.",
+      "proposedProjectData": "gate.projectLimits: { maxStageSeconds: 21600, maxStageMemory: '256 GiB', maxPerHost: 12, maxPeakMarginPercent: 50 }.",
+      "platformMechanism": "Validate declared project budgets against independent platform ceilings.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-78",
+      "files": [
+        "backend/Features/Deploy/IntegrationRelease/IntegrationReleaseService.cs:40-46",
+        "backend/Features/Deploy/IntegrationRelease/IntegrationReleaseService.cs:179-189",
+        "backend/Features/Deploy/IntegrationRelease/IntegrationReleaseService.cs:207-213"
+      ],
+      "decision": "Release build ownership is inferred from the presence of the Studio promotion train script.",
+      "assumes": "repository",
+      "currentValue": "scripts/release/promote-develop-to-main.sh at the integration tip switches off automatic integration release handling in favor of the promotion train, and container release guidance names the same script.",
+      "breaksFor": "A project with a different promotion builder cannot signal the same ownership by declaration.",
+      "proposedProjectData": "release.strategy: { mode: 'promotion-train', command: 'bash scripts/promote-release.sh' }.",
+      "platformMechanism": "Read the declared release build owner and dispatch or report the corresponding workflow.",
+      "owningRole": "release",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-79",
+      "files": [
+        "backend/Features/Pipeline/ReviewBaseChecks.cs:61-68",
+        "backend/Features/Pipeline/ReviewBaseChecks.cs:327-384"
+      ],
+      "decision": "The Review base inventory accepts only routine .NET suites with a single project argument.",
+      "assumes": "team habit",
+      "currentValue": "Require a routine testSuites ID also present under commands.test, then a targetable dotnet test command with exactly one project argument.",
+      "breaksFor": "A Python project can declare base checks but cannot use this inventory to bind required tests to pytest.",
+      "proposedProjectData": "reviewBase.checks[].stage: 'api-base' and adapter: 'pytest', with a project-declared filter script and evidence mode.",
+      "platformMechanism": "Resolve the declared stage ID and validate the selected test proof through its declared adapter.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-80",
+      "files": [
+        "backend/Features/Pipeline/PreDevelopBuildGate.cs:56-86",
+        "backend/Features/Pipeline/DocsOnlyDeliveryPolicy.cs:15-76"
+      ],
+      "decision": "Integration gate applicability treats documentation-only and compiled-language changes as fixed categories.",
+      "assumes": "team habit",
+      "currentValue": "A selection map, profile build, frontend touch, .NET touch or Compose check triggers the gate. For other nonempty diffs require build/test commands unless all paths meet the fixed docs-only rule, which recognizes docs/, results/, attachments/ and Markdown, with fixed product folders, extensions and manifest exceptions.",
+      "breaksFor": "A docs site can have code-generating Markdown or YAML for which a test-only verification stage should be required.",
+      "proposedProjectData": "verification.triggers: [{ paths: ['docs/**'], stages: ['docs-build'] }].",
+      "platformMechanism": "Resolve applicability from declared project change classes and required stages.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-81",
+      "files": [
+        "backend/Features/Pipeline/FrontendWorkPackagePlanner.cs:14-28",
+        "backend/Features/Pipeline/FrontendWorkPackagePlanner.cs:85-93"
+      ],
+      "decision": "Focused frontend review adds three Studio collision specs to every eligible selection.",
+      "assumes": "repository",
+      "currentValue": "Always add frontend/src/app/app.spec.ts, frontend/src/app/features/studio-shell/studio-shell.component.spec.ts and frontend/src/app/features/task-detail/task-detail.spec.ts when present, otherwise report them as missing.",
+      "breaksFor": "A frontend in the same folder structure with a different shell or critical UI gets irrelevant missing-spec evidence and no equivalent always-run tests.",
+      "proposedProjectData": "testSelection.frontend.alwaysInclude: [\"src/app/shell.spec.ts\",\"src/app/navigation.spec.ts\"].",
+      "platformMechanism": "Combine declared mandatory tests with the changed test selection and report missing items.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-82",
+      "files": [
+        "backend/Features/Pipeline/FrontendWorkPackagePlanner.cs:85-111"
+      ],
+      "decision": "Focused frontend review uses a fixed feature-wide expansion budget.",
+      "assumes": "tuned number",
+      "currentValue": "Add every spec in the union of touched features only when the union contains at most eight specs. Above that, retain focused companions and defer full feature coverage to post-merge.",
+      "breaksFor": "An app with dense but fast feature tests loses useful immediate coverage; expensive frontend tests may need a much smaller budget.",
+      "proposedProjectData": "testSelection.frontend.maxFeatureSpecs: 8 with fallbackSuite: frontend-unit.",
+      "platformMechanism": "Count the union under the declared budget and record deferred checks.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-83",
+      "files": [
+        "runner/ReviewTestRunMerge.cs:19-47",
+        "runner/ReviewTestRunMerge.cs:55-87",
+        "runner/ReviewTestRunMerge.cs:90-120"
+      ],
+      "decision": "Remote Review combines only a fixed shape and quantity of focused VSTest commands.",
+      "assumes": "toolchain",
+      "currentValue": "Combine up to eight sh -lc .NET test steps with identical non-filter text and predecessor sets, use the shortest step timeout, then require attributable VSTest passing evidence or run the steps separately.",
+      "breaksFor": "Projects using another shell or reporting adapter cannot combine checks even when they supply compatible test IDs.",
+      "proposedProjectData": "testSuites[].combine: { adapter: \"vstest\", maxSteps: 8, deadlinePolicy: \"shortest\" }.",
+      "platformMechanism": "Batch compatible declared commands and prove each logical step or execute it separately.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-84",
+      "files": [
+        "backend/Features/Pipeline/BatchGate/BatchGateBaseCheckPolicy.cs:27-58",
+        "backend/Features/Pipeline/NarrowCheck/GateNarrowCheck.cs:26-59"
+      ],
+      "decision": "A batch base comparison decides narrowing from a fixed failure cutoff and rebuilds all listed build stages for a narrowed test.",
+      "assumes": "tuned number",
+      "currentValue": "At most 50 filterable .NET test failures may dispatch a narrow base check. Recognized guard or failed-test repeats prepend every build command to account for --no-build.",
+      "breaksFor": "A different test runner cannot use its targeted baseline check and a monorepo may rebuild unrelated applications to rerun one failing suite.",
+      "proposedProjectData": "gate.baseline: { maxNarrowFailures: 50 }; testSuites[].requires names only the necessary builds.",
+      "platformMechanism": "Resolve a bounded comparison plan and run its declared prerequisites on the baseline.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-85",
+      "files": [
+        "runner/ComposeScenarioDiskAdmission.cs:18-30",
+        "runner/ComposeScenarioDiskAdmission.cs:60-128",
+        "runner/ComposeScenarioDiskAdmission.cs:557-573"
+      ],
+      "decision": "Compose scenario verification has a fixed script detector and disk admission floor.",
+      "assumes": "tuned number",
+      "currentValue": "Recognize scenario.sh --target compose and compose-smoke-test.sh, descending into shell wrappers at most four levels. Default free disk floor is 10 percent and refusal names scripts/docker-scenario-retention.sh.",
+      "breaksFor": "A renamed scenario script can bypass the intended check, and a large image build can need more space than the fixed floor.",
+      "proposedProjectData": "stages[].disk: { volume: \"container-data\", minimumFreePercent: 15 }; verification.diskRemediation: \"scripts/prune-project-test-images.sh\".",
+      "platformMechanism": "Check the declared volume and threshold before admitting the stage.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-86",
+      "files": [
+        "backend/Features/ExecutionPreparation/ProjectDefinitionProposalService.cs:49-91",
+        "backend/Features/ExecutionPreparation/ProjectDefinitionProposalService.cs:127-132"
+      ],
+      "decision": "The platform chooses a fixed proposal card profile for onboarding and preparation failures.",
+      "assumes": "team habit",
+      "currentValue": "Fixed title plus failure suffix, exact-title deduplication for open cards, Preparation lane, Coding mode, Feature type and Codex CLI.",
+      "breaksFor": "A team using another agent, review lane or remediation card type gets onboarding work routed incorrectly.",
+      "proposedProjectData": "onboarding.proposal: { title: 'Define verification', lane: 'preparation', taskType: 'chore', cli: 'claude' }.",
+      "platformMechanism": "Create and deduplicate a proposal from a declared template and attach observed evidence.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-87",
+      "files": [
+        "backend/Features/ExecutionPreparation/ProjectDefinitionProposalService.cs:139-151",
+        "backend/Features/ExecutionPreparation/ProjectDefinitionProposalService.cs:244-254",
+        "backend/Features/ExecutionPreparation/ProjectDefinitionProposalService.cs:273-297"
+      ],
+      "decision": "The proposal detector decides which manifests and directory levels identify a stack.",
+      "assumes": "toolchain",
+      "currentValue": "Root *.sln* and *.csproj, package.json at the root or one level down, and recursively discovered playwright.config.*; traversal ignores .git, node_modules, bin, obj, dist and test-results.",
+      "breaksFor": "An F# repo, deep workspace or Python project gets incomplete stack suggestions.",
+      "proposedProjectData": "onboarding.detection: [{ stack: 'python', inputs: ['services/*/pyproject.toml'], excludes: ['.venv/**'] }].",
+      "platformMechanism": "Match declared manifest patterns and show the facts in a reviewable proposal.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-88",
+      "files": [
+        "backend/Features/Pipeline/VerifyDefinition/VerifyDefinitionPolicy.cs:181-212",
+        "backend/Features/Pipeline/VerifyDefinition/VerifyDefinitionPolicy.cs:238-260",
+        "backend/Features/ExecutionPreparation/ProjectDefinitionProposalService.cs:176-185"
+      ],
+      "decision": "Missing-definition guidance uses a fixed manifest precedence and refuses to look deeper than one directory.",
+      "assumes": "toolchain",
+      "currentValue": "First matching stack wins in .NET, Node, Python, Go, Rust, Maven, Make order, then custom; root files come before child files and dot directories, node_modules, bin, obj and dist are skipped. The proposal copies example build/test commands if it found neither.",
+      "breaksFor": "A Go/Python polyglot repo, a Gradle repo or a deep monorepo receives a misleading single-stack hint.",
+      "proposedProjectData": "onboarding.presets: ['python-uv','go']; onboarding.manifests: ['services/**/pyproject.toml','go.mod'].",
+      "platformMechanism": "Render selected templates, show detected candidates and leave final composition to the project.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-89",
+      "files": [
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:145-172",
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:2424-2457",
+        "backend/Features/Review/V1ReviewPlaneEndpoints.cs:3758-3764",
+        "backend/Features/Review/V1ReviewPlaneEndpoints.cs:3806-3811",
+        "backend/Features/Pipeline/VerifyCommandPlanner.cs:285-302"
+      ],
+      "decision": "Preparation and verification launchers impose shells by host and call path.",
+      "assumes": "toolchain",
+      "currentValue": "POSIX preparation uses /bin/sh; Windows prefers an adjacent .ps1 via powershell.exe with NoProfile, NonInteractive and Bypass, else Git Bash -e; declared local verify commands use Bash and Remote Review fallback uses bash -lc for preparation and sh -lc for verification.",
+      "breaksFor": "A PowerShell Core, Fish or Bash-specific project cannot consistently choose the interpreter or arguments.",
+      "proposedProjectData": "commands.prepareByHost: { linux: ['bash','.agent-studio/prepare'], windows: ['pwsh','-File','.agent-studio/prepare.ps1'] }; stages[].shell: 'bash'.",
+      "platformMechanism": "Resolve a declared executable and argv on an admitted host.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-90",
+      "files": [
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:1294-1324",
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:1532-1548",
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:2748-2767"
+      ],
+      "decision": "Preparation and gate execution inject fixed tool-specific cache variables and locations.",
+      "assumes": "toolchain",
+      "currentValue": "Container cache aliases npm, NuGet and Playwright directories, sets PLAYWRIGHT_SKIP_BROWSER_GC=1 and can forward NUGET_FALLBACK_PACKAGES. Gate steps inject a host npm cache split by slot before applying preparation bindings.",
+      "breaksFor": "A host where every project has a distinct package store or Playwright GC policy cannot reliably set those policies through its preparation definition.",
+      "proposedProjectData": "preparation.caches: [{ id: 'npm', env: 'NPM_CONFIG_CACHE', location: 'slot', inputs: ['frontend/package-lock.json'] }]; preparation.environment: { PLAYWRIGHT_SKIP_BROWSER_GC: '1' }.",
+      "platformMechanism": "Allocate the declared stores and propagate the bindings to their consumers.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-91",
+      "files": [
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:1936-1970"
+      ],
+      "decision": "Technology cache validation has a NuGet-only structural check.",
+      "assumes": "toolchain",
+      "currentValue": "All blocks need nonempty content; NuGet additionally requires at least one package and version directory and a .nupkg.metadata file for every version.",
+      "breaksFor": "A project with a different package cache format can only get a weak nonempty check, and a NuGet store with a different layout is refused.",
+      "proposedProjectData": "preparation.caches[].validate: 'bash scripts/check-package-cache.sh'.",
+      "platformMechanism": "Invoke a declared validation rule before admitting a cache hit.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-92",
+      "files": [
+        "contracts/TaskServer.Contracts/DependencyPreparation.cs:13-104",
+        "contracts/TaskServer.Contracts/DependencyPreparation.cs:565-605"
+      ],
+      "decision": "The disposable dependency-cache protocol treats npm's install layout as the generic completeness model.",
+      "assumes": "toolchain",
+      "currentValue": "Expect node_modules and a .nm-state stamp; infer empty install from npm JSON fields; verified completeness records nonhidden top-level module count and sorted .bin entries.",
+      "breaksFor": "A Plug'n'Play, Python or custom artifact cache cannot represent its installed outputs using this protocol.",
+      "proposedProjectData": "preparation.scopes[].cacheProof: { paths: ['.venv/'], validate: 'scripts/check-environment.sh', inputs: ['uv.lock'] }.",
+      "platformMechanism": "Stamp declared inputs and compare evidence produced by a declared completeness probe.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-93",
+      "files": [
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:1732-1759",
+        "contracts/TaskServer.Contracts/PreparationBuildServerFence.cs:49-95",
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:3215-3265"
+      ],
+      "decision": "Preparation classifies failures and progress using fixed tool output signatures.",
+      "assumes": "toolchain",
+      "currentValue": "The classifier recognizes npm EINTEGRITY and network signatures, .nvmrc/global.json and NETSDK1045, named PowerShell and NuGet Windows messages; restore progress is inferred from .NET output and the gate has its own NuGet cache-failure patterns.",
+      "breaksFor": "A Gradle or Python build can misclassify tool failure, omit progress and skip an appropriate cache recovery.",
+      "proposedProjectData": "preparation.diagnostics: { adapter: 'nuget-restore', rules: 'scripts/preparation-signatures.json' }.",
+      "platformMechanism": "Feed process output into a declared classifier and emit typed failure and progress evidence.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-94",
+      "files": [
+        "contracts/TaskServer.Contracts/PreparationBuildServerFence.cs:23-45",
+        "runner/ReviewBuildServerIsolation.cs:28-83",
+        "runner/WorkerBuildServerHygiene.cs:38-60",
+        "runner/WorkerBuildServerHygiene.cs:92-120"
+      ],
+      "decision": "Preparation, review and coding apply built-in MSBuild process isolation and cleanup.",
+      "assumes": "toolchain",
+      "currentValue": "Set MSBUILDDISABLENODEREUSE=1 and DOTNET_CLI_USE_MSBUILD_SERVER=0; review sets UseSharedCompilation=false and MSBUILDDEBUGPATH; worker cleanup invokes dotnet build-server shutdown within 30 seconds.",
+      "breaksFor": "A repository relying on a declared reusable build daemon or using Bazel or Gradle cannot choose equivalent isolation and teardown.",
+      "proposedProjectData": "stageTools.dotnet: { environment: { MSBUILDDISABLENODEREUSE: '1', DOTNET_CLI_USE_MSBUILD_SERVER: '0' }, teardown: ['dotnet','build-server','shutdown'], teardownTimeoutSeconds: 30 }.",
+      "platformMechanism": "Contain stage processes and run the declared cleanup within an enforced deadline.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-95",
+      "files": [
+        "contracts/TaskServer.Contracts/ReviewPlanResourcePolicy.cs:47-93",
+        "contracts/TaskServer.Contracts/ReviewPlanResourcePolicy.cs:113-211"
+      ],
+      "decision": "Review rewrites .NET command flags according to a fixed MSBuild resource policy.",
+      "assumes": "toolchain",
+      "currentValue": "Normalize recognized dotnet invocations with a default -maxcpucount:2, disable node reuse, and disable test-module parallelism where applicable; envelope execution can rewrite the frozen CPU cap.",
+      "breaksFor": "A project using a different test host or deliberately chosen parallelism gets its command altered without declaring that policy.",
+      "proposedProjectData": "stages[].resources: { cores: 4, adapter: 'msbuild', flagPolicy: 'respect-project-command' }.",
+      "platformMechanism": "Expose admitted CPU and apply an explicitly selected resource adapter.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-96",
+      "files": [
+        "contracts/TaskServer.Contracts/TestEnvelope.cs:11-59",
+        "contracts/TaskServer.Contracts/TestEnvelope.cs:153-181"
+      ],
+      "decision": "The test envelope chooses one default processor count and fixed .NET runtime settings.",
+      "assumes": "tuned number",
+      "currentValue": "Default 3 logical processors via DOTNET_PROCESSOR_COUNT (TEST_ENVELOPE_CORES can override within 1–64). Standard and reference shapes each declare one process, with fixed .NET runtime environment and isolated per-command home and temp.",
+      "breaksFor": "An I/O-heavy suite may need more parallelism and a resource-starved runner less, while a non-.NET runtime needs another throttle.",
+      "proposedProjectData": "testSuites[].envelope: { cores: 4, env: { DOTNET_PROCESSOR_COUNT: '4' }, shape: 'reference' }.",
+      "platformMechanism": "Allocate the declared envelope, expose bindings and fingerprint resources.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-97",
+      "files": [
+        "backend/Features/Pipeline/IntegrationBackendGuardCheck.cs:64-96",
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:854-865",
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:1096-1111"
+      ],
+      "decision": "The backend scanner proof and warm artifact use fixed test counts, output paths and build identities.",
+      "assumes": "repository",
+      "currentValue": "Require exactly the two named classes, at least two passes and no failures or skips; look for <test-project-dir>/bin/Debug/net10.0/<project-name>.dll and use bin/integration-build.json as the reuse marker.",
+      "breaksFor": "A different target framework, Release output, custom output folder or scanner inventory cannot reuse valid output or prove its guards.",
+      "proposedProjectData": "integration.guards[].evidence: { requiredClasses: ['CliInvocationCentralizationGuardTests','WikiPathCentralizationGuardTests'], minimumPasses: 2, artifact: 'backend.Tests/bin/Debug/net10.0/OrchestratorApi.Tests.dll' }.",
+      "platformMechanism": "Bind declared evidence and artifacts to the immutable tree and toolchain identity.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-98",
+      "files": [
+        "backend/Features/Pipeline/GeneratedTestProjectMap.cs:65-153",
+        "backend/Features/Pipeline/DeterministicTestScope.cs:255-271",
+        "backend/Features/Pipeline/GeneratedTestProjectMap.cs:187-202"
+      ],
+      "decision": "The generated test ownership map derives project relationships from MSBuild and suite naming conventions.",
+      "assumes": "toolchain",
+      "currentValue": "Use tracked .csproj and ProjectReference mappings for .NET and reject a root .csproj; associate non-.NET tracked package roots with routine suite IDs matching the package name plus a dash prefix.",
+      "breaksFor": "A project with generated references, an unrelated suite ID or a non-MSBuild graph gets unmapped changes or incorrect test ownership.",
+      "proposedProjectData": "testSelection.areas: [{ paths: ['libs/core/'], tests: ['api-routine'], build: [0] }], or point to a project-generated ownership report.",
+      "platformMechanism": "Read an explicit ownership graph, match changed paths and surface coverage gaps.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-99",
+      "files": [
+        "backend/Features/Pipeline/PipelineStepExecutionResolver.cs:32-55",
+        "backend/Features/Pipeline/LintScssRunner.cs:96-125",
+        "backend/Features/Pipeline/LintScssRunner.cs:201-219",
+        "backend/Features/Review/ReviewDecisionOrchestrator.cs:7259-7280"
+      ],
+      "decision": "The SCSS lint lane fixes workspace detection, executable, arguments and remediation guidance.",
+      "assumes": "toolchain",
+      "currentValue": "Locate a workspace by its angular.json using ProjectStackDetector, execute npx stylelint \"src/**/*.scss\" through the host shell, and tell the author to use npm run lint:scss from the frontend tree.",
+      "breaksFor": "A different CSS layout, Sass extension, package manager or lint tool receives irrelevant checks or guidance.",
+      "proposedProjectData": "lint.styles: { workingDirectory: 'apps/web', command: 'pnpm stylelint styles/**/*.scss', remediation: 'Run pnpm lint:styles' }.",
+      "platformMechanism": "Run the declared lint stage and include its declared remediation instructions.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-100",
+      "files": [
+        "contracts/TaskServer.Contracts/ComposeRenderGatePolicy.cs:20-106",
+        "contracts/TaskServer.Contracts/ComposeRenderGatePolicy.cs:113-154",
+        "backend/Features/Review/V1ReviewPlaneEndpoints.cs:3820-3836"
+      ],
+      "decision": "Compose verification derives when to render and what to execute from platform-owned project paths.",
+      "assumes": "repository",
+      "currentValue": "The policy recognizes Dockerfile, Compose configuration files and Studio script patterns and decides owed render entrypoints; Remote Review builds the guarded shell command with a 1,800-second timeout.",
+      "breaksFor": "A project with Compose under a different directory or using a different render command may lose verification or run an unrelated step.",
+      "proposedProjectData": "verification.compose: { paths: ['deploy/compose/**'], command: 'bash scripts/render-deploy.sh', timeoutSeconds: 900, needs: ['compose'] }.",
+      "platformMechanism": "Match declared input paths and execute verification on a host with declared capabilities.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-101",
+      "files": [
+        "backend/Features/Pipeline/GateSharding/GateShardCommand.cs:98-125",
+        "backend/Features/Pipeline/GateSharding/GateShardCommand.cs:150-180",
+        "backend/Features/Pipeline/GateSharding/GateShardRunChecks.cs:25-65"
+      ],
+      "decision": "Gate shard inventory and validation assume C# test attributes and .NET report output.",
+      "assumes": "toolchain",
+      "currentValue": "Recognize Fact, Theory, SkippableFact and SkippableTheory and infer fully qualified class names from source; shard result validation recognizes VSTest and testhost abort signatures.",
+      "breaksFor": "A project using custom xUnit attributes, NUnit or a non-C# test runner can miss runnable tests or misclassify shard completion.",
+      "proposedProjectData": "testSuites[].inventory: { command: 'scripts/list-test-ids.sh', resultFormat: 'junit' }.",
+      "platformMechanism": "Accept declared test identifiers and verify child-result completeness.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-102",
+      "files": [
+        "backend/Features/Pipeline/GateResultCache.cs:173-217",
+        "backend/Features/Pipeline/GateResultCache.cs:235-264",
+        "runner/RemoteReviewWorkspace.VerifyReceipts.cs:259-292"
+      ],
+      "decision": "Build evidence identities use fixed executable probes with fixed budgets.",
+      "assumes": "toolchain",
+      "currentValue": "Gate identifies dotnet, node, npm, bash and sh plus detected commands, probes dotnet/node/npm --version with a 5-second budget and 4096-character combined output cap; review receipts have a 60-second tool-version probe budget.",
+      "breaksFor": "A Go, Rust or Python project can reuse evidence across an unobserved toolchain change or be unable to use a slower probe.",
+      "proposedProjectData": "verification.toolIdentity: [{ command: 'rustc --version --verbose', timeoutSeconds: 10, maxOutputCharacters: 4096 }].",
+      "platformMechanism": "Fingerprint declared tool identities in reusable evidence.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-103",
+      "files": [
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:426-450",
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:1064-1069",
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:1762-1793",
+        "contracts/TaskServer.Contracts/DependencyPreparation.cs:928-949",
+        "runner/RemoteReviewWorkspace.cs:2276-2298"
+      ],
+      "decision": "Repository cache paths are parsed and validated while cache transfer continues to use executor-selected paths and legacy preserve globs.",
+      "assumes": "toolchain",
+      "currentValue": "project.yml declares cachePaths: [frontend/node_modules], but preparation bindings use the technology table and review transfers use dependency scopes plus ReviewPlan.PreserveGlobs. There is no runtime read of definition.CachePaths beyond validation.",
+      "breaksFor": "A project declaring a .venv or generated artifact cache can assume the path is honored and repeatedly pay to recreate it.",
+      "proposedProjectData": "Make existing cachePaths effective, or bind them by declared scope with preparation.caches[].paths: ['.venv/'].",
+      "platformMechanism": "Read declared paths, validate containment and transfer the verified cache content.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-104",
+      "files": [
+        "runner/RemoteReviewWorkspace.cs:124-160",
+        "runner/RemoteReviewWorkspace.cs:3916-3940"
+      ],
+      "decision": "Remote Review provisions a fixed mix of shared and role-local tool caches.",
+      "assumes": "toolchain",
+      "currentValue": "Share host-stable NUGET_PACKAGES and NUGET_SCRATCH across attempts and roles; use an attempt npm cache and command-local baseline npm, pip, Cargo, Gradle and dotnet homes.",
+      "breaksFor": "A project requiring isolation of NuGet feeds or using separate pnpm, Maven or Go caches cannot declare the needed sharing policy.",
+      "proposedProjectData": "preparation.caches: [{ id: 'nuget', env: 'NUGET_PACKAGES', scope: 'repository' }, { id: 'pnpm', env: 'PNPM_HOME', scope: 'command' }].",
+      "platformMechanism": "Allocate cache locations at the declared isolation scope and carry their bindings into commands.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "PRE-105",
+      "files": [
+        "backend/Features/Pipeline/GateStageTimings.cs:4-11",
+        "backend/Features/Pipeline/GateStageTimings.cs:21-50",
+        "backend/Features/Projects/CycleTime/RunTime/RunTimeClassifier.cs:43-93",
+        "backend/Features/Projects/CycleTime/RunTime/RunTimeClassifier.cs:140-153"
+      ],
+      "decision": "Timing and command attribution infer stage meaning from Studio and ecosystem command strings.",
+      "assumes": "repository",
+      "currentValue": "Timing buckets include releaseBuildCheck and frontendBuild and match check-release-build, dotnet build, npm and ng; author runtime makes special cases for agent-check and npm-frontend.sh.",
+      "breaksFor": "A custom script or renamed wrapper can report frontend and release time under the wrong metrics.",
+      "proposedProjectData": "stages[].timingCategory: 'frontendBuild'; verification.commandMetrics: [{ prefix: 'scripts/verify.sh', category: 'verification' }].",
+      "platformMechanism": "Measure executions against declared stage identifiers and reporting categories.",
+      "owningRole": "build",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-106",
+      "files": [
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:413-420",
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:2180-2223",
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:3269-3277",
+        "backend/Features/Pipeline/BuildTestGateRunner.Sharding.cs:67-70",
+        "backend/Features/Pipeline/BuildTestGateRunner.Sharding.cs:460-473"
+      ],
+      "decision": "Gate output, fingerprint and shard summaries use fixed evidence excerpts.",
+      "assumes": "tuned number",
+      "currentValue": "300 aggregate lines, 2,000-character failure excerpt, 64 Ki-character head and tail diagnostic windows, 2048 characters per scanned line and 900 characters per reduced stream, 8192-character fingerprint clipping, 60 retained red shard tail lines and 10 slowest tests.",
+      "breaksFor": "A noisy build can lose the first useful error while a small repository may want shorter reports.",
+      "proposedProjectData": "verification.evidence: { maxLines: 500, failureExcerptCharacters: 4000, shardTailLines: 80, slowTestCount: 15 }.",
+      "platformMechanism": "Redact and truncate evidence within bounded storage.",
+      "owningRole": "build",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-107",
+      "files": [
+        "backend/Features/Pipeline/ReviewBaseChecks.cs:65-79",
+        "backend/Features/Pipeline/ReviewBaseChecks.cs:275-291"
+      ],
+      "decision": "Review's project-owned base-check inventory has a fixed input size cap.",
+      "assumes": "tuned number",
+      "currentValue": "Reject source or checkout review-base JSON above 64,000 bytes.",
+      "breaksFor": "A large monorepo with many suites can exceed the allowance while still providing a valid project policy.",
+      "proposedProjectData": "verification.inventoryLimits.reviewBaseBytes: 64000 within a host maximum.",
+      "platformMechanism": "Perform a bounded read and validate the declared inventory.",
+      "owningRole": "test",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-108",
+      "files": [
+        "backend/Features/Diagnostics/FilesystemLayerSnapshotService.cs:245-263"
+      ],
+      "decision": "Filesystem diagnostics recognize a repository root through Studio marker files.",
+      "assumes": "repository",
+      "currentValue": "The source-root probe checks agent-taskboard.sln as one of its anchor markers.",
+      "breaksFor": "Another project's worktree can be reported with the wrong source or artifact root even when it builds successfully.",
+      "proposedProjectData": "diagnostics.sourceRootMarkers: ['src/Product.slnx','pyproject.toml'].",
+      "platformMechanism": "Locate the project root using declared markers and measure the corresponding filesystem layers.",
+      "owningRole": "build",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-109",
+      "files": [
+        "backend/Features/Pipeline/LintScssRunner.cs:79-84",
+        "backend/Features/Pipeline/LintScssRunner.cs:168-180",
+        "contracts/TaskServer.Contracts/TestEnvelope.cs:158-166",
+        "contracts/TaskServer.Contracts/TestEnvelope.cs:279-300"
+      ],
+      "decision": "Frontend lint and the test environment use fixed evidence and tool-probe budgets.",
+      "assumes": "tuned number",
+      "currentValue": "SCSS lint clips buffered lines at 50; test load samples every 15 seconds, shard labels are clipped to 512 characters and the .NET SDK probe gets 30 seconds.",
+      "breaksFor": "Verbose CSS findings or slow tool resolution may leave incomplete evidence.",
+      "proposedProjectData": "verification.telemetry: { lintMaxLines: 500, sampleSeconds: 15, shardLabelCharacters: 512, sdkProbeSeconds: 30 }.",
+      "platformMechanism": "Collect stage metrics and text within declared evidence and probing budgets.",
+      "owningRole": "build",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "PRE-110",
+      "files": [
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:12-61",
+        "backend/Features/Pipeline/BuildTestGateRunner.cs:420-431"
+      ],
+      "decision": "Preparation cache placement follows runner host conventions.",
+      "assumes": "team habit",
+      "currentValue": "Resolve AGENT_STUDIO_CACHE_ROOT first, then a writable /var/lib/agent-runner/cache on non-Windows, then user-local storage. Local gates use fixed temporary cache directory names.",
+      "breaksFor": "Projects requiring a fast volume or a larger isolated project quota need an explicit cache placement request.",
+      "proposedProjectData": "preparation.cachePlacement: { volumeClass: 'fast-local', namespace: 'project' } resolved against host policy.",
+      "platformMechanism": "Resolve a declared placement class within host-owned writable roots.",
+      "owningRole": "build",
+      "impact": "low",
+      "effort": "S"
+    }
+  ],
+  "alreadyProjectData": [
+    "commands.prepare -> contracts/TaskServer.Contracts/ProjectPreparation.cs:1416-1440,1461-1519 and runner/CoverageRunPlan.cs:52-59. The declared .agent-studio/prepare script owns locked backend and solution restore, npm ci --prefer-offline and Playwright Chromium installation at .agent-studio/prepare:4-9.",
+    "commands.build -> backend/Features/Pipeline/VerifyCommandPlanner.cs:285-303 and runner/PostMergeRunPlan.cs:89-94. The declared commands name agent-taskboard.sln --no-restore, scripts/check-release-build.sh and scripts/npm-frontend.sh run build; the two scripts own the Release project list, build flags and frontend package directory.",
+    "commands.test -> backend/Features/Pipeline/VerifyCommandPlanner.cs:293-303. Whole declared commands preserve the project's chosen test projects, --no-build flags, Category!=MachineBound filters, CLI contract script and frontend test script.",
+    "commands.lint -> backend/Features/Pipeline/VerifyCommandPlanner.cs:298-303. Declared lint commands name the npm wrapper and scripts/lint-repository.mjs.",
+    "testSuites[].{id,category,command,expectedDurationSeconds,shards} -> backend/Features/Pipeline/BuildTestGateRunner.Sharding.cs:121-144 and runner/CoverageRunPlan.cs:49-68. The project owns suite contents, categories, estimated durations and the fixed four-shard backend routine request.",
+    "stages[].{id,kind,command,memory,measuredFloor,peakMarginPercent,measurementGroup} -> backend/Features/Pipeline/VerifyCommandPlanner.cs:365-378 and backend/Features/Pipeline/GateHostMemory.cs:27-39,131-147. Exact stage reservations and measured-peak parameters are declared, including the 16 GiB frontend startup reservation and 4 GiB floor plus 25 percent margin for the measured .NET tests.",
+    "stages[].environment -> backend/Features/Pipeline/BuildTestGateRunner.cs:2731-2751 and contracts/TaskServer.Contracts/ProjectExecutionStage.cs:29-40. Studio's frontend build declares GOMEMLIMIT: 8GiB.",
+    "toolVersions.{node,dotnetSdk} -> contracts/TaskServer.Contracts/ProjectPreparation.cs:2036-2134. The project points to .nvmrc and global.json for the actual versions.",
+    "environment -> backend/Features/Pipeline/VerifyCommandPlanner.cs:303-308, backend/Features/Pipeline/BuildTestGateRunner.cs:2735-2751 and contracts/TaskServer.Contracts/ProjectPreparation.cs:1519-1547. Repository values include DOTNET_NOLOGO, NUGET_XMLDOC_MODE and SystemRoot.",
+    ".agent-studio/prepare-integration.sh -> backend/Features/Pipeline/IntegrationCompilePlan.cs:48-62. The script owns the locked backend restore and the frontend install fingerprint based on the manifests, Node and npm versions and installed lockfile; platform scope and invocation are inventoried separately.",
+    ".agent-studio/prepare.ps1 -> contracts/TaskServer.Contracts/ProjectPreparation.cs:145-172. The project script owns Windows-specific environment setup and delegates to its POSIX script.",
+    ".agent-studio/review-base.json checks -> backend/Features/Pipeline/ReviewBaseChecks.cs:33-78,275-291. The project owns each base suite trigger and selector.",
+    ".agent-studio/merge-window-checks.json checks -> runner/PostMergeRunPlan.cs:46-79. The project owns the changed-path-to-suite rows.",
+    ".agent-studio/test-quarantine.json -> backend/Features/Pipeline/BuildTestGateRunner.cs:1889-1905 and contracts/TaskServer.Contracts/TestQuarantinePolicy.cs:211-260. The project owns its quarantined test list and expiry dates."
+  ],
+  "openQuestions": []
+}

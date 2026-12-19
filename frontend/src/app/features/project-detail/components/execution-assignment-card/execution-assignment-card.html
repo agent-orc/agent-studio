@@ -7,46 +7,59 @@
     <span class="execution-card__scope">Project dedicated</span>
   </div>
 
-  <p class="execution-card__description">
-    Pickup intent and execution placement are independent. Moving the project
-    to another runner does not pause or resume its queue.
-  </p>
-
-  @if (pickupMode() === 'auto' && selectedHostId() === 'local' && !localCodingAdmitted()) {
-    <p class="execution-card__placement-warning" role="alert" data-testid="local-coding-disabled-warning">
-      Local coding is disabled on this orchestrator. Ready coding tasks will wait until this project is routed to a remote runner.
+  @if (managedPlacement()) {
+    <p class="execution-card__description">Pin the project to one coding runner to collect its first-run proof. The assigned location applies to the project queue.</p>
+  } @else {
+    <p class="execution-card__description">
+      Pickup intent and execution placement are independent. Moving the project
+      to another runner does not pause or resume its queue.
     </p>
-  }
 
-  <fieldset class="execution-card__field" data-testid="project-pickup-mode-control">
-    <legend>Pickup mode</legend>
-    <app-segmented-control [disabled]="saving() || probing()" [options]="segmentedPickupModes" [value]="pickupMode()" ariaLabel="Pickup mode" (valueChange)="setPickupMode($event)" />
-    <small>
-      {{ pickupMode() === 'auto'
-        ? 'Ready tasks are offered automatically.'
-        : pickupMode() === 'paused'
-          ? 'Automatic pickup is paused; the location stays assigned.'
-          : 'Tasks start only when requested explicitly.' }}
-    </small>
-  </fieldset>
+    @if (pickupMode() === 'auto' && selectedHostId() === 'local' && !localCodingAdmitted()) {
+      <p class="execution-card__placement-warning" role="alert" data-testid="local-coding-disabled-warning">
+        Local coding is disabled on this orchestrator. Ready coding tasks will wait until this project is routed to a remote runner.
+      </p>
+    }
+
+    <fieldset class="execution-card__field" data-testid="project-pickup-mode-control">
+      <legend>Pickup mode</legend>
+      <app-segmented-control [disabled]="saving() || probing()" [options]="segmentedPickupModes" [value]="pickupMode()" ariaLabel="Pickup mode" (valueChange)="setPickupMode($event)" />
+      <small>
+        {{ pickupMode() === 'auto'
+          ? 'Ready tasks are offered automatically.'
+          : pickupMode() === 'paused'
+            ? 'Automatic pickup is paused; the location stays assigned.'
+            : 'Tasks start only when requested explicitly.' }}
+      </small>
+    </fieldset>
+
+  }
 
   <label class="execution-card__field" data-setting-key="execution-runner">
     <span>Execution location</span>
     <select
       data-testid="project-execution-host-select"
-      [disabled]="saving() || probing()"
+      [disabled]="saving() || probing() || placementUnavailable()"
       (change)="assign($any($event.target).value)">
+      @if (managedPlacement()) {
+        <option value="" [selected]="!selectedHostId()">No runner pin</option>
+        @if (selectedHostId() && !selectedHost()) {
+          <option [value]="selectedHostId()" selected disabled>{{ selectedHostId() }} (unavailable)</option>
+        }
+      }
       @for (host of assignableHosts(); track host.id) {
         <option
-          [value]="host.id"
-          [selected]="host.id === selectedHostId()"
+          [value]="hostId(host)"
+          [selected]="hostId(host) === selectedHostId()"
           [disabled]="!!unavailableReason(host)"
           [attr.title]="unavailableReason(host) || null">
           {{ host.role === 'local' ? 'Local' : host.name }}{{ host.role === 'remote' ? ' · ' + host.os : '' }}{{ unavailableReason(host) ? ' (' + unavailableReason(host) + ')' : '' }}
         </option>
       }
-      @for (hostClass of hostClasses; track hostClass.id) {
-        <option [value]="hostClass.id" [selected]="hostClass.id === selectedHostId()">{{ hostClass.label }}</option>
+      @if (!managedPlacement()) {
+        @for (hostClass of hostClasses; track hostClass.id) {
+          <option [value]="hostClass.id" [selected]="hostClass.id === selectedHostId()">{{ hostClass.label }}</option>
+        }
       }
     </select>
   </label>
@@ -122,37 +135,39 @@
     <p role="status" data-testid="project-execution-save-confirmation">{{ saveConfirmation() }}</p>
   }
 
-  <div class="execution-card__probe">
-    <div class="execution-card__probe-head">
-      <div>
-        <h5>Try it</h5>
-        <p>Check remote delivery, integration branch, detected stack, and host readiness.</p>
+  @if (!managedPlacement()) {
+    <div class="execution-card__probe">
+      <div class="execution-card__probe-head">
+        <div>
+          <h5>Try it</h5>
+          <p>Check remote delivery, integration branch, detected stack, and host readiness.</p>
+        </div>
+        <button
+          type="button"
+          data-testid="project-execution-probe"
+          [disabled]="saving() || probing() || probeHost()?.role !== 'remote'"
+          (click)="runProbe()">
+          {{ probing() ? 'Checking…' : probePassed() ? 'Run again' : 'Start probe' }}
+        </button>
       </div>
-      <button
-        type="button"
-        data-testid="project-execution-probe"
-        [disabled]="saving() || probing() || probeHost()?.role !== 'remote'"
-        (click)="runProbe()">
-        {{ probing() ? 'Checking…' : probePassed() ? 'Run again' : 'Start probe' }}
-      </button>
-    </div>
 
-    @if (selectedHost()?.role === 'local') {
-      <small>Select a remote runner to check delivery readiness.</small>
-    }
-
-    <ol class="execution-card__checks" data-testid="project-execution-checklist">
-      @for (check of checks(); track check.key) {
-        <li class="execution-card__check" [attr.data-state]="check.state" [attr.data-testid]="'project-execution-check-' + check.key">
-          <app-status-indicator [tone]="probeTone(check.state)" [label]="check.label" [wrap]="true" />
-          <small>{{ check.detail }}</small>
-        </li>
+      @if (selectedHost()?.role === 'local') {
+        <small>Select a remote runner to check delivery readiness.</small>
       }
-    </ol>
 
-    @if (probePassed()) {
-      <app-status-indicator tone="success" testId="project-execution-ready"
-                            [label]="'Ready for project execution on ' + (probeHost()?.name ?? '') + '.'" />
-    }
-  </div>
+      <ol class="execution-card__checks" data-testid="project-execution-checklist">
+        @for (check of checks(); track check.key) {
+          <li class="execution-card__check" [attr.data-state]="check.state" [attr.data-testid]="'project-execution-check-' + check.key">
+            <app-status-indicator [tone]="probeTone(check.state)" [label]="check.label" [wrap]="true" />
+            <small>{{ check.detail }}</small>
+          </li>
+        }
+      </ol>
+
+      @if (probePassed()) {
+        <app-status-indicator tone="success" testId="project-execution-ready"
+                              [label]="'Ready for project execution on ' + (probeHost()?.name ?? '') + '.'" />
+      }
+    </div>
+  }
 </article>

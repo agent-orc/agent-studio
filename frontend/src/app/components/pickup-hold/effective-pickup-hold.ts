@@ -20,7 +20,8 @@ export function effectivePickupHold(task: TaskInfo, hosts: readonly RemoteHost[]
   return {
     classification: 'satisfiable-soon',
     mechanism: 'claim-load-gate',
-    reason: `${host.name} is ${claimLoadGateLabel(gate).toLowerCase()}. Running work continues; new claims resume when load falls.`,
+    reason: `${host.name} is ${claimLoadGateLabel(gate).toLowerCase()}. Running work continues; new claims resume when `
+      + `${gate.reason === 'memory-available' || gate.reason === 'memory-pressure' ? 'memory recovers' : 'load falls'}.`,
     sinceUtc: gate.since,
     unsatisfiable: false,
     resolutions: [],

@@ -194,3 +194,51 @@ test('GitHub operations show operation evidence and shared grants', async ({ pag
     await page.screenshot({ path: join(shots, `github-operations-${theme}--mocked.png`) });
   }
 });
+
+test('root key confirmation clears attention for the matching off-host copy', async ({ page }) => {
+  test.setTimeout(120_000);
+  await stub(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const fingerprint = 'a1b2c3d4e5f67890';
+  let confirmed = false;
+  await page.route('**/api/v1/management/credential-inventory', route => json({
+    generatedAt: '2026-11-28T09:00:00Z',
+    items: [
+      { id: 'secret-store', label: 'Secret store key', source: 'Environment: AGENT_STUDIO_SECRETS_KEK' },
+      { id: 'attempt-wrapping', label: 'Task Server attempt wrapping key', source: 'File: /keys/attempt.key' },
+      { id: 'backup', label: 'Backup key', source: 'File: /keys/backup.key' },
+    ].map(key => ({
+      id: 'root-key:' + key.id, label: key.label, hostId: 'studio-host', category: 'service',
+      kind: 'installation_root_key', scopes: [], required: true,
+      state: confirmed && key.id === 'secret-store' ? 'ok' : 'unconfirmed',
+      rootKey: { id: key.id, source: key.source, fingerprint, generationAt: '2026-11-27T09:00:00Z',
+        escrowConfirmedAt: confirmed && key.id === 'secret-store' ? '2026-11-28T09:00:00Z' : null },
+    })),
+  })(route));
+  await page.route('**/api/v1/management/credential-inventory/root-keys/secret-store/escrow', async route => {
+    const body = route.request().postDataJSON() as { fingerprint: string };
+    confirmed = body.fingerprint === fingerprint;
+    await route.fulfill({ status: confirmed ? 204 : 400 });
+  });
+  await page.goto('/#/workspace/settings/credentials', { waitUntil: 'domcontentloaded' });
+  const view = page.getByTestId('credential-inventory');
+  await expect(view).toContainText('3 items need attention', { timeout: 45_000 });
+  await expect(view.getByRole('article')).toHaveCount(3);
+  const secret = view.getByRole('article').filter({ hasText: 'Secret store key' });
+  await expect(secret).toContainText('Environment: AGENT_STUDIO_SECRETS_KEK');
+  await expect(secret).toContainText('Created or replaced');
+  await expect(secret).toContainText(fingerprint);
+  const input = secret.getByLabel('Off-host copy fingerprint');
+  await input.fill('0'.repeat(16));
+  await secret.getByRole('button', { name: 'Confirm copy' }).click();
+  await expect(secret.getByRole('alert')).toContainText('does not match');
+  await input.fill(fingerprint);
+  await secret.getByRole('button', { name: 'Confirm copy' }).click();
+  await expect(secret).toContainText('Off-host copy confirmed ·');
+  await expect(view).toContainText('2 items need attention');
+  mkdirSync(shots, { recursive: true });
+  for (const theme of ['dark', 'light'] as const) {
+    await setTheme(page, theme);
+    await view.screenshot({ path: join(shots, `root-keys-${theme}.png`) });
+  }
+});

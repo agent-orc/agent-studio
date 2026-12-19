@@ -1,5 +1,6 @@
 import { test, expect, Page } from '@playwright/test';
 import * as path from 'path';
+import { openPipeline } from '../helpers/task-panes';
 
 /**
  * Pre-run model visibility + editing (hierarchical per-step model config).
@@ -326,6 +327,7 @@ test.describe('Pipeline: pre-run resolved model', () => {
     await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
     await dismissErrorDialog(page);
 
+    await openPipeline(page);
     const pipeline = page.getByTestId('overview-pipeline');
     await expect(pipeline).toBeVisible({ timeout: 10_000 });
     // Nothing has run yet (Empty scenario), so every section starts collapsed;
@@ -346,6 +348,7 @@ test.describe('Pipeline: pre-run resolved model', () => {
     // The Overview is read-only for step configuration (handoff non-goal: no
     // pipeline configuration editor here — that lives in project settings), so
     // the resolved model is shown as a chip, not an inline editor.
+    await openPipeline(page);
     await expect(cqRow.getByTestId('overview-pipeline-step-model-select')).toHaveCount(0);
     await expect(rfRow.getByTestId('overview-pipeline-step-model-select')).toHaveCount(0);
 
@@ -373,12 +376,14 @@ test.describe('Pipeline: pre-run resolved model', () => {
     await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
     await dismissErrorDialog(page);
 
+    await openPipeline(page);
     const pipeline = page.getByTestId('overview-pipeline');
     await expect(pipeline).toBeVisible({ timeout: 10_000 });
     await expandAllPipelineSections(page);
 
     const rfRow = page.locator('[data-step-id="aspect-requirement-fit"]');
     // The resolved model is shown as a read-only chip (inherited project model).
+    await openPipeline(page);
     await expect(rfRow.getByTestId('overview-pipeline-step-model')).toHaveText('claude-sonnet-4-6');
 
     // No inline model editor is offered anywhere in the pipeline, and no
@@ -408,6 +413,7 @@ test.describe('Pipeline: pre-run resolved model', () => {
     );
     await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
     await dismissErrorDialog(page);
+    await openPipeline(page);
     await expect(page.getByTestId('overview-pipeline')).toBeVisible({ timeout: 10_000 });
     await expandAllPipelineSections(page);
 
@@ -426,6 +432,7 @@ test.describe('Pipeline: pre-run resolved model', () => {
     await page.reload();
     await dismissErrorDialog(page);
     await expandAllPipelineSections(page);
+    await openPipeline(page);
     await expect(row.getByTestId('overview-pipeline-step-model')).toContainText('catalogue-top');
     await expect(row.getByTestId('overview-pipeline-step-model')).toContainText('max');
     await row.getByTestId('overview-pipeline-step-verdict').hover();
@@ -439,6 +446,7 @@ test.describe('Pipeline: pre-run resolved model', () => {
     await page.reload();
     await dismissErrorDialog(page);
     await expandAllPipelineSections(page);
+    await openPipeline(page);
     await expect(row.getByTestId('overview-pipeline-step-model')).toContainText('operator-pinned');
     await expect(row.getByTestId('overview-pipeline-step-verdict')).toHaveText('override');
     await row.getByTestId('overview-pipeline-step-verdict').hover();

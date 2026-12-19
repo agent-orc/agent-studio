@@ -1,9 +1,13 @@
 # Frontend Instructions
 
-## Style-guide hard rules (prompt-known)
+## Studio design rules (prompt-known)
 
-The non-negotiable design rules live in
-[docs/quality/design/style-guide-hard-rules.md](../docs/quality/design/style-guide-hard-rules.md).
+Every Studio design rule lives in
+[docs/quality/design/studio-design-rules.md](../docs/quality/design/studio-design-rules.md)
+with an id, a kind and a check. Hard rules are enforced by `npm run lint`
+(`lint:tokens`, `lint:structure`, `lint:design`); each keeps its existing debt
+in a shrink-only baseline, so a new file has no exception. Soft rules are
+visual review concerns.
 New or touched admin surfaces also use the flat-surface contract and reference
 mockup in
 [docs/operations/admin-design-guideline/index.html](../docs/operations/admin-design-guideline/index.html).
@@ -11,27 +15,7 @@ Adoption is incremental, not a broad restyling mandate.
 The technology-aware navigation entry and prompt applicability contract live in
 [docs/quality/](../docs/quality/README.md); UI work uses its
 [Angular component guide](../docs/quality/angular-components.md).
-Read them before any visual change; they override local convention. In short:
-
-- **R1 - No left accent lines or bars.** No coloured `border-left`,
-  `border-inline-start`, or left-edge `box-shadow: inset Npx 0 0 <colour>` used
-  as a decorative or status stripe on cards, panels, list rows, banners,
-  callouts, or pill groups. Encode status via **background tint, badge, or dot**
-  instead. The only sanctioned left bar is the navigation active-item indicator
-  (`--studio-nav-active-bar`, AGT-2010) covered by the nav contract below.
-- **R2 - Full-bleed views** fill the viewport; no artificial `max-width` cap on a
-  top-level view.
-- **R3 - Aggregate numbers = sum of visible children** (AGT-2017 sum invariant).
-- **R4 - Acute signals only for acute states**; history renders quietly (AGT-2049).
-- **R5 - Both themes always**, read tokens (never a one-theme hex), and every
-  animation collapses to zero duration under `prefers-reduced-motion: reduce`.
-- **R9 - One name and one tone per lane, from one source.** A lane's display
-  name, role sentence, glyph, tone, and help topic live only in
-  `src/app/models/lane-presentation.ts`. Import `laneName()` / `laneSentence()`
-  / `laneGlyph()` / `laneTone()`; bind `[attr.data-lane-tone]` and include the
-  `styles/_lane-tone.scss` `vars` mixin instead of writing a per-lane colour
-  rule. `npm run lint:structure` fails on a hard-coded lane string. See the
-  Lane presentation section below.
+Read them before any visual change; they override local convention.
 
 ## Visual design skill
 
@@ -40,7 +24,7 @@ a dashboard or chart, a topology canvas, a 3D scene, a small game, or a landing
 page), follow the portable skill
 [.agents/skills/visual-design/SKILL.md](../.agents/skills/visual-design/SKILL.md):
 direction first, desktop and phone screenshots in both themes, a rubric
-critique, and at least one iteration. The hard rules above and the
+critique, and at least one iteration. The design rules above and the
 Playwright rules below still apply inside this app.
 
 ## Studio UI library
@@ -97,12 +81,12 @@ Never select by CSS class names; they belong to styling and change often.
 - Standalone components only. No NgModules.
 - State via Angular signals; service singletons go in `app/services/`.
 - Keep the dark Catppuccin-inspired direction.
-- The detail view is a simple protocol view — don't add tabs or metrics grids unless the product direction changes.
+- The task detail uses the single Increment 3 layout (AGT-5021, owner decision of 13 December 2026): task header, notices, deck, four summary tiles and one pane at a time under the pane tabs Brief, Runs, Review, Changes, Relations and Result (Concept for concept cards), each on `#/tasks/<key>/<pane>`. Put new task content into the pane that owns its fact (`docs/design/README.md`, "Task detail"); do not add another tab row or metrics grid.
 - **Menus are text-only.** `<app-menu>` rows never carry decorative icons. The `MenuRow` type has no `icon` field and the template renders no icon span. The single allowed leading affordance is `leadingGlyph` (the coloured-initial chip used by the project picker). Icons elsewhere (toolbars, chips, lane glyphs, the chat model badge pill) are fine. Full rationale in the root AGENTS.md under "Menu surfaces are text-only".
 
 ## Run-Switcher UI contract
 
-The task detail view treats every re-open, transition back to Ready, and Post Processing reissue as a new run. The Timeline tab renders chronological run cards with the transition between adjacent runs. The Overview pipeline block renders the current run first, then older archived attempts through the Run-Switcher (`Run #1`, `Run #2`, etc.).
+The task detail view treats every re-open, transition back to Ready, and Post Processing reissue as a new run. The Runs pane's Timeline tab renders chronological run cards with the transition between adjacent runs. The Runs pane's Pipeline block renders the current run first, then older archived attempts through the Run-Switcher (`Run #1`, `Run #2`, etc.).
 
 When changing run history or pipeline display code, keep the Run-Switcher backed by archived pipeline execution records, not by the current in-memory record alone. Tests must cover that older runs stay selectable and that the current run remains the active/default pipeline view.
 
@@ -141,7 +125,7 @@ outline plus `aria-current="page"`. Do not add a new bespoke active look.
 
 Every element that expands content **in place** announces itself the same way:
 the shared `<app-disclosure-marker [open]="...">`
-([`src/app/components/disclosure-marker/`](src/app/components/disclosure-marker/))
+([`projects/studio-ui/src/components/disclosure-marker/`](projects/studio-ui/src/components/disclosure-marker/))
 as the **first** child of the element that owns the click handler and
 `aria-expanded`. The marker is one chevron pointing right, rotating 90 degrees
 when open (never a swapped glyph), `aria-hidden`, and it reads
@@ -206,13 +190,33 @@ checks templates for hand-built selection buttons; each exception in
 written reason and a pinned control identity. The gate compares the number
 of matching buttons, so another control with the same class still fails.
 
+## Layer import guard (frontend layering F01)
+
+`npm run lint:structure` runs `scripts/check-import-graph.mjs`. It resolves
+static, type, re-export, import-equals, inline `import()` type and literal
+dynamic imports of production TypeScript under `src/app` with the app tsconfig,
+so aliases, barrels and lazy loads cannot hide an edge. Core may not import
+domain or features, domain and the legacy shared folders (`services`, `models`,
+`components`, `utils`, `pipes`, `directives`, `concept-docs`) may not import
+features, nothing imports a root composition file, and only the files in
+`rootEntries` of [`scripts/import-graph-policy.json`](scripts/import-graph-policy.json)
+may sit at the app root. A peer feature import must target a registered public
+entry and must not be an edge inside a feature cycle. An `import()` target must be
+a string literal. Existing violations are listed exactly, with the owning slice of
+[docs/frontend-layering](../docs/frontend-layering/index.html), in
+[`scripts/import-graph-baseline.json`](scripts/import-graph-baseline.json),
+together with the recorded feature counts and SCCs. A stale entry or a count
+drift fails; after removing edges run `npm run lint:import-graph:update` and
+check that the diff only removes entries. `--report` prints the counts for any
+checkout, such as an older revision extracted with `git archive`.
+
 ## Side-sheet layout contract (`<app-orchestrator-side-sheet>`, `<app-kanban-filter-sidesheet>`)
 
 Both right-edge side sheets are **panels that push the workspace, not overlays that float over it**. The push behaviour rides on three coordinated pieces; break any one and the panel either floats, overlays, leaves a transparent gap, or stacks on the wrong side. Locked by the `open pushes studio-shell + inner panel fills host` test in `e2e/orchestrator-side-sheet-position.spec.ts`.
 
 > History: a third sheet, `<app-cli-usage-sheet>`, used to live here. CLI Management and its session inventory live in Workspace Settings. The footer now shows subscription usage from `GET /api/usage/cockpit`; each entry opens the shared usage detail surface. New-task defaults, Settings, and the account menu live in the Studio header.
 
-1. **Flex parent.** In `app.html` the `vsCodeLayout` branch wraps `<app-studio-shell>` + the side sheets in `<div class="app-shell">`, styled `display: flex; flex-direction: row-reverse`. Row-reverse keeps the studio shell on the left (consuming the remaining space via `flex: 1 1 auto`) while the side sheets dock on the right edge in natural DOM order. Without the flex parent the sheets fall back to block layout and stack vertically.
+1. **Flex parent.** In `app.html` the Increment 3 shell (AGT-5019) sits in `<div class="app-shell">`, styled `display: flex; flex-direction: row-reverse`, and the orchestrator side sheet host is projected into the shell's trailing `auto` grid column beside the main column. The sheet's own `:host` width animation pushes the view instead of overlaying it. Below 600 px the open sheet covers the view instead.
 
 2. **Caller `:host` width animation.** Each side sheet's own SCSS owns the open/close animation:
    ```scss
@@ -233,12 +237,12 @@ When you add a new right-edge side sheet, follow the same three-piece contract a
 
 ## Detail-view lane control: dropdown navigates, context menu moves
 
-The task-detail header carries a lane `<select>` (studio shell: `data-testid="studio-lane-select"`; legacy kanban header: the projected `<app-detail-header>` lane select). It is **navigation-only**: picking a lane re-points the Prev/Next pager at that lane and pages to a task already living there — it never changes the current task's lane. The single source of this behaviour is `TaskSelectionService.navigateToLane` (`features/task-detail/state/task-selection.service.ts`); the studio shell wires it through `App.onStudioLaneChange`.
+The task header (`app-task-header`, AGT-5021) carries a lane `<select>` (`data-testid="studio-lane-select"`). It is **navigation-only**: picking a lane re-points the Prev/Next pager at that lane and pages to a task already living there, it never changes the current task's lane. The single source of this behaviour is `TaskSelectionService.navigateToLane` (`features/task-detail/state/task-selection.service.ts`); the studio shell wires it through `App.onStudioLaneChange`.
 
-**Moving a task to another lane** lives in the `⋯` overflow context menu (`data-testid="triage-overflow-btn"` → `triage-overflow-item-*`), built by `overflowActionsFor` in `features/task-detail/state/triage-actions.model.ts`. Per the menu-text-only rule above, these rows carry no icons.
+**Moving a task to another lane** lives in the task header's `⋯` overflow context menu (`data-testid="studio-triage-overflow-btn"` → `studio-triage-overflow-item-*`), built by `overflowActionsFor` in `features/task-detail/state/triage-actions.model.ts`. Per the menu-text-only rule above, these rows carry no icons.
 
 **Orchestrator-controlled lanes are never manual targets.** `3-progress` (In Progress) and `4-auto-review` (Post Processing, compatibility key) are owned by the runner / `ReviewDecisionOrchestrator` - a task lands there because it was picked up or is being judged, never because an operator parked it. They are therefore excluded from **both** surfaces:
-- the navigation dropdown options (`App.studioLaneOptions`, and the legacy `DetailHeaderComponent.laneOptions`) omit them;
+- the navigation dropdown options (`App.studioLaneOptions`) omit them;
 - the context-menu move targets are stripped by `overflowActionsFor`, which filters any move action whose target is in `ORCHESTRATOR_CONTROLLED_LANES` (the canonical set in `triage-actions.model.ts`).
 
 When you add a new manual-target lane or a new move affordance, route it through `ORCHESTRATOR_CONTROLLED_LANES` / `studioLaneOptions` rather than re-deriving the exclusion list inline, so the two surfaces stay in lockstep.
@@ -338,11 +342,11 @@ Every Angular component lives in its own folder under `components/` (or at the f
 
 ```
 components/
-  cli-console/
-    cli-console.ts
-    cli-console.html
-    cli-console.scss
-    cli-console.spec.ts
+  owner-step-up/
+    owner-step-up.ts
+    owner-step-up.html
+    owner-step-up.scss
+    owner-step-up.spec.ts
 ```
 
 Shared utility files (e.g. `*.util.ts`, `*.parser.ts`, `*-types.ts`, fixtures) that several components in the area depend on may stay at the parent `components/` level. The rule is one **component** per folder, not one file per folder.
@@ -355,14 +359,36 @@ Component size is a lint gate, not a review preference. `npm run lint:components
 
 The same guard requires external `templateUrl` files and rejects inline `template`, `style`, and `styles` metadata. This is intentionally redundant with the `@angular-eslint/component-max-inline-declarations` lint rule so generated or LLM-authored components fail even before template-specific lint has to reason about the markup.
 
-CSS linting runs with `npm run lint:css` (Stylelint, configured in `.stylelintrc.json`). CSS, component-size, and structure checks all run as part of `npm run lint`.
+App SCSS linting runs with `npm run lint:scss` (Stylelint, configured in `.stylelintrc.json`). Stylelint, component-size, and structure checks all run as part of `npm run lint`.
 
 ### Lint and the tools contract (AGT-2819, AGT-4563)
 
-`npm run lint` is the frontend lint contract, including the component budget.
-The release workflow runs frontend lint and the studio-op `tools-contract`
-as separate required steps. The existing `npm run lint:ci` command still runs
-both checks for callers that use it as an aggregate.
+`npm run lint` runs the frontend checks in parallel using the manifest in
+[`scripts/lint/run.mjs`](scripts/lint/run.mjs), with a duration and result for
+each step. It covers the app, Studio UI, and the catalogue. `npm start` starts
+the dev server without running lint.
+
+The gates and release workflow also run `node scripts/lint-repository.mjs`
+from the repository root and check the studio-op tools contract separately.
+`npm run lint:ci` runs all three checks as an aggregate.
+
+### Unused files and exports
+
+`npm run lint` and `npm run lint:unused` check TypeScript files and exports in
+`src/`, `projects/`, and `e2e/`. Knip follows imports from the Angular build
+and test setup entries in `angular.json` and the spec entries in
+[`knip.config.ts`](knip.config.ts). This includes the app, mockups and Components
+catalogue. The config also lists Playwright's prebuilt setup and artifact
+reporter so Knip can find them in every environment. The check covers exported
+types and exports used only in their own file.
+
+For a new finding, delete the unused file, remove the unnecessary export
+modifier, or connect the code to its intended consumer. For a stale entry,
+delete the reported path or `path#name` from
+[`scripts/lint/unused-code-baseline.json`](scripts/lint/unused-code-baseline.json)
+and rerun `npm run lint:unused` from `frontend/`. The baseline accepts
+deletions only. Lint checks for additions against the baseline in available
+Git history as well as comparing it with current findings.
 
 ### Lint toolchain: Oxlint and the template checker (AGT-4754)
 
@@ -402,7 +428,7 @@ Entry points and what the app uses from them:
 - `coding-agent-chat/shared` — `[cacTooltip]` (`TooltipDirective`) for library-owned surfaces, `[cacStickToBottom]`, `[cacMarkdownLightbox]`, `CHAT_MEDIA_LIGHTBOX`.
 
 Studio-owned Angular templates use the lightweight standalone `[appTooltip]`
-directive in `src/app/components/tooltip/`. Keep `[cacTooltip]` inside library
+directive in `projects/studio-ui/src/components/tooltip/`. Keep `[cacTooltip]` inside library
 surfaces and at existing library integration points; do not recreate the old
 chat-owned tooltip controller or component in the host app.
 
@@ -453,7 +479,7 @@ New `ChatEvent` kinds, renderer changes, selector changes: **make them in the li
 
 The projection's `classifyToolGroup` then collapses any contiguous run of those tool groups (across either CLI) into a single `toolBurst` carrying per-family counts, failures, file paths, parsed command executions, and test rollups. There is no codex-only or claude-only tool path in the renderer. When you add a new CLI driver, route its tool output into one of the existing activity-log tool kinds so it inherits the same burst chip automatically.
 
-**Orchestrator decisions are elevated.** `decision.orchestrator` events render with their own semantic background tint and a structured body (`.decision__body`), distinct from a plain agent bubble, carrying `data-decision-type` and `data-severity` so the tint can shift (info / warn / error / accept). R1 applies here too: do not add an accent rail. The raw kebab/snake kind never reaches the UI: `decisionTypeLabel` maps known kinds (`auto-review` to "Auto-Review", `reissue-open-items` to "Reissue · Open items", `worktree-containment`, `escalate`, `accept`, and others) to presentable labels and title-cases unknown kinds so a new decision reads cleanly without code changes.
+**Orchestrator decisions are elevated.** `decision.orchestrator` events render with their own semantic background tint and a structured body (`.decision__body`), distinct from a plain agent bubble, carrying `data-decision-type` and `data-severity` so the tint can shift (info / warn / error / accept). DR-1 applies here too: do not add an accent rail. The raw kebab/snake kind never reaches the UI: `decisionTypeLabel` maps known kinds (`auto-review` to "Auto-Review", `reissue-open-items` to "Reissue · Open items", `worktree-containment`, `escalate`, `accept`, and others) to presentable labels and title-cases unknown kinds so a new decision reads cleanly without code changes.
 
 Regression coverage is acceptance-level (DOM render via `TestBed`) in the library's `conversation-view.component.spec.ts` (grouping, header-once continuation, dated-time hover, decision elevation+label, subtle session chip, parsed status/needs-input rows) and projection-level in the library's `conversation-projection.spec.ts` (sentinel/marker parsing, codex+claude tool unification). Extend both (in the library repo) when you change event classification or rendering.
 

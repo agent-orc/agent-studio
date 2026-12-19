@@ -24,7 +24,7 @@ namespace AgentStudio.Tests;
 /// is itself second-factor, access administration stays with the Owner, the
 /// kill switch ends tokens and sessions, and audit and timeline name the actor.
 /// </summary>
-public sealed class OperatorConfirmationLevelTests : IDisposable
+public sealed partial class OperatorConfirmationLevelTests : IDisposable
 {
     private const string Password = "correct horse battery staple!";
     private readonly string _workspace = Path.Combine(Path.GetTempPath(), "operator-levels-" + Guid.NewGuid().ToString("N"));
@@ -36,13 +36,24 @@ public sealed class OperatorConfirmationLevelTests : IDisposable
     [InlineData(OperatorOperationIds.CardSteer, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.CardArchive, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.CardAccept, OperatorConfirmationLevels.Free)]
+    [InlineData(OperatorOperationIds.CardRoute, OperatorConfirmationLevels.Free)]
+    [InlineData(OperatorOperationIds.CardExclusive, OperatorConfirmationLevels.Free)]
+    [InlineData(OperatorOperationIds.CardPromptAppend, OperatorConfirmationLevels.Free)]
+    [InlineData(OperatorOperationIds.StepRouteSet, OperatorConfirmationLevels.Free)]
+    [InlineData(OperatorOperationIds.ProviderPreferenceSet, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.RouteRequestApply, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.GateRerun, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.HostDrain, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.HostResume, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.ServiceRestart, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.StageDeploy, OperatorConfirmationLevels.Free)]
+    [InlineData(OperatorOperationIds.DeployRecord, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.OperatorLogAppend, OperatorConfirmationLevels.Free)]
+    [InlineData(OperatorOperationIds.DossierCreate, OperatorConfirmationLevels.Free)]
+    [InlineData(OperatorOperationIds.DossierPublish, OperatorConfirmationLevels.Free)]
+    [InlineData(OperatorOperationIds.DossierSet, OperatorConfirmationLevels.Free)]
+    [InlineData(OperatorOperationIds.DossierMove, OperatorConfirmationLevels.Free)]
+    [InlineData(OperatorOperationIds.DossierDecision, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.CardAcceptOverride, OperatorConfirmationLevels.Click)]
     [InlineData(OperatorOperationIds.CardArchiveOverride, OperatorConfirmationLevels.Click)]
     [InlineData(OperatorOperationIds.ProductionPromote, OperatorConfirmationLevels.Click)]
@@ -69,7 +80,7 @@ public sealed class OperatorConfirmationLevelTests : IDisposable
         Assert.NotEmpty(gated);
         Assert.All(gated, operation => Assert.True(OperatorConfirmationLevels.HasExplicitDefault(operation.Id),
             $"'{operation.Id}' has no default level."));
-        Assert.DoesNotContain(gated, operation => OperatorOperationIds.PersonaAll.Contains(operation.Id));
+        Assert.DoesNotContain(gated, operation => OperatorOperationIds.TeamMemberAll.Contains(operation.Id));
         // Changing a level, access and grants stay second-factor; a read is never asked.
         Assert.Equal(OperatorConfirmationLevels.SecondFactor,
             OperatorConfirmationLevels.Effective(OperatorOperationIds.CatalogueChange, OperatorConfirmationLevels.Free));

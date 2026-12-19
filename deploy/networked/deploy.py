@@ -20,6 +20,7 @@ import uuid
 
 from artifact_retry import BUILD_ARTIFACTS, build_inputs, digest, json_digest, request_journal, retry_config
 from deploy_proof import DeployError, hex_value, identifier, load_plan, private_json, require
+from remote_host import pinned_in, registry_repository
 
 ADAPTER_ROOT = Path(__file__).resolve().parent
 ADAPTER_FILES = ("host_adapter.py", "remote_host.py", "artifact_retry.py", "deploy_proof.py")
@@ -31,13 +32,16 @@ ORDER = ("drain", "task-server", "readiness", "engine", "hosts")
 STEPS = (
     "build", "snapshot", "preflight", "work_state", "host_drain", "host_status", "host_resume",
     "drain", "gate_publish", "gate_verify",
-    "server_switch", "server_health", "engine_switch", "engine_health",
+    "integration_switch_window", "server_switch", "server_health", "engine_switch", "engine_health",
     "coding_install", "coding_health", "model_probe", "review_copy",
     "review_build", "review_idle", "review_recreate", "review_verify", "runtime_catalog", "resume",
 )
 
 
 WORK_ROLES = ("coding", "review")
+READER_ROLES = ("studio", "task-server", "runner", "gate")
+# AGT-5032: Studio's observed reader cohort with catalog resolution (docs/system/contracts/runtime-assets.md).
+RUNTIME_READERS = ["studio-op", "get", "/api/operator/runtime-compatibility/readers", "--json"]
 CLIENT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 # AGT-3647: wait for a quiet point before the window opens. A batch is cut only
 # in its middle: early it would only be re-formed, late it is about to publish.
@@ -141,6 +145,10 @@ def save_json(path, value):
 def command(manifest, name, role=None):
     commands = manifest["commands"]
     value = commands.get(name)
+    if name == "integration_switch_window" and value is None:
+        value = ["studio-op", "deploy", "integration-switch-window", "--until", "{switch_until}", "--json"]
+    if name == "runtime_readers" and value is None:
+        value = RUNTIME_READERS
     if role is not None:
         value = value.get(role) if isinstance(value, dict) else None
     if not isinstance(value, list) or not value or not all(isinstance(x, str) and x for x in value):
@@ -291,6 +299,15 @@ def validate(manifest):
     for name, role in (("server_switch", None), ("server_health", None), ("rollback", "server")):
         if "{switch_fence}" not in command(manifest, name, role):
             raise DeployError(f"{name} must pass the server switch fence")
+    if "artifactRegistry" in manifest:
+        command(manifest, "prepare_images")
+        for action, parameter in (("prepare_images", "{image_plan}"), ("review_recreate", "{previous}"),
+                                  ("review_build", "{agent_host_ref}"), ("engine_switch", "{commit}")):
+            if parameter not in command(manifest, action):
+                raise DeployError(f"{action} must pass {parameter} for internal registry delivery")
+    elif any("{adapter}" in part for role in ("api", "web", "engine")
+             for part in command(manifest, "build", role)):
+        raise DeployError("the repository image builder requires artifactRegistry, artifactBuilder and prepare_images")
     if "recovery_observation" in manifest["commands"]:
         command(manifest, "recovery_observation")
 
@@ -639,6 +656,10 @@ def build_artifacts(manifest, state, journal):
     candidate = state["operatorRequest"]["candidate"]
     for name in ("api", "web"):
         ref = candidate[name + "Image"]
+        if "artifactRegistry" in manifest:
+            repository = registry_repository(manifest, manifest["images"][name])
+            if not pinned_in(repository, ref):
+                raise DeployError(f"approve the pinned {name} image in {repository} and repeat startup preflight")
         state["artifacts"][name] = artifact(
             {"ref": ref, "commit": state["commit"], "sha256": ref.rsplit("@sha256:", 1)[1]}, state["commit"], name)
     build_values = values(state)
@@ -801,6 +822,8 @@ def run_deploy(args, manifest, state, journal, build_complete=False):
 
     policy = quiet_policy(manifest)
     rollout = worker_rollout_policy(manifest)
+    if "artifactRegistry" in manifest:
+        prepare_images(manifest, state, journal, rollout)
     work_hosts = [host for host in manifest["hosts"] if host["role"] in WORK_ROLES]
 
     def preflight():
@@ -925,6 +948,45 @@ def run_deploy(args, manifest, state, journal, build_complete=False):
     observe_recovery(manifest, state)
 
 
+def build_review(manifest, state, journal, host):
+    def build():
+        result = execute(manifest, "review_build", state, host, timeout=600)
+        require(result, "commit", state["commit"])
+        require(result, "agentHostSha256", state["artifacts"]["agent_host"]["sha256"])
+        plan = result.get("planDigest")
+        if not isinstance(plan, str) or not plan:
+            raise DeployError("review build needs a planDigest")
+        image = result.get("imageRef")
+        if not isinstance(image, str) or not re.search(r"@sha256:[0-9a-f]{64}$", image):
+            raise DeployError("review build needs an immutable imageRef")
+        state.setdefault("runnerReleases", {})[host["id"]] = {"release": result.get("releaseId"), "integrity": image}
+        state["reviewPlanDigests"][host["id"]] = plan
+        state["reviewImages"][host["id"]] = image
+    run_step(state, journal, f"review_build:{host['id']}", build)
+
+
+def prepare_images(manifest, state, journal, rollout):
+    artifacts = state["artifacts"]
+
+    def stage(host, **spec):
+        assert_window(state)
+        spec.update(commit=state["commit"], previous=state["previous"][host["id"]]["value"])
+        require(execute(manifest, "prepare_images", state, host, timeout=540,
+                        image_plan=json.dumps(spec, separators=(",", ":"))), "prepared", True)
+
+    server = host_of(manifest, "server")[0]
+    engine = host_of(manifest, "engine")[0]
+    run_step(state, journal, f"prepare_images:{server['id']}", lambda: stage(
+        server, api=artifacts["api"]["ref"], web=artifacts["web"]["ref"]))
+    run_step(state, journal, f"prepare_images:{engine['id']}", lambda: stage(engine, image=artifacts["engine"]["ref"]))
+    if not rollout:
+        for host in host_of(manifest, "review"):
+            assert_window(state)
+            build_review(manifest, state, journal, host)
+            run_step(state, journal, f"prepare_images:{host['id']}", lambda: stage(
+                host, image=state["reviewImages"][host["id"]], plan=state["reviewPlanDigests"][host["id"]]))
+
+
 def deploy_window(args, manifest, state, journal, preflight, work_state, drained):
     def resume_host(host):
         for drained_host, client in list(drained):
@@ -952,8 +1014,25 @@ def deploy_window(args, manifest, state, journal, preflight, work_state, drained
             return execute(manifest, name, state, host, timeout=lease, **extra)
         return execute(manifest, name, state, host, **extra)
 
+    def wait_for_integration():
+        expiry = parse_utc(state["planExpiresAtUtc"])
+        deadline = expiry - dt.timedelta(seconds=state["operatorRequest"]["healthDeadlineSeconds"])
+        while (budget := (deadline - utc()).total_seconds()) > 0:
+            result = execute(manifest, "integration_switch_window", state, timeout=min(budget, 30),
+                             switch_until=state["planExpiresAtUtc"])
+            if result.get("supported") is False:
+                return
+            require(result, "supported", True)
+            if result.get("gateBusy") is False:
+                return
+            require(result, "gateBusy", True)
+            time.sleep(max(0, min(5, (deadline - utc()).total_seconds())))
+        raise DeployError("integration did not drain before the switch deadline")
+
     if work_state is not None:
         run_step(state, journal, "drain", lambda: require(checked("drain", server), "drained", True))
+    run_step(state, journal, "integration_switch_window", wait_for_integration)
+    if work_state is not None:
         run_step(state, journal, "preflight_after_drain", preflight)
         run_step(state, journal, "work_state_after_drain", work_state)
     else:
@@ -990,21 +1069,17 @@ def deploy_window(args, manifest, state, journal, preflight, work_state, drained
         require(result, "commit", args.commit)
         state["hostVersions"][host["id"]] = args.commit
 
-    def write_catalog():
-        result = checked("runtime_catalog", server,
-                         runtime_catalog=json.dumps(runtime_catalog_spec(manifest, state), separators=(",", ":")))
-        if not isinstance(result, dict) or not isinstance(result.get("records"), list):
-            raise DeployError("runtime catalog needs the written records")
-        state["runtimeCatalog"] = {key: result.get(key) for key in
-                                   ("records", "pruned", "removedArchives", "catalogSha256")}
+    def write_catalog(spec):
+        return checked("runtime_catalog", server, runtime_catalog=json.dumps(spec, separators=(",", ":")))
 
+    if work_state is None:
+        # AGT-5032: without a server drain the candidate Studio admits work at the switch,
+        # so its record and the gate record exist before the switch.
+        run_step(state, journal, "runtime_catalog_stage", lambda: stage_runtime_catalog(manifest, state, write_catalog))
     switch_and_confirm(manifest, state, journal, server)
     if work_state is None:
         roll_workers(manifest, state, journal)
-        # Worker slots start site-defined runner releases whose identities the deploy does not learn.
-        state["runtimeCatalog"] = {"status": "manual", "reason": "worker rollout runner releases are site-defined"}
-        print("runtime_catalog: worker rollout leaves the catalog to the operator; add the new reader "
-              "records by hand before reopening asset-changing deliveries", file=sys.stderr, flush=True)
+        settle_rollout_catalog(manifest, state, journal)
         return
     run_step(state, journal, "engine_switch", lambda: require(checked("engine_switch", engine), "switched", True))
     run_step(state, journal, "engine_health", lambda: health("engine_health", engine))
@@ -1021,24 +1096,10 @@ def deploy_window(args, manifest, state, journal, preflight, work_state, drained
     for host in host_of(manifest, "review"):
         run_step(state, journal, f"review_copy:{host['id']}", lambda h=host: require(
             checked("review_copy", h), "sha256", state["artifacts"]["agent_host"]["sha256"]))
-        def build_review(h):
-            result = checked("review_build", h)
-            require(result, "commit", args.commit)
-            require(result, "agentHostSha256", state["artifacts"]["agent_host"]["sha256"])
-            digest = result.get("planDigest")
-            if not isinstance(digest, str) or not digest:
-                raise DeployError("review build needs a planDigest")
-            image_ref = result.get("imageRef")
-            if not isinstance(image_ref, str) or not re.search(r"@sha256:[0-9a-f]{64}$", image_ref):
-                raise DeployError("review build needs an immutable imageRef")
-            # The review role reports its pinned image as the runner integrity.
-            state.setdefault("runnerReleases", {})[h["id"]] = {"release": result.get("releaseId"),
-                                                               "integrity": image_ref}
-            return digest, image_ref
-        digest, image_ref = run_step(state, journal, f"review_build:{host['id']}", lambda h=host: build_review(h))
-        state["reviewPlanDigests"][host["id"]] = digest
-        state["reviewImages"][host["id"]] = image_ref
-        save_json(journal, state)
+        if "artifactRegistry" not in manifest:
+            assert_window(state)
+            build_review(manifest, state, journal, host)
+        digest, image_ref = state["reviewPlanDigests"][host["id"]], state["reviewImages"][host["id"]]
         run_step(state, journal, f"review_idle:{host['id']}",
                  lambda h=host: require(checked("review_idle", h), "idle", True))
         run_step(state, journal, f"review_recreate:{host['id']}",
@@ -1056,14 +1117,15 @@ def deploy_window(args, manifest, state, journal, preflight, work_state, drained
         resume_host(host)
     # Publication resolves every reader in the catalog, so it must name the new releases
     # before admission reopens. A failure leaves admission drained for the operator.
-    run_step(state, journal, "runtime_catalog", write_catalog)
+    run_step(state, journal, "runtime_catalog",
+             lambda: write_runtime_catalog(manifest, state, journal, write_catalog, rollout=False))
     run_step(state, journal, "resume", lambda: require(checked("resume", server), "admitting", True))
 
 
 
 
-def runtime_catalog_spec(manifest, state):
-    """Reader releases this deploy installed. The server adds the Studio record from its API image."""
+def installed_readers(manifest, state):
+    """Reader releases a standard deploy installed. The server adds the Studio record from its API image."""
     readers = [{"role": "gate", "release": state.get("gateRelease"), "archive": "gate_worker"}]
     for host in manifest["hosts"]:
         if host["role"] in WORK_ROLES:
@@ -1075,8 +1137,175 @@ def runtime_catalog_spec(manifest, state):
             where = f" on {reader['host']}" if "host" in reader else ""
             raise DeployError(f"runtime compatibility catalog has no {reader['role']} release{where}; "
                               "add its record by hand (docs/operations/setup/networked-deploy.md)")
-    return {"owner": state["id"], "commit": state["commit"], "apiImage": state["artifacts"]["api"]["ref"],
-            "readers": readers}
+    return readers
+
+
+def runtime_catalog_spec(manifest, state, cohort=None, readers=None):
+    """The host-side catalog write. With a cohort it also asks for retention (AGT-5032).
+
+    Retention is bound to the installation, the observed reader identities and the
+    exact rollback release: the previous server commit and API image digest.
+    """
+    spec = {"owner": state["id"], "commit": state["commit"], "apiImage": state["artifacts"]["api"]["ref"],
+            "installation": manifest.get("targetEnvironment"),
+            "readers": installed_readers(manifest, state) if readers is None else readers}
+    if cohort is not None:
+        previous = state["previous"][host_of(manifest, "server")[0]["id"]]["value"]
+        spec["retention"] = {"cohort": cohort["readers"],
+                             "rollback": {"commit": previous.get("commit"), "apiDigest": previous.get("apiDigest")}}
+    return spec
+
+
+def runtime_cohort(result):
+    """Validates GET /api/operator/runtime-compatibility/readers, also inside a studio-op --json envelope."""
+    if isinstance(result, dict) and isinstance(result.get("answer"), dict):
+        result = result["answer"]
+    if not isinstance(result, dict) or type(result.get("catalogReadable")) is not bool \
+            or not isinstance(result.get("readers"), list):
+        raise DeployError("runtime reader cohort needs catalogReadable and readers")
+    readers = []
+    for item in result["readers"]:
+        if not isinstance(item, dict) or item.get("role") not in READER_ROLES \
+                or not isinstance(item.get("instance"), str) or type(item.get("resolved")) is not bool \
+                or any(item.get(key) is not None and not isinstance(item[key], str)
+                       for key in ("release", "revision", "integrity", "source")):
+            raise DeployError("runtime reader cohort has a malformed reader")
+        readers.append({key: item.get(key) for key in
+                        ("role", "instance", "release", "revision", "integrity", "source", "resolved")})
+    if not any(reader["role"] == "studio" for reader in readers):
+        raise DeployError("runtime reader cohort has no Studio reader")
+    return {"catalogReadable": result["catalogReadable"], "readers": readers}
+
+
+def read_runtime_readers(manifest, state, attempts=3, pause=5):
+    for attempt in range(1, attempts + 1):
+        try:
+            return runtime_cohort(execute(manifest, "runtime_readers", state, timeout=30))
+        except DeployError as error:
+            if attempt == attempts:
+                raise DeployError(f"runtime reader cohort unavailable: {error}") from error
+            time.sleep(pause)
+
+
+def candidate_reader(state, reader):
+    """A reader of this deploy's release: the running Studio, or a runner or gate of the candidate commit."""
+    revision = reader.get("revision")
+    return (reader["role"] == "studio" and reader.get("source") == "build") or (
+        reader["role"] in ("runner", "gate") and isinstance(revision, str)
+        and re.fullmatch(r"[0-9a-fA-F]{7,64}", revision) is not None and state["commit"].startswith(revision.lower()))
+
+
+def observed_slot_readers(state, cohort):
+    """Gate release plus the candidate readers of site-defined worker slots Studio already observes.
+
+    A slot installs the deploy's pinned agent-host archive, so a runner of the candidate
+    commit reads that archive and a gate of the candidate commit reads the gate-worker archive.
+    """
+    readers = [{"role": "gate", "release": state.get("gateRelease"), "archive": "gate_worker"}]
+    seen = set()
+    for reader in (cohort or {}).get("readers", []):
+        release = reader.get("release")
+        if reader["role"] not in ("runner", "gate") or reader["resolved"] or not candidate_reader(state, reader) \
+                or not isinstance(release, str) or not release.strip():
+            continue
+        key = (reader["role"], release, reader.get("integrity"))
+        if key not in seen and key != ("gate", state.get("gateRelease"), None):
+            seen.add(key)
+            readers.append({"role": reader["role"], "instance": reader["instance"], "release": release,
+                            "integrity": reader.get("integrity"),
+                            "archive": "agent_host" if reader["role"] == "runner" else "gate_worker"})
+    return readers
+
+
+def catalog_receipt(result):
+    if not isinstance(result, dict) or not isinstance(result.get("records"), list):
+        raise DeployError("runtime catalog needs the written records")
+    return {key: result.get(key) for key in ("records", "pruned", "removedArchives", "catalogSha256", "retention")}
+
+
+def stage_runtime_catalog(manifest, state, write):
+    """Candidate Studio and gate records, added before the overlapping rollout switches the server."""
+    receipt = catalog_receipt(write(runtime_catalog_spec(manifest, state, readers=observed_slot_readers(state, None))))
+    state["runtimeCatalog"] = {**receipt, "status": "staged"}
+
+
+def write_runtime_catalog(manifest, state, journal, write, rollout):
+    """Adds the candidate records, then retires what no live reader, rollback or candidate needs.
+
+    Retention reads Studio's reader cohort first and again after the write. An
+    unavailable cohort or an unresolved candidate reader leaves every record in
+    place and fails the step, so admission stays closed (AGT-5032).
+    """
+    cohort = unavailable = None
+    try:
+        cohort = read_runtime_readers(manifest, state)
+    except DeployError as error:
+        unavailable = error
+    readers = observed_slot_readers(state, cohort) if rollout else installed_readers(manifest, state)
+    receipt = catalog_receipt(write(runtime_catalog_spec(manifest, state, cohort, readers)))
+    state["runtimeCatalog"] = receipt
+    save_json(journal, state)
+    if unavailable is not None:
+        receipt["status"] = "held"
+        raise DeployError(f"{unavailable}; the catalog added the candidate records and pruned nothing")
+    after = read_runtime_readers(manifest, state)
+    unresolved = [reader for reader in after["readers"] if not reader["resolved"]]
+    receipt.update(status=(receipt.get("retention") or {}).get("status"), observedReaders=after["readers"],
+                   unresolvedReaders=unresolved)
+    save_json(journal, state)
+    if not after["catalogReadable"]:
+        raise DeployError("Studio cannot read the runtime compatibility catalog after the write")
+    blocking = [reader for reader in unresolved if candidate_reader(state, reader)]
+    if blocking:
+        raise DeployError("candidate readers do not resolve in the runtime catalog: " + ", ".join(
+            f"{reader['role']} {reader['release']} ({reader['instance']})" for reader in blocking))
+    retention = receipt.get("retention") or {}
+    rollback = retention.get("rollback") or {}
+    print(f"runtime_catalog: {len(after['readers'])} observed readers; retention {retention.get('status')}; "
+          f"rollback {rollback.get('commit')} keeps "
+          f"{', '.join(sorted({item['archive'] for item in rollback.get('artifacts', [])})) or 'no archive'}; "
+          f"retired {', '.join(item['owner'] for item in retention.get('retired', [])) or 'none'}", flush=True)
+    for reason in retention.get("held", []):
+        print(f"runtime_catalog: retention held: {reason}", file=sys.stderr, flush=True)
+    for reader in unresolved:
+        print(f"runtime_catalog: publication holds for {reader['role']} {reader['release']} "
+              f"({reader['instance']}) until its record is added", file=sys.stderr, flush=True)
+    return receipt
+
+
+def reconcile_rollout_catalog(manifest, state, journal, server, deadline):
+    """Records candidate slot readers Studio already observes, from a slot receipt. Never retires."""
+    try:
+        cohort = read_runtime_readers(manifest, state, attempts=1)
+        readers = observed_slot_readers(state, cohort)
+        if len(readers) == 1:
+            return
+        budget = deadline - time.time()
+        if budget <= 0:
+            return
+        catalog_receipt(execute(manifest, "runtime_catalog", state, server, timeout=budget, runtime_catalog=json.dumps(
+            runtime_catalog_spec(manifest, state, readers=readers), separators=(",", ":"))))
+        state.setdefault("runtimeCatalogReconciled", []).append(
+            {"checkedAtUtc": timestamp(), "readers": [reader for reader in readers if "instance" in reader]})
+        state.pop("runtimeCatalogError", None)
+    except DeployError as error:
+        # The settle step after the rollout repeats this with retention and fails visibly.
+        state["runtimeCatalogError"] = str(error)
+    save_json(journal, state)
+
+
+def settle_rollout_catalog(manifest, state, journal):
+    server = host_of(manifest, "server")[0]
+
+    def write(spec):
+        require_candidate_health(execute(manifest, "server_health", state, server, timeout=10), state)
+        assert_window(state)
+        lease = (parse_utc(state["planExpiresAtUtc"]) - utc()).total_seconds()
+        return execute(manifest, "runtime_catalog", state, server, timeout=lease,
+                       runtime_catalog=json.dumps(spec, separators=(",", ":")))
+
+    run_step(state, journal, "runtime_catalog",
+             lambda: write_runtime_catalog(manifest, state, journal, write, rollout=True))
 
 
 def worker_action(manifest, state, host, deadline, verify=False):
@@ -1132,6 +1361,9 @@ def roll_workers(manifest, state, journal):
                 receipt = advance()
                 progress[key] = receipt
                 state.get("workerRolloutErrors", {}).pop(key, None)
+                if receipt["phase"] in ("staging", "draining", "completed") and receipt["phase"] != previous.get("phase"):
+                    # AGT-5032: a started candidate slot registers its readers; record them from the cohort.
+                    reconcile_rollout_catalog(manifest, state, journal, server, deadline)
                 for role, status in receipt["roles"].items():
                     if previous.get("roles", {}).get(role) != status:
                         state["steps"].append({"step": f"worker_{status}:{key}:{role}",
@@ -1179,6 +1411,7 @@ def resume_workers(args, manifest, journal):
             state["serverConfirmed"] = True
             state["hostVersions"][server["id"]] = state["commit"]
         roll_workers(manifest, state, journal)
+        settle_rollout_catalog(manifest, state, journal)
         state["status"] = "passed"
         observe_recovery(manifest, state)
     finally:
@@ -1424,17 +1657,22 @@ def print_dry_run(commit, manifest):
         print(f"  build {artifact_name} (parallel)")
     for host in manifest["hosts"]:
         print(f"  snapshot {host['role']} {host['id']}")
+    if "artifactRegistry" in manifest:
+        print("  stage pinned candidate and rollback images before draining")
+        if not manifest.get("workerRollout"):
+            print("  build and stage review images through the central builder")
     if manifest.get("workerRollout"):
-        print("  verify preflight, stage gate worker and switch fenced server")
-        print("  canary, admit, drain and retire each worker generation")
-        print("  runtime catalog: add the new reader records by hand")
+        print("  hold speculative integration and drain its gates, verify preflight, stage gate worker and switch fenced server")
+        print("  runtime_catalog_stage: candidate Studio and gate records before the switch")
+        print("  canary, admit, drain and retire each worker generation; record observed candidate slot readers")
+        print("  runtime_catalog: retain live, rollback and candidate readers; retire the rest")
         return
     for host in manifest["hosts"]:
         for client in host.get("drainClients", []) if host["role"] in WORK_ROLES else []:
             print(f"  host_drain {host['id']} {client}")
     policy = quiet_policy(manifest)
     print(f"  quiet_point (preflight, work_state, host_status; deadline {policy['deadlineSeconds']} s)")
-    for name in ("drain", "preflight_after_drain",
+    for name in ("drain", "integration_switch_window", "preflight_after_drain",
                  "work_state_after_drain", "gate_publish", "gate_verify",
                  "preflight_before_switch", "work_state_before_switch", "server_switch", "server_health",
                  "engine_switch", "engine_health"):
@@ -1443,9 +1681,10 @@ def print_dry_run(commit, manifest):
         for name in ("coding_install", "coding_health", "model_probe", "host_resume"):
             print(f"  {name} {host['id']}")
     for host in host_of(manifest, "review"):
-        for name in ("review_copy", "review_build", "review_idle", "review_recreate", "review_verify", "host_resume"):
+        build = () if "artifactRegistry" in manifest else ("review_build",)
+        for name in ("review_copy", *build, "review_idle", "review_recreate", "review_verify", "host_resume"):
             print(f"  {name} {host['id']}")
-    print("  runtime_catalog")
+    print("  runtime_catalog (retain live, rollback and candidate readers; retire the rest)")
     print("  resume")
     print("  rollback uses the captured journal")
 
@@ -1528,7 +1767,7 @@ def main():
                         print(json.dumps(state["deployRecord"]))
                     else:
                         deploy(args, manifest, journal)
-    except (DeployError, OSError, ValueError, KeyError, TypeError) as error:
+    except (DeployError, RuntimeError, OSError, ValueError, KeyError, TypeError) as error:
         print(f"deploy: {error}", file=sys.stderr)
         return 1
     return 0

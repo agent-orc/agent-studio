@@ -1,0 +1,90 @@
+{
+  "window": {
+    "since": "2026-11-08T00:00:00+01:00",
+    "since_utc": "2026-11-07T23:00:00+00:00",
+    "end_sha": "2bc014b29da926e4125a6bbabd41f2aff954638a",
+    "end_committed_at": "2026-12-06T19:57:18+00:00",
+    "oldest_commit_in_window": "fcf7602e1193df92671b027fdeb1e1bdf52f9661",
+    "oldest_commit_committed_at": "2026-11-08T22:11:32+00:00"
+  },
+  "first_parent_commits": 1127,
+  "commits_by_kind": {
+    "direct": 441,
+    "dossier-accept": 16,
+    "integrate": 436,
+    "net-change": 234
+  },
+  "cards": 1036,
+  "cards_by_type": {
+    "AGT": 663,
+    "commit": 288,
+    "net": 85
+  },
+  "cards_touching_backend_any_path": 636,
+  "cards_touching_backend_cs": 634,
+  "cards_touching_backend_cs_by_type": {
+    "AGT": 392,
+    "commit": 194,
+    "net": 48
+  },
+  "backend_areas_per_card": {
+    "basis": "cards with any path under backend/ (areas include backend-root)",
+    "cards": 636,
+    "1": 226,
+    "2": 159,
+    "3": 105,
+    "4": 63,
+    "5+": 83
+  },
+  "backend_areas_per_card_excluding_backend_root": {
+    "basis": "cards with at least one named area (backend-root ignored)",
+    "cards": 634,
+    "1": 224,
+    "2": 162,
+    "3": 106,
+    "4": 63,
+    "5+": 79
+  },
+  "api_change": {
+    "backend_cs_cards": 634,
+    "cards_with_api_change": 527,
+    "share_percent": 83.12
+  },
+  "net_change_commits": {
+    "total": 234,
+    "referenced_commit_resolution": {
+      "net-fallback-agt-elsewhere-in-subject": 73,
+      "net-fallback-no-agt-in-subject": 12,
+      "subject-prefix": 31,
+      "trailer": 118
+    },
+    "subject_match_mode": "prefix"
+  },
+  "claim_check": {
+    "claim": "59 % of develop commits since 29 November touch backend/",
+    "since": "2026-11-29T00:00:00+01:00",
+    "end_sha": "2bc014b29da926e4125a6bbabd41f2aff954638a",
+    "first_parent_merges_diffed_against_first_parent": {
+      "touching_backend": 192,
+      "commits": 370,
+      "share_percent": 51.89
+    },
+    "all_reachable_no_merges": {
+      "touching_backend": 239,
+      "commits": 482,
+      "share_percent": 49.59
+    },
+    "all_reachable_incl_merges_first_parent_diff": {
+      "touching_backend": 355,
+      "commits": 713,
+      "share_percent": 49.79
+    }
+  },
+  "checks": {
+    "window_matches_committer_date_filter": true,
+    "claim_first_parent_matches_date_filter": true,
+    "claim_all_commits_match_date_filter": true,
+    "claim_no_merges_match_date_filter": true,
+    "patch_numstat_and_raw_passes_agree": true
+  }
+}

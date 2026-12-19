@@ -111,9 +111,9 @@ public sealed partial class AccessSecurityStore
     {
         lock (_gate)
         {
-            if (OperatorOperationCatalog.ScopedPersonaOperations.Contains(operation.Id))
+            if (OperatorOperationCatalog.ScopedTeamMemberOperations.Contains(operation.Id))
                 return OperatorPolicyDecision.Refuse(OperatorPolicyReasons.GrantRequired, operation,
-                    "This operation requires scoped persona admission.");
+                    "This operation requires scoped team member admission.");
             return AdmitGrantLocked(principalId, operation, target, sameProject, recordUse: true);
         }
     }

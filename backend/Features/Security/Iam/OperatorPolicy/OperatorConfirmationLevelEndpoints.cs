@@ -5,6 +5,7 @@ namespace AgentStudio.Security;
 /// <list type="bullet">
 /// <item><c>GET /api/auth/iam/operator-confirmation-levels</c>: every level-gated operation with its level (access.read).</item>
 /// <item><c>PUT /api/auth/iam/operator-confirmation-levels/{operation}</c>: the Owner sets one level with a fresh step-up.</item>
+/// <item><c>PUT /api/auth/iam/operator-confirmation-levels</c>: the Owner saves several levels with one fresh step-up (AGT-4748).</item>
 /// <item><c>GET /api/operator/access</c>: the calling operator token or session, its roles and the levels.</item>
 /// <item><c>GET /api/operator/approvals/{id}</c>: the caller's own approval request, so its CLI waits for the Owner.</item>
 /// </list>
@@ -29,15 +30,27 @@ public static class OperatorConfirmationLevelEndpoints
         iam.MapPut(LevelsPath + "/{operation}", (string operation, SetOperatorConfirmationLevelRequest? request, HttpContext context,
             AccessSecurityStore store) => AccessSecurityEndpoints.Execute(() =>
         {
-            // A bearer principal never changes a level, even if a route floor in front of this one were lifted.
-            if (context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] is not null)
-                throw new SecurityOperationException(403, "human-session-required",
-                    "Only the Owner's Studio session changes a confirmation level.");
-            IamEndpoints.Require(context, store, IamPermissions.AccessManage);
-            var owner = AccessSecurityEndpoints.RequireHuman(context, store);
+            var owner = RequireOwnerSession(context, store);
             return Results.Ok(store.SetOperatorConfirmationLevel(operation,
                 request ?? new SetOperatorConfirmationLevelRequest(null, null), owner));
         })).RequirePermission(IamPermissions.AccessManage);
+
+        iam.MapPut(LevelsPath, (SetOperatorConfirmationLevelsRequest? request, HttpContext context, AccessSecurityStore store) =>
+            AccessSecurityEndpoints.Execute(() =>
+            {
+                var owner = RequireOwnerSession(context, store);
+                return Results.Ok(store.SetOperatorConfirmationLevels(request ?? new SetOperatorConfirmationLevelsRequest(null, null), owner));
+            })).RequirePermission(IamPermissions.AccessManage);
+    }
+
+    private static HumanPrincipal RequireOwnerSession(HttpContext context, AccessSecurityStore store)
+    {
+        // A bearer principal never changes a level, even if a route floor in front of this one were lifted.
+        if (context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] is not null)
+            throw new SecurityOperationException(403, "human-session-required",
+                "Only the Owner's Studio session changes a confirmation level.");
+        IamEndpoints.Require(context, store, IamPermissions.AccessManage);
+        return AccessSecurityEndpoints.RequireHuman(context, store);
     }
 
     public static void MapOperatorConfirmationLevelEndpoints(this WebApplication app)

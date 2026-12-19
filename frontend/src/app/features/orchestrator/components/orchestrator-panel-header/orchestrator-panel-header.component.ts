@@ -33,8 +33,10 @@ interface PanelContextIdentity {
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './orchestrator-panel-header.component.html',
   styleUrl: './orchestrator-panel-header.component.scss',
+  host: { '[class.is-embedded]': 'embedded()' },
 })
 export class OrchestratorPanelHeaderComponent {
+  readonly embedded = input(false);
   readonly project = input<string | null>(null);
   readonly taskKey = input<string | null>(null);
   readonly taskTitle = input<string | null>(null);

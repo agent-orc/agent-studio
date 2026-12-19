@@ -6,6 +6,8 @@
   "summary": "A strong model chooses typed actions from bounded decision grounds at every transition and periodic intervention; guard rails signal, while mechanical checks preserve authority and finite execution. Replaces the deterministic AGT-3010 salvage framing.",
   "entrypoint": "index.html",
   "status": "documented",
+  "kind": "plan",
+  "state": "current",
   "phase": "decision-ready",
   "updatedAt": "2026-12-07T12:00:00Z",
   "sourceTaskKeys": [

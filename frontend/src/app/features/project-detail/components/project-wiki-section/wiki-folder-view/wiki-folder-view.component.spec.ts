@@ -94,12 +94,12 @@ describe('WikiFolderViewComponent', () => {
     clearStarStorage();
   });
 
-  it('renders the children as a table (Titel/Datei/Typ/Status/Reads/Geändert/Größe), folders first', async () => {
+  it('renders the children as a table (Title/File/Type/Status/Reads/Changed/Size), folders first', async () => {
     const { fixture, http } = await setup();
     const root = el(fixture);
 
     const headers = [...root.querySelectorAll('th')].map(th => th.textContent?.trim());
-    expect(headers).toEqual(['Titel', 'Datei', 'Typ', 'Status', 'Reads', 'Geändert', 'Größe']);
+    expect(headers).toEqual(['Title', 'File', 'Type', 'Status', 'Reads', 'Changed', 'Size']);
 
     const rowIds = [...root.querySelectorAll('[data-testid^="wiki-folder-row-"]')]
       .map(row => row.getAttribute('data-testid'));
@@ -109,11 +109,11 @@ describe('WikiFolderViewComponent', () => {
       'wiki-folder-row-concepts/deep/viz.html',
     ]);
 
-    // Typ column: Ordner / md / html; Größe: child count vs. human-readable bytes.
-    expect(root.querySelector('[data-testid="wiki-folder-type-concepts/deep/sub"]')!.textContent).toContain('Ordner');
+    // Type column: Folder / md / html; Size: child count vs. human-readable bytes.
+    expect(root.querySelector('[data-testid="wiki-folder-type-concepts/deep/sub"]')!.textContent).toContain('Folder');
     expect(root.querySelector('[data-testid="wiki-folder-type-concepts/deep/detail.md"]')!.textContent).toContain('md');
     expect(root.querySelector('[data-testid="wiki-folder-type-concepts/deep/viz.html"]')!.textContent).toContain('html');
-    expect(root.querySelector('[data-testid="wiki-folder-size-concepts/deep/sub"]')!.textContent).toContain('1 Eintrag');
+    expect(root.querySelector('[data-testid="wiki-folder-size-concepts/deep/sub"]')!.textContent).toContain('1 entry');
     expect(root.querySelector('[data-testid="wiki-folder-size-concepts/deep/detail.md"]')!.textContent).toContain('2.0 KB');
     expect(root.querySelector('[data-testid="wiki-folder-size-concepts/deep/viz.html"]')!.textContent).toContain('500 B');
 
@@ -149,11 +149,11 @@ describe('WikiFolderViewComponent', () => {
     // detail.md: superseded status chip + type code, tooltip carries successor + date.
     const statusChip = root.querySelector(
       '[data-testid="wiki-folder-class-concepts/deep/detail.md-status"]')!;
-    expect(statusChip.textContent?.trim()).toBe('überholt');
+    expect(statusChip.textContent?.trim()).toBe('superseded');
     expect(statusChip.getAttribute('data-tone')).toBe('warning');
     const typeChip = root.querySelector(
       '[data-testid="wiki-folder-class-concepts/deep/detail.md-type"]')!;
-    expect(typeChip.textContent?.trim()).toBe('KON');
+    expect(typeChip.textContent?.trim()).toBe('CON');
     expect(typeChip.getAttribute('data-tone')).toBe('muted');
 
     // viz.html has no classification; folders never have one -> dash placeholder.

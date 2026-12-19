@@ -2,6 +2,7 @@ import { test, expect, Page, Request } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { setTheme } from '../helpers/theme';
+import { installStreamedTurnBridge } from '../helpers/streamed-chat-turns';
 
 /**
  * Regression coverage for the "project chat must know its navigation
@@ -142,6 +143,7 @@ async function stubChatAndCapture(page: Page) {
     });
   });
 
+  await installStreamedTurnBridge(page);
   return captured;
 }
 

@@ -118,7 +118,7 @@ internal sealed class IntegrationReceiptCache
             try { targets[id] = batches.ReadManifest(id).Scope.IntegrationBranch; }
             catch (Exception ex) when (ex is IOException or BatchGateRecordUnreadableException)
             {
-                AgentStudio.Diagnostics.SilentCatch.Note(ex, "Integration receipt target is unavailable; retry on the next read.");
+                AgentStudio.Shared.SilentCatch.Note(ex, "Integration receipt target is unavailable; retry on the next read.");
                 complete = false;
             }
         }

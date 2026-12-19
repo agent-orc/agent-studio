@@ -23,7 +23,7 @@ const workspace = {
   color: null, createdAt: '2026-11-10T00:00:00Z', projects: [project],
 };
 const scope = 'workspace:ws-demo';
-const author = { principal: 'agent:research', persona: 'Aster', personaId: 'aster', roleId: 'editor' };
+const author = { principal: 'agent:research', teamMember: 'Aster', teamMemberId: 'aster', roleId: 'editor' };
 const now = Date.now();
 const openAt = new Date(now - 5 * 60_000).toISOString();
 const clearedAt = new Date(now - 30 * 60_000).toISOString();

@@ -179,6 +179,13 @@ export class RemoteHostsService {
       this.loading.set(false);
       return;
     }
+    if (this.auth?.status()?.standaloneTaskServer) {
+      this.hydrateCapabilityRegistry(true);
+      this.hydrateReleaseDrift();
+      this.hydrateProviderRefusals();
+      this.hydrateRunnerInfrastructureFailures();
+      return;
+    }
     const startedAt = performance.now();
     this.http.get<ClientSummary[]>('/api/clients').subscribe({
       next: clients => {
@@ -279,10 +286,16 @@ export class RemoteHostsService {
     });
   }
 
-  private hydrateCapabilityRegistry(): void {
+  private hydrateCapabilityRegistry(standalone = false): void {
     if (!this.http) return;
     this.http.get<TaskServerRunnerCapabilitySnapshot[]>('/api/v1/management/remote-hosts').subscribe({
-      next: snapshots => {
+      next: response => {
+        const snapshots = standalone ? (response ?? []).filter(snapshot => snapshot.instanceId
+          && Number.isFinite(Date.parse(snapshot.lastSeenAt))) : response;
+        if (standalone) {
+          this.loading.set(false);
+          this.error.set(null);
+        }
         this.providerAuth?.ingest(snapshots ?? []);
         this.capabilityRunnerIds = new Set([...(snapshots ?? []).map(snapshot => snapshot.runnerId), 'api-host']);
         const now = Date.now();
@@ -326,7 +339,7 @@ export class RemoteHostsService {
               : hostDraining
               ? 'draining'
               : !heartbeatFresh
-                ? current.status
+                ? standalone ? 'offline' : current.status
                 : capabilityDegraded || reviewPlaneAlarm
                   ? 'degraded'
                   : current.status === 'offline' ? 'online' : current.status;
@@ -349,6 +362,7 @@ export class RemoteHostsService {
               name: snapshot.name,
               serviceRole: serviceRole(snapshot),
               status,
+              ...(standalone ? { liveDataState: 'ready' as const } : {}),
               lastHeartbeatAt: snapshot.lastSeenAt,
               ...mergeCapabilityRelease(current, snapshot),
               runnerInstanceId: snapshot.instanceId,
@@ -409,7 +423,11 @@ export class RemoteHostsService {
         this.log('capabilities-hydrated', { runners: snapshots?.length ?? 0 });
       },
       error: error => {
-        if (error?.status === 404 && this.auth?.status()?.profile === 'networked') {
+        if (standalone) {
+          this.hosts.update(hosts => hosts.map(host => ({ ...host, liveDataState: 'error' })));
+          this.loading.set(false);
+          this.error.set('Live host status is temporarily unavailable.');
+        } else if (error?.status === 404 && this.auth?.status()?.profile === 'networked') {
           this.hydrateNetworkedMonolithRunners();
           return;
         }
@@ -452,10 +470,14 @@ export class RemoteHostsService {
       next: runners => {
         const enrolled = new Map((runners ?? []).filter(runner => !runner.revokedAt)
           .map(runner => [runner.id, runner]));
-        this.capabilityRunnerIds = new Set(enrolled.keys());
+        // A monolith enrollment inserts a client identity before its daemon polls.
+        const observed = this.monolithClients.filter(client => enrolled.has(client.id)
+          && !this.runHostIds.has(client.id)
+          && (client.runnerDaemonState || client.runnerLastClaimAt || client.kind === 'retired'));
+        this.capabilityRunnerIds = new Set(observed.map(client => client.id));
         const now = Date.now();
         this.hosts.update(current => [...current.filter(host => host.clientId === 'api-host'
-          || host.clientId.startsWith('gate-ssh:')), ...this.monolithClients.filter(client => enrolled.has(client.id)).map(client => {
+          || host.clientId.startsWith('gate-ssh:') || this.runHostIds.has(host.clientId)), ...observed.map(client => {
           const runner = enrolled.get(client.id)!;
           return projectClient({
             id: client.id, name: runner.name, role: 'remote', address: null,
@@ -562,28 +584,6 @@ export class RemoteHostsService {
           durationMs: Math.round(performance.now() - startedAt) });
       },
     });
-  }
-
-  /** Add the host produced by the UI-first setup wizard to this registry. */
-  addProvisionedHost(name: string, address: string): void {
-    const id = name.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-') || `runner-${Date.now()}`;
-    const host: RemoteHost = {
-      id,
-      name: name.trim() || id,
-      role: 'remote',
-      address: address.trim(),
-      clientId: id,
-      status: 'idle',
-      os: 'Ubuntu LTS',
-      lastHeartbeatAt: new Date().toISOString(),
-      uptimeLabel: 'just provisioned',
-      capabilities: ['linux', 'git', 'node 22', 'dotnet 10', 'playwright'],
-      cliQuotas: [],
-      stats: null,
-      liveDataState: 'ready',
-    };
-    this.hosts.update((hosts) => [...hosts.filter((item) => item.id !== id), host]);
-    this.log('wizard-completed', { hostId: id, address: host.address });
   }
 
   reprobe(id: string): void {

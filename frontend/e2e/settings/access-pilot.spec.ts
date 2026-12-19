@@ -181,7 +181,7 @@ test('a destructive row action leads to the confirmation in the detail, and Esca
   await expect(panel).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(panel).toHaveCount(0);
-  await expect(page.getByTestId('workspace-settings-rail-access')).toBeAttached();
+  await expect(page.getByTestId('workspace-access-overlay')).toBeAttached();
 
   // Keyboard: the row button opens the detail and gets focus back when it closes.
   const open = rowOpen(access, 'access-user-tom.okafor');
@@ -405,7 +405,7 @@ test('an empty installation says what belongs in each section', async ({ page })
   await expect(access.getByTestId('access-groups-empty')).toContainText('A group holds a role once for several people');
   await expect(access.getByTestId('access-service-accounts-empty')).toContainText('Scripts and deploy jobs get their own account here');
   await expect(access.getByTestId('access-api-tokens-empty')).toContainText('A token a person created for a tool');
-  await expect(access.getByTestId('access-enrolled-runners-empty')).toContainText('once it has used an enrollment code');
+  await expect(access.getByTestId('access-enrolled-runners-empty')).toContainText('A runner appears here after it finishes enrollment.');
   await expect(access.getByTestId('access-enrollments-empty')).toContainText('Create a code');
   await expect(access.getByTestId('access-factor-events-empty')).toContainText('No factor activity recorded');
   mkdirSync(join(results, 'patterns'), { recursive: true });

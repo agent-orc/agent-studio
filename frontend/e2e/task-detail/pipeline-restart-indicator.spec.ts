@@ -1,5 +1,6 @@
 import { test, expect, Page } from '@playwright/test';
 import * as path from 'path';
+import { openPipeline } from '../helpers/task-panes';
 
 /**
  * Restart visibility: a re-run / re-issue is unmistakably a NEW run, and the
@@ -354,11 +355,13 @@ test.describe('Pipeline restart indicator', () => {
     );
     await dismissErrorDialog(page);
 
+    await openPipeline(page);
     const pipeline = page.getByTestId('overview-pipeline');
     await expect(pipeline).toBeVisible({ timeout: 10_000 });
 
     // Attempt 1, empty archive -> the run band (which only appears once there
     // is more than one attempt) stays hidden.
+    await openPipeline(page);
     await expect(page.getByTestId('overview-pipeline-run-switcher')).toHaveCount(0);
   });
 
@@ -370,6 +373,7 @@ test.describe('Pipeline restart indicator', () => {
     );
     await dismissErrorDialog(page);
 
+    await openPipeline(page);
     const pipeline = page.getByTestId('overview-pipeline');
     await expect(pipeline).toBeVisible({ timeout: 10_000 });
 
@@ -381,6 +385,7 @@ test.describe('Pipeline restart indicator', () => {
     const current = switcher.locator('[data-testid="overview-pipeline-run-option"][data-current="true"]');
     await expect(current).toHaveAttribute('data-attempt', '2');
     await expect(current).toContainText('#2');
+    await openPipeline(page);
     await expect(current.getByTestId('overview-pipeline-run-current')).toContainText('Current');
 
     // The prior run is preserved as a distinct, scannable chip (#1), but old
@@ -430,8 +435,10 @@ test.describe('Pipeline restart indicator', () => {
     );
     await dismissErrorDialog(page);
 
+    await openPipeline(page);
     const pipeline = page.getByTestId('overview-pipeline');
     await expect(pipeline).toBeVisible({ timeout: 10_000 });
+    await openPipeline(page);
     await expect(pipeline.getByTestId('overview-pipeline-phase-summary').filter({ hasText: 'Not run' }))
       .toHaveCount(3);
     for (const phase of await pipeline.getByTestId('overview-pipeline-phase').all()) {

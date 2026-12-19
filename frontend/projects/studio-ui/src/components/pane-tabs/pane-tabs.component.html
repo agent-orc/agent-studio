@@ -22,7 +22,7 @@
       }
       <span class="pane-tab__label">{{ tab.label }}</span>
       @if (tab.badge !== null && tab.badge !== undefined && tab.badge !== '' && tab.badge !== 0) {
-        <app-count-badge class="pane-tab__badge"
+        <app-count-badge class="pane-tab__count"
                          [value]="tab.badge"
                          [tone]="tab.id === activeTabId() ? 'active' : 'default'"
                          variant="pane-tab"
@@ -61,7 +61,7 @@
       }
       <span class="pane-tab__label">{{ tab.label }}</span>
       @if (tab.badge !== null && tab.badge !== undefined && tab.badge !== '' && tab.badge !== 0) {
-        <app-count-badge class="pane-tab__badge"
+        <app-count-badge class="pane-tab__count"
                          [value]="tab.badge"
                          tone="default"
                          variant="pane-tab" />

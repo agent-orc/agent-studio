@@ -1,0 +1,10 @@
+[Unit]
+Description=Copy hosting etcd snapshots every hour
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

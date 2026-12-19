@@ -1,0 +1,68 @@
+@let value = preview();
+<div class="consequences" data-testid="change-consequences">
+  @if (value.violations.length) {
+    <section class="consequences__limits" role="alert" data-testid="change-violations">
+      <h4>Fixed limits block saving</h4>
+      <ul>@for (limit of value.violations; track limit.code + limit.message) { <li>{{ limit.message }}</li> }</ul>
+    </section>
+  }
+
+  @if (value.weeklyCost; as cost) {
+    <section class="consequences__cost" data-testid="change-weekly-cost">
+      <h4>Weekly cost</h4>
+      <p class="consequences__figures">
+        <span><span class="consequences__label">Before</span><strong class="numeric" data-testid="change-cost-before">{{ cost.beforeUsd | currency:'USD':'symbol':'1.2-4' }}</strong></span>
+        <span><span class="consequences__label">After</span><strong class="numeric" data-testid="change-cost-after">{{ cost.afterUsd | currency:'USD':'symbol':'1.2-4' }}</strong></span>
+        <span><span class="consequences__label">Change</span><strong class="numeric">{{ delta() > 0 ? '+' : '' }}{{ delta() | currency:'USD':'symbol':'1.2-4' }}</strong></span>
+      </p>
+      <p class="muted">{{ basis(cost.basis) }}</p>
+    </section>
+  } @else if (showEmpty()) {
+    <section data-testid="change-weekly-cost">
+      <h4>Weekly cost</h4>
+      <p class="muted">No estimate.</p>
+    </section>
+  }
+
+  <section data-testid="change-unheld">
+    <h4>Relations left without a holder <span class="numeric muted">{{ value.unheldRelations.length }}</span></h4>
+    @if (value.unheldRelations.length) {
+      <ul>@for (relation of value.unheldRelations; track relation.kind + relation.holder + relation.subject + relation.team) {
+        <li>{{ relation.text }}</li>
+      }</ul>
+    } @else { <p class="muted">None.</p> }
+  </section>
+
+  <section data-testid="change-used-by">
+    <h4>Used by <span class="numeric muted">{{ value.usedBy.length }}</span></h4>
+    @if (value.usedBy.length) {
+      <ul>@for (user of value.usedBy; track user.kind + ':' + user.id) {
+        <li><span class="muted">{{ userKind(user.kind) }}</span> {{ user.label }}@if (user.detail) { <span class="muted"> · {{ user.detail }}</span> }</li>
+      }</ul>
+    } @else { <p class="muted">No recorded use.</p> }
+  </section>
+
+  @if (showEmpty() || value.kind === 'team-member' || value.openCards.length) {
+    <section data-testid="change-cards">
+      <h4>Open cards <span class="numeric muted">{{ value.openCards.length }}</span></h4>
+      @if (value.openCards.length) {
+        <ul>@for (card of value.openCards; track card.project + ':' + card.key) {
+          <li><a [href]="'#/tasks/' + card.key">{{ card.key }}</a> {{ card.title }}
+            <app-status-indicator [tone]="card.reason === 'waiting' ? 'warning' : 'neutral'"
+              [label]="card.reason === 'waiting' ? 'Waits on this member' : 'Claimed'" /></li>
+        }</ul>
+        @if (waiting()) { <p class="muted">Cards that wait on this member need another holder after the change.</p> }
+      } @else { <p class="muted">None.</p> }
+    </section>
+  }
+
+  <section data-testid="change-decisions">
+    <h4>Running decisions <span class="numeric muted">{{ value.runningDecisions.length }}</span></h4>
+    @if (value.runningDecisions.length) {
+      <ul>@for (decision of value.runningDecisions; track decision.id) {
+        <li><a [href]="'#/decisions/' + decision.id">{{ decision.id }}</a> {{ decision.question }}</li>
+      }</ul>
+      <p class="muted">Running decisions finish on the version they started with.</p>
+    } @else { <p class="muted">None.</p> }
+  </section>
+</div>

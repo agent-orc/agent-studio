@@ -114,6 +114,10 @@ class AgentCheckTests(unittest.TestCase):
         script.with_name("npm-frontend.sh").write_text(
             '#!/bin/sh\nif [ -n "$EDIT_INPUT" ]; then printf "\\n" >> "$EDIT_INPUT"; fi\n'
         )
+        script.with_name("lint-repository.mjs").write_text(
+            "import { existsSync } from 'node:fs';\n"
+            "if (!existsSync('agent-taskboard.sln')) process.exitCode = 1;\n"
+        )
         projects = [
             "backend.Tests/OrchestratorApi.Tests.csproj",
             *agent_check.OTHER_PROJECTS.values(),
@@ -190,9 +194,12 @@ class AgentCheckTests(unittest.TestCase):
         self.assertEqual(receipt["buildScope"], "project-graph")
         self.assertIn("consumer/Consumer.csproj", receipt["projects"])
         self.assertNotIn("unrelated/Unrelated.csproj", receipt["projects"])
-        self.assertEqual([step["name"] for step in receipt["steps"]], ["build", *(["test"] * 5), "lint"])
-        self.assertEqual([step["matchedTests"] for step in receipt["steps"][1:-1]], [2] * 5)
-        self.assertTrue(all("--no-build" in step["command"] for step in receipt["steps"][1:-1]))
+        self.assertEqual([step["name"] for step in receipt["steps"]],
+                         ["build", *(["test"] * 5), "lint", "repository-lint"])
+        self.assertEqual(receipt["steps"][-1]["command"], ["node", "scripts/lint-repository.mjs"])
+        tests = [step for step in receipt["steps"] if step["name"] == "test"]
+        self.assertEqual([step["matchedTests"] for step in tests], [2] * 5)
+        self.assertTrue(all("--no-build" in step["command"] for step in tests))
         solution = checkout / "agent-taskboard.sln"
         solution.write_text(solution.read_text() + "\n")
         fallback = self.run_author_fixture(checkout)
@@ -203,7 +210,7 @@ class AgentCheckTests(unittest.TestCase):
     def test_author_failed_build_skips_tests_but_runs_lint(self):
         receipt = self.run_author_fixture(self.make_author_checkout(), BUILD_CODE="7")
         self.assertEqual(receipt["exitCode"], 7)
-        self.assertEqual([step["name"] for step in receipt["steps"]], ["build", "lint"])
+        self.assertEqual([step["name"] for step in receipt["steps"]], ["build", "lint", "repository-lint"])
 
     def test_author_accepts_unignored_output_inside_the_checkout(self):
         checkout = self.make_author_checkout()
@@ -313,7 +320,7 @@ class AgentCheckTests(unittest.TestCase):
         stale = self.run_author_fixture(checkout)
         self.assertEqual(stale["exitCode"], 1)
         self.assertIn("Worktree inputs changed before the result was returned.", stale["diagnostics"])
-        self.assertEqual([step["exitCode"] for step in stale["steps"]], [0] * 6)
+        self.assertEqual([step["exitCode"] for step in stale["steps"]], [0] * 7)
         retry = self.run_author_fixture(checkout)
         self.assertEqual(retry["exitCode"], 0)
         self.assertIn("--no-incremental", retry["steps"][0]["command"])
@@ -322,7 +329,8 @@ class AgentCheckTests(unittest.TestCase):
         receipt = self.run_author_fixture(self.make_author_checkout(), "--test", "backend", "NoMatch")
         self.assertEqual(receipt["exitCode"], 1)
         self.assertEqual(receipt["steps"][1]["matchedTests"], 0)
-        self.assertEqual([step["matchedTests"] for step in receipt["steps"][2:-1]], [2] * 4)
+        guards = [step for step in receipt["steps"][2:] if step["name"] == "test"]
+        self.assertEqual([step["matchedTests"] for step in guards], [2] * 4)
 
     def test_author_withholds_success_when_inputs_change_and_rebuilds_on_retry(self):
         checkout = self.make_author_checkout()

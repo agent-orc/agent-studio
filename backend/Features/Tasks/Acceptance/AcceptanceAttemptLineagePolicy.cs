@@ -154,10 +154,3 @@ public static class AcceptanceAttemptLineagePolicy
 /// and whether acceptance integration already recorded its outcome.
 /// </summary>
 public sealed record AcceptanceWithoutRunAttemptRecord(TimelineEvent Acceptance, bool OutcomeRecorded);
-
-/// <summary>Why acceptance of this card needs an operator override.</summary>
-public sealed record AcceptanceAttemptGap(
-    long AuthorityEpoch,
-    string SubjectRunAttemptId,
-    string ResultSha,
-    string Reason);

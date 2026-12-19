@@ -82,8 +82,9 @@ public sealed class RedTestTriagePolicyTests
         var decision = RedTestTriagePolicy.Decide(Regression with { Category = RedTestCategory.Base,
             EnvelopeCanary = RedTestResult.Fail, EarlierSuspectRevertIntegrated = true });
         Assert.Equal(RedTestClassification.Environment, decision.Classification);
-        Assert.Contains(decision.Decisions, item => item.Action == RedTestAction.MarkInconclusive);
-        Assert.DoesNotContain(decision.Decisions, item => item.Action == RedTestAction.LineStop);
+        var action = Assert.Single(decision.Decisions);
+        Assert.Equal(RedTestAction.MarkInconclusive, action.Action);
+        Assert.Equal("Run had no reference envelope.", action.Reason);
     }
 
     [Theory]
@@ -170,7 +171,7 @@ public sealed class RedTestTriagePolicyTests
     public void Environment_is_inconclusive_and_recurring_environment_is_report_only(int occurrences, bool report)
     {
         var decision = RedTestTriagePolicy.Decide(Confirmed with
-        { EnvelopeCanary = RedTestResult.Fail, EnvironmentOccurrences = occurrences });
+        { LastGreenControlResults = [RedTestResult.Fail], EnvironmentOccurrences = occurrences });
         Assert.Contains(decision.Decisions, d => d.Action == RedTestAction.MarkInconclusive);
         Assert.Equal(report, decision.Decisions.Any(d => d.Action == RedTestAction.StartReportOnly));
         Assert.DoesNotContain(decision.Decisions, d => d.Action == RedTestAction.StartHeld);
@@ -322,7 +323,7 @@ public sealed class RedTestTriagePolicyTests
             .Append(new(Confirmed.TestId, Confirmed.IncidentFingerprint, RedTestQuarantineKind.Held)).ToArray();
         var decision = RedTestTriagePolicy.Decide(Confirmed with { ProjectQuarantines = quarantines,
             ActiveQuarantine = new(RedTestQuarantineKind.Held, TimeSpan.FromHours(10), 0),
-            EnvelopeCanary = RedTestResult.Fail, EnvironmentOccurrences = 2 });
+            LastGreenControlResults = [RedTestResult.Fail], EnvironmentOccurrences = 2 });
         Assert.Contains(decision.Decisions, d => d.Action == RedTestAction.StartReportOnly);
         Assert.DoesNotContain(decision.Decisions, d => d.Action == RedTestAction.LineStop);
     }

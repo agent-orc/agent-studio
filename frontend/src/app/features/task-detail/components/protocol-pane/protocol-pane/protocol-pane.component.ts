@@ -1,3 +1,4 @@
+import { GraphMentionsDirective } from '../../../../focus-graph/references/graph-mention-picker/graph-mention-picker';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -9,7 +10,6 @@ import {
   effect,
   inject,
   input,
-  model,
   output,
   signal,
 } from '@angular/core';
@@ -65,7 +65,7 @@ import type { MenuItem, MenuItemClickEvent } from '@studio/ui/components/menu/in
 import { authoritativeDeliveryFacts, deriveProtocolVerdict, stripStatusHeader, type ProtocolVerdict } from '../protocol-verdict';
 import { ProtocolVerdictBannerComponent } from '../protocol-verdict-banner/protocol-verdict-banner.component';
 import {
-  buildInspectorTabs,
+  buildInspectorTab,
   claudeSessionTooltip,
   deriveComposeMode,
   formatRateWindow,
@@ -74,12 +74,11 @@ import {
   rateLimitTooltip,
 } from './protocol-pane-view-model';
 import { generatedFileProvenance } from '../../generated-file-provenance.util';
-import { ModelPriceStore } from '../../../../tokens/model-prices';
+import { ModelPriceStore } from '../../../../../domain/tokens/model-prices';
 import { presentActivityEvents, stripLegacyCompletionLines } from '../activity-event-presentation';
 import { mergeReplayEvents, projectRunnerReplay } from '../runner-event-replay';
 import { RunnerReplayMetadataComponent } from '../runner-replay-metadata/runner-replay-metadata';
 import { projectStructuredActivityContent } from '../structured-activity-projection';
-import { TaskInspectorTabComponent } from '../task-inspector-tab/task-inspector-tab.component';
 import { DecisionSurfaceComponent } from '../../decision-surface/decision-surface.component';
 import { TaskArtifactLinksDirective } from '../../task-artifact-links/task-artifact-links.directive';
 import { DetailKeyboardSurfaceDirective } from '../../detail-keyboard-surface/detail-keyboard-surface.directive';
@@ -92,8 +91,9 @@ import { OverlayPortalRef, OverlayPortalService } from '@studio/ui/services/over
 import { taskNavigationHref, taskUrl } from '../../../state/task-url';
 import { LayoutPanesService } from '../../../services/layout-panes.service';
 import { TaskReferenceNavigationService } from '../../../../../services/task-reference-navigation.service';
-import { StudioTabStateService } from '../../../../studio-shell/services/studio-tab-state.service';
-export type InspectorTab = 'task' | 'activity' | 'protocol';
+import { StudioTabStateService } from '../../../../../core/navigation/studio-tab-state.service';
+/** Activity shows in the Runs pane, Result (`protocol`) in the Result pane (AGT-5021). */
+export type InspectorTab = 'activity' | 'protocol';
 
 /**
  * Sub-view of the Activity tab: the readable agent stream or the raw Trace.
@@ -125,7 +125,7 @@ interface InterimSummaryState {
   selector: 'app-protocol-pane',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [
+  imports: [GraphMentionsDirective,
     StatusIndicatorComponent,
     ActivityLogViewComponent,
     PlanStripComponent,
@@ -144,7 +144,6 @@ interface InterimSummaryState {
     PaneHeaderComponent,
     PaneTabsComponent,
     RunnerReplayMetadataComponent,
-    TaskInspectorTabComponent,
     DecisionSurfaceComponent,
     TaskArtifactLinksDirective,
     DetailKeyboardSurfaceDirective,
@@ -159,15 +158,17 @@ export class ProtocolPaneComponent implements OnDestroy {
 
   readonly detail = input.required<TaskDetail>();
   readonly isPreparation = computed(() => this.detail().info.state === TaskState.Preparation);
-  readonly maximized = input(false);
-  readonly weight = input<number>(1);
   readonly isRunning = input(false);
   readonly isActiveJob = input<boolean>(false);
 
-  readonly activeInspectorTab = model<InspectorTab>('protocol');
+  readonly pageSection = input(false);
+  readonly activeInspectorTab = input.required<InspectorTab>();
   readonly reviewAttemptFocus = input<string | null>(null);
   readonly followupPrompt = input<string>('');
   readonly canSendChat = input(false);
+  readonly sending = input(false);
+  readonly pauseBeforeSend = input(false);
+  readonly savedFollowUp = input(false);
   readonly chatSendLabel = input<string>('Send');
   readonly chatError = input<string | null>(null);
   readonly queuedFollowUp = input<boolean>(false);
@@ -188,8 +189,6 @@ export class ProtocolPaneComponent implements OnDestroy {
     watchPath: this.detail().info.watchPath,
   }));
 
-  readonly maximizeToggle = output<void>();
-  readonly hide = output<void>();
   /** Emitted after a follow-up task was created from a review-evidence finding so the parent can refetch the detail and (optionally) navigate to the new job. */
   readonly followupCreatedFromEvidence = output<{ jobId: string; taskKey?: string; targetState: string }>();
   /** Emitted after a finding was acknowledged so the parent can refetch the detail. */
@@ -287,12 +286,11 @@ export class ProtocolPaneComponent implements OnDestroy {
   readonly screenshots = this.screenshotsPoll.screenshots;
   readonly plan = this.planPoll.plan;
 
-  /** Feature-flagged VS Code-style chrome. The "i" header button is only
-   *  rendered when the flag is on; otherwise legacy chrome stays visible. */
+  /** Next-gen chat flag and the "i" toggle for the header telemetry chips. */
   readonly featureFlags = inject(FeatureFlagsService);
 
-  toggleVsCodeMeta(): void {
-    this.featureFlags.setVsCodeMetaOpen(!this.featureFlags.vsCodeMetaOpen());
+  toggleTelemetry(): void {
+    this.featureFlags.setProtocolTelemetryOpen(!this.featureFlags.protocolTelemetryOpen());
   }
 
   /**
@@ -608,25 +606,11 @@ export class ProtocolPaneComponent implements OnDestroy {
    */
   readonly composeMode = computed(() => deriveComposeMode(this.detail().info.mode));
 
-  /** Task / Activity / Result tab strip for the shared pane-tabs component. */
-  readonly protocolTabs = computed(() =>
-    buildInspectorTabs({
-      summaryStatus: this.summaryStatus(),
-      hasStatusMarkdown: !!this.detail().statusMarkdown,
-      hasCliActivity: this.cliOutput().length > 0,
-      isHumanReview:
-        this.detail().info.state === TaskState.HumanReview ||
-        this.detail().info.state === TaskState.Escalated,
-      isRunning: this.isRunning(),
-    }),
-  );
-
-  /** Bridge from the generic pane-tabs change event to the parent. */
-  onInspectorTabChange(id: string): void {
-    if (id === 'task' || id === 'activity' || id === 'protocol') {
-      this.activeInspectorTab.set(id);
-    }
-  }
+  /** The pane's one tab (Activity or Result) for the shared pane-tabs component. */
+  readonly protocolTabs = computed(() => [buildInspectorTab(this.activeInspectorTab(), {
+    summaryStatus: this.summaryStatus(),
+    isRunning: this.isRunning(),
+  })]);
 
   focusTabSurface(): void {
     this.keyboardSurface?.focus();

@@ -89,32 +89,12 @@ describe('OverviewTitleBlockComponent', () => {
     expect(fixture.componentInstance).toBeTruthy();
   });
 
-  it('hero title block: displayedTitle falls back to job.id when title is missing', async () => {
-    const fixture = await build(baseJob({ title: '', id: 'fallback-task-id' }));
-    expect(fixture.componentInstance.displayedTitle()).toBe('fallback-task-id');
-  });
-
-  it('hero title block: startTitleEdit seeds the draft and flips editingTitle', async () => {
-    const fixture = await build(baseJob({ title: 'Original title' }));
-    const c = fixture.componentInstance;
-    expect(c.editingTitle()).toBe(false);
-    c.startTitleEdit();
-    expect(c.editingTitle()).toBe(true);
-    expect(c.titleDraft()).toBe('Original title');
-    c.cancelTitleEdit();
-    expect(c.editingTitle()).toBe(false);
-  });
-
-  it('hero title block: saving an unchanged title just exits edit mode (no PUT, no override)', async () => {
-    const fixture = await build(baseJob({ title: 'Same title' }));
-    const c = fixture.componentInstance;
-    c.startTitleEdit();
-    c.onTitleDraftInput('   Same title   ');
-    c.saveTitle();
-    expect(c.editingTitle()).toBe(false);
-    // displayedTitle still reflects the underlying job because no optimistic
-    // override was set.
-    expect(c.displayedTitle()).toBe('Same title');
+  it('leaves the key, title and project to the task header (AGT-5021)', async () => {
+    const host = (await build(baseJob({ title: 'A title' }))).nativeElement as HTMLElement;
+    expect(host.querySelector('[data-testid="overview-title"]')).toBeNull();
+    expect(host.querySelector('[data-testid="overview-title-key"]')).toBeNull();
+    expect(host.querySelector('[data-testid="overview-title-project"]')).toBeNull();
+    expect(host.querySelector('[data-testid="overview-title-lane"]')).not.toBeNull();
   });
 
   it('shows orchestrator creation provenance in the visible task heading', async () => {

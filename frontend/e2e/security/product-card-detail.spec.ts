@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { test, expect, request as playwrightRequest, type APIRequestContext, type Page, type Request } from '@playwright/test';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
+import { openPaneTab } from '../helpers/task-panes';
 
 /**
  * AGT-3669: a Product session opens cards on the networked profile behind
@@ -99,7 +100,7 @@ async function expectDeliveryAndReview(page: Page): Promise<void> {
 
 /** The prompt lives on the inspector's Task tab. */
 async function showPrompt(page: Page): Promise<void> {
-  await page.getByTestId('inspector-tab-task').click();
+  await openPaneTab(page, 'prompt');
   await expect(page.getByTestId('studio-task').getByText('Pinned demo data').first()).toBeVisible();
 }
 
@@ -142,6 +143,8 @@ test('Product and Approver load the board without refused reads; Product card de
     await expect(page.getByTestId('studio-titlebar-environment')).toHaveCount(0);
     await expect(page.getByTestId('studio-attention-trigger')).toHaveCount(0);
     await expect(page.getByTestId('studio-titlebar-settings')).toHaveCount(0);
+    await expect(page.getByTestId('studio-nav-group-administration')).toHaveCount(0);
+    await expect(page.getByTestId('studio-nav-decisions')).toHaveCount(0);
     await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
     await page.waitForTimeout(1_500);
     expect(refusals, `${theme} Product board responses answered 403`).toEqual([]);
@@ -211,6 +214,7 @@ test('Product and Approver load the board without refused reads; Product card de
   await expect(approverPage.getByTestId('studio-titlebar-environment')).toHaveCount(0);
   await expect(approverPage.getByTestId('studio-attention-trigger')).toHaveCount(0);
   await expect(approverPage.getByTestId('studio-titlebar-settings')).toHaveCount(0);
+  await expect(approverPage.getByTestId('studio-nav-group-administration')).toHaveCount(0);
   await approverPage.waitForTimeout(1_500);
   expect(refusals, 'Approver board responses answered 403').toEqual([]);
   await approverPage.close();

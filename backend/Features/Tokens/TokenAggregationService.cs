@@ -186,7 +186,7 @@ public sealed class TokenAggregationService : ITokenAggregator
 
     /// <summary>
     /// Exact UTC calendar interval over the merged project ledger (bus rows, task
-    /// receipts, persona and chat fallback receipts), the same snapshot the
+    /// receipts, team member and chat fallback receipts), the same snapshot the
     /// trailing window and the usage cockpit cost read (AGT-3798).
     /// </summary>
     public TokenTimeline WorkspaceTimelineRange(IEnumerable<(string Name, string WatchPath)> projects, DateTime fromUtc, DateTime toUtc, int bucketMinutes,

@@ -63,15 +63,13 @@ public sealed class OrchestratorDecisionJobRunnerTests
     {
         Assert.Equal(new Dictionary<string, string> { ["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = "1000" },
             ReadOnlyCarTurn.OutputCapEnvironment("claude", 1_000));
-        Assert.Null(ReadOnlyCarTurn.OutputCapTuning("claude", 1_000));
-        Assert.Equal(new Dictionary<string, string> { ["model_max_output_tokens"] = "1000" },
-            ReadOnlyCarTurn.OutputCapTuning("codex", 1_000));
         Assert.Null(ReadOnlyCarTurn.OutputCapEnvironment("codex", 1_000));
-        Assert.Null(ReadOnlyCarTurn.OutputCapTuning("codex", null));
-        Assert.Equal(new Dictionary<string, string>
-        {
-            ["model_max_output_tokens"] = "1000", ["model_context_window"] = "9000",
-        }, ReadOnlyCarTurn.DecisionCapTuning("codex", 1_000, 8_000));
+        // codex-cli 0.175+ rejects every -c key outside its legacy list and
+        // model_max_output_tokens is not on it: "unknown configuration field
+        // `model_max_output_tokens` for -c/--config" (0.177.4, 2026-12-13).
+        Assert.Equal(new Dictionary<string, string> { ["model_context_window"] = "9000" },
+            ReadOnlyCarTurn.DecisionCapTuning("codex", 1_000, 8_000));
+        Assert.Null(ReadOnlyCarTurn.DecisionCapTuning("codex", 1_000, null));
         Assert.Null(ReadOnlyCarTurn.DecisionCapTuning("claude", 1_000, 8_000));
     }
 

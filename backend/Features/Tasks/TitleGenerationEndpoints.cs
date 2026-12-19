@@ -1,3 +1,4 @@
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Tasks;
 
@@ -10,7 +11,6 @@ namespace AgentStudio.Tasks;
 /// </summary>
 public static class TitleGenerationEndpoints
 {
-    public record GenerateTitleRequest(string Prompt);
     public record GenerateTitleResponse(string Title);
 
     public static void MapTitleGenerationEndpoints(this WebApplication app)

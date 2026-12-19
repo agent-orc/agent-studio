@@ -1,0 +1,109 @@
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
+import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { DataGridComponent, GridCellDirective, type GridColumn } from '../../../components/data-grid';
+import { FilterSelectComponent } from '../../../components/filter-select/filter-select.component';
+import { WorkspaceViewComponent } from '../../../components/workspace-view/workspace-view.component';
+import { readEachProject, sameProjects, type ProjectRead } from '../../../core/workspace/per-project-reads';
+import { ProjectGoalsService } from '../../../services/project-goals.service';
+import { WorkspaceScopeService } from '../../../services/workspace-scope.service';
+import { StudioTabStateService } from '../../../core/navigation/studio-tab-state.service';
+import { GoalCardComponent } from '../goal-card/goal-card';
+import { goalStateLabel, goalStateTone, goalsRoute, healthLabel, healthTone, sortGuardrails, sortOutcomes, teamMemberLabel, type GoalList, type GoalView } from '../goals-view/goals.model';
+
+/** One goal of the workspace table. */
+interface WorkspaceGoalRow {
+  readonly id: string;
+  readonly project: string;
+  readonly projectId: string;
+  readonly workspaceId: string;
+  readonly goal: GoalView;
+}
+
+/**
+ * Goals with All projects chosen (AGT-5116): every goal of the projects in
+ * the header workspace in one table, narrowed by the Project filter. The
+ * chosen goal shows in the inspector; its project's Goals page (decisions,
+ * System Canvas, goal board) opens from there.
+ */
+@Component({
+  selector: 'app-workspace-goals',
+  imports: [DataGridComponent, FilterSelectComponent, GoalCardComponent, GridCellDirective, LoadingSurfaceComponent,
+    StatusIndicatorComponent, WorkspaceViewComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  templateUrl: './workspace-goals.html',
+  styleUrl: './workspace-goals.scss',
+})
+export class WorkspaceGoalsComponent {
+  private readonly goals = inject(ProjectGoalsService);
+  private readonly tabs = inject(StudioTabStateService);
+  protected readonly scope = inject(WorkspaceScopeService);
+
+  readonly reads = signal<readonly ProjectRead<GoalList>[] | null>(null);
+  readonly project = signal('');
+  readonly selectedId = signal<string | null>(null);
+  private readonly revision = signal(0);
+
+  private readonly projects = computed(() => this.scope.projects());
+  private readonly projectIds = computed(() => this.projects().map(project => project.id), { equal: sameProjects });
+  readonly projectOptions = computed(() => this.projects().map(project => ({ value: project.id, label: project.displayName })));
+  readonly activeProject = computed(() => this.projectOptions().some(option => option.value === this.project()) ? this.project() : '');
+  readonly scopeLabel = computed(() => this.scope.workspace()?.displayName ?? 'all workspaces');
+  readonly allRows = computed<WorkspaceGoalRow[]>(() => {
+    const projects = new Map(this.projects().map(project => [project.id, project]));
+    return (this.reads() ?? []).flatMap(read => {
+      const project = projects.get(read.project);
+      const items = read.value?.items ?? [];
+      return project ? [...sortGuardrails(items), ...sortOutcomes(items)].map(goal => ({
+        id: `${project.id}:${goal.key}`, project: project.displayName, projectId: project.id, workspaceId: project.workspaceId, goal,
+      })) : [];
+    });
+  });
+  readonly rows = computed(() => {
+    const project = this.activeProject();
+    return project ? this.allRows().filter(row => row.projectId === project) : this.allRows();
+  });
+  readonly selected = computed<WorkspaceGoalRow | null>(() => this.rows().find(row => row.id === this.selectedId()) ?? this.rows()[0] ?? null);
+  readonly failed = computed(() => {
+    const names = new Map(this.projects().map(project => [project.id, project.displayName]));
+    return (this.reads() ?? []).filter(read => !read.value).map(read => names.get(read.project) ?? read.project);
+  });
+  readonly goalProjects = computed(() => new Set(this.allRows().map(row => row.projectId)).size);
+
+  readonly columns: readonly GridColumn[] = [
+    { key: 'goal', header: 'Goal', role: 'identity', width: '40%' },
+    { key: 'project', header: 'Project', role: 'summary', width: '18%' },
+    { key: 'owner', header: 'Owner', role: 'meta' },
+    { key: 'health', header: 'Health', role: 'meta' },
+    { key: 'state', header: 'State', role: 'state', width: '9rem' },
+  ];
+  readonly rowId = (row: WorkspaceGoalRow) => row.id;
+  readonly rowLabel = (row: WorkspaceGoalRow) => `${row.goal.key} ${row.goal.title}`;
+  readonly rowTestId = () => 'workspace-goal-row';
+  readonly goalStateLabel = goalStateLabel;
+  readonly goalStateTone = goalStateTone;
+  readonly healthLabel = healthLabel;
+  readonly healthTone = healthTone;
+  readonly teamMemberLabel = teamMemberLabel;
+
+  constructor() {
+    effect(onCleanup => {
+      const ids = this.projectIds();
+      this.revision();
+      untracked(() => {
+        this.reads.set(null);
+        const subscription = readEachProject(ids, id => this.goals.list(id)).subscribe(reads => this.reads.set(reads));
+        onCleanup(() => subscription.unsubscribe());
+      });
+    });
+  }
+
+  reload(): void {
+    this.revision.update(value => value + 1);
+  }
+
+  /** The project's own Goals page, focused on the goal. */
+  openInProject(row: WorkspaceGoalRow): void {
+    this.tabs.open({ kind: 'team', teamMemberId: goalsRoute(row.projectId), goalKey: row.goal.key, workspaceId: row.workspaceId });
+  }
+}

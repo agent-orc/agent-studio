@@ -30,7 +30,9 @@
     <span class="feed-entry__kind" data-testid="orchestrator-entry-kind">{{ kindLabel(item.kind) }}</span>
     <span class="feed-entry__summary" data-testid="orchestrator-entry-summary">{{ summary() || item.summary }}</span>
     <span class="feed-entry__context" data-testid="orchestrator-entry-context" [cacTooltip]="item.topic">
-      @if (item.dossierId) {
+      @if (item.decisionId) {
+        <a class="feed-entry__task-link" [href]="'#/decisions/' + item.decisionId" (click)="$event.stopPropagation()">{{ item.decisionId }}</a>
+      } @else if (item.dossierId) {
         <a class="feed-entry__task-link" [href]="dossierHref(item)" data-testid="orchestrator-entry-dossier">{{ item.dossierId }}</a>
       } @else if (item.jobId && item.watchPath) {
         <button type="button"

@@ -4,6 +4,123 @@ What made the Studio API stop answering for tens of seconds on a real
 workspace, what was changed, the numbers before and after, and how a stall
 shows up now (AGT-3369).
 
+## Request latency history and warnings (AGT-4954)
+
+`GET /api/diagnostics/api-latency` uses the same access rules and security
+profiles as `GET /api/diagnostics/api-stalls`. It takes no parameters and returns
+JSON with `Cache-Control: no-store`. The top-level fields are:
+
+| Field | Meaning |
+|---|---|
+| `asOfUtc` | UTC time used for both history windows. |
+| `checkedAtUtc` | UTC time of the last warning evaluation, or `null` before the first check. |
+| `lastHour`, `last24Hours` | Arrays of `{ method, route, p50Ms, p95Ms, maxMs, count }` for the latest 60 and 1,440 UTC minute buckets, including the current minute. Empty routes are omitted. Each array is sorted by descending `p95Ms × count`, then route and method. |
+| `warnings` | The two watched routes, each with `method`, `route`, `thresholdMs`, `minimumCount`, `status` (`ok` or `warning`), and `raisedAtUtc` (`null` while clear). |
+
+Duration measures the server-side request pipeline through handler completion,
+including failed and unmatched requests. Route keys use the normalized
+method and template from endpoint routing, like route usage. `unmatched`
+covers requests without a template. The first 500 method/template keys include
+reserved entries for board reads and card moves. Further keys roll up under
+`other`. Both rollups have an empty `method`.
+
+Each retained minute holds a count, sum, maximum and fixed histogram. The
+percentiles use nearest rank, reported at the bucket's upper edge, capped by
+the measured maximum. The default inclusive bucket edges in milliseconds
+are 1, 20, 50, 100, 250, 500, 1,000, 2,000, 5,000, 10,000 and infinity. The
+two configured thresholds replace the 2,000 and 5,000 ms edges so rounding
+cannot change which side of a threshold a percentile falls on. History and
+current warnings start empty at every API restart.
+
+The middleware excludes streaming responses because their wall time depends
+on how long clients stay connected or how many events they consume:
+
+| Excluded response | Reason |
+|---|---|
+| SSE from `GET /api/operator/decisions/stream` | Operator feed subscription, with keep-alives. |
+| SSE from `GET /api/search/stream` | Delivers progressively as search sources return. |
+| SSE from `GET /api/devtools/update-stable/stream` | Streams the update process output. |
+| Successful `GET /hubs/jobs` transport requests, HTTP/2 hub connections and protocol upgrades | SignalR connections and long polls wait for updates. Negotiation and send requests are measured. |
+
+The monitor evaluates the most recent 15 minute buckets once a minute:
+
+| Route | Strict p95 threshold | Minimum request count | Settings under `ApiLatency` |
+|---|---:|---:|---|
+| `GET /api/tasks/grouped` | 2,000 ms | 10 | `BoardReadThresholdMs`, `BoardReadMinimumCount` |
+| `POST /api/tasks/{jobId}/move` | 5,000 ms | 3 | `CardMoveThresholdMs`, `CardMoveMinimumCount` |
+
+A qualifying crossing produces one `api-latency-warning` log line and one
+installation-wide `api_latency_warning` operator-feed item for that route.
+The monitor retries an unsuccessful feed append on its next check. A warning
+clears after 15 minutes of consecutive checks with enough requests and p95
+at or below the threshold. Windows with insufficient traffic neither raise
+a warning nor confirm recovery.
+
+In **Operations**, the **Studio API responsiveness** panel refreshes once a
+minute and shows the five highest hourly p95 values with their route, p95,
+maximum and request count. Board-read and card-move warnings are shown
+independently of the table ranking and the stall and memory states.
+
+## Usage cockpit polls (10 December 2026, AGT-4952)
+
+On Deploy 80 (`c003204c1`), a 40-second sample at 19:39 UTC attributed
+10.6% of managed CPU to `GET /api/usage/cockpit`, including 10.2% in
+`TokenLedgerMerge.WithoutDuplicates`. One live request took 568 ms. Every
+visible Studio tab polls this route every 30 seconds.
+
+The cockpit now retains one merged entry per project for the workspace's
+current week. A changed project ledger, receipt summary, or attributed
+workspace usage rebuilds that project's input. The first request of a new
+week replaces the prior week's entries. The handler still computes time
+windows, prices, freshness and the unattributed row on each request.
+
+The runner could not read the live bus files or access the Docker socket, so
+the production counts are unverified. The synthetic HTTP fixture uses
+25,000 historical ledger entries, 24 workspace events attributed to one
+project and one unattributed event. It uses the real store and reader. The
+test host runs with hosted services disabled and a fixed clock. Each
+measurement includes HTTP handling and serialization. Managed allocations
+are process-wide deltas from `GC.GetTotalAllocatedBytes`.
+
+| Warm request | Before wall time | After wall time | Before allocated bytes | After allocated bytes |
+|---|---:|---:|---:|---:|
+| First repeat | 347.090 ms | 27.201 ms | 109,075,344 | 94,920 |
+| Median of 15 repeats | 217.506 ms | 3.010 ms | 109,064,096 | 94,160 |
+
+The fixed-clock response matched byte for byte before and after the cache
+change. The first repeat used 7.84% of baseline wall time and 0.087% of
+baseline allocated bytes. The fixture and optional measurement output are in
+[UsageCockpitEndpointTests](../../backend.Tests/UsageCockpitEndpointTests.cs).
+
+## Batch gate read endpoints (10 December 2026, AGT-4942)
+
+Deploy 80 CPU samples attributed substantial work to batch triage and batch
+gate state. Both routes now reuse parsed gate and ledger records in a shared
+64-entry least-recently-used cache. Gate or ledger writes advance the version
+used by the next request. The routes evaluate claim expiry, pending push age,
+and UTC-day selection at request time. Completed isolation evidence still uses
+the metadata-aware reader from AGT-4943.
+
+The runner had no live storage mount or Docker socket, so the production file
+counts and production-sized latency could not be verified. The synthetic
+fixture uses the same `batch-gates` and `gate-run-ledger` layouts and contains
+two projects, 1,004 gate-store files (673,881 bytes), and 1,000 ledger files
+(647,840 bytes). `OperatorBatchTriageTests.Measure_batch_read_routes` sends
+requests to the authenticated ASP.NET test host and includes response
+serialization in wall time. Timings are from an untraced run. File counts are
+successful read-only file opens recorded in a separate `strace` run.
+
+| Endpoint | First request before → after | Median of 15 repeats before → after | Gate-store file opens per repeat before → after | Ledger file opens per repeat before → after |
+|---|---:|---:|---:|---:|
+| One project’s batch gate state, default history | 148.22 → 56.97 ms | 31.17 → 2.51 ms | 666 → 0 | 1,262 → 0 |
+| Operator batch triage across two projects | 100.04 → 42.59 ms | 75.51 → 3.43 ms | 2,407 → 0 | 2,524 → 0 |
+
+The second request took 4.49 ms for state and 4.37 ms for triage. The slowest
+repeats were 12.37 ms and 7.28 ms, respectively. A cache miss opened 403 gate
+records and 1,000 ledger files for state, and 803 gate records and 2,000 ledger
+files for triage. The response bodies matched the uncached baseline byte for
+byte at the same fixed clock, including on the repeated requests.
+
 ## The finding (1 November 2026)
 
 With `mem_limit: 8g` the API sat at about 6.5 GB and logged nothing for up to
@@ -237,6 +354,100 @@ runtime diagnostic socket and requires no diagnostic executable.
 
 Managed-mode sample counts include some wait and spin frames. Use OS CPU time
 over the same window to measure cores, and use the stacks to attribute work.
+
+## Delivery reconciliation and board integration lookups (AGT-4941)
+
+A local fixture used 1,900 real task folders and a Git checkout. It held
+1,840 Completed cards, 57 in Human Review, and three in Auto Review. All
+had integrated delivery commits. The task index and repository were warm
+for the reconciler timings. The baseline warmed every card through the
+projection before the first pass. The incremental run primed one card and
+measured the projection separately with a fresh service.
+
+| Operation | Baseline wall time | Incremental wall time | Baseline cards computed | Incremental cards computed |
+|---|---:|---:|---:|---:|
+| First reconciler pass | 166.3 ms | 389.3 ms | 1,900 | 1,900 |
+| Unchanged reconciler pass | 184.1 ms | 5.8 ms | 1,900 | 0 |
+| First integration projection lookup | 396.6 ms | 146.2 ms | 1,900 | 1,900 |
+| Unchanged integration projection lookup | 131.5 ms | 4.3 ms | 1,900 | 0 |
+
+The unchanged pass took 1.5% of the incremental run's first pass. The
+projection test checks that all 1,900 integration and merge results are
+reused. The first incremental pass also populated its card caches.
+
+Each completed pass emits one `delivery-chain-reconcile-summary` with
+`scanned`, `recomputed` and `elapsedMs`. The recomputed count records
+fresh delivery facts. It excludes retries of effects already decided from
+those facts. A target ref change invalidates card results that depend on the
+changed repository and branch, including secondary repositories on
+multi-repository cards. If all scanned cards need new facts because their
+target-ref fingerprints changed, the summary includes
+`recomputeReason=target-refs-changed-for-all-cards`.
+
+## Automatic tag scans (AGT-4951)
+
+On 10 December 2026, Deploy 80 (`c003204c1`) showed 1,128, 5,103 and
+3,460 samples in `AutoTagCreationWorker.ScanOnceAsync` across three 10-second
+CPU captures. About 110 cycles over six hours classified zero items and
+deferred 358 to 361 each time. The start-to-start interval was about 172
+seconds, including a 120-second wait.
+
+The local fixture ran the automatic worker against 3,869 real task folders
+including archive, with 7,318-byte prompts, 111 Dossiers, 843 wiki pages and
+358 unchanged items in backoff. It used a warm task index, a fake clock and
+classifier, and three measured cycles after one warm-up cycle. Allocation
+counts are process-wide .NET allocated bytes. The read counts cover direct
+classification capture reads of prompts, Dossier entries and wiki pages.
+The baseline also rebuilt the wiki cache, which performed additional I/O.
+
+| Unchanged automatic cycle | Wall time, median (range) | Allocated bytes, median | Prompt / Dossier / wiki reads |
+|---|---:|---:|---:|
+| Full capture | 5,488.77 ms (4,061.20–6,805.63) | 1,029,781,400 | 3,869 / 111 / 843 |
+| Inventory and file stamps | 35.59 ms (33.61–35.79) | 7,341,312 | 0 / 0 / 0 |
+
+The median fell to 0.65% of baseline. Both versions deferred all 358 items
+and classified none. The automatic worker uses the wiki inventory published
+by the existing watcher and publication paths. Within a running process it
+uses matching content stamps and classification inputs to reuse a verified
+refusal, with a fresh budget check and a route preview for route-specific
+quarantines. The first cycle after restart verifies persisted failures from
+content as needed. The `auto-tag-cycle` line reports `backoff` and
+`quarantined` alongside the total `deferred`.
+
+## Test evidence ancestry (AGT-4950)
+
+On 10 December 2026, two ten-second managed CPU samples on Deploy 80
+attributed 5,676 of 5,837 and 6,528 of 9,988 named samples to
+`TestRunService.BuildLookup`. The live `GET /api/projects/Agent%20Studio/test-runs`
+request took 17.8 seconds and returned zero runs.
+
+`TestRunServiceTests.BuildLookup_ProductionFixture` uses 2,000 distinct card
+anchors near the tip of a 12,000-commit Git history with 2,000 merges. Fifty
+cards have task-scoped build gate evidence. Both variants measured one cold
+`BuildLookup` call using elapsed wall time and managed bytes allocated on the
+calling thread. Fixture setup and evidence serialization were outside the
+measurement. The calls ran on the same host with .NET 10.0.9 and Debug builds.
+
+| Project runs | Before wall time | After wall time | Before allocated bytes | After allocated bytes |
+|---:|---:|---:|---:|---:|
+| 0 | 3,569.475 ms | 168.405 ms | 2,594,628,968 | 65,485,680 |
+| 20 | 4,041.876 ms | 331.459 ms | 2,603,356,392 | 102,129,256 |
+
+With zero runs, the cold call used 4.7% of the baseline wall time and 2.5% of
+the allocated bytes. The field-by-field evidence, including ordered sources,
+matched the baseline for all 2,000 cards in each variant. With zero runs, the
+lookup computed ancestry only for the 50 task-scoped source commits. Both
+variants computed zero additional results after a card state change.
+
+`BuildLookup` walks parent edges for run and task-scoped source commits. It
+computes card-to-run distances by walking child edges from each run and keeps
+only the distances queried by card anchors. The per-commit cache uses least
+recently used eviction with a 160 MiB estimated retention budget across all
+repositories in the service. The estimate charges dictionary capacity and
+each SHA string, including shared strings. The budget fits both measured
+fixtures and bounds retention on larger boards. Card-to-run cache entries
+also depend on the set of run commits, so a change to the set refreshes those
+answers while preserving reusable parent walks.
 
 ## Open points
 

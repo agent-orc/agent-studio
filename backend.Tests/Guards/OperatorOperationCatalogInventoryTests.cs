@@ -39,9 +39,28 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
         { OperatorOperationIds.CardAttention, OperatorTier.T1 },
         { OperatorOperationIds.CardArchive, OperatorTier.T1 },
         { OperatorOperationIds.CardAccept, OperatorTier.T1 },
+        { OperatorOperationIds.CardAcceptance, OperatorTier.T1 },
+        { OperatorOperationIds.CardRoute, OperatorTier.T1 },
+        { OperatorOperationIds.CardExclusive, OperatorTier.T1 },
+        { OperatorOperationIds.CardPromptAppend, OperatorTier.T1 },
+        { OperatorOperationIds.StepRouteSet, OperatorTier.T1 },
+        { OperatorOperationIds.ProviderPreferenceSet, OperatorTier.T1 },
+        { OperatorOperationIds.GoalChange, OperatorTier.T1 },
+        { OperatorOperationIds.GoalDraft, OperatorTier.T1 },
+        { OperatorOperationIds.DesignRuleChange, OperatorTier.T1 },
+        { OperatorOperationIds.DesignReviewUi, OperatorTier.T1 },
         { OperatorOperationIds.AttentionDismiss, OperatorTier.T1 },
         { OperatorOperationIds.OperatorArtifactRetry, OperatorTier.T1 },
         { OperatorOperationIds.OperatorLogAppend, OperatorTier.T1 },
+        { OperatorOperationIds.DossierCreate, OperatorTier.T1 },
+        { OperatorOperationIds.DossierPublish, OperatorTier.T1 },
+        { OperatorOperationIds.DossierSet, OperatorTier.T1 },
+        { OperatorOperationIds.DossierMove, OperatorTier.T1 },
+        { OperatorOperationIds.DossierDecision, OperatorTier.T1 },
+        { OperatorOperationIds.MilestonePropose, OperatorTier.T1 },
+        { OperatorOperationIds.MilestoneDecide, OperatorTier.T1 },
+        { OperatorOperationIds.MilestoneSeen, OperatorTier.T1 },
+        { OperatorOperationIds.MilestoneCourseCorrect, OperatorTier.T1 },
         { OperatorOperationIds.ServiceRestart, OperatorTier.T1 },
         { OperatorOperationIds.HostDrain, OperatorTier.T1 },
         { OperatorOperationIds.HostResume, OperatorTier.T1 },
@@ -51,6 +70,7 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
         { OperatorOperationIds.HostCertificateRevoke, OperatorTier.T1 },
         { OperatorOperationIds.GateRerun, OperatorTier.T1 },
         { OperatorOperationIds.StageDeploy, OperatorTier.T1 },
+        { OperatorOperationIds.DeployRecord, OperatorTier.T1 },
         { OperatorOperationIds.ProductionPromote, OperatorTier.T1 },
         { "project.testing.set", OperatorTier.T2 },
         { OperatorOperationIds.RunnerCapacityTrial, OperatorTier.T2 },
@@ -68,14 +88,16 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
         { OperatorOperationIds.CatalogueChange, OperatorTier.T2 },
         { OperatorOperationIds.DeployBlockerOverride, OperatorTier.T2 },
         { OperatorOperationIds.PostMergeStopLift, OperatorTier.T2 },
-        { OperatorOperationIds.PersonaItemPublish, OperatorTier.T1 },
-        { OperatorOperationIds.PersonaReportPublish, OperatorTier.T1 },
-        { OperatorOperationIds.PersonaProposalDraft, OperatorTier.T1 },
-        { OperatorOperationIds.PersonaDecisionRequest, OperatorTier.T1 },
-        { OperatorOperationIds.PersonaProposalAccept, OperatorTier.T1 },
-        { OperatorOperationIds.PersonaImportanceAdjust, OperatorTier.T1 },
-        { OperatorOperationIds.PersonaBudgetRebalance, OperatorTier.T1 },
-        { OperatorOperationIds.PersonaPause, OperatorTier.T1 },
+        { OperatorOperationIds.CardObject, OperatorTier.T1 },
+        { OperatorOperationIds.TeamMemberChangeRequest, OperatorTier.T2 },
+        { OperatorOperationIds.TeamMemberItemPublish, OperatorTier.T1 },
+        { OperatorOperationIds.TeamMemberReportPublish, OperatorTier.T1 },
+        { OperatorOperationIds.TeamMemberProposalDraft, OperatorTier.T1 },
+        { OperatorOperationIds.TeamMemberDecisionRequest, OperatorTier.T1 },
+        { OperatorOperationIds.TeamMemberProposalAccept, OperatorTier.T1 },
+        { OperatorOperationIds.TeamMemberImportanceAdjust, OperatorTier.T1 },
+        { OperatorOperationIds.TeamMemberBudgetRebalance, OperatorTier.T1 },
+        { OperatorOperationIds.TeamMemberPause, OperatorTier.T1 },
     };
 
     [Fact]
@@ -227,6 +249,20 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
     }
 
     [Fact]
+    public void Design_decisions_catalogue_records_the_paths_trigger_and_outcomes()
+    {
+        var ruleChange = OperatorOperationCatalog.Find(OperatorOperationIds.DesignRuleChange)!.TeamDecision!;
+        Assert.Equal(["docs/quality/design/**"], ruleChange.Paths);
+        Assert.Null(ruleChange.Trigger);
+        Assert.Equal([new("accept"), new("changes-required")], ruleChange.Outcomes);
+
+        var uiReview = OperatorOperationCatalog.Find(OperatorOperationIds.DesignReviewUi)!.TeamDecision!;
+        Assert.Empty(uiReview.Paths);
+        Assert.Equal("visual-review verdict `concerns` citing a DR id", uiReview.Trigger);
+        Assert.Equal([new("accept"), new("changes-required"), new("waive", RequiresRuleIdAndReason: true)], uiReview.Outcomes);
+    }
+
+    [Fact]
     public void Every_t1_operation_has_a_route_or_a_typed_request()
     {
         var routed = OperatorOperationCatalog.Routes.SelectMany(OperatorOperationCatalog.PossibleOperations).ToHashSet(StringComparer.Ordinal);
@@ -234,7 +270,7 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
         var familyRequests = OperatorFamilyCatalog.Families.Select(family => family.OperationId).ToHashSet(StringComparer.Ordinal);
         foreach (var operation in OperatorOperationCatalog.Operations.Where(operation => operation.Tier == OperatorTier.T1))
             Assert.True(routed.Contains(operation.Id) || typed.Contains(operation.Id) || familyRequests.Contains(operation.Id)
-                || OperatorOperationCatalog.ScopedPersonaOperations.Contains(operation.Id), $"T1 '{operation.Id}' has no route or typed operation.");
+                || OperatorOperationCatalog.ScopedTeamMemberOperations.Contains(operation.Id), $"T1 '{operation.Id}' has no route or typed operation.");
     }
 
     /// <summary>

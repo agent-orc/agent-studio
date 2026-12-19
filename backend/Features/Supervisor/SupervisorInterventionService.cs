@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace AgentStudio.Supervisor;
 
 /// <summary>
-/// Backs the four pre-emptive control primitives in <see cref="ISupervisor"/>.
+/// Applies the four pre-emptive supervisor interventions.
 /// Every invocation:
 /// <list type="bullet">
 /// <item>Records a typed <see cref="SupervisorIntervention"/> to

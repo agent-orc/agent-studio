@@ -1,0 +1,100 @@
+<div class="levels" data-testid="access-confirmation-levels">
+  <ul class="levels__legend" aria-label="What each level asks">
+    @for (level of levels; track level) {
+      <li><strong>{{ levelText(level) }}</strong> {{ meanings[level] }}</li>
+    }
+  </ul>
+
+  @if (service.error(); as message) {
+    <div class="levels__notice" role="alert">
+      <p class="access-error" data-testid="access-levels-error">{{ message }}</p>
+      <button type="button" class="btn" (click)="service.load()">Load confirmation levels again</button>
+    </div>
+  }
+  @if (service.state() === 'loading' && !service.levels().length) {
+    <p class="access-hint">Loading confirmation levels…</p>
+  }
+  @if (service.state() === 'ready' && !service.levels().length) {
+    <p class="access-hint" data-testid="access-levels-empty">This Studio lists no operation that asks by level. Update Studio to get the operator catalogue, then reload this page.</p>
+  }
+
+  @for (group of groups(); track group.key) {
+    <section class="levels__group" [attr.data-testid]="'access-levels-group-' + group.key" [attr.aria-label]="group.title">
+      <h4>{{ group.title }}</h4>
+      <ul class="levels__rows">
+        @for (view of group.rows; track view.operation) {
+          <li class="levels__row" [attr.data-testid]="'access-level-row-' + view.operation" [attr.data-changed]="changed(view) ? 'true' : null">
+            <div class="levels__text">
+              <strong>{{ label(view) }}</strong>
+              <span class="access-hint">{{ explanation(view) }}</span>
+              <span class="levels__meta access-numeric" [attr.data-testid]="'access-level-meta-' + view.operation">
+                <span class="levels__default" [attr.data-testid]="'access-level-default-' + view.operation">Default: {{ levelText(view.defaultLevel) }}</span>
+                @if (view.changedAt) {
+                  · Changed by {{ person(view.changedBy) }}, {{ time(view.changedAt) }}
+                } @else {
+                  · Never changed
+                }
+              </span>
+              @if (fixed(view); as reason) {
+                <span class="access-hint" [attr.data-testid]="'access-level-reason-' + view.operation">{{ reason }}</span>
+              } @else if (floorReason(view); as reason) {
+                <span class="access-hint" [attr.data-testid]="'access-level-reason-' + view.operation">{{ reason }}</span>
+              }
+              @if (view.refusedToOperatorSessions) {
+                <span class="access-hint">Operator sessions are always refused this; the level applies to API tokens.</span>
+              }
+            </div>
+            <app-segmented-control [options]="options(view)" [value]="current(view)" [ariaLabel]="'Confirmation level: ' + label(view)"
+                                   [disabled]="service.saving()" (valueChange)="choose(view, $event)" />
+          </li>
+        }
+      </ul>
+    </section>
+  }
+
+  @if (service.levels().length) {
+    <div class="levels__save" data-testid="access-levels-save-bar">
+      @if (changes().length) {
+        <p class="levels__count access-numeric" data-testid="access-levels-pending">{{ changes().length }} unsaved {{ changes().length === 1 ? 'change' : 'changes' }}</p>
+        <label class="access-field levels__note">Note for the audit (optional)
+          <input data-testid="access-levels-note" maxlength="500" [disabled]="service.saving()" [value]="note()" (input)="note.set($any($event.target).value)" />
+        </label>
+        <div class="access-form__actions">
+          @if (!confirming()) {
+            <button type="button" class="btn btn--primary" data-testid="access-levels-save" (click)="confirming.set(true)">Save {{ changes().length }} {{ changes().length === 1 ? 'change' : 'changes' }}</button>
+          } @else {
+            <button type="button" class="btn" data-testid="access-levels-cancel" [disabled]="service.saving()" (click)="confirming.set(false)">Not now</button>
+          }
+          <button type="button" class="btn" data-testid="access-levels-discard" [disabled]="service.saving()" (click)="discard()">Discard changes</button>
+          @if (service.saving()) { <span class="access-hint">Saving. The switches wait until Studio answers.</span> }
+        </div>
+        @if (confirming()) {
+          <div class="levels__confirm" data-testid="access-levels-confirm">
+            <p>Confirm {{ changes().length === 1 ? 'this change' : 'these ' + changes().length + ' changes' }} with your second factor. One verification saves them all.</p>
+            <app-owner-step-up inputTestId="access-levels-code" codeLabel="Verify and save" acceptedText="Verified. Saving the levels…"
+                               [disabled]="service.saving()" (verified)="save()" />
+          </div>
+        }
+        @if (service.saveError(); as message) { <p class="access-error" role="alert" data-testid="access-levels-save-error">{{ message }}</p> }
+      } @else {
+        <p class="access-hint" data-testid="access-levels-idle">Change a switch to set a level. Saving asks for your second factor once for all changes.</p>
+      }
+      @if (savedCount()) {
+        <p class="access-hint" role="status" data-testid="access-levels-saved">Saved {{ savedCount() }} {{ savedCount() === 1 ? 'change' : 'changes' }}. Each one is in the audit with the level before and after.</p>
+      }
+    </div>
+
+    <section class="levels__group" aria-label="Recent changes">
+      <h4>Recent changes</h4>
+      @if (recent().length) {
+        <ul class="levels__history" data-testid="access-levels-history">
+          @for (view of recent(); track view.operation) {
+            <li class="access-numeric">{{ time(view.changedAt) }}: {{ person(view.changedBy) }} set {{ label(view) }} to {{ levelText(view.level) }}</li>
+          }
+        </ul>
+      } @else {
+        <p class="access-hint" data-testid="access-levels-history-empty">No level has been changed yet. Every operation runs at its default until you change it here.</p>
+      }
+    </section>
+  }
+</div>

@@ -38,11 +38,10 @@ const legacy = {
 
 async function openHistory(page: Page) {
   await page.goto('/#/decision-desk', { waitUntil: 'domcontentloaded' });
-  await expect(page.getByRole('heading', { name: 'Decision Desk' })).toBeVisible();
-  await page.getByText('Answered', { exact: true }).click();
+  await page.getByTestId('studio-view-tab-log').click();
 }
 
-test('Answered reloads scoped decisions and opens the attached Magazine revision', async ({ context, page }) => {
+test('Decision log reloads scoped decisions and opens the attached Magazine revision', async ({ context, page }) => {
   let published = false;
   let articleReadable = true;
   const articleRequests: string[] = [];
@@ -59,7 +58,7 @@ test('Answered reloads scoped decisions and opens the attached Magazine revision
     ].filter(row => row.cursor > after).slice(0, 2);
     return route.fulfill({ json: { entries: rows, cursor: rows.at(-1)?.cursor ?? after } });
   });
-  const author = { principal: OPERATOR, persona: null };
+  const author = { principal: OPERATOR, teamMember: null };
   await context.route('**/api/magazine/installation/review-decisions*', route => {
     const revision = new URL(route.request().url()).searchParams.get('revision');
     articleRequests.push(revision ?? '');
@@ -100,7 +99,6 @@ test('Answered reloads scoped decisions and opens the attached Magazine revision
 
   published = true;
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.getByText('Answered', { exact: true }).click();
   await expect(rows).toHaveCount(3);
   await expect(human.getByRole('link', { name: /Magazine/ })).toHaveAttribute('href', ARTICLE_HREF);
   const citation = operator.getByRole('link', { name: /Magazine/ });

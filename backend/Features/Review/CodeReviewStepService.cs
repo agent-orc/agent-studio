@@ -338,7 +338,7 @@ public sealed class CodeReviewStepService
                 ? "No results/ inventory available."
                 : request.ResultsInventory,
             ["card_mode"] = string.IsNullOrWhiteSpace(request.CardMode)
-                ? AgentStudio.Runner.ReviewCardMode.Describe(null)
+                ? AgentStudio.Review.ReviewCardMode.Describe(null)
                 : request.CardMode,
         };
         var template = request.Mode == CodeReviewMode.Grade ? GradePromptTemplate : PromptTemplate;
@@ -367,7 +367,7 @@ public sealed class CodeReviewStepService
     private static string BuildInlineFallbackPrompt(CodeReviewStepRequest request)
     {
         var cardMode = string.IsNullOrWhiteSpace(request.CardMode)
-            ? AgentStudio.Runner.ReviewCardMode.Describe(null)
+            ? AgentStudio.Review.ReviewCardMode.Describe(null)
             : request.CardMode;
         var resultsInventory = string.IsNullOrWhiteSpace(request.ResultsInventory)
             ? "No results/ inventory available."

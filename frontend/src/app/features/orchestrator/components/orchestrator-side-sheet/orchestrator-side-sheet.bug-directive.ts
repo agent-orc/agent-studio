@@ -5,6 +5,8 @@ import type { TaskService } from '../../../../services/task.service';
 interface BugDirectiveInput {
   text: string;
   project: string;
+  /** Chat context the directive runs in; the card is created in its project. */
+  contextKey: string;
   watchPaths: readonly WatchPathEntry[];
   jobService: TaskService;
   appendUser: (id: string, timestamp: string, text: string) => void;
@@ -12,7 +14,12 @@ interface BugDirectiveInput {
   addTarget: (eventId: string, jobId: string, watchPath: string) => void;
 }
 
-/** Lazy `/bug` workflow so task-creation code does not inflate the app entry bundle. */
+/**
+ * Lazy `/bug` workflow so task-creation code does not inflate the app entry
+ * bundle. Since CH-7 the card is created through the chat action route, the
+ * same execution path as an approved `card.create` proposal, so chat has one
+ * card-creation path.
+ */
 export function handleBugDirective(input: BugDirectiveInput): void {
   const description = input.text.replace(/^\/bug\s*/, '').trim();
   const now = Date.now();
@@ -46,18 +53,21 @@ export function handleBugDirective(input: BugDirectiveInput): void {
   const tags = parseBugHashtags(description);
   const firstLine = description.split('\n')[0].trim();
   const title = firstLine.length > 80 ? firstLine.slice(0, 77) + '...' : firstLine;
-  input.jobService.createJob({
-    title,
-    agent: 'claude',
-    watchPath,
-    promptMarkdown: `${description}\n\n---\n\nReported via /bug from project chat`,
-    targetState: '0-backlog',
-    taskType: 'bug',
-    tags: tags.length > 0 ? tags : undefined
+  input.jobService.runChatDirectiveAction(input.contextKey, {
+    kind: 'card.create',
+    args: {
+      title,
+      prompt: description,
+      lane: '0-backlog',
+      taskType: 'bug',
+      ...(tags.length > 0 ? { tags } : {}),
+    },
+    rationale: 'Reported via /bug from project chat',
   }).subscribe({
     next: response => {
-      const eventId = `bug-ok:${response.id}`;
-      input.addTarget(eventId, response.id, watchPath);
+      const jobId = response.proposal?.resultId ?? '';
+      const eventId = `bug-ok:${jobId}`;
+      input.addTarget(eventId, jobId, watchPath);
       const tagSuffix = tags.length > 0
         ? `\n\nTags: ${tags.map(tag => '`' + tag + '`').join(' ')}`
         : '';
@@ -69,7 +79,7 @@ export function handleBugDirective(input: BugDirectiveInput): void {
         detail:
           `**Lane:** \`0-backlog\`  \n` +
           `**Task type:** \`bug\`  \n` +
-          `**Job ID:** \`${response.id}\`${tagSuffix}\n\n` +
+          `**Job ID:** \`${response.proposal?.resultKey ?? jobId}\`${tagSuffix}\n\n` +
           'The new task is in triage. Open the detail panel to refine the prompt before promoting it to `2-ready`.',
         actionLabel: 'Open task'
       });

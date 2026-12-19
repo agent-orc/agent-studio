@@ -10,6 +10,7 @@ import { ExplorerWorkbenchListComponent } from './explorer-workbench-list.compon
 import { ServerCheckoutStore } from '../../../server-checkout';
 import { urlProject } from '../../../server-checkout/testing/server-checkout.fixtures';
 import type { RegistryProjectSummary } from '../../../../models/task.model';
+import { serverDocumentState } from '../../../../models/testing/document-lifecycle.fixtures';
 
 const checkoutProject = signal<RegistryProjectSummary | null>(null);
 
@@ -34,6 +35,7 @@ function item(
     sourceTaskKeys: [],
     relatedTaskKeys: [],
     pattern: 'concept',
+    ...serverDocumentState(status),
     ...overrides,
   };
 }
@@ -120,7 +122,7 @@ describe('ExplorerWorkbenchListComponent', () => {
     expect(root.querySelector('[data-testid="studio-explorer-workbench-group-Demo-needs-decision"]')?.textContent)
       .toContain('Needs a decision');
     expect(root.querySelector('[data-testid="studio-explorer-workbench-group-Demo-in-implementation"]')?.textContent)
-      .toContain('In implementation');
+      .toContain('Draft and in delivery');
     expect(root.querySelector('[data-testid="studio-explorer-workbench-Demo-pending"]')).not.toBeNull();
     expect(root.querySelector('[data-testid="studio-explorer-workbench-Demo-active"]')).not.toBeNull();
     const pending = root.querySelector<HTMLElement>('[data-testid="studio-explorer-workbench-Demo-pending"]');
@@ -235,7 +237,7 @@ describe('ExplorerWorkbenchListComponent', () => {
     expect(styleGuide.textContent).toContain('Style Guide');
     expect(styleGuide.textContent).not.toContain('AGT-W20');
     expect(component.navTooltip(guide)).toContain(
-      'Admin Surface Design Guideline\nAGT-W20\nconcept pattern, Decision pending, updated',
+      'Admin Surface Design Guideline\nAGT-W20\nconcept pattern, Proposed, updated',
     );
     expect(styleGuide.getAttribute('aria-current')).toBe('page');
     expect(root.querySelector('[data-testid="studio-explorer-workbench-Demo-admin-design-guideline"]'))

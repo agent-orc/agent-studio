@@ -1,15 +1,18 @@
 # Roll out CLI versions across execution hosts
 
-The Task Server release targets Codex **0.172.0** and Claude Code **2.1.332**.
+The Task Server release targets Codex **0.177.4** and Claude Code **2.1.332**.
 The operator owns the rollout. The GPT-6.1 and GPT-6.2 Codex model floor
-remains 0.166.0, the earliest verified release for those models.
+remains 0.166.0, the earliest verified release for those models. GPT-6.3 Astra
+needs Codex 0.177.1 or later; hosts below that floor advertise it as
+unavailable.
 
 ## Stage and drain
 
 1. Stage a reviewed release and build the candidate images. Inventory runner-01
    Coding and Review, KORI `kori-review`, `kori-review-2`, `kori-review-3`, the
    API container, and other runner or work images in use. For each capture
-   versions, launcher paths, and image digests as applicable.
+   versions, launcher paths, and image digests as applicable. Include
+   Antigravity CLI (agy) on the distributed runner, work and KORI review images.
 2. Run the [verification steps](#verify-and-resume) on staging before production
    promotion. Repeat the detached Codex wait measurement when the Codex version
    changes. [CLI domain map](../system/domains/cli.md#waiting-for-commands-in-detached-codex-coding-runs)
@@ -21,8 +24,10 @@ remains 0.166.0, the earliest verified release for those models.
 
 ## Update existing Linux hosts
 
-For a previous release, the operator installs the current helper and exact
-sudoers policy from a reviewed, root-owned release directory:
+For a previous release, the operator installs the current helper, exact
+sudoers policy, the [agy release pin](../../deploy/agy/agy-release.json), and
+Coding and Review systemd drop-ins from a reviewed, root-owned release
+directory:
 
 ```bash
 bash scripts/upgrade-agent-runner-deploy.sh --apply
@@ -30,40 +35,124 @@ sudo -l -U agent
 ```
 
 The bootstrap validates the policy with `visudo`, backs up replaced files in
-`/var/backups/agent-runner-deploy/`, and shares the promotion lock. It leaves
-services running. The networked deploy packages the helper and policy in its
-`agent_host` archive. Review and extract it into the root-owned release
-directory before bootstrapping the policy.
+`/var/backups/agent-runner-deploy/`, and shares the promotion lock. The
+networked deploy includes these assets in its `agent_host` archive. Review
+and extract it into the root-owned release directory before bootstrapping.
+On a Linux x86-64 host, onboarding runs the helper's root-only
+`--install-agy <runtime-user>` operation with the user that will run the
+service. The operation reads the installed pin, probes the staged binary as
+that user, and switches the agy launcher before onboarding activates the unit.
+Onboarding writes `AGY_CLI_DISABLE_AUTO_UPDATE=true` into the runner unit.
+Existing hosts take the same setting from the drop-ins when the agy update
+reloads systemd and restarts Coding and Review.
 
-Use **Update CLIs** on the physical host row. The host-owned action closes
-Coding and Review admission, waits for active slots to finish, stages the
-packages, and probes versions, authentication, and models as the runtime user.
-After those checks, it switches the launchers and restarts the services. The
-operator can use the exact helper command as the documented [root SSH
-fallback](remote-hosts.md#cli-versions-and-updates) after draining both
-roles and verifying zero active slots:
+Use **Update CLIs** on the physical host row after the runner has been
+updated to report native agy inventory. A reported agy version below
+`TaskServer:AgyCliTargetVersion` appears as **Update due**. The update request
+records the optional `agyTargetVersion` for hosts that advertise
+`toolchain:agy`. The runner reads that saved target, passes it to the helper,
+and checks the requested versions after restart before reporting success.
+Existing requests and hosts without this inventory continue to use the
+two-package update.
+
+The action closes Coding and Review admission, waits for active slots to
+finish, and stages the packages. Codex and Claude keep their version,
+authentication, and model probes. agy uses `--version` as the runtime user.
+After the checks, the helper switches the launchers and restarts the services.
+For the [root SSH fallback](remote-hosts.md#cli-versions-and-updates), drain
+both roles and verify zero active slots before running:
 
 ```bash
-sudo /usr/local/sbin/agent-runner-deploy update-clis 0.172.0 2.1.332
+sudo /usr/local/sbin/agent-runner-deploy update-clis 0.177.4 2.1.332 agy=1.5.30
 ```
 
-The helper adopts existing symlinks in `/usr/bin` and `/usr/local/bin`,
-including the historical `/opt/agent-cli/releases/codex-0.166.0/` launcher.
-It refuses regular wrapper files. If a running Review daemon lacks the
+The optional third argument must use `agy=<version>` and match the installed
+pin. The helper verifies the tarball's SHA-512 before extraction, stages it
+under `/opt/agent-cli/releases/agy-<version>/`, and points
+`/usr/local/bin/agy` at that release after the version probe. Omit the
+argument to leave agy untouched. The helper adopts existing symlinks in
+`/usr/bin` and `/usr/local/bin`, including the historical Codex emergency
+launcher. It refuses regular wrapper files and restores the previous
+launcher links if activation fails. If a running Review daemon lacks the
 restart guard, upgrade the runner after the drain, then retry the CLI update.
-Keep the guard in effect throughout the rollout.
 
 ## Replace images
 
 The [networked deploy](setup/networked-deploy.md) generates the KORI review
-Dockerfile. It installs both pinned packages on the digest-pinned base and
-checks their exact version output. The generated recipe participates in the
-plan digest. Replace each drained review identity with the returned immutable
-image digest, preserving its mounts, secrets, and identity.
+Dockerfile. It installs the pinned Codex and Claude packages and the
+checksum-verified agy tarball on the digest-pinned base, then checks their
+exact version output. The generated recipe participates in the plan digest.
+Replace each drained review identity with the returned immutable image digest,
+preserving its mounts, secrets, and identity.
 
 Rebuild the API and distributed runner images from their Dockerfiles. Publish
 the work image and promote its digest through the work-container image manifest.
 Existing per-attempt containers keep their original digest until they finish.
+
+## Antigravity release pin
+
+The [agy release pin](../../deploy/agy/agy-release.json) records Google's
+`version` and `buildId`, plus the versioned tarball `url` and hex `sha512` and `sha256`
+under `linux_amd64` (glibc) and `linux_amd64_musl` (musl). The runner, work and
+KORI review image builds select the archive for the base image's libc, verify
+its SHA-512 before extraction, and check `agy --version` against the pin.
+The optional `AGY_CLI_VERSION` build argument must match the pin when set.
+All three images set `AGY_CLI_DISABLE_AUTO_UPDATE=true`.
+
+Run these commands from the repository root on Linux with Bash, curl, jq,
+and SHA-512 and SHA-256 utilities:
+
+```bash
+scripts/agy-release-pin.sh --resolve
+scripts/agy-release-pin.sh --verify
+```
+
+`--resolve` refreshes the pin from Google's two Linux x64 manifests. It
+replaces the file after both manifests describe the same release and build,
+at version 1.5.30 or later, and both downloads match Google's SHA-512 values.
+It computes SHA-256 from the verified archives. `--verify` downloads both
+pinned archives, checks SHA-512 and any recorded SHA-256, and exits nonzero
+on download or checksum failure. To check a candidate pin, pass its path as
+the optional argument to `--verify`.
+
+For a direct probe on an x64 Linux host, run:
+
+```bash
+scripts/agy-linux-probe.sh --host
+```
+
+The host probe detects the host's libc, verifies the matching archive, and
+runs agy from a temporary directory with an empty home and a cleared
+environment. It uses the host network. Leave the sign-in prompt unattended
+so agy can reach its own timeout. The report omits the generated sign-in URL.
+
+On a Docker-capable host, tag the candidate runner and work images and set
+`review_image` to the immutable KORI candidate reference returned by
+`review_build`. Run the probe against each built image:
+
+```bash
+(
+    set -e
+    : "${review_image:?Set the KORI candidate image reference}"
+    docker build -f runner/Dockerfile -t agy-runner:candidate .
+    docker build -f deploy/work-container/Dockerfile -t agy-work:candidate .
+    for image in agy-runner:candidate agy-work:candidate "$review_image"; do
+        docker run --rm --network none --entrypoint /bin/sh "$image" \
+            -ec 'test "$AGY_CLI_DISABLE_AUTO_UPDATE" = true && agy --version'
+        scripts/agy-linux-probe.sh "$image"
+    done
+)
+```
+
+Compare each installed binary's version with the release pin. The probe
+detects the image's libc, verifies the matching
+archive on the host, then streams it into a disposable Linux x64 container.
+It runs agy with an empty home, loopback-only networking, and
+`AGY_CLI_DISABLE_AUTO_UPDATE=true`. The output records the observed version,
+the required print-mode flags, the exit code and stderr of an unauthenticated
+`agy -p ok`, and the updater lock state. A version mismatch, missing flag,
+unexpected authentication result, updater lock, or binary change makes the
+probe exit nonzero.
 
 ## Verify and resume
 
@@ -75,7 +164,7 @@ codex --version
 claude --version
 ```
 
-Expect `codex-cli 0.172.0` and `2.1.332 (Claude Code)`. Record version,
+Expect `codex-cli 0.177.4` and `2.1.332 (Claude Code)`. Record version,
 resolved path, image digest where applicable, and identity. Check
 authentication and catalog visibility as the same runtime user.
 

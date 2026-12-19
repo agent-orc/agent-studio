@@ -3,7 +3,10 @@ using AgentStudio.Tasks;
 
 namespace AgentStudio.Runner;
 
-public enum RemoteReviewContinuationKind { FindingRound, BudgetEscalation, PlanMergeRound }
+public enum RemoteReviewContinuationKind
+{
+    FindingRound, BudgetEscalation, PlanMergeRound, DiagnosisFixRound, DiagnosisEscalation,
+}
 
 /// <summary>A settled report's durable lane and prompt decision.</summary>
 /// <param name="Base">
@@ -81,14 +84,17 @@ public static class RemoteReviewContinuationProjection
         {
             if (!ownsReviewReport()) return false;
             task = scanner.FindJob(task.Id, task.WatchPath) ?? task;
-            var isReadyRound = continuation.Kind is RemoteReviewContinuationKind.FindingRound
+            var isDiagnosisFix = continuation.Kind == RemoteReviewContinuationKind.DiagnosisFixRound;
+            var isDiagnosisRepeat = isDiagnosisFix || continuation.Kind == RemoteReviewContinuationKind.DiagnosisEscalation;
+            var isReadyRound = isDiagnosisFix || continuation.Kind is RemoteReviewContinuationKind.FindingRound
                 or RemoteReviewContinuationKind.PlanMergeRound;
             var isPlanMerge = continuation.Kind == RemoteReviewContinuationKind.PlanMergeRound;
             var target = isReadyRound
                 ? TaskStates.Ready : TaskStates.Escalated;
             ReviewPlanSkewReservation? skewReservation = null;
             string? repairKey = null;
-            var cause = isPlanMerge ? "review-plan-skew"
+            var cause = isDiagnosisRepeat ? "review-diagnosis-repeat"
+                : isPlanMerge ? "review-plan-skew"
                 : isReadyRound ? "multi-aspect-block" : "card-round-budget";
             var moveKey = $"continuation:{entry.IdempotencyKey}";
             // A settled review stays the card's current attempt until the next
@@ -120,13 +126,16 @@ public static class RemoteReviewContinuationProjection
                 // Ready without it and no claim can start the round elsewhere.
                 if (fixRoundBase is not null && !ContinuationBaseStore.Save(task.FolderPath, fixRoundBase))
                     return false;
-                if (isReadyRound && !isPlanMerge)
+                if (isDiagnosisFix)
+                    WriteRoundPrompt(task.FolderPath, entry.AttemptId, continuation.FollowUp, isPlanMerge: false);
+                else if (isReadyRound && !isPlanMerge)
                     PrepareFindingRound(task, entry.AttemptId, continuation.FollowUp, continuation.BlockingAspects,
                         entry.Report, continuation.MaximumConcernRounds, logger);
                 var move = await transitions.MoveAsync(
                     task.Id, target, task.WatchPath, ct,
                     cause: $"remote-review-continuation:{entry.AttemptId}",
-                    reason: isPlanMerge && !isReadyRound
+                    reason: isDiagnosisRepeat ? continuation.FollowUp
+                        : isPlanMerge && !isReadyRound
                         ? HumanReviewEscalation.FormatReason("machine-blocker-quarantine",
                             $"Review plan skew allowance spent "
                             + $"({continuation.Budget.Used} of {continuation.Budget.Allowed}). Repair: {repairKey}. "
@@ -176,8 +185,8 @@ public static class RemoteReviewContinuationProjection
             if (isReadyRound)
             {
                 TaskJsonFile.UpdateOrder(task.FolderPath, 0, logger);
-                if (isPlanMerge)
-                    WriteRoundPrompt(task.FolderPath, entry.AttemptId, continuation.FollowUp, isPlanMerge: true);
+                if (isPlanMerge || isDiagnosisFix)
+                    WriteRoundPrompt(task.FolderPath, entry.AttemptId, continuation.FollowUp, isPlanMerge);
                 else if (step != RemoteReviewContinuationStep.Move)
                     PrepareFindingRound(task, entry.AttemptId, continuation.FollowUp, continuation.BlockingAspects,
                         entry.Report, continuation.MaximumConcernRounds, logger);
@@ -195,7 +204,8 @@ public static class RemoteReviewContinuationProjection
                 isReadyRound
                     ? TimelineEventKinds.QualityLoopReopened : TimelineEventKinds.OrchestratorEscalated,
                 TimelineActors.QualityLoop,
-                isReadyRound
+                isDiagnosisRepeat ? continuation.FollowUp
+                : isReadyRound
                     ? isPlanMerge ? entry.Report.Summary
                         ?? "The delivery predates the review plan; merge round sent."
                         : $"Blocking findings from review {entry.AttemptId} reopened the card."
@@ -218,7 +228,7 @@ public static class RemoteReviewContinuationProjection
             AgentStudio.TaskServer.Contracts.ReviewFindingRoundPrompt.RoutedFindingIds(followUp));
     }
 
-    private static void WriteRoundPrompt(string folder, string attemptId, string followUp, bool isPlanMerge)
+    internal static void WriteRoundPrompt(string folder, string attemptId, string followUp, bool isPlanMerge)
     {
         var history = Path.Combine(folder, "orchestrator-follow-up-history");
         Directory.CreateDirectory(history);
@@ -262,25 +272,33 @@ public static class RemoteReviewContinuationProjection
         var repair = scanner.FindJob(id, source.WatchPath);
         if (repair is null)
         {
-            var created = mutations.CreateJob(new AgentStudio.Shared.CreateTaskRequest
+            var repairSource = source.Key ?? source.Id;
+            var brief = new AgentStudio.Tasks.CardBrief(
+                Summary: $"Review {entry.AttemptId} of {repairSource} spent the shared automatic allowance for review plan changes "
+                    + $"({reservation.Budget.Used} of {reservation.Budget.Allowed}). "
+                    + "This card repairs the verification configuration or preparation inputs so the review plan is stable again. "
+                    + $"The delivery of {repairSource} is preserved and is not accepted without verification.",
+                Goal: $"Restore a stable, runnable review plan for {repairSource}.",
+                Why: $"Source: {repairSource}.\n"
+                    + $"Review: {entry.AttemptId}. Plan commit: {reservation.PlanCommitSha ?? "unavailable"}.\n"
+                    + $"Immutable delivery: `{entry.Continuation?.Base?.Ref}` at `{reservation.DeliverySha}`.\n\n"
+                    + $"The shared automatic allowance is spent ({reservation.Budget.Used} of {reservation.Budget.Allowed}).\n\n"
+                    + entry.Report.Summary,
+                Do: "Diagnose target plan churn and repair the verification configuration or preparation inputs. "
+                    + "Use the platform-assigned base. Git and workspace mutations remain platform-owned. "
+                    + "Preserve the source delivery and its attempt fences.",
+                NotInThisCard: "Accepting the source without verification, or opening another merge round.",
+                Acceptance: "- The review plan of the source is stable and runnable.\n- The source delivery and its attempt fences are unchanged.");
+            var created = mutations.CreateJob(brief.Apply(new AgentStudio.Shared.CreateTaskRequest
             {
                 Id = id,
-                Title = $"Repair review plan configuration for {source.Key ?? source.Id}",
+                Title = $"Repair review plan configuration for {repairSource}",
                 WatchPath = source.WatchPath,
                 TargetState = TaskStates.Ready,
                 Agent = source.Agent, CliType = source.CliType, Model = source.Model,
                 ThinkingLevel = source.ThinkingLevel, OwnerClientId = source.OwnerClientId,
                 TaskType = TaskTypes.Bug, CreationSource = "review-plan-skew-repair", CreatedBy = "pipeline",
-                PromptMarkdown = $"# Repair review plan configuration\n\nSource: {source.Key ?? source.Id}.\n"
-                    + $"Review: {entry.AttemptId}. Plan commit: {reservation.PlanCommitSha ?? "unavailable"}.\n"
-                    + $"Immutable delivery: `{entry.Continuation?.Base?.Ref}` at `{reservation.DeliverySha}`.\n\n"
-                    + $"The shared automatic allowance is spent ({reservation.Budget.Used} of {reservation.Budget.Allowed}). "
-                    + "Diagnose target plan churn and repair the verification configuration or preparation inputs. "
-                    + "Use the platform-assigned base. Git and workspace mutations remain platform-owned. "
-                    + "Preserve the source delivery and its attempt fences. Restore a stable, runnable review plan; "
-                    + "do not accept the source without verification or open another merge round.\n\n"
-                    + entry.Report.Summary,
-            });
+            }));
             repair = scanner.FindJob(created ?? id, source.WatchPath);
         }
         if (repair is null) return null;

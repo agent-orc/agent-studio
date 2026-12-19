@@ -31,9 +31,7 @@ test.describe('Orchestrator side sheet position', () => {
     const toggle = page.getByTestId('orch-side-sheet-toggle');
     await expect(toggle).toBeVisible({ timeout: 10_000 });
 
-    // Studio shell hosts the board (Cycle 9 redesign). The legacy
-    // `kanban-dashboard` testid still hangs on the board <main> when the
-    // active tab is the board, but the load-bearing assertion is the
+    // The studio shell hosts the board. The load-bearing assertion is the
     // studio-shell box: a wide non-zero box behind the open chat panel
     // proves the chat does not overlay the workspace.
     const board = page.locator('app-studio-shell');
@@ -146,7 +144,7 @@ test.describe('Orchestrator side sheet position', () => {
     await page.waitForLoadState('domcontentloaded');
     await page.waitForTimeout(400);
 
-    const editor = page.locator('app-studio-shell .studio-editor');
+    const editor = page.locator('app-studio-shell .studio-main');
     const editorWidthClosed = (await editor.boundingBox())!.width;
 
     const toggle = page.getByTestId('orch-side-sheet-toggle');
@@ -161,7 +159,7 @@ test.describe('Orchestrator side sheet position', () => {
       const orchHost = document.querySelector('app-orchestrator-side-sheet') as HTMLElement | null;
       const inner = document.querySelector('[data-testid="orch-side-sheet"]') as HTMLElement | null;
       const studio = document.querySelector('app-studio-shell') as HTMLElement | null;
-      const editor = document.querySelector('app-studio-shell .studio-editor') as HTMLElement | null;
+      const editor = document.querySelector('app-studio-shell .studio-main') as HTMLElement | null;
       function box(el: HTMLElement | null) {
         if (!el) return null;
         const r = el.getBoundingClientRect();
@@ -283,11 +281,11 @@ test.describe('Orchestrator side sheet position', () => {
    * right edge of the editor — visually it looked like the orchestrator
    * was painting over the editor.
    *
-   * The fix: grid uses `minmax(0, sidebarWidth)px` for the sidebar track
-   * and `min-width: 0` on `.studio-sidebar`, so the sidebar shrinks under
-   * pressure while the user-chosen width remains the *cap*. This test
-   * pins it: the editor's right edge stays inside the studio-shell box
-   * when the sheet opens on a 1280 px viewport.
+   * The Increment 3 shell (AGT-5019) keeps the main column as a
+   * `minmax(0, 1fr)` grid track beside the 212 px sidebar, so the view
+   * shrinks under pressure. This test pins it: the main column's right
+   * edge stays inside the studio-shell box when the sheet opens on a
+   * 1280 px viewport.
    */
   test('push contract holds on a 1280 px viewport (no editor clip)', async ({ page, devBackend: _ }) => {
     await page.setViewportSize({ width: 1280, height: 720 });
@@ -309,7 +307,7 @@ test.describe('Orchestrator side sheet position', () => {
       }
       return {
         studio: box(document.querySelector('app-studio-shell')),
-        editor: box(document.querySelector('app-studio-shell .studio-editor')),
+        editor: box(document.querySelector('app-studio-shell .studio-main')),
         orchHost: box(document.querySelector('app-orchestrator-side-sheet')),
         vw: window.innerWidth,
       };
@@ -322,7 +320,7 @@ test.describe('Orchestrator side sheet position', () => {
     // editor right behind the chat panel.
     expect(geometry.editor!.right).toBeLessThanOrEqual(geometry.orchHost!.x + 1);
     // The orchestrator must stay inside the studio-shell box (it's a
-    // projected child of `.studio-body`, not a sibling), and studio
+    // projected child of the `.studio` grid, not a sibling), and studio
     // itself must span the full viewport so the titlebar and statusbar
     // remain end-to-end.
     expect(geometry.orchHost!.right).toBeLessThanOrEqual(geometry.studio!.right + 1);

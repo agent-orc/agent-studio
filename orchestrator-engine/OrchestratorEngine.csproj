@@ -16,7 +16,6 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="..\contracts\TaskServer.Contracts\TaskServer.Contracts.csproj" />
     <ProjectReference Include="..\cli-hosting\AgentStudio.CliHosting.csproj" />
-    <Compile Include="../cli-hosting/HostSources/ModelInvocationOutbox.cs" Link="ModelCalls/ModelInvocationOutbox.cs" />
   </ItemGroup>
 
   <ItemGroup>

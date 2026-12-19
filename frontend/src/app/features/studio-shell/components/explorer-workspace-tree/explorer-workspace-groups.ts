@@ -4,6 +4,7 @@ import type {
   RegistryWorkspaceListItem,
 } from '../../../../models/task.model';
 import type { ExplorerLaneCounts } from '../../studio-shell.project-rows';
+import { normalizeStorage } from '../../studio-shell.utils';
 
 /** Flat project row as computed by the shell (`ProjectSidebarRow`). */
 export interface ExplorerProjectRow {
@@ -36,11 +37,6 @@ export interface ExplorerWorkspaceGroup {
 function folderTail(path: string): string {
   const parts = path.split(/[\\/]+/).filter(Boolean);
   return parts.length ? parts[parts.length - 1] : path;
-}
-
-/** Canonical storage path used for the rename-stable registry join. */
-function normalizeStorage(path: string): string {
-  return path.replace(/[\\/]+/g, '/').replace(/\/+$/, '').toLowerCase();
 }
 
 function projectNode(

@@ -74,7 +74,7 @@ describe('lane presentation', () => {
       expect(laneDocTopic('2-ready-intake')).toBe('lane-2-ready');
     });
 
-    it('folds the legacy 4-review key onto Post Processing', () => {
+    it('folds the legacy 4-review key onto Auto review', () => {
       expect(laneName('4-review')).toBe(laneName(TaskState.AutoReview));
       expect(laneTone('4-review')).toBe(laneTone(TaskState.AutoReview));
     });

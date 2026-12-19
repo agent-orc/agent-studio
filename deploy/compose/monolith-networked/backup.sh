@@ -131,20 +131,28 @@ trap cleanup EXIT
 name="studio-backup-${domain:-studio}-$(date -u +%Y%m%dT%H%M%SZ).tar.gz.age"
 archive="$work/$name"
 
+api_container="$(docker compose ps --status running -q api)"
+if [ -n "$api_container" ]; then
+  image="$(docker inspect --format '{{.Image}}' "$api_container")"
+else
+  image="$(docker compose config --format json | python3 -c 'import json, sys; print(json.load(sys.stdin)["services"]["api"]["image"])')"
+fi
+docker image inspect "$image" >/dev/null || fail "Stage the API helper image for backup: $image"
+
 # A paused API cannot change the files while they are read, so the archive
 # is one consistent point in time. Requests wait during the pause.
-if [ "$(setting STUDIO_BACKUP_PAUSE_API true)" = true ] && [ -n "$(docker compose ps --status running -q api 2>/dev/null)" ]; then
+if [ "$(setting STUDIO_BACKUP_PAUSE_API true)" = true ] && [ -n "$api_container" ]; then
   docker compose pause api > /dev/null
   paused=true
 fi
 set +e
-docker run --rm --network none --user 10001:10001 \
+docker run --pull=never --rm --network none --user 10001:10001 \
   -e STUDIO_VERSION="$version" -e STUDIO_DOMAIN="$domain" \
   -v "$data_dir/workspace:/data/workspace:ro" \
   -v "$data_dir/projects:/data/projects:ro" \
   -v "$key_file:/run/secrets/studio-secrets.kek:ro" \
   -v "$stack_dir/backup-collect.sh:/usr/local/bin/backup-collect.sh:ro" \
-  --entrypoint /bin/bash "ghcr.io/agent-orc/agent-studio-api:v$version" /usr/local/bin/backup-collect.sh \
+  --entrypoint /bin/bash "$image" /usr/local/bin/backup-collect.sh \
   | age --encrypt --recipients-file "$recipients" --output "$archive"
 statuses=("${PIPESTATUS[@]}")
 set -e

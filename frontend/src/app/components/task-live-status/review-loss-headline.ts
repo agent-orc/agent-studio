@@ -1,7 +1,7 @@
 import type { TaskLiveQueue } from '../../models/task.model';
 import { TaskState } from '../../models/task.model';
 import { laneName } from '../../models/lane-presentation';
-import { withRouteSegment } from '../../services/url-hash.util';
+import { withRouteSegment } from '../../core/navigation/url-hash.util';
 
 /**
  * AGT-3848: the retry scheduler ticks every 15 seconds and the board polls, so

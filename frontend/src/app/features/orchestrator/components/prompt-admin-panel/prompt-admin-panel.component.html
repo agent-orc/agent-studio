@@ -5,29 +5,36 @@
     </div>
   }
 
-  <div class="prompts__layout">
-    <app-prompt-catalogue-nav
-      [items]="catalog()?.items ?? []"
-      [selectedName]="selectedName()"
-      [projectName]="projectName()"
-      (homeRequest)="goHome()"
-      (selectPrompt)="select($event)" />
+  <div class="prompts__layout" [class.prompts__layout--instructions]="workspaceInstructions()">
+    <!-- AGT-5118: the workspace Instructions view is one full-width catalogue; the prompt tree stays on the project Prompts page. -->
+    @if (!workspaceInstructions()) {
+      <app-prompt-catalogue-nav
+        [items]="catalog()?.items ?? []"
+        [selectedName]="selectedName()"
+        [projectName]="projectName()"
+        (homeRequest)="goHome()"
+        (selectPrompt)="select($event)" />
 
-    <div class="prompts__splitter"
-         role="separator"
-         tabindex="0"
-         aria-controls="prompt-admin-list"
-         aria-orientation="vertical"
-         aria-label="Resize prompt navigation"
-         aria-valuemin="448"
-         aria-valuemax="704"
-         aria-valuenow="608"
-         data-testid="prompt-admin-splitter"
-         appPromptNavSplitter>
-      <span aria-hidden="true"></span>
-    </div>
+      <div class="prompts__splitter"
+           role="separator"
+           tabindex="0"
+           aria-controls="prompt-admin-list"
+           aria-orientation="vertical"
+           aria-label="Resize prompt navigation"
+           aria-valuemin="448"
+           aria-valuemax="704"
+           aria-valuenow="608"
+           data-testid="prompt-admin-splitter"
+           appPromptNavSplitter>
+        <span aria-hidden="true"></span>
+      </div>
+    }
 
     <main #detailScroll class="prompts__detail" data-testid="prompt-admin-detail">
+      @if (workspaceInstructions() && (detail() || instructionDetail())) {
+        <button type="button" class="prompts__btn prompts__btn--ghost prompts__back"
+                data-testid="prompt-admin-back" (click)="goHome()">Back to Instructions</button>
+      }
       @if (actionError()) {
         <div class="prompts__banner prompts__banner--err" data-testid="prompt-admin-action-error">
           {{ actionError() }}
@@ -63,6 +70,12 @@
             last change: {{ d.lastChangedAt ? (d.lastChangedAt | date:'dd.MM.yyyy') : 'unknown' }}
           </span>
         </div>
+
+        @if (promptInstruction(); as history) {
+          <app-instruction-release-history [detail]="history" />
+        }
+
+        <app-version-history kind="prompt" [objectId]="d.name" [refresh]="d" heading="Change records" />
 
         <app-prompt-meta-summary [detail]="d" />
 
@@ -118,15 +131,20 @@
           [ngModel]="draft()"
           (ngModelChange)="draft.set($event)"></textarea>
 
+        @if (promptChange(); as change) {
+          <app-change-preview class="prompts__change-preview" [request]="change.request"
+            [confirmLabel]="change.action === 'save' ? 'Save override' : 'Reset to shipped'" [busy]="busy()"
+            (confirmed)="confirmPromptChange($event)" (cancelled)="promptChange.set(null)" />
+        }
         <div class="prompts__actions">
           <button type="button" class="prompts__btn prompts__btn--primary"
                   data-testid="prompt-admin-save"
-                  [disabled]="busy() || !dirty()" (click)="save()">Save override</button>
+                  [disabled]="busy() || !dirty() || !!promptChange()" (click)="save()">Save override</button>
           <button type="button" class="prompts__btn"
                   [disabled]="busy() || !dirty()" (click)="revertDraft()">Revert edits</button>
           <button type="button" class="prompts__btn prompts__btn--danger"
                   data-testid="prompt-admin-reset"
-                  [disabled]="busy() || !d.hasOverride" (click)="resetToDefault()">Reset to shipped</button>
+                  [disabled]="busy() || !d.hasOverride || !!promptChange()" (click)="resetToDefault()">Reset to shipped</button>
           @if (d.hasDefault) {
             <button type="button" class="prompts__btn prompts__btn--ghost"
                     data-testid="prompt-admin-toggle-default" (click)="toggleDefault()">
@@ -195,7 +213,15 @@
             <pre class="prompts__default">{{ d.defaultContent }}</pre>
           </div>
         }
+      } @else if (instructionDetail(); as instruction) {
+        <app-instruction-detail [detail]="instruction" />
       } @else {
+        <app-instruction-catalogue
+          [workspaceInstructions]="workspaceInstructions()"
+          [promptItems]="catalog()?.items ?? []"
+          [projectName]="projectName()"
+          (openInstruction)="openInstruction($event)" />
+
         <app-git-telemetry-panel />
         <app-board-source-panel />
 

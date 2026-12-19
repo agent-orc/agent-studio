@@ -6,6 +6,8 @@ namespace AgentStudio.TaskServer.Contracts;
 public sealed class HostQuotaCoordinator
 {
     public const int DefaultTtlSeconds = 600;
+    // Allow time for the 90-second lease, one 30-second sync pull, and scheduling slack.
+    private static readonly TimeSpan RefreshLead = TimeSpan.FromSeconds(150);
     private static readonly TimeSpan ProbeLease = TimeSpan.FromSeconds(90);
     private static readonly TimeSpan FailedHostCooldown = TimeSpan.FromMinutes(5);
     private static readonly Regex Digest = new(@"\A[a-f0-9]{64}\z", RegexOptions.Compiled);
@@ -16,9 +18,13 @@ public sealed class HostQuotaCoordinator
     private readonly Dictionary<string, State> _subscriptions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, State> _activeProbes = new(StringComparer.Ordinal);
     private readonly TimeSpan _ttl;
+    private readonly TimeSpan _refreshAfter;
 
     public HostQuotaCoordinator(int ttlSeconds = DefaultTtlSeconds)
-        => _ttl = TimeSpan.FromSeconds(ttlSeconds);
+    {
+        _ttl = TimeSpan.FromSeconds(ttlSeconds);
+        _refreshAfter = _ttl - RefreshLead;
+    }
 
     public static bool SupportsProvider(string provider) => provider is "claude" or "codex";
 
@@ -37,8 +43,9 @@ public sealed class HostQuotaCoordinator
         {
             var key = canonicalKey ?? request.SubscriptionKey;
             var state = Get(request.Provider, key);
-            if (state.Reading is { } reading && IsFreshForAdmission(reading.ObservedAt, reading.Error, nowUtc, _ttl))
-                return new(false, null, reading.ObservedAt + _ttl, "Subscription reading is fresh.", reading, key);
+            if (state.Reading is { } reading && IsFreshForAdmission(reading.ObservedAt, reading.Error, nowUtc, _ttl)
+                && nowUtc - reading.ObservedAt < _refreshAfter)
+                return new(false, null, reading.ObservedAt + _refreshAfter, "Subscription reading is fresh.", reading, key);
             if (state.FailedHosts.TryGetValue(runnerId, out var failedUntil) && failedUntil > nowUtc)
                 return new(false, null, failedUntil, "This host's last probe failed; another healthy host may take over.", SubscriptionKey: key);
             if (state.Lease is { } lease && lease.ExpiresAt > nowUtc

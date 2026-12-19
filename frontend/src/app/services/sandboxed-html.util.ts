@@ -14,8 +14,6 @@ export function buildIsolatedHtmlCsp(extraImgOrigin?: string): string {
     "form-action 'none'; base-uri 'none'";
 }
 
-export const ISOLATED_HTML_CSP = buildIsolatedHtmlCsp();
-
 export const ISOLATED_HTML_LINK_MESSAGE = 'agent-studio:isolated-html-link';
 export const ISOLATED_HTML_ANCHORS_READY_MESSAGE = 'agent-studio:isolated-html-anchors-ready';
 export const ISOLATED_HTML_ACTIVE_ANCHOR_MESSAGE = 'agent-studio:isolated-html-active-anchor';
@@ -25,6 +23,8 @@ export const WORKBENCH_DECISION_READY_MESSAGE = 'agent-studio:workbench-decision
 export const WORKBENCH_DECISION_CHANGE_MESSAGE = 'agent-studio:workbench-decision-change';
 export const WORKBENCH_DECISION_HYDRATE_MESSAGE = 'agent-studio:workbench-decision-hydrate';
 export const WORKBENCH_DECISION_FOCUS_ACTION_MESSAGE = 'agent-studio:workbench-decision-focus-action';
+/** Host to frame: scroll one inline decision point into view and mark it (UI-1 decision rail). */
+export const WORKBENCH_DECISION_REVEAL_MESSAGE = 'agent-studio:workbench-decision-reveal';
 
 export type IsolatedHtmlNavigation =
   | { kind: 'wiki'; relPath: string }
@@ -215,6 +215,11 @@ export function buildIsolatedHtmlSrcdoc(
         color: CanvasText !important;
         font: inherit !important;
         resize: vertical !important;
+      }
+      [data-studio-decision-revealed] {
+        outline: 2px solid AccentColor !important;
+        outline-offset: 6px !important;
+        border-radius: .3em !important;
       }
       [data-studio-decision-control]:focus-visible,
       [data-studio-decision-comment]:focus-visible {
@@ -412,8 +417,19 @@ function workbenchDecisionBridgeScript(): string {
       if (event.target && event.target.hasAttribute && event.target.hasAttribute('data-studio-decision-comment'))
         publish('${WORKBENCH_DECISION_CHANGE_MESSAGE}');
     }, true);
+    var revealed = null;
     window.addEventListener('message', function (event) {
       var message = event.data;
+      if (message && message.type === '${WORKBENCH_DECISION_REVEAL_MESSAGE}' && typeof message.decisionId === 'string') {
+        var target = points.find(function (candidate) { return candidate.id === message.decisionId; });
+        if (!target) return;
+        if (revealed) revealed.removeAttribute('data-studio-decision-revealed');
+        revealed = target.root;
+        revealed.setAttribute('data-studio-decision-revealed', '');
+        var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        target.root.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
+        return;
+      }
       if (!message || message.type !== '${WORKBENCH_DECISION_HYDRATE_MESSAGE}' || !Array.isArray(message.responses)) return;
       message.responses.forEach(function (response) {
         var point = points.find(function (candidate) { return candidate.id === response.decisionId; });

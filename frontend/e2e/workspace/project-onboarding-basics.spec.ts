@@ -2,6 +2,7 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dismissDevErrorDialog, setTheme, type Theme } from '../helpers/theme';
+import { openProjectDirectory } from '../helpers/studio-nav';
 
 const results = process.env.JOB_RESULTS_DIR
   ? join(process.env.JOB_RESULTS_DIR, 'screenshots')
@@ -207,6 +208,7 @@ async function mockBootApis(page: Page, currentProject: () => ProjectFixture): P
 async function openOnboarding(page: Page) {
   await page.goto('/');
   await dismissDevErrorDialog(page);
+  await openProjectDirectory(page);
 
   const addProject = page.getByTestId('studio-workspace-ws-default-add-project');
   await expect(addProject).toBeVisible();
@@ -250,9 +252,6 @@ test.describe('project onboarding and editable project basics', () => {
     mkdirSync(results, { recursive: true });
     project = existingProject();
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.addInitScript(() => {
-      try { localStorage.setItem('atp.flag.vsCodeLayout', '1'); } catch { /* ignore */ }
-    });
     await mockBootApis(page, () => project);
   });
 
@@ -343,7 +342,6 @@ test.describe('project onboarding and editable project basics', () => {
     await expect(dialog).not.toBeVisible();
     const setup = page.getByTestId('project-settings-panel');
     await expect(setup).toBeVisible();
-    await expect(page.getByTestId('studio-explorer-project-Second Project')).toBeVisible();
     await expect(setup.getByTestId('project-basics-display-name')).toHaveValue('Second Project');
     await expect(setup.getByTestId('project-integration-branch-input')).toHaveAttribute('placeholder', 'origin/HEAD');
     await expect(setup.getByTestId('execution-definition-preview')).toContainText('Build profile for node');
@@ -353,12 +351,14 @@ test.describe('project onboarding and editable project basics', () => {
     await setup.getByTestId('project-integration-branch-input').fill('develop');
     await setup.getByTestId('project-integration-branch-save').click();
     await expect.poll(() => savedBranch).toEqual({ branch: 'develop' });
-    // The direct Explorer Settings destination is independently usable.
+    // The project directory lists the new project, and its Settings destination is independently usable.
+    await openProjectDirectory(page);
+    await expect(page.getByTestId('studio-explorer-project-Second Project')).toBeVisible();
     const settingsDestination = page.getByTestId('studio-explorer-project-settings-Second Project');
     if (!await settingsDestination.isVisible())
       await page.getByTestId('studio-explorer-project-chevron-Second Project').click();
     await settingsDestination.click();
-    await expect(settingsDestination).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByTestId('studio-nav-projects')).toHaveAttribute('aria-current', 'page');
     await expect(setup).toBeVisible();
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 900 });
@@ -408,6 +408,7 @@ test.describe('project onboarding and editable project basics', () => {
 
       await page.goto('/');
       await dismissDevErrorDialog(page);
+      await openProjectDirectory(page);
       const addProject = page.getByTestId('studio-workspace-ws-default-add-project');
       await expect(addProject).toBeVisible();
       countOpeningRequests = true;
@@ -454,7 +455,7 @@ test.describe('project onboarding and editable project basics', () => {
     await page.goto('/#/workspace/settings/project-sources');
     await dismissDevErrorDialog(page);
 
-    await expect(page.getByTestId('workspace-settings-overview')).toBeVisible();
+    await expect(page.getByTestId('workspace-settings-models-panel')).toBeVisible();
     await expect.poll(() => new URL(page.url()).hash).toBe('#/workspace/settings');
     await expect(page.getByTestId('workspace-settings-rail-overview')).toHaveAttribute('aria-current', 'page');
     await expect(page.getByTestId('workspace-settings-rail-project-sources')).toHaveCount(0);
@@ -555,6 +556,7 @@ test.describe('project onboarding and editable project basics', () => {
     });
     await page.goto('/');
     await dismissDevErrorDialog(page);
+    await openProjectDirectory(page);
     await expect(page.getByTestId('studio-workspace-ws-default-add-project')).toBeVisible();
     await page.getByTestId('studio-workspace-ws-default-add-project').dispatchEvent('click');
     const dialog = page.getByTestId('onboard-project-dialog');

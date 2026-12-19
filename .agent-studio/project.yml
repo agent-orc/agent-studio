@@ -27,8 +27,11 @@ commands:
     - dotnet test task-server.Tests/TaskServer.Tests.csproj --no-build --filter Category!=MachineBound
     - dotnet test orchestrator-engine.Tests/OrchestratorEngine.Tests.csproj --no-build --filter Category!=MachineBound
     - bash scripts/npm-frontend.sh run test:ci
+    # AGT-5030: release image record and both k8s overlays (pinned kustomize and kubeconform).
+    - bash deploy/k8s/tests/k8s-package.test.sh
   lint:
     - bash scripts/npm-frontend.sh run lint
+    - node scripts/lint-repository.mjs
 testSuites:
   # Base suite (AGT-3966): every merge-window run executes these after
   # commands.build (solution build, release build check, frontend build); a
@@ -63,6 +66,10 @@ testSuites:
     category: routine
     expectedDurationSeconds: 30
     command: node tools/studio-op/tools-contract.mjs
+  - id: k8s-package
+    category: routine
+    expectedDurationSeconds: 60
+    command: bash deploy/k8s/tests/k8s-package.test.sh
   - id: backend-pipeline-routine
     category: routine
     expectedDurationSeconds: 144
@@ -184,6 +191,27 @@ testSuites:
     category: routine
     expectedDurationSeconds: 360
     command: bash scripts/npm-frontend.sh run test:ci
+  # Readers of the Studio checkout's execution definition. Selected by merge-window-checks.json.
+  - id: backend-pipeline-project-definition
+    category: merge-window
+    expectedDurationSeconds: 30
+    command: dotnet test backend.Tests/Pipeline/OrchestratorApi.Pipeline.Tests.csproj --no-build --filter "(Category!=MachineBound)&(FullyQualifiedName~GateHostMemoryTests|FullyQualifiedName~GeneratedTestProjectMapTests|FullyQualifiedName~VerifyCommandPlannerTests)"
+  - id: backend-cross-project-definition
+    category: merge-window
+    expectedDurationSeconds: 30
+    command: dotnet test backend.Tests/Cross/OrchestratorApi.Cross.Tests.csproj --no-build --filter "(Category!=MachineBound)&(FullyQualifiedName~ProjectExecutionStageTests)"
+  - id: backend-projects-project-definition
+    category: merge-window
+    expectedDurationSeconds: 30
+    command: dotnet test backend.Tests/Projects/OrchestratorApi.Projects.Tests.csproj --no-build --filter "(Category!=MachineBound)&(FullyQualifiedName~ProjectPreparationTests|FullyQualifiedName~ProjectDefinitionSchemaTwoTests|FullyQualifiedName~ProjectEnvironmentServiceTests|FullyQualifiedName~ReleaseCandidateGateTests)"
+  - id: backend-guards-project-definition
+    category: merge-window
+    expectedDurationSeconds: 30
+    command: dotnet test backend.Tests/Guards/OrchestratorApi.Guards.Tests.csproj --no-build --filter "(Category!=MachineBound)&(FullyQualifiedName~ProjectTestSelectionGuardTests)"
+  - id: runner-project-definition
+    category: merge-window
+    expectedDurationSeconds: 20
+    command: dotnet test runner.Tests/AgentRunner.Tests.csproj --no-build --filter "(Category!=MachineBound)&FullyQualifiedName~CoverageRunTests"
   # Writes coverage/frontend/lcov.info for the scheduled coverage run (AGT-3074).
   - id: frontend-coverage
     category: release
@@ -223,6 +251,146 @@ testSuites:
     category: machine-bound
     expectedDurationSeconds: 5400
     command: bash scripts/npm-frontend.sh run e2e:task-switch-budget
+# Gate stage resources (AGT-4721). The gate host admits each build and test
+# with these reservations; the values moved here from the platform (AGT-4698).
+# The frontend build reserves 16 GiB and caps the Go runtime of esbuild.
+# .NET suites start at 16 GiB and use the recorded process-tree peak plus
+# 25 % (at least 4 GiB) once a peak exists; each suite shares its peak with
+# its shards through the measurement group named after its testSuites id.
+# Contract: docs/operations/setup/onboard-a-project.md#declare-gate-stage-resources
+stages:
+  - id: solution-build
+    kind: build
+    command: dotnet build agent-taskboard.sln --no-restore
+    memory: 1 GiB
+  - id: release-build
+    kind: build
+    command: bash scripts/check-release-build.sh
+    memory: 1 GiB
+  - id: frontend-build
+    kind: build
+    command: bash scripts/npm-frontend.sh run build
+    memory: 16 GiB
+    environment:
+      GOMEMLIMIT: 8GiB
+  - id: tools-contract
+    kind: test
+    command: node tools/studio-op/tools-contract.mjs
+    memory: 1 GiB
+  - id: backend-pipeline-tests
+    kind: test
+    command: dotnet test backend.Tests/Pipeline/OrchestratorApi.Pipeline.Tests.csproj --no-build --filter Category!=MachineBound
+    memory: 16 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: backend-pipeline-routine
+  - id: backend-gates-tests
+    kind: test
+    command: dotnet test backend.Tests/Gates/OrchestratorApi.Gates.Tests.csproj --no-build --filter Category!=MachineBound
+    memory: 16 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: backend-gates-routine
+  - id: backend-runner-tests
+    kind: test
+    command: dotnet test backend.Tests/Runner/OrchestratorApi.Runner.Tests.csproj --no-build --filter Category!=MachineBound
+    memory: 16 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: backend-runner-routine
+  - id: backend-orchestration-tests
+    kind: test
+    command: dotnet test backend.Tests/Orchestration/OrchestratorApi.Orchestration.Tests.csproj --no-build --filter Category!=MachineBound
+    memory: 16 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: backend-orchestration-routine
+  - id: backend-tasks-tests
+    kind: test
+    command: dotnet test backend.Tests/Tasks/OrchestratorApi.Tasks.Tests.csproj --no-build --filter Category!=MachineBound
+    memory: 16 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: backend-tasks-routine
+  - id: backend-projects-tests
+    kind: test
+    command: dotnet test backend.Tests/Projects/OrchestratorApi.Projects.Tests.csproj --no-build --filter Category!=MachineBound
+    memory: 16 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: backend-projects-routine
+  - id: backend-operations-tests
+    kind: test
+    command: dotnet test backend.Tests/Operations/OrchestratorApi.Operations.Tests.csproj --no-build --filter Category!=MachineBound
+    memory: 16 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: backend-operations-routine
+  - id: backend-agents-tests
+    kind: test
+    command: dotnet test backend.Tests/Agents/OrchestratorApi.Agents.Tests.csproj --no-build --filter Category!=MachineBound
+    memory: 16 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: backend-agents-routine
+  - id: backend-cross-tests
+    kind: test
+    command: dotnet test backend.Tests/Cross/OrchestratorApi.Cross.Tests.csproj --no-build --filter Category!=MachineBound
+    memory: 16 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: backend-cross-routine
+  - id: backend-guards-tests
+    kind: test
+    command: dotnet test backend.Tests/Guards/OrchestratorApi.Guards.Tests.csproj --no-build --filter Category!=MachineBound
+    memory: 16 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: backend-guards-routine
+  - id: backend-isolated-tests
+    kind: test
+    command: dotnet test backend.Isolated.Tests/OrchestratorApi.Isolated.Tests.csproj --no-build --filter Category!=MachineBound
+    memory: 16 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: backend-isolated-routine
+  - id: runner-tests
+    kind: test
+    command: dotnet test runner.Tests/AgentRunner.Tests.csproj --no-build --filter Category!=MachineBound
+    memory: 16 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: runner-routine
+  - id: task-server-tests
+    kind: test
+    command: dotnet test task-server.Tests/TaskServer.Tests.csproj --no-build --filter Category!=MachineBound
+    memory: 16 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: task-server-routine
+  - id: orchestrator-engine-tests
+    kind: test
+    command: dotnet test orchestrator-engine.Tests/OrchestratorEngine.Tests.csproj --no-build --filter Category!=MachineBound
+    memory: 16 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: orchestrator-engine-routine
+  - id: frontend-tests
+    kind: test
+    command: bash scripts/npm-frontend.sh run test:ci
+    memory: 1 GiB
+  - id: k8s-package-tests
+    kind: test
+    command: bash deploy/k8s/tests/k8s-package.test.sh
+    memory: 1 GiB
+  - id: frontend-lint
+    kind: lint
+    command: bash scripts/npm-frontend.sh run lint
+    memory: 2 GiB
+  - id: repository-lint
+    kind: lint
+    command: node scripts/lint-repository.mjs
+    memory: 1 GiB
 cachePaths:
   - frontend/node_modules
 capabilities: [git, child-process, loopback-network]

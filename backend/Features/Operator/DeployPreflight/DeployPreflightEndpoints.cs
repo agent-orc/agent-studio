@@ -1,3 +1,4 @@
+using AgentStudio.Integration;
 using AgentStudio.Security;
 
 namespace AgentStudio.Operator;
@@ -5,7 +6,9 @@ namespace AgentStudio.Operator;
 public sealed record DeployPlanRequest(string TargetVersion, int WindowMinutes = 30,
     bool OverrideBlocker = false, DeployOperatorRequest? OperatorRequest = null);
 
-/// <summary>Read-only preflight and an expiring server-first update plan.</summary>
+public sealed record DeployIntegrationSwitchRequest(DateTimeOffset UntilUtc);
+
+/// <summary>Preflight and switch admission for server-first updates.</summary>
 public static class DeployPreflightEndpoints
 {
     public static void MapDeployPreflightEndpoints(this WebApplication app)
@@ -46,6 +49,17 @@ public static class DeployPreflightEndpoints
                 return Results.Json(new { error = "task-server-version-unavailable" }, statusCode: 503);
             }
         }).RequirePermission(IamPermissions.WorkspaceRead);
+        group.MapPost("/deploy/integration-switch-window", (HttpContext context,
+            MergeIntoDevelopRunner integration, TimeProvider time, DeployIntegrationSwitchRequest request) =>
+        {
+            if (ScopeRefusal(context) is { } scope) return scope;
+            var now = time.GetUtcNow();
+            if (request.UntilUtc <= now || request.UntilUtc > now.AddHours(2))
+                return Results.BadRequest(new { error = "invalid-integration-switch-window" });
+            integration.HoldSpeculativeAdmissionUntil(request.UntilUtc);
+            return Results.Ok(new { gateBusy = integration.IsMergeGateBusy });
+        }).RequirePermission(IamPermissions.WorkspaceOperate);
+
         // SM-5 admits this T2 request only after the Owner approves the exact
         // operator-session request with a fresh step-up. An API token or a
         // direct human call has no redeemed approval and cannot override.

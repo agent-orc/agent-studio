@@ -18,6 +18,26 @@ it first for runner/orchestrator behavior and known issues.
 
 Add new top-level areas only when they exist as real directories with real pages.
 
+## Index links
+
+Link new Markdown documents from a documentation index. The coverage check
+reads the repository README and `README.md`, `index.md` and `index.html`
+under `docs/`. A document needs a link to the file. A root Dossier folder with
+its own `workbench.json` file counts as listed automatically. For other root
+folders, add an incoming link from outside the folder to the directory or a page
+inside it and include a short description in the [Documentation Index](README.md).
+
+Run `scripts/agent-check.sh docs` to check index coverage and public documentation.
+Run `node scripts/check-doc-index.mjs --list` to print all gaps in the current
+checkout. When a gap is fixed, remove its path from
+[`scripts/doc-index-baseline.txt`](../../scripts/doc-index-baseline.txt)
+in the same change. The check rejects new gaps and stale baseline entries.
+The default check requires a full Git checkout and rejects any baseline path
+that was absent from an earlier version of the baseline on the first-parent
+history, including changes introduced by merges. Use
+`node scripts/check-doc-index.mjs --base <revision>` to compare against a
+specific Git revision instead.
+
 ## Problem-folder conventions
 
 Each recurring problem lives in its own folder under

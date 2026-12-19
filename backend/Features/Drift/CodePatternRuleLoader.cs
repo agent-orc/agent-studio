@@ -1,3 +1,4 @@
+using AgentStudio.Reports;
 using System.Text.RegularExpressions;
 
 namespace AgentStudio.Drift;
@@ -99,8 +100,8 @@ public static class CodePatternRuleLoader
             return null;
         }
 
-        if (!Enum.TryParse<DriftSeverity>(severityRaw, ignoreCase: true, out var severity))
-            severity = DriftSeverity.Warn;
+        if (!Enum.TryParse<ReportSeverity>(severityRaw, ignoreCase: true, out var severity))
+            severity = ReportSeverity.Warn;
 
         try
         {

@@ -8,13 +8,14 @@ import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.d
 import { ModalStackService } from '@studio/ui/services/modal-stack.service';
 import { TaskReferenceNavigationService } from '../../../../services/task-reference-navigation.service';
 import { ProjectLookupService } from '../../../../services/project-lookup.service';
-import { withRouteSegment } from '../../../../services/url-hash.util';
+import { withRouteSegment } from '../../../../core/navigation/url-hash.util';
 import { NowTickService } from '../../../../services/now-tick.service';
 import { BatchPanelComponent } from '../../../batch-gate/batch-panel/batch-panel';
 import { enrollmentMemory, formatAccessTime, HOST_PURPOSE_LABELS } from '../../../access';
 import { readinessPresentation } from '../../../acceptance-readiness';
 import {
   OperatorAttentionService,
+  R3CountsService,
   attentionActionLabel,
   attentionAge,
   attentionCard,
@@ -23,9 +24,8 @@ import {
   type DecisionTaskLink,
   type OperatorAttentionItem,
 } from '../../../operator-attention';
-import { WorkspaceOverlaysService, type WorkspaceSettingsSection } from '../../../shell';
-import { StudioPanelStateService } from '../../services/studio-panel-state.service';
-import { StudioTabStateService } from '../../services/studio-tab-state.service';
+import { WorkspaceOverlaysService, type WorkspaceSettingsSection } from '../../../../core/workspace/workspace-overlays.service';
+import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 import { nameWithVisibleText } from '@studio/ui/utils/accessible-name';
 
 /** The Needs you entry and the existing attention shortcuts. */
@@ -46,14 +46,13 @@ export class AttentionControlComponent {
   private readonly clock = inject(NowTickService);
   private readonly overlays = inject(WorkspaceOverlaysService);
   private readonly tabs = inject(StudioTabStateService);
-  private readonly panels = inject(StudioPanelStateService);
   private readonly modalStack = inject(ModalStackService);
   private readonly injector = inject(Injector);
   private readonly projects = inject(ProjectLookupService);
   private returnFocus: HTMLElement | null = null;
   private cancelHandoff: (() => void) | null = null;
   readonly deskActive = input(false);
-  readonly deskOpened = output<void>();
+  readonly decisionsRequested = output<void>();
   private releaseModal: (() => void) | null = null;
 
   readonly overlapPending = signal<string | null>(null);
@@ -63,7 +62,9 @@ export class AttentionControlComponent {
   private readonly openedAt = signal(Date.now());
   // Dynamic dependencies detach the shared clock while the list is closed.
   readonly now = computed(() => this.open() ? Math.max(this.openedAt(), this.clock.now()) : this.openedAt());
-  readonly count = this.attention.count;
+  private readonly r3 = inject(R3CountsService);
+  readonly count = computed(() => this.r3.counts().decisionsTotal);
+  readonly otherCount = computed(() => this.r3.counts().otherDecisionsCount);
   readonly reviewHostDrift = computed(() => this.attention.items().some(item => item.type === 'review-host.drift'));
   readonly sections = this.attention.sections;
   readonly enrollmentMemory = enrollmentMemory;
@@ -73,13 +74,18 @@ export class AttentionControlComponent {
   readonly triggerLabel = computed(() => {
     const count = this.count();
     const coverage = this.attention.coverageLabel();
-    if (count === 0 && this.attention.noticeCount() === 0) return coverage || 'Nothing needs you';
-    const label = count ? `${count} ${count === 1 ? 'decision needs' : 'decisions need'} you` : 'No decisions need you';
+    if (count === 0 && this.otherCount() === 0 && this.attention.noticeCount() === 0) return coverage || 'Nothing needs you';
+    const label = count ? `${count} ${count === 1 ? 'decision needs' : 'decisions need'} you` : 'No task decisions need you';
     const detail = this.reviewHostDrift() ? `${label}; review host differs from Stable` : label;
     return coverage ? `${detail}; ${coverage}` : detail;
   });
   /** Starts with the visible "Needs you <count>" (WCAG 2.5.3). */
-  readonly accessibleName = computed(() => nameWithVisibleText(`Needs you ${this.count()} Notices ${this.attention.noticeCount()}`, this.triggerLabel()));
+  readonly accessibleName = computed(() => {
+    const other = this.otherCount();
+    const label = `Needs you ${this.count()}` + (other ? ` Other decisions ${other}` : '')
+      + ` Notices ${this.attention.noticeCount()}`;
+    return nameWithVisibleText(label, this.triggerLabel());
+  });
   readonly closeBatch = () => this.batchProject.set(null);
 
   constructor() {
@@ -100,11 +106,9 @@ export class AttentionControlComponent {
     });
   }
 
-  openDesk(): void {
+  openDecisions(): void {
     this.attention.refresh();
-    this.tabs.open({ kind: 'decision-desk' });
-    this.panels.noteEditorActivation();
-    this.deskOpened.emit();
+    this.decisionsRequested.emit();
   }
 
   toggle(): void {
@@ -199,7 +203,6 @@ export class AttentionControlComponent {
           this.tabs.open({ kind: 'workbench', projectName: item.project, workbenchId: item.dossierId,
             title: item.title || 'Dossier', key: item.cardKey || undefined });
         } else this.tabs.open({ kind: 'workbenches', projectName: item.project });
-        this.panels.noteEditorActivation();
         return;
       case 'backups':
         this.openSettings('operations');
@@ -231,13 +234,11 @@ export class AttentionControlComponent {
     if (!item.project) return;
     this.close(false);
     this.tabs.open({ kind: 'hub', projectName: item.project, section: 'operations' });
-    this.panels.noteEditorActivation();
   }
 
   openActivity(): void {
     this.close(false);
     this.tabs.open({ kind: 'feed' });
-    this.panels.noteEditorActivation();
   }
 
   openLinkedTask(task: DecisionTaskLink, focusDecision = false): boolean {

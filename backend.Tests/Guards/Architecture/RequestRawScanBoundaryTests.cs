@@ -18,7 +18,7 @@ public sealed class RequestRawScanBoundaryTests
         var backend = Path.Combine(root, "backend");
         var expected = new Dictionary<string, int>(StringComparer.Ordinal)
         {
-            ["Features/Pipeline/AcceptedIntegrationBackstopHostedService.cs"] = 1,
+            ["Features/Integration/AcceptedIntegrationBackstopHostedService.cs"] = 1,
             ["Features/Tasks/Acceptance/HistoricalIntegrationVerificationSweep.cs"] = 1,
         };
         var actual = Directory.EnumerateFiles(Path.Combine(backend, "Features"), "*.cs",

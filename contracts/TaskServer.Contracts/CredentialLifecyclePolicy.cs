@@ -58,17 +58,27 @@ public static class CredentialLifecyclePolicy
         => hosts.SelectMany(host => host.Capabilities
                 .Where(capability => capability.Key.StartsWith("provider-auth:", StringComparison.Ordinal))
                 .Select(capability => (Host: host, Provider: capability.Key["provider-auth:".Length..],
-                    Healthy: capability.IsFresh && capability.HealthState == "healthy")))
+                    Healthy: capability.IsFresh && capability.HealthState == "healthy"
+                        && capability.AdvertisedStatus == "ready" && capability.HealthOutcome != "credential_invalid",
+                    Signal: capability.IsFresh ? capability.Signal : null)))
             .GroupBy(login => (login.Host.HostId, login.Provider))
             .OrderBy(group => group.Key.HostId, StringComparer.Ordinal).ThenBy(group => group.Key.Provider, StringComparer.Ordinal)
             .Select(group =>
             {
                 var (hostId, provider) = group.Key;
                 var name = group.Select(login => login.Host.Name).Order(StringComparer.Ordinal).First();
+                var expired = group.Any(login => login.Signal == ProviderAccessClassifier.SignInExpiredSignal);
+                var unsupported = group.Any(login => login.Signal == ProviderAccessClassifier.InteractiveSignInUnsupportedSignal);
+                var label = expired ? $"{provider} sign-in expired on {name}"
+                    : unsupported ? $"{provider} sign-in needs a long-lived token on {name}"
+                    : $"{provider} login on {name}";
+                var detail = expired ? ProviderAccessClassifier.ClaudeSignInExpiredDetail
+                    : unsupported ? ProviderAccessClassifier.InteractiveClaudeUnsupported
+                    : "Host-owned provider login. Refreshing an access token does not rotate this login.";
                 return new CredentialInventoryItemDto($"provider-login:{hostId}:{provider}", "provider", hostId,
-                    ProviderLoginKind(provider), $"{provider} login on {name}", [], null, null, null, null,
-                    group.Any(login => login.Healthy) ? "ok" : "missing", false,
-                    "Host-owned provider login. Refreshing an access token does not rotate this login.", [],
+                    ProviderLoginKind(provider), label, [], null, null, null, null,
+                    !expired && !unsupported && group.Any(login => login.Healthy) ? "ok" : "missing", false,
+                    detail, [],
                     Holder: hostId, Target: provider, Refreshable: true);
             })
             .ToArray();
@@ -86,7 +96,9 @@ public static class CredentialLifecyclePolicy
     /// </summary>
     public static IReadOnlyList<CredentialInventoryItemDto> MergeProviderLogins(
         IReadOnlyList<CredentialInventoryItemDto> items, IReadOnlyList<CredentialInventoryItemDto> logins)
-        => [.. items, .. logins.Where(login => !items.Any(item =>
+        => [.. items, .. logins.Where(login =>
+            login.Detail is ProviderAccessClassifier.ClaudeSignInExpiredDetail or ProviderAccessClassifier.InteractiveClaudeUnsupported
+            || !items.Any(item =>
             item.Active && item.HostId == login.HostId && item.Kind == login.Kind))];
 }
 

@@ -1,0 +1,2521 @@
+{
+  "area": "Runner and execution",
+  "developSha": "40f1888923802806e48f3442dc69ac64e3c25e22",
+  "entries": [
+    {
+      "id": "RUN-1",
+      "files": [
+        "runner/RemoteTaskRunner.cs:1937-1943",
+        "backend/Features/Runner/ProjectRunner.cs:3229-3245"
+      ],
+      "decision": "Coding checkout preparation imposes the same maximum duration for every repository.",
+      "assumes": "tuned number",
+      "currentValue": "Both remote and local coding preparation pass a fixed 20-minute deadline to the preparation executor.",
+      "breaksFor": "A cold Bazel cache or large monorepo dependency restore can exceed 20 minutes during healthy preparation.",
+      "proposedProjectData": "preparation.timeoutSeconds: 2700.",
+      "platformMechanism": "Run declared preparation with a bounded cancellation deadline and report timeout evidence.",
+      "owningRole": "build",
+      "impact": "high",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-2",
+      "files": [
+        "runner/RunnerOptions.cs:675-682",
+        "contracts/TaskServer.Contracts/CodingEmergencyLimit.cs:3-11",
+        "runner/DurableAgentProcess.cs:245-256",
+        "runner/RemoteRunnerDaemon.cs:1528-1543"
+      ],
+      "decision": "Coding attempts inherit a fixed emergency wall-time policy unless a claim or installation supplies a limit.",
+      "assumes": "tuned number",
+      "currentValue": "Default is 24 hours, with a shared 7-day maximum for configured limits. The stray-generation sweep also derives its age budget from the runner's default.",
+      "breaksFor": "A small repository can retain a silent slot for too long and a migration project may require a deliberately longer emergency limit.",
+      "proposedProjectData": "execution.timeouts.codingEmergencySeconds: 21600, subject to the host's absolute maximum.",
+      "platformMechanism": "Enforce claim-scoped wall time and preserve authority and salvage on expiration.",
+      "owningRole": "steering",
+      "impact": "high",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-3",
+      "files": [
+        "runner/HostMemoryAdmission.cs:33-75",
+        "runner/HostAdmissionPolicy.cs:105-117"
+      ],
+      "decision": "Host admission uses fleet-calibrated memory availability and stall thresholds for all coding workloads.",
+      "assumes": "tuned number",
+      "currentValue": "Close at available RAM below 15% or Linux PSI memory some avg10 at or above 10%. Missing memory fields are reported and allowed.",
+      "breaksFor": "A memory-heavy scientific workload may need a higher headroom rule while a tiny workload could fit below this fraction.",
+      "proposedProjectData": "execution.admission.memory: {minimumAvailablePercent: 20, maxPressureSomeAvg10: 8, missing: defer}, evaluated with host minimums.",
+      "platformMechanism": "Measure host memory, compare with host and project thresholds and report the decision.",
+      "owningRole": "steering",
+      "impact": "high",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-4",
+      "files": [
+        "runner/RunnerOptions.cs:703-713",
+        "runner/RunnerLoadGate.cs:17-20",
+        "runner/RunnerLoadGate.cs:48-72",
+        "runner/HostAdmissionPolicy.cs:105-117"
+      ],
+      "decision": "Coding load admission starts with a fixed normalized load threshold and sustained window.",
+      "assumes": "tuned number",
+      "currentValue": "Host fallback is 1.5 load/core and 120 seconds. Immediate admission closes at or above its limit, sustained load tracks time above it, and daemon configuration may override the threshold.",
+      "breaksFor": "A latency-sensitive project needs lower load during its run and an I/O-heavy project may require a different high-load tolerance.",
+      "proposedProjectData": "execution.admission.load: {maxLoadPerCore: 1.2, sustainedSeconds: 180}.",
+      "platformMechanism": "Measure normalized load and combine declared admission criteria with live host policy.",
+      "owningRole": "steering",
+      "impact": "high",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-5",
+      "files": [
+        "runner/PostMergeAttributor.cs:12-31"
+      ],
+      "decision": "Post-merge attribution identifies the card responsible for a merge by parsing its subject text.",
+      "assumes": "team habit",
+      "currentValue": "The case-insensitive pattern is Integrate followed by an alphanumeric, underscore or hyphen task ID.",
+      "breaksFor": "Squash merges written as feat(parser) or platform-generated pull request merges lose card attribution.",
+      "proposedProjectData": "execution.git.integrationCardIdentity: {trailer: Agent-Studio-Task, subjectPattern: '^Integrate (?<id>[A-Z]+-[0-9]+)'}.",
+      "platformMechanism": "Resolve card identity using declared commit metadata and record missing attribution.",
+      "owningRole": "integration",
+      "impact": "high",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-6",
+      "files": [
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:1763-1793",
+        "runner/RemoteTaskRunner.cs:1827-1837",
+        "runner/RemoteTaskRunner.cs:1869-1874"
+      ],
+      "decision": "Preparation chooses writable cache bindings from a built-in list of package and browser tools.",
+      "assumes": "toolchain",
+      "currentValue": "npm from node or package-lock.json uses NPM_CONFIG_CACHE and package-lock.json inputs, NuGet from dotnet or *.csproj uses NUGET_PACKAGES and packages.lock.json or *.csproj, and Playwright from its stack token or config uses PLAYWRIGHT_BROWSERS_PATH and package-lock.json.",
+      "breaksFor": "A Python project cannot declare a pip cache and a pnpm-only lockfile does not key the npm cache.",
+      "proposedProjectData": "preparation.caches: [{id: pip, environmentVariable: PIP_CACHE_DIR, inputs: ['**/requirements.lock']}].",
+      "platformMechanism": "Key, isolate, publish and restore declared caches and propagate their bindings into the attempt.",
+      "owningRole": "build",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "RUN-7",
+      "files": [
+        "runner/PostMergeAttributor.cs:83-107",
+        "runner/PostMergeRunCommand.cs:1038-1051",
+        "runner/PostMergeRunCommand.cs:1233-1246"
+      ],
+      "decision": "Post-merge controls and bisect points infer the failed suite's prerequisite build from its test command.",
+      "assumes": "toolchain",
+      "currentValue": "At every point, a parsed dotnet test *.csproj becomes dotnet build <project> --no-restore with its wrapper prefix. Vitest selects the first commands.build entry with the same first two tokens. The full prepare script is skipped.",
+      "breaksFor": "A standalone .NET test project may need a restore or a separate build, and a monorepo may share one launcher across several unrelated build steps.",
+      "proposedProjectData": "testSuites[].attribution.prepare: ['dotnet restore tools/dependency-map/tests/DependencyMap.Tests.csproj', 'dotnet build tools/dependency-map/tests/DependencyMap.Tests.csproj --no-restore'].",
+      "platformMechanism": "Resolve the suite's declared preparation and execute it for each comparison checkout.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "RUN-8",
+      "files": [
+        "runner/PostMergeAttributor.cs:33-59",
+        "runner/PostMergeAttributor.cs:61-74",
+        "runner/PostMergeRunCommand.cs:1037-1047"
+      ],
+      "decision": "Post-merge attribution synthesizes focused reruns by inspecting two test command styles.",
+      "assumes": "toolchain",
+      "currentValue": "VSTest adds or intersects a FullyQualifiedName~ filter for identifier-shaped names. Npm, npx, pnpm, yarn, ng or npm-*.sh receives Angular --include arguments for parsed Vitest specs.",
+      "breaksFor": "pytest node IDs and Jest command lines cannot produce a faithful focused rerun.",
+      "proposedProjectData": "testSuites[].attribution.focusScript: scripts/rerun-failures.sh, receiving a structured list of failed test IDs.",
+      "platformMechanism": "Pass structured failure IDs to the declared focus adapter and run the resulting selection.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "RUN-9",
+      "files": [
+        "runner/PostMergeRunCommand.cs:416-418",
+        "runner/PostMergeRunCommand.cs:449-475",
+        "runner/PostMergeShards.cs:13-16",
+        "runner/PostMergeShards.cs:30-74"
+      ],
+      "decision": "Post-merge sharding selects only a specific VSTest command spelling and builds class filters in platform code.",
+      "assumes": "toolchain",
+      "currentValue": "Nightly mode, a declared suite, free slots and literal dotnet test and --no-build. Discovery adds --list-tests, extracts fully qualified classes and generates .runsettings TestCaseFilter with --settings.",
+      "breaksFor": "A pytest suite or a Node suite with independent shards cannot use a declared shard count through this path.",
+      "proposedProjectData": "testSuites[].sharding: {discover: scripts/list-test-units.sh, run: scripts/run-test-shard.sh, unit: class}.",
+      "platformMechanism": "Partition the discovered work and schedule shards within available slots.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "RUN-10",
+      "files": [
+        "runner/RunnerCapabilityProbe.cs:178-201",
+        "runner/RunnerCapabilityProbe.cs:284-288",
+        "runner/RunnerCapabilityProbe.cs:301-341",
+        "contracts/TaskServer.Contracts/ReviewLibraryStepPolicy.cs:57-62"
+      ],
+      "decision": "Capability advertisement uses built-in executable probes and adds workstation tool requirements from host settings.",
+      "assumes": "toolchain",
+      "currentValue": "Workstations explicitly probe msbuild, vswhere, pwsh and powershell and advertise configured required tools. Common tool probes use the fixed dotnet, node and playwright catalogue.",
+      "breaksFor": "A project requiring uv or cargo cannot express its executable and version probe through the same built-in catalogue.",
+      "proposedProjectData": "capabilityProbes: [{id: 'toolchain:uv', command: 'uv --version', requiredFor: [coding]}].",
+      "platformMechanism": "Match declared requirements to measured host capabilities under the host's probe authority.",
+      "owningRole": "build",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "RUN-11",
+      "files": [
+        "backend/Features/Runner/PhaseAwareWatchdog.cs:26-124",
+        "backend/Features/Runner/PhaseAwareWatchdog.cs:193-219"
+      ],
+      "decision": "The local runner assigns provider-calibrated silence limits by lifecycle phase.",
+      "assumes": "tuned number",
+      "currentValue": "Warning/kill seconds are spawn 30/60, session init 120/600, prompt consumption 300/1200, turn and output 180/600, tool execution 300/1200, turn complete and failed 120/600, parked or exited phases 9999/9999, unknown 60/240 and fallback 60/180, with installation overrides.",
+      "breaksFor": "A project with slower initialization or longer silent reasoning can lose healthy runs.",
+      "proposedProjectData": "execution.watchdog.phases: {sessionInitializing: {warnSeconds: 240, killSeconds: 900}}.",
+      "platformMechanism": "Apply declared phase budgets to measured progress inside host safety ceilings.",
+      "owningRole": "steering",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "RUN-12",
+      "files": [
+        "runner/WorkerResourceEnvelope.cs:100-131",
+        "runner/WorkerResourceEnvelope.cs:179-195",
+        "runner/WorkerResourceEnvelope.cs:203-230"
+      ],
+      "decision": "The legacy worker envelope sets a per-worker memory floor calibrated to this repository's build and test tree.",
+      "assumes": "tuned number",
+      "currentValue": "Workers share the usable host RAM with an 8 GiB minimum capped at usable RAM, memory.high at 90% of memory.max, and swap disabled.",
+      "breaksFor": "A small Python worker wastes nominal capacity while a large JVM build can be killed by the calculated ceiling.",
+      "proposedProjectData": "execution.resources.memory: {minimum: 16 GiB, reclaimAtPercent: 90, swap: 0 GiB}.",
+      "platformMechanism": "Calculate and enforce memory envelopes using declared workload needs and independent host floors.",
+      "owningRole": "steering",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "RUN-13",
+      "files": [
+        "runner/WorkerResourceEnvelope.cs:74-98",
+        "runner/WorkerResourceEnvelope.cs:203-230"
+      ],
+      "decision": "The worker envelope derives its process and thread ceiling from measurements of the Studio CLI, .NET and Node stack.",
+      "assumes": "tuned number",
+      "currentValue": "512 tasks per core of fair share rounded to the nearest integer, with midpoint away from zero, and clamped to 1024 through 4096.",
+      "breaksFor": "A JVM or heavily parallel browser suite can hit the fixed ceiling despite sufficient host CPU and RAM.",
+      "proposedProjectData": "execution.resources.processes: {perCore: 768, min: 1536, max: 4096}.",
+      "platformMechanism": "Enforce a bounded process-tree limit with host veto and report actual refusals.",
+      "owningRole": "steering",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "RUN-14",
+      "files": [
+        "runner/AuthorCheckWorker.cs:407-449",
+        "runner/AuthorCheckWorker.cs:458-482"
+      ],
+      "decision": "The typed author-check worker embeds a .NET-specific command catalogue and offline execution arguments.",
+      "assumes": "toolchain",
+      "currentValue": "Supported typed operations dispatch dotnet restore/build/test/format with the baked feed, NuGetAudit=false, disabled build servers or format --no-restore as applicable. Absent typed steps fall back to building the profile solution.",
+      "breaksFor": "A Rust or Python repository cannot express an equivalent vetted offline author check with this typed profile.",
+      "proposedProjectData": "authorChecks.profiles: [{id: rust, adapter: cargo, commands: ['cargo check --offline', 'cargo test --offline']}].",
+      "platformMechanism": "Resolve a declared profile to vetted outbound-free commands and enforce its execution boundary.",
+      "owningRole": "build",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "RUN-15",
+      "files": [
+        "runner/AuthorCheckPlanExecution.cs:79-118",
+        "runner/AuthorCheckPlanExecution.cs:121-138"
+      ],
+      "decision": "Exact-class author checks depend on MSBuild and VSTest discovery and filtering.",
+      "assumes": "toolchain",
+      "currentValue": "Resolve TargetPath with dotnet msbuild, list tests with dotnet vstest, reject ambiguous case-insensitive class matches and predicates over 64000 characters, rerun with exact TestCaseFilter predicates and require a nonzero TRX test count.",
+      "breaksFor": "A Python or Go suite cannot opt into the same exact selection workflow.",
+      "proposedProjectData": "authorChecks.focusedTests: {selector: class, discovery: scripts/list-tests.sh, runner: scripts/test-exact.sh}.",
+      "platformMechanism": "Validate declared selectors and preserve evidence for selection and execution.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "RUN-16",
+      "files": [
+        "runner/RunnerOptions.cs:665-666",
+        "runner/GitWorkspace.cs:85-92",
+        "runner/GitWorkspace.cs:387-412"
+      ],
+      "decision": "Legacy worktree preparation falls back to a runner-wide base-branch convention when a task has no authoritative branch.",
+      "assumes": "team habit",
+      "currentValue": "RUNNER_BASE_BRANCH defaults to main. Actual selection uses task/base options and remote symbolic HEAD fallback in the Git workspace.",
+      "breaksFor": "An enrolled project whose integration branch is trunk or develop can prepare from the wrong ref on a compatibility claim.",
+      "proposedProjectData": "execution.git.defaultBaseBranch: develop.",
+      "platformMechanism": "Resolve a declared ref against the remote and fence the exact checkout.",
+      "owningRole": "integration",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "RUN-17",
+      "files": [
+        "runner/PostMergeAttributor.cs:121-144",
+        "runner/PostMergeAttributor.cs:206-247"
+      ],
+      "decision": "Post-merge candidate attribution hard-codes shared build paths and documentation exclusions.",
+      "assumes": "repository",
+      "currentValue": "docs/** and root Markdown are deemed unable to affect a .NET test project. Project/solution/MSBuild files, root package files, NuGet.config, .agent-studio/ and scripts/ count as broadly relevant.",
+      "breaksFor": "A documentation generator with executable examples under docs/ or a nested Gradle monorepo can get misleading suspect sets.",
+      "proposedProjectData": "testSuites[].attribution.paths: {alwaysAffect: ['gradle/**', '**/build.gradle'], ignore: ['notes/**']} with explicit per-suite source roots.",
+      "platformMechanism": "Evaluate declared path rules against measured change sets and report unknown reach conservatively.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "RUN-18",
+      "files": [
+        "runner/PostMergeAttributor.cs:150-180",
+        "runner/PostMergeAttributor.cs:190-240",
+        "runner/PostMergeRunCommand.cs:1051-1058"
+      ],
+      "decision": "The post-merge dependency graph is inferred only from tracked .csproj and ancestor MSBuild files.",
+      "assumes": "toolchain",
+      "currentValue": "Parse ProjectReference Include from .csproj and Directory.Build.props/targets, expand two MSBuild directory variables, and attribute source by deepest project directory and transitive closure.",
+      "breaksFor": "A Go workspace, Gradle build or conditional MSBuild graph can hide relevant cross-module test dependencies.",
+      "proposedProjectData": "testSuites[].attribution.dependencyGraph: {command: scripts/export-test-graph.sh, format: path-edges-v1}.",
+      "platformMechanism": "Consume graph evidence and calculate conservative affected sets.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "RUN-19",
+      "files": [
+        "runner/GitWorkspace.cs:1489-1503",
+        "runner/GitWorkspace.cs:1512-1545"
+      ],
+      "decision": "Workspace salvage writes commit subjects using the team's task-key convention and length target.",
+      "assumes": "team habit",
+      "currentValue": "Prefix with the source card key and a colon, remove title tokens matching the built-in work-item regex, and try to break at a word boundary near 72 characters.",
+      "breaksFor": "A team with ticket-first protected branch patterns or a required conventional commit subject cannot express its naming contract.",
+      "proposedProjectData": "execution.git.salvageCommit: {subjectTemplate: '{cardId}: {title}', targetLength: 72, cardKeyPattern: '[A-Z][A-Z0-9]{1,15}-[0-9]+'}.",
+      "platformMechanism": "Render and validate declared Git names under the existing ref and publication fences.",
+      "owningRole": "integration",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "RUN-20",
+      "files": [
+        "backend/Features/Runner/TaskScopePrediction.cs:15-20",
+        "backend/Features/Runner/TaskScopePrediction.cs:50-79",
+        "backend/Features/Runner/ProjectRunner.cs:1547-1577"
+      ],
+      "decision": "Parallel pickup predicts collision scopes only from a fixed set of source roots.",
+      "assumes": "repository",
+      "currentValue": "Recognizes backend, frontend, src, docs, tools, runner, task-server, orchestrator-engine, orchestration-decisions, contracts, scripts, results and listed .Tests variants.",
+      "breaksFor": "A monorepo whose overlapping work is under packages/ or services/ lacks the same path evidence for dispatch.",
+      "proposedProjectData": "execution.parallelism.scopeRoots: [packages, services, infra].",
+      "platformMechanism": "Extract and combine declared path scopes and surface unknown-scope evidence to the admission policy.",
+      "owningRole": "steering",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "RUN-21",
+      "files": [
+        "backend/Features/Runner/LongRunningOperationDetector.cs:33-110",
+        "backend/Features/Runner/LongRunningOperationDetector.cs:124-136",
+        "backend/Features/Runner/PhaseAwareWatchdog.cs:169-177"
+      ],
+      "decision": "The local watchdog makes extended silence allowances conditional on a compiled command vocabulary.",
+      "assumes": "toolchain",
+      "currentValue": "Case-insensitive fragments name Angular, npm/pnpm/Yarn, bundlers, .NET and common build or polling commands. Recognized long operations get at least 300 seconds to warn and 1800 seconds to kill by default.",
+      "breaksFor": "A Python project running uv sync or a custom wrapper can have a healthy quiet build killed under the ordinary budget.",
+      "proposedProjectData": "execution.watchdog.longOperations: [{match: 'uv sync', warnSeconds: 300, killSeconds: 2400}].",
+      "platformMechanism": "Report matched operation facts and apply the declared budget under the host ceiling.",
+      "owningRole": "steering",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "RUN-22",
+      "files": [
+        "backend/Features/Runner/ParallelSlotPolicy.cs:92-100",
+        "backend/Features/Runner/ParallelSlotPolicy.cs:204-230"
+      ],
+      "decision": "The parallel picker treats unknown writable scopes as safe enough to admit beside other cards.",
+      "assumes": "team habit",
+      "currentValue": "Empty predicted scopes are admitted optimistically if no known path prefix conflicts. Read-only and delivery-recovery cases have separate bypasses.",
+      "breaksFor": "A repository with broadly shared generated state can start incompatible changes together even though worktrees isolate writes.",
+      "proposedProjectData": "execution.parallelism.unknownScope: serialize.",
+      "platformMechanism": "Compare evidence for admitted work, record unknown scopes and apply the declared conservative or optimistic rule.",
+      "owningRole": "steering",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "RUN-23",
+      "files": [
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:2036-2076",
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:2081-2124"
+      ],
+      "decision": "Preparation can verify pinned versions only for built-in Node and .NET manifest conventions.",
+      "assumes": "toolchain",
+      "currentValue": "Every tool gets --version. Node pin resolution reads a bare version and looks in NVM_DIR or ~/.nvm/versions/node/v<version>/bin, .NET reads sdk.version from JSON, and other tool entries check presence only.",
+      "breaksFor": "A Rust project using rust-toolchain.toml or a Node project using Volta can accept the wrong version or fail although its declared tool manager has it.",
+      "proposedProjectData": "toolVersions.rust: {manifest: rust-toolchain.toml, resolve: 'rustup which rustc', probe: 'rustc --version', parser: rust-toolchain}.",
+      "platformMechanism": "Resolve declared tools in the project workspace, compare actual versions and retain provenance.",
+      "owningRole": "build",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "RUN-24",
+      "files": [
+        "runner/GitPushProbe.cs:61-113",
+        "runner/GitPushProbe.cs:214-237"
+      ],
+      "decision": "The standalone Git push capability probe measures repository workflow authority with a GitHub-specific workflow commit.",
+      "assumes": "toolchain",
+      "currentValue": "After a shallow clone and ordinary dry-run push, it writes a disabled workflow under .github/workflows and publishes a temporary probe ref. GitHub workflow permission strings classify refusal.",
+      "breaksFor": "A GitLab project or an organization prohibiting secondary CI workflow refs can get misleading admission evidence.",
+      "proposedProjectData": "execution.git.pushCapability: {provider: gitlab, probes: [source-ref], workflowProbe: false}, with any mutation requiring host approval and scoped credentials.",
+      "platformMechanism": "Run declared vetted proof types, record capabilities and clean owned probe state.",
+      "owningRole": "integration",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "RUN-25",
+      "files": [
+        "runner/WorkContainers/WorkContainerLaunchPlan.cs:86-92",
+        "runner/WorkContainers/WorkContainerLaunchPlan.cs:130-143",
+        "runner/WorkContainers/WorkContainerLaunchPlan.cs:335-354",
+        "runner/WorkContainers/WorkContainerLauncher.cs:34-37",
+        "runner/WorkContainers/KubernetesJobExecutor.cs:375-388"
+      ],
+      "decision": "Container execution hard-codes dependency cache identities, mount bindings and build runtime environment.",
+      "assumes": "toolchain",
+      "currentValue": "Seed names are npm, nuget, playwright and repo. Bootstrap copies npm/Playwright and exports NUGET_FALLBACK_PACKAGES for NuGet, while Kubernetes precreates npm/NuGet paths and bindings.",
+      "breaksFor": "A Maven or Python workload cannot supply its own seeded cache type using the same execution contract.",
+      "proposedProjectData": "execution.container.caches: [{id: maven, target: /work/cache/maven, env: MAVEN_USER_HOME, seedMode: copy}].",
+      "platformMechanism": "Validate seed identities, constrain writable targets and materialize declared mounts and environment.",
+      "owningRole": "build",
+      "impact": "high",
+      "effort": "L"
+    },
+    {
+      "id": "RUN-26",
+      "files": [
+        "runner/CliSelection.cs:19-49",
+        "runner/RunnerOptions.cs:665-671",
+        "runner/RunnerCapabilityProbe.cs:301-341"
+      ],
+      "decision": "Standalone coding selection recognizes only Claude and Codex and defaults to Claude on an unspecified route.",
+      "assumes": "toolchain",
+      "currentValue": "NormalizeCliType returns claude or codex only, and the runner maps each to a configured executable with a matching CLI/authentication capability.",
+      "breaksFor": "A team whose project requires a supported platform provider beyond that pair cannot select it through this standalone path.",
+      "proposedProjectData": "execution.codingRoute: {provider: codex, fallbackProviders: []} backed by the installation's vetted adapter registry.",
+      "platformMechanism": "Bind authorized declared routes to installed adapters and validate capability and authentication.",
+      "owningRole": "steering",
+      "impact": "high",
+      "effort": "L"
+    },
+    {
+      "id": "RUN-27",
+      "files": [
+        "runner/WorkerBuildServerHygiene.cs:36-73",
+        "runner/WorkerEdgeCredentialBoundary.cs:37-51",
+        "runner/CarWorkerExecution.cs:481-504"
+      ],
+      "decision": "Detached workers impose MSBuild process isolation variables on every launch.",
+      "assumes": "toolchain",
+      "currentValue": "MSBUILDDISABLENODEREUSE=1 and DOTNET_CLI_USE_MSBUILD_SERVER=0 override inherited values. Unattended coding also sets UseSharedCompilation=false.",
+      "breaksFor": "A Rust project gets irrelevant settings and a compiler with another shared daemon needs its own fence.",
+      "proposedProjectData": "execution.adapters.dotnet.workerEnvironment: {MSBUILDDISABLENODEREUSE: '1', DOTNET_CLI_USE_MSBUILD_SERVER: '0'}.",
+      "platformMechanism": "Apply declared isolation overlays beneath mandatory host containment.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-28",
+      "files": [
+        "runner/WorkerBuildServerHygiene.cs:43-48",
+        "runner/WorkerBuildServerHygiene.cs:91-127"
+      ],
+      "decision": "Worker teardown invokes an SDK-specific build-server shutdown within a fixed budget.",
+      "assumes": "toolchain",
+      "currentValue": "dotnet build-server shutdown may narrow to --msbuild --razor, and is killed after 30 seconds.",
+      "breaksFor": "A JVM or Rust build may leave a tool daemon while every non-.NET build pays for an irrelevant probe.",
+      "proposedProjectData": "execution.teardown.hooks: [{command: 'dotnet build-server shutdown --msbuild --razor', timeoutSeconds: 30}].",
+      "platformMechanism": "Run scoped cleanup hooks before the platform reaps the attempt's process tree.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-29",
+      "files": [
+        "runner/RunnerOptions.cs:608-613",
+        "runner/RunnerPreparationCopies.cs:165-217"
+      ],
+      "decision": "Preparation-copy disk eviction combines an installation quota with a fixed fractional disk quota.",
+      "assumes": "tuned number",
+      "currentValue": "Default RUNNER_PREPARATION_COPIES_MAX_GB is 20 decimal GB and the disk admission calculation caps it at 15% of the filesystem.",
+      "breaksFor": "A large dependency graph repeatedly evicts useful copies, while a small project might need only a fraction of that allowance.",
+      "proposedProjectData": "preparation.copyBudget: {maxBytes: 30000000000, maxFilesystemPercent: 15} within the host quota.",
+      "platformMechanism": "Measure copy size and evict unreferenced copies within project and host quotas.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-30",
+      "files": [
+        "runner/CarWorkerExecution.cs:51-59",
+        "runner/CarWorkerExecution.cs:481-489"
+      ],
+      "decision": "The detached Codex worker injects an unattended command-wait recipe tuned to the Studio runner workflow.",
+      "assumes": "team habit",
+      "currentValue": "Commands over 30 seconds must use one exec script with a long yield and a write_stdin loop, as shown in AGENTS.md.",
+      "breaksFor": "A project with different agent tools or no corresponding AGENTS.md example receives an inaccurate operating instruction.",
+      "proposedProjectData": "execution.prompt.workerInstructions.codex: .agent-studio/prompts/unattended.md.",
+      "platformMechanism": "Attach the declared worker instruction when selecting an applicable adapter.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-31",
+      "files": [
+        "runner/ArtifactTransferPolicy.cs:29-31",
+        "runner/ArtifactTransferPolicy.cs:45-58",
+        "runner/ArtifactTransferPolicy.cs:104-105",
+        "runner/RemoteRunPrompt.cs:159-164"
+      ],
+      "decision": "Artifact transfer drops every path using three dependency or build-output directory names.",
+      "assumes": "toolchain",
+      "currentValue": "A case-insensitive node_modules, bin or obj path segment causes exclusion.",
+      "breaksFor": "A Go project shipping a requested bin/ executable or a graphics tool producing obj/ evidence silently loses it.",
+      "proposedProjectData": "execution.artifacts.excludeDirectories: [node_modules, obj].",
+      "platformMechanism": "Apply declared artifact path rules and explain each omission.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-32",
+      "files": [
+        "runner/ArtifactTransferPolicy.cs:32-34",
+        "runner/ArtifactTransferPolicy.cs:59-74",
+        "runner/ArtifactTransferPolicy.cs:107-114",
+        "runner/RemoteRunPrompt.cs:159-164"
+      ],
+      "decision": "Artifact transfer unconditionally excludes a browser trace filename and four video types.",
+      "assumes": "toolchain",
+      "currentValue": "Any trace.zip and .webm, .mp4, .mov or .avi file is skipped even though the prompt mentions task-requested retention.",
+      "breaksFor": "An incident investigation whose requested deliverable is trace.zip or a regression video cannot transfer its primary evidence.",
+      "proposedProjectData": "execution.artifacts.media: {exclude: ['trace.zip', '*.mp4'], allowWhenRequested: true}.",
+      "platformMechanism": "Apply a declared policy to eligible evidence and enforce the server's artifact byte limits.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-33",
+      "files": [
+        "runner/ArtifactTransferPolicy.cs:45-50",
+        "runner/ArtifactTransferPolicy.cs:75-92",
+        "runner/ArtifactTransferPolicy.cs:116-122"
+      ],
+      "decision": "Artifact transfer spends the total result quota in a fixed filename priority order.",
+      "assumes": "team habit",
+      "currentValue": "deliverables.md then status.md then other path names in ordinal order, with results/ aliases for the priority names.",
+      "breaksFor": "A data science project can lose a required measurement file after legacy Markdown and lexically earlier extras consume its quota.",
+      "proposedProjectData": "execution.artifacts.priority: [metrics.json, report.html, 'plots/**'].",
+      "platformMechanism": "Sort declared priorities deterministically and apply per-file and total byte ceilings.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-34",
+      "files": [
+        "runner/GitWorkspace.cs:1212-1253",
+        "runner/GitWorkspace.cs:1264-1265"
+      ],
+      "decision": "Opted-in legacy report capture fixes the paths and truncation point used for repository status evidence.",
+      "assumes": "tuned number",
+      "currentValue": "Capture changed status.md or results/status.md under fixed artifact names and keep at most 16 KiB split between start and end on UTF-8 boundaries.",
+      "breaksFor": "A repository with progress/summary.md or long evidence tables can lose the legacy report or its central findings.",
+      "proposedProjectData": "execution.artifacts.legacyReports: [{source: progress/summary.md, result: legacy-summary.md, maxBytes: 32768}].",
+      "platformMechanism": "Capture declared changed files within bounded storage and preserve text encoding.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-35",
+      "files": [
+        "runner/PostMergeShards.cs:18-27"
+      ],
+      "decision": "The post-merge auto-shard rule embeds a target duration and maximum shard count.",
+      "assumes": "tuned number",
+      "currentValue": "Auto chooses ceiling(expected seconds / 360) bounded to 1 through 8 and limited by available slots and discovered classes.",
+      "breaksFor": "A costly worker startup or high test variance can make this partitioning slower than a project-specific target.",
+      "proposedProjectData": "testSuites[].sharding.auto: {targetSeconds: 600, maxShards: 4}.",
+      "platformMechanism": "Derive a shard count from declared sizing and current capacity.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-36",
+      "files": [
+        "runner/PostMergeAttributor.cs:12-25",
+        "runner/PostMergeAttributor.cs:147-147"
+      ],
+      "decision": "Post-merge failure evidence parses console text with a fixed grammar and size budget.",
+      "assumes": "toolchain",
+      "currentValue": "Recognizes VSTest Failed and generic FAIL prefixes, drops names longer than 256 characters, keeps 64 distinct matches and clips excerpts to the last 2000 characters.",
+      "breaksFor": "A pytest, TAP or JUnit pipeline can emit failures absent from the attribution evidence.",
+      "proposedProjectData": "testSuites[].reports: {parser: junit, pattern: 'test-results/*.xml', maxTests: 200, excerptCharacters: 4000}.",
+      "platformMechanism": "Read declared report formats and attach bounded failure evidence.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-37",
+      "files": [
+        "runner/PostMergeRunPlan.cs:20-33",
+        "runner/PostMergeRunCommand.cs:264-288",
+        "runner/PostMergeHostScheduler.cs:152-166"
+      ],
+      "decision": "Post-merge batches close on runner-defined default merge and age limits.",
+      "assumes": "tuned number",
+      "currentValue": "Default is six merges or 30 minutes, with per-project server state overriding these defaults if populated.",
+      "breaksFor": "A high-throughput monorepo or a sparse release branch gets an inconvenient attribution window unless external state is set.",
+      "proposedProjectData": "execution.postMerge.window: {maxMerges: 4, minutes: 20}.",
+      "platformMechanism": "Accumulate merges, close on the declared condition and persist observation state.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-38",
+      "files": [
+        "runner/PostMergeHostScheduler.cs:37-42",
+        "runner/PostMergeHostScheduler.cs:232-254",
+        "runner/PostMergeHostScheduler.cs:278-282"
+      ],
+      "decision": "The post-merge scheduler hard-codes a UTC routine-check window and run deadline.",
+      "assumes": "team habit",
+      "currentValue": "One nightly receipt per UTC day between 02:15 and 06:15 UTC. Scheduler deadline is 12 hours nightly or 3 hours for a window run.",
+      "breaksFor": "A team with daytime-only compute or another regional quiet window runs its suites at the wrong time.",
+      "proposedProjectData": "execution.postMerge.schedule: {timeZone: Europe/Berlin, window: '01:00-05:00', nightlyTimeoutSeconds: 14400, windowTimeoutSeconds: 7200}.",
+      "platformMechanism": "Evaluate the declared calendar and deadlines, then deduplicate terminal receipts.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-39",
+      "files": [
+        "runner/PostMergeHostScheduler.cs:16-28",
+        "runner/PostMergeRunCommand.cs:170-184",
+        "runner/CoverageRunCommand.cs:26-29",
+        "runner/CoverageRunCommand.cs:76-84"
+      ],
+      "decision": "Post-merge and coverage jobs defer on a fleet-specific background load policy.",
+      "assumes": "tuned number",
+      "currentValue": "Post-merge checks the slot ceiling, host load over 0.5 per core and a 50% busy coding share for windows. Coverage has a configurable default 0.5 load/core.",
+      "breaksFor": "A CPU-light repository defers unnecessarily and a memory-heavy repository needs a different reservation policy.",
+      "proposedProjectData": "execution.backgroundChecks.admission: {maxLoadPerCore: 0.6, maxCodingBusyPercent: 40}.",
+      "platformMechanism": "Measure background capacity and admit jobs only within the declared policy and host caps.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-40",
+      "files": [
+        "runner/CoverageRunPlan.cs:44-68"
+      ],
+      "decision": "Coverage planning assigns uniform setup and suite timeouts.",
+      "assumes": "tuned number",
+      "currentValue": "Prepare and build each get 45 minutes. Suite timeout is the larger of 10 minutes and twice expectedDurationSeconds.",
+      "breaksFor": "A small suite hangs for minutes longer than intended and a high-variance performance suite can be terminated despite a suitable explicit budget.",
+      "proposedProjectData": "execution.coverage: {setupTimeoutSeconds: 1800, suiteTimeout: {minimumSeconds: 180, durationMultiplier: 3}}.",
+      "platformMechanism": "Execute declared stages with calculated deadlines and record which stage timed out.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-41",
+      "files": [
+        "runner/CoverageRunCommand.cs:160-163",
+        "runner/CoverageRunCommand.cs:450-472"
+      ],
+      "decision": "Coverage result recognition embeds the Studio output tree and report formats.",
+      "assumes": "repository",
+      "currentValue": "Publish coverage/dotnet/**/*.cobertura.xml and coverage/frontend/lcov.info, and count those same formats and paths in the checkout.",
+      "breaksFor": "A Python project writing coverage.xml or a Go project writing coverage.out reports no usable artifact.",
+      "proposedProjectData": "execution.coverage.reports: [{format: cobertura, glob: coverage.xml}, {format: lcov, glob: coverage/lcov.info}].",
+      "platformMechanism": "Find and inventory declared coverage reports and pass them to the publisher.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-42",
+      "files": [
+        "runner/CoverageRunCommand.cs:324-343"
+      ],
+      "decision": "Coverage injects a Linux Playwright cache location when no binding exists.",
+      "assumes": "toolchain",
+      "currentValue": "Sets PLAYWRIGHT_BROWSERS_PATH to ~/.cache/ms-playwright unless supplied by the process or declared environment.",
+      "breaksFor": "A containerized browser test with a different default can resolve the wrong browser cache.",
+      "proposedProjectData": "execution.coverage.preparationCache: playwright, using the project's declared cache binding.",
+      "platformMechanism": "Resolve declared environment and cache bindings in the coverage process.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-43",
+      "files": [
+        "runner/AuthorCheckPlanExecution.cs:69-78",
+        "runner/AuthorCheckWorker.cs:458-482"
+      ],
+      "decision": "Author-check images expose fixed offline dependency cache and registry locations.",
+      "assumes": "toolchain",
+      "currentValue": "The worker uses /opt/author-check/feed, corepack and browser paths, sets NPM_CONFIG_OFFLINE=true, and copies /opt/author-check/npm-cache into NPM_CONFIG_CACHE.",
+      "breaksFor": "A Poetry or pnpm repository cannot describe its offline cache layout as part of the vetted image profile.",
+      "proposedProjectData": "authorChecks.profiles[].cacheBindings: [{source: /opt/author-check/wheels, environmentVariable: PIP_FIND_LINKS}], within the verified image.",
+      "platformMechanism": "Mount approved image resources and supply declared non-secret variables.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-44",
+      "files": [
+        "runner/AuthorCheckWorker.cs:11-16",
+        "runner/AuthorCheckWorker.cs:458-471"
+      ],
+      "decision": "The legacy author-check worker supplies a fixed build budget and temporary filesystem size.",
+      "assumes": "tuned number",
+      "currentValue": "The author-check-build step uses 1200 seconds and the sandbox mounts /tmp at size=4g.",
+      "breaksFor": "A large offline restore needs more temporary space while a small lint-only run needs less time.",
+      "proposedProjectData": "authorChecks.profiles[].resources: {timeoutSeconds: 1800, tmpfs: 6 GiB}.",
+      "platformMechanism": "Enforce the chosen profile's deadline and sandbox storage ceiling.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-45",
+      "files": [
+        "runner/StatusCommandGuard.cs:11-17",
+        "runner/StatusCommandGuard.cs:62-94",
+        "runner/StatusGuard/status_guard.py:1-170"
+      ],
+      "decision": "The detached worker guard decides which shell commands are safe repeated probes and caps their delay.",
+      "assumes": "team habit",
+      "currentValue": "Only its fixed command patterns are counted as eligible read-only status commands, with a 200-second provider hook timeout and script-level wait cap.",
+      "breaksFor": "A team repeatedly using a custom status wrapper sees no delay while unrelated repeated reads may be delayed.",
+      "proposedProjectData": "execution.statusCommands: {patterns: ['git status', './tools/progress --json'], maxDelaySeconds: 120}.",
+      "platformMechanism": "Match declared read-only patterns and enforce delay within adapter hook limits.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-46",
+      "files": [
+        "backend/Features/Runner/TaskScopePrediction.cs:62-79"
+      ],
+      "decision": "Scope prediction filters paths using a fixed generated-artifact and documentation policy.",
+      "assumes": "toolchain",
+      "currentValue": "Ignores named output directories, C# generated/designer and TypeScript generated files, lockfiles, shallow non-file prefixes and non-file docs scopes.",
+      "breaksFor": "A project editing generated schema or dependency lockfiles as primary source can miss a meaningful overlap.",
+      "proposedProjectData": "execution.parallelism.scopeExclusions: ['**/dist/**', '**/*.generated.ts'], with explicit depth rules.",
+      "platformMechanism": "Normalize safe paths and calculate overlap on declared actionable scopes.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-47",
+      "files": [
+        "backend/Features/Runner/TaskScopePrediction.cs:15-16",
+        "backend/Features/Runner/TaskScopePrediction.cs:50-60"
+      ],
+      "decision": "The scope predictor retains a fixed number of distinct path prefixes.",
+      "assumes": "tuned number",
+      "currentValue": "Keep the first 24 matching and actionable prefixes from the card text.",
+      "breaksFor": "A migration that coordinates more packages can lose a relevant collision from its tail.",
+      "proposedProjectData": "execution.parallelism.maxPredictedScopePrefixes: 64.",
+      "platformMechanism": "Bound prediction evidence and mark truncation for admission.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-48",
+      "files": [
+        "runner/HostAdmissionPolicy.cs:44-70",
+        "runner/HostTelemetrySampler.cs:46-54"
+      ],
+      "decision": "Host-resource admission uses a fixed telemetry age allowance and sampler cadence.",
+      "assumes": "tuned number",
+      "currentValue": "A sample can be at most 30 seconds old and the host sampler budgets 30 seconds between observations.",
+      "breaksFor": "A bursty compilation pool may need fresher samples and a remote low-frequency monitor may stay closed.",
+      "proposedProjectData": "execution.admission.telemetryMaxAgeSeconds: 15, using a host profile with a matching sample cadence.",
+      "platformMechanism": "Timestamp readings and reject stale admission facts.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-49",
+      "files": [
+        "runner/WorkerResourceEnvelope.cs:44-72",
+        "runner/WorkerResourceEnvelope.cs:93-98",
+        "runner/WorkerResourceEnvelope.cs:203-228",
+        "runner/HostAdmissionPolicy.cs:74-103"
+      ],
+      "decision": "CPU allocation combines hard-coded fair-share floors and supervisor priority with a bounded burst multiplier.",
+      "assumes": "tuned number",
+      "currentValue": "Minimum one core per slot and 100% CPU quota. Burst defaults to 2 with range 1 through 8. Worker weight is 100 and supervisor weight is 1000.",
+      "breaksFor": "A lightweight lint farm cannot admit sub-core work and a CPU-heavy project may require a different burst shape.",
+      "proposedProjectData": "execution.resources.cpu: {minimumCoresPerSlot: 1.5, burst: 2, workerWeight: 100}, with host supervisor weight reserved independently.",
+      "platformMechanism": "Choose slot capacity, calculate quotas and enforce the host's scheduling and supervisor guarantees.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-50",
+      "files": [
+        "runner/WorkerResourceEnvelope.cs:100-110",
+        "runner/WorkerResourceEnvelope.cs:186-195",
+        "runner/WorkContainers/WorkContainerAdmissionPolicy.cs:39-46",
+        "runner/WorkContainers/WorkContainerSettings.cs:77-85"
+      ],
+      "decision": "Worker and container scheduling reserve different fixed shares of host RAM.",
+      "assumes": "tuned number",
+      "currentValue": "Legacy worker reserve is the larger of 4 GiB and 10%. Container reserve is the larger of 4 GiB and 15%.",
+      "breaksFor": "A host co-running a large service needs more reserved memory than either default.",
+      "proposedProjectData": "execution.admission.hostMemoryReserve: {minimum: 6 GiB, percent: 20}, capped by host-owned policy.",
+      "platformMechanism": "Reserve independent host headroom before admitting project memory allocations.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-51",
+      "files": [
+        "runner/RunnerDiskAdmission.cs:27-41",
+        "contracts/TaskServer.Contracts/HostDiskPressure.cs:9-11",
+        "contracts/TaskServer.Contracts/HostDiskPressure.cs:21-44"
+      ],
+      "decision": "Disk admission applies the same warning, refusal and reopen levels to every measured runner volume.",
+      "assumes": "tuned number",
+      "currentValue": "Warn at 20 GiB or 15% free, close at 8 GiB or 5%, and stay closed until all measured volumes clear warning.",
+      "breaksFor": "A repository that expands large fixtures needs greater free space than the default, while a small sandbox can stay unnecessarily paused.",
+      "proposedProjectData": "execution.admission.disk: {minimumFree: 30 GiB, reopenFree: 40 GiB} combined with host disk hysteresis.",
+      "platformMechanism": "Measure each relevant filesystem, enforce the stricter floor and report pressure and recovery.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-52",
+      "files": [
+        "runner/RunnerDiskAdmission.cs:27-40",
+        "runner/RunnerOptions.cs:714-718",
+        "runner/HostTelemetrySampler.cs:56-68"
+      ],
+      "decision": "Runner disk admission assumes conventional local container storage locations.",
+      "assumes": "toolchain",
+      "currentValue": "Measures existing /var/lib/docker and /var/lib/containers directories in addition to runner, state, review and salvage paths.",
+      "breaksFor": "A rootless Podman or Docker data root on another filesystem can run out of space while claims still open.",
+      "proposedProjectData": "execution.admission.diskPaths: [{purpose: container cache, path: /mnt/build-cache}], resolved through the host's path registry.",
+      "platformMechanism": "Measure the filesystems backing declared storage purposes.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-53",
+      "files": [
+        "runner/RunnerOptions.cs:569-576",
+        "runner/RunnerOptions.cs:680-688",
+        "runner/TaskServerClient.cs:450-455",
+        "runner/RemoteRunnerDaemon.cs:568-579"
+      ],
+      "decision": "The remote runner bootstraps a fixed host-wide slot budget when central capacity has yet to arrive.",
+      "assumes": "tuned number",
+      "currentValue": "Standalone parses a default RUNNER_MAX_PARALLELISM of two. Both role slot settings default to that ceiling. The client clamps the effective ceiling to 1 through 256 and prefers central capacity.",
+      "breaksFor": "A shared cloud runner started for a project with published concurrency expectations can spend its bootstrap phase with an unsuitable split.",
+      "proposedProjectData": "execution.admission.bootstrapSlots: {coding: 2, review: 1}, bounded by centrally granted capacity and host limits.",
+      "platformMechanism": "Combine live host capacity and project workload slots before accepting a permit.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-54",
+      "files": [
+        "backend/Features/Runner/CodingYieldPolicy.cs:20-42",
+        "backend/Features/Runner/CodingYieldPolicy.cs:64-92",
+        "backend/Features/Runner/CodingYieldPolicy.cs:205-222"
+      ],
+      "decision": "The coding host gives up and restores slots with fleet-specific review backlog thresholds.",
+      "assumes": "tuned number",
+      "currentValue": "Baseline/floor slots 4/1, yield/restore queue depths 10/2, cooldowns 5/15 minutes and restore eligibility 10 minutes. Installation settings can override them.",
+      "breaksFor": "A one-project team with a small queue or an integration-heavy monorepo needs different rescaling behavior.",
+      "proposedProjectData": "execution.admission.codingYield: {baseline: 2, floor: 1, yieldAt: 4, restoreAt: 1, restoreAfterMinutes: 5}.",
+      "platformMechanism": "Observe backlog and apply declared hysteresis while respecting centrally assigned slots.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-55",
+      "files": [
+        "backend/Features/Runner/SystemLoadThrottle.cs:36-43",
+        "backend/Features/Runner/SystemLoadThrottle.cs:71-86",
+        "backend/Features/Runner/LoadThrottlePolicy.cs:13-39"
+      ],
+      "decision": "Local-auto pickup uses installation-wide sustained CPU defaults and a fixed history window.",
+      "assumes": "tuned number",
+      "currentValue": "Default threshold is 90% for 60 seconds with 15-second samples, minimum five-second sampling and three minutes of sample history.",
+      "breaksFor": "A project sharing a host with latency-sensitive services needs a less permissive CPU rule.",
+      "proposedProjectData": "execution.admission.localCpu: {maxPercent: 75, sustainedSeconds: 90, historySeconds: 240}.",
+      "platformMechanism": "Collect utilization samples and check the declared threshold over its observation window.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-56",
+      "files": [
+        "runner/RunnerOptions.cs:691-702",
+        "runner/DaemonIdleWatchdog.cs:25-34",
+        "runner/RemoteRunnerDaemon.cs:102-108"
+      ],
+      "decision": "The daemon idle watchdog assumes a five-minute claim-progress stall threshold.",
+      "assumes": "tuned number",
+      "currentValue": "RUNNER_IDLE_WATCHDOG_MINUTES defaults to 5. Watchdog checks every one-sixth of the threshold bounded from 1 to 30 seconds.",
+      "breaksFor": "A runner serving a slow remote network can restart before legitimate backpressure clears.",
+      "proposedProjectData": "execution.polling.idleWatchdogSeconds: 600, bounded by host supervision.",
+      "platformMechanism": "Detect idle poll stalls and request a supervised restart while preserving live attempts.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-57",
+      "files": [
+        "runner/ClaimPollPacer.cs:16-23",
+        "runner/ClaimPollPacer.cs:58-73",
+        "runner/TaskServerConnectivityMonitor.cs:148-151",
+        "runner/RunnerOptions.cs:691-697"
+      ],
+      "decision": "Claim and connectivity retries use baked pacing constants around the installation poll and request settings.",
+      "assumes": "tuned number",
+      "currentValue": "Normal poll fallback 5 seconds and request timeout 60 seconds. Failure pacer doubles from a 2-second base to 60 seconds, and connectivity retry grows linearly to six poll intervals capped at 60 seconds.",
+      "breaksFor": "A metered WAN host or short-lived isolated pool needs a different request cadence.",
+      "proposedProjectData": "execution.polling: {intervalSeconds: 10, requestTimeoutSeconds: 90, retryBaseSeconds: 5, retryMaxSeconds: 90}.",
+      "platformMechanism": "Pace declared polls and retries by observed failure class and host rate limits.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-58",
+      "files": [
+        "runner/RunnerCapabilityProbe.cs:515-530",
+        "runner/TaskServerConnectivityMonitor.cs:12-13"
+      ],
+      "decision": "Connectivity reporting uses fixed failure confirmation and alert cadence.",
+      "assumes": "tuned number",
+      "currentValue": "Capability becomes unavailable after at least three failures spanning at least 60 seconds. Connectivity monitoring escalates after 5 minutes and summarizes hourly by default.",
+      "breaksFor": "An intermittent WAN runner may need a different alert budget or the team may need earlier alerts.",
+      "proposedProjectData": "execution.polling.connectivity: {failures: 4, unavailableAfterSeconds: 120, alertAfterSeconds: 600, summarySeconds: 1800}.",
+      "platformMechanism": "Track consecutive failures and elapsed time and emit debounced capability and operator evidence.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-59",
+      "files": [
+        "runner/RunnerCapabilityProbe.cs:1081-1096",
+        "runner/RunnerCapabilityProbe.cs:1128-1145"
+      ],
+      "decision": "Authentication readiness probes share fixed negative confirmation, timeout, cadence and retry budgets.",
+      "assumes": "tuned number",
+      "currentValue": "Local auth cache 5 minutes, probe timeout 30 seconds, unknown reset 60 minutes and two negative confirmations. Real checks use a 30-minute healthy ceiling, 10-minute last-good window, daily budget 48 and 5-to-30-minute recovery backoff.",
+      "breaksFor": "Projects with scarce model quota or slower provider startup need different spending and retry windows.",
+      "proposedProjectData": "execution.providerProbes: {timeoutSeconds: 45, negativeConfirmations: 2, dailyRealRequests: 12, recoveryBackoffSeconds: [300, 1800]}.",
+      "platformMechanism": "Run adapter probes under provider and host quotas and publish bounded freshness and evidence.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-60",
+      "files": [
+        "runner/RunnerModelAcceptanceProbe.cs:11-24",
+        "runner/RunnerOptions.cs:680-682"
+      ],
+      "decision": "Model-acceptance probing uses fixed attempt and evidence freshness budgets.",
+      "assumes": "tuned number",
+      "currentValue": "Probe defaults to 120 seconds and is capped at 600. Capacity and launch refusal evidence last 15 minutes, inconclusive outcomes retry after 10 minutes and the message is capped at 240 characters.",
+      "breaksFor": "High-effort or intermittently offered models may time out on productive routes or remain unselectable too long.",
+      "proposedProjectData": "execution.modelAcceptance: {timeoutSeconds: 180, refusalTtlSeconds: 600, inconclusiveRetrySeconds: 300}.",
+      "platformMechanism": "Measure accepted routes, age observations and control probe spending.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-61",
+      "files": [
+        "runner/ModelCapacityRetryPolicy.cs:3-16",
+        "runner/RemoteTaskRunner.cs:2222-2247",
+        "contracts/TaskServer.Contracts/ExecutionOutcomeContracts.cs:466-474"
+      ],
+      "decision": "Same-session model-capacity recovery uses a fixed retry ladder.",
+      "assumes": "tuned number",
+      "currentValue": "Three retries after 30 seconds, 2 minutes and 5 minutes, with eligibility determined by typed execution evidence.",
+      "breaksFor": "A quota-scarce project may need a longer wait or to conserve attempts by using one retry.",
+      "proposedProjectData": "execution.retry.modelCapacityDelaysSeconds: [60, 300].",
+      "platformMechanism": "Use the typed decision boundary to consume a declared retry schedule and reuse only a valid session.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-62",
+      "files": [
+        "contracts/TaskServer.Contracts/MechanicalSessionContinuation.cs:62-80",
+        "runner/RemoteTaskRunner.cs:31-35",
+        "runner/RemoteTaskRunner.cs:1855-1868"
+      ],
+      "decision": "Mechanical continuations embed a fixed token, time and repeat budget.",
+      "assumes": "tuned number",
+      "currentValue": "One eligible mechanical resume with a 1211213-token ceiling and at most 300 seconds.",
+      "breaksFor": "A documentation-only repository may want a far smaller spend and a large generated-state repair may need longer.",
+      "proposedProjectData": "execution.retry.mechanicalResume: {attempts: 1, tokenCeiling: 200000, timeoutSeconds: 300}.",
+      "platformMechanism": "Verify continuation lineage and enforce declared spend and time within service limits.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-63",
+      "files": [
+        "runner/RemoteTaskRunner.cs:39-40",
+        "runner/RemoteTaskRunner.cs:3754-3784"
+      ],
+      "decision": "Remote workspace setup uses a fixed retry count and delay before reporting a preparation failure.",
+      "assumes": "tuned number",
+      "currentValue": "At most three workspace setup attempts with one and two seconds before the subsequent attempts. Cancellation, salvage failure and unavailable continuation bases exit immediately.",
+      "breaksFor": "A dependency registry regularly unavailable for tens of seconds causes immediate repeated failure and premature escalation.",
+      "proposedProjectData": "preparation.retry: {maxAttempts: 4, delaysSeconds: [10, 30, 60]}.",
+      "platformMechanism": "Retry classified transient preparation faults, persist evidence and stop within the budget.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-64",
+      "files": [
+        "runner/GitWorkspace.cs:2286-2300"
+      ],
+      "decision": "The Git workspace defines one set of defaults for all repositories' Git operation deadlines.",
+      "assumes": "tuned number",
+      "currentValue": "Defaults are 120 seconds network, 45 local, 60 cleanup and 3 termination, with environment overrides bounded at 86400 seconds.",
+      "breaksFor": "A Git LFS monorepo on a slow server can exceed the fetch budget during healthy transfer.",
+      "proposedProjectData": "execution.git.timeoutsSeconds: {network: 600, local: 120, cleanup: 180, termination: 5}.",
+      "platformMechanism": "Apply declared timeouts by operation class and fence late process termination.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-65",
+      "files": [
+        "runner/RepositoryPushRecovery.cs:8-14",
+        "runner/RepositoryPushRecovery.cs:29-33",
+        "runner/GitWorkspace.cs:1800-1855"
+      ],
+      "decision": "Remote publication uses a fixed transient Git push retry schedule.",
+      "assumes": "tuned number",
+      "currentValue": "Four retry waits of 30 seconds, 2 minutes, 5 minutes and 15 minutes after the first attempt.",
+      "breaksFor": "An internal Git outage with regular maintenance windows needs a cadence aligned to that service.",
+      "proposedProjectData": "execution.git.pushRetrySeconds: [30, 120, 600, 1800] within the durability policy.",
+      "platformMechanism": "Persist retry progress, recheck the remote head and confirm only the expected published object.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-66",
+      "files": [
+        "runner/GitWorkspace.cs:2121-2132"
+      ],
+      "decision": "Coding workspace fetches force two Git performance options for every project.",
+      "assumes": "team habit",
+      "currentValue": "Every direct fetch disables fetch.writeCommitGraph and maintenance.auto.",
+      "breaksFor": "A very large Git monorepo relying on incremental commit graphs can see worse traversal and fetch performance.",
+      "proposedProjectData": "execution.git.fetchEnvironment: {writeCommitGraphDuringFetch: false, inlineMaintenance: false}, within host lock protections.",
+      "platformMechanism": "Apply vetted fetch options and manage repository serialization and cleanup.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-67",
+      "files": [
+        "runner/GitWorkspace.cs:672-688"
+      ],
+      "decision": "Preparation fallback gives up on verifying referenced files after a fixed tracked-file listing size.",
+      "assumes": "tuned number",
+      "currentValue": "When captured ls-tree stdout reaches 2097152 characters, the file listing no longer proves path presence and only the integration definition's shape is verified.",
+      "breaksFor": "A large monorepo can present an invalid preparation-script path as an apparently usable fallback definition.",
+      "proposedProjectData": "execution.git.definitionPathVerification: {listingBudgetCharacters: 8388608} or a declared bounded per-path lookup.",
+      "platformMechanism": "Collect exact provenance and verify referenced paths against the pinned tree.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-68",
+      "files": [
+        "runner/FinalizationRetryPolicy.cs:65-77",
+        "runner/FinalizationRetryPolicy.cs:121-138"
+      ],
+      "decision": "Deferred coding finalization has fixed retry timing while durable material waits for Task Server.",
+      "assumes": "tuned number",
+      "currentValue": "Retry after 15 seconds, 30 seconds and every 60 seconds thereafter when the slot is eligible.",
+      "breaksFor": "A project with slow recovery links or many concurrent deliveries can generate excess requests or hold work longer than necessary.",
+      "proposedProjectData": "execution.retry.finalization: {initialSeconds: [30, 90], steadySeconds: 180}.",
+      "platformMechanism": "Re-drive fenced durable finalization when due and retain evidence until accepted.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-69",
+      "files": [
+        "runner/RemoteTaskRunner.cs:2921-2940",
+        "runner/RemoteTaskRunner.cs:2941-2965"
+      ],
+      "decision": "Durable result handoff uses a fixed transient transfer backoff until success or cancellation.",
+      "assumes": "tuned number",
+      "currentValue": "Delay grows by five seconds per failure, bounded to 2 through 60 seconds. Push-protection and exhausted push retry errors surface separately.",
+      "breaksFor": "A slow service recovery can keep a worktree occupied and rechecked too frequently.",
+      "proposedProjectData": "execution.retry.resultHandoff: {stepSeconds: 10, maxDelaySeconds: 180}.",
+      "platformMechanism": "Re-drive only durable fenced handoff and preserve the original result across retries.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-70",
+      "files": [
+        "runner/RemoteTaskRunner.cs:39-40",
+        "runner/RemoteTaskRunner.cs:2771-2786"
+      ],
+      "decision": "Retryable artifact upload gets a fixed number of immediate retries before partial-transfer handling.",
+      "assumes": "tuned number",
+      "currentValue": "Three attempts with 200 ms and 400 ms gaps.",
+      "breaksFor": "A project with large evidence on a temporarily congested link can exhaust retries before the connection recovers.",
+      "proposedProjectData": "execution.artifacts.retry: {maxAttempts: 3, delaysMilliseconds: [1000, 5000]}.",
+      "platformMechanism": "Retry only eligible upload faults and retain fenced partial-transfer evidence.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-71",
+      "files": [
+        "runner/RemoteTaskRunner.cs:3479-3504",
+        "runner/TaskServerConnectivityMonitor.cs:148-151"
+      ],
+      "decision": "Lease release uses a fixed number of attempts during runner recovery.",
+      "assumes": "tuned number",
+      "currentValue": "Three releases with the installation request deadline and connectivity backoff between attempts.",
+      "breaksFor": "A routinely slow Task Server route may leave a release pending longer because a short retry policy exhausts first.",
+      "proposedProjectData": "execution.retry.leaseReleaseAttempts: 4, capped by the lease authority's deadline.",
+      "platformMechanism": "Repeat idempotent releases and preserve pending authority until the response is definitive.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-72",
+      "files": [
+        "backend/Features/Runner/ProjectRunner.cs:15-56",
+        "backend/Features/Runner/ProjectRunner.cs:345-357"
+      ],
+      "decision": "The local auto-run circuit breaker hard-codes when repetitive task failures become a project stoppage.",
+      "assumes": "tuned number",
+      "currentValue": "Defaults to three consecutive failures per task and three distinct parked tasks. Global cooldown starts at 20 minutes, doubles and caps at 60 minutes.",
+      "breaksFor": "A large queue with sporadic unrelated failures may stop too eagerly, while a small critical project may need earlier escalation.",
+      "proposedProjectData": "execution.retry.circuitBreaker: {failuresPerTask: 2, affectedTasksToHalt: 2, cooldownMinutes: 15, multiplier: 2, capMinutes: 60}.",
+      "platformMechanism": "Consume bounded failure counters and apply the typed park and resume decisions.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-73",
+      "files": [
+        "backend/Features/Runner/RapidCrashBreaker.cs:33-61"
+      ],
+      "decision": "Local pickup classifies and backs off no-progress rapid crashes using fixed elapsed times.",
+      "assumes": "tuned number",
+      "currentValue": "A failed zero-commit attempt under 8 seconds is rapid. Delays start at 15 seconds, multiply by 4 and cap at 15 minutes.",
+      "breaksFor": "A provider taking 10 seconds to fail will requeue without this protection.",
+      "proposedProjectData": "execution.retry.rapidCrash: {underSeconds: 15, firstDelaySeconds: 30, multiplier: 3, maxDelaySeconds: 900}.",
+      "platformMechanism": "Identify failed attempts with no evidence of progress and delay eligibility.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-74",
+      "files": [
+        "backend/Features/Runner/ProjectRunner.cs:9591-9628"
+      ],
+      "decision": "Local recovery fixes separate retry ceilings for silent pickup, busy worktrees and sessionless progress.",
+      "assumes": "tuned number",
+      "currentValue": "Silent pickup defaults to three failures, busy worktrees park after five and zombie resumes stop after two. 60 seconds is recorded as the output diagnostic deadline.",
+      "breaksFor": "A busy network filesystem or slow-launch provider can exhaust the local recovery ceiling before the project expects escalation.",
+      "proposedProjectData": "execution.retry.pickup: {silentAttempts: 3, worktreeBusyAttempts: 5, sessionlessAttempts: 2, outputEvidenceSeconds: 60}.",
+      "platformMechanism": "Count typed failure classes and enforce bounded parking and rate-limited notices.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-75",
+      "files": [
+        "backend/Features/Runner/ProjectRunner.cs:359-381",
+        "backend/Features/Runner/RunQuarantineBreaker.cs:25-72"
+      ],
+      "decision": "Local coding recovery applies fixed failure streaks to session-capture faults and no-progress finishes.",
+      "assumes": "tuned number",
+      "currentValue": "Three consecutive session-capture failures halt their path. Three consecutive no-progress failures quarantine the task.",
+      "breaksFor": "A project with frequent remote session churn may need a different capture budget than its implementation-failure budget.",
+      "proposedProjectData": "execution.retry.runStreaks: {captureFailureLimit: 2, noProgressLimit: 3}.",
+      "platformMechanism": "Count and reset independent streaks using observed progress and apply typed routing.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-76",
+      "files": [
+        "backend/Features/Runner/CrossSlugInfraCircuitBreaker.cs:48-53",
+        "backend/Features/Runner/CrossSlugInfraCircuitBreaker.cs:85-106"
+      ],
+      "decision": "Cross-card silent launch protection uses fixed default aggregation and cleanup periods.",
+      "assumes": "tuned number",
+      "currentValue": "Two distinct silent launch faults in 10 minutes by default trigger the cross-card breaker. Old records are cleaned after 24 hours, with installation overrides for threshold and window.",
+      "breaksFor": "A high-throughput project may see unrelated faults in the same window and a low-throughput one may need a wider view.",
+      "proposedProjectData": "execution.retry.crossCardLaunch: {distinctCards: 3, windowMinutes: 20, retainHours: 24}.",
+      "platformMechanism": "Accumulate classified launch observations and trip the breaker when the declared pattern is met.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-77",
+      "files": [
+        "backend/Features/Runner/RemoteClaimFailureBudget.cs:16-37",
+        "backend/Features/Runner/RemoteDeliveryFailure.cs:11-34"
+      ],
+      "decision": "Non-review remote pickup and delivery assign different fixed attempt ceilings before escalation.",
+      "assumes": "tuned number",
+      "currentValue": "Remote claim failures use three attempts. Repeated delivery failures use two.",
+      "breaksFor": "A project on an intermittently connected worker may need different claim and post-run transfer budgets.",
+      "proposedProjectData": "execution.retry.remote: {claimAttempts: 3, deliveryAttempts: 4}.",
+      "platformMechanism": "Count typed failures in persisted attempt evidence and route when the applicable budget is exhausted.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-78",
+      "files": [
+        "backend/Features/Runner/CliRecoveryResumePolicy.cs:36-53",
+        "backend/Features/Runner/RunOutcomePolicy.cs:65-76"
+      ],
+      "decision": "Legacy coding outcome policy limits automatic reissue, soft intervention and consecutive CLI recovery.",
+      "assumes": "tuned number",
+      "currentValue": "One automatic reissue and one soft intervention, with at most three consecutive automatic CLI recovery resumes.",
+      "breaksFor": "A batch migration with costly setup can prefer more resume attempts, while a tightly budgeted project wants fewer.",
+      "proposedProjectData": "execution.retry.runOutcome: {automaticReissues: 1, softInterventions: 0, cliRecoveryResumes: 2}.",
+      "platformMechanism": "Use the orchestration decision library to classify outcomes and count declared recovery eligibility.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-79",
+      "files": [
+        "backend/Features/Runner/OverlapDispatchGuard.cs:100-101",
+        "backend/Features/Runner/OverlapDispatchGuard.cs:241-281"
+      ],
+      "decision": "The overlap workflow applies fixed reminder, freshness, override and cache durations around a project starvation setting.",
+      "assumes": "tuned number",
+      "currentValue": "Reminder at five minutes. Starvation evidence must be less than one minute old. Run anyway lasts ten minutes for one comparison fingerprint. Drop held cache entries after seven days.",
+      "breaksFor": "A small team reviewing dispatch holds hourly can miss the opportunity to apply an override.",
+      "proposedProjectData": "execution.parallelism.overlap: {reminderMinutes: 10, evidenceAgeSeconds: 120, overrideMinutes: 30, holdRetentionDays: 7}.",
+      "platformMechanism": "Track overlap holds and issue a one-use, expiring override for the same comparison state.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-80",
+      "files": [
+        "runner/InteractiveChatAdmission.cs:11-15",
+        "runner/InteractiveChatAdmission.cs:48-91",
+        "runner/RemoteRunnerDaemon.cs:566-576"
+      ],
+      "decision": "Interactive chat changes from free to coding-slot occupancy after a fixed delay.",
+      "assumes": "tuned number",
+      "currentValue": "A still-running chat counts as heavy at 30 seconds. Capacity checks run on a 250 ms poll while waiting to launch.",
+      "breaksFor": "A team running large interactive analysis occupies coding capacity after an unsuitable fixed interval.",
+      "proposedProjectData": "execution.admission.interactiveChat: {heavyAfterSeconds: 15, occupancyWeight: 1}.",
+      "platformMechanism": "Account for work classes with declared occupancy and enforce shared slot limits.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-81",
+      "files": [
+        "runner/CarWorkerExecution.cs:481-503"
+      ],
+      "decision": "The unattended Codex invocation forces a fixed background terminal command timeout.",
+      "assumes": "toolchain",
+      "currentValue": "Passes -c background_terminal_max_timeout=300000 for unattended coding.",
+      "breaksFor": "A project with cold dependency builds exceeding five minutes needs a different terminal allowance.",
+      "proposedProjectData": "execution.codingRoute.options: {backgroundTerminalMaxMilliseconds: 900000} within the installed adapter's cap.",
+      "platformMechanism": "Translate validated tuning into the provider's CLI arguments and supervise the process.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-82",
+      "files": [
+        "runner/CarWorkerExecution.cs:50-51",
+        "runner/CarWorkerExecution.cs:326-355",
+        "runner/ProcessRunner.cs:122-136"
+      ],
+      "decision": "Runner cancellation gives worker and subprocess shutdown different fixed grace periods.",
+      "assumes": "tuned number",
+      "currentValue": "CAR gets 30 seconds to classify and finish after a stop. Managed subprocess termination defaults to three seconds.",
+      "breaksFor": "A project whose tool needs more time to flush evidence may lose diagnostics on stop.",
+      "proposedProjectData": "execution.timeouts.stop: {cliGraceSeconds: 45, childGraceSeconds: 10} under the host hard cap.",
+      "platformMechanism": "Request stop, collect terminal evidence for a bounded grace period, then reap the tree.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-83",
+      "files": [
+        "runner/RunnerOptions.cs:672-679",
+        "runner/LeaseHeartbeat.cs:74-82",
+        "runner/RemoteTaskRunner.cs:627-636"
+      ],
+      "decision": "Runner authority renewal uses fixed default TTL, heartbeat and handoff periods.",
+      "assumes": "tuned number",
+      "currentValue": "Claim TTL 900 seconds, heartbeat default 30 with a five-second lower bound, and handoff TTL 300 seconds.",
+      "breaksFor": "A geographically remote runner can lose authority on a brief network partition or a short job can hold authority too long after disappearance.",
+      "proposedProjectData": "execution.leases: {claimTtlSeconds: 600, heartbeatSeconds: 20, handoffTtlSeconds: 180}, constrained by server fencing rules.",
+      "platformMechanism": "Negotiate lease timing, renew fenced ownership and stop precisely when authority is lost.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-84",
+      "files": [
+        "backend/Features/Runner/PickupLockFile.cs:56-60",
+        "backend/Features/Runner/RunLeaseService.cs:13-20",
+        "backend/Features/Runner/ProjectRunner.cs:2121-2137"
+      ],
+      "decision": "Legacy local pickup ownership uses a fixed lease TTL.",
+      "assumes": "tuned number",
+      "currentValue": "Pickup lock TTL is 120 seconds and the local run lease inherits it.",
+      "breaksFor": "A project on slow shared storage can need a safer TTL relative to its observed refresh latency.",
+      "proposedProjectData": "execution.leases.localPickupTtlSeconds: 180, constrained by host lease renewal safety.",
+      "platformMechanism": "Manage local pickup authority with TTL and keep stale owners fenced.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-85",
+      "files": [
+        "backend/Features/Runner/RunLivenessMonitor.cs:73-75",
+        "backend/Features/Runner/RunLivenessMonitor.cs:317-320",
+        "backend/Features/Runner/RunLivenessMonitorHostedService.cs:19-23"
+      ],
+      "decision": "The hosted liveness monitor uses fixed scan and missing-heartbeat defaults.",
+      "assumes": "tuned number",
+      "currentValue": "Grace 30 seconds. Scan interval defaults to 15 seconds and the decision period is clamped from 5 through 55 seconds.",
+      "breaksFor": "A busy host or slow WAN heartbeat can make a healthy process look lost too soon.",
+      "proposedProjectData": "execution.watchdog.runLiveness: {graceSeconds: 60, intervalSeconds: 20}.",
+      "platformMechanism": "Observe heartbeat and ownership evidence before typed loss and demotion decisions.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-86",
+      "files": [
+        "backend/Features/Runner/SteerPendingMarker.cs:173-179",
+        "backend/Features/Runner/SteerTimeoutMonitor.cs:57-63",
+        "backend/Features/Runner/SteerTimeoutMonitorHostedService.cs:16-23"
+      ],
+      "decision": "Steering timeout recovery assumes a fixed acknowledgement deadline and sweep cadence.",
+      "assumes": "tuned number",
+      "currentValue": "Default steering timeout is 120 seconds and the monitor ticks every 20 seconds by default.",
+      "breaksFor": "A team deliberately uses long tool calls during which steering acknowledgements may take longer.",
+      "proposedProjectData": "execution.steering: {ackTimeoutSeconds: 240, sweepSeconds: 20}.",
+      "platformMechanism": "Track unanswered steering requests and apply declared response deadlines within the run's active authority.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-87",
+      "files": [
+        "backend/Features/Runner/RemoteQueueStarvationWatchdog.cs:82-103",
+        "backend/Features/Runner/RemoteQueueStarvationWatchdog.cs:326-327",
+        "backend/Features/Runner/RemoteQueueStarvationWatchdog.cs:449-459"
+      ],
+      "decision": "Remote queue starvation alerts use a predefined detection and re-alert rhythm.",
+      "assumes": "tuned number",
+      "currentValue": "Two minutes of claimable grace and runner recency, default 30-minute threshold and 30-second scan, with repeat warnings no more often than 30 minutes.",
+      "breaksFor": "A queue with a five-minute service target or rarely connected runner can misclassify timely pickup and starvation.",
+      "proposedProjectData": "execution.admission.starvation: {claimableGraceSeconds: 60, alertAfterMinutes: 10, repeatMinutes: 15}.",
+      "platformMechanism": "Correlate ready-card age, recent runners and failed claims and emit rate-limited evidence.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-88",
+      "files": [
+        "backend/Features/Runner/CompletionRetrigger.cs:41-71",
+        "backend/Features/Runner/CodexCompletionEvidence.cs:49-57"
+      ],
+      "decision": "Completion recovery fixes separate retry budgets for hard crashes, transient aborts and Codex continuation.",
+      "assumes": "tuned number",
+      "currentValue": "Completion retrigger defaults to two or one on a hard CLI death. Codex completion continuation has a budget of two.",
+      "breaksFor": "A costly task with durable partial evidence may need a different balance between recovery and repeated model spend.",
+      "proposedProjectData": "execution.retry.completion: {transientAborts: 2, hardCliCrashes: 1, missingCodexEvidence: 1}.",
+      "platformMechanism": "Use typed failure and completion observations to consume and audit declared retries.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-89",
+      "files": [
+        "backend/Features/Runner/StaleProgressArchiver.cs:90-94",
+        "backend/Features/Runner/StaleProgressArchiver.cs:130-145"
+      ],
+      "decision": "Stale-progress recovery fixes how long a resumable execution can linger and how much terminal evidence is searched.",
+      "assumes": "tuned number",
+      "currentValue": "60-minute default stale window, with a sentinel tail of 50 lines and 256 KiB.",
+      "breaksFor": "A large structured completion may place its marker outside this window or a batch tool may have normal long silences.",
+      "proposedProjectData": "execution.recovery.staleProgress: {minutes: 90, sentinelLines: 100, sentinelBytes: 524288}.",
+      "platformMechanism": "Age execution evidence and scan a bounded tail when selecting recoverable progress.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-90",
+      "files": [
+        "backend/Features/Runner/TaskRunnerService.cs:1408-1426",
+        "backend/Features/Runner/TaskRunnerService.cs:1440-1449"
+      ],
+      "decision": "Follow-up start confirmation waits through a fixed default observation window.",
+      "assumes": "tuned number",
+      "currentValue": "Poll every 200 ms during a 1200 ms default window, with an installation maximum of 10000 ms and zero disabling the wait.",
+      "breaksFor": "On a slow external worker, an early failure can arrive after the caller was told the follow-up started.",
+      "proposedProjectData": "execution.steering.followUpStart: {windowMilliseconds: 3000, pollMilliseconds: 200}.",
+      "platformMechanism": "Observe first-start evidence within the declared window and preserve the intent on stop.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-91",
+      "files": [
+        "backend/Features/Runner/TaskRunnerService.cs:1687-1705"
+      ],
+      "decision": "Remote progress without an owner is projected as recent based on a fixed activity timeout.",
+      "assumes": "tuned number",
+      "currentValue": "Treat the freshest folder or client activity within three minutes as recent.",
+      "breaksFor": "An intermittently connected worker publishing at four-minute intervals can be shown as lost prematurely.",
+      "proposedProjectData": "execution.recovery.remoteActivityStaleSeconds: 300.",
+      "platformMechanism": "Measure and report recency of runner evidence during reconciliation.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-92",
+      "files": [
+        "backend/Features/Runner/IntakeRunner.cs:739-749"
+      ],
+      "decision": "Task intake predicts work areas using keywords from Studio's architecture and conventions.",
+      "assumes": "team habit",
+      "currentValue": "Built-in groups map backend, runner, frontend, header, Git, filesystem, refactor and delegation terms including C#, Angular, task-live-status and job.json.",
+      "breaksFor": "A Python service or Rust workspace can receive irrelevant project-area rules or miss its own.",
+      "proposedProjectData": "execution.prompt.areaRules: [{id: python, matches: ['pyproject.toml', '.py', 'pytest']}].",
+      "platformMechanism": "Match task facts against declared area signals and report the rules selected.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-93",
+      "files": [
+        "backend/Features/Runner/GlobalOrchestratorBootstrap.cs:191-209"
+      ],
+      "decision": "Global runner bootstrap infers which watched project is the live platform source from directory names.",
+      "assumes": "repository",
+      "currentValue": "Applies the self-modification warning when any watched name or path basename begins agent-taskboard or agent-orchestrator.",
+      "breaksFor": "A renamed Studio checkout misses the warning and a similarly named unrelated project receives it.",
+      "proposedProjectData": "execution.workspace.livePlatformSource: true, checked against installation identity.",
+      "platformMechanism": "Compare explicit repository identity and warn when the work targets the running platform.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-94",
+      "files": [
+        "backend/Features/Runner/BuildProfileDryRun.cs:59-77",
+        "backend/Features/Runner/BuildProfileDryRun.cs:93-105"
+      ],
+      "decision": "Onboarding validation hard-codes an install-then-build smoke profile.",
+      "assumes": "team habit",
+      "currentValue": "For a repository definition wraps the prepare command in Bash and projects only build stages. Legacy profiles project only install and build commands.",
+      "breaksFor": "A project with an executable non-Bash entry or a required short smoke test cannot represent its onboarding proof.",
+      "proposedProjectData": "execution.onboarding.stageIds: [restore, compile, smoke] with declared runtime for each stage.",
+      "platformMechanism": "Run a bounded series of declared onboarding stages and report failures for the pinned revision.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-95",
+      "files": [
+        "runner/RunTargets/RunTargetComposeFile.cs:27-37",
+        "runner/RunTargets/RunTargetCrashPolicy.cs:14-42"
+      ],
+      "decision": "Managed app restart and rollback decisions embed a fixed stability and retry budget.",
+      "assumes": "tuned number",
+      "currentValue": "Docker restart on-failure:3. Host exponential backoff from 10 seconds up to 5 minutes, stable after 2 minutes, crash loop at 5 and rollback after 5 restarts inside 10 minutes.",
+      "breaksFor": "A service with controlled fail-fast behavior or a slow dependency needs different restart and rollback tolerances.",
+      "proposedProjectData": "deployment.environments[].restart: {engineAttempts: 2, initialSeconds: 30, maxSeconds: 300, stableSeconds: 180, rollbackRestarts: 3, rollbackWindowSeconds: 600}.",
+      "platformMechanism": "Track revision restarts and apply declared rollback rules to the previous verified revision.",
+      "owningRole": "release",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-96",
+      "files": [
+        "runner/RunTargets/RunTargetComposeFile.cs:67-73",
+        "runner/RunTargets/RunTargetComposeFile.cs:124-129",
+        "runner/RunTargets/RunTargetCrashOutput.cs:6-33"
+      ],
+      "decision": "Managed app and database logs use fixed rotation and crash-evidence budgets.",
+      "assumes": "tuned number",
+      "currentValue": "Docker json-file rotation uses 10m and three files. Crash evidence retains 20 lines with a 400-character line cap.",
+      "breaksFor": "A high-log-volume service can rotate away startup evidence or a small appliance can need stricter retention.",
+      "proposedProjectData": "deployment.environments[].logs: {maxFileSize: 20 MiB, maxFiles: 5, crashLines: 50, crashLineCharacters: 1000}.",
+      "platformMechanism": "Apply bounded rotation and extract scrubbed recent crash evidence.",
+      "owningRole": "release",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-97",
+      "files": [
+        "runner/SshDeployExecutor.cs:14-15",
+        "runner/DeployHostCommand.cs:191-196",
+        "runner/DeployHostCommand.cs:233-238",
+        "runner/RunTargets/RunTargetDocker.cs:60-63"
+      ],
+      "decision": "Deploy execution applies fixed deadlines where no step-specific value is available.",
+      "assumes": "tuned number",
+      "currentValue": "SSH remote command budget 240 seconds and cap 5 minutes. Health timeout fallback 60 seconds. Run-target Docker command timeout 10 minutes.",
+      "breaksFor": "A large container image or a migration-rich service can outlive otherwise healthy deploy deadlines.",
+      "proposedProjectData": "deployment.environments[].timeouts: {commandSeconds: 480, healthSeconds: 180, imagePullSeconds: 1200}.",
+      "platformMechanism": "Bound deployment commands, health probes and rollback while recording actual elapsed time.",
+      "owningRole": "release",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-98",
+      "files": [
+        "runner/WorkContainers/WorkContainerSettings.cs:52-54",
+        "runner/WorkContainers/WorkContainerSettings.cs:77-87",
+        "runner/WorkContainers/WorkContainerAdmissionPolicy.cs:46-76"
+      ],
+      "decision": "Container grants infer memory demand from CPU and reserve a fixed amount of host CPU in the default profile.",
+      "assumes": "tuned number",
+      "currentValue": "Default is 2048 MiB per half-core and four half-cores reserved on the host. Explicit physical limits can override estimated attempt memory.",
+      "breaksFor": "A memory-heavy code generator and a CPU-heavy linter with the same CPU allocation get identical inferred memory.",
+      "proposedProjectData": "execution.resources.container: {memoryPerHalfCoreMiB: 3072, minMemory: 6 GiB} combined with a host-owned CPU reserve.",
+      "platformMechanism": "Measure available CPU and memory and enforce centrally granted resource ceilings.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-99",
+      "files": [
+        "runner/WorkContainers/WorkContainerRuntime.cs:67-81",
+        "runner/WorkContainers/WorkContainerLauncher.cs:1015-1022"
+      ],
+      "decision": "Container launch and pulls share fixed tool-specific execution budgets.",
+      "assumes": "tuned number",
+      "currentValue": "Runtime default command timeout 2 minutes, image pull 30 minutes plus 1 through the launcher. Launcher budgets pull 30 minutes, wait 20 seconds, version 8 seconds, create/run 45 seconds and other commands 30 seconds.",
+      "breaksFor": "A remote registry serving large images or a slow container host can exceed the launch budget during healthy work.",
+      "proposedProjectData": "execution.container.timeouts: {pullSeconds: 2700, createSeconds: 90, inventorySeconds: 60} within host launcher caps.",
+      "platformMechanism": "Time-box container operations and retain ownership until cleanup is verified.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-100",
+      "files": [
+        "runner/SalvageRetentionPolicy.cs:44-59",
+        "runner/SalvageRetentionPolicy.cs:138-138",
+        "runner/RunnerOptions.cs:731-739",
+        "runner/RunnerWorktreeRetention.cs:9-14"
+      ],
+      "decision": "Salvage retention applies fixed default storage windows and counts after lifecycle checks.",
+      "assumes": "tuned number",
+      "currentValue": "Host defaults to apply mode, a 14-day retention window, three items per card and a sweep every six hours.",
+      "breaksFor": "An audit-heavy team needs to keep terminal evidence longer while a project with large trees may need different per-card limits.",
+      "proposedProjectData": "execution.retention.salvage: {days: 30, maxPerCard: 5, sweepHours: 6}.",
+      "platformMechanism": "Apply declared retention after fencing active work and verifying integrated or otherwise safe state.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-101",
+      "files": [
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:145-172",
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:1494-1499"
+      ],
+      "decision": "The project preparation launcher infers the interpreter from OS and an adjacent filename convention.",
+      "assumes": "toolchain",
+      "currentValue": "Unix runs /bin/sh. Windows prefers the configured script path plus .ps1 via powershell.exe with NoProfile, NonInteractive, ExecutionPolicy Bypass and File, then Git Bash -e.",
+      "breaksFor": "A project with a Bash-only script on Unix or a PowerShell 7 or Python entry point cannot explicitly select the interpreter through this path.",
+      "proposedProjectData": "preparation.entryPoints: {linux: ['bash', '.agent-studio/prepare.sh'], windows: ['pwsh', '-File', '.agent-studio/bootstrap.ps1']}.",
+      "platformMechanism": "Resolve a declared interpreter and argument list on the selected host without weakening command containment.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-102",
+      "files": [
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:2007-2033"
+      ],
+      "decision": "Preparation cache key discovery uses a fixed directory exclusion list.",
+      "assumes": "team habit",
+      "currentValue": "Traversal skips .git, node_modules, bin, obj, dist and test-results by basename and separately skips its own cache root.",
+      "breaksFor": "A repository that keeps tracked dependency definitions under bin/ or dist/ omits them from the cache key.",
+      "proposedProjectData": "preparation.cacheInputExclusions: ['**/node_modules/**', '**/test-results/**'], with platform-owned directories always excluded.",
+      "platformMechanism": "Enumerate declared cache inputs and exclude platform staging paths and project-declared generated outputs.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-103",
+      "files": [
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:1344-1361",
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:1557-1565",
+        "contracts/TaskServer.Contracts/ProjectPreparation.cs:2317-2322"
+      ],
+      "decision": "Preparation fixes its fallback deadline, cache contention allowance and manifest evidence limits.",
+      "assumes": "tuned number",
+      "currentValue": "Fallback preparation time is 15 minutes, entry lock wait is at most 2 seconds, manifest and reason tails are 4000 and 600 characters, and unused caches warn after 3.",
+      "breaksFor": "A highly concurrent project may miss reusable cache entries or lose multiline restore diagnostics.",
+      "proposedProjectData": "preparation.defaults: {timeoutSeconds: 1800, cacheLockWaitSeconds: 5, manifestTailCharacters: 12000, unusedCacheWarningAfter: 5}.",
+      "platformMechanism": "Bound lock waiting and preparation, classify outcomes and capture a controlled evidence tail.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-104",
+      "files": [
+        "runner/RunnerOptions.cs:578-595"
+      ],
+      "decision": "Standalone runner startup silently defaults to the team's development endpoint and named host.",
+      "assumes": "repository",
+      "currentValue": "RUNNER_SERVER_URL defaults to http://127.0.0.1:5030 and RUNNER_NAME defaults to agent-runner-01.",
+      "breaksFor": "An external project's colocated Task Server uses another port or a new runner joins with a misleading display name.",
+      "proposedProjectData": "execution.runnerProfile: studio-local, referring to an approved endpoint and name declared by installation data for the project.",
+      "platformMechanism": "Resolve the authorized endpoint and identity from enrollment or a named profile.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-105",
+      "files": [
+        "runner/RunnerOptions.cs:675-679"
+      ],
+      "decision": "Runner maintenance drains inherit a fixed default deadline.",
+      "assumes": "tuned number",
+      "currentValue": "RUNNER_DRAIN_TIMEOUT_SECONDS defaults to 3600 seconds unless a positive CLI override is supplied.",
+      "breaksFor": "A project with slow finalization or a short maintenance window needs a different drain target.",
+      "proposedProjectData": "execution.timeouts.drainSeconds: 1800, within host maintenance authority.",
+      "platformMechanism": "Drain owned work, prove workers are gone and refuse to release authority while one remains live.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-106",
+      "files": [
+        "contracts/TaskServer.Contracts/TestEnvelope.cs:13-15",
+        "runner/PostMergeRunCommand.cs:522-535",
+        "runner/PostMergeRunCommand.cs:1378-1394"
+      ],
+      "decision": "Post-merge base-environment evaluation identifies a canary by Studio suite and class names embedded in the runner.",
+      "assumes": "repository",
+      "currentValue": "Recognizes TestEnvelopeCanaryTests in a command or failure and uses backend-base as the suite identity when treating a canary failure as inconclusive.",
+      "breaksFor": "A repository with pytest or a different canary class cannot attach its equivalent base environment proof.",
+      "proposedProjectData": "testSuites[].environmentCanary: {testId: 'tests/env/test_contract.py::test_subprocess_boundary', failure: inconclusive}.",
+      "platformMechanism": "Map declared canary evidence to infrastructure classification and suppress unsupported source attribution.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-107",
+      "files": [
+        "runner/PostMergeRunCommand.cs:1294-1308"
+      ],
+      "decision": "Post-merge command execution imposes a fixed deadline regardless of the selected stage's timing declaration.",
+      "assumes": "tuned number",
+      "currentValue": "Every RunCommand invocation gets a two-hour linked timeout, including build, test and focused attribution commands.",
+      "breaksFor": "A many-hour regression suite can time out while a broken short lint command holds a slot for hours.",
+      "proposedProjectData": "execution.postMerge.commandTimeouts: {defaultSeconds: 1800, suites: {longRegression: 14400}}.",
+      "platformMechanism": "Apply declared deadlines to the current stage beneath the overall run and host limits.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-108",
+      "files": [
+        "runner/PostMergeRunCommand.cs:1126-1146",
+        "runner/PostMergeRunCommand.cs:1209-1220",
+        "runner/PostMergeRunCommand.cs:1230-1252"
+      ],
+      "decision": "Post-merge attribution embeds a two-run comparison budget and a fixed suspect list cap.",
+      "assumes": "tuned number",
+      "currentValue": "Run each control or bisect point twice, stop on mixed or failed control evidence, and keep the last 512 suspect SHAs in the receipt.",
+      "breaksFor": "A flaky integration suite may require more confirmation and a busy branch can lose older suspect evidence.",
+      "proposedProjectData": "testSuites[].attribution.evidence: {runsPerPoint: 3, maxSuspects: 1024, mixedResult: inconclusive}.",
+      "platformMechanism": "Run a bounded comparison and withhold attribution unless the declared confirmation rule is satisfied.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-109",
+      "files": [
+        "runner/CoverageRunPlan.cs:8-17",
+        "runner/CoverageRunPlan.cs:39-42",
+        "runner/CoverageRunCommand.cs:347-355"
+      ],
+      "decision": "Coverage execution always requests the same low scheduling priority.",
+      "assumes": "tuned number",
+      "currentValue": "Coverage steps use nice -n 19 sh -c <command>.",
+      "breaksFor": "A dedicated coverage runner gets the lowest scheduling priority and an environment without nice and sh cannot run the plan.",
+      "proposedProjectData": "execution.coverage.scheduling: {nice: 10}.",
+      "platformMechanism": "Apply a declared scheduling preference within host resource controls.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-110",
+      "files": [
+        "backend/Shared/Runner/Watchdog.cs:26-34",
+        "backend/Features/Runner/TaskRunnerService.cs:1821-1832"
+      ],
+      "decision": "The local runner uses common watchdog warm-up, quiet and sampling defaults even when workloads differ.",
+      "assumes": "tuned number",
+      "currentValue": "Enabled by default with 30-second warm-up and quiet thresholds, generic suspicious and hung thresholds of 60 and 120 seconds, and a five-second tick.",
+      "breaksFor": "A project that starts its CLI through a slow wrapper sees premature quiet evidence and a noisy project needs different sampling.",
+      "proposedProjectData": "execution.watchdog: {warmupSeconds: 60, quietSeconds: 60, tickSeconds: 10}.",
+      "platformMechanism": "Observe liveness at a bounded interval and apply declared thresholds against the measured phase.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-111",
+      "files": [
+        "runner/CommandProgressWatchdog.cs:38-53",
+        "runner/CommandProgressWatchdog.cs:175-188",
+        "runner/RunnerOptions.cs:711-713"
+      ],
+      "decision": "The subprocess progress watch combines a fixed CPU activity threshold with silence and sampling defaults.",
+      "assumes": "tuned number",
+      "currentValue": "A 1% core fraction is activity. Configured silence watchdog defaults to 600 seconds and its derived sample cadence is one-tenth of the deadline bounded from 1 to 30 seconds.",
+      "breaksFor": "A project with I/O-only progress and rare output can look idle even while a large fetch is working.",
+      "proposedProjectData": "execution.watchdog.commandProgress: {quietSeconds: 1200, minimumCpuFraction: 0.005, sampleSeconds: 15}.",
+      "platformMechanism": "Measure output and process activity using declared progress signals and report the last observation on timeout.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-112",
+      "files": [
+        "backend/Features/Runner/CompletedPushSelectionPolicy.cs:17-29",
+        "backend/Features/Runner/CompletedPushSelectionPolicy.cs:57-93"
+      ],
+      "decision": "The completed-result push backstop uses a fixed retry schedule for delivery rejections.",
+      "assumes": "tuned number",
+      "currentValue": "Backoff waits 15 minutes, 1 hour and 6 hours with at most four attempts.",
+      "breaksFor": "A low-latency integration team may require earlier retries while a site with a known outage window prefers waiting longer.",
+      "proposedProjectData": "execution.git.completedPushBackoffSeconds: [300, 1800, 7200].",
+      "platformMechanism": "Re-drive eligible completed deliveries, keep rejection evidence and stop within the declared budget.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-113",
+      "files": [
+        "backend/Features/Runner/IntegrationLeaseService.cs:12-19",
+        "backend/Features/Runner/IntegrationLeaseService.cs:122-142"
+      ],
+      "decision": "Legacy integration leases embed queue liveness and maximum hold times.",
+      "assumes": "tuned number",
+      "currentValue": "Default lease TTL and queue idle timeout are both 10 minutes, with a maximum TTL of 45 minutes.",
+      "breaksFor": "A large integration operation needs an appropriate renewable lease instead of waiting behind a stale owner for a fixed period.",
+      "proposedProjectData": "execution.leases.integration: {ttlSeconds: 600, maxTtlSeconds: 2700, queueIdleSeconds: 300}.",
+      "platformMechanism": "Coordinate a fair queue and fence stale integration operations at the server's maximum lifetime.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-114",
+      "files": [
+        "backend/Features/Runner/StuckLoopGuard.cs:24-33",
+        "backend/Features/Runner/TaskRunnerService.cs:1465-1471"
+      ],
+      "decision": "Orchestrator execution uses fixed default repeated-loop token and iteration budgets.",
+      "assumes": "tuned number",
+      "currentValue": "Default is five iterations and 200000 orchestrator tokens, with installation overrides.",
+      "breaksFor": "A team with inexpensive routine tasks or a tightly constrained budget needs earlier loop cutoff.",
+      "proposedProjectData": "execution.steering.loopBudget: {maxIterations: 4, maxTokens: 100000}.",
+      "platformMechanism": "Meter iterations and tokens and stop within the declared budget.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-115",
+      "files": [
+        "runner/RunTargets/RunTargetReconciler.cs:7-12",
+        "runner/RunTargets/RunTargetReconciler.cs:593-606",
+        "runner/RunTargets/RunTargetDatabaseBackups.cs:345-355"
+      ],
+      "decision": "Managed run targets use a default number and spacing of health checks after app or database startup.",
+      "assumes": "tuned number",
+      "currentValue": "Default health polling allows 20 attempts at three-second intervals in the reconciling host settings.",
+      "breaksFor": "A database restoring a large snapshot or an app with expensive cold initialization can be declared unhealthy too soon.",
+      "proposedProjectData": "deployment.environments[].health: {attempts: 30, intervalSeconds: 5}.",
+      "platformMechanism": "Poll declared health endpoints or readiness checks under the deployment deadline.",
+      "owningRole": "release",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-116",
+      "files": [
+        "runner/GitWorkspace.cs:2151-2163"
+      ],
+      "decision": "Branch evidence links use a GitHub URL path for any HTTP Git remote.",
+      "assumes": "toolchain",
+      "currentValue": "Convert git@github.com SSH syntax to HTTPS and append /tree/<branch> to an HTTP remote after removing .git.",
+      "breaksFor": "A GitLab repository needs /-/tree/ and another SSH format yields no link.",
+      "proposedProjectData": "execution.git.branchUrlTemplate: 'https://git.example/group/project/-/tree/{encodedBranch}'.",
+      "platformMechanism": "Validate and render provider-specific evidence links from the canonical repository and ref.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-117",
+      "files": [
+        "backend/Features/Runner/UiIterationGate.cs:34-43",
+        "backend/Features/Runner/UiIterationGate.cs:121-162"
+      ],
+      "decision": "UI iteration imposes a fixed visual evidence bundle and default iteration ceiling.",
+      "assumes": "team habit",
+      "currentValue": "Requires a non-empty PNG/JPG/JPEG/WebP/GIF plus changes.md inside results/ui-iteration-NNN. Default ceiling four with range one through ten.",
+      "breaksFor": "A desktop visualization team delivering PDF frames or using a structured evidence manifest cannot satisfy the same check.",
+      "proposedProjectData": "execution.uiIteration: {maxIterations: 5, evidence: {images: ['*.png', '*.pdf'], description: iteration.json}}.",
+      "platformMechanism": "Resolve the durable iteration number, apply its declared evidence check and stop at the authorized cap.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-118",
+      "files": [
+        "runner/PostWorkDaemon.cs:365-389",
+        "runner/PostWorkDaemon.cs:433-440",
+        "runner/PostWorkDaemon.cs:478-483"
+      ],
+      "decision": "Post-work fallback resource allocation and result evidence use fixed values when a physical grant is absent.",
+      "assumes": "tuned number",
+      "currentValue": "Memory defaults to 1 GiB per half-core and pids to 256. Tmpfs stays 256 MiB and the evidence tail stays 4000 characters.",
+      "breaksFor": "A documentation renderer or package exporter may need more temporary storage, processes or diagnostic output.",
+      "proposedProjectData": "execution.postWork.resources: {memoryPerHalfCore: 2 GiB, pids: 512, tmpfs: 1 GiB, outputTailCharacters: 12000}.",
+      "platformMechanism": "Use the fenced grant, enforce resource caps and attach bounded output evidence.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-119",
+      "files": [
+        "backend/Features/Runner/PostProcessingOutcomeTaxonomy.cs:62-91",
+        "backend/Features/Runner/PostProcessingOutcomeTaxonomy.cs:132-152"
+      ],
+      "decision": "Post-processing fixes environmental and malformed-result retry budgets by issue kind.",
+      "assumes": "tuned number",
+      "currentValue": "Two environmental retries, one CLI launch retry and one missing verdict retry. Environmental delays start at 30 seconds, multiply by four and cap at five minutes.",
+      "breaksFor": "A dependency outage that usually clears after minutes spends the default retry budget too early.",
+      "proposedProjectData": "execution.retry.postProcessing: {environmental: 3, cliLaunch: 1, missingVerdict: 1, delaysSeconds: [60, 180, 300]}.",
+      "platformMechanism": "Pass observed issue kinds to the decision library and schedule retries within the declared policy.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-120",
+      "files": [
+        "backend/Features/Runner/IntakeHostedService.cs:29-39",
+        "backend/Features/Runner/IntakeHostedService.cs:110-117"
+      ],
+      "decision": "Automatic intake applies a fixed per-project batch size and tick interval.",
+      "assumes": "tuned number",
+      "currentValue": "At most 16 intake candidates per project per 20-second tick.",
+      "breaksFor": "A project importing hundreds of backlog cards may need a higher declared drain rate while a small team wants a lower concurrency footprint.",
+      "proposedProjectData": "execution.intake: {maxCardsPerTick: 24, tickSeconds: 30}.",
+      "platformMechanism": "Offer bounded ordered candidates to the existing intake mechanism within workload and installation limits.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-121",
+      "files": [
+        "runner/RemoteRunnerDaemon.cs:1424-1450"
+      ],
+      "decision": "A restarted daemon uses a fixed polling window to recover a pending worker PID receipt.",
+      "assumes": "tuned number",
+      "currentValue": "For phase launching, try 20 times with 250 ms between reads. Other phases get one read.",
+      "breaksFor": "A start on a slow filesystem can miss its identity receipt during a legitimate launch delay.",
+      "proposedProjectData": "execution.timeouts.launchIdentity: {attempts: 30, intervalMilliseconds: 300}.",
+      "platformMechanism": "Recover persisted worker identity and retain authority when its state is still uncertain.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-122",
+      "files": [
+        "runner/GitWorkspace.cs:46-46",
+        "runner/GitWorkspace.cs:1655-1705"
+      ],
+      "decision": "Legacy salvage reconciliation repeats remote comparison and publication a fixed number of times.",
+      "assumes": "tuned number",
+      "currentValue": "At most three reconciliation attempts. Typed publication, timeout and receipt-persistence errors exit immediately.",
+      "breaksFor": "A project whose remote ref often changes during reconciliation can exhaust the fixed allowance before the conflict settles.",
+      "proposedProjectData": "execution.git.salvageReconciliationAttempts: 4, subject to transport and authority deadlines.",
+      "platformMechanism": "Recheck the observed ref before each safe reconciliation, retain evidence and avoid overwriting a divergent ref.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-123",
+      "files": [
+        "runner/RunbookHostExecutor.cs:32-36",
+        "runner/RunbookHostExecutor.cs:159-175"
+      ],
+      "decision": "Installed runbook commands execute within fixed run, step and cleanup bounds.",
+      "assumes": "tuned number",
+      "currentValue": "Each step has nine minutes, the run has ten minutes total and cleanup has five seconds.",
+      "breaksFor": "A large team's authorized failover or data migration cannot complete within the same budget as a small maintenance command.",
+      "proposedProjectData": "deployment.runbooks[].timeouts: {stepSeconds: 1200, totalSeconds: 1800, cleanupSeconds: 15}, within installation-approved limits.",
+      "platformMechanism": "Enforce run and step deadlines against installed runbook identities and reap descendants.",
+      "owningRole": "release",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-124",
+      "files": [
+        "runner/BuildNodeSweep.cs:49-80",
+        "runner/BuildNodeSweep.cs:90-129",
+        "runner/BuildNodeSweep.cs:187-213"
+      ],
+      "decision": "The host sweeper recognizes stale persistent build nodes through .NET-specific process signatures.",
+      "assumes": "toolchain",
+      "currentValue": "The process must be a qualifying dotnet MSBuild node, VBCSCompiler or build-server shutdown aged at least 30 minutes and must satisfy the ownership guards.",
+      "breaksFor": "A Gradle daemon with the same residue problem is invisible to the sweep.",
+      "proposedProjectData": "execution.teardown.processSignatures: [{adapter: dotnet, names: [msbuild-node, roslyn-server], minimumAgeMinutes: 30}].",
+      "platformMechanism": "Match vetted signatures against provably owned processes and reap only within host authority.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "RUN-125",
+      "files": [
+        "runner/RunnerPreparationCopies.cs:42-60"
+      ],
+      "decision": "Legacy writable preparation-copy recovery recognizes three fixed cache environment variables.",
+      "assumes": "toolchain",
+      "currentValue": "Slots without a copy ID try only NUGET_PACKAGES, NPM_CONFIG_CACHE and PLAYWRIGHT_BROWSERS_PATH from the stored worker environment.",
+      "breaksFor": "Pip or Cargo preparation copies cannot use the same binding and process-reference checks.",
+      "proposedProjectData": "preparation.caches[].environmentVariable: CARGO_HOME, forwarded as a typed binding.",
+      "platformMechanism": "Track declared cache bindings for legacy records alongside typed preparation-copy identities and keep live copies protected.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "RUN-126",
+      "files": [
+        "runner/WorkerEdgeCredentialBoundary.cs:10-28",
+        "runner/WorkerEdgeCredentialBoundary.cs:37-51"
+      ],
+      "decision": "The worker environment projection admits toolchain variables from a built-in list.",
+      "assumes": "toolchain",
+      "currentValue": "The allowlist names specific variables for .NET, NuGet, npm, pnpm, Corepack, Yarn, Bun, Rust, Go, Java, Gradle, Python and Playwright.",
+      "breaksFor": "A Go project loses inherited GOPROXY, and an external Maven installation's MAVEN_OPTS also falls outside the list.",
+      "proposedProjectData": "execution.environment.allowedToolVariables: [GOPROXY, MAVEN_OPTS] restricted to non-secret names and validated values.",
+      "platformMechanism": "Keep credential filtering and project-specific non-secret environment projection separate in the launch boundary.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "RUN-127",
+      "files": [
+        "runner/PostMergeCoveringFolders.cs:19-110",
+        "runner/PostMergeRunCommand.cs:1051-1071"
+      ],
+      "decision": "Post-merge attribution narrows source reach using built-in test-file and static C# symbol heuristics.",
+      "assumes": "toolchain",
+      "currentValue": "Uses tracked .NET project files and limits resolved symbol reach to two folders per type before taking a conservative path.",
+      "breaksFor": "A project with generated symbols or tests whose reach is recorded by coverage rather than C# names gets incomplete scope evidence.",
+      "proposedProjectData": "testSuites[].attribution.coverageMap: {command: scripts/affected-source.sh, maxFoldersPerSymbol: 8}.",
+      "platformMechanism": "Ingest project-provided source reach and keep uncertainty visible.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "RUN-128",
+      "files": [
+        "runner/RepositoryPushRecovery.cs:16-27",
+        "runner/RepositoryPushRecovery.cs:35-71"
+      ],
+      "decision": "Publication retry attribution hard-codes Git and GitHub refusal signals as English text markers.",
+      "assumes": "toolchain",
+      "currentValue": "GitHub push-protection and workflow-scope detection precede fixed auth, ref-conflict and transient string matching, including HTTP 5xx.",
+      "breaksFor": "A self-hosted Git provider with localized or structured errors can yield the wrong recovery classification.",
+      "proposedProjectData": "execution.git.remoteFailureAdapter: gitlab-structured, implemented by a vetted integration adapter.",
+      "platformMechanism": "Classify typed remote refusals and preserve irrevocable authority and push-protection stops.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "RUN-129",
+      "files": [
+        "runner/RunnerOptions.cs:665-671",
+        "runner/DurableAgentProcess.cs:265-272",
+        "runner/CarWorkerExecution.cs:490-501"
+      ],
+      "decision": "Codex image and web tools use host-wide per-card allowlists in the launch path.",
+      "assumes": "team habit",
+      "currentValue": "RUNNER_CODEX_IMAGE_TASKS and RUNNER_CODEX_WEB_TASKS control task-key exceptions, with an explicit runSpec.AllowWebAccess also enabling web search.",
+      "breaksFor": "A project that permits a capability for a vetted card mode must operate fleet-wide lists keyed by individual card.",
+      "proposedProjectData": "execution.codingRoute.tools: {planning: [web-search], design: [image-generation]}, subordinate to the host and grant's permission checks.",
+      "platformMechanism": "Bind requested tool capabilities per run and enforce the authorized intersection.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "RUN-130",
+      "files": [
+        "backend/Features/Runner/IntakeRunner.cs:182-220",
+        "backend/Features/Runner/IntakeRunner.cs:751-765",
+        "backend/Features/Runner/IntakeRunner.cs:788-809"
+      ],
+      "decision": "Intake embeds Studio documentation authority, language guidance, UI token rules and C# refactor habits.",
+      "assumes": "repository",
+      "currentValue": "The Studio catalogue embeds AGENTS.md plus docs/start/README.md, English language, frontend design-token and stable C# namespace rules. Other checkouts default to AGENTS.md and add the same index path if present. Sources must exist and optional Studio rules can also be selected by explicit ID.",
+      "breaksFor": "An external team with a different documentation index cannot supply it through the built-in source rule, and a Studio fork must change platform code to change the baked rules.",
+      "proposedProjectData": "execution.prompt.rules: [{file: .agent-studio/prompt-rules/contribution.md, mandatory: true}, {file: .agent-studio/prompt-rules/ui.md, areas: [ui]}].",
+      "platformMechanism": "Load, select and render revision-pinned rules under platform lifecycle and context limits.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "RUN-131",
+      "files": [
+        "runner/PostMergeRunPlan.cs:82-109",
+        "runner/CoverageRunPlan.cs:34-62"
+      ],
+      "decision": "The standalone background planners hard-code what suites and stages qualify for each named execution mode.",
+      "assumes": "team habit",
+      "currentValue": "Coverage interprets every release suite as coverage. Full post-merge runs project prepare, build, merge-window checks, lint, optionally base, routine and commands.test in platform order and fail if routine is missing.",
+      "breaksFor": "A project can have release smoke suites with no coverage output or a background plan with per-suite prerequisites and a different stage order.",
+      "proposedProjectData": "execution.plans: {coverage: {suites: [unit-coverage]}, postMergeNightly: {stages: [restore, lint, unit]}}.",
+      "platformMechanism": "Resolve declared plan composition and sequence stages with deterministic deduplication.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "RUN-132",
+      "files": [
+        "contracts/TaskServer.Contracts/TestEnvelope.cs:10-60",
+        "contracts/TaskServer.Contracts/TestEnvelope.cs:283-312",
+        "runner/PostMergeRunCommand.cs:1254-1287"
+      ],
+      "decision": "Post-merge uses a shared test envelope with .NET-specific concurrency and fingerprint behavior.",
+      "assumes": "toolchain",
+      "currentValue": "Default command processor hint is 3 with TEST_ENVELOPE_CORES override in the range 1 through 64. The platform supplies DOTNET_PROCESSOR_COUNT, MSBuild process-isolation variables and a dotnet --version SDK fingerprint.",
+      "breaksFor": "A Python or Node test executor needs its own parallelism controls and tool fingerprint for faithful comparison.",
+      "proposedProjectData": "testSuites[].executionAdapter: {processorEnvironment: CUSTOM_TEST_WORKERS, versionProbe: 'python --version', processorCount: 2}.",
+      "platformMechanism": "Reserve CPU, apply vetted runtime hints and capture a comparable environment fingerprint.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "RUN-133",
+      "files": [
+        "runner/RemoteTaskRunner.cs:1464-1484",
+        "runner/RemoteTaskRunner.cs:1487-1506"
+      ],
+      "decision": "The claimed container Git-read canary restricts checkout to a specific repository provider.",
+      "assumes": "toolchain",
+      "currentValue": "Admits only Linux canary mode with a restricted launcher and a coding claim for a GitHub URL and exact SHA. Uses a fixed /bin/true probe command after materialization.",
+      "breaksFor": "A project hosted on GitLab or an internal Git server cannot use the same contained checkout proof.",
+      "proposedProjectData": "execution.container.checkoutProbe: {repositoryAdapter: gitlab, proof: exact-sha}, with adapter authorization approved by the host.",
+      "platformMechanism": "Materialize the exact claim checkout using a vetted credential adapter and verify boundary cleanup.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "RUN-134",
+      "files": [
+        "runner/WorkContainers/WorkContainerRolloutThreshold.cs:47-53",
+        "runner/WorkContainers/WorkContainerProof.cs:310-320",
+        "runner/WorkContainers/WorkContainerProof.cs:352-357"
+      ],
+      "decision": "The container rollout proof benchmarks a fixed toolchain probe against production-tuned thresholds.",
+      "assumes": "toolchain",
+      "currentValue": "Measures Git and dotnet --info, with 3s/5s warm start p50/p90 overhead caps, gate wall ratios 1.10/1.20, cold materialization p50 ratio 1.50, image pull cap 180s and warm cache hit rate floor 95%.",
+      "breaksFor": "A polyglot worker image may pass an irrelevant dotnet metric while regressing its real build tool startup.",
+      "proposedProjectData": "execution.container.rolloutProof: {toolProbe: 'cargo --version', warmP90OverheadMilliseconds: 5000, minWarmCacheHitRate: 0.95}.",
+      "platformMechanism": "Benchmark declared workload probes and compare measured rollout evidence to declared thresholds.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "RUN-135",
+      "files": [
+        "backend/Features/Runner/UiTaskPipelineRouter.cs:20-29",
+        "backend/Features/Runner/EvidenceGate.cs:48-76",
+        "backend/Features/Runner/EvidenceGate.cs:170-184",
+        "backend/Features/Runner/EvidenceGate.cs:198-232"
+      ],
+      "decision": "Coding pickup routes UI iteration through fixed bug, tag, title and Angular path heuristics.",
+      "assumes": "repository",
+      "currentValue": "A bug or built-in visual title/tag is a candidate. When a change set is available the check accepts frontend/src/ HTML, SCSS, CSS or component-named TS/TSX, excluding .spec.ts and .d.ts.",
+      "breaksFor": "A React app under apps/web, a SwiftUI project or a server-rendered site can miss its visual iteration routing.",
+      "proposedProjectData": "execution.routing.ui: {tags: [design], paths: ['apps/web/**/*.tsx', 'templates/**/*.html'], exclude: ['**/*.test.tsx']}.",
+      "platformMechanism": "Match declared work and change-set facts and select an authorized pipeline.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "RUN-136",
+      "files": [
+        "runner/PostMergeTestRetry.cs:60-97",
+        "runner/PostMergeRunCommand.cs:1272-1284"
+      ],
+      "decision": "Post-merge failure confirmation chooses method-level or full-command repeats from VSTest filter support.",
+      "assumes": "toolchain",
+      "currentValue": "Repeat each identifiable .NET method once. Other suites repeat the original full command once. A repeated failure receives a serial reference run when available.",
+      "breaksFor": "A large Jest or Python suite always repeats in full even when its failed cases can be targeted cheaply.",
+      "proposedProjectData": "testSuites[].retry: {selection: failed-tests, focusScript: scripts/rerun-failures.sh, repeats: 1, useReferenceEnvelope: true}.",
+      "platformMechanism": "Keep comparison inputs stable, apply declared repeat selection and retain evidence of flaky outcomes.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "RUN-137",
+      "files": [
+        "runner/RunnerPreparationCopies.cs:209-217",
+        "runner/RunnerCleanContexts.cs:10-14",
+        "runner/RunnerCleanContexts.cs:39-46"
+      ],
+      "decision": "The runner uses fixed background cleanup cadence and clean-context retention for reused attempts.",
+      "assumes": "tuned number",
+      "currentValue": "Preparation and clean-context sweep every five minutes. Clean contexts are eligible after two idle days.",
+      "breaksFor": "A long-running delivery with infrequent continuations may benefit from a longer cached session lifetime.",
+      "proposedProjectData": "execution.retention: {contextIdleHours: 96, preparationSweepMinutes: 10}.",
+      "platformMechanism": "Sweep inactive copies and contexts after measured age and identity checks.",
+      "owningRole": "build",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-138",
+      "files": [
+        "runner/RemoteTaskRunner.cs:676-681",
+        "runner/LogShipper.cs:24-35",
+        "runner/LogShipper.cs:68-98",
+        "runner/LogShipper.cs:142-153"
+      ],
+      "decision": "Coding log transfer uses baked flush, queue, batch and line budgets.",
+      "assumes": "tuned number",
+      "currentValue": "Flush every five seconds. Queue at most 20000 lines, send up to 2000 lines and 1000000 characters per batch, and truncate lines above 65536 characters.",
+      "breaksFor": "A JSON-heavy compiler can lose long diagnostics or a constrained link may need smaller batches.",
+      "proposedProjectData": "execution.evidence.log: {flushSeconds: 10, pendingLines: 10000, batchLines: 1000, batchCharacters: 500000, lineCharacters: 100000}.",
+      "platformMechanism": "Batch, redact and bound evidence with visible truncation and service transport caps.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-139",
+      "files": [
+        "runner/CarWorkerExecution.cs:189-193",
+        "runner/ProcessRunner.cs:32-34",
+        "runner/LostWorkerRecovery.cs:133-157",
+        "backend/Features/Runner/BuildProfileValidationService.cs:34-37",
+        "backend/Features/Runner/BuildProfileValidationService.cs:64-76"
+      ],
+      "decision": "Runner output retention fixes diagnostic tail sizes by execution path.",
+      "assumes": "tuned number",
+      "currentValue": "Worker and subprocess stdout tail 2 Mi characters and stderr 256 Ki characters, lost worker keeps five lines, and build-profile validation captures 8000 characters.",
+      "breaksFor": "A project that emits long failure data or dense nested logs can omit the actionable evidence from its retained tail.",
+      "proposedProjectData": "execution.evidence.tails: {stdoutCharacters: 4194304, stderrCharacters: 524288, crashLines: 15, validationCharacters: 12000}.",
+      "platformMechanism": "Keep bounded output for classification and diagnostics and mark truncation.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-140",
+      "files": [
+        "runner/WorkerMemoryWatch.cs:19-27",
+        "runner/WorkerMemoryWatch.cs:80-83",
+        "runner/WorkerMemoryWatch.cs:121-124"
+      ],
+      "decision": "Memory limit evidence samples the process tree within fixed telemetry and display limits.",
+      "assumes": "tuned number",
+      "currentValue": "Probe every five seconds by default, scan up to 1024 tracked processes and cap command evidence at 100 characters.",
+      "breaksFor": "A short-lived high-concurrency process tree may lose the exact command associated with memory pressure.",
+      "proposedProjectData": "execution.evidence.memoryWatch: {intervalSeconds: 2, maxProcesses: 2048, commandCharacters: 200}.",
+      "platformMechanism": "Sample cgroup events and surface bounded process identity evidence.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-141",
+      "files": [
+        "runner/SourceFacts/SourceFactsProducer.cs:18-21",
+        "runner/SourceFacts/SourceFactsProducer.cs:64-75",
+        "runner/RemoteTaskRunner.cs:2988-3014",
+        "runner/SourceFacts/SourcePathFacts.cs:13-35",
+        "runner/SourceFacts/SourcePathFacts.cs:60-104"
+      ],
+      "decision": "Coding handoff collects source path and history evidence under fixed time and size budgets.",
+      "assumes": "tuned number",
+      "currentValue": "Handoff waits 90 seconds and considers 40 changed paths. Per-path evidence keeps 50 history entries, 20000 blame ranges and captures up to 400000 blame output lines.",
+      "breaksFor": "A large migration can leave later changed paths without useful evidence and a small project may want a shorter handoff budget.",
+      "proposedProjectData": "execution.evidence.sourceFacts: {handoffSeconds: 120, changedPaths: 100, historyEntries: 75, blameRanges: 25000}.",
+      "platformMechanism": "Generate provenance for the exact result under declared limits and signal partial evidence.",
+      "owningRole": "review",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-142",
+      "files": [
+        "runner/GitWorkspace.cs:890-917"
+      ],
+      "decision": "Broken worktree quarantine clips the list of salvage refs at a fixed display width.",
+      "assumes": "tuned number",
+      "currentValue": "Keep the first 1000 characters of the comma-separated ref list in quarantine diagnostics.",
+      "breaksFor": "A project with long branch names or many recoverable generations may lose its useful ref tail.",
+      "proposedProjectData": "execution.evidence.git.quarantineRefCharacters: 4000.",
+      "platformMechanism": "Retain the quarantine directory and format a bounded list of recoverable refs.",
+      "owningRole": "integration",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-143",
+      "files": [
+        "runner/ProjectCacheGitLockGuard.cs:23-56",
+        "contracts/TaskServer.Contracts/GitStaleLockPolicy.cs:43-46"
+      ],
+      "decision": "Git stale-lock handling uses a fixed age threshold and recheck delay.",
+      "assumes": "tuned number",
+      "currentValue": "Probe stale ownership after one minute and wait one second before the second pass.",
+      "breaksFor": "A repository on a slow filesystem can see legitimate locks last much longer and needs less aggressive ownership probing.",
+      "proposedProjectData": "execution.git.staleLock: {probeAfterSeconds: 180, recheckSeconds: 3}.",
+      "platformMechanism": "Probe actual ownership and remove only locks proven to be abandoned.",
+      "owningRole": "integration",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-144",
+      "files": [
+        "runner/RunnerCapabilityProbe.cs:482-508",
+        "runner/RunnerProjectRepositoryProbe.cs:10-14",
+        "runner/RunnerProjectRepositoryProbe.cs:60-70",
+        "runner/RunnerProjectRepositoryProbe.cs:111-120"
+      ],
+      "decision": "Runner host reporting bounds container inventory and project Git reachability with fixed budgets.",
+      "assumes": "tuned number",
+      "currentValue": "Docker inventory allows three seconds and at most 200 containers. Repository probing polls every 60 seconds with a five-second warm-cache check and a 45-second repository proof deadline.",
+      "breaksFor": "A consolidated host with many containers loses the inventory and a slow Git site repeatedly reports a false outage.",
+      "proposedProjectData": "execution.evidence.capabilities: {containerInventorySeconds: 5, maxContainers: 300, repoProbeSeconds: 90}.",
+      "platformMechanism": "Probe authorized capabilities and report unavailable or partial evidence with bounded host cost.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-145",
+      "files": [
+        "runner/OneShotJobAdmission.cs:11-15",
+        "runner/OneShotJobAdmission.cs:230-237"
+      ],
+      "decision": "Standalone one-shot jobs hard-code the host polling, unavailable-route backoff and raw stream caps.",
+      "assumes": "tuned number",
+      "currentValue": "Poll every three seconds, wait five minutes on an unavailable route, cap raw output at the smaller of 262144 bytes or four times the request limit and stderr at 8192 bytes.",
+      "breaksFor": "A heavily structured drafting project can lose useful provider diagnostics or incur needless provider checks.",
+      "proposedProjectData": "execution.oneShot: {pollSeconds: 5, routeBackoffSeconds: 600, rawOutputMultiplier: 4, maxRawOutputBytes: 262144}.",
+      "platformMechanism": "Honor the request budget and protect the process and transport with measured caps.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-146",
+      "files": [
+        "backend/Features/Runner/IntakeRunner.cs:79-84",
+        "backend/Features/Runner/PromptRuleCatalogue.cs:17-24",
+        "backend/Features/Runner/PromptRuleCatalogue.cs:97-113"
+      ],
+      "decision": "Prompt enrichment hard-codes a fixed context budget and count for project additions.",
+      "assumes": "tuned number",
+      "currentValue": "Intake caps enrichment at 6000 characters, an estimated 1500 tokens, two optional blocks and 16 detailed omissions. Rule catalogue allows 12000 rendered characters and 16384 input bytes per file.",
+      "breaksFor": "A team whose project rules require more context can have its rules omitted even when the selected route has capacity.",
+      "proposedProjectData": "execution.prompt.budgets: {optionalBlocks: 4, enrichmentTokens: 2000, ruleCharacters: 14000, ruleFileBytes: 20000}.",
+      "platformMechanism": "Select and render declared context within role and provider bounds and report omitted material.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-147",
+      "files": [
+        "runner/AuthorCheckCommandHost.cs:179-194",
+        "runner/AuthorCheckWorker.cs:224-233"
+      ],
+      "decision": "Author-check routing and recovery impose fixed reading and time budgets.",
+      "assumes": "tuned number",
+      "currentValue": "Routing reads at most 256 KiB of project.yml with a five-second route request limit. Worker recovery has 40 seconds to confirm cleanup and settle.",
+      "breaksFor": "A large execution definition or a slow check service can lose remote author-check evidence.",
+      "proposedProjectData": "authorChecks.routing: {definitionMaxBytes: 524288, requestTimeoutSeconds: 10, settlementTimeoutSeconds: 90}.",
+      "platformMechanism": "Check bounded definition provenance and settle the fenced claim before fallback.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-148",
+      "files": [
+        "runner/WorktreeProcessReaper.cs:25-45",
+        "runner/RemoteRunnerDaemon.cs:1393-1406"
+      ],
+      "decision": "Process-tree cleanup assumes short polling and stop grace for retained worktrees.",
+      "assumes": "tuned number",
+      "currentValue": "Worktree reaping pauses 500 ms after TERM and waits another 100 ms before verifying KILL. Expired Windows attempts check up to 20 times at 100 ms.",
+      "breaksFor": "A process saving critical diagnostics on shutdown may need a longer bounded grace period before forced termination.",
+      "proposedProjectData": "execution.timeouts.worktreeReaper: {termGraceMilliseconds: 1500, verificationSeconds: 5}.",
+      "platformMechanism": "Signal and verify only the exact attempt's processes before releasing its checkout.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-149",
+      "files": [
+        "runner/PostMergeTestLedger.cs:14-17",
+        "runner/PostMergeTestLedger.cs:106-117"
+      ],
+      "decision": "The post-merge receipt keeps fixed limits for test failures, attempts, source folders and focused runs.",
+      "assumes": "tuned number",
+      "currentValue": "Retain 256 tests, up to 32 attempts per test, 64 covering folders and 512 focused runs.",
+      "breaksFor": "A sharded monorepo with a broad environment failure can lose relevant failing test IDs from the receipt.",
+      "proposedProjectData": "execution.postMerge.evidence: {tests: 512, attemptsPerTest: 32, coveringFolders: 100, focusedRuns: 1024}.",
+      "platformMechanism": "Select bounded deterministic evidence and expose omission counts.",
+      "owningRole": "test",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-150",
+      "files": [
+        "backend/Features/Runner/TaskServerCpuMonitor.cs:19-24",
+        "backend/Features/Runner/TaskServerCpuMonitor.cs:98-114"
+      ],
+      "decision": "Task Server CPU pressure notices embed warning and recovery levels specific to the current host fleet.",
+      "assumes": "tuned number",
+      "currentValue": "Warn at a mean of at least two cores over two minutes and recover after continuous use below 1.5 cores for one minute.",
+      "breaksFor": "A single-core Task Server never reaches the warning, while routine use on a larger dedicated host may cross it.",
+      "proposedProjectData": "execution.admission.serverCpu: {warningCores: 1.5, recoveryCores: 1, warningSeconds: 120, recoverySeconds: 60} under installation ownership.",
+      "platformMechanism": "Sample service CPU and report sustained threshold transitions.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-151",
+      "files": [
+        "runner/RunTargets/RunTargetDatabaseBackups.cs:15-35",
+        "runner/RunTargets/RunTargetDatabaseBackups.cs:68-70"
+      ],
+      "decision": "Managed database backup retries and retained operation evidence use fixed host defaults alongside the supplied backup policy.",
+      "assumes": "tuned number",
+      "currentValue": "Retry failed backups after 30 minutes and retain up to 100 operation results.",
+      "breaksFor": "A database with a tight recovery-point target needs faster retries or more retained history for frequent backups.",
+      "proposedProjectData": "deployment.databases[].backup: {retryMinutes: 10, operationResultsRetained: 200}.",
+      "platformMechanism": "Schedule bounded backup retries and retain durable operation receipts.",
+      "owningRole": "release",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "RUN-152",
+      "files": [
+        "runner/RunnerCapabilityProbe.cs:903-935"
+      ],
+      "decision": "Codex model discovery uses fixed version-probe and freshness settings.",
+      "assumes": "tuned number",
+      "currentValue": "Run codex debug models with a ten-second timeout. Cache a successful list for 60 minutes and an unavailable list for one minute, keyed by executable version and credential generation.",
+      "breaksFor": "A frequently updated allowlist or a high-latency CLI startup can produce stale or unavailable model choices for a project.",
+      "proposedProjectData": "execution.modelAcceptance.catalogue: {timeoutSeconds: 20, successTtlMinutes: 15, failureTtlMinutes: 2}.",
+      "platformMechanism": "Probe through the installed adapter and expire evidence by route and credential generation.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    }
+  ],
+  "alreadyProjectData": [
+    "project.yml commands.prepare and .agent-studio/prepare, including locked .NET restore, frontend npm installation and Playwright Chromium installation -> runner/RemoteTaskRunner.cs:1937-1943, backend/Features/Runner/ProjectRunner.cs:3229-3245, contracts/TaskServer.Contracts/ProjectPreparation.cs:1494-1518",
+    "project.yml commands.build, commands.test and commands.lint, including the solution, backend and test project paths, command flags, MachineBound exclusion, npm wrapper and repository lint -> runner/PostMergeRunPlan.cs:91-109 and runner/CoverageRunPlan.cs:52-62",
+    "project.yml testSuites[].id, category, command, expectedDurationSeconds and shards -> runner/PostMergeRunPlan.cs:64-79, runner/PostMergeRunCommand.cs:449-475, runner/PostMergeShards.cs:18-27 and runner/CoverageRunPlan.cs:49-68",
+    "project.yml stages[].command, memory, measuredFloor, peakMarginPercent, measurementGroup and stage environment, including the frontend GOMEMLIMIT -> backend/Features/Runner/BuildProfileDryRun.cs:59-90",
+    "project.yml environment for preparation, onboarding builds and standalone background commands -> contracts/TaskServer.Contracts/ProjectPreparation.cs:1518-1546, backend/Features/Runner/BuildProfileDryRun.cs:63-77, runner/CoverageRunPlan.cs:52-62 and runner/PostMergeRunCommand.cs:1294-1308",
+    "project.yml stack and toolVersions manifest paths, including .nvmrc and global.json -> contracts/TaskServer.Contracts/ProjectPreparation.cs:1763-1793 and contracts/TaskServer.Contracts/ProjectPreparation.cs:2036-2124",
+    ".agent-studio/merge-window-checks.json path-to-suite registrations -> runner/PostMergeRunPlan.cs:46-79 and runner/PostMergeRunPlan.cs:93-109",
+    ".agent-studio/test-quarantine.json project entries, joined with authorized server entries -> runner/PostMergeRunCommand.cs:498-503 and runner/PostMergeRunCommand.cs:1037-1042",
+    ".agent-studio/prompt-rules/self-check-dotnet-guards.md project addition -> backend/Features/Runner/PromptRuleCatalogue.cs:84-107 and backend/Features/Runner/PromptRuleCatalogue.cs:181-215",
+    ".agent-studio/legacy-status-reports project opt-in marker -> runner/GitWorkspace.cs:1212-1223 and runner/GitWorkspace.cs:1264-1265",
+    "project registry repository URL and integration branch carried by an authoritative claim -> runner/RemoteRunnerDaemon.cs:1023-1056 and runner/GitWorkspace.cs:85-92",
+    "project settings maxParallelism and dispatch overlap window -> backend/Features/Runner/ProjectRunner.cs:1547-1559 and backend/Features/Runner/ProjectRunner.cs:1751-1752",
+    "project settings statusCommandIntervalSeconds and commitCoAuthor carried in the run spec -> runner/TaskServerClient.cs:929-944, runner/DurableAgentProcess.cs:265-272 and runner/GitWorkspace.cs:1505-1510"
+  ],
+  "openQuestions": [
+    "Which admission and timeout values should be declarable project bounds versus host-managed floors on a shared installation, especially when several projects compete for a single physical grant?",
+    "Should post-merge and typed author-check adapters consume the same per-suite dependency and selector declaration, or should the platform accept separate verified plans for those execution paths?"
+  ]
+}

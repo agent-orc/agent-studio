@@ -1,6 +1,5 @@
 using System.Buffers;
 using System.Text;
-using AgentStudio.Runner;
 
 namespace AgentStudio.Shared;
 
@@ -39,7 +38,16 @@ namespace AgentStudio.Shared;
 /// </summary>
 public sealed class AppendOnlyLogCache
 {
-    public const long DefaultBudgetBytes = 32L * 1024 * 1024;
+    /// <summary>
+    /// 256 MiB (AGT-4821). The old 32 MiB was below a single journal: the
+    /// Agent Studio orchestrator journal (18.8 MB, 23,544 lines on 8 December
+    /// 2026) is estimated at about 39 MB, so it was never kept and every read
+    /// parsed it whole. 256 MiB keeps that journal beside the card timelines
+    /// and the smaller project journals until it grows about five-fold, and
+    /// is the upper bound of the cache: under 2 % of the 15 GiB heap limit. A log whose estimate exceeds the budget is still read without
+    /// caching; raise <see cref="BudgetBytesKey"/> if one does.
+    /// </summary>
+    public const long DefaultBudgetBytes = 256L * 1024 * 1024;
     internal const string BudgetBytesKey = "AppendOnlyLogCache:BudgetBytes";
 
     private const int ReadBufferBytes = 64 * 1024;

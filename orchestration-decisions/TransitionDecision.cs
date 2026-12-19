@@ -19,7 +19,8 @@ public sealed record ContinuationBase(string ResultRef, string ResultSha, string
 public sealed record AttemptFacts(string Id, bool HasSettledEnvelope, ContinuationBase? ReviewedDelivery = null);
 public sealed record ReviewFacts(string Outcome, IReadOnlyList<ReviewFollowUpFinding> Findings,
     ReviewPlanDto? Plan = null, IReadOnlyList<ReviewVerdictDto>? Verdicts = null,
-    string? FailureClassification = null, string? Summary = null);
+    string? FailureClassification = null, string? Summary = null,
+    ReviewDiagnosisRepeatDecision? DiagnosisRepeat = null);
 public sealed record DecisionSettings(int MaximumRounds = 4, int MaximumConcernRounds = 0,
     int MaximumDeliveredRounds = 4, int ConsecutiveBlockRounds = 2, int MaximumReissues = 2);
 public sealed record TimelineCounters(int AutomaticRounds = 0, int ConcernRounds = 0, int Reissues = 0);
@@ -67,6 +68,12 @@ public static class TransitionDecisionPolicy
         }
         else if (string.Equals(facts.Review.Outcome, ReviewOutcomeKinds.ReviewInfra, StringComparison.OrdinalIgnoreCase))
         {
+            if (facts.Review.DiagnosisRepeat is { } repeated)
+                return Create(repeated.TaskState == TaskStates.Ready
+                        ? TransitionAction.FindingRound : TransitionAction.Escalate,
+                    repeated.Summary, facts.Card.Key, facts.Attempt.Id, roundsUsed, roundsAllowed,
+                    continuationBase: facts.Attempt.ReviewedDelivery);
+
             action = RetryInfrastructure(facts.Gate.InfrastructureRetryAvailable,
                 facts.Gate.AspectRetryExhausted, facts.Gate.InterventionActive, facts.Gate.ProbeFailed,
                 ReviewReportDiagnosisPolicy.RetriesOnUnchangedSubject(facts.Review.FailureClassification),
@@ -96,6 +103,13 @@ public static class TransitionDecisionPolicy
         {
             action = TransitionAction.DeferToBatch;
             reason = "The batch gate owns full verification and integration.";
+        }
+        else if (review.Escalate && string.Equals(facts.Review.Plan?.TaskMode, "concept", StringComparison.OrdinalIgnoreCase))
+        {
+            // AGT-5018 (owner decision E3): a repeated concept review block is a concept
+            // review result. The concept waits for its concept review in Human review.
+            action = TransitionAction.HumanReview;
+            reason = "The concept review keeps blocking. The concept waits for its concept review in Human review.";
         }
         else if (review.Escalate)
         {
@@ -211,6 +225,18 @@ public static class TransitionDecisionPolicy
             CompletionOutcomeKinds.EnvironmentFailure or CompletionOutcomeKinds.Stopped or CompletionOutcomeKinds.MechanicalFallback or CompletionOutcomeKinds.TransientFailure => TaskStates.Ready,
             _ => string.Empty,
         };
+
+    /// <summary>
+    /// AGT-5018 (owner decision E3): a concept run that delivered a result and then asks
+    /// for input completes like Done. Its open questions are the Dossier's open decisions;
+    /// the delivery goes through review and integration and waits in Human review for its
+    /// concept review. Without a delivered result the report keeps its own outcome.
+    /// </summary>
+    public static string ConceptCompletionOutcome(string outcome, bool concept, bool delivered)
+        => concept && delivered && string.Equals(outcome.Trim(), CompletionOutcomeKinds.NeedsInput,
+            StringComparison.OrdinalIgnoreCase)
+            ? CompletionOutcomeKinds.Done
+            : outcome;
 
     public static bool CreateReview(string outcome, bool verifiedDelivery, bool reportOnly)
         => outcome is CompletionOutcomeKinds.Done or CompletionOutcomeKinds.NoOp && verifiedDelivery && !reportOnly;

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { openBoard, openDeploy, card, MERGED, installRoutes } from '../helpers/ui-foundation-surfaces';
 import { stubNetworkedOwner, openAccess } from '../helpers/ui-foundation-access';
 import { setTheme } from '../helpers/theme';
+import { openPaneTab } from '../helpers/task-panes';
 
 // Identical fixtures, time, viewports and capture points before and after a
 // mechanical migration. The image comparison report is written separately.
@@ -29,7 +30,7 @@ for (const surface of ['board', 'card-detail', 'operations', 'access']) {
       await openBoard(page);
       if (surface === 'card-detail') {
         await card(page, MERGED.title).first().click();
-        await expect(page.getByTestId('prompt-tab-overview')).toBeVisible();
+        await openPaneTab(page, 'overview');
       }
     }
     await page.waitForLoadState('networkidle');
@@ -43,8 +44,6 @@ for (const surface of ['board', 'card-detail', 'operations', 'access']) {
       for (const theme of ['light', 'dark'] as const) {
         await setTheme(page, theme);
         await page.mouse.move(0, 0);
-        // Match the strip's scroll position after responsive viewport changes.
-        await page.locator('.studio-tabbar__list').evaluateAll(nodes => nodes.forEach(node => { node.scrollLeft = 0; }));
         // Let theme styles and responsive Angular views finish their paint.
         await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
         await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
@@ -86,6 +85,8 @@ for (const state of ['omitted', 'null', 'live', 'integrated-not-live', 'unknown'
       },
     }));
     await card(page, MERGED.title).first().click();
+    // A delivered card opens on Result; its delivery claim reads in Brief (AGT-5021).
+    await openPaneTab(page, 'overview');
     const panel = page.getByTestId('delivery-claim-panel');
     await expect(page.getByTestId('delivery-claim-merge')).toHaveText('via eeeeeee');
     await page.evaluate(() => document.fonts.ready);

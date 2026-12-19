@@ -23,8 +23,9 @@ using Xunit;
 
 using RClient = Runner::AgentRunner.TaskServerClient;
 using ROptions = Runner::AgentRunner.RunnerOptions;
-using RLogRequest = Runner::AgentRunner.LogIngestRequest;
-using RLogLine = Runner::AgentRunner.CliOutputLine;
+using RLogRequest = AgentStudio.TaskServer.Contracts.RunnerWire.LogIngestRequest;
+using RLogResponse = AgentStudio.TaskServer.Contracts.RunnerWire.LogIngestResponse;
+using RLogLine = AgentStudio.TaskServer.Contracts.RunnerWire.CliOutputLine;
 
 namespace AgentStudio.Tests;
 
@@ -150,6 +151,7 @@ public sealed class RealTlsTransportTests : IDisposable
             Hostname = "tls-test",
             BackendName = "test",
             WorkDir = _workspace,
+            StateDir = Path.Combine(_workspace, "runner-state"),
             BaseBranch = "main",
             AuthToken = enrolled.Secret,
             TlsServerCertificateSha256 = fingerprint,
@@ -198,8 +200,8 @@ public sealed class RealTlsTransportTests : IDisposable
 
         app.MapGet("/healthz", () => Results.Text("ok"));
         app.MapGet("/api/tasks", () => Results.Ok(new[] { "task" }));
-        app.MapPost("/api/runner/logs", (AgentStudio.Shared.LogIngestRequest req) =>
-            Results.Ok(new AgentStudio.Shared.LogIngestResponse(req.TaskKey, req.Lines?.Count ?? 0)));
+        app.MapPost("/api/runner/logs", (RLogRequest req) =>
+            Results.Ok(new RLogResponse(req.TaskKey, req.Lines?.Count ?? 0)));
 
         await app.StartAsync();
 

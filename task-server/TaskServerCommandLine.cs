@@ -13,6 +13,7 @@ public enum TaskServerCommandKind
     Import,
     Recovery,
     Export,
+    WorkspaceGit,
 }
 
 /// <summary>Installation recovery set workflow; options are validated per operation by the runner.</summary>
@@ -48,7 +49,8 @@ public sealed record TaskServerCommandLine(
     FullBackupCommandLine? FullBackup = null,
     RecoveryCommandLine? Recovery = null,
     string? ExportTarget = null,
-    bool ExportCommit = false)
+    bool ExportCommit = false,
+    string? WorkspaceGitOperation = null)
 {
     public const string RecoveryUsage = """
         Usage:
@@ -89,6 +91,14 @@ public sealed record TaskServerCommandLine(
             return ParseRetention(args);
         if (args.Length > 0 && string.Equals(args[0], "recovery", StringComparison.OrdinalIgnoreCase))
             return ParseRecovery(args);
+        if (args.Length > 0 && args[0].Equals("workspace-git", StringComparison.OrdinalIgnoreCase))
+        {
+            if (args is not [_, "clone" or "fetch", "--target", { Length: > 0 }, ..]
+                || args[3].StartsWith("--", StringComparison.Ordinal))
+                throw new ArgumentException("Usage: task-server workspace-git <clone|fetch> --target <directory> [host options]");
+            return new TaskServerCommandLine(TaskServerCommandKind.WorkspaceGit, null, null, null, null, null,
+                args[4..], ExportTarget: args[3], WorkspaceGitOperation: args[1]);
+        }
         if (args.Length == 0 || !IsCommand(args[0]))
             return new TaskServerCommandLine(TaskServerCommandKind.Serve, null, null, null, null, null, args);
 

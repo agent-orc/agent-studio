@@ -161,6 +161,7 @@ public sealed class ReviewPlanSkewBudgetTests : IDisposable
         Assert.Empty(repair.References.DependsOn);
         Assert.Contains(source.Key ?? source.Id, repair.References.FollowUpOf);
         Assert.Contains(entry.Continuation!.Base!.Ref, File.ReadAllText(Path.Combine(repair.FolderPath, "prompt.md")));
+        CardBriefAssert.HasSummaryAndSections(repair);
         Assert.Contains("immutable-proof", File.ReadAllText(Path.Combine(source.FolderPath, "delivery.txt")));
         Assert.Null(ContinuationBaseStore.Read(source.FolderPath));
         var receipt = Assert.Single(stack.Timeline.ReadAll(source.FolderPath), row => row.Kind == TimelineEventKinds.OrchestratorEscalated);

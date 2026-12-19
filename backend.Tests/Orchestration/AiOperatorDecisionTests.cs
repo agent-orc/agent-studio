@@ -27,6 +27,26 @@ public sealed class AiOperatorDecisionTests : IDisposable
         "ai-operator-decisions-" + Guid.NewGuid().ToString("N"));
 
     [Theory]
+    [InlineData("git-ancestor", true, false, true, null, AiOperatorEffects.StartContinuation)]
+    [InlineData("review-retry-available", true, false, true, "park-receipt", AiOperatorEffects.ReturnToAutoReview)]
+    [InlineData("review-retry-available", true, false, true, null, AiOperatorEffects.None)]
+    [InlineData("manual", true, false, true, null, AiOperatorEffects.None)]
+    [InlineData("git-ancestor", false, false, true, null, AiOperatorEffects.None)]
+    [InlineData("git-ancestor", true, true, true, null, AiOperatorEffects.None)]
+    [InlineData("git-ancestor", true, false, false, null, AiOperatorEffects.None)]
+    public void Parked_recall_selects_the_owning_operation_only_for_eligible_facts(
+        string kind, bool resolved, bool hold, bool budget, string? parkReceipt, string effect)
+    {
+        var facts = new ParkedReviewRecallFacts("run", 1, 1, "sha", null, parkReceipt, resolved, hold, budget,
+            kind, "cause", TaskStates.Escalated, 1);
+        var decision = AiOperatorDecisionPolicy.Decide(new AiOperatorDecisionPayload(
+            AiOperatorDeciders.ParkedReviewRecall, "recall:card", ParkedReviewRecall: facts));
+        Assert.Equal(effect, decision.Effect);
+        Assert.Equal(effect == AiOperatorEffects.None ? AiOperatorDisposition.Hold : AiOperatorDisposition.Act,
+            decision.Disposition);
+    }
+
+    [Theory]
     [InlineData(true, false, 90, AiOperatorDisposition.Hold, AiOperatorEffects.None)]
     [InlineData(false, false, 10, AiOperatorDisposition.Hold, AiOperatorEffects.None)]
     [InlineData(false, false, 90, AiOperatorDisposition.Act, AiOperatorEffects.DemoteToReady)]
@@ -180,6 +200,28 @@ public sealed class AiOperatorDecisionTests : IDisposable
             AiOperatorDeciders.DeliveryChain, "delivery:card",
             DeliveryChain: new DeliveryChainOperatorFacts(state, state == TaskStates.AutoReview, false, true,
                 stale, limit, RecoverableConflict: true))).Effect);
+
+    [Theory]
+    [InlineData(true, true, true, true, false, true, 9, true)]
+    [InlineData(false, true, true, true, false, true, 0, false)]
+    [InlineData(true, false, true, true, false, true, 0, false)]
+    [InlineData(true, true, false, true, false, true, 0, false)]
+    [InlineData(true, true, true, false, false, true, 0, false)]
+    [InlineData(true, true, true, true, true, true, 0, false)]
+    [InlineData(true, true, true, true, false, false, 0, false)]
+    [InlineData(true, true, true, true, false, true, 10, false)]
+    public void Guarded_acceptance_requires_current_evidence_and_daily_allowance(bool enabled, bool coding, bool pass,
+        bool integrated, bool held, bool admission, int used, bool accepts)
+    {
+        var facts = new AcceptanceRailOperatorFacts(TaskStates.HumanReview, false, false, true, true, true,
+            false, null, 0, 2, 0, 3, false,
+            GuardedAcceptance: new(enabled, coding, pass, integrated, held, admission, "review", "sha", 10, used));
+        var decision = AiOperatorDecisionPolicy.Decide(new AiOperatorDecisionPayload(
+            AiOperatorDeciders.AcceptanceRail, "acceptance-rail:card", AcceptanceRail: facts));
+        Assert.Equal(accepts ? AiOperatorEffects.AcceptDelivery : AiOperatorEffects.None, decision.Effect);
+        if (accepts) Assert.Equal(AcceptanceRailReasons.GuardedIntegrated, decision.ReasonCode);
+        else Assert.StartsWith(AcceptanceRailReasons.GuardedHoldPrefix, decision.ReasonCode);
+    }
 
     [Fact]
     public void Acceptance_rail_records_a_held_recoverable_conflict_as_A0_and_escalates_an_exhausted_budget()

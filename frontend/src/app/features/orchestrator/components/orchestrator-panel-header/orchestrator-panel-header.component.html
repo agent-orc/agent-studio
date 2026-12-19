@@ -1,21 +1,23 @@
 <div class="panel-head" data-testid="orch-panel-header">
-  <div
-    class="panel-head__identity"
-    [attr.title]="identityTitle()"
-    data-testid="orch-panel-context-identity"
-  >
-    <app-studio-icon [name]="identity().icon" [size]="14" />
-    <span class="panel-head__type" data-testid="orch-panel-context-type">{{
-      identity().type
-    }}</span>
-    <span class="panel-head__separator" aria-hidden="true">·</span>
-    <strong
-      class="panel-head__name"
-      data-testid="orch-panel-context-name"
-      [attr.title]="identity().name"
-      >{{ identity().name }}</strong
+  @if (!embedded()) {
+    <div
+      class="panel-head__identity"
+      [attr.title]="identityTitle()"
+      data-testid="orch-panel-context-identity"
     >
-  </div>
+      <app-studio-icon [name]="identity().icon" [size]="14" />
+      <span class="panel-head__type" data-testid="orch-panel-context-type">{{
+        identity().type
+      }}</span>
+      <span class="panel-head__separator" aria-hidden="true">·</span>
+      <strong
+        class="panel-head__name"
+        data-testid="orch-panel-context-name"
+        [attr.title]="identity().name"
+        >{{ identity().name }}</strong
+      >
+    </div>
+  }
 
   <button
     class="panel-head__chats"
@@ -58,17 +60,19 @@
     />
   </button>
 
-  <!-- The session list lives in the left sidebar Chats panel; this only
-       opens or focuses it. -->
-  <button
-    class="panel-head__open-chats"
-    type="button"
-    aria-label="Show all chats in the sidebar"
-    title="Show all chats in the sidebar"
-    (click)="chatsPanelRequest.emit()"
-    data-testid="orch-open-chats-panel"
-  >
-    <app-studio-icon name="bot" [size]="14" />
-    <span>Chats</span>
-  </button>
+  @if (!embedded()) {
+    <!-- The session list lives in the left sidebar Chats panel; this only
+         opens or focuses it. -->
+    <button
+      class="panel-head__open-chats"
+      type="button"
+      aria-label="Show all chats in the sidebar"
+      title="Show all chats in the sidebar"
+      (click)="chatsPanelRequest.emit()"
+      data-testid="orch-open-chats-panel"
+    >
+      <app-studio-icon name="bot" [size]="14" />
+      <span>Chats</span>
+    </button>
+  }
 </div>

@@ -473,9 +473,11 @@ dotnet task-server.dll retention restore --store /srv/agent-orchestrator/data --
 `POST /api/v1/management/backups` produces (`snapshot.db`), an explicit JSON
 file for every archive manifest (`manifests/`), every referenced cold archive
 payload (`cold/<project>/<task>/<timestamp>/payload.zip`), an analysis export
-(`export/`), `inventory.json` (schema version 1: `files[]` with
+(`export/`), encrypted attempt roots when present (`attempt-root-secrets/*.enc`),
+`inventory.json` (schema version 2: `files[]` with
 `relativePath`/`size`/`sha256`, `taskCount`, `coldPayloadCount`, `totalBytes`,
-`setSha256`, and `warnings[]`), and `complete.json` written last. The snapshot
+`setSha256`, `warnings[]`, and `attemptWrappingKeyFingerprint` when roots
+are present), and `complete.json` written last. The snapshot
 is the source of truth for manifest enumeration and exports. A missing payload
 or hash mismatch aborts the set before `complete.json` is written.
 `GET /backups/full` lists sets from
@@ -484,9 +486,16 @@ recomputes every file hash and checks the inventory and completion hashes;
 `POST /backups/full/{id}/restore` requires
 `Maintenance` mode, restores the snapshot through the same path as
 `POST /management/restore`, atomically replaces the configured archive tree,
-and rewrites every manifest payload path for that host. A pre-restore database
-snapshot and the old archive tree form the rollback boundary if any later step
-fails. A full set is therefore relocatable to a different `ARCHIVE_PATH`.
+and rewrites every manifest payload path for that host. For schema version 2,
+restore also replaces the attempt root directory. Install the off-host
+`TaskServer:AttemptCredentialWrappingKeyFile` copy matching
+`attemptWrappingKeyFingerprint` outside the attempt root directory before
+restoring a set with roots. Restore checks the fingerprint and authenticates the envelopes before overwriting
+live data. The wrapping key never travels in the set. The Owner records its
+off-host confirmation in [Credentials](studio-backup-restore.md#confirm-an-off-host-copy).
+A pre-restore database snapshot and the old archive and root directories form
+the rollback boundary if a later step fails. Older sets with schema version 1
+remain restorable and leave the installed root directory as it is. A full set is therefore relocatable to a different `ARCHIVE_PATH`.
 The ordinary SQLite backup and restore routes deliberately include only the
 database. They do not copy cold payloads; use a full backup set whenever
 archived artifacts must be recoverable from that backup alone.
@@ -529,6 +538,46 @@ dotnet task-server.dll backup full --TaskServer:DataDirectory /srv/agent-orchest
 dotnet task-server.dll backup verify-full <backup-id> --TaskServer:DataDirectory /srv/agent-orchestrator/data
 dotnet task-server.dll backup restore-full <backup-id> --TaskServer:DataDirectory /srv/agent-orchestrator/data
 ```
+
+Pass `--TaskServer:AttemptCredentialWrappingKeyFile /path/to/escrow-copy`
+to a backup or restore command that needs the key, or configure the same
+file in the environment. `verify-full` checks the inventory and member hashes
+without a key. Take a full set while credential writes are quiescent when
+you need an exact point-in-time capture of both SQLite and attempt roots.
+
+### Rotate the attempt wrapping key
+
+Stop Task Server and any offline commands that write its data directory.
+Set `TASK_DATA_DIR` to its effective data directory and `ACTIVE_KEY_FILE`
+to the file configured by `TaskServer:AttemptCredentialWrappingKeyFile`.
+As the service account, generate a fresh protected file outside the data
+and backup directories, and set `NEXT_KEY_FILE` to that path.
+
+```sh
+(umask 077 && set -C && openssl rand -base64 32 > "$NEXT_KEY_FILE")
+NEXT_FINGERPRINT=$(dotnet task-server.dll root-key fingerprint "$NEXT_KEY_FILE")
+dotnet task-server.dll root-key prepare "$TASK_DATA_DIR" "$ACTIVE_KEY_FILE" "$NEXT_KEY_FILE" "$NEXT_FINGERPRINT"
+```
+
+`prepare` stages replacement wrappers for the data keys, upgrades legacy
+directly encrypted records, and authenticates every staged envelope with
+the replacement. The original files and key remain usable during this
+step. On interruption, repeat `prepare` with the same inputs. A file with
+another fingerprint is refused.
+
+Once verified, point `TaskServer:AttemptCredentialWrappingKeyFile` at
+`NEXT_KEY_FILE` and finish with that file. Keep the service stopped until
+the command returns success. Task Server refuses to start while a verified
+rotation is pending.
+
+```sh
+dotnet task-server.dll root-key finish "$TASK_DATA_DIR" "$NEXT_KEY_FILE" "$NEXT_FINGERPRINT"
+```
+
+If interrupted after changing the key, keep the replacement configured
+and rerun `finish`. Once finished, start the service, confirm the
+off-host copy in Credentials, and take a new full backup. Retain matching
+key copies for earlier full sets in your recovery window.
 
 The authenticated full-backup verify and restore API responses include
 `identitySha256`, a digest of stable authority, principal, human-account,
@@ -612,7 +661,8 @@ environment contract as its `deploy/release/agent-orchestrator/config/*.env.temp
 or `deploy/release/agent-host/runner.env.template`:
 
 ```bash
-docker run --rm -p 127.0.0.1:5071:5071 \
+loopback_ipv4=$(getent ahostsv4 localhost | awk 'NR == 1 { print $1 }')
+docker run --rm -p "${loopback_ipv4}:5071:5071" \
   -v agent-task-server-data:/var/lib/agent-orchestrator \
   -e AUTH=none \
   ghcr.io/agent-orc/agent-task-server:v1.4.0
@@ -650,7 +700,7 @@ settings.
 
 | Setting | Meaning | Default |
 |---|---|---|
-| `LISTEN_URL` | Kestrel addresses. `AUTH=none` is rejected unless every address is loopback. | `http://127.0.0.1:5071` |
+| `LISTEN_URL` | Kestrel addresses. `AUTH=none` is rejected unless every address is loopback. | IPv4 loopback, port 5071 |
 | `STORE_PATH` | Private database and migration evidence root, outside every version directory | `data` beside the installed service |
 | `BACKUP_PATH` | Verified SQLite backup destination | `<STORE_PATH>/backups` |
 | `AUTH` | `bearer` in production; `none` is loopback-only | `none` |
@@ -701,7 +751,7 @@ The Studio BFF (`studio-bff`) reads two settings of its own:
 | Setting | Meaning | Default |
 |---|---|---|
 | `TaskServer:BaseUrl` | Task Server origin the BFF forwards `/api/v1` and `/hubs` to. Required. | None; startup fails |
-| `Studio:AllowedOrigins` (`STUDIO_ALLOWED_ORIGINS` in Compose) | Comma-separated browser origins. Each entry must be an exact `scheme://host[:port]` origin, either HTTPS or loopback HTTP; any other entry stops startup. A request with a foreign `Origin` gets 403 `studio-origin-rejected`, as does a POST, PUT, PATCH or DELETE without an `Origin`. | `http://127.0.0.1:4011,http://localhost:4011` |
+| `Studio:AllowedOrigins` (`STUDIO_ALLOWED_ORIGINS` in Compose) | Comma-separated browser origins. Each entry must be an exact `scheme://host[:port]` origin, either HTTPS or loopback HTTP; any other entry stops startup. A request with a foreign `Origin` gets 403 `studio-origin-rejected`, as does a POST, PUT, PATCH or DELETE without an `Origin`. | `http://localhost:4011` |
 
 - Configure at most one direct value or file for each bootstrap principal.
 - `GET /api/v1/protocol` and `POST /api/v1/protocol/compatibility` remain open
@@ -810,7 +860,7 @@ The Task Server provisions its routing key under its private data directory
 as needed. See the [model routing policy](../../system/domains/model-routing-policy.md#pipeline-classes-quota-reserve-and-provider-switches-agt-4035).
 
 For a zero-argument local profile, set `TASK_SERVER_PROFILE=local-compatibility`.
-The service listens on `127.0.0.1:5031` and uses the current user's application
+The service listens on port 5031 on IPv4 loopback and uses the current user's application
 data directory. The topology test separately proves the service with another
 process and temporary data root.
 
@@ -846,8 +896,8 @@ curl --fail --silent --show-error \
   -H "Authorization: Bearer $MANAGEMENT_CREDENTIAL" \
   -H "X-Task-Protocol-Version: 2" \
   -H "Content-Type: application/json" \
-  -d '{"operationId":"runner-rotation-2026-10-03","overlapSeconds":300,"consumers":[{"consumerId":"agent-runner-01","requiredScope":"tasks:read"}]}' \
-  https://task-server.example/api/v1/management/principals/runner:agent-runner-01/rotate \
+  -d '{"operationId":"runner-rotation-2026-10-03","overlapSeconds":300,"consumers":[{"consumerId":"example-runner","requiredScope":"tasks:read"}]}' \
+  https://task-server.example/api/v1/management/principals/runner:example-runner/rotate \
   > /root/runner-rotation.json
 ```
 
@@ -919,7 +969,7 @@ The receiving consumer calls `POST /api/v1/principal-rotations/{operationId}/del
 with the new bearer, completes a successful operation on a route requiring its
 declared `requiredScope`, then calls
 `POST /api/v1/principal-rotations/{operationId}/ack` with
-`{"consumerId":"agent-runner-01"}` using that bearer. The server records the
+`{"consumerId":"example-runner"}` using that bearer. The server records the
 scoped success against the new credential generation, rejects an acknowledgement
 without it, and revokes old generations only after all declared consumers have
 acknowledged. For a shared principal, delivery, scoped requests and acknowledgement
@@ -943,7 +993,7 @@ restart:
 curl --fail --silent --show-error -X POST \
   -H "Authorization: Bearer $MANAGEMENT_CREDENTIAL" \
   -H "X-Task-Protocol-Version: 2" \
-  https://task-server.example/api/v1/management/principals/runner:agent-runner-01/revoke
+  https://task-server.example/api/v1/management/principals/runner:example-runner/revoke
 ```
 
 After revocation, reconcile or fence any active attempt separately. Revoking a
@@ -980,6 +1030,19 @@ Draining rejects new review claims while allowing an already fenced attempt to
 renew, report, and clean up. Safe-shutdown and restore checks count unresolved
 coding and review authority, and the integrity digest inventories the review
 subject, attempt, fence, and delivery tables.
+
+- Verify live application immediately after switching a rollout profile to
+  engine with `POST /api/orchestration/rollout/profiles/{p}/switch`. Check
+  batch admission, ownership and lane changes because a shadow streak only
+  compares decision receipts. If decisions stop applying, use the profile's
+  rollback path. Leave persisted orchestration and security state untouched
+  while the Studio is running.
+- Wait for an active workspace Git writer to finish before intervening on
+  `index.lock`. The Task Server commits evidence while serving and can hold
+  the lock for minutes. Keep `.metadata/attempt-authority*` out of git and
+  publish a large workspace backlog in chunks using the
+  [workspace repository runbook](../workspace-repository-lifecycle.md)
+  (AGT-2728, AGT-2742).
 
 ## Fully remote review authority
 
@@ -1513,7 +1576,7 @@ as a release hold until all of these steps have durable evidence:
    with positive containment proof. Review authority can follow the fenced
    review reclaim contract.
 3. Set Stable's gitignored `backend/appsettings.Local.json`
-   `TaskServer:BaseUrl` to `http://127.0.0.1:5071`. Configure the matching proxy
+   `TaskServer:BaseUrl` to the HTTP URL for IPv4 loopback on port 5071. Configure the matching proxy
    credential when bearer authentication is enabled. Do not restart
    OrchestratorApi until Task Server `/readyz` and the management status route
    are green.

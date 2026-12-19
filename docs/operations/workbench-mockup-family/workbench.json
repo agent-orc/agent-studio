@@ -5,6 +5,8 @@
   "summary": "Historical interactive prototype of the Dossier host, project-state specimen, decision panel, and Build or Archive flow; the original mockup remains the evidence artefact.",
   "entrypoint": "index.html",
   "status": "archived",
+  "kind": "story",
+  "state": "done",
   "statusReason": "AGT-2533 through AGT-2537 delivered the Dossier host and lifecycle; the original experiment mockup remains linked as design history.",
   "phase": "testing",
   "updatedAt": "2026-09-25T10:19:01Z",

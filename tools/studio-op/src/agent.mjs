@@ -138,7 +138,7 @@ export async function serveAgent(configDir, ready = () => {}, {
   let bridge;
   let checking = false;
   // The next key of a renewal whose answer did not arrive (AGT-4734). Studio may already hold it,
-  // so the resident retries with this same key; Studio still accepts the previous key meanwhile.
+  // so the resident retries with this same key; Studio accepts the previous key for that renewal retry only (AGT-4813).
   let pendingKey = null;
   const sessionFile = path.join(configDir, 'operator-session');
   const hasSessionFile = token => {

@@ -1,9 +1,11 @@
 import { expect } from '@playwright/test';
+import { openProjectDirectory } from '../helpers/studio-nav';
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from '../fixtures/dev-backend';
 import { api } from '../helpers/api';
 import { setTheme } from '../helpers/theme';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const shots = process.env.JOB_RESULTS_DIR
   ? join(process.env.JOB_RESULTS_DIR, 'url-preview')
@@ -24,6 +26,7 @@ test('offline 4184 is actionable, responsive, and links to quick setup', async (
       await route.abort('failed').catch(() => undefined);
     }
   });
+  await stubMockedStudioSession(page);
   await page.route('**/api/crash-recovery/pending', route => route.fulfill({
     status: 200,
     contentType: 'application/json',
@@ -55,7 +58,7 @@ test('offline 4184 is actionable, responsive, and links to quick setup', async (
     expect(urlId).not.toBe('');
 
     await page.goto('/');
-    await expect(page.getByTestId('studio-sidebar')).toBeVisible();
+    await openProjectDirectory(page);
     const projectRow = page.locator(`[data-project-name="${project!.displayName}"]`).first();
     await expect(projectRow).toBeVisible();
     const children = projectRow.locator('.studio-tree-children');

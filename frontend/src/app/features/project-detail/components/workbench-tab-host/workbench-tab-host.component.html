@@ -3,6 +3,7 @@
     <app-workbench-overview
       [projectName]="projectName()"
       [projectId]="projectId()"
+      [projectNames]="projectNames()"
       (openWorkbench)="openWorkbench.emit($event)" />
   } @placeholder {
     <app-loading-surface kind="list" label="Loading overview…" />
@@ -14,6 +15,7 @@
         <app-workbench-viewer
           [projectName]="project"
           [workbenchId]="id"
+          [objectFocus]="objectFocus()"
           (openWiki)="openWiki.emit($event)"
           (documentResolved)="onDocumentResolved($event)" />
       }

@@ -1,0 +1,57 @@
+@for (panel of panels(); track panel.title) {
+  <section class="waiting-panel" [attr.aria-label]="panel.title">
+    <h2 class="waiting-panel-title">{{ panel.title }} · {{ panel.count }}</h2>
+    @for (group of panel.groups; track group.title) {
+      @if (group.title) {
+        <h3 class="waiting-group-title">{{ group.title }} · {{ group.rows.length }}</h3>
+      }
+      <ul class="queue-list">
+        @for (row of group.rows; track row.id) {
+          <li class="waiting-row" data-testid="decision-waiting-row">
+            <div class="waiting-card">
+              @if (row.key) { <strong>{{ row.key }}</strong> }
+              @if (age(row.since); as elapsed) {
+                <time [attr.datetime]="row.since" [title]="row.since">{{ elapsed }} waiting</time>
+              }
+            </div>
+            <div class="waiting-context">
+              @if (row.decision) {
+                <button type="button" class="queue-row" #decisionRow data-testid="decision-queue-row"
+                  [attr.aria-current]="selectedId() === row.id ? 'true' : null"
+                  aria-keyshortcuts="ArrowUp ArrowDown Home End"
+                  (keydown)="onQueueKey($event)" (click)="inspectRequested.emit(row.id)">{{ row.title }}</button>
+              } @else { <strong>{{ row.title }}</strong> }
+              @if (row.reason && row.reason !== row.title) { <p>{{ row.reason }}</p> }
+              @if (row.task?.model && row.task?.state === humanReview) {
+                <small>{{ row.project }} · {{ row.task?.model }}</small>
+              }
+            </div>
+            <div class="waiting-actions">
+              @if (row.key) {
+                <button type="button" class="btn" (click)="openCard(row)">Open card</button>
+              }
+              @if (row.decision?.spec?.key === 'human-review') {
+                <button type="button" class="btn" (click)="inspectRequested.emit(row.id)">Review</button>
+              }
+              @if (row.action) {
+                <button type="button" class="btn" [class.btn--primary]="row.action === 'continue'"
+                  (click)="roundRequested.emit(row)">{{ row.action === 'continue' ? 'Continue round…' : 'Retry…' }}</button>
+              }
+            </div>
+          </li>
+        }
+      </ul>
+    }
+    @if (!panel.count) { <p class="waiting-empty">No cards waiting here.</p> }
+  </section>
+}
+@if (decisions().length) {
+  <label class="desk-picker">
+    <span>Decision queue</span>
+    <select data-testid="decision-mobile-selector" (change)="selectionRequested.emit($any($event.target).value)">
+      @for (row of decisions(); track row.item.id) {
+        <option [value]="row.item.id" [selected]="selectedId() === row.item.id">{{ row.title }}</option>
+      }
+    </select>
+  </label>
+}

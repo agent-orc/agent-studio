@@ -66,6 +66,13 @@ public partial class GenericCliExecutionService : ICliExecutionService
     public event Action<string, CliOutputLine>? OnOutput;
     public event Action<string, CliExecution>? OnStarted;
     public event Action<string, CliExecution>? OnFinished;
+    internal event Func<string, CliExecution, Task>? OnPostRun;
+
+    private Task CompletePostRunAsync(string jobKey, CliExecution execution) =>
+        OnPostRun is { } handlers
+            ? Task.WhenAll(handlers.GetInvocationList().Cast<Func<string, CliExecution, Task>>()
+                .Select(handler => handler(jobKey, execution)))
+            : Task.CompletedTask;
 
     /// <summary>
     /// Typed lifecycle events from the CLI (ADR-0013). Subclasses with an
@@ -166,7 +173,7 @@ public partial class GenericCliExecutionService : ICliExecutionService
     public (bool Available, string? Version, string Path) TestCliPath(string? path = null)
         => _behavior.TestCliPath?.Invoke(this, path) ?? DefaultTestCliPath(path);
 
-    internal (bool Available, string? Version, string Path) DefaultTestCliPath(string? path = null)
+    internal (bool Available, string? Version, string Path) DefaultTestCliPath(string? path = null, string? provider = null)
     {
         var testPath = ResolveExecutable(path?.Trim() ?? GetCliPath());
         try
@@ -181,10 +188,22 @@ public partial class GenericCliExecutionService : ICliExecutionService
                 UseShellExecute = false,
                 CreateNoWindow = true
             };
-            HostCliSpawnGuard.Validate(proc.StartInfo, !SecurityProfiles.IsLocal(_configuration));
+            HostCliSpawnGuard.Validate(proc.StartInfo, !SecurityProfiles.IsLocal(_configuration), provider);
             proc.Start();
-            var rawVersion = proc.StandardOutput.ReadToEnd().Trim();
-            proc.WaitForExit(5000);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var stdout = proc.StandardOutput.ReadToEndAsync(timeout.Token);
+            var stderr = proc.StandardError.ReadToEndAsync(timeout.Token);
+            try
+            {
+                Task.WhenAll(stdout, stderr, proc.WaitForExitAsync(timeout.Token)).GetAwaiter().GetResult();
+            }
+            catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+            {
+                if (!proc.HasExited) proc.Kill(entireProcessTree: true);
+                return (false, null, testPath);
+            }
+
+            var rawVersion = stdout.Result.Trim();
             // Keep only the first non-empty line — some CLIs print update hints on line 2+
             var version = rawVersion.Split('\n', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim();
             return (proc.ExitCode == 0, version, testPath);
@@ -904,6 +923,7 @@ public partial class GenericCliExecutionService : ICliExecutionService
         public DateTime? ProcessStartTimeUtc { get; init; }
         public DateTime StartedAt { get; init; }
         public string? WorkerDirectory { get; init; }
+        public string? CarLogId { get; init; }
         public string? WorkingDirectory { get; init; }
         public string? JobFolderPath { get; init; }
         public string? Model { get; init; }
@@ -926,14 +946,14 @@ public partial class GenericCliExecutionService : ICliExecutionService
         return Path.Combine(baseDir, $"active-jobs-{CliType}.json");
     }
 
-    private string GetDurableWorkerDirectory(string jobKey)
+    private string GetDurableWorkerDirectory(string jobKey, string turnId)
     {
         var taskRepo = _configuration["TaskRepository"];
         var baseDir = !string.IsNullOrWhiteSpace(taskRepo)
             ? Path.Combine(taskRepo, ".runtime", "local-cli-workers")
             : Path.Combine(AppContext.BaseDirectory, "runtime", "local-cli-workers");
         Directory.CreateDirectory(baseDir);
-        return Path.Combine(baseDir, SanitizeForFile($"{CliType}-{jobKey}"));
+        return Path.Combine(baseDir, $"{SanitizeForFile($"{CliType}-{jobKey}")}-{turnId}");
     }
 
     private List<ActiveJob> ReadActiveJobs()
@@ -951,7 +971,7 @@ public partial class GenericCliExecutionService : ICliExecutionService
         }
     }
 
-    private void WriteActiveJobs(List<ActiveJob> list)
+    private bool WriteActiveJobs(List<ActiveJob> list)
     {
         try
         {
@@ -964,31 +984,36 @@ public partial class GenericCliExecutionService : ICliExecutionService
             using (var stream = new FileStream(temporary, FileMode.Open, FileAccess.Read, FileShare.Read))
                 stream.Flush(flushToDisk: true);
             File.Move(temporary, path, overwrite: true);
+            return true;
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Failed to write active-jobs file");
+            return false;
         }
     }
 
-    private void UpsertActiveJob(ActiveJob entry)
+    private void TrackActiveJob(ActiveJob entry, ProcInfo info)
     {
         lock (_activeJobsLock)
         {
             var list = ReadActiveJobs();
             list.RemoveAll(e => e.TaskKey == entry.TaskKey);
             list.Add(entry);
-            WriteActiveJobs(list);
+            if (!WriteActiveJobs(list) && info.DurableWorker is not null)
+                throw new IOException("Could not record the durable CLI worker in the active-job ledger.");
+            _processes[entry.TaskKey] = info;
         }
     }
 
-    private void RemoveActiveJob(string jobKey)
+    private bool RemoveActiveJob(string jobKey, CliExecution execution)
     {
         lock (_activeJobsLock)
         {
             var list = ReadActiveJobs();
-            var removed = list.RemoveAll(e => e.TaskKey == jobKey);
-            if (removed > 0) WriteActiveJobs(list);
+            var removed = list.RemoveAll(e => e.TaskKey == jobKey
+                && e.ProcessId == execution.ProcessId && e.StartedAt == execution.StartedAt);
+            return removed == 0 || WriteActiveJobs(list);
         }
     }
 
@@ -1130,7 +1155,7 @@ public partial class GenericCliExecutionService : ICliExecutionService
 
             // Always wipe the file: any process that legitimately survives
             // (PID-recycling skip) was not ours to track anyway. New runs
-            // will repopulate via UpsertActiveJob.
+            // will repopulate via TrackActiveJob.
             WriteActiveJobs([]);
         }
     }
@@ -1224,11 +1249,12 @@ public partial class GenericCliExecutionService : ICliExecutionService
             var reaped = 0;
             foreach (var entry in list)
             {
-                // Keep entries whose run is still genuinely in flight. The
-                // startup spawn path sets _processes BEFORE writing the file,
-                // so a live run always has a tracked ProcInfo here.
+                // TrackActiveJob publishes the ledger and ProcInfo under this
+                // lock. Keep both live processes and pending result deliveries.
                 if (_processes.TryGetValue(entry.TaskKey, out var liveInfo)
-                    && !SafeHasExited(liveInfo.Process))
+                    && (!SafeHasExited(liveInfo.Process)
+                        || (entry.ProcessId == liveInfo.Execution.ProcessId && entry.StartedAt == liveInfo.Execution.StartedAt
+                            && (liveInfo.DurableWorker is not null || Volatile.Read(ref liveInfo.FinalizationStarted) != 0))))
                 {
                     survivors.Add(entry);
                     continue;

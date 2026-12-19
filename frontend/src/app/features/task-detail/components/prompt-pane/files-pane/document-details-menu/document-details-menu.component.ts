@@ -4,7 +4,7 @@ import type { TaskArtifact } from '../../../../../../models/task.model';
 import { NowTickService } from '../../../../../../services/now-tick.service';
 import { formatRelativeTime } from '../../../../../../services/format.util';
 import { generatedFileProvenance } from '../../../generated-file-provenance.util';
-import { ModelPriceStore } from '../../../../../tokens/model-prices';
+import { ModelPriceStore } from '../../../../../../domain/tokens/model-prices';
 
 @Component({
   selector: 'app-document-details-menu',

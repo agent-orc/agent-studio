@@ -81,7 +81,6 @@
   }
 }
 
-/* --- Registry rows: extracted verbatim from studio-shell.component.scss --- */
 .studio-settings-workspaces {
   padding: var(--studio-spacing-1) 0 var(--studio-spacing-2);
   display: flex;
@@ -203,6 +202,7 @@
   gap: var(--studio-compat-space-4);
   margin-left: var(--studio-spacing-1);
   padding-left: var(--studio-compat-space-2);
+  border-left: 1px solid var(--studio-border);
   background: color-mix(in srgb, var(--studio-bg) 35%, transparent);
   border-radius: var(--studio-compat-radius-9);
 }

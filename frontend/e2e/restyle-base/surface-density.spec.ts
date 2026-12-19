@@ -95,6 +95,7 @@ for (const theme of ['light', 'dark'] as const) {
       await page.route('**/api/auth/status', route => route.fulfill({ json: status }));
       await page.route('**/api/v1/studio/auth/status', route => route.fulfill({ json: status }));
       await page.route('**/api/auth/iam', route => route.fulfill({ json: iam }));
+      await page.route('**/api/auth/iam/operator-confirmation-levels', route => route.fulfill({ json: [] }));
       await page.route('**/api/auth/users', route => route.fulfill({ json: [person] }));
       await page.goto('/#/workspace/settings/access');
       await page.getByRole('button', { name: 'Open details of Density Reader', exact: true }).click();

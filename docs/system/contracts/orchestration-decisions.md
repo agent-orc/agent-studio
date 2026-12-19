@@ -119,11 +119,12 @@ decision of 15.10.2026 keeps the per-transition switch as the single selector
 of who decides: every profile defaults to `Monolith`, and with `Monolith`
 selected the monolith decides in process through this library; no host forces
 a mode. The run-liveness, stale-progress, steer-timeout, timeout-salvage,
-gate-environment-retry, delivery-chain, cause-breaker, intake-routing and
-acceptance-rail rules live here (`RunLivenessPolicy`, `StaleProgressPolicy`,
+gate-environment-retry, delivery-chain, cause-breaker, intake-routing,
+acceptance-rail and brief-check-routing rules live here (`RunLivenessPolicy`, `StaleProgressPolicy`,
 `SteerTimeoutPolicy`, `RunTimeoutSalvageContinuationPolicy`,
 `GateEnvironmentRetryPolicy`, `GateCancellationPolicy`, `DeliveryChainPolicy`, `CauseBreakerClosePolicy`,
-`IntakeRoutingPolicy`, `AcceptanceRailDecisionPolicy`). `AiOperatorDecisionPolicy`
+`IntakeRoutingPolicy`, `AcceptanceRailDecisionPolicy`, `BriefCheckRoutingPolicy`; see
+[Brief check before Ready](brief-check.md)). `AiOperatorDecisionPolicy`
 is the AI Operator role of AGT-W73 O1 A: it selects the decider's policy,
 classifies the effect with an autonomy class, and limits it (A0 and A1 act, A2
 becomes a proposal, A3 is asked of a person). The monolith submits frozen facts
@@ -131,7 +132,16 @@ through `AiOperatorDecisionGateway`, whose profile is `OperatorDecision`. On
 `Monolith` the gateway returns this library's decision at once; on `Engine` it
 records an `OperatorDecision` occurrence, the engine's `AiOperatorDecisionLoop`
 returns the receipt, and the decider's `IAiOperatorEffect` applies it after
-checking the lane and the frozen facts again. One active occurrence exists per
+checking the lane and the frozen facts again. For a merged Human Review delivery
+in the guarded chain, the acceptance-rail payload includes optional
+`guardedAcceptance` facts (project opt-in, coding delivery, current Pass
+review, verified integration, owner hold, completion admission, review ID,
+integration SHA, cap, usage, and UTC date). The library returns
+`guarded-integrated-pass` for an eligible Accept effect. A guarded hold reason
+starts with `guarded-acceptance: `, including the daily cap when exhausted.
+An older engine's legacy Accept reason cannot apply a guarded acceptance.
+The monolith rechecks the facts under the claim gate and reserves the daily
+slot before applying the existing completion transition. One active occurrence exists per
 card and decider; a periodic decider keys each period bucket, an event-triggered
 one keys its subject, and the residual deciders key a hash of their facts. The
 inventory of every hosted service and its owner is
@@ -139,6 +149,17 @@ inventory of every hosted service and its owner is
 `OrchestrationEngineReadiness` reports, but never holds: while a profile selects
 the engine, `GET /healthz/orchestration-engine` answers `ready` or
 `engine-not-live`.
+
+The `parked-review-recall` decider also accepts ancestry-based recall facts
+(AGT-5160). Its frozen subject includes the condition kind, park cause key,
+source state and task-file write fence. A cleared `git-ancestor` condition
+selects `start-continuation`; an eligible `review-retry-available` watchdog
+park selects `return-to-auto-review`. Both require a cleared blocker, no
+human or active-run hold and remaining dispatch budget. Legacy payloads
+deserialize with the added fields absent and retain their original policy
+verdict. A pending legacy receipt without the new park fence is superseded at
+application; the next sweep can submit the current facts. The host writes the
+card-local A1 receipt and delegates to the existing owning action.
 
 AGT-3797: `StageDecisionPolicy.Coding` answers every settled delivery bound for
 Auto Review with `CreateReview`, but `TransitionDecisionPolicy.CreateReview`
@@ -195,16 +216,16 @@ step of an intent a dead host left open. `BatchGateStartPolicy.Order` is first
 in, first out with a maximum wait. Details are in
 [batch gate](../../operations/gates/batch-gate.md#formation-planner-and-intents-agt-3568).
 
-AGT-3993 (DS-3 of the [dispatcher personas Dossier](../../dispatcher-personas/index.html)):
+AGT-3993 (DS-3 of the [dispatcher team members Dossier](../../dispatcher-personas/index.html)):
 `DispatchPlanPolicy.Plan(DispatchFacts, DispatchStrategy)` is the pure rule
-of a dispatcher persona. The facts are the Ready cards of one project (lane
+of a dispatcher team member. The facts are the Ready cards of one project (lane
 order and pin, lane entry, priority class, `urgent`, dependsOn state, touch
 forecast, declared prompt-path scope, source wave and size prior), the
 in-flight cards with their forecasts, the free slots, the overlap window
 (`InFlight` by default, `Running` as today), the conflict ledger summary, hub
 files, active holds and exclusive marks. The plan returns the order, holds
 (reason code, waits-for, expiry), releases, dependency edges with origin
-`dispatch:<persona>`, exclusive marks, and per free slot `Admit` or
+`dispatch:<team member>`, exclusive marks, and per free slot `Admit` or
 `Serialize` with a reason code and the candidates passed over.
 `DispatchStrategies` holds the five starter strategies as
 `dispatch-strategy.v1` data: `lane-entry-v1` (Queue keeper),
@@ -259,9 +280,10 @@ completions from the replaced runner as separate calls attributed to the same
 job; duplicate reports do not add spend. A refused job stays `cap-exhausted`. Each call carries an
 envelope of at most 8,000 input and 1,000 output tokens. The runner refuses a
 prompt whose conservative estimate with framing margin exceeds it before
-spawning. It passes the output cap to the CLI (`CLAUDE_CODE_MAX_OUTPUT_TOKENS`,
-Codex `model_max_output_tokens`) and the total context window to Codex as
-`model_context_window`. The
+spawning. It passes the output cap to Claude Code as
+`CLAUDE_CODE_MAX_OUTPUT_TOKENS` and the total context window to Codex as
+`model_context_window`. Codex has no output-cap override: codex-cli 0.175 and
+later refuse to start on `-c model_max_output_tokens`. The
 store rejects a completion whose measured usage broke the envelope. It keeps
 the usage and price but does not accept the answer, so the receipt records
 `ask(reason=decision-unavailable)`. Receipts are immutable: the store checks the grounds
@@ -544,6 +566,12 @@ effect fails the build. `ProfileActions` lists the actions each rollout profile
 can complete. Every row except `BatchPlan` also owes a cleared wait marker
 (`WaitMarkerCleared`) and a completed occurrence that holds the engine receipt
 and its stage result (`DecisionReceipt`).
+
+A coding completion in Backlog is abandoned with its recorded result ref
+retained for reference. Studio settles that disposition before creating an
+engine occurrence. When applying an older `CodingCompletion` occurrence,
+Studio checks the current lane again and cancels the occurrence in Backlog
+before applying any review or lane effects.
 
 | Action | Profiles | Lane | Effect the applier owes |
 |---|---|---|---|
@@ -923,11 +951,11 @@ read projections and have no authority to apply triage or change test placement.
 AGT-3995 (DS-5): `DispatcherAuthorityPolicy` owns the narrow dispatcher
 operation authority and fenced lease admission. Shadow activations hold only `observe` and `dispatch.shadow.record`, with no
 generic IAM write grant. The standalone operation data
-lives in `backend/Policies/personas/dispatcher.grants.v1.json`; it grants no
+lives in `backend/Policies/team-members/dispatcher.grants.v1.json`; it grants no
 capacity or test-placement changes. A foreign dependency removal requires an
 explicit, unexpired, use-capped T2 grant. Existing API mutation paths also
 protect foreign edges using the middleware's redeemed owner approval receipt.
-Optional dependency origins are `owner`, `dossier` or `dispatch:<persona>`;
+Optional dependency origins are `owner`, `dossier` or `dispatch:<team member>`;
 legacy string edges remain owner-controlled. Normalization preserves origin
 and treats conflicting duplicate origins as owner-controlled.
 
@@ -938,7 +966,7 @@ dispatcher strategies on the same frozen facts and time. It applies no plan.
 Records under the application-owned `.dispatch` store have evaluation and
 decision ids; the append-only dispatcher log chains entry digests and keeps
 strategy revisions, rules, fact digests, pass-overs, expected overlaps and a
-reason capped at 280 characters. `GET /api/projects/{project}/dispatch/personas`
+reason capped at 280 characters. `GET /api/projects/{project}/dispatch/team-members`
 requires project read access and returns the lease, shadow records, log and
 chain verification. Logs carry ids and rule evidence, not prompts or secrets.
 The lease is project-scoped, persisted and fenced; descriptor mode alone has
@@ -949,11 +977,11 @@ unknown until their source integration lands; no model is called on pickup.
 
 AGT-3996 (DS-6): project `dispatch.mode` is `off`, `shadow` (default), or
 `live`, read and written at `/api/projects/{project}/dispatch/mode`. Off keeps
-pickup unchanged; shadow records active personas and keeps today's order.
+pickup unchanged; shadow records active team members and keeps today's order.
 Live applies a separate, fenced plan through the shared overlap guard. Its
 forecast scopes contain non-hub forecast files for candidates, running cards
 and every in-flight card of the project until integration. An unavailable
-lease or inactive persona holds pickup with a named reason. Setting live does
+lease or inactive team member holds pickup with a named reason. Setting live does
 not acquire a lease or pass a rollout gate; DS-7 owns those gates.
 
 `DispatchPickupPolicy` applies plan positions, named holds until their UTC
@@ -969,7 +997,7 @@ run admission or serialization receipts. A claimed run binds its admitting
 decision to the attempt; session events and `RunRecord.DispatchDecisionId`
 preserve it in run history. Conflict records resolve only claimed admissions,
 so a later serialize or failed claim cannot replace the admitting decision.
-The persona read route includes live plan and run receipts. Ready cards expose
+The team member read route includes live plan and run receipts. Ready cards expose
 `dispatchPlanPosition` and use the existing pickup-hold surface with a named
 wait and optional expiry. The browser clears an expired hold on its clock tick.
 Working decisions DS-D1 through DS-D10 remain option B; rollout, scoring and
@@ -1030,7 +1058,7 @@ uses deterministic creation slugs and saved snapshots; partial applications
 can be retried or undone. Recut receipts also enter the hash-chained dispatcher
 log. One optional Claude one-shot drafts all titles and coordination prefaces
 for a wave within the Packer allowance. The complete source prompts are always
-appended verbatim. A 16,000-token reservation shares the persona scheduling
+appended verbatim. A 16,000-token reservation shares the team member scheduling
 ledger and weekly pool; an uncertain or unmetered call retains that charge.
 Missing allowance, paused model work, oversized input, invalid output or a
 failed call produces the full deterministic concatenation stub. There is no
@@ -1086,7 +1114,7 @@ Backlog and can be retried. Shadow records plans and releases no cards.
 
 Live planning requires the active dispatcher's fenced lease and forecasts for
 every member. Only Packer calls the existing DS-9 recut API, retaining its
-proposals, bounds and undo contract. Other personas order the wave. The
+proposals, bounds and undo contract. Other team members order the wave. The
 separate plan includes all surviving wave cards before any moves to Ready;
 A fenced, persisted wave-release marker closes local and remote admission
 until all surviving members are Ready. HTTP task API moves run in reverse
@@ -1111,7 +1139,7 @@ DS-D1 through DS-D10 retain option B as working decisions. The Dossier's
 recommendation, evidence and pending decision records remain unchanged.
 `DispatchLeasePolicy` owns the pure per-project competition rule. Live mode
 opens one window per source wave, or UTC day without a wave id. Revisited
-windows retain their assigned persona. Claimed admission ids remain bound to
+windows retain their assigned team member. Claimed admission ids remain bound to
 the original attempt through later lease changes. Conflict attribution uses
 the later named admission, including when the earlier card integrates last;
 missing admission evidence remains unknown.
@@ -1126,19 +1154,19 @@ the occurrence, since a resume can leave the fence unchanged. Monolith and
 Engine both recheck current scoped grants against the original competition
 evidence and write the fenced lease under the activation store's lock.
 A resume that finishes first invalidates the handoff. A resume that follows
-a committed handoff restores the assigned persona on the next refresh.
+a committed handoff restores the assigned team member on the next refresh.
 Evidence collection runs outside the activation lock.
 Both pickup paths refresh the scheduler before recording a live
 plan. A change to the active scoped grants invalidates the one-minute refresh
 cache. An existing lease assignment carries its certified project plan grant
 while the activation stays in scope and its descriptor supports planning.
-When the assigned persona is paused, the next refresh fences its lease
-and hands it to Queue keeper. Resuming restores the assigned persona if it is
+When the assigned team member is paused, the next refresh fences its lease
+and hands it to Queue keeper. Resuming restores the assigned team member if it is
 still eligible in that window. A minute sweep also refreshes idle projects.
 The application-owned `.dispatch` lease file atomically stores the lease,
 fence, window, actor, reason and rollout state. Legacy acquisition cannot
 overwrite a scheduler-owned lease. The baseline has platform authority even
-without an active persona instance; other personas still need active scoped
+without an active team member instance; other team members still need active scoped
 plan grants. Shadow mode remains the project default.
 
 Challenger entry needs at least 100 integrated cards with shadow plans recorded
@@ -1153,13 +1181,13 @@ Settled raw live-window measures are stored separately and rescored together
 under the current workspace weight revision, so different revisions are not
 compared to each other.
 
-The guard reads the live persona's last twenty integrated admissions and the
+The guard reads the live team member's last twenty integrated admissions and the
 Queue keeper's shadow plans on exactly those cards. Its baseline conflict
 rate is the DS-7 common real-file replay on that same cohort. Missing baseline
 plans, incomplete integration evidence or fewer than twenty cards cannot fire
 the guard. A difference of at least ten conflicts per hundred hands the lease
 to Queue keeper as a T1 platform action. Its persisted guard id recovers an
-importance-70 persona feed finding after restart, and emits a typed operator
+importance-70 team member feed finding after restart, and emits a typed operator
 Activity event. The finding carries the guard id and Owner undo instruction.
 Undo suppresses that exact sample; a changed sample can trip the guard again.
 
@@ -1167,9 +1195,9 @@ Undo suppresses that exact sample; a changed sample can trip the guard again.
 rollout state independently of the selected historical review window.
 `PUT /api/projects/{project}/dispatch/review/lease` requires a human Owner,
 project settings write access and the current `fence`. Actions are `pin`
-(with `persona`), `stop`, and `undo-guard` (with the exact `guardId`). A stale
+(with `teamMember`), `stop`, and `undo-guard` (with the exact `guardId`). A stale
 fence or guard returns 409. Pin and stop affect future admissions and retain
-guard monitoring. Undo restores the displaced persona and preserves the
+guard monitoring. Undo restores the displaced team member and preserves the
 previous pin and alternation controls. These controls live only on the existing
 DS-8 project review page. They grant no T2 bypass or additional capacity.
 
@@ -1310,7 +1338,7 @@ reserve covers bridge work on that host and is accounted for separately.
 ## Operator family admission (AGT-4293)
 
 The FO-7 and FO-13 implementation follows FO-D2 B, FO-D3 B and FO-D5 B in
-the [operator persona Dossier](../../operator-persona/index.html). The
+the [operator team member Dossier](../../operator-persona/index.html). The
 admission service is a synchronous authorization fence at the receiving host.
 It uses the pure decision library through `AiOperatorDecisionGateway` in
 both transition modes. A background decision routed through
@@ -1337,7 +1365,7 @@ allowlist. The server selects the IAM operation and issuer.
   with host candidate counts drawn from the exact host's frozen evidence.
 - `GET /state` returns the family state for the project. `POST /enable`
   requires a human Owner, fresh step-up, eligible current review revision,
-  scoped live fleet persona grant, explicit expiry and a registered handler.
+  scoped live fleet team member grant, explicit expiry and a registered handler.
   Eligibility requires seven days, 30 prospective cases, five candidate
   cases, at least 90 percent provenance and 90 percent useful advice or
   correct deferrals both overall and for the candidate family, and no unsafe
@@ -1351,7 +1379,7 @@ allowlist. The server selects the IAM operation and issuer.
   the control. A changed snapshot returns a conflict and leaves the family state unchanged.
 - `POST /permits/{permit}/apply` and `POST /permits/{permit}/undo` require a
   human Owner and project operation access. An opt-in server adapter can use
-  the same admission service after its own authority checks. A fleet persona
+  the same admission service after its own authority checks. A fleet team member
   can record previews using its scoped publication grant. Execution
   credentials stay with the receiving platform. Testing-strategy requests remain
   `human-required`, with confirmation through the existing exact-request T2 approval path. Reserved
@@ -1376,7 +1404,7 @@ Task Server support review but cannot authorize effects without a receiver-side
 case fence. Admission
 holds the journal lock until the receiver finishes the keyed write. A family
 disable during that commit returns a conflict and can be retried. Every IAM
-and persona save, including grant revocation and stop-all, waits on an
+and team member save, including grant revocation and stop-all, waits on an
 authority fence that admission holds from its final grant check until the
 receiver has committed; a change saved between check and fence repeats the
 check. The receiver

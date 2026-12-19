@@ -1,0 +1,19 @@
+:host { display: contents; }
+
+.lane-facts__age {
+  color: var(--studio-fg-muted);
+  font-family: var(--font-mono);
+  font-size: var(--studio-font-size-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.lane-facts__reason {
+  overflow: hidden;
+  margin: var(--studio-spacing-0);
+  color: var(--studio-fg);
+  font-size: var(--studio-font-size-sm);
+  line-height: 1.4;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}

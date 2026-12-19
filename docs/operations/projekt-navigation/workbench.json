@@ -5,6 +5,8 @@
   "summary": "Operator-Vorgabe 16.10.2026: neue Hauptstruktur je Projekt mit Deploy und Operations; Epics vollstaendig ausbauen; Dossiers werden die Klammer ueber Karten. Inhalt: heutige Navigation (Board, Deck mit rund 25 Panels, Wiki, Dossiers, Epics, Projekt-Adressen; Deployment, Observability, Pipeline als einzelne Panels; eine Epic-Karte, drei Karten mit Epic-Bezug, 61 Frontend- und 58 Backend-Dateien mit Epic), neue Hauptpunkte Board, Dossiers, Deploy, Operations, Wiki, Deck, Dossiers als Klammer (Karte zu hoechstens einem Dossier, Dossier-Seite mit Karten, Board-Gruppierung nach Dossier), Ausbau der Epics in drei Schritten mit Schutztest, Karten NV-1 bis NV-3, Entscheidungen EP-D1, NV-D1, NV-D2.",
   "entrypoint": "index.html",
   "status": "archived",
+  "kind": "plan",
+  "state": "archived",
   "phase": "decision-ready",
   "pattern": "architecture",
   "updatedAt": "2026-12-06T12:00:00Z",

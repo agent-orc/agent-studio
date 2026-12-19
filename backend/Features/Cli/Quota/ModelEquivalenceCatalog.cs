@@ -84,7 +84,7 @@ public sealed class ModelEquivalenceCatalog : IModelEquivalenceCatalog
     private TokenPriceBasis? CurrentPrice(string model)
         => _pricing.Estimate(model, 0, 0, 0, 0).PriceBasis;
 
-    private static string NormalizeCli(string cli) => cli.Trim().ToLowerInvariant() switch
+    internal static string NormalizeCli(string cli) => cli.Trim().ToLowerInvariant() switch
     {
         "claude-code" => CliTypes.Claude,
         var value => value,

@@ -1,0 +1,77 @@
+<nav aria-label="Team views">
+  <sui-segmented-control [options]="tabs()" [value]="tab()" ariaLabel="Team views" (valueChange)="selectTab($event)" />
+</nav>
+<header>
+  <div>
+    <h1>Team@if (workspace(); as selected) { · {{ selected.displayName }} }</h1>
+    @if (publishedVersion(); as version) {
+      <p>Version {{ version.label }}
+        @if (version.at) { · Saved {{ version.at | date:'medium':'UTC' }} UTC }
+        @if (version.actor) { by {{ version.actor }} }
+        @if (version.commit) { · Team data commit {{ version.commit }} }
+      </p>
+    }
+  </div>
+  <div class="actions">
+    <label>Workspace
+      <select data-testid="team-workspace" [value]="workspaceId()" [disabled]="busy()" (change)="workspaceChanged.emit($any($event.target).value)">
+        @for (workspace of workspaces(); track workspace.id) { <option [value]="workspace.id">{{ workspace.displayName }}</option> }
+      </select>
+    </label>
+    @if (history() || historyError()) {
+      <button type="button" class="btn" [attr.aria-expanded]="showingHistory()"
+        (click)="showingHistory.set(!showingHistory()); hiring.set(false)">
+        <app-disclosure-marker [open]="showingHistory()" />{{ changesLabel() }}
+      </button>
+    }
+    @if (owner() && workspaceId()) {
+      <button type="button" class="btn btn--primary" [attr.aria-expanded]="hiring()"
+        (click)="hiring.set(!hiring()); showingHistory.set(false); hiringNotice.set('')">
+        <app-disclosure-marker [open]="hiring()" />Hire team member
+      </button>
+    }
+  </div>
+</header>
+@if (hiring() && owner()) {
+  <app-team-editor-add [scope]="scope()" [members]="[]" [inTeam]="[]"
+    (hired)="hiringFinished($event.member.name, $event.goal)" (reviewed)="hiring.set(false); reload(); saved.emit()" (closed)="hiring.set(false)" />
+}
+@if (hiringNotice()) { <p class="notice" role="status">{{ hiringNotice() }}</p> }
+@if (showingHistory()) {
+  <section class="history" aria-label="Team version history">
+    <h2>Team version history</h2>
+    @if (historyError()) {
+      <p role="status">Team changes could not be loaded. <button type="button" class="btn" (click)="reload()">Retry</button></p>
+    } @else {
+      <ul>
+        @for (change of changes(); track change.decisionId) {
+          <li>
+            <a [href]="'#/decisions/' + change.decisionId">{{ change.question }}</a>
+            <p>{{ change.atUtc | date:'medium':'UTC' }} UTC · {{ change.actor }}</p>
+            @if (change.reason) { <p>{{ change.reason }}</p> }
+          </li>
+        } @empty { <li>No change records for this period.</li> }
+      </ul>
+    }
+  </section>
+}
+@if (workspace(); as selected) {
+  <div class="overview-content">
+    @switch (tab()) {
+      @case ('departments') {
+        <app-departments-view [workspaces]="[selected]" [workspaceRows]="departmentMap()" (reloadRequested)="reload()" />
+      }
+      @case ('roles') {
+        @if (ready()) { <ng-container *ngTemplateOutlet="roles()" /> }
+      }
+      @default {
+        @if (ready()) {
+          <app-team-roster [workspace]="selected" [cards]="cards()" [team]="rosterTeam()" [departmentIds]="departmentIds()"
+            [view]="tab() === 'members' ? 'members' : 'chart'" [owner]="owner()" [modelCategories]="modelCategories()"
+            [verification]="verification()" [disabled]="busy()" (openMember)="openView.emit($event)"
+            (saved)="saved.emit()" (failed)="failed.emit($event)" />
+        }
+      }
+    }
+  </div>
+}

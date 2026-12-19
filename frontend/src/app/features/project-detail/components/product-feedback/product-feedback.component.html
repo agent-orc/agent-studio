@@ -86,11 +86,11 @@
                   [style.width.%]="selection.width * 100" [style.height.%]="selection.height * 100"></span>
           }
         </div>
-        <label class="product__field">
-          <span>What should change here?</span>
-          <textarea data-testid="product-comment" rows="3" [value]="comment()"
+        <div class="product__field">
+          <label for="product-comment">What should change here?</label>
+          <textarea id="product-comment" data-testid="product-comment" rows="3" [appGraphMentions]="projectName()" [mentionDraft]="comment()" [value]="comment()"
                     (input)="comment.set($any($event.target).value)"></textarea>
-        </label>
+        </div>
         <details class="product__optional">
           <summary>Element details, if known</summary>
           <label class="product__field"><span>Element selector</span>

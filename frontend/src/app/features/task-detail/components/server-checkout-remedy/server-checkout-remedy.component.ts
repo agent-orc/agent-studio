@@ -4,7 +4,7 @@ import { PendingButtonDirective } from '@studio/ui/components/async-feedback/ind
 import { laneName } from '../../../../models/lane-presentation';
 import type { TaskInfo } from '../../../../models/task.model';
 import { TaskService } from '../../../../services/task.service';
-import { studioProjectSlug } from '../../../../services/studio-project-slug.util';
+import { studioProjectSlug } from '../../../../core/navigation/studio-project-slug.util';
 import { serverErrorMessage } from '../../../../utils/server-error-message';
 import { serverCheckoutReady } from '../../state/triage-actions.model';
 
@@ -50,6 +50,8 @@ export class ServerCheckoutRemedyComponent {
         if (response.status === 'integrated') {
           this.outcome.set(`Integrated into ${response.integrationBranch ?? 'the integration branch'} without a new coding run.`
             + (response.movedTo ? ` The card is back in ${laneName(response.movedTo)} for acceptance.` : ''));
+        } else if (response.status === 'queued') {
+          this.outcome.set(response.reason);
         } else {
           this.error.set(`The integration retry failed again: ${response.reason}`);
         }

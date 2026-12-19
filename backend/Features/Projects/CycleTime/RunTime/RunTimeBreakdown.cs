@@ -74,7 +74,7 @@ public sealed record RunTimeBreakdown
     public int? DeliveryPathCount { get; init; }
     /// <summary>
     /// Review only (AGT-4771): true when every changed path of the reviewed
-    /// delivery is documentation by <see cref="AgentStudio.Pipeline.DocsOnlyDeliveryPolicy"/>,
+    /// delivery is documentation by <see cref="AgentStudio.Integration.DocsOnlyDeliveryPolicy"/>,
     /// false when one is not, null when the delivery's paths were not known.
     /// </summary>
     public bool? DocsOnly { get; init; }

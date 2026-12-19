@@ -17,8 +17,8 @@ import { ClientDefaultsService } from '../../../../services/client-defaults.serv
 import { QuotaApiService, type ProjectCliQuotaWaitPolicy } from '../../../../features/quota';
 // Service-only direct import avoids evaluating the heavy shell component barrel,
 // which closes a runtime cycle when Project Settings mounts in Project Hub.
-import { WorkspaceOverlaysService } from '../../../shell/state/workspace-overlays.service';
-import { StudioTabStateService } from '../../../studio-shell/services/studio-tab-state.service';
+import { WorkspaceOverlaysService } from '../../../../core/workspace/workspace-overlays.service';
+import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 import type { CliType } from '../../../../models/task.model';
 import { CLI_TYPES } from '../../../../models/task.model';
 import { cliTypeIcon, cliTypeLabel } from '../../../../services/format.util';
@@ -29,6 +29,7 @@ import {
 } from '../../../../services/workspace-orchestrator-settings.service';
 import { ExecutionAssignmentCardComponent } from '../execution-assignment-card/execution-assignment-card';
 import { ParallelExecutionCardComponent } from '../parallel-execution-card/parallel-execution-card';
+import { BriefCheckSettingsCardComponent } from '../brief-check-settings-card/brief-check-settings-card';
 import { ProjectBasicsCardComponent } from '../project-basics-card/project-basics-card.component';
 import { ProjectUrlsPanelComponent } from '../project-urls-panel/project-urls-panel.component';
 import {
@@ -45,6 +46,9 @@ import { AUTONOMY_STOPS } from '../autonomy-slider/autonomy-slider';
 import { WorkspaceQuotaComponent } from '../../../quota/components/workspace-quota/workspace-quota.component';
 import { QualityStudioConnectionSettingsComponent } from '../quality-studio-connection-settings/quality-studio-connection-settings.component';
 import { IncidentWebhookSettingsComponent } from '../incident-webhook-settings/incident-webhook-settings.component';
+import { WorkloadTrustSettingsComponent } from '../workload-trust-settings/workload-trust-settings.component';
+import { AcceptanceRailSettingsComponent } from '../acceptance-rail-settings/acceptance-rail-settings';
+import { DeployClassSettingsComponent } from '../deploy-class-settings/deploy-class-settings';
 import { ServerCheckoutStore } from '../../../server-checkout';
 const STORAGE_DEFAULT_CLI = 'defaultCliType';
 const STORAGE_DEFAULT_MODEL_PREFIX = 'defaultModel:';
@@ -72,11 +76,14 @@ interface WorkspaceListItemLite {
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    DeployClassSettingsComponent,
+    AcceptanceRailSettingsComponent,
     ProjectDetailComponent,
     CliModelSelectorComponent,
     TooltipDirective,
     ExecutionAssignmentCardComponent,
     ParallelExecutionCardComponent,
+    BriefCheckSettingsCardComponent,
     ProjectBasicsCardComponent,
     ProjectUrlsPanelComponent,
     ProjectBuildProfileNoticeComponent,
@@ -87,6 +94,7 @@ interface WorkspaceListItemLite {
     WorkspaceQuotaComponent,
     QualityStudioConnectionSettingsComponent,
     IncidentWebhookSettingsComponent,
+    WorkloadTrustSettingsComponent,
   ],
   templateUrl: './project-settings-panel.component.html',
   styleUrl: './project-settings-panel.component.scss',
@@ -369,10 +377,14 @@ export class ProjectSettingsPanelComponent implements OnInit {
   }
 
   /** Open the global Workspace-settings home (where the default agent lives). */
-  openWorkspaceSettings(): void { this.overlays.openSettings(); }
+  openWorkspaceSettings(): void {
+    this.overlays.openSettings();
+    this.tabs.open({ kind: 'workspace-settings' });
+  }
 
   /** Open the global Workspace-settings usage-caps section directly. */
   openUsageCaps(): void {
     this.overlays.openCliAdmin();
+    this.tabs.open({ kind: 'workspace-settings' });
   }
 }

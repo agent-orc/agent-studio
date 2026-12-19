@@ -67,8 +67,6 @@ public sealed record BoardSourceStatusResponse(
     BoardCutoverReadiness Readiness,
     BoardReadAcceptance? BoardRead = null);
 
-public sealed record ExplainBoardDifferenceRequest(string? Explanation);
-
 /// <summary>
 /// Durable record of the shadow comparison: distinct differences by card and
 /// field with first and last sighting, operator explanations, and the

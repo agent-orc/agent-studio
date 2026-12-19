@@ -19,6 +19,19 @@ public static partial class ProjectDefinitionIssueText
     public const string CompatibilityRecovery =
         "Split the change. Integrate and deploy platform support to the runner and gate hosts first, then deliver the project definition.";
 
+    /// <summary>
+    /// Escalation cause of a coding claim refused because the card's own branch
+    /// carries an invalid definition and no valid integration target definition
+    /// could stand in (AGT-4822). A delivery defect of the card, never a host
+    /// fault: it does not spend the runner-environment budget.
+    /// </summary>
+    public const string CardDefinitionInvalid = "card-definition-invalid";
+    public const string CardDefinitionRecovery =
+        "Recovery: send a continue round to this card; the round starts with the integration target's definition "
+        + "and repairs " + ProjectPreparationPaths.Definition + " on the card branch first. "
+        + "If the integration target's definition is invalid too, repair it on the integration branch first. "
+        + "The runner host is not at fault.";
+
     public static bool IsCompatibilityIssue(ProjectDefinitionIssue issue)
         => issue.Code is "unknown-field" or RequiresPlatform or "unsupported-capability";
 

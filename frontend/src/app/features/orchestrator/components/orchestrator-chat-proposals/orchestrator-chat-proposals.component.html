@@ -1,0 +1,122 @@
+@if (proposals().length > 0) {
+  <section class="proposals" aria-label="Proposed actions" data-testid="orch-chat-proposals">
+    @for (proposal of proposals(); track proposal.id) {
+      <article class="proposal"
+               [class.proposal--draft]="isDraft(proposal)"
+               [attr.data-status]="proposal.status"
+               [attr.data-testid]="'orch-chat-proposal-' + proposal.id">
+        <header class="proposal__head">
+          <span class="proposal__title">
+            {{ title(proposal) }}@if (isDraft(proposal)) {<span class="proposal__draft-title">: {{ draftTitle(proposal) }}</span>}
+          </span>
+          <app-status-indicator [tone]="statusTone(proposal)" [label]="statusLabel(proposal)" [compact]="true"
+                                [testId]="'orch-chat-proposal-status-' + proposal.id" />
+        </header>
+
+        @if (!isDraft(proposal) && proposal.effect) {
+          <p class="proposal__effect" data-testid="orch-chat-proposal-effect">{{ proposal.effect }}</p>
+        }
+        @if (proposal.decisionId; as decisionId) {
+          <a class="proposal__decision-link" [href]="decisionHref(decisionId)">Decision {{ decisionId }}</a>
+        }
+        @if (proposal.rationale) {
+          <p class="proposal__rationale">{{ proposal.rationale }}</p>
+        }
+        @if (errorFor(proposal); as error) {
+          <p class="proposal__error" role="alert">{{ error }}</p>
+        }
+
+        @if (showsDocument(proposal)) {
+          <app-orchestrator-chat-document-draft
+            [proposal]="proposal"
+            [state]="documentState(proposal)"
+            [busy]="busy() !== null"
+            [inContext]="documentInContext(proposal)"
+            (publish)="requestPublish($event)"
+            (addToContext)="attachDocument($event)" />
+        }
+
+        @if (proposal.status === 'proposed' && proposal.impactPreview) {
+          @if (proposal.kind === 'goal.set') {
+            <pre class="proposal__change">{{ proposal.args['changes'] | json }}</pre>
+          } @else if (proposal.kind === 'agent-rule.set') {
+            <pre class="proposal__change">{{ proposal.args['markdown'] }}</pre>
+          } @else if (proposal.kind === 'team.edit' && proposal.origin === 'model') {
+            <pre class="proposal__change">{{ proposal.args['definition'] | json }}</pre>
+          }
+          @if (verifying() === proposal.id) {
+            <app-owner-step-up (verified)="verified(proposal.id)" />
+          }
+          <app-change-preview [request]="proposal.impactPreview!" confirmLabel="Approve" cancelLabel="Reject"
+            [embedded]="true" [busy]="busy() !== null" [confirmDisabled]="verifying() === proposal.id"
+            (confirmed)="decide(proposal, 'approve', $event)" (cancelled)="decide(proposal, 'reject')" />
+        } @else if (proposal.status === 'proposed' || canUndo(proposal) || canOpen(proposal)) {
+          <div class="proposal__actions" role="group" [attr.aria-label]="title(proposal) + ' actions'">
+            @if (proposal.status === 'proposed') {
+              <button type="button" class="btn btn--primary"
+                      [disabled]="busy() !== null"
+                      (click)="decide(proposal, 'approve')"
+                      [attr.data-testid]="'orch-chat-proposal-approve-' + proposal.id">
+                {{ busy() === proposal.id ? 'Working…' : (isDraft(proposal) ? draftAction(proposal) : 'Approve') }}
+              </button>
+              <button type="button" class="btn btn--ghost"
+                      [disabled]="busy() !== null"
+                      (click)="decide(proposal, 'reject')"
+                      [attr.data-testid]="'orch-chat-proposal-reject-' + proposal.id">
+                {{ isDraft(proposal) ? 'Dismiss' : 'Reject' }}
+              </button>
+            }
+            @if (canOpen(proposal)) {
+              <button type="button" class="btn"
+                      (click)="open(proposal)"
+                      [attr.data-testid]="'orch-chat-proposal-open-' + proposal.id">Open</button>
+            }
+            @if (canUndo(proposal)) {
+              <button type="button" class="btn btn--ghost"
+                      [disabled]="busy() !== null"
+                      (click)="decide(proposal, 'undo')"
+                      [attr.data-testid]="'orch-chat-proposal-undo-' + proposal.id">
+                {{ busy() === proposal.id ? 'Undoing…' : 'Undo' }}
+              </button>
+            }
+          </div>
+        }
+      </article>
+    }
+  </section>
+}
+@if (decisions().length > 0) {
+  <section class="proposals" aria-label="Team decisions">
+    @for (decision of decisions(); track decision.id) {
+      <article class="proposal" [attr.data-testid]="'orch-chat-decision-' + decision.id">
+        <p class="proposal__effect">
+          @if (decision.mode === 'upward-only') {
+            Raised to {{ decision.leadHandle }} ·
+          } @else if (decision.mode === 'owner-only' && !decision.question && !decision.choice) {
+            Waiting for the owner ·
+          }
+          <a class="proposal__decision-link" [href]="decisionHref(decision.id)">decision {{ decision.id }}</a>
+        </p>
+        @if (decision.question) {
+          <p class="proposal__title proposal__effect">{{ decision.question }}</p>
+        }
+        @if (decision.choice) {
+          <app-status-indicator [tone]="decision.choice === 'approve' ? 'success' : 'neutral'"
+                                [label]="decision.choice === 'approve' ? 'Approved' : 'Rejected'" [compact]="true" />
+        }
+        @if (decision.options?.length) {
+          <div class="proposal__actions" role="group" aria-label="Decision options">
+            @for (option of decision.options; track option.id) {
+              <button type="button" class="btn" [class.btn--primary]="option.id === 'approve'"
+                      [class.btn--ghost]="option.id !== 'approve'" [disabled]="busy() !== null"
+                      (click)="resolve(decision, option.id)">{{ option.label }}</button>
+            }
+          </div>
+        }
+        @if (errors()[decision.id]; as error) {
+          <p class="proposal__error" role="alert">{{ error }}</p>
+        }
+      </article>
+    }
+  </section>
+}

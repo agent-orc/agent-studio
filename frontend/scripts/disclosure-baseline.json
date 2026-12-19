@@ -9,8 +9,16 @@
     "(covered by the rule, not yet migrated). A template in neither list fails the check."
   ],
   "enforced": [
+    "src/app/features/task-detail/components/concept-preview-workbench/concept-preview-workbench.component.html",
+    "src/app/features/task-detail/components/command-deck/command-deck.component.html",
+    "src/app/features/progress-story/milestone-card/milestone-card.html",
+    "src/app/features/team-member-team/departments-view/departments-view.html",
+    "src/app/features/decision-records/decision-versions/decision-versions.component.html",
+    "src/app/features/team-member-team/agent-role-catalogue/agent-role-catalogue.html",
+    "src/app/features/team-member-team/team-overview/team-overview.html",
     "src/app/features/project-cycle-time/components/cycle-time-task-run-time/cycle-time-task-run-time.component.html",
     "src/app/features/project-cycle-time/components/run-time-cards/run-time-cards.component.html",
+    "src/app/features/project-cycle-time/components/task-journeys/task-journeys.component.html",
     "src/app/features/operator-attention/decision-desk/decision-desk.html",
     "src/app/features/credentials/credential-inventory/credential-inventory.component.html",
     "src/app/features/tokens/components/model-call-explorer/model-call-explorer.component.html",
@@ -18,6 +26,7 @@
     "src/app/features/github-app/github-app-panel/github-app-panel.component.html", "projects/studio-ui/src/components/section-header/section-header.component.html",
     "projects/studio-ui/src/components/error-dialog/error-dialog.component.html",
     "src/app/features/board/components/delivery-section/delivery-section.html",
+    "src/app/features/board/components/create-task-dialog/create-task-dialog.component.html",
     "src/app/features/deployments/components/delivery-lanes/delivery-lanes.html",
     "src/app/features/cli/components/cli-models-panel/cli-models-panel.html",
     "src/app/features/cli/components/model-selection-view/model-selection-view.component.html",
@@ -26,6 +35,7 @@
     "src/app/features/project-detail/components/managed-database-backups/managed-database-backups.html",
     "src/app/features/project-detail/components/dossier-card-list/dossier-card-list.component.html",
     "src/app/features/quota/components/workspace-quota-disclosure/workspace-quota-disclosure.html",
+    "src/app/features/project-detail/components/document-board/document-board.component.html",
     "src/app/features/project-detail/components/workbench-overview/workbench-overview.component.html",
     "src/app/features/remote-hosts/components/host-credentials/host-credentials.html",
     "src/app/features/remote-hosts/components/environment-attention/environment-attention.html",
@@ -42,9 +52,18 @@
     "src/app/features/server-readiness/components/server-readiness-panel/server-readiness-panel.component.html",
     "src/app/features/structure/structure-view/structure-view.component.html",
     "src/app/features/structure/live/live-structure-view/live-structure-view.component.html",
-    "src/app/features/usage-cockpit/components/usage-detail-panel/usage-detail-panel.html"
+    "src/app/features/usage-cockpit/components/usage-detail-panel/usage-detail-panel.html",
+    "src/app/features/work-area/work-projects/work-projects.html"
   ],
   "documented": {
+    "src/app/features/studio-shell/studio-shell.component.html": {
+      "kind": "popup-trigger",
+      "reason": "The top bar More button opens a controls popover below the header."
+    },
+    "src/app/features/shell/components/status-bar/status-bar.html": {
+      "kind": "popup-trigger",
+      "reason": "The phone summary and desktop stale count open a details popover above the footer."
+    },
     "src/app/features/structure/live/live-structure-jump/live-structure-jump.component.html": {
       "kind": "popup-trigger",
       "reason": "Jump field of the live structure view: a combobox whose list of matching nodes opens as an anchored overlay under the field; nothing expands in place."
@@ -117,10 +136,6 @@
       "kind": "staged-adoption",
       "reason": "In-place disclosure that ADM-17 covers. AGT-2813 converted the reported surfaces only; adoption stays incremental per the chapter 05 contract. Adopt <app-disclosure-marker> and move this file to \"enforced\" the next time the surface is touched."
     },
-    "src/app/features/project-detail/components/project-git-cleanup/project-git-cleanup.component.html": {
-      "kind": "staged-adoption",
-      "reason": "In-place disclosure that ADM-17 covers. AGT-2813 converted the reported surfaces only; adoption stays incremental per the chapter 05 contract. Adopt <app-disclosure-marker> and move this file to \"enforced\" the next time the surface is touched."
-    },
     "src/app/features/project-detail/components/project-steering-docs-section/project-steering-docs-section.html": {
       "kind": "tree-chevron",
       "reason": "role=\"treeitem\" rows following the navigation tree chevron contract (chapter 08)."
@@ -169,21 +184,17 @@
       "kind": "staged-adoption",
       "reason": "In-place disclosure that ADM-17 covers. AGT-2813 converted the reported surfaces only; adoption stays incremental per the chapter 05 contract. Adopt <app-disclosure-marker> and move this file to \"enforced\" the next time the surface is touched."
     },
-    "src/app/features/studio-shell/components/studio-tab-actions/studio-tab-actions.component.html": {
-      "kind": "popup-trigger",
-      "reason": "Studio tab overflow: aria-haspopup=\"menu\" trigger that opens an overlay menu, not an in-place body. Menu grammar, see chapter 02."
-    },
     "src/app/features/task-detail/components/activity-log-view/activity-log-view.html": {
       "kind": "popup-trigger",
       "reason": "Mixed file: the toolbar trigger is an overlay menu (aria-haspopup). The in-place tool-burst toggle beside it is staged adoption and joins the enforced list when the conversation view is next touched."
     },
-    "src/app/features/task-detail/components/detail-header/detail-header.component.html": {
-      "kind": "popup-trigger",
-      "reason": "Triage overflow menu trigger (aria-haspopup=\"menu\")."
-    },
     "src/app/features/task-detail/components/escalation-summary/escalation-summary.component.html": {
       "kind": "staged-adoption",
       "reason": "In-place disclosure that ADM-17 covers. AGT-2813 converted the reported surfaces only; adoption stays incremental per the chapter 05 contract. Adopt <app-disclosure-marker> and move this file to \"enforced\" the next time the surface is touched."
+    },
+    "src/app/features/task-detail/components/task-header/task-header.component.html": {
+      "kind": "popup-trigger",
+      "reason": "Task header triage overflow: aria-haspopup=\"menu\" trigger that opens an overlay menu, not an in-place body (AGT-5021). Menu grammar, see chapter 02."
     },
     "src/app/features/task-detail/components/git-pane/git-file-tree/git-file-tree.component.html": {
       "kind": "tree-chevron",
@@ -272,6 +283,10 @@
     "src/app/features/studio-shell/components/studio-tab-overflow/studio-tab-overflow.html": {
       "kind": "popup-trigger",
       "reason": "The phone tab overflow opens an anchored menu of the open tabs; nothing expands in place."
+    },
+    "src/app/features/project-detail/components/document-state-menu/document-state-menu.component.html": {
+      "kind": "popup-trigger",
+      "reason": "The document state button opens an anchored Set state dialog with the kind's states, a reason field and the recent history; nothing expands in the header row."
     }
   }
 }

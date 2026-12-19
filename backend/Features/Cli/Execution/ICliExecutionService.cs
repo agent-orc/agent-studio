@@ -69,7 +69,7 @@ public interface ICliExecutionService
 
     /// <summary>
     /// Terminate the live process for <paramref name="taskKey"/>. The
-    /// <paramref name="reason"/> flows into <see cref="AgentStudio.Shared.RunStatusClassifier"/>
+    /// <paramref name="reason"/> flows into <see cref="AgentStudio.Cli.RunStatusClassifier"/>
     /// so user pauses, follow-up pause-and-send, and watchdog kills are
     /// reported as <c>status = "stopped"</c> rather than the misleading
     /// <c>status = "failed", exitCode = -1</c> the legacy implementation
@@ -181,11 +181,11 @@ public interface ICliExecutionService
     /// <summary>
     /// Read / write the watchdog state previously announced for this run.
     /// Used by the runner's per-tick announcer to suppress same-state
-    /// repeats. Defaults to <see cref="AgentStudio.Shared.WatchdogState.Healthy"/>
+    /// repeats. Defaults to <see cref="AgentStudio.Runner.WatchdogState.Healthy"/>
     /// for unknown runs.
     /// </summary>
-    AgentStudio.Shared.WatchdogState GetWatchdogState(string jobKey);
-    void SetWatchdogState(string jobKey, AgentStudio.Shared.WatchdogState state);
+    AgentStudio.Runner.WatchdogState GetWatchdogState(string jobKey);
+    void SetWatchdogState(string jobKey, AgentStudio.Runner.WatchdogState state);
 
     void ReattachOnStartup();
 

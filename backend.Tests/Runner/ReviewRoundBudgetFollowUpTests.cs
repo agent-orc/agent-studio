@@ -93,6 +93,7 @@ public sealed class ReviewRoundBudgetFollowUpTests : IDisposable
         Assert.Contains(source.Key ?? source.Id, created.References?.FollowUpOf ?? []);
         Assert.Equal(source.Key ?? source.Id, Assert.Single(created.References.DependsOn).Key);
         Assert.Contains(new string('a', 40), File.ReadAllText(Path.Combine(created.FolderPath, "prompt.md")));
+        CardBriefAssert.HasSummaryAndSections(created);
         var index = TaskReferenceIndex.Build([source, created]);
         var settings = new ProjectSettings { PickupMode = PickupModes.Auto, ExecutionLocation = "runner-1" };
         var integration = new Dictionary<string, TaskIntegrationStatus>

@@ -1,0 +1,11 @@
+@use '../../../../styles/work-panel' as work;
+
+:host { display: block; min-width: 0; }
+
+.decisions-area { display: flex; flex-direction: column; min-width: 0; }
+
+.decisions-area__note {
+  @include work.panel-sub;
+
+  padding: var(--studio-spacing-3) var(--studio-spacing-5) 0;
+}

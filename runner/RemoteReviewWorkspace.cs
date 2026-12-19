@@ -47,11 +47,32 @@ public sealed partial class RemoteReviewWorkspace
     // preparation, prerequisite builds, report retries and clean controls.
     private sealed class CommandEnvironment(
         IReadOnlyDictionary<string, string> declared,
-        IReadOnlyDictionary<string, string?> variables)
+        IReadOnlyDictionary<string, string?> variables,
+        Func<IReadOnlyDictionary<string, string>, CommandEnvironment> rebuild)
         : Dictionary<string, string?>(variables, StringComparer.OrdinalIgnoreCase)
     {
         public IReadOnlyDictionary<string, string> Declared { get; } = declared;
+
+        /// <summary>
+        /// AGT-4990: this environment with a stage's declared variables layered
+        /// over the tree-level declaration. It is built again through the same
+        /// steps, so every runner-owned variable (paths, ports, the build-server
+        /// fence) still wins over both declarations.
+        /// </summary>
+        public CommandEnvironment WithStage(IReadOnlyDictionary<string, string>? stage)
+            => stage is { Count: > 0 } ? rebuild(ProjectExecutionStagePolicy.MergeEnvironment(Declared, stage)) : this;
+
+        /// <summary>The same environment with <paramref name="name"/> set on top, kept when a stage rebuilds it.</summary>
+        public CommandEnvironment With(string name, string value)
+            => new(Declared, this, merged =>
+            {
+                var rebuilt = rebuild(merged);
+                return rebuilt.With(name, value);
+            }) { [name] = value };
     }
+
+    // AGT-4990: one budget per attempt, shared by its tool steps.
+    internal ReviewCommandMemoryBudget CommandMemory { get; set; }
 
     public RemoteReviewWorkspace(
         RunnerOptions options,
@@ -79,6 +100,7 @@ public sealed partial class RemoteReviewWorkspace
             AttemptRoot);
         TempPath = ReviewAttemptTemp.Candidate(TempRoot);
         HomePath = Path.Combine(AttemptRoot, "home");
+        CommandMemory = ReviewCommandMemoryBudget.ForWorker(options);
         BaselineCacheRoot = Path.Combine(root, ".baseline-cache");
         DependencyCacheRoot = Path.Combine(root, ".dependency-cache");
         NuGetPackagesPath = Path.Combine(DependencyCacheRoot, NuGetPackagesDirectoryName);
@@ -172,7 +194,7 @@ public sealed partial class RemoteReviewWorkspace
         // compiler server that keeps the working directory of whichever attempt
         // started it. No later configuration may weaken the fence.
         ReviewBuildServerIsolation.ApplyTo(environment, temp);
-        return new CommandEnvironment(declared, environment);
+        return new CommandEnvironment(declared, environment, ProcessEnvironment);
     }
 
     private async Task<IReadOnlyDictionary<string, string>> DeclarationAtAsync(
@@ -336,7 +358,7 @@ public sealed partial class RemoteReviewWorkspace
             return new(ReviewOutcomeKinds.DeliveryMergeConflict, exception.Workspace, [], [], [])
             {
                 TargetMergeConflict = conflict,
-                Summary = conflict.Summary(),
+                Summary = exception.Summary(),
             };
         }
     }
@@ -1521,7 +1543,7 @@ public sealed partial class RemoteReviewWorkspace
         {
             var command = plannedCommand;
             var screenshots = string.Equals(command.Aspect, "visual-review", StringComparison.OrdinalIgnoreCase)
-                ? VisualReviewScreenshotBundle.PromptSection(_visualScreenshotEvidence, RepositoryPath)
+                ? VisualReviewScreenshotBundle.PromptSection(_visualScreenshotEvidence, RepositoryPath, AttemptRoot)
                 : string.Empty;
             var authored = string.Equals(command.Aspect, "concept-fit", StringComparison.OrdinalIgnoreCase)
                 ? ConceptRemoteReviewPolicy.PrepareCheckoutPrompt(command.Prompt!)
@@ -1987,11 +2009,25 @@ public sealed partial class RemoteReviewWorkspace
         bool concurrent = false)
     {
         var directory = ResolveWorkingDirectory(workingDirectory, command.WorkingSubdir);
+        // AGT-4990: the stage's declared environment over the tree-level one.
+        if (command.StageEnvironment is { Count: > 0 } stageEnvironment)
+            environment = (environment ?? CandidateProcessEnvironment()).WithStage(stageEnvironment);
+        // AGT-4990: admitted with the stage's declared memory, outside the
+        // step's turn, and released as soon as the process has ended.
+        async Task<CommandExecution> Admitted(Func<Task<CommandExecution>> run)
+        {
+            using var reservation = await CommandMemory.AcquireAsync(command.StageMemory, ct);
+            if (command.StageMemory is not null || command.StageEnvironment is { Count: > 0 })
+                _log($"review-command-stage step={command.StepId} {reservation.Describe()} " +
+                     $"measurementGroup={command.StageMemory?.MeasurementGroup ?? "none"} " +
+                     $"environment={string.Join(',', (command.StageEnvironment ?? TestEnvelope.EmptyEnvironment).Keys.Order(StringComparer.Ordinal))}");
+            return await run();
+        }
         Task<CommandExecution> Outside(Func<Task<CommandExecution>> run)
             => concurrent && _toolStep.Value is { } step
                 ? step.Turn.OutsideAsync(async () =>
                 {
-                    var execution = await run();
+                    var execution = await Admitted(run);
                     // A failed step handles its failure (baseline comparison,
                     // repeats, the attempt-wide repeat budget) only after every
                     // earlier step has finished, so those decisions keep the
@@ -2000,7 +2036,7 @@ public sealed partial class RemoteReviewWorkspace
                         await step.EarlierUnitsFinished.WaitAsync(ct);
                     return execution;
                 })
-                : run();
+                : Admitted(run);
         if (command.RequiredTests is null)
             return await Outside(() => RunCommandAsync(command.StepId, command.FileName, command.Arguments,
                 command.TimeoutSeconds, directory, ct, environment));
@@ -3186,10 +3222,7 @@ public sealed partial class RemoteReviewWorkspace
             var command = selectedCommand;
             // AGT-3650: the repeat must show that the failed tests ran. Vitest
             // and dotnet test name passing tests only when asked to.
-            var repeatEnvironment = new CommandEnvironment(environment.Declared, environment)
-            {
-                [ReviewRepeatObservationPolicy.VitestReporterVariable] = "verbose",
-            };
+            var repeatEnvironment = environment.With(ReviewRepeatObservationPolicy.VitestReporterVariable, "verbose");
             var execution = await RunCommandAsync(
                 ReviewTargetedRerunPolicy.WithPassedTestNames(command), path, ct, repeatEnvironment);
             string? repeatFilter = null;
@@ -3521,7 +3554,7 @@ public sealed partial class RemoteReviewWorkspace
                             // merge. The unmerged index belongs to the probe, not to that tree.
                             var proof = Proof(_subject.RepositoryId, _subject.ExpectedResultSha, _initialTree!, false)
                                 with { IntegrationTipSha = target };
-                            throw new TargetMergeConflictException(new(target, files), proof);
+                            throw new TargetMergeConflictException(new(target, files), proof, command.StepId);
                         }
                     }
                 }
@@ -3937,7 +3970,7 @@ public sealed partial class RemoteReviewWorkspace
         environment["GRADLE_USER_HOME"] = Path.Combine(cache, "gradle");
         environment["DOTNET_CLI_HOME"] = Path.Combine(cache, "dotnet");
         ReviewBuildServerIsolation.ApplyTo(environment, temp);
-        return environment;
+        return new CommandEnvironment(declared, environment, merged => BaselineProcessEnvironment(commandHash, merged));
     }
 
     /// <summary>
@@ -4375,9 +4408,10 @@ public sealed partial class RemoteReviewWorkspace
         IReadOnlyList<string>? sparsePaths, CancellationToken ct)
     {
         var credential = RepositoryCredential();
-        var keyPath = RunnerFirstRunGitCredentials.Key(_options.StateDir, repositoryUrl);
+        var keyPath = _options.EnrolledRepositoryIdentity || _options.Role == "gate" ? null
+            : RunnerFirstRunGitCredentials.Key(_options.StateDir, repositoryUrl);
         var cloneUrl = keyPath is null || repositoryUrl.StartsWith("git@github.com:", StringComparison.Ordinal)
-            ? repositoryUrl
+            ? RepositoryCredentialRouting.RepositoryUrl(repositoryUrl, _options.EnrolledRepositoryIdentity)
             : "git@github.com:" + new Uri(repositoryUrl).AbsolutePath.TrimStart('/');
         var resultRef = string.IsNullOrWhiteSpace(_subject.ResultRef)
             ? _subject.ExpectedResultSha
@@ -4414,9 +4448,9 @@ public sealed partial class RemoteReviewWorkspace
             throw new ReviewInfrastructureException(
                 "SnapshotUnavailable",
                 $"Repository fetch failed: the review host has no read access to '{repositoryUrl}'. "
-                + "A private repository needs repository visibility 'private' on its project and either "
-                + "the GitHub App installed on it (Settings > GitHub) or a "
-                + $"scoped read credential in {ReviewRepositoryCredentials.FileVariable}: {exception.Message}");
+                + (_options.EnrolledRepositoryIdentity
+                    ? $"Bind the host to the project and check GitHub App coverage or supply a verified source bundle: {exception.Message}"
+                    : $"Check GitHub App coverage or the scoped read credential in {ReviewRepositoryCredentials.FileVariable}: {exception.Message}"));
         }
         var (bytes, ready) = source;
         _log($"review_source_ready subject={_subject.SubjectId} bytes={bytes} ready_ms={ready.TotalMilliseconds:F0}");
@@ -4433,12 +4467,14 @@ public sealed partial class RemoteReviewWorkspace
     /// </summary>
     private ReviewRepositoryCredential? RepositoryCredential()
     {
-        if (string.IsNullOrWhiteSpace(_subject.RepositoryUrl)) return null;
+        if (_options.Role == "gate" || string.IsNullOrWhiteSpace(_subject.RepositoryUrl)) return null;
         try
         {
-            if (RunnerFirstRunGitCredentials.Token(_options.StateDir, _subject.RepositoryUrl) is { } firstRun)
+            if (!_options.EnrolledRepositoryIdentity
+                && RunnerFirstRunGitCredentials.Token(_options.StateDir, _subject.RepositoryUrl) is { } firstRun)
                 return firstRun;
-            return ReviewRepositoryCredentials.LoadForHost(_options.StateDir, _options.ReviewGitCredentialsFile)
+            return ReviewRepositoryCredentials.LoadForHost(_options.StateDir, _options.ReviewGitCredentialsFile,
+                    _options.EnrolledRepositoryIdentity)
                 .Find(_subject.RepositoryUrl);
         }
         catch (Exception exception) when (exception is ArgumentException or IOException
@@ -4454,7 +4490,12 @@ public sealed partial class RemoteReviewWorkspace
     private IReadOnlyDictionary<string, string?> GitTransportEnvironment()
     {
         var environment = new Dictionary<string, string?>(ProcessEnvironment(), StringComparer.Ordinal);
-        if (string.IsNullOrWhiteSpace(_subject.RepositoryUrl)
+        if (_options.EnrolledRepositoryIdentity)
+        {
+            RepositoryCredentialRouting.ApplyScoped(environment, config: null);
+            return environment;
+        }
+        if (_options.Role == "gate" || string.IsNullOrWhiteSpace(_subject.RepositoryUrl)
             || RunnerFirstRunGitCredentials.Key(_options.StateDir, _subject.RepositoryUrl) is not { } keyPath)
             return environment;
         var quotedKey = keyPath.Replace("'", "'\\''", StringComparison.Ordinal);
@@ -4575,13 +4616,14 @@ public sealed partial class RemoteReviewWorkspace
                 ["GIT_CONFIG_GLOBAL"] = NullDevice,
             };
             var init = await ProcessRunner.RunAsync(
-                "git", ["init", "--bare", "--quiet", "--template=", side], AttemptRoot,
+                "git", ["init", "--bare", "--quiet", "--template=",
+                    _subject.ExpectedResultSha.Length == 64 ? "--object-format=sha256" : "--object-format=sha1", side], AttemptRoot,
                 environment: initEnvironment, clearEnvironment: true, ct: ct);
             if (!init.Success) return init;
             var fetched = await ProcessRunner.RunAsync(
                 "git",
                 CredentialedGitArguments(
-                    credential, "fetch", "--no-tags", credential.CloneUrl, $"+{reference}:refs/agent-review/fetched"),
+                    credential, "fetch", "--no-tags", "--no-recurse-submodules", credential.CloneUrl, $"+{reference}:refs/agent-review/fetched"),
                 side,
                 environment: CredentialedGitEnvironment(credential),
                 clearEnvironment: true,
@@ -4697,56 +4739,6 @@ public sealed partial class RemoteReviewWorkspace
             // suite on a state nobody verified (AGT-2839).
             _baselineSha,
             _reviewedIntegrationTipSha);
-
-    private static ReviewVerdictDto ParseVerdict(ReviewCommandDto command, ProcessResult result)
-        // AGT-3016: command steps are judged by exit status; verdict markers
-        // come only from aspect replies. A test log can quote a literal
-        // [[ASPECT_VERDICT: ...]] sentinel, so command output never reaches
-        // the marker parser.
-        => ReviewCommandKinds.IsAgent(command.ExecutionKind)
-            ? ParseAspectReplyVerdict(command, result)
-            : ReviewCommandVerdictPolicy.FromExitCode(command.Aspect, command.StepId, result.ExitCode);
-
-    private static ReviewVerdictDto ParseAspectReplyVerdict(ReviewCommandDto command, ProcessResult result)
-    {
-        var marker = AspectVerdictMarkerParser.ParseLast(result.StdOut);
-        if (marker is not null)
-        {
-            var status = string.IsNullOrWhiteSpace(marker.Status)
-                ? result.Success ? "pass" : "block"
-                : marker.Status;
-            var summary = marker.Summary;
-            if (string.IsNullOrWhiteSpace(summary)
-                && !(CodeQualityReviewPolicy.IsCodeQuality(command.Aspect)
-                    && CodeQualityReviewPolicy.UsesProtocol(command.Prompt)))
-                summary = $"Remote aspect '{command.Aspect}' returned {status}.";
-            if (!string.IsNullOrWhiteSpace(marker.Detail))
-                summary += $" Detail: {marker.Detail}";
-            return ReviewFindingIdentity.ReadReply(new ReviewVerdictDto(
-                command.Aspect,
-                status,
-                AspectVerdictMarkerParser.ClassificationWithMalformed(
-                    marker,
-                    ReviewCommandVerdictPolicy.AspectMarkerClassification),
-                summary,
-                marker.EvidenceChecked,
-                marker.Missing)
-            {
-                UsesDossierCheckout = string.Equals(command.Aspect, "concept-fit", StringComparison.OrdinalIgnoreCase),
-                PreviousEvidenceChecked = marker.PreviousEvidenceChecked,
-                PreviousRecheck = marker.PreviousRecheck,
-            }, result.StdOut);
-        }
-        return new ReviewVerdictDto(
-            command.Aspect,
-            result.Success ? "concerns" : "block",
-            result.Success ? ReviewCommandVerdictPolicy.UnparseableClassification : "CommandFailed",
-            result.Success
-                ? $"Review command '{command.StepId}' produced no parseable aspect verdict."
-                : $"Review command '{command.StepId}' exited {result.ExitCode}.",
-            $"command:{command.StepId}",
-            result.Success ? "none" : $"successful execution of {command.StepId}");
-    }
 
     private TestQuarantinePartition QuarantinePartition(IReadOnlyList<string> failures)
     {
@@ -4988,6 +4980,9 @@ public sealed partial class RemoteReviewWorkspace
         foreach (var argument in command.Arguments)
             text.Append('\0').Append(argument);
         text.Append('\0').Append(command.WorkingSubdir);
+        // AGT-4990: a stage environment changes what runs; without one the hash is unchanged.
+        if (command.StageEnvironment is { Count: > 0 } stage)
+            text.Append("\0stage-environment=").Append(TestEnvelope.DeclaredDigest(stage));
         // The comparison mode decides what the cached baseline entry means
         // (failure names versus exit status only), so it belongs in the key.
         text.Append('\0').Append(command.BaselineMode);
@@ -5222,10 +5217,20 @@ public sealed record ReviewExecutionEvidence(
 }
 
 internal sealed class TargetMergeConflictException(
-    ReviewTargetMergeConflictDto conflict, ReviewWorkspaceProofDto workspace) : Exception
+    ReviewTargetMergeConflictDto conflict, ReviewWorkspaceProofDto workspace, string stepId) : Exception
 {
     public ReviewTargetMergeConflictDto Conflict { get; } = conflict;
     public ReviewWorkspaceProofDto Workspace { get; } = workspace;
+
+    /// <summary>The step whose measurement on the integration tip found the conflict.</summary>
+    public string StepId { get; } = stepId;
+
+    /// <summary>
+    /// AGT-5044: the conflict discards every measurement, so the summary names
+    /// the step that stopped the review.
+    /// </summary>
+    public string Summary()
+        => $"{Conflict.Summary()} Step '{StepId}' stopped the review while measuring the merge with the integration tip; the report keeps no step results.";
 }
 
 internal sealed record ReviewExecutionCheckpoint(

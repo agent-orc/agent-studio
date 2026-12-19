@@ -5,6 +5,8 @@
   "summary": "Owner wish of 24 November 2026: simulate and show card throughput per phase and token usage, to understand bottlenecks, development and costs, in the spirit of an interactive simulation site (a world you watch move, then play with). Proposal: a project hub section Pipeline world next to Throughput \u0026 cycle time. A live isometric world fed by lane, step, token and quota events; a what-if fork from the current state with selectable strategies (strict, fast as built, fast as intended, dispatcher) and editable parameters; seven charts (cards per hour, queue per phase, bottleneck band, raw tokens and USD first pass and rework, lead time, weekly window); following one card; comparing two runs. A per-card discrete-event engine in the backend calls the decision library\u0027s policies, so simulated rules are the shipped ones; dated parameter sets are measured nightly and checked by replaying 17, 18 and 23 November. No model tokens. A first wave model of the 57-card wave puts the bottleneck at integration under strict (3.3 cards/h, median gate wait 167 min) and at coding under fast as intended (6.6 cards/h); about one weekly point per card; it misses the measured 40 % rework share (12.5 %). Twelve decisions, nine slices in a backend and a frontend lane.",
   "entrypoint": "index.html",
   "status": "documented",
+  "kind": "plan",
+  "state": "current",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-07T12:00:00Z",
@@ -225,12 +227,12 @@
       "question": "May the simulator use model tokens?",
       "options": {
         "A": "No; statements and bottleneck readings are computed",
-        "B": "A persona narration of a run on the persona budget",
+        "B": "A team member narration of a run on the team member budget",
         "C": "Model-based parameter estimation"
       },
       "recommended": "A",
       "recommendation": "A. No; statements and bottleneck readings are computed",
-      "rationale": "The simulation is arithmetic over records; a narration can be added later as a persona action.",
+      "rationale": "The simulation is arithmetic over records; a narration can be added later as a team member action.",
       "status": "decided",
       "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4028 (Dossier set to decided): recommended option A",
       "selectedOption": "A",
@@ -241,7 +243,7 @@
     },
     {
       "id": "PS-D11",
-      "decisionId": "persona-replay",
+      "decisionId": "team-member-replay",
       "title": "Judging dispatcher strategies",
       "question": "Where are dispatcher strategies replayed?",
       "options": {
@@ -386,7 +388,7 @@
     },
     {
       "id": "SIM-7",
-      "title": "SIM-7 \u00B7 Dispatcher strategies and persona replay on the engine",
+      "title": "SIM-7 \u00B7 Dispatcher strategies and team member replay on the engine",
       "dependsOn": [
         "SIM-5"
       ],
@@ -399,7 +401,7 @@
           "No model call."
         ]
       },
-      "promptMarkdown": "# SIM-7 \u00B7 Dispatcher strategies and persona replay on the engine\n\nSource: \u0060docs/pipeline-simulator/index.html\u0060 (AGT-4028) and its pages \u0060model.html\u0060, \u0060world.html\u0060, \u0060surfaces.html\u0060, plus \u0060workbench.json\u0060. Dependencies: SIM-5.\n\n**Area:** backend/Features/Simulation/Engine, dispatch adapter\n\n## Why\nDossier page Charts and placement (Judging personas); decision PS-D11 B. DispatchPlanPolicy (AGT-3993) exists without a caller; the dispatcher Dossier\u0027s DS-4 plans a separate replay harness. If DS-3 or DS-5 of docs/dispatcher-personas/ are not delivered, adapt to the policy as it exists and say so.\n\n## Deliver\n1. The engine\u0027s dispatch slot calls DispatchPlanPolicy with simulated DispatchFacts; strategies selectable by name.\n2. Persona replay: replay a recorded wave (17 November first) under each strategy; report cards needing a sync, cards per hour, drain time, lead time and rework USD against the strategy that was live.\n3. The red-after-integration loop calls RedTestTriagePolicy so a replay of 22 and 23 November compares the old fallback with quarantine and area holds.\n4. A model step of a persona (classification, recut) is replayed from its recorded output; the engine never calls a model.\n5. Coordinate with the dispatcher Dossier: DS-4 uses this engine; record that in both Dossiers\u0027 implementation logs.\n\n## Acceptance\n- The 17 November wave under today\u0027s order reproduces the recorded sync count within the replay threshold.\n- Each strategy\u0027s replay result is reproducible by seed and readable through the run API.\n- No model call.\n\nRead AGENTS.md, docs/start/contribution-and-style-guide.html and docs/quality/design/style-guide-hard-rules.md first. Use the Dossier recommendation as the working decision unless a recorded operator decision selects another option, and record which option you implemented in the Dossier\u0027s Implementation section. Git remains platform-owned; the agent does not commit, push or merge. Report changed files and exact verification."
+      "promptMarkdown": "# SIM-7 \u00B7 Dispatcher strategies and team member replay on the engine\n\nSource: \u0060docs/pipeline-simulator/index.html\u0060 (AGT-4028) and its pages \u0060model.html\u0060, \u0060world.html\u0060, \u0060surfaces.html\u0060, plus \u0060workbench.json\u0060. Dependencies: SIM-5.\n\n**Area:** backend/Features/Simulation/Engine, dispatch adapter\n\n## Why\nDossier page Charts and placement (Judging team members); decision PS-D11 B. DispatchPlanPolicy (AGT-3993) exists without a caller; the dispatcher Dossier\u0027s DS-4 plans a separate replay harness. If DS-3 or DS-5 of docs/dispatcher-personas/ are not delivered, adapt to the policy as it exists and say so.\n\n## Deliver\n1. The engine\u0027s dispatch slot calls DispatchPlanPolicy with simulated DispatchFacts; strategies selectable by name.\n2. Team member replay: replay a recorded wave (17 November first) under each strategy; report cards needing a sync, cards per hour, drain time, lead time and rework USD against the strategy that was live.\n3. The red-after-integration loop calls RedTestTriagePolicy so a replay of 22 and 23 November compares the old fallback with quarantine and area holds.\n4. A model step of a team member (classification, recut) is replayed from its recorded output; the engine never calls a model.\n5. Coordinate with the dispatcher Dossier: DS-4 uses this engine; record that in both Dossiers\u0027 implementation logs.\n\n## Acceptance\n- The 17 November wave under today\u0027s order reproduces the recorded sync count within the replay threshold.\n- Each strategy\u0027s replay result is reproducible by seed and readable through the run API.\n- No model call.\n\nRead AGENTS.md, docs/start/contribution-and-style-guide.html and docs/quality/design/style-guide-hard-rules.md first. Use the Dossier recommendation as the working decision unless a recorded operator decision selects another option, and record which option you implemented in the Dossier\u0027s Implementation section. Git remains platform-owned; the agent does not commit, push or merge. Report changed files and exact verification."
     },
     {
       "id": "SIM-8",

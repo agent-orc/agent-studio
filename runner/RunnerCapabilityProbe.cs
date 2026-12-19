@@ -44,7 +44,17 @@ internal static class RunnerCapabilityProbe
         IReadOnlyList<(string Provider, string Model)>? configured = null,
         bool includeUnlisted = false)
         => ModelCandidates(options, InspectCli(options.ClaudeCliBin), InspectCli(options.CodexCliBin),
-            configured, includeUnlisted);
+            configured, includeUnlisted)
+            .Concat(AgyInstallation(options) is null ? [] :
+                GeminiCandidates(configured ?? RunnerModelAcceptanceProbe.Shared.ConfiguredModels)
+                    .Select(model => (CliSelection.GeminiCli, model)))
+            .ToArray();
+
+    private static string[] GeminiCandidates(IReadOnlyList<(string Provider, string Model)> routes)
+        => routes.Where(route => route.Provider == CliSelection.GeminiCli
+                && route.Model.StartsWith("gemini-", StringComparison.OrdinalIgnoreCase)
+                && RunnerModelAcceptanceProbe.IsProbeableModelId(route.Model))
+            .Select(route => route.Model).Distinct().ToArray();
 
     private static IReadOnlyList<(string Provider, string Model)> ModelCandidates(
         RunnerOptions options, CliInstallation? claude, CliInstallation? codex,
@@ -77,16 +87,11 @@ internal static class RunnerCapabilityProbe
             : Enumerable.Empty<(string, string)>();
         baseline = baseline.Concat(fallbackCandidates).Distinct().ToArray();
         if (claude is not null)
-            baseline = baseline.Concat([
-                (CliSelection.ClaudeCli, "claude-haiku-4-5"),
-                (CliSelection.ClaudeCli, "claude-fable-5-2"),
-            ]).Distinct().ToArray();
-        // Fleet Operator diagnosis can claim either route without a queued coding card.
+            baseline = baseline.Concat([(CliSelection.ClaudeCli, "claude-haiku-4-5"),
+                (CliSelection.ClaudeCli, "claude-fable-5-2")]).Distinct().ToArray();
         if (claude is not null && options.Role == "coding")
-            baseline = baseline.Concat([
-                (CliSelection.ClaudeCli, "claude-sonnet-4-5"),
-                (CliSelection.ClaudeCli, "claude-opus-5"),
-            ]).Distinct().ToArray();
+            baseline = baseline.Concat([(CliSelection.ClaudeCli, "claude-sonnet-4-5"),
+                (CliSelection.ClaudeCli, "claude-opus-5")]).Distinct().ToArray();
         // Include the version-gated models in cached host probes before routing
         // switches to them. Old CLIs cannot serve them, so skip the paid calls.
         var catalogue = codex is null ? null : CodexModels(codex);
@@ -143,7 +148,9 @@ internal static class RunnerCapabilityProbe
         string? hostBootId = null,
         CodexReviewSandboxProbe? codexReviewSandbox = null,
         string? repositoryAccessRefusal = null,
-        Func<string>? postMergeEnvelope = null)
+        Func<string>? postMergeEnvelope = null,
+        string? postMergeEnvelopeRefusal = null,
+        string? postMergeAdmissionRefusal = null)
     {
         var list = new List<AdvertisedCapabilityDto>
         {
@@ -154,6 +161,7 @@ internal static class RunnerCapabilityProbe
                 "executor",
                 typeof(RunnerCapabilityProbe).Assembly.GetName().Version?.ToString(),
                 options.Role),
+            new(TeamMemberLeaseProtocol.RoutedExecutor, "executor"),
             Capability(CapabilityProtocol.GitFetch, "source", ToolVersion("git"), "git",
                 (options.Role == "gate" || options.IsWorkstation) && !OnPath("git")
                     ? "unavailable" : "ready"),
@@ -174,9 +182,28 @@ internal static class RunnerCapabilityProbe
             Capability($"platform:{Platform()}", "platform", RuntimeInformation.OSDescription, RuntimeInformation.ProcessArchitecture.ToString()),
             Capability($"platform:{PlatformClass()}", "platform", RuntimeInformation.OSDescription, RuntimeInformation.ProcessArchitecture.ToString()),
         };
+        if (options.Role == "coding" && !string.IsNullOrEmpty(options.AuthToken) && ProviderFederationHost.IsAvailable())
+            list.Add(new(ModelProviderAuthentication.Capability, "executor"));
         if (options.Role is "coding" or "review")
             list.Add(Capability(CapabilityProtocol.RepositoryCredentialAccess, "source", null, "GitHub App",
                 repositoryAccessRefusal is null ? "ready" : "unavailable", repositoryAccessRefusal));
+        var agy = AgyInstallation(options);
+        if (OperatingSystem.IsLinux() && (options.Role is "coding" or "review")
+            && File.Exists("/etc/agent-host/agy-release.json"))
+        {
+            const string pinnedPath = "/usr/local/bin/agy";
+            var pinned = agy?.Path == pinnedPath ? agy : InspectCli(pinnedPath, agy: true);
+            list.Add(Capability(CapabilityProtocol.HostAgyInstallation, "toolchain", pinned?.Version,
+                pinnedPath, pinned is null ? "unavailable" : "ready"));
+        }
+        if (agy is not null)
+        {
+            list.Add(Capability(CapabilityProtocol.CliExecution(CliSelection.GeminiCli),
+                "cli-execution", agy.Version, agy.Path));
+            foreach (var capability in RunnerModelAcceptanceProbe.Shared.Snapshot(
+                         CliSelection.GeminiCli, GeminiCandidates(RunnerModelAcceptanceProbe.Shared.ConfiguredModels)))
+                list.Add(capability);
+        }
         if (OperatingSystem.IsWindows())
         {
             AddToolchain(list, "toolchain:msbuild", "msbuild");
@@ -205,13 +232,18 @@ internal static class RunnerCapabilityProbe
         {
             // AGT-4760: the detail names the test envelope this daemon's post-merge commands get.
             // A host without it still observes windows and places them on gate hosts, but the
-            // server grants it no execution.
+            // server grants it no execution. AGT-4738: a daemon that found no delegated subtree at
+            // start does not poll post-merge at all and reports the refusal instead; the latest
+            // Studio refusal of a claim or grant follows the envelope after a separator.
             list.Add(Capability(CapabilityProtocol.CodingPostMerge, "executor", null, null,
-                options.PostMergeEnabled ? "ready" : "disabled",
-                options.PostMergeEnabled
+                postMergeEnvelopeRefusal is not null ? "unavailable" : options.PostMergeEnabled ? "ready" : "disabled",
+                postMergeEnvelopeRefusal
+                ?? (options.PostMergeEnabled
                     ? PostMergeEnvironmentFaultPolicy.CapabilityDetailPrefix
                         + (postMergeEnvelope ?? PostMergeEnvelopeProbe.TestEnvelopeKind)()
-                    : null));
+                        + (postMergeAdmissionRefusal is null ? ""
+                            : PostMergeEnvironmentFaultPolicy.CapabilityDetailSeparator + postMergeAdmissionRefusal)
+                    : postMergeAdmissionRefusal)));
             // The advertised status is the only lever that keeps a card away from
             // a host whose provider login is gone: the task server admits a claim
             // only while every required capability reads exactly "ready"
@@ -397,7 +429,8 @@ internal static class RunnerCapabilityProbe
     public static IReadOnlyList<string> ReviewRepositoryReadCapabilities(RunnerOptions options)
     {
         if (options.Role != "review") return [];
-        try { return ReviewRepositoryCredentials.LoadForHost(options.StateDir, options.ReviewGitCredentialsFile).CapabilityKeys; }
+        try { return ReviewRepositoryCredentials.LoadForHost(options.StateDir, options.ReviewGitCredentialsFile,
+            options.EnrolledRepositoryIdentity).CapabilityKeys; }
         catch (Exception exception) when (exception is ArgumentException or IOException
                                               or UnauthorizedAccessException)
         {
@@ -426,9 +459,12 @@ internal static class RunnerCapabilityProbe
         ReviewPlaneBudgetDto? reviewPlane = null,
         SalvageStoreDto? salvageStore = null,
         ClaimLoadGateDto? claimLoadGate = null,
-        OneShotClaimRouteConditionDto? oneShotClaimRoute = null)
+        OneShotClaimRouteConditionDto? oneShotClaimRoute = null,
+        RunnerClaimHoldDto? claimHold = null)
         => sample is null
-            ? null
+            ? claimHold is null ? null : new HostTelemetrySnapshotDto(claimHold.ObservedAt,
+                null, null, null, null, null, null, null, null, null, null, 0,
+                claimLoadGate?.ActiveSlots ?? 0, ClaimLoadGate: claimLoadGate, ClaimHold: claimHold)
             : new HostTelemetrySnapshotDto(
                 sample.Timestamp,
                 sample.CpuPercent,
@@ -465,7 +501,12 @@ internal static class RunnerCapabilityProbe
                 Placement: sample.Placement,
                 NetworkReceiveBytesPerSecond: sample.NetworkReceiveBytesPerSecond,
                 NetworkTransmitBytesPerSecond: sample.NetworkTransmitBytesPerSecond,
-                SwapUsedBytes: sample.SwapUsedBytes, SwapTotalBytes: sample.SwapTotalBytes);
+                SwapUsedBytes: sample.SwapUsedBytes, SwapTotalBytes: sample.SwapTotalBytes,
+                MemoryAvailableBytes: sample.MemoryAvailableBytes,
+                CpuPressureAvg10: sample.CpuPressureAvg10,
+                MemoryPressureAvg10: sample.MemoryPressureAvg10,
+                IoPressureAvg10: sample.IoPressureAvg10,
+                ClaimHold: claimHold);
 
     /// <summary>A missing Docker daemon leaves the optional inventory absent for older hosts.</summary>
     public static async Task<IReadOnlyList<HostContainerSummaryDto>?> ContainersAsync(CancellationToken ct)
@@ -820,12 +861,22 @@ internal static class RunnerCapabilityProbe
     private static string? ToolVersion(string executable)
         => OnPath(executable) ? "available" : null;
 
-    private static CliInstallation? InspectCli(string executable)
+    internal static CliInstallation? AgyInstallation(RunnerOptions options)
+        => options.Role is "coding" or "review"
+            ? InspectCli(options.AgyCliBin, agy: true)
+            : null;
+
+    private static CliInstallation? InspectCli(string executable, bool agy = false)
     {
         var path = ResolveExecutable(executable);
         if (path is null) return null;
-        var result = ReadCliVersionOutput(path, 5_000);
-        if (result is null) return null;
+        var environment = agy ? new Dictionary<string, string?>
+        {
+            ["HOME"] = Environment.GetEnvironmentVariable("HOME"),
+            ["PATH"] = Environment.GetEnvironmentVariable("PATH"),
+        } : null;
+        var result = ReadCliVersionOutput(path, 5_000, environment: environment, agy: agy);
+        if (result is null || (agy && !result.Success)) return null;
         var output = $"{result.StdOut} {result.StdErr}";
         var match = Regex.Match(output, @"(?<!\d)(\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?)(?!\d)");
         return match.Success ? new CliInstallation(match.Groups[1].Value, path) : null;
@@ -834,7 +885,7 @@ internal static class RunnerCapabilityProbe
     // Host-owned metadata probe. The execution layer still owns all agent turns.
     internal static ProcessResult? ReadCliVersionOutput(
         string executable, int timeoutMilliseconds, string? workingDirectory = null,
-        IDictionary<string, string?>? environment = null, bool firstStdoutLineOnly = false)
+        IDictionary<string, string?>? environment = null, bool firstStdoutLineOnly = false, bool agy = false)
     {
         try
         {
@@ -856,6 +907,7 @@ internal static class RunnerCapabilityProbe
                 foreach (var entry in environment)
                     process.StartInfo.Environment[entry.Key] = entry.Value;
             }
+            if (agy) process.StartInfo.Environment[AgySandboxProbe.DisableAutoUpdate] = "true";
             process.StartInfo.ArgumentList.Add("--version");
             if (!process.Start()) return null;
             Task<string> stdout;
@@ -955,7 +1007,7 @@ internal static class RunnerCapabilityProbe
             .FirstOrDefault(File.Exists) is { } candidate ? Path.GetFullPath(candidate) : null;
     }
 
-    private sealed record CliInstallation(string Version, string Path);
+    internal sealed record CliInstallation(string Version, string Path);
     private sealed record ModelCatalogCache(
         string Version, string? CredentialGeneration, DateTime ObservedAt, IReadOnlyList<string>? Models);
 
@@ -1091,6 +1143,7 @@ public sealed class ProviderAuthProbe
     private readonly TimeSpan _unknownLimitTtl;
     private readonly int _negativeConfirmations;
     private readonly Func<string, ProviderCredentialFreshness> _credentialFreshness;
+    private CancellationToken _backgroundRefreshStop;
     private ProviderAuthLauncher? _launcher;
     private Action<string>? _diagnosticLog;
     private readonly Dictionary<string, ProviderAuthCacheEntry> _observed =
@@ -1112,6 +1165,7 @@ public sealed class ProviderAuthProbe
     private ProviderStatusIncidentAdapter? _incidentAdapter;
     private Func<ProviderComparisonQuery, CancellationToken, Task<ProviderComparisonSnapshot>>? _comparisonAdapter;
     private Func<string, CancellationToken, Task<ProviderCanaryPermitDto>>? _canaryPermit;
+    private Func<string, CancellationToken, Task<LiveProbeAdmissionDto>>? _liveProbeAdmission;
     private string _hostId = "";
     public static readonly TimeSpan HealthyRealCheckCeiling = TimeSpan.FromMinutes(30);
     public static readonly TimeSpan LastGoodWindow = TimeSpan.FromMinutes(10);
@@ -1135,6 +1189,16 @@ public sealed class ProviderAuthProbe
     public void UseCanaryPermit(Func<string, CancellationToken, Task<ProviderCanaryPermitDto>> permit)
     {
         lock (_sync) _canaryPermit = permit;
+    }
+
+    /// <summary>
+    /// AGT-5031 (AGT-4893 D7): asked right before each real provider request, after
+    /// the local pacing and budget allow it. A refusal (the DEV installation's spend
+    /// or concurrency cap) skips the request and keeps the current status.
+    /// </summary>
+    public void UseLiveProbeAdmission(Func<string, CancellationToken, Task<LiveProbeAdmissionDto>> admission)
+    {
+        lock (_sync) _liveProbeAdmission = admission;
     }
 
     public void UseRealRequest(ProviderAuthLauncher launcher, ProviderStatusIncidentAdapter incidentAdapter)
@@ -1213,11 +1277,16 @@ public sealed class ProviderAuthProbe
     /// presence check only and is dropped.
     /// </summary>
     public void UseLauncher(ProviderAuthLauncher launcher, Action<string>? diagnosticLog = null)
+        => UseLauncher(launcher, diagnosticLog, CancellationToken.None);
+
+    internal void UseLauncher(ProviderAuthLauncher launcher, Action<string>? diagnosticLog,
+        CancellationToken backgroundRefreshStop)
     {
         ArgumentNullException.ThrowIfNull(launcher);
         lock (_sync)
         {
             _launcher = launcher;
+            _backgroundRefreshStop = backgroundRefreshStop;
             _diagnosticLog = diagnosticLog;
             _observed.Clear();
             _refreshInFlight.Clear();
@@ -1242,6 +1311,9 @@ public sealed class ProviderAuthProbe
     /// </summary>
     private ProviderAuthStatus Annotate(string cliBinary, ProviderAuthStatus status)
     {
+        if (RunnerCapabilityProbe.Provider(cliBinary) == "claude"
+            && _credentialFreshness(cliBinary).SignInKind is { } kind)
+            status = status with { Detail = $"{status.Detail} Sign-in kind: {kind}." };
         var session = _statusSessionActive.GetValueOrDefault(cliBinary);
         if (!session || status.Outcome != ProviderProbeOutcome.Indeterminate)
         {
@@ -1297,13 +1369,15 @@ public sealed class ProviderAuthProbe
             if (!forceRefresh && known is not null && _clock() - (known.LastAttemptAt ?? known.Status.ObservedAt) < _ttl)
                 return known.Status;
 
-            if (_launcher is not null && _refreshInFlight.Add(cliBinary))
+            var stop = _backgroundRefreshStop;
+            if (_launcher is not null && !stop.IsCancellationRequested && _refreshInFlight.Add(cliBinary))
             {
                 _ = Task.Run(async () =>
                 {
                     // A failed refresh must never take the daemon loop with it;
                     // ObserveAsync already turns every failure into a verdict.
-                    try { await RefreshAsync(cliBinary, CancellationToken.None); }
+                    try { await RefreshAsync(cliBinary, stop); }
+                    catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
                     catch (Exception exception)
                     {
                         _diagnosticLog?.Invoke($"provider-auth refresh failed binary={cliBinary} error={exception.GetType().Name}");
@@ -1363,12 +1437,22 @@ public sealed class ProviderAuthProbe
                     }
                     runEvidenceVersion = _runEvidenceVersions.GetValueOrDefault(cliBinary);
                     decision = Decide(previous, observation, _negativeConfirmations, _clock(), _unknownLimitTtl);
+                    if (previous?.Status.Signal is ProviderAccessClassifier.SignInExpiredSignal or ProviderAccessClassifier.InteractiveSignInUnsupportedSignal
+                        && observation.Kind != ProviderAuthObservationKind.CredentialInvalid
+                        && (_realLauncher is not null || observation.Kind != ProviderAuthObservationKind.Authenticated))
+                        decision = previous with { LastAttemptAt = _clock(), Status = previous.Status with
+                        {
+                            EffectiveSource = observation.EffectiveSource,
+                            CredentialGeneration = observation.CredentialGeneration,
+                            LastRealSuccessAt = null,
+                        } };
                     var sourceDecision = ProviderProbeClassifier.Classify(new ProviderProbeRequest(
                         RunnerCapabilityProbe.Provider(cliBinary), "configured",
                         RunnerCapabilityProbe.Provider(cliBinary) == "codex" ? "codex-exec" : "claude-code",
                         observation.EffectiveSource, observation.CredentialGeneration, _clock(),
                         ExplicitNonRefreshableExpiry: observation.ExpiresAt));
-                    if (sourceDecision.Outcome == ProviderProbeOutcome.CredentialInvalid)
+                    if (sourceDecision.Outcome == ProviderProbeOutcome.CredentialInvalid
+                        && decision.Status.Signal is not (ProviderAccessClassifier.SignInExpiredSignal or ProviderAccessClassifier.InteractiveSignInUnsupportedSignal))
                         decision = decision with { Status = decision.Status with
                         {
                             Outcome = ProviderProbeOutcome.CredentialInvalid,
@@ -1383,7 +1467,9 @@ public sealed class ProviderAuthProbe
                 }
                 LogTransition(cliBinary, previous, decision, observation);
                 return await MaybeRealRequestAsync(cliBinary, decision.Status,
-                    observation.Kind == ProviderAuthObservationKind.Unauthorized, runEvidenceVersion, ct);
+                    observation.Kind == ProviderAuthObservationKind.Unauthorized, runEvidenceVersion, ct,
+                    recoveryFromSignInFailure: decision.Status.Signal is ProviderAccessClassifier.SignInExpiredSignal or ProviderAccessClassifier.InteractiveSignInUnsupportedSignal
+                        && observation.Kind == ProviderAuthObservationKind.Authenticated);
             }
             finally { gate.Release(); }
         }
@@ -1395,12 +1481,13 @@ public sealed class ProviderAuthProbe
 
     private async Task<ProviderAuthStatus> MaybeRealRequestAsync(
         string cliBinary, ProviderAuthStatus status, bool statusUnauthorized, long runEvidenceVersion,
-        CancellationToken ct)
+        CancellationToken ct, bool recoveryFromSignInFailure = false)
     {
         ProviderAuthLauncher? launcher;
         ProviderStatusIncidentAdapter? incidents;
         Func<ProviderComparisonQuery, CancellationToken, Task<ProviderComparisonSnapshot>>? comparisons;
         Func<string, CancellationToken, Task<ProviderCanaryPermitDto>>? canaryPermit;
+        Func<string, CancellationToken, Task<LiveProbeAdmissionDto>>? liveProbeAdmission;
         string hostId;
         lock (_sync)
         {
@@ -1408,17 +1495,18 @@ public sealed class ProviderAuthProbe
             incidents = _incidentAdapter;
             comparisons = _comparisonAdapter;
             canaryPermit = _canaryPermit;
+            liveProbeAdmission = _liveProbeAdmission;
             hostId = _hostId;
         }
         if (launcher is null || status.Status == Limited
-            || status.Outcome == ProviderProbeOutcome.CredentialInvalid) return status;
+            || status.Outcome == ProviderProbeOutcome.CredentialInvalid && !recoveryFromSignInFailure) return status;
         var provider = RunnerCapabilityProbe.Provider(cliBinary);
         // AGT-3948: any outcome other than a proven success needs a real
         // request to clear it. A status command only proves the login, so
         // before this a degraded or indeterminate binding waited for a canary
         // permit and then for the daily budget, and only a restart cleared it.
-        var recovery = status.Outcome != ProviderProbeOutcome.Healthy
-            && status.Status is Ready or Degraded;
+        var recovery = recoveryFromSignInFailure || (status.Outcome != ProviderProbeOutcome.Healthy
+            && status.Status is Ready or Degraded);
         var now = _clock();
         RealRequestPacing? pacing;
         lock (_sync)
@@ -1474,6 +1562,30 @@ public sealed class ProviderAuthProbe
                 return expired;
             }
             _lastRealAttempts[cliBinary] = now;
+        }
+        if (liveProbeAdmission is not null)
+        {
+            LiveProbeAdmissionDto admission;
+            try { admission = await liveProbeAdmission(provider, ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception exception)
+            {
+                admission = new(false, null, "admission-unavailable:" + exception.GetType().Name);
+            }
+            if (!admission.Allowed)
+            {
+                Action<string>? refusedLog;
+                lock (_sync)
+                {
+                    refusedLog = _diagnosticLog;
+                    // The request was not made, so it does not spend the local daily budget.
+                    if (charged && _realBudgets.TryGetValue(provider, out var unused) && unused.Used > 0)
+                        _realBudgets[provider] = (unused.Window, unused.Used - 1);
+                }
+                refusedLog?.Invoke($"provider-auth live probe not admitted provider={provider} "
+                    + $"reason={admission.Reason} meter={admission.MeterLabel ?? "none"}");
+                return status;
+            }
         }
         // One deadline spans the real request, the incident lookup and the
         // comparison wait, so a probe holds this provider's single flight for
@@ -1557,11 +1669,17 @@ public sealed class ProviderAuthProbe
         else if (pacing is not null)
             log?.Invoke($"provider-auth recovery request succeeded provider={provider} "
                 + $"failedRequests={pacing.Failures}");
-        var updated = status with
+        var signInExpired = provider == "claude" && decision.Detail == ProviderAccessClassifier.ClaudeSignInExpiredDetail;
+        var updated = recoveryFromSignInFailure && decision.Outcome != ProviderProbeOutcome.Healthy && !signInExpired
+            ? status
+            : status with
         {
+            Status = signInExpired ? Unavailable : recoveryFromSignInFailure ? Ready : status.Status,
+            ObservedAt = signInExpired || recoveryFromSignInFailure ? _clock() : status.ObservedAt,
+            ProbeDegraded = recoveryFromSignInFailure ? false : status.ProbeDegraded,
             Outcome = decision.Outcome,
             Detail = decision.Detail,
-            Signal = decision.Outcome switch
+            Signal = signInExpired ? ProviderAccessClassifier.SignInExpiredSignal : decision.Outcome switch
             {
                 ProviderProbeOutcome.CredentialInvalid => "credential_invalid",
                 ProviderProbeOutcome.ProviderIncident => "provider_incident",
@@ -1664,6 +1782,10 @@ public sealed class ProviderAuthProbe
             ExpiryProvenance = source.ExpiryProvenance,
         };
 
+        if (source.SignInKind == ProviderCredentialMonitor.InteractiveClaudeFile)
+            return WithSource(new ProviderAuthObservation(ProviderAuthObservationKind.CredentialInvalid,
+                ProviderAccessClassifier.InteractiveClaudeUnsupported, ProviderAccessClassifier.InteractiveSignInUnsupportedSignal));
+
         var arguments = AuthStatusArguments(provider);
         if (arguments is null)
             return WithSource(Indeterminate(
@@ -1689,7 +1811,11 @@ public sealed class ProviderAuthProbe
                 + Excerpt($"{exception.GetType().Name}: {exception.Message}")));
         }
 
-        var observation = Interpret(command, result);
+        var observation = provider == "claude" && !LooksLikeAgentStreamOutput(result.StdOut)
+            && ProviderAccessClassifier.IsClaudeSignInExpired(result.ExitCode, result.StdOut, result.StdErr, statusProbe: true)
+            ? new ProviderAuthObservation(ProviderAuthObservationKind.CredentialInvalid,
+                ProviderAccessClassifier.ClaudeSignInExpiredDetail, ProviderAccessClassifier.SignInExpiredSignal)
+            : Interpret(command, result);
         var freshness = source;
         // Only a verified login expiry drives the warning; a native
         // access-token hint is refreshed by the CLI and is not login expiry.
@@ -1796,6 +1922,7 @@ public sealed class ProviderAuthProbe
             lock (_sync)
             {
                 if (_observed.TryGetValue(cliBinary, out var last)
+                    && last.Status.Signal is not (ProviderAccessClassifier.SignInExpiredSignal or ProviderAccessClassifier.InteractiveSignInUnsupportedSignal)
                     && (last.Status.CredentialGeneration is null
                         || last.Status.CredentialGeneration == credentialGeneration))
                 {
@@ -1839,7 +1966,18 @@ public sealed class ProviderAuthProbe
             result.StdOut,
             result.StdErr,
             observedAt: _clock());
-        ProviderAuthObservation? observation = evidence.Kind switch
+        var expired = RunnerCapabilityProbe.Provider(cliBinary) == "claude"
+            && ProviderAccessClassifier.IsClaudeSignInExpired(result.ExitCode, result.StdOut, result.StdErr);
+        var source = expired ? _credentialFreshness(cliBinary) : null;
+        ProviderAuthObservation? observation = expired
+            ? new(ProviderAuthObservationKind.CredentialInvalid,
+                source?.SignInKind == ProviderCredentialMonitor.InteractiveClaudeFile
+                    ? ProviderAccessClassifier.InteractiveClaudeUnsupported : ProviderAccessClassifier.ClaudeSignInExpiredDetail,
+                source?.SignInKind == ProviderCredentialMonitor.InteractiveClaudeFile
+                    ? ProviderAccessClassifier.InteractiveSignInUnsupportedSignal : ProviderAccessClassifier.SignInExpiredSignal,
+                EffectiveSource: source!.EffectiveSource, CredentialGeneration: source.CredentialGeneration,
+                NativeFileShadowed: source.NativeFileShadowed)
+            : evidence.Kind switch
         {
             ProviderAccessEvidenceKind.AuthenticationFailure => new ProviderAuthObservation(
                 ProviderAuthObservationKind.Unauthorized,
@@ -1866,6 +2004,8 @@ public sealed class ProviderAuthProbe
         lock (_sync)
         {
             _observed.TryGetValue(cliBinary, out previous);
+            if (!expired && previous?.Status.Signal is (ProviderAccessClassifier.SignInExpiredSignal or ProviderAccessClassifier.InteractiveSignInUnsupportedSignal))
+                return Annotate(cliBinary, previous.Status);
             // Earlier requests can still be running when the provider refuses a new
             // launch at the usage window. Keep the counter-evidence rule for ambiguous limits.
             var windowRefused = usageRetry.HasValue
@@ -1945,6 +2085,11 @@ public sealed class ProviderAuthProbe
         DateTimeOffset observedAt,
         TimeSpan unknownLimitTtl)
     {
+        if (observation.Kind == ProviderAuthObservationKind.CredentialInvalid)
+            return new ProviderAuthCacheEntry(new ProviderAuthStatus(
+                Unavailable, observation.Detail, observedAt, Signal: observation.Signal,
+                EffectiveSource: observation.EffectiveSource, CredentialGeneration: observation.CredentialGeneration,
+                NativeFileShadowed: observation.NativeFileShadowed, Outcome: ProviderProbeOutcome.CredentialInvalid), 0);
         if (observation.Kind == ProviderAuthObservationKind.Authenticated)
         {
             if (previous?.Status.Status == Limited
@@ -1980,6 +2125,7 @@ public sealed class ProviderAuthProbe
                         ? previous.Status.LastRealSuccessAt : null,
                     Outcome: previous?.Status.EffectiveSource == observation.EffectiveSource
                         && previous.Status.CredentialGeneration == observation.CredentialGeneration
+                        && previous.Status.Signal is not (ProviderAccessClassifier.SignInExpiredSignal or ProviderAccessClassifier.InteractiveSignInUnsupportedSignal)
                         ? previous.Status.Outcome : ProviderProbeOutcome.Indeterminate),
                 0, observedAt);
         }
@@ -2215,6 +2361,7 @@ internal enum ProviderAuthObservationKind
     Transient,
     Indeterminate,
     Unauthorized,
+    CredentialInvalid,
     BinaryMissing,
 }
 

@@ -3,6 +3,8 @@ import * as path from 'path';
 import { mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { contrastRatio } from '../helpers/contrast';
 import { sampleColours } from '../helpers/theme';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
+import { openPaneTab } from '../helpers/task-panes';
 
 /**
  * Escalation summary panel — collapsible + compact (AGT-2060, round 2 on AGT-2019).
@@ -298,6 +300,7 @@ async function installRoutes(page: Page, state: string, emptyContext = false, re
   // Catch-all first (lowest priority); specific routes registered later win.
   await page.route('**/api/**', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }).catch(() => undefined));
+  await stubMockedStudioSession(page);
 
   // Shell boot dependencies.
   await page.route('**/api/v1/studio/auth/status', (route) =>
@@ -450,9 +453,8 @@ test.describe('Escalation summary panel — collapsible + compact', () => {
     await expect(panel.getByTestId('escalation-action-reissue-escalated')).toHaveCount(0);
     await expect(page.getByTestId('triage-action-reissue-escalated')).toHaveCount(0);
     mkdirSync(SHOTS_DIR, { recursive: true });
-    // The studio shell renders the task header toolbar in the tab row; the
-    // standalone detail header shows it otherwise.
-    const header = page.locator('.studio-tab-actions:visible, app-detail-header header.detail__header:visible').first();
+    // The task header carries the lane's actions.
+    const header = page.getByTestId('task-header');
     await expect(header.getByRole('button', { name: 'Continue (reissue)' })).toHaveCount(0);
     const remedy = panel.getByTestId('server-checkout-remedy');
     const capture = async (suffix: string) => {
@@ -689,6 +691,8 @@ test.describe('Escalation summary panel — collapsible + compact', () => {
     await page.getByTestId('escalation-confirm-submit').click();
     await expect(page.getByText(/Reissuing .* to Ready/)).toBeVisible();
     await expect(page.getByTestId('studio-lane-select')).toHaveValue('5e-escalated');
+    // The card's lane reads in the Brief pane's Overview (AGT-5021).
+    await openPaneTab(page, 'overview');
     await expect(page.getByTestId('overview-title-lane')).toContainText('Escalated');
     await page.setViewportSize({ width: 1024, height: 800 });
     for (const theme of ['light', 'dark'] as const) {
@@ -698,7 +702,7 @@ test.describe('Escalation summary panel — collapsible + compact', () => {
       await saveShot(testInfo, name, shot);
       writeFileSync(path.join(SHOTS_DIR, name), shot);
     }
-    await page.getByTestId('studio-tab-board:__all__').click();
+    await page.getByTestId('studio-nav-taskboard').click();
     await expect(page.getByText(/Reissuing .* to Ready/)).toBeVisible();
     await expect(page.getByText(/Requeued .* to Ready/)).toHaveCount(0);
     await expect(page.getByTestId('task-card').filter({ hasText: 'Result-Templates Teil 2' })).toHaveClass(/task-card--5e-escalated/);
@@ -707,6 +711,7 @@ test.describe('Escalation summary panel — collapsible + compact', () => {
     await expect(page.getByTestId('task-card').filter({ hasText: 'Result-Templates Teil 2' })).toHaveClass(/task-card--2-ready/);
     await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
     await expect(page.getByTestId('studio-lane-select')).toHaveValue('2-ready');
+    await openPaneTab(page, 'overview');
     await expect(page.getByTestId('overview-title-lane')).toContainText('Ready');
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);

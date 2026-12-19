@@ -72,7 +72,7 @@ public sealed class IntegrationRecoveryCompletionTests : IDisposable
         using var http = factory.CreateClient();
         using var client = new Runner::AgentRunner.TaskServerClient(http, runnerId);
         await client.RegisterAsync(project, "service", default);
-        var lease = (await client.AcquireLeaseAsync(new Runner::AgentRunner.RunLeaseAcquireRequest(
+        var lease = (await client.AcquireLeaseAsync(new AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseAcquireRequest(
             card, runnerId, project, "host", 42, "codex"), default)).Lease!;
         // Startup recovery must not see an orphan Progress card. Start its
         // lane only after the real lease exists and unrelated workers are off.
@@ -94,7 +94,7 @@ public sealed class IntegrationRecoveryCompletionTests : IDisposable
             Assert.False(ContinuationBaseStore.SaveAttemptResult(folder,
                 new ContinuationBaseRecord(resultRef, resultSha, "mechanical-fallback", lease.AttemptId!, DateTime.UnixEpoch)));
         }
-        var request = new Runner::AgentRunner.RemoteRunCompletionRequest(
+        var request = new AgentStudio.TaskServer.Contracts.RunnerWire.RemoteRunCompletionRequest(
             card, lease.LeaseId, lease.FencingToken, runnerId, outcome, ResultSha: resultSha,
             AttemptChainId: lease.LeaseId, Repository: "https://example.invalid/recovery.git",
             AttemptId: lease.AttemptId, AuthorityEpoch: lease.AuthorityEpoch, IdempotencyKey: "recovery-completion",

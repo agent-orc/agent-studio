@@ -2,6 +2,7 @@ using AgentStudio.CliHosting.RuntimeAssets;
 using AgentRunner;
 using AgentStudio.CliHosting;
 using System.Runtime.InteropServices;
+using System.Diagnostics;
 
 if (RuntimeAssetProbe.TryRun(args, typeof(Program).Assembly, out var runtimeAssetProbeExit))
     return runtimeAssetProbeExit;
@@ -17,6 +18,12 @@ if (args is ["--version"])
 {
     Console.WriteLine($"agent-host {RunnerReleaseIdentity.Current}");
     return 0;
+}
+
+if (args is ["provider-access-token", var providerSocket])
+{
+    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+    return await ProviderFederationHost.RunHelperAsync(providerSocket, Console.Out, deadline.Token);
 }
 
 // The help argument makes an older binary exit safely if a unit is rolled
@@ -105,15 +112,6 @@ if (args is ["work-container", ..])
 // AGT-3231: render, apply and verify the zone network policy on this host.
 if (args is ["zone-policy", ..])
     return await ZonePolicyCommand.RunAsync(args[1..], Console.Out, Console.Error, CancellationToken.None);
-
-// The scheduled runs below parse their own options. They share the host's App tokens
-// when their unit names its state directory, and read the folder of RUNNER_ROLE
-// (coding, the default role, when unset).
-if (Environment.GetEnvironmentVariable("RUNNER_STATE_DIR") is { Length: > 0 } scheduledStateDir)
-    RepositoryCredentialRouting.Configure(scheduledStateDir,
-        Environment.GetEnvironmentVariable("RUNNER_ROLE") is { Length: > 0 } scheduledRole
-            ? scheduledRole.Trim().ToLowerInvariant()
-            : "coding");
 
 // AGT-3074: scheduled release-category coverage run, started by agent-coverage-run.timer.
 if (args is ["coverage-run", ..])
@@ -205,8 +203,43 @@ if (args is ["--repository-admin"])
     }
 }
 
+// AGT-5033: a coding or review role on k3s runs as a pod. The daemon enrolls
+// as one of its role's slot identities; the readiness probe (pod-ready) and
+// the preStop hook (pod-drain) find that slot by pod name.
+var podSettings = args is ["--poll"] or ["pod-ready"] or ["pod-drain", ..]
+    ? RunnerPodSettings.FromEnvironment(Environment.GetEnvironmentVariable)
+    : null;
+if (args is ["pod-ready"] or ["pod-drain", ..])
+{
+    if (podSettings is null)
+    {
+        Log($"{args[0]} runs only in a runner pod ({RunnerPodSettings.ReleaseImageVariable} is not set).");
+        return 2;
+    }
+    var ownedSlot = RunnerPodSlots.FindOwned(podSettings);
+    if (args is ["pod-ready"])
+        return RunnerPodRelease.ReadyExitCode(podSettings, ownedSlot, Log);
+    if (ownedSlot is null || !RunnerPodRelease.OpenedAdmission(podSettings, ownedSlot))
+    {
+        // Its daemon never started, so no acknowledgement would ever come.
+        Log("pod-drain: this pod never opened claim admission, so it has no attempts to settle");
+        return 0;
+    }
+    foreach (var (key, value) in ownedSlot.Environment())
+        Environment.SetEnvironmentVariable(key, value);
+    var (drainOptions, _, _, _) = RunnerOptions.Parse(args[1..]);
+    return await RunnerPodRelease.DrainAsync(drainOptions, Log, CancellationToken.None);
+}
+using var podSlot = podSettings is null
+    ? null
+    : await RunnerPodSlots.AcquireAsync(podSettings, Log, CancellationToken.None);
+if (podSlot is not null)
+{
+    foreach (var (key, value) in podSlot.Environment())
+        Environment.SetEnvironmentVariable(key, value);
+}
+
 var (options, taskKey, once, help) = RunnerOptions.Parse(args);
-RepositoryCredentialRouting.Configure(options.StateDir, options.Role);
 
 void Log(string message) => Console.Error.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] [agent-host] {message}");
 
@@ -228,6 +261,7 @@ var authProbeContexts = new ProviderAuthProbeContexts(
     provider => TaskCleanContextStore.Acquire(provider, ProviderAuthProbe.CleanContextIdentity, runnerManaged: true),
     Log);
 using var client = new TaskServerClient(options);
+using var shutdown = new CancellationTokenSource();
 
 ProviderAuthProbe.Shared.UseLauncher(
     async (fileName, arguments, ct) =>
@@ -247,7 +281,8 @@ ProviderAuthProbe.Shared.UseLauncher(
             environment: environment,
             ct: ct);
     },
-    Log);
+    Log,
+    shutdown.Token);
 
 // A real request uses the same configured CLI selection and CAR execution
 // route as coding work, read-only and in the probe's protected clean context
@@ -303,6 +338,7 @@ ProviderAuthProbe.Shared.UseRealRequest(
     client.ReadProviderComparisonAsync,
     options.Hostname);
 ProviderAuthProbe.Shared.UseCanaryPermit(client.ReserveProviderCanaryAsync);
+ProviderAuthProbe.Shared.UseLiveProbeAdmission(client.AdmitLiveProbeAsync);
 
 // An operator-supplied generation labels an environment login. Otherwise the
 // daemon session is the fallback identity; completed device logins invalidate
@@ -321,8 +357,12 @@ string? ModelProbeCredentialGeneration(string provider)
 RunnerModelAcceptanceProbe.Shared.Configure(
     (provider, model, ct) => ModelAcceptanceProbeProcess.RunAsync(options, authProbeContexts, provider, model, ct),
     ModelProbeCredentialGeneration,
-    quotaRefused: (provider, result, retry) => ProviderAuthProbe.Shared.RecordProcessResult(
-        provider == "codex" ? options.CodexCliBin : options.ClaudeCliBin, result, usageRetry: retry),
+    quotaRefused: (provider, result, retry) =>
+    {
+        if (provider is "claude" or "codex")
+            ProviderAuthProbe.Shared.RecordProcessResult(
+                provider == "codex" ? options.CodexCliBin : options.ClaudeCliBin, result, usageRetry: retry);
+    },
     timeout: TimeSpan.FromSeconds(options.ModelAcceptanceProbeTimeoutSeconds));
 
 if (help)
@@ -333,13 +373,15 @@ if (help)
 
 var daemonMode = taskKey is null || !once;
 Log($"agent-host starting: server={options.ServerUrl} role={options.Role} engine=car mode={(daemonMode ? "daemon" : "one-shot")} task={taskKey ?? "(assigned projects)"}");
-using var shutdown = new CancellationTokenSource();
+var codingDaemon = !options.HealthCheckOnly && daemonMode && options.Role == "coding";
+long shutdownStarted = 0;
 Console.CancelKeyPress += (_, e) =>
 {
     e.Cancel = true;
     Log(daemonMode
         ? "shutdown requested (Ctrl+C); draining daemon without stopping detached jobs..."
         : "shutdown requested (Ctrl+C); cancelling one-shot run...");
+    Interlocked.CompareExchange(ref shutdownStarted, Stopwatch.GetTimestamp(), 0);
     shutdown.Cancel();
 };
 using var sigterm = !OperatingSystem.IsWindows()
@@ -356,6 +398,7 @@ using var sigterm = !OperatingSystem.IsWindows()
                 Log($"{busy.Busy} review slot(s) are busy at shutdown "
                     + $"({string.Join(", ", busy.BusyAttemptIds)}). {ReviewDrainGuard.DrainHint}");
         }
+        Interlocked.CompareExchange(ref shutdownStarted, Stopwatch.GetTimestamp(), 0);
         shutdown.Cancel();
     })
     : null;
@@ -415,7 +458,7 @@ try
             Timeout = TimeSpan.FromSeconds(options.ServerRequestTimeoutSeconds),
         };
         studio.DefaultRequestHeaders.TryAddWithoutValidation("X-Principal-Consumer-Id", options.RunnerId);
-        if (!string.IsNullOrWhiteSpace(options.AuthToken) && string.IsNullOrWhiteSpace(options.AuthTokenFile))
+        if (options.HostCertificateFile is null && !string.IsNullOrWhiteSpace(options.AuthToken) && string.IsNullOrWhiteSpace(options.AuthTokenFile))
             studio.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", options.AuthToken);
         await AgentRunner.RunTargets.RunTargetDaemon.Create(runTarget, studio, Log).RunAsync(shutdown.Token);
         Log("run-target daemon stopped");
@@ -423,7 +466,27 @@ try
     }
     if (daemonMode && options.Role is ("coding" or "review"))
         ModelAcceptanceProbeProcess.SweepAbandoned(options.Role, Log);
-    await client.EnsureCompatibleAsync(shutdown.Token);
+    if (podSlot is not null)
+    {
+        if (options.Role is not ("coding" or "review"))
+        {
+            Log($"runner pods carry the coding or review role, not {options.Role}");
+            return 2;
+        }
+        // Claim admission stays closed until the pod acknowledges the exact
+        // release: no daemon, and so no claim, starts before this returns 0.
+        var acknowledged = await RunnerPodRelease.AcknowledgeAsync(podSettings!, podSlot, client,
+            RunnerReleaseIdentity.CurrentIdentity, RunnerPodRelease.RunnerVersion, Log, shutdown.Token);
+        if (acknowledged != 0) return acknowledged;
+    }
+    else
+    {
+        await client.EnsureCompatibleAsync(shutdown.Token);
+    }
+    options.EnrolledRepositoryIdentity = client.UsesEnrolledRepositoryIdentity;
+    RepositoryCredentialRouting.Configure(options.StateDir, options.Role, options.EnrolledRepositoryIdentity);
+    if (options.Role == "review" && !options.EnrolledRepositoryIdentity)
+        _ = ReviewRepositoryCredentials.Load(options.ReviewGitCredentialsFile);
     // The host polls for device-login commands independently of task slots.
     // Only coding and review service identities own provider CLI homes.
     var deviceLoginPoll = daemonMode && options.Role is ("coding" or "review")
@@ -442,10 +505,8 @@ try
     }
     // The role's token files belong to this process alone: a second process with
     // the same role on this state folder would replace them (1 November 2026).
-    using var repositoryCredentialOwnership = daemonMode
-        ? RepositoryCredentialOwnership.Claim(options.StateDir, options.Role, options.RunnerId)
-        : null;
-    if (daemonMode)
+    using var repositoryCredentialOwnership = ClaimRepositoryCredentials();
+    if (repositoryCredentialOwnership is not null)
     {
         var repositoryCredentials = new RepositoryCredentialSync(options, client, Log);
         RepositoryCredentialRouting.Attach(repositoryCredentials);
@@ -457,7 +518,7 @@ try
         {
             Log("repository-credentials first sync timed out; the background sync keeps trying");
         }
-        _ = repositoryCredentials.PollAsync(shutdown.Token);
+        if (daemonMode) _ = repositoryCredentials.PollAsync(shutdown.Token);
     }
     if (options.Role == "post")
     {
@@ -495,20 +556,39 @@ try
             throw new ArgumentException("Remote Review Executor runs as a polling service and does not accept coding task keys.");
         await new RemoteReviewDaemon(options, client, Log).RunAsync(shutdown.Token);
         Log("review daemon stopped");
+        podSlot?.ReleaseIfSettled(options.Role, Log);
         return 0;
     }
     if (daemonMode)
     {
         await new RemoteRunnerDaemon(options, client, Log).RunAsync(shutdown.Token);
-        Log("daemon stopped");
+        if (codingDaemon) LogCodingDaemonStopped();
+        else Log("daemon stopped");
+        podSlot?.ReleaseIfSettled(options.Role, Log);
         return 0;
     }
 
     var exitCode = await new RemoteTaskRunner(options, client, Log).RunAsync(taskKey!, shutdown.Token);
     Log($"done, exit code {exitCode}");
     return exitCode;
+
+    RepositoryCredentialOwnership? ClaimRepositoryCredentials()
+    {
+        if (options.Role == "post" || !daemonMode && !options.EnrolledRepositoryIdentity) return null;
+        try { return RepositoryCredentialOwnership.Claim(options.StateDir, options.Role, options.RunnerId); }
+        catch (RepositoryCredentialCollisionException) when (!daemonMode)
+        {
+            // A daemon owns renewal. A one-shot run can read the same role store.
+            return null;
+        }
+    }
 }
 
+catch (OperationCanceledException) when (codingDaemon && shutdown.IsCancellationRequested)
+{
+    LogCodingDaemonStopped();
+    return 0;
+}
 catch (OperationCanceledException)
 {
     Log("cancelled");
@@ -535,6 +615,12 @@ catch (Exception ex)
     return 1;
 }
 
+void LogCodingDaemonStopped()
+{
+    var started = Interlocked.Read(ref shutdownStarted);
+    Log(started == 0 ? "daemon stopped" : $"coding daemon shutdown complete elapsedMs={Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0}");
+}
+
 static FileStream AcquireHostAdapterLock(RunnerOptions options)
 {
     Directory.CreateDirectory(options.StateDir);
@@ -556,6 +642,8 @@ static void PrintUsage()
           agent-host --health-check [--server <url>]
           agent-host --drain --role review [--drain-timeout-seconds <n>]
           agent-host --restart-guard --role review [--hold-admission] [--force]
+          agent-host pod-ready
+          agent-host pod-drain [--drain-timeout-seconds <n>]
 
         Most configuration comes from environment variables (see the runbook,
         docs/operations/setup/linux-runner-host.md). Command-line flags override:
@@ -571,6 +659,14 @@ static void PrintUsage()
           --hold-admission        Keep an accepted restart guard closed until
                                   the replacement helper stops the old daemon.
           --force                 Let --restart-guard pass on busy slots.
+          pod-ready               Readiness probe of a runner pod on k3s: 0 once
+                                  the pod holds a slot and acknowledged the
+                                  release of its image annotation, 1 otherwise.
+          pod-drain               preStop hook of a runner pod: stop claiming,
+                                  let the running attempts settle under their
+                                  leases (0 settled, 3 timed out). Pod mode is
+                                  on when RUNNER_POD_RELEASE_IMAGE is set
+                                  (docs/operations/agt-dev/install.md).
           --drain-timeout-seconds <n>
                                   Drain wait bound     (RUNNER_DRAIN_TIMEOUT_SECONDS, default 3600)
           --review-release-drain 1
@@ -599,6 +695,8 @@ static void PrintUsage()
           --claude-cli <bin>      Claude card binary           (RUNNER_CLAUDE_CLI_BIN)
           --codex-cli <bin>       Codex card/chat binary       (RUNNER_CODEX_CLI_BIN)
           --auth-token-file <p>   Protected credential file  (RUNNER_AUTH_TOKEN_FILE)
+          --host-certificate-file <p>
+                                  Private host identity PEM (RUNNER_HOST_CERTIFICATE_FILE)
           --tls-certificate-sha256 <hex>
                                   Private-CA/rehearsal certificate pin
                                                             (RUNNER_TLS_CERTIFICATE_SHA256)

@@ -6,6 +6,8 @@
   "summary": "Route-counted ownership for the Angular Studio, its local connector and the remote Task Server (B1, decided 7 September 2026). The AGT-3017 extension classifies 36 Git, checkout and repository routes plus 41 repository-document routes. It proposes immutable SHA-keyed diff objects computed on the runner host and served by the Task Server, retires the blocked manual commit routes, and moves branch maintenance to a runner-host request. Following the operator steer of 5 October, it makes hand interventions an explicit, leased and attributed attempt in a central container on the runner host, with VS Code attached over Remote-SSH. Under that option the Windows dev seat keeps no Git route. Decisions D1 to D8 are pending, each with a recommended working option.",
   "entrypoint": "index.html",
   "status": "decision-pending",
+  "kind": "plan",
+  "state": "proposed",
   "phase": "decision-ready",
   "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [

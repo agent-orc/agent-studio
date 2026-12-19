@@ -37,6 +37,9 @@ public sealed record BatchTriageOperation(string Operation, string Reason, strin
 /// </summary>
 public static class BatchTriagePolicy
 {
+    internal static bool IncludesMember(string? status, bool inOpenFlight)
+        => inOpenFlight || status is "pending" or "in-batch" or "pre-check-red";
+
     public static bool IsOpen(BatchTriageFlightFacts flight, IReadOnlyCollection<BatchTriageFlightFacts> all)
         => flight.Phase switch
         {

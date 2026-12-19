@@ -3,6 +3,9 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 compose_file="$repo_root/deploy/compose/monolith/compose.yaml"
+smoke_ports="$(node "$repo_root/scripts/find-free-port.mjs" --count 2)"
+node_image="$(sed -n 's/^ *image: \(node:[^ ]*\)$/\1/p' "$compose_file")"
+[[ "$node_image" =~ @sha256:[a-f0-9]{64}$ ]]
 smoke_root="$(mktemp -d)"
 export MONOLITH_API_IMAGE="${SMOKE_API_IMAGE:-agent-studio-monolith-smoke:local}"
 export MONOLITH_VERSION="$(tr -d '\r\n' < "$repo_root/VERSION")"
@@ -19,9 +22,8 @@ export MONOLITH_GEMINI_AUTH_DIR="$smoke_root/gemini"
 export MONOLITH_REMOTE_GATE_SSH_HOST=gate-worker
 export MONOLITH_REMOTE_GATE_WORKER_PATH=/opt/agent-studio/gate-worker/OrchestratorApi.dll
 export MONOLITH_STUDIO_DIST_DIR="$smoke_root/studio"
-readarray -t smoke_ports < <(python3 -c 'import socket; a=socket.socket(); b=socket.socket(); a.bind(("127.0.0.1", 0)); b.bind(("127.0.0.1", 0)); print(a.getsockname()[1]); print(b.getsockname()[1])')
-export MONOLITH_API_PORT="${smoke_ports[0]}"
-export MONOLITH_STUDIO_PORT="${smoke_ports[1]}"
+read -r MONOLITH_API_PORT MONOLITH_STUDIO_PORT <<< "$smoke_ports"
+export MONOLITH_API_PORT MONOLITH_STUDIO_PORT
 export COMPOSE_PROJECT_NAME="monolith-smoke-$$"
 
 finish() {
@@ -31,8 +33,8 @@ finish() {
     docker compose -f "$compose_file" logs --tail 200 > "$JOB_RESULTS_DIR/monolith-smoke.log" 2>&1 || true
   fi
   docker compose -f "$compose_file" down --remove-orphans >/dev/null 2>&1 || true
-  if docker image inspect node:22.16.0-alpine >/dev/null 2>&1; then
-    docker run --rm --user 0 -v "$smoke_root:/fixtures" --entrypoint chown node:22.16.0-alpine -R "$(id -u):$(id -g)" /fixtures >/dev/null 2>&1 || true
+  if docker image inspect "$node_image" >/dev/null 2>&1; then
+    docker run --rm --user 0 -v "$smoke_root:/fixtures" --entrypoint chown "$node_image" -R "$(id -u):$(id -g)" /fixtures >/dev/null 2>&1 || true
   fi
   rm -rf "$smoke_root" || true
   exit "$result"
@@ -71,7 +73,7 @@ chmod -R a+rwX "$MONOLITH_WORKSPACE_DIR" "$MONOLITH_PROJECT_CHECKOUT" "$MONOLITH
 chmod -R a+rX "$MONOLITH_SSH_DIR" "$MONOLITH_STUDIO_DIST_DIR"
 chmod 700 "$MONOLITH_SSH_DIR"
 chmod 600 "$MONOLITH_SSH_DIR/config" "$MONOLITH_SSH_DIR/id_ed25519"
-docker run --rm --user 0 -v "$smoke_root:/fixtures" --entrypoint chown node:22.16.0-alpine -R 10001:10001 /fixtures/ssh /fixtures/claude /fixtures/codex /fixtures/gemini
+docker run --rm --user 0 -v "$smoke_root:/fixtures" --entrypoint chown "$node_image" -R 10001:10001 /fixtures/ssh /fixtures/claude /fixtures/codex /fixtures/gemini
 
 if [ -z "${SMOKE_API_IMAGE:-}" ]; then
   docker compose -f "$compose_file" build orchestrator-api
@@ -80,7 +82,7 @@ docker compose -f "$compose_file" up -d --no-build
 docker compose -f "$compose_file" exec -T orchestrator-api sh -c 'test "$(getent passwd 10001 | cut -d: -f6)" = /data/home && ssh -G github.com | grep -q "^userknownhostsfile /data/home/.ssh/known_hosts$" && command -v claude && command -v codex && command -v gemini' >/dev/null
 docker compose -f "$compose_file" exec -T orchestrator-api sh -c 'for provider in claude codex gemini; do test -f "/data/home/.$provider/smoke-marker" && test -w "/data/home/.$provider" && ! touch "/run/cli-auth/$provider/smoke-marker"; done' >/dev/null 2>&1
 docker compose -f "$compose_file" exec -T orchestrator-api sh -c 'printf "refreshed\n" > /data/home/.codex/smoke-marker'
-docker run --rm --user 10001:10001 -v "$MONOLITH_CODEX_AUTH_DIR:/seed" --entrypoint sh node:22.16.0-alpine -c 'printf "new seed\n" > /seed/smoke-marker'
+docker run --rm --user 10001:10001 -v "$MONOLITH_CODEX_AUTH_DIR:/seed" --entrypoint sh "$node_image" -c 'printf "new seed\n" > /seed/smoke-marker'
 docker compose -f "$compose_file" restart orchestrator-api >/dev/null
 docker compose -f "$compose_file" exec -T orchestrator-api sh -c 'test "$(cat /data/home/.codex/smoke-marker)" = refreshed'
 docker compose -f "$compose_file" stop orchestrator-api >/dev/null

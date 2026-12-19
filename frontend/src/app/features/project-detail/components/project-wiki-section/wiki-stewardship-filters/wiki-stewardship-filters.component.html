@@ -1,0 +1,45 @@
+<div class="wiki-filters" data-testid="project-wiki-stewardship-filters">
+  <label class="wiki-filters__field">
+    <span>Kind</span>
+    <select data-testid="project-wiki-filter-kind"
+            [value]="filter().kind"
+            (change)="set('kind', $any($event.target).value)">
+      <option value="all">All kinds</option>
+      @for (option of options().kinds; track option.value) {
+        <option [value]="option.value">{{ option.label }} ({{ option.count }})</option>
+      }
+    </select>
+  </label>
+  <label class="wiki-filters__field">
+    <span>Owner</span>
+    <select data-testid="project-wiki-filter-owner"
+            [value]="filter().owner"
+            (change)="set('owner', $any($event.target).value)">
+      <option value="all">All owners</option>
+      @for (option of options().owners; track option.value) {
+        <option [value]="option.value">{{ option.label }} ({{ option.count }})</option>
+      }
+    </select>
+  </label>
+  <label class="wiki-filters__field">
+    <span>Product state</span>
+    <select data-testid="project-wiki-filter-product-state"
+            [value]="filter().state"
+            (change)="setState($any($event.target).value)">
+      <option value="all">All states</option>
+      @for (option of options().states; track option.value) {
+        <option [value]="option.value">{{ option.label }} ({{ option.count }})</option>
+      }
+    </select>
+  </label>
+  @if (active()) {
+    <button class="wiki-filters__clear"
+            type="button"
+            data-testid="project-wiki-filter-clear"
+            cacTooltip="Clear kind, owner and product state filters"
+            aria-label="Clear kind, owner and product state filters"
+            (click)="clear()">
+      <app-studio-icon name="close" [size]="12"></app-studio-icon>
+    </button>
+  }
+</div>

@@ -1,3 +1,4 @@
+using AgentStudio.Reports;
 using Microsoft.Extensions.Logging.Abstractions;
 
 using Xunit;
@@ -60,7 +61,7 @@ public class CodePatternDriftLiveReportTests
         // SeverityIfBad in DefaultRules.
         var blockers = report.Findings.Where(f =>
             f.DriftSites > 0 &&
-            (f.OverallSeverity == DriftSeverity.High || f.OverallSeverity == DriftSeverity.Critical)).ToList();
+            (f.OverallSeverity == ReportSeverity.High || f.OverallSeverity == ReportSeverity.Critical)).ToList();
         Assert.True(blockers.Count == 0,
             $"{blockers.Count} blocker-severity drift finding(s); see test output for the list");
     }

@@ -1,6 +1,6 @@
 # Audit — Tab Bars
 
-Tab-strip surfaces in `frontend/src/app/`. Canonical: [`<app-pane-tabs>`](../../../../frontend/src/app/components/pane-tabs/pane-tabs.component.ts) (introduced in F38), with two variants:
+Tab-strip surfaces in `frontend/src/app/`. Canonical: [`<app-pane-tabs>`](../../../../frontend/projects/studio-ui/src/components/pane-tabs/pane-tabs.component.ts) (introduced in F38), with two variants:
 
 - `pane-tabs--header` — full-height tab strip projected into `<app-pane-header>`'s `tabs` slot. Active tab lifts into the body via a 2px accent bottom-border.
 - `pane-tabs--pill`: compact tabs inside a pane body. They keep `tablist` semantics and share the quiet track and raised thumb mixins with `<app-segmented-control>`.

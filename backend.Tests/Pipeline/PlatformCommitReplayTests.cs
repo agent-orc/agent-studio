@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using AgentStudio.State;
+using AgentStudio.Infrastructure.State;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -56,7 +56,7 @@ public sealed class PlatformCommitReplayTests : IDisposable
         var queue = Queue();
 
         var result = Mutations(queue).Execute(
-            "Project", _checkout, "workbench-tags-tracked", "chore(workbench): set tags for tracked",
+            "Project", _checkout, "fixture-managed-write", "chore: update tracked metadata",
             [Descriptor], () => WriteDescriptor("tagged"));
 
         Assert.True(result.Success, result.Error);
@@ -79,7 +79,7 @@ public sealed class PlatformCommitReplayTests : IDisposable
         var queue = Queue();
 
         var result = Mutations(queue).Execute(
-            "Project", _checkout, "workbench-tags-tracked", "chore(workbench): set tags for tracked",
+            "Project", _checkout, "fixture-managed-write", "chore: update tracked metadata",
             [Descriptor], () => WriteDescriptor("stale snapshot"));
 
         Assert.False(result.Success);
@@ -164,7 +164,7 @@ public sealed class PlatformCommitReplayTests : IDisposable
         File.WriteAllText(Path.Combine(_checkout, Descriptor), $"{{\n  \"id\": \"tracked\",\n  \"tags\": [\"{tag}\"]\n}}\n");
 
     private WorkspaceArtifactPushRequest Obligation(string sha) =>
-        new(_checkout, "workbench-tags-tracked", "develop", sha, "Project");
+        new(_checkout, "fixture-managed-write", "develop", sha, "Project");
 
     private string LocalTip() => RunGit(_checkout, "rev-parse", "refs/heads/develop").Trim();
 

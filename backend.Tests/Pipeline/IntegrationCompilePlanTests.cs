@@ -8,8 +8,86 @@ namespace AgentStudio.Tests;
 public sealed class IntegrationCompilePlanTests
 {
     [Theory]
+    [InlineData("backend/Features/Deploy/Instance/InstanceDeployWorker.cs", true)]
+    [InlineData("backend/Policies/task-policy.json", true)]
+    [InlineData("frontend/src/app/app.ts", false)]
+    public void Studio_integration_compile_selects_host_start_only_for_backend_code(string path, bool expected)
+    {
+        var root = RepositoryRoot.Find();
+        var declared = VerifyCommandPlanner.Plan(root, null);
+        var selected = IntegrationCompilePlan.TryPlan(root, Request(), declared, [path]);
+        Assert.NotNull(selected);
+        AssertHostStart(selected, expected);
+        if (expected)
+            Assert.Contains("--no-build", selected.Commands.Single(command => command.TestScope == HostStartGateCheck.Scope).Command);
+    }
+
+    [Theory]
+    [InlineData(TestExecutionLevels.CompileOnly)]
+    [InlineData(TestExecutionLevels.BuildOnly)]
+    [InlineData(TestExecutionLevels.BatchPreCheck)]
+    [InlineData(TestExecutionLevels.Continuous)]
+    [InlineData(TestExecutionLevels.WorkPackage)]
+    public void Scoped_gate_selects_host_start_for_backend_changes_in_each_mode(string level)
+    {
+        var root = RepositoryRoot.Find();
+        var declared = VerifyCommandPlanner.Plan(root, null);
+        var map = GeneratedTestProjectMap.Generate(root, declared);
+        var path = "backend/Features/Deploy/Instance/InstanceDeployWorker.cs";
+        var selected = DeterministicTestScope.Plan(root, declared, [path], null, null,
+            "integration", level, map, new DotNetReferenceSelection());
+        AssertHostStart(selected, true);
+        AssertHostStart(DeterministicTestScope.Plan(root, declared, ["frontend/src/app/app.ts"], null, null,
+            "integration", level, map), false);
+        AssertHostStart(DeterministicTestScope.Plan(root, declared, ["docs/start/README.md"], null, null,
+            "integration", level, map), false);
+    }
+
+    [Fact]
+    public void Deferred_review_reference_selection_also_keeps_the_host_start_test()
+    {
+        var root = RepositoryRoot.Find();
+        var declared = VerifyCommandPlanner.Plan(root, null);
+        var path = "backend/Features/Deploy/Instance/InstanceDeployWorker.cs";
+        var selected = TestSelectionPlanner.Plan(root, declared, [path], null,
+            "remote-review", TestExecutionLevels.WorkPackage, new DotNetReferenceSelection());
+        AssertHostStart(selected, true);
+    }
+
+    [Fact]
+    public void Full_gate_keeps_the_declared_suite()
+    {
+        var root = RepositoryRoot.Find();
+        var declared = VerifyCommandPlanner.Plan(root, null);
+        var selected = DeterministicTestScope.Plan(root, declared,
+            ["backend/Features/Deploy/Instance/InstanceDeployWorker.cs"], null, null, "integration", TestExecutionLevels.Full);
+        AssertHostStart(selected, false);
+        Assert.Equal(declared.Commands.Where(command => command.Kind == VerifyCommandKind.Test).Select(command => command.Command),
+            selected.Commands.Where(command => command.Kind == VerifyCommandKind.Test).Select(command => command.Command));
+    }
+
+    private static void AssertHostStart(StagedVerifyPlan plan, bool expected)
+    {
+        const string reason = "host start test: backend code changed";
+        var method = typeof(TaskArchiveEndpointTests).FullName + "."
+            + nameof(TaskArchiveEndpointTests.Host_starts_with_instance_deploy_worker_without_task_repository);
+        Assert.Equal(expected, plan.Audit.Reasons.Contains(reason));
+        Assert.Equal(expected, plan.Audit.SelectedCommands.Any(command => command.Contains(method, StringComparison.Ordinal)));
+        var commands = GuardFirstGatePlan.Apply(plan.Commands);
+        var selected = commands.Where(command => command.Command.Contains(method, StringComparison.Ordinal)).ToArray();
+        if (expected)
+        {
+            var command = Assert.Single(selected);
+            Assert.Equal(reason, command.SelectionReason);
+            Assert.True(command.BlocksWorkPackage);
+            Assert.Contains("AgentStudio.Tests.TaskArchiveEndpointTests", plan.Audit.SelectedTestClasses);
+        }
+        else Assert.Empty(selected);
+    }
+
+    [Theory]
     [InlineData("frontend/src/app/app.ts", 1, "frontend")]
-    [InlineData("backend/Features/Pipeline/RemoteGateWorker.cs", 2, "backend")]
+    [InlineData("backend/Features/Gates/RemoteGateWorker.cs", 2, "backend")]
     [InlineData("backend/OrchestratorApi.csproj", 2, "backend")]
     [InlineData("global.json", 2, "backend")]
     public void Compile_check_uses_only_the_changed_stack(string path, int commands, string stack)
@@ -52,6 +130,7 @@ public sealed class IntegrationCompilePlanTests
     [InlineData(".nvmrc")]
     [InlineData("scripts/npm-frontend.sh")]
     [InlineData("backend/a.cs")]
+    [InlineData("gate-slots/MachineGateSlots.cs")]
     [InlineData("Directory.Build.props")]
     [InlineData("tools/SilentCatchAnalyzer/Analyzer.cs")]
     public void Absent_map_uses_the_same_scope_for_the_known_repository_layout(string path)

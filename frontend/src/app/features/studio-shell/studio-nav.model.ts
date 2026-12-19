@@ -1,0 +1,249 @@
+import type { DecisionsView, RunPageTab, StudioTab } from '../../core/navigation/studio-tab';
+import { WORKSPACE_SETTINGS_PAGE_TITLES, workspaceSettingsPage, type WorkspaceSettingsSection } from '../../core/workspace/workspace-overlays.service';
+
+/**
+ * Increment 3 sidebar (AGT-5019, docs/design/README.md "Shell mapping").
+ *
+ * The sidebar names areas; each area opens an existing Studio view until its
+ * area card replaces it (AGT-5020 to AGT-5023). AGT-5020 replaced the Work
+ * group: Overview across all projects, the Taskboard in Plan / Run / Decide,
+ * the Projects list and one Decisions area with a tab per hash route.
+ * AGT-5026 added Progress & Story after Decisions (owner decision E7).
+ * AGT-5023 replaced the first views of Development, Delivery and Operations
+ * with the Increment 3 Run pages; the views they opened before follow as
+ * further tabs. An area with more than one
+ * view shows the others as view tabs in the view bar, so every view the
+ * retired activity bar, Explorer tree, tab strip and More menu reached stays
+ * reachable from the sidebar.
+ */
+export type StudioNavItemId =
+  | 'overview' | 'taskboard' | 'projects' | 'decisions' | 'progress' | 'chat'
+  | 'documents' | 'wiki' | 'goals' | 'team' | 'instructions'
+  | 'development' | 'delivery' | 'operations' | 'insights'
+  | 'users' | 'installation' | 'settings' | 'style-system';
+
+/** What a sidebar item or view tab opens. Project views use the scoped project. */
+export type StudioNavTarget =
+  | { kind: 'overview' }
+  | { kind: 'feed' }
+  | { kind: 'chats' }
+  | { kind: 'magazine' }
+  | { kind: 'board' }
+  | { kind: 'projects' }
+  | { kind: 'decisions'; view: DecisionsView }
+  | { kind: 'progress' }
+  | { kind: 'run'; tab: RunPageTab }
+  | { kind: 'chat' }
+  | { kind: 'style-system' }
+  | { kind: 'documents' }
+  | { kind: 'wiki' }
+  | { kind: 'instructions' }
+  | { kind: 'hub'; section: string }
+  | { kind: 'goals' }
+  | { kind: 'team' }
+  | { kind: 'settings'; section: WorkspaceSettingsSection }
+  | { kind: 'deployment-dashboard' }
+  | { kind: 'structure' }
+  | { kind: 'environment' }
+  | { kind: 'graph' };
+
+interface StudioNavView {
+  readonly id: string;
+  readonly label: string;
+  readonly target: StudioNavTarget;
+}
+
+export interface StudioNavItem {
+  readonly id: StudioNavItemId;
+  readonly label: string;
+  /** The first view is what the sidebar item opens. */
+  readonly views: readonly StudioNavView[];
+  /** Shown only to owner and operator sessions; product and approver sessions never reached these views. */
+  readonly operatorOnly?: true;
+}
+
+export interface StudioNavGroup {
+  readonly id: 'work' | 'context' | 'run' | 'administration';
+  readonly label: string;
+  readonly items: readonly StudioNavItem[];
+}
+
+function item(id: StudioNavItemId, label: string, ...views: StudioNavView[]): StudioNavItem {
+  return { id, label, views };
+}
+
+function operatorItem(id: StudioNavItemId, label: string, ...views: StudioNavView[]): StudioNavItem {
+  return { id, label, views, operatorOnly: true };
+}
+
+function view(id: string, label: string, target: StudioNavTarget): StudioNavView {
+  return { id, label, target };
+}
+
+export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
+  {
+    id: 'work', label: 'Work', items: [
+      item('overview', 'Overview',
+        view('overview', 'Overview', { kind: 'overview' }),
+        view('feed', 'Activity', { kind: 'feed' }),
+        view('chats', 'Chat sessions', { kind: 'chats' }),
+        view('magazine', 'Magazine', { kind: 'magazine' })),
+      item('taskboard', 'Taskboard', view('board', 'Board', { kind: 'board' })),
+      item('projects', 'Projects', view('projects', 'Projects', { kind: 'projects' })),
+      operatorItem('decisions', 'Decisions',
+        view('needs', 'Needs decision', { kind: 'decisions', view: 'needs' }),
+        view('log', 'Decision log', { kind: 'decisions', view: 'log' }),
+        view('changes', 'Changes', { kind: 'decisions', view: 'changes' }),
+        view('activity', 'Activity', { kind: 'decisions', view: 'activity' })),
+      operatorItem('progress', 'Progress & Story', view('progress', 'Progress & Story', { kind: 'progress' })),
+      item('chat', 'Chat', view('chat', 'Chat', { kind: 'chat' })),
+    ],
+  },
+  {
+    id: 'context', label: 'Context', items: [
+      item('documents', 'Documents', view('documents', 'Documents', { kind: 'documents' })),
+      item('wiki', 'Wiki', view('wiki', 'Wiki', { kind: 'wiki' })),
+      item('goals', 'Goals', view('goals', 'Goals', { kind: 'goals' })),
+      item('team', 'Team', view('team', 'Team', { kind: 'team' })),
+      operatorItem('instructions', 'Instructions', view('prompts', 'Instructions', { kind: 'instructions' })),
+    ],
+  },
+  {
+    id: 'run', label: 'Run', items: [
+      operatorItem('development', 'Development',
+        view('overview', 'Overview', { kind: 'run', tab: { kind: 'welcome', page: 'development', view: 'overview' } }),
+        view('completed', 'Completed', { kind: 'run', tab: { kind: 'welcome', page: 'development', view: 'completed' } }),
+        view('hosts', 'Hosts & slots', { kind: 'run', tab: { kind: 'welcome', page: 'development', view: 'hosts' } }),
+        view('usage', 'Usage', { kind: 'run', tab: { kind: 'welcome', page: 'development', view: 'usage' } }),
+        view('security', 'Security', { kind: 'run', tab: { kind: 'welcome', page: 'development', view: 'security' } }),
+        view('integration', 'Integration', { kind: 'hub', section: 'integration' }),
+        view('git', 'Git', { kind: 'hub', section: 'git' }),
+        view('urls', 'Project URLs', { kind: 'hub', section: 'project-urls' })),
+      operatorItem('delivery', 'Delivery',
+        view('environments', 'Environments', { kind: 'run', tab: { kind: 'welcome', page: 'delivery', view: 'environments' } }),
+        view('flow', 'Deploy flow', { kind: 'run', tab: { kind: 'welcome', page: 'delivery', view: 'flow' } }),
+        view('history', 'Deploy history', { kind: 'run', tab: { kind: 'welcome', page: 'delivery', view: 'history' } }),
+        view('runbooks', 'Runbooks', { kind: 'run', tab: { kind: 'welcome', page: 'delivery', view: 'runbooks' } }),
+        view('releases', 'Releases', { kind: 'hub', section: 'releases' }),
+        view('deployments', 'Deployment matrix', { kind: 'deployment-dashboard' }),
+        view('deploy', 'Project deploy', { kind: 'hub', section: 'deploy' })),
+      operatorItem('operations', 'Operations',
+        view('overview', 'Overview', { kind: 'run', tab: { kind: 'welcome', page: 'operations', view: 'overview' } }),
+        view('structure', 'Topology', { kind: 'structure' }),
+        view('infrastructure', 'Infrastructure', { kind: 'run', tab: { kind: 'welcome', page: 'operations', view: 'infrastructure' } }),
+        view('monitoring', 'Monitoring', { kind: 'run', tab: { kind: 'welcome', page: 'operations', view: 'monitoring' } }),
+        view('security', 'Security', { kind: 'run', tab: { kind: 'welcome', page: 'operations', view: 'security' } }),
+        view('incidents', 'Incidents', { kind: 'run', tab: { kind: 'welcome', page: 'operations', view: 'incidents' } }),
+        view('recovery', 'Recovery', { kind: 'run', tab: { kind: 'welcome', page: 'operations', view: 'recovery' } }),
+        view('hosts', 'Remote hosts', { kind: 'settings', section: 'remote-hosts' }),
+        view('project-operations', 'Project operations', { kind: 'hub', section: 'operations' }),
+        view('environment', 'Environment', { kind: 'environment' })),
+      operatorItem('insights', 'Insights',
+        view('cycle-time', 'Cycle time', { kind: 'hub', section: 'cycle-time' }),
+        view('tokens', 'Token usage', { kind: 'hub', section: 'token-usage' }),
+        view('graph', 'Graph', { kind: 'graph' })),
+    ],
+  },
+  {
+    id: 'administration', label: 'Administration', items: [
+      operatorItem('users', 'Users', view('access', 'Users', { kind: 'settings', section: 'access' })),
+      operatorItem('installation', 'Installation', view('installation', 'Installation', { kind: 'settings', section: 'installation' })),
+      operatorItem('settings', 'Workspace settings', view('settings', 'Workspace settings', { kind: 'settings', section: 'overview' })),
+      operatorItem('style-system', 'Style system', view('style-system', 'Style system', { kind: 'style-system' })),
+    ],
+  },
+];
+
+/** Title of the page a Workspace settings section shows on (AGT-5022). */
+export function workspaceSettingsPageTitle(section: string): string {
+  return WORKSPACE_SETTINGS_PAGE_TITLES[workspaceSettingsPage(section)];
+}
+
+const STUDIO_NAV_ITEMS: readonly StudioNavItem[] = STUDIO_NAV_GROUPS.flatMap(group => group.items);
+
+/** The groups a session sees: operator-only items drop out, and so does a group left empty. */
+export function visibleNavGroups(operator: boolean): readonly StudioNavGroup[] {
+  if (operator) return STUDIO_NAV_GROUPS;
+  return STUDIO_NAV_GROUPS
+    .map(group => ({ ...group, items: group.items.filter(entry => !entry.operatorOnly) }))
+    .filter(group => group.items.length > 0);
+}
+
+export function studioNavItem(id: StudioNavItemId): StudioNavItem {
+  return STUDIO_NAV_ITEMS.find(candidate => candidate.id === id)!;
+}
+
+/** The sidebar item and view tab that own the active view. */
+export interface StudioNavLocation {
+  readonly item: StudioNavItemId;
+  /** The matching view tab, or null when the area shows a view it has no tab for. */
+  readonly view: string | null;
+}
+
+const HUB_RAIL_LOCATIONS: Readonly<Record<string, StudioNavLocation>> = {
+  // AGT-5020: Overview spans all projects; a project's hub opens from the Projects list.
+  overview: { item: 'projects', view: null },
+  wiki: { item: 'wiki', view: 'wiki' },
+  integration: { item: 'development', view: 'integration' },
+  git: { item: 'development', view: 'git' },
+  'project-urls': { item: 'development', view: 'urls' },
+  deploy: { item: 'delivery', view: 'deploy' },
+  releases: { item: 'delivery', view: 'releases' },
+  'studio-releases': { item: 'delivery', view: 'releases' },
+  operations: { item: 'operations', view: 'project-operations' },
+  'cycle-time': { item: 'insights', view: 'cycle-time' },
+  'token-usage': { item: 'insights', view: 'tokens' },
+  prompts: { item: 'instructions', view: 'prompts' },
+};
+
+const SETTINGS_LOCATIONS: Readonly<Partial<Record<string, StudioNavLocation>>> = {
+  access: { item: 'users', view: 'access' },
+  installation: { item: 'installation', view: 'installation' },
+  'first-run': { item: 'installation', view: 'installation' },
+  prompts: { item: 'instructions', view: 'prompts' },
+  'remote-hosts': { item: 'operations', view: 'hosts' },
+};
+
+/**
+ * Resolve which sidebar item and view tab the active view belongs to.
+ * `hubRail` is the Project Hub rail the active hub view resolves to (the shell
+ * owns that lookup); it is ignored for other views.
+ */
+export function resolveStudioNav(tab: StudioTab | null, settingsSection: string, hubRail: string | null = null): StudioNavLocation {
+  if (!tab) return { item: 'overview', view: 'overview' };
+  switch (tab.kind) {
+    case 'welcome':
+      if (tab.page === 'style-system') return { item: 'style-system', view: 'style-system' };
+      if (tab.page === 'chat') return { item: 'chat', view: 'chat' };
+      if (tab.page === 'projects') return { item: 'projects', view: 'projects' };
+      if (tab.page === 'progress') return { item: 'progress', view: 'progress' };
+      if (tab.page === 'insights') return { item: 'insights', view: 'cycle-time' };
+      if (tab.page === 'wiki') return { item: 'wiki', view: 'wiki' };
+      if (tab.page === 'development' || tab.page === 'delivery' || tab.page === 'operations')
+        return { item: tab.page, view: tab.view === 'backups' ? 'recovery' : tab.view };
+      return { item: 'overview', view: tab.page === 'chats' ? 'chats' : 'overview' };
+    case 'feed': return { item: 'overview', view: 'feed' };
+    case 'magazine': return { item: 'overview', view: 'magazine' };
+    case 'board':
+    case 'task':
+    case 'activity':
+      return { item: 'taskboard', view: 'board' };
+    case 'hub': return HUB_RAIL_LOCATIONS[hubRail ?? tab.section ?? 'overview'] ?? { item: 'projects', view: null };
+    case 'decision-desk': return { item: 'decisions', view: tab.view ?? 'needs' };
+    case 'decision-record': return { item: 'decisions', view: 'log' };
+    case 'workbenches':
+    case 'workbench':
+      return { item: 'documents', view: 'documents' };
+    case 'team':
+      // `goals` is the workspace-wide Goals (AGT-5116), `goals:<project>` one project's.
+      return tab.teamMemberId === 'goals' || tab.teamMemberId?.startsWith('goals:')
+        ? { item: 'goals', view: 'goals' }
+        : { item: 'team', view: 'team' };
+    case 'url-preview': return { item: 'development', view: 'urls' };
+    case 'diff': return { item: 'development', view: null };
+    case 'deployment-dashboard': return { item: 'delivery', view: 'deployments' };
+    case 'structure': return { item: 'operations', view: 'structure' };
+    case 'graph': return { item: 'insights', view: 'graph' };
+    case 'workspace-settings': return SETTINGS_LOCATIONS[settingsSection] ?? { item: 'settings', view: 'settings' };
+  }
+}

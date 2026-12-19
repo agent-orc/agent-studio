@@ -10,24 +10,24 @@ namespace AgentStudio.Shared;
 /// each project in the workspace unless that project sets its own override in
 /// <see cref="ProjectSettings"/>. Resolution order is therefore
 /// <c>project override → workspace default → platform constant default</c>,
-/// implemented once in <see cref="AgentStudio.Registry.OrchestratorSettingsResolver"/>.</para>
+/// implemented once in <c>OrchestratorSettingsResolver</c>.</para>
 ///
 /// <para>Scope note: only genuinely workspace-shaped knobs live here: the model
 /// and thinking level the orchestrator decides with and the ADR-0026 autonomy
 /// level. Process-wide
 /// supervisor lifecycle flags stay a single platform-global value edited
-/// through <see cref="AgentStudio.Configuration.OrchestratorConfigService"/>;
+/// through <c>OrchestratorConfigService</c>;
 /// they gate whole hosted loops before any project or workspace scope exists.
 /// See the AGT-1812 task notes for the original split.</para>
 ///
 /// <para>Persisted as a single JSON map keyed by workspace id in
 /// <c>&lt;TaskRepository&gt;/.metadata/workspace-settings.json</c> by
-/// <see cref="AgentStudio.Registry.WorkspaceSettingsService"/>.</para>
+/// <c>WorkspaceSettingsService</c>.</para>
 /// </summary>
 public record WorkspaceSettings
 {
     [System.Text.Json.Serialization.JsonPropertyName("dispatch.review.weights")]
-    public IReadOnlyList<AgentStudio.Dispatch.DispatchWeightRevision> DispatchReviewWeights { get; init; } = [];
+    public IReadOnlyList<AgentStudio.Shared.DispatchWeightRevision> DispatchReviewWeights { get; init; } = [];
 
     /// <summary>Workspace default for the coding process emergency stop, in seconds.</summary>
     public int? CodingEmergencyLimitSeconds { get; init; }

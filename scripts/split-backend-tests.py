@@ -45,7 +45,7 @@ OLD_PROJECT = "backend.Tests/OrchestratorApi.Tests.csproj"
 OLD_ASSEMBLY = "OrchestratorApi.Tests"
 SOLUTION_FILTER = "backend.Tests/OrchestratorApi.Tests.slnf"
 GUARD_TERMS = ("FullyQualifiedName~.Architecture.", "Category=Guard")
-GUARD_CHECK = Path("backend/Features/Pipeline/IntegrationBackendGuardCheck.cs")
+GUARD_CHECK = Path("backend/Features/Integration/IntegrationBackendGuardCheck.cs")
 
 # Files that record what was true when they were written, or fixture data that
 # tests read verbatim. Paths in them are evidence, not references to keep valid.

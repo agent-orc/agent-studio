@@ -18,12 +18,6 @@
         "77aacb5e1f80c9ed"
       ]
     },
-    "src/app/features/board/components/filters-dropdown/filters-dropdown.component.html": {
-      "reason": "Task type filter pills are interactive filters, not states.",
-      "signatures": [
-        "e157d961e00a4af3"
-      ]
-    },
     "src/app/features/board/components/task-card/task-card.component.html": {
       "reason": "Task mode is a tag; the four pipeline step dots are a dense progress mark with per-dot tooltips (inventory row kept, AGT-3403).",
       "signatures": [
@@ -99,6 +93,12 @@
         "aa04095c3c57517f"
       ]
     },
+    "src/app/features/project-detail/components/project-wiki-section/wiki-page-stewardship/wiki-page-stewardship.component.html": {
+      "reason": "Dense mark in Wiki tree rows (AGT-4786): the product state as a dot in the shared badge's tone, its label as tooltip and aria-label; the page header and folder rows show the full sui-product-state-badge.",
+      "signatures": [
+        "b9b8ebb6b7d80469"
+      ]
+    },
     "src/app/features/project-detail/components/project-wiki-section/wiki-pulse/wiki-pulse.component.html": {
       "reason": "Attention and live-run badges are counts on section headings, not states.",
       "signatures": [
@@ -136,12 +136,6 @@
       "reason": "Label-less URL probe dot in a dense tree row; state in aria-label and row tooltip (AGT-3403).",
       "signatures": [
         "30daa270f594a2f7"
-      ]
-    },
-    "src/app/features/task-detail/components/detail-header/detail-header.component.html": {
-      "reason": "Task mode badge is a tag, not a state.",
-      "signatures": [
-        "06bf1bd73ad0ebbd"
       ]
     },
     "src/app/features/task-detail/components/prompt-pane/overview-pane/overview-title-block/overview-title-block.component.html": {

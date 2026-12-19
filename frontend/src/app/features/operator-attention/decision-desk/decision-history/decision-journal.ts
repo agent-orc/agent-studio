@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { EMPTY, expand, reduce } from 'rxjs';
-import type { MagazineLocation } from '../../../studio-shell/studio-shell.types';
+import type { MagazineLocation } from '../../../../core/navigation/studio-tab';
 
 type ArticleRevision = Required<Pick<MagazineLocation, 'scope' | 'slug' | 'revision'>>;
 
@@ -23,6 +23,7 @@ export interface JournalDecision {
 }
 
 export interface DecisionJournalEntry {
+  decisionId?: string | null;
   cursor: number;
   actor: string;
   timeUtc: string;

@@ -24,8 +24,40 @@ public sealed class HostCliLifecycleTests
         var update = await store.RequestHostCliUpdateAsync("host-a", "operator", default);
 
         Assert.Equal(CliUpdateStates.Ready, update.State);
-        Assert.Equal("0.172.0", update.CodexTargetVersion);
+        Assert.Equal("0.177.4", update.CodexTargetVersion);
         Assert.Equal("2.1.332", update.ClaudeTargetVersion);
+        Assert.Null(update.AgyTargetVersion);
+    }
+
+    [Fact]
+    public async Task Older_host_agy_reports_drift_and_persists_the_pinned_update_target()
+    {
+        using var temp = new TempDirectory();
+        var clock = new ManualTimeProvider(Start);
+        var store = new TaskServerStore(
+            Options.Create(new TaskServerOptions { DataDirectory = temp.Path }), clock);
+        await store.InitializeAsync();
+        await AdvertiseAsync(store, clock, activeSlots: 0, agyVersion: "1.4.0");
+
+        var snapshot = Assert.Single(await store.ListRunnerCapabilitySnapshotsAsync(default));
+        var agy = Assert.Single(snapshot.InstalledClis!, item => item.Name == "agy");
+        Assert.Equal("1.4.0", agy.Version);
+        Assert.Equal("/usr/local/bin/agy", agy.InstallPath);
+        Assert.Equal("1.5.30", agy.TargetVersion);
+        Assert.True(agy.IsBelowTarget);
+        Assert.DoesNotContain(snapshot.Capabilities, item => item.Key == CapabilityProtocol.CliExecution("gemini"));
+
+        var update = await store.RequestHostCliUpdateAsync("host-a", "operator", default);
+        Assert.Equal("1.5.30", update.AgyTargetVersion);
+
+        var restarted = new TaskServerStore(Options.Create(new TaskServerOptions
+        {
+            DataDirectory = temp.Path,
+            AgyCliTargetVersion = "1.5.31",
+        }), clock);
+        await restarted.InitializeAsync();
+        var pending = await restarted.GetRunnerCliUpdateAsync("runner-a", "instance-a", default);
+        Assert.Equal(update, pending);
     }
 
     [Fact]
@@ -139,12 +171,14 @@ public sealed class HostCliLifecycleTests
             .Where(item => item.Kind == "host.model-cli-version.blocked")
             .Select(item => JsonSerializer.Serialize(item.Payload))
             .ToArray();
-        Assert.Equal(6, modelEvents.Length);
+        Assert.Equal(7, modelEvents.Length);
         Assert.Contains(modelEvents, payload => payload.Contains("gpt-6-astra needs codex-cli", StringComparison.Ordinal));
         Assert.Contains(modelEvents, payload => payload.Contains("gpt-6.1-sol needs codex-cli", StringComparison.Ordinal));
         Assert.Contains(modelEvents, payload => payload.Contains("gpt-6.1-terra needs codex-cli", StringComparison.Ordinal));
         Assert.Contains(modelEvents, payload => payload.Contains("gpt-6.2-sol needs codex-cli", StringComparison.Ordinal));
         Assert.Contains(modelEvents, payload => payload.Contains("gpt-6.2-astra needs codex-cli", StringComparison.Ordinal));
+        Assert.Contains(modelEvents, payload => payload.Contains("gpt-6.3-astra needs codex-cli", StringComparison.Ordinal)
+            && payload.Contains("0.177.1 (host has 0.144.1)", StringComparison.Ordinal));
         Assert.Contains(modelEvents, payload => payload.Contains("host has 0.144.1", StringComparison.Ordinal));
         Assert.Contains(modelEvents, payload => payload.Contains("claude-opus-5 needs claude-cli", StringComparison.Ordinal));
         Assert.Contains(modelEvents, payload => payload.Contains("host has 2.1.202", StringComparison.Ordinal));
@@ -163,7 +197,7 @@ public sealed class HostCliLifecycleTests
         await AdvertiseAsync(store, clock, activeSlots: 0, generation: 5);
 
         Assert.Equal(2, publisher.Messages.Count(item => item.Kind == "host.cli-drift.alarm"));
-        Assert.Equal(6, publisher.Messages.Count(item => item.Kind == "host.model-cli-version.blocked"));
+        Assert.Equal(7, publisher.Messages.Count(item => item.Kind == "host.model-cli-version.blocked"));
         var overdue = Assert.Single(await store.ListRunnerCapabilitySnapshotsAsync(default));
         Assert.Equal(2, overdue.Capabilities.Count(item => item.Key.StartsWith("host-upgrade:cli:", StringComparison.Ordinal)));
         Assert.All(overdue.Capabilities.Where(item => item.Key.StartsWith("host-upgrade:cli:", StringComparison.Ordinal)), item =>
@@ -279,7 +313,8 @@ public sealed class HostCliLifecycleTests
         int activeSlots,
         long generation = 1,
         bool current = false,
-        string runnerId = "runner-a")
+        string runnerId = "runner-a",
+        string? agyVersion = null)
     {
         var instanceId = runnerId == "runner-a" ? "instance-a" : "instance-b";
         if (generation == 1)
@@ -287,14 +322,17 @@ public sealed class HostCliLifecycleTests
                 runnerId, "host-a", instanceId, "1.0", TaskServerProtocol.Current,
                 [ReviewCapabilities.CodingExecutor]), "runner-a", default);
         var now = clock.GetUtcNow().UtcDateTime;
+        List<AdvertisedCapabilityDto> capabilities =
+        [
+            new(CapabilityProtocol.CodingExecutor, "executor"),
+            new(CapabilityProtocol.CliExecution("codex"), "cli-execution", Version: current ? "0.166.0" : "0.144.1", Identity: "/usr/local/bin/codex"),
+            new(CapabilityProtocol.CliExecution("claude"), "cli-execution", Version: current ? "2.1.305" : "2.1.202", Identity: "/usr/local/bin/claude"),
+        ];
+        if (agyVersion is not null)
+            capabilities.Add(new(CapabilityProtocol.HostAgyInstallation, "toolchain", Version: agyVersion, Identity: "/usr/local/bin/agy"));
         await store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
             runnerId, instanceId, CapabilityProtocol.CurrentSchemaVersion,
-            now, 300, generation,
-            [
-                new(CapabilityProtocol.CodingExecutor, "executor"),
-                new(CapabilityProtocol.CliExecution("codex"), "cli-execution", Version: current ? "0.166.0" : "0.144.1", Identity: "/usr/local/bin/codex"),
-                new(CapabilityProtocol.CliExecution("claude"), "cli-execution", Version: current ? "2.1.305" : "2.1.202", Identity: "/usr/local/bin/claude"),
-            ],
+            now, 300, generation, capabilities,
             new HostTelemetrySnapshotDto(now, 10, 0, 0, 0, 1, 2, 0, 0, 0, 0, 4, activeSlots)),
             "runner-a", default);
     }

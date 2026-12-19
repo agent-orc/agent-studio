@@ -270,7 +270,7 @@ public sealed class WatcherProposalDraftingService
             }
             catch (Exception ex)
             {
-                AgentStudio.Diagnostics.SilentCatch.Note(ex, "WatcherProposalDraftingService: tag already registered by a concurrent caller");
+                AgentStudio.Shared.SilentCatch.Note(ex, "WatcherProposalDraftingService: tag already registered by a concurrent caller");
             }
         }
     }

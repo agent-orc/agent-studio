@@ -111,16 +111,16 @@ public static class RuntimeAssetProbe
 
     private static void CheckReview(string root, Assembly reader)
     {
-        var planner = RequiredType(reader, "AgentStudio.Pipeline.VerifyCommandPlanner");
+        var planner = RequiredGateType(reader, "VerifyCommandPlanner");
         var declared = Invoke(planner, "Plan", root, null)!;
         if (Property(declared, "Source") as string != "project.yml")
             throw new InvalidDataException("The reader could not plan from the declared project definition.");
-        var apply = RequiredType(reader, "AgentStudio.Pipeline.ReviewBaseChecks")
+        var apply = RequiredGateType(reader, "ReviewBaseChecks")
             .GetMethod("Apply", BindingFlags.Static | BindingFlags.NonPublic)
             ?? throw new MissingMethodException("ReviewBaseChecks.Apply");
         var planType = apply.GetParameters()[2].ParameterType;
         var commandsType = planType.GetProperty("Commands")!.PropertyType.GetGenericArguments()[0];
-        var auditType = RequiredType(reader, "AgentStudio.Pipeline.TestSelectionAudit");
+        var auditType = RequiredGateType(reader, "TestSelectionAudit");
         var selection = Activator.CreateInstance(planType, Array.CreateInstance(commandsType, 0),
             Activator.CreateInstance(auditType));
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, RuntimeAssetContracts.ReviewPath)));
@@ -156,6 +156,10 @@ public static class RuntimeAssetProbe
     private static object? Property(object value, string name) => value.GetType().GetProperty(name)?.GetValue(value);
 
     private static Type RequiredType(Assembly assembly, string name) => assembly.GetType(name, throwOnError: true)!;
+
+    // The legacy probe can load a release built before the Gates namespace existed.
+    private static Type RequiredGateType(Assembly assembly, string name) =>
+        assembly.GetType($"AgentStudio.Gates.{name}") ?? RequiredType(assembly, $"AgentStudio.Pipeline.{name}");
 
     private static object? Invoke(Type owner, string method, params object?[] args)
         => (owner.GetMethods(BindingFlags.Static | BindingFlags.Public)

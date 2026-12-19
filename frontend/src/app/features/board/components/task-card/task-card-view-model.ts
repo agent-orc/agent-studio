@@ -9,12 +9,13 @@ import { shouldShowFailureToast } from '../../../task-detail/services/run-outcom
 import { buildThinkingLevelIndicator, type ThinkingLevelIndicator } from '../../../../services/thinking-level.util';
 import { phaseStaticLabel } from '../../../../services/lifecycle-phase.util';
 import { browserTimeZone, formatZonedWithUtc } from '../../../../services/usage-time.util';
-import { isTaskRunActive, resolveRunActivityKind } from '../../../../services/run-activity.util';
+import { isTaskRunActive, resolveRunActivityKind, type StalledTaskState } from '../../../../services/run-activity.util';
 import { buildTokenCostTooltip, formatTokenCostDisplay } from '../../../tokens';
 import { laneName, lanePresentation } from '../../../../models/lane-presentation';
 import { laneMoveRefusal, laneMoveRefusalText } from '../../../../models/lane-move-guard';
 import { MANUAL_MOVE_LANES, manualMoveSkipsExecution } from '../../../task-detail/state/triage-actions.model';
 import type { StudioIconName } from '@studio/ui/components/studio-icon/studio-icon.component';
+import { dependencyTone, issueTone } from './task-card-status-tones';
 
 export function taskTypeIconName(kind: string): StudioIconName {
   if (kind === 'bug') return 'warn';
@@ -1247,6 +1248,32 @@ export function buildPhaseBadge(
   return { label, tone: pill.tone, tooltip: pill.tooltip };
 }
 
+/** AGT-4727: the brief check chip of a card. */
+export interface BriefCheckBadge { label: string; tone: 'running' | 'warning'; tooltip: string; }
+
+/**
+ * The brief check holds a Ready card while it runs ("Brief check"), and a card
+ * whose check found problems shows them until the brief is revised or the
+ * card is released. Other verdicts need no chip; the card detail shows them.
+ */
+export function buildBriefCheckBadge(job: TaskInfo): BriefCheckBadge | null {
+  const check = job.briefCheck;
+  if (!check) return null;
+  if ((check.status === 'pending' || check.status === 'running') && job.state === TaskState.Ready)
+    return {
+      label: 'Brief check', tone: 'running',
+      tooltip: 'The brief check reads the summary and the brief before the run. The card runs anyway if the check fails or takes longer than five minutes.',
+    };
+  if (check.status === 'findings' && (job.state === TaskState.Preparation || job.state === TaskState.Ready)) {
+    const count = check.findingCount ?? check.findings?.length ?? 0;
+    return {
+      label: count === 1 ? '1 brief finding' : `${count} brief findings`, tone: 'warning',
+      tooltip: 'The brief check found problems in the brief. Open the card to read them, revise the brief, or run it anyway.',
+    };
+  }
+  return null;
+}
+
 export interface ExecutionBadge { label: string; tone: 'running' | 'failed' | 'noop' | 'blocked' | 'needs-input' | 'stopped'; }
 
 export function buildExecutionBadge(job: TaskInfo): ExecutionBadge | null {
@@ -1657,6 +1684,22 @@ export function buildOutcomeIssueBadge(job: TaskInfo): OutcomeIssueBadge | null 
   };
 }
 
+/** Pick one current reason for a compact card. The lane facts own escalations. */
+export function buildCompactReason(job: TaskInfo, stalled: StalledTaskState | null, running: boolean) {
+  if (job.state === TaskState.Escalated && job.parkedBlocker?.reason?.trim()) return null;
+
+  const issue = buildOutcomeIssueBadge(job);
+  if (issue) return { tone: issueTone(issue.tone), label: issue.label, detail: issue.tooltip };
+  if (stalled) return { tone: 'warning' as const, label: stalled.label, detail: stalled.tooltip };
+  const dependency = job.waitsOn?.blocked ? buildVisibleDependencyChip(job) : null;
+  if (dependency) {
+    return { tone: dependencyTone(dependency.tone), label: dependency.label, detail: dependency.tooltip };
+  }
+  const label = job.waitingReason?.trim();
+  if (label) return { tone: 'neutral' as const, label, detail: label };
+  return running ? { tone: 'running' as const, label: 'Running', detail: null } : null;
+}
+
 /**
  * AGT-2029 waits-on dependency chip. Consumes the backend-computed
  * `waitsOn` status (fulfilled/open per target, blocked, cycle) so the card
@@ -1944,12 +1987,14 @@ export function buildCardCtxMenuItems(
     for (const state of targets) {
       // AGT-3624: a move the lane guard will refuse stays visible but
       // disabled, and its tooltip says why and what to do instead.
+      // AGT-5128: an Archive a started card may still take with a written
+      // reason stays enabled and opens the move-refused dialog.
       const refusal = laneMoveRefusal(job, state);
       items.push({
         kind: 'row',
         id: MOVE_PREFIX + state,
         label: `Move to ${laneName(state)}`,
-        disabled: mutationsBlocked || refusal !== null,
+        disabled: mutationsBlocked || (refusal !== null && !refusal.archiveAnyway),
         ...(refusal ? { tooltip: laneMoveRefusalText(refusal) } : {}),
       });
     }

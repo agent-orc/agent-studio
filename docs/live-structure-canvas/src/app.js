@@ -1,4 +1,4 @@
-// Prototype controller for the AGT-3955 Dossier: layers, personas, replay of
+// Prototype controller for the AGT-3955 Dossier: layers, team members, replay of
 // recorded deltas (batched to one visual update a second), minimap, search,
 // keyboard navigation and the outline that is the canvas's text alternative.
 (function () {
@@ -16,7 +16,7 @@
   const baseline = { obs: clone(M.obs), volumes: clone(M.volumes), warnings: clone(M.warnings), inside: clone(M.inside), links: clone(M.links) };
   const state = {
     layers: new Set(['perf', 'health', 'warnings']), motion: reduce.matches ? 'off' : 'lively', iso: false,
-    persona: 'operations-warden', spec: null, specErrors: null, specOverride: null, latest: {},
+    teamMember: 'operations-warden', spec: null, specErrors: null, specOverride: null, latest: {},
     selectedId: null, facts: null, scene: null, T: {},
     requestRedraw: () => engine.invalidate(),
     clock: 0, playing: false, speed: 1, cursor: 0, pending: [], received: 0, updates: 0, log: [],
@@ -52,8 +52,8 @@
 
   // ---------- assessment ----------
   const factsIndex = () => ({ nodes: new Set(M.nodes.map(n => n.id)), links: new Set(state.scene.links.map(l => l.id)), warnings: new Set(state.facts.warnings.map(w => w.id)) });
-  function applyPersona() {
-    const p = M.personas.find(x => x.id === state.persona);
+  function applyTeamMember() {
+    const p = M.teamMembers.find(x => x.id === state.teamMember);
     let spec = null, errors = null;
     if (p && p.spec) {
       const raw = state.specOverride || state.latest[p.id] || M.specs[p.spec];
@@ -76,8 +76,8 @@
       lay.append(el('button', { type: 'button', 'data-value': l.id, 'aria-pressed': String(state.layers.has(l.id)), title: l.data,
         onclick: () => { toggleLayer(l.id); } }, l.title.replace('Construction sites and warnings', 'Sites and warnings').replace('Performance and network', 'Performance, network')));
     }
-    const per = $('[data-control="persona"]');
-    for (const p of M.personas) per.append(el('button', { type: 'button', 'data-value': p.id, 'aria-pressed': String(p.id === state.persona), onclick: () => { state.persona = p.id; state.specOverride = null; pressed('persona', p.id); applyPersona(); } }, p.title));
+    const per = $('[data-control="team-member"]');
+    for (const p of M.teamMembers) per.append(el('button', { type: 'button', 'data-value': p.id, 'aria-pressed': String(p.id === state.teamMember), onclick: () => { state.teamMember = p.id; state.specOverride = null; pressed('team-member', p.id); applyTeamMember(); } }, p.title));
     for (const b of host.querySelectorAll('[data-control="view"] button')) b.addEventListener('click', () => setIso(b.dataset.value === 'iso'));
     for (const b of host.querySelectorAll('[data-control="motion"] button')) b.addEventListener('click', () => setMotion(b.dataset.value));
     pressed('motion', state.motion); pressed('view', 'flat');
@@ -115,20 +115,20 @@
   function renderAssessment() {
     const box = $('#lsc-assessment');
     box.replaceChildren();
-    const p = M.personas.find(x => x.id === state.persona);
+    const p = M.teamMembers.find(x => x.id === state.teamMember);
     if (!p || !p.spec) {
-      box.append(el('h4', { text: 'Facts only' }), el('p', { class: 'lsc-dim', text: 'No assessment is shown. Every mark on the canvas comes from the APIs. Pick a persona to see its judgement, callouts and next steps.' }));
+      box.append(el('h4', { text: 'Facts only' }), el('p', { class: 'lsc-dim', text: 'No assessment is shown. Every mark on the canvas comes from the APIs. Pick a team member to see its judgement, callouts and next steps.' }));
       return;
     }
     if (state.specErrors) {
       box.append(el('h4', { text: p.title }), el('div', { class: 'lsc-reject', role: 'status' },
         el('b', { text: 'Assessment rejected; showing facts only.' }), el('ul', null, state.specErrors.slice(0, 4).map(e => el('li', { text: e })))));
-      box.append(el('button', { type: 'button', class: 'lsc-link', onclick: () => { state.specOverride = null; applyPersona(); } }, 'Use the last valid specification'));
+      box.append(el('button', { type: 'button', class: 'lsc-link', onclick: () => { state.specOverride = null; applyTeamMember(); } }, 'Use the last valid specification'));
       return;
     }
     const s = state.spec;
     box.append(
-      el('h4', null, s.persona.title, el('span', { class: 'lsc-role', text: s.persona.role + ' role' })),
+      el('h4', null, s.teamMember.title, el('span', { class: 'lsc-role', text: s.teamMember.role + ' role' })),
       el('p', { class: 'lsc-prov' }, `Assessed ${fmtTime(s.createdAt)} UTC, ${ago(s.createdAt)} · revision ${s.revision} · ${s.model.id || s.model.capabilityClass} · confidence ${Math.round(s.confidence * 100)} %` + (s.trigger ? ' · trigger: ' + s.trigger : '')),
       el('p', { class: 'lsc-headline', text: s.headline }),
       s.judgement ? el('p', { class: 'lsc-judgement', text: s.judgement }) : null,
@@ -152,7 +152,7 @@
     box.append(el('details', { class: 'lsc-facts' }, el('summary', { text: `Facts used (${s.factsUsed.length}) and specification` }),
       el('ul', null, s.factsUsed.map(f => el('li', null, el('code', { text: f })))),
       el('pre', null, el('code', { text: JSON.stringify(state.raw, null, 1).slice(0, 2400) })),
-      el('button', { type: 'button', class: 'lsc-link', 'data-action': 'invalid-spec', onclick: () => { state.specOverride = M.specs.invalid; applyPersona(); } }, 'Try an invalid specification')));
+      el('button', { type: 'button', class: 'lsc-link', 'data-action': 'invalid-spec', onclick: () => { state.specOverride = M.specs.invalid; applyTeamMember(); } }, 'Try an invalid specification')));
   }
   const nodeLabel = id => (state.scene.byId.get(id) || {}).label || id;
   function rankedWarnings() {
@@ -167,7 +167,7 @@
     const box = $('#lsc-warnings');
     const list = rankedWarnings();
     box.replaceChildren(el('h4', null, 'Construction sites and warnings ', el('span', { class: 'lsc-count', text: String(list.length) })),
-      el('p', { class: 'lsc-dim', text: state.spec ? 'Ranked by ' + state.spec.persona.title.toLowerCase() + '.' : 'Ordered by severity; pick a persona to rank them.' }),
+      el('p', { class: 'lsc-dim', text: state.spec ? 'Ranked by ' + state.spec.teamMember.title.toLowerCase() + '.' : 'Ordered by severity; pick a team member to rank them.' }),
       el('ol', { class: 'lsc-warn-list' }, list.map(w => el('li', { 'data-severity': w.severity },
         el('button', { type: 'button', class: 'lsc-warn', onclick: () => focusNode(w.node, true) },
           el('span', { class: 'lsc-cone', 'data-severity': w.severity, 'aria-hidden': 'true' }),
@@ -476,7 +476,7 @@
         if (o.patch) { const w = F.warnings.find(x => x.id === o.patch); if (w) Object.assign(w, o.set); }
         break;
       case 'storage': { const v = (F.volumes[o.machine] || []).find(x => x.id === o.volume); if (v) Object.assign(v, o.set); break; }
-      case 'assess': state.latest[o.persona] = M.specs[o.spec]; break;
+      case 'assess': state.latest[o.teamMember] = M.specs[o.spec]; break;
       default: break;
     }
   }
@@ -491,7 +491,7 @@
     }
     state.updates++;
     painter.reindex();
-    if (assessed) applyPersona(); else { renderWarnings(); renderDetail(); renderOutline(); renderAssessmentTime(); }
+    if (assessed) applyTeamMember(); else { renderWarnings(); renderDetail(); renderOutline(); renderAssessmentTime(); }
     drawMinimap();
     engine.invalidate();
     renderCounters();
@@ -551,7 +551,7 @@
     for (const ev of batch) for (const o of ev.ops) applyOp(o, false);
     if (batch.length) state.updates++;
     logBox.replaceChildren();
-    painter.reindex(); state.selectedId = wasSel; applyPersona(); drawMinimap(); renderCounters();
+    painter.reindex(); state.selectedId = wasSel; applyTeamMember(); drawMinimap(); renderCounters();
   }
   $('#lsc-play').addEventListener('click', togglePlay);
   scrub.addEventListener('input', () => { setPlaying(false); seek(+scrub.value); });
@@ -579,12 +579,12 @@
   buildControls();
   readTokens();
   renderLegend();
-  applyPersona();
+  applyTeamMember();
   renderCounters();
   size();
 
   // Test and capture hooks; not part of the product surface.
-  window.LSC = { engine, state, seek, setPlaying, goLevel, toggleLayer, focusNode, setIso, setMotion, flush, select, applyPersona, painter,
-    setPersona(id) { state.persona = id; state.specOverride = null; pressed('persona', id); applyPersona(); },
+  window.LSC = { engine, state, seek, setPlaying, goLevel, toggleLayer, focusNode, setIso, setMotion, flush, select, applyTeamMember, painter,
+    setTeamMember(id) { state.teamMember = id; state.specOverride = null; pressed('team-member', id); applyTeamMember(); },
     setLayers(ids) { for (const l of L.LAYERS) toggleLayer(l.id, ids.includes(l.id)); } };
 })();

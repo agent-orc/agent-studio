@@ -38,6 +38,8 @@ public static class TelemetryEndpoints
         app.MapPost(OtlpBasePath + "/v1/traces", (HttpContext context, TelemetryIntakeService intake)
             => Receive(context, intake, TelemetrySignals.Traces));
 
+        app.MapCollectorTelemetryEndpoints();
+
         var environment = app.MapGroup("/api/projects/{projectName}/environments/{environmentId}/telemetry");
 
         environment.MapGet("/metrics/names", (string projectName, string environmentId,

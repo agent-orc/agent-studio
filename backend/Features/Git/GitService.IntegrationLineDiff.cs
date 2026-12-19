@@ -50,7 +50,7 @@ public partial class GitService
         var bases = new List<string>(lineTips);
         foreach (var extra in extraBases ?? [])
         {
-            if (!AgentStudio.Pipeline.ReviewSubjectStore.IsValidResultSha(extra)
+            if (!AgentStudio.Review.ReviewSubjectStore.IsValidResultSha(extra)
                 || bases.Contains(extra, StringComparer.OrdinalIgnoreCase)) continue;
             if (lineTips.Any(tip => IsAncestor(repoRoot, extra, tip))) bases.Add(extra);
         }
@@ -59,7 +59,7 @@ public partial class GitService
         mergeBaseArgs.AddRange(bases);
         var (mergeBase, _, mergeBaseCode) = RunGitArgs(repoRoot, [.. mergeBaseArgs]);
         var baseSha = mergeBase.Trim();
-        if (mergeBaseCode != 0 || !AgentStudio.Pipeline.ReviewSubjectStore.IsValidResultSha(baseSha)) return null;
+        if (mergeBaseCode != 0 || !AgentStudio.Review.ReviewSubjectStore.IsValidResultSha(baseSha)) return null;
 
         var (output, _, code) = RunGitArgs(
             repoRoot, "diff", "--name-only", baseSha, sourceSha, RevisionsOnly);

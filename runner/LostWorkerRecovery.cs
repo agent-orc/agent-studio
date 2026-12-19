@@ -87,8 +87,20 @@ public sealed record WorkerCrashEvidence(
 {
     public static WorkerCrashEvidence None { get; } = new([], null);
 
+    /// <summary>
+    /// AGT-4234: the memory-limit kills of this worker, from its own notice file
+    /// or, without one, from the kernel's count in its cgroup.
+    /// </summary>
+    internal WorkerMemoryLimitEvidence? MemoryLimit { get; init; }
+
     /// <summary>The single most specific crash line, or null when the worker logged none.</summary>
     public string? CrashLine => Lines.Count == 0 ? null : Lines[^1];
+
+    /// <summary>
+    /// The detail handed to the Task Server and the next round: the memory-limit
+    /// sentence when the kernel killed inside this worker, else the crash line.
+    /// </summary>
+    public string? HandoffDetail => MemoryLimit?.Sentence() ?? CrashLine;
 
     /// <summary>
     /// The run-summary block. One line per fact so the summary stays greppable:
@@ -124,7 +136,16 @@ public static class WorkerCrashEvidenceReader
     public const int MaxLines = 5;
 
     public static WorkerCrashEvidence Read(string workerDirectory, int maxLines = MaxLines)
-        => new(ReadDiagnosticLines(workerDirectory, maxLines), WorkerCgroup.ReadPressureFor(workerDirectory));
+    {
+        var pressure = WorkerCgroup.ReadPressureFor(workerDirectory);
+        return new(ReadDiagnosticLines(workerDirectory, maxLines), pressure)
+        {
+            MemoryLimit = WorkerMemoryLimitNotice.Read(workerDirectory)
+                ?? (pressure is { OomKills: > 0 } && WorkerCgroup.ReadUsageFor(workerDirectory) is { MemoryMaxBytes: > 0 } usage
+                    ? new WorkerMemoryLimitEvidence(usage.MemoryMaxBytes, pressure.OomKills, null)
+                    : null),
+        };
+    }
 
     private static IReadOnlyList<string> ReadDiagnosticLines(string workerDirectory, int maxLines)
     {

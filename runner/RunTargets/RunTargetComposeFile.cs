@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner.RunTargets;
 
@@ -19,7 +20,8 @@ public static class RunTargetComposeFile
 {
     private static readonly JsonSerializerOptions Quote = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
-    public static string App(RunTargetEnvironmentSpec spec, string appKey, string revision, string secretDirectory)
+    public static string App(RunTargetEnvironmentSpec spec, string appKey, string revision, string secretDirectory,
+        bool restartOnDaemonStartup = false)
     {
         var project = appKey + "-" + revision;
         var text = new StringBuilder();
@@ -28,9 +30,9 @@ public static class RunTargetComposeFile
         text.Append("services:\n  app:\n");
         text.Append("    image: ").Append(Literal(spec.Artifact!)).Append('\n');
         text.Append("    container_name: ").Append(Q(project)).Append('\n');
-        // Docker restarts a crash a few times; the host agent then takes over
-        // with its own backoff and reports a crash loop (RunTargetCrashPolicy).
-        text.Append("    restart: \"on-failure:3\"\n");
+        // Docker restarts ordinary apps a few times before host crash supervision takes over.
+        // Previews use Docker supervision for their bounded lifetime, including after a daemon restart.
+        text.Append(restartOnDaemonStartup ? "    restart: \"unless-stopped\"\n" : "    restart: \"on-failure:3\"\n");
         text.Append("    cpus: ").Append(spec.Resources.Cpus.ToString("0.0#", CultureInfo.InvariantCulture)).Append('\n');
         text.Append("    mem_limit: \"").Append(spec.Resources.MemoryMb).Append("m\"\n");
         text.Append("    memswap_limit: \"").Append(spec.Resources.MemoryMb).Append("m\"\n");
@@ -39,11 +41,11 @@ public static class RunTargetComposeFile
         // No raw sockets (packet spoofing on the app network) and no device nodes.
         text.Append("    cap_drop:\n      - \"NET_RAW\"\n      - \"MKNOD\"\n");
         var variables = spec.Variables.OrderBy(item => item.Key, StringComparer.Ordinal).ToArray();
-        var secretRefs = spec.SecretRefs.Order(StringComparer.Ordinal).ToArray();
+        var secretRefs = spec.RuntimeIdentity ? [] : spec.SecretRefs.Order(StringComparer.Ordinal).ToArray();
         // A managed database's connection string is a secret file like any other (AGT-3877).
         var databases = (spec.Databases ?? []).OrderBy(item => item.Name, StringComparer.Ordinal).ToArray();
-        var files = secretRefs.Concat(databases.Select(item => RunTargetNames.DatabaseUrlFile(item.Name))).ToArray();
-        if (variables.Length + files.Length > 0)
+        var files = spec.RuntimeIdentity ? [] : secretRefs.Concat(databases.Select(item => RunTargetNames.DatabaseUrlFile(item.Name))).ToArray();
+        if (variables.Length + files.Length > 0 || spec.RuntimeIdentity)
         {
             text.Append("    environment:\n");
             foreach (var (name, value) in variables)
@@ -53,11 +55,27 @@ public static class RunTargetComposeFile
                 text.Append("      - ").Append(Literal(RunTargetNames.SecretFileVariable(secretRef) + "=/run/secrets/" + secretRef))
                     .Append('\n');
             }
-            foreach (var database in databases)
+            if (spec.RuntimeIdentity)
             {
-                text.Append("      - ").Append(Literal(database.Variable + "_FILE=/run/secrets/"
-                    + RunTargetNames.DatabaseUrlFile(database.Name))).Append('\n');
+                text.Append("      - ").Append(Q(HostedAppIdentityProtocol.TokenVariable + "="
+                    + RunTargetNames.IdentityMount + "/" + RunTargetNames.IdentityFile)).Append('\n');
+                foreach (var database in databases)
+                    text.Append("      - ").Append(Literal(database.Variable + "_HOST="
+                        + RunTargetNames.DatabaseKey(appKey, database.Name))).Append('\n');
             }
+            else
+            {
+                foreach (var database in databases)
+                    text.Append("      - ").Append(Literal(database.Variable + "_FILE=/run/secrets/"
+                        + RunTargetNames.DatabaseUrlFile(database.Name))).Append('\n');
+            }
+        }
+        if (spec.RuntimeIdentity)
+        {
+            text.Append("    volumes:\n      - type: bind\n        source: ")
+                .Append(Literal(RunTargetSecretFiles.IdentityDirectory(secretDirectory)))
+                .Append("\n        target: ").Append(Q(RunTargetNames.IdentityMount))
+                .Append("\n        read_only: true\n        bind:\n          create_host_path: false\n");
         }
         if (files.Length > 0)
         {
@@ -69,7 +87,8 @@ public static class RunTargetComposeFile
         text.Append("      agent-studio.project: ").Append(Literal(spec.Project)).Append('\n');
         text.Append("      agent-studio.environment: ").Append(Literal(spec.EnvironmentId)).Append('\n');
         text.Append("      agent-studio.revision: ").Append(Literal(revision)).Append('\n');
-        text.Append("    logging:\n      driver: \"json-file\"\n      options:\n        max-size: \"10m\"\n        max-file: \"3\"\n");
+        text.Append(spec.RuntimeIdentity ? "    logging:\n      driver: \"none\"\n"
+            : "    logging:\n      driver: \"json-file\"\n      options:\n        max-size: \"10m\"\n        max-file: \"3\"\n");
         text.Append("    networks:\n      app:\n        aliases:\n          - ").Append(Q(project)).Append('\n');
         if (databases.Length > 0) text.Append("      data: {}\n");
         text.Append("networks:\n  app:\n    name: ").Append(Q(RunTargetNames.AppNetwork(appKey))).Append("\n    external: true\n");

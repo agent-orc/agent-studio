@@ -6,13 +6,15 @@ namespace AgentStudio.Publishing;
 /// <summary>
 /// Tracks uncommitted files that influence publish-target derivation without a
 /// Git process or a repository-wide scan on every snapshot. A recursive watcher
-/// supplies an O(1) generation for manifest edits/additions; the small workflow
+/// (without dependency, build output and .git folders, AGT-4800) supplies an
+/// O(1) generation for manifest edits/additions; the small workflow
 /// directory and root package manifest are fingerprinted directly to close the
 /// watcher delivery race for the most common edits.
 /// </summary>
 internal sealed class PublishInputChangeTracker : IDisposable
 {
     private const int DefaultMaxWatchedRepositories = 64;
+    internal const string WatchOwner = "publish-inputs";
 
     private static readonly HashSet<string> IgnoredDirectoryNames =
         new(StringComparer.OrdinalIgnoreCase)
@@ -187,6 +189,14 @@ internal sealed class PublishInputChangeTracker : IDisposable
         return evicted;
     }
 
+    /// <summary>
+    /// Directories the watcher leaves out (AGT-4800): the ignored names below
+    /// and nested checkouts, recognised by their own <c>.git</c> entry.
+    /// </summary>
+    internal static bool IsUnwatchedDirectory(string directory)
+        => IgnoredDirectoryNames.Contains(Path.GetFileName(directory))
+           || Path.Exists(Path.Combine(directory, ".git"));
+
     private static bool IsRelevantPath(string root, string fullPath, bool structuralChange)
     {
         string relative;
@@ -301,7 +311,7 @@ internal sealed class PublishInputChangeTracker : IDisposable
 
     private sealed class WatchedRepository : IDisposable
     {
-        private readonly FileSystemWatcher? _watcher;
+        private readonly SelectiveDirectoryWatcher? _watcher;
         private readonly object _stateLock = new();
         private readonly long _epoch;
         private long _version;
@@ -314,34 +324,43 @@ internal sealed class PublishInputChangeTracker : IDisposable
         {
             Root = root;
             _epoch = epoch;
+            // Reliable until the watcher reports an error, which can already
+            // happen while it starts (for example at the inotify watch limit).
+            _reliable = true;
             try
             {
-                _watcher = new FileSystemWatcher(root)
-                {
-                    IncludeSubdirectories = true,
-                    InternalBufferSize = 32 * 1024,
-                    NotifyFilter = NotifyFilters.FileName
-                        | NotifyFilters.DirectoryName
-                        | NotifyFilters.LastWrite
-                        | NotifyFilters.Size,
-                    EnableRaisingEvents = false,
-                };
-                _watcher.Changed += (_, e) => Changed(e.FullPath, structuralChange: false, isRelevant);
-                _watcher.Created += (_, e) => Changed(e.FullPath, structuralChange: true, isRelevant);
-                _watcher.Deleted += (_, e) => Changed(e.FullPath, structuralChange: true, isRelevant);
-                _watcher.Renamed += (_, e) =>
-                {
-                    Changed(e.OldFullPath, structuralChange: true, isRelevant);
-                    Changed(e.FullPath, structuralChange: true, isRelevant);
-                };
-                _watcher.Error += (_, _) => MarkUnreliable();
-                _reliable = true;
-                _watcher.EnableRaisingEvents = true;
+                // AGT-4800: dependency, build output and .git folders are not
+                // watched at all; their events were discarded anyway. Neither
+                // is a nested checkout (an agent worktree under .claude/), whose
+                // manifests belong to another working tree. A skipped folder's
+                // own creation, deletion or rename is still seen by its parent.
+                _watcher = new SelectiveDirectoryWatcher(
+                    WatchOwner,
+                    root,
+                    IsUnwatchedDirectory,
+                    change =>
+                    {
+                        switch (change.ChangeType)
+                        {
+                            case WatcherChangeTypes.Changed:
+                                Changed(change.FullPath, structuralChange: false, isRelevant);
+                                break;
+                            case WatcherChangeTypes.Renamed:
+                                if (change.OldFullPath is not null)
+                                    Changed(change.OldFullPath, structuralChange: true, isRelevant);
+                                Changed(change.FullPath, structuralChange: true, isRelevant);
+                                break;
+                            default:
+                                Changed(change.FullPath, structuralChange: true, isRelevant);
+                                break;
+                        }
+                    },
+                    _ => MarkUnreliable());
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
             {
                 SilentCatch.Note(ex, "PublishInputChangeTracker: watcher creation failed");
-                _reliable = false;
+                lock (_stateLock) _reliable = false;
             }
         }
 

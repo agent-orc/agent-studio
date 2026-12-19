@@ -21,6 +21,44 @@ public sealed class ProjectSettingsServiceTests : IDisposable
     }
 
     [Fact]
+    public void AcceptanceRailPersistenceFailureDoesNotPublishTheSettingOrSpendAReservation()
+    {
+        var writer = new ControllableAtomicJsonFileWriter();
+        var settings = Build(writer);
+        settings.SetAcceptanceRail("pilot", true, 10);
+        writer.ShouldFail = (_, _) => true;
+        Assert.Throws<ProjectPersistenceException>(() => settings.SetAcceptanceRail("pilot", false, 1));
+        Assert.True(settings.Get("pilot").AcceptanceRailMayAccept);
+        Assert.Equal(10, settings.Get("pilot").AcceptanceRailDailyCap);
+        var day = DateOnly.FromDayNumber(1);
+        Assert.Throws<ProjectPersistenceException>(() => settings.ReserveAcceptanceRailSlot("pilot", day));
+        Assert.Equal(0, settings.Get("pilot").AcceptanceRailUsedToday);
+        Assert.Equal(0, Build().Get("pilot").AcceptanceRailUsedToday);
+        writer.ShouldFail = null;
+        Assert.Null(settings.ReserveAcceptanceRailSlot("pilot", day));
+        Assert.Equal(1, Build().Get("pilot").AcceptanceRailUsedToday);
+    }
+
+    [Fact]
+    public void AcceptanceRailSettingsAndDailyUsagePersistPerProject()
+    {
+        var settings = Build();
+        Assert.False(settings.Get("new-project").AcceptanceRailMayAccept);
+        Assert.Equal(10, settings.Get("new-project").AcceptanceRailDailyCap);
+        settings.SetAcceptanceRail("pilot", true, 1);
+        var day = new DateOnly(2026, 12, 19); // clock-independent: explicit dates exercise the UTC allowance rollover.
+        Assert.Null(settings.ReserveAcceptanceRailSlot("pilot", day));
+        settings = Build();
+        Assert.Contains("Daily acceptance cap", settings.ReserveAcceptanceRailSlot("pilot", day));
+        Assert.False(settings.Get("other").AcceptanceRailMayAccept);
+        settings.ReleaseAcceptanceRailSlot("pilot", day);
+        Assert.Null(settings.ReserveAcceptanceRailSlot("pilot", day));
+        Assert.Null(settings.ReserveAcceptanceRailSlot("pilot", day.AddDays(1)));
+        settings.SetAcceptanceRail("pilot", false, 1);
+        Assert.Contains("off", settings.ReserveAcceptanceRailSlot("pilot", day.AddDays(1)));
+    }
+
+    [Fact]
     public void Get_UnconfiguredProject_DefaultsAutoCommitOn()
     {
         var svc = Build();
@@ -390,11 +428,11 @@ public sealed class ProjectSettingsServiceTests : IDisposable
     }
 
     [Fact]
-    public void StackedIntegrationQueue_OptsInWithDefaultWidthAndPersistsOverrides()
+    public void StackedIntegrationQueue_DefaultsToDepthTwoAndPersistsOverrides()
     {
         var service = Build();
         Assert.Null(service.Get("runbook").StackedIntegrationQueue);
-        Assert.Equal(new StackedIntegrationQueueSettings(Enabled: true, Width: 4),
+        Assert.Equal(new StackedIntegrationQueueSettings(Enabled: true, Width: 2),
             service.SetStackedIntegrationQueue("runbook", new(Enabled: true)));
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             service.SetStackedIntegrationQueue("runbook", new(Enabled: true, Width: 0)));
@@ -1107,6 +1145,25 @@ public sealed class ProjectSettingsServiceTests : IDisposable
             Assert.Equal("claude-sonnet-4-5", retained.Model);
             Assert.Equal("warn", retained.Mode);
         }
+    }
+
+    [Fact]
+    public void BranchSweepSettingsCanBeRetriedAfterAFailedWrite()
+    {
+        var writer = new ControllableAtomicJsonFileWriter();
+        var service = Build(writer);
+        service.SetBranchSweep("Demo", new BranchSweepSettings { ResultDays = 45 });
+        var updated = new BranchSweepSettings { Mode = BranchSweepModes.Reclaim, ResultDays = 60 };
+
+        writer.ShouldFail = (_, _) => true;
+        Assert.Throws<IOException>(() => service.SetBranchSweep("Demo", updated));
+        Assert.Equal(45, service.Get("Demo").BranchSweep!.ResultDays);
+        Assert.Equal(BranchSweepModes.ReportOnly, service.Get("Demo").BranchSweep!.Mode);
+        Assert.Equal(45, Build().Get("Demo").BranchSweep!.ResultDays);
+
+        writer.ShouldFail = null;
+        service.SetBranchSweep("Demo", updated);
+        Assert.Equal(updated, Build().Get("Demo").BranchSweep);
     }
 
     private ProjectSettingsService Build(IAtomicJsonFileWriter? fileWriter = null)

@@ -1,15 +1,17 @@
-@if (route(); as href) {
+@if (canHighlight()) {
+  <button type="button" class="dossier-slice dossier-slice--toggle"
+          [style.--document-color]="color()"
+          [attr.data-testid]="testId()"
+          [attr.aria-pressed]="selected()"
+          [appGraphPreview]="preview()"
+          (click)="open($event)">{{ label() }}</button>
+} @else if (route(); as href) {
   <a class="dossier-slice dossier-slice--link"
+     [style.--document-color]="color()"
      [attr.data-testid]="testId()"
      [href]="href"
-     (click)="open($event)"
-     [appTooltip]="tooltip()"
-     [appTooltipTestId]="testId() + '-tooltip'"
-     [appTooltipDelay]="300">{{ label() }}</a>
+     [appGraphPreview]="preview()"
+     (click)="open($event)">{{ label() }}</a>
 } @else {
-  <span class="dossier-slice"
-        [attr.data-testid]="testId()"
-        [appTooltip]="tooltip()"
-        [appTooltipTestId]="testId() + '-tooltip'"
-        [appTooltipDelay]="300">{{ label() }}</span>
+  <span class="dossier-slice" [attr.data-testid]="testId()" [attr.title]="dossier().path">{{ label() }}</span>
 }

@@ -14,7 +14,10 @@
 # time zone Pacific/Chatham; the entries below are the files that stayed green under it.
 # New test files never go here: inject a clock instead.
 
-wall-clock backend.Tests/Cross/AcceptanceIntegrationRoundTripTests.cs 11
+wall-clock backend.Tests/Cross/AcceptanceIntegrationRoundTripTests.cs 2
+wall-clock backend.Tests/Cross/AcceptanceIntegrationRoundTripTests.DeliveryAuthority.cs 2
+wall-clock backend.Tests/Cross/AcceptanceIntegrationRoundTripTests.GitDelivery.cs 1
+wall-clock backend.Tests/Cross/AcceptanceIntegrationRoundTripTests.RestartRecovery.cs 6
 wall-clock backend.Tests/Tasks/AcceptanceRailHostedServiceTests.cs 4
 wall-clock backend.Tests/Tasks/AcceptanceRailPolicyTests.cs 1
 wall-clock backend.Tests/Operations/AccessSecurityTests.cs 11
@@ -35,7 +38,9 @@ wall-clock backend.Tests/Cross/AutoPushStrategyTests.cs 7
 wall-clock backend.Tests/Runner/AutoReviewPostProcessingRecoveryServiceTests.cs 4
 wall-clock backend.Tests/Runner/AutoReviewPostProcessingWorkerTests.cs 3
 wall-clock backend.Tests/Runner/AutoReviewQueueStagnationWatchdogAttemptAuthorityTests.cs 1
-wall-clock backend.Tests/Runner/AutoReviewRestartDrillTests.cs 12
+wall-clock backend.Tests/Runner/AutoReviewRestartDrillTests.cs 2
+wall-clock backend.Tests/Runner/AutoReviewRestartDrillTests.DeliveryResume.cs 4
+wall-clock backend.Tests/Runner/AutoReviewRestartDrillTests.SettlementJournal.cs 6
 wall-clock backend.Tests/Agents/BackendCarExecutionParityTests.cs 3
 wall-clock backend.Tests/Operations/BackendCrashSurfaceTests.cs 2
 wall-clock backend.Tests/Tasks/BatchMoveJobTests.cs 2
@@ -103,7 +108,10 @@ wall-clock backend.Tests/Runner/LoadThrottlePolicyTests.cs 1
 wall-clock backend.Tests/Tasks/LogIngestionRotationTests.cs 3
 wall-clock backend.Tests/Operations/ManagementApiTests.cs 9
 wall-clock backend.Tests/Tasks/MergeEndpointsIntegrationTests.cs 3
-wall-clock backend.Tests/Gates/MergeIntoDevelopRunnerTests.cs 10
+wall-clock backend.Tests/Gates/MergeIntoDevelopRunnerTests.LocalMerge.cs 2
+wall-clock backend.Tests/Gates/MergeIntoDevelopRunnerTests.MainTarget.cs 2
+wall-clock backend.Tests/Gates/MergeIntoDevelopRunnerTests.Publication.cs 5
+wall-clock backend.Tests/Gates/MergeIntoDevelopRunnerTests.VerificationReuse.cs 1
 wall-clock backend.Tests/Tasks/MergeServiceTests.cs 2
 wall-clock backend.Tests/Runner/MetaCycleResumeVerificationTests.cs 1
 wall-clock backend.Tests/Runner/MetaCycleRulesTests.cs 16
@@ -145,12 +153,25 @@ wall-clock backend.Tests/Pipeline/RegressionRadarServiceTests.cs 5
 wall-clock backend.Tests/Runner/RemoteChatWorkBrokerTests.cs 2
 wall-clock backend.Tests/Pipeline/RemoteResultFinalizationServiceTests.cs 4
 wall-clock backend.Tests/Runner/RemoteReviewReportEvidenceTests.cs 3
-wall-clock backend.Tests/Runner/RemoteRunnerEndToEndTests.cs 43
+wall-clock backend.Tests/Runner/RemoteRunnerEndToEndTests.CodingClaims.cs 1
+wall-clock backend.Tests/Runner/RemoteRunnerEndToEndTests.CodingContinuations.cs 4
+wall-clock backend.Tests/Runner/RemoteRunnerEndToEndTests.CodingDelivery.cs 14
+wall-clock backend.Tests/Runner/RemoteRunnerEndToEndTests.CodingSettlement.cs 1
+wall-clock backend.Tests/Runner/RemoteRunnerEndToEndTests.cs 8
+wall-clock backend.Tests/Runner/RemoteRunnerEndToEndTests.ReviewClaims.cs 2
+wall-clock backend.Tests/Runner/RemoteRunnerEndToEndTests.ReviewInfrastructureRetries.cs 1
+wall-clock backend.Tests/Runner/RemoteRunnerEndToEndTests.ReviewSettlement.cs 3
+wall-clock backend.Tests/Runner/RemoteRunnerEndToEndTests.ReviewWorkerRecovery.cs 2
+wall-clock backend.Tests/Runner/RemoteRunnerEndToEndTests.RunnerEligibility.cs 7
 wall-clock backend.Tests/Runner/RestoreFromFailedPickupTests.cs 1
 wall-clock backend.Tests/Runner/ReviewDecisionLogIndexTests.cs 1
 wall-clock backend.Tests/Pipeline/ReviewDecisionOrchestratorCompletionGateTests.cs 2
 wall-clock backend.Tests/Pipeline/ReviewDecisionOrchestratorGradeStepTests.cs 1
-wall-clock backend.Tests/Runner/ReviewDecisionOrchestratorTests.cs 24
+wall-clock backend.Tests/Runner/ReviewDecisionOrchestratorTests.AspectOutcomes.cs 2
+wall-clock backend.Tests/Runner/ReviewDecisionOrchestratorTests.cs 3
+wall-clock backend.Tests/Runner/ReviewDecisionOrchestratorTests.DecisionRouting.cs 3
+wall-clock backend.Tests/Runner/ReviewDecisionOrchestratorTests.DiffEvidence.cs 5
+wall-clock backend.Tests/Runner/ReviewDecisionOrchestratorTests.StaleVerdicts.cs 11
 wall-clock backend.Tests/Tasks/ReviewEvidenceLogTests.cs 1
 wall-clock backend.Tests/Cross/ReviewFailureAttributionPolicyTests.cs 2
 wall-clock backend.Tests/Agents/RoadmapAlignmentReviewServiceTests.cs 1
@@ -179,7 +200,8 @@ wall-clock backend.Tests/Cross/TaskCoreEndpointTests.cs 6
 wall-clock backend.Tests/Pipeline/TaskFailureContinuationSelectionTests.cs 3
 wall-clock backend.Tests/Tasks/TaskFileHistoryEndpointsTests.cs 4
 wall-clock backend.Tests/Agents/TaskIndexInvalidationGuardTests.cs 3
-wall-clock backend.Tests/Tasks/TaskIntegrationStatusServiceTests.cs 2
+wall-clock backend.Tests/Tasks/TaskIntegrationStatusServiceTests.CommitAttribution.cs 1
+wall-clock backend.Tests/Tasks/TaskIntegrationStatusServiceTests.PendingDelivery.cs 1
 wall-clock backend.Tests/Tasks/TaskLanePipelineBusinessStateMachineTests.cs 2
 wall-clock backend.Tests/Tasks/TaskListGitProjectionCacheTests.cs 4
 wall-clock backend.Tests/Pipeline/TaskPipelineEndpointTests.cs 1
@@ -450,7 +472,6 @@ fixed-date backend.Tests/Agents/WikiPublicationPolicyTests.cs
 fixed-date backend.Tests/Agents/WikiPulseTests.cs
 fixed-date backend.Tests/Pipeline/WikiTaskCrossReferenceServiceTests.cs
 fixed-date backend.Tests/Projects/WithheldCommitCandidatePolicyTests.cs
-fixed-date backend.Tests/Agents/WorkbenchCatalogueTests.cs
 fixed-date backend.Tests/Agents/WorkbenchDecisionServiceTests.cs
 fixed-date backend.Tests/Agents/WorkbenchLifecycleServiceTests.cs
 fixed-date backend.Tests/Agents/WorkbenchOverviewPolicyTests.cs
@@ -496,10 +517,13 @@ wall-clock-cli-log backend.Tests/Tasks/LogIngestionRotationTests.cs 6
 wall-clock-cli-log backend.Tests/Pipeline/PipelineExecutionParallelTests.cs 2
 wall-clock-cli-log backend.Tests/Runner/ProjectObservationServiceTests.cs 2
 wall-clock-cli-log backend.Tests/Agents/Projection/ConversationProjectionTests.cs 2
-wall-clock-cli-log backend.Tests/Runner/RemoteRunnerEndToEndTests.cs 1
+wall-clock-cli-log backend.Tests/Runner/RemoteRunnerEndToEndTests.CodingContinuations.cs 1
 wall-clock-cli-log backend.Tests/Pipeline/ReviewDecisionOrchestratorCompletionGateTests.cs 2
 wall-clock-cli-log backend.Tests/Pipeline/ReviewDecisionOrchestratorGradeStepTests.cs 2
-wall-clock-cli-log backend.Tests/Runner/ReviewDecisionOrchestratorTests.cs 42
+wall-clock-cli-log backend.Tests/Runner/ReviewDecisionOrchestratorTests.AspectOutcomes.cs 5
+wall-clock-cli-log backend.Tests/Runner/ReviewDecisionOrchestratorTests.cs 24
+wall-clock-cli-log backend.Tests/Runner/ReviewDecisionOrchestratorTests.DecisionRouting.cs 9
+wall-clock-cli-log backend.Tests/Runner/ReviewDecisionOrchestratorTests.StaleVerdicts.cs 4
 wall-clock-cli-log backend.Tests/Runner/RunLivenessMonitorTests.cs 1
 wall-clock-cli-log backend.Tests/Runner/StaleProgressArchiverTests.cs 4
 wall-clock-cli-log backend.Tests/Tasks/TaskCommitsEndpointIntegrationTests.cs 1

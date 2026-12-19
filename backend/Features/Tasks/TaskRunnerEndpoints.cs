@@ -1,5 +1,6 @@
 
 
+using AgentStudio.DecisionRecords;
 using AgentStudio.TaskServer.Contracts;
 using static AgentStudio.Tasks.TaskEndpointHelpers;
 
@@ -178,67 +179,20 @@ public static class TaskRunnerEndpoints
             return Results.Ok(new { @base = runner.PreviewContinueBase(info) });
         });
 
-        group.MapPost("/{jobId}/continue", async (string jobId, string? project, string? watchPath, ContinueJobRequest req, TaskRunnerService runner, AgentStudio.Registry.ProjectRegistry projects, MonolithOrchestrationStore orchestration, TaskScannerService scanner, AgentStudio.Pipeline.BatchIsolationGuard isolation, HttpContext context, CancellationToken ct) =>
-        {
-            watchPath = ResolveWatchPath(projects, project, watchPath);
-            if (string.IsNullOrWhiteSpace(req?.Prompt))
-                return Results.BadRequest(new { error = "Prompt is required" });
-
-            var mode = ContinueModes.Normalize(req.Mode);
-            var prior = scanner.FindJob(jobId, watchPath);
-            // AGT-3483: no continue, steer or extend round for a member of a
-            // batch under isolation; eject stays allowed.
-            if (prior is not null && isolation.Find(prior) is { } isolating)
-                return Results.Json(AgentStudio.Pipeline.BatchIsolationGuardPolicy.Body(isolating),
-                    statusCode: StatusCodes.Status409Conflict);
-            IReadOnlyList<string> openDecisions = prior is null
-                ? [] : orchestration.OpenLaneDecisionIds(prior.ProjectName, prior.Id);
-            try
-            {
-                var caller = context.User.Identity?.Name
-                    ?? context.Request.Headers["X-Client-Id"].FirstOrDefault()
-                    ?? "local-default";
-                // Claims and completion must see the saved intent and Ready move together.
-                var queue = prior is not null && runner.QueuesFollowUp(prior);
-                if (queue) await LeaseEndpoints.ClaimGate.WaitAsync(ct);
-                ContinueJobResponse resp;
-                try
-                {
-                    resp = await runner.ContinueJobAsync(jobId, req.Prompt, watchPath, req.Model, req.CliType,
-                        req.ThinkingLevel, mode, req.ModeOverride, author: TimelineActors.Human(caller), ct: ct,
-                        reason: req.Reason, triggeredBy: caller, baseRef: req.BaseRef);
-                }
-                finally
-                {
-                    if (queue) LeaseEndpoints.ClaimGate.Release();
-                }
-                if (prior is not null && scanner.FindJob(jobId, watchPath) is { } current)
-                    await orchestration.SupersedeRunsAsync(prior.ProjectName, prior.Id,
-                        openDecisions, current.State, "operator-continue", ct);
-                return resp.Status is "queued" or "saved"
-                    ? Results.Accepted(value: resp)
-                    : Results.Ok(resp);
-            }
-            catch (TaskOperationException ex) when (ex.Code is not null)
-            {
-                return Results.Json(new { error = ex.Code, message = ex.Message }, statusCode: ex.Status);
-            }
-            catch (TaskOperationException ex)
-            {
-                return Results.Json(new { error = ex.Message }, statusCode: ex.Status);
-            }
-        }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
+        group.MapPost("/{jobId}/continue", (string jobId, string? project, string? watchPath, ContinueJobRequest req, TaskRunnerService runner, AgentStudio.Registry.ProjectRegistry projects, MonolithOrchestrationStore orchestration, TaskScannerService scanner, AgentStudio.Gates.BatchIsolationGuard isolation, HttpContext context, CancellationToken ct) =>
+            ContinueRouteAsync(jobId, ResolveWatchPath(projects, project, watchPath), req, runner, orchestration, scanner, isolation, context, ct))
+            .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
 
         group.MapPost("/{jobId}/preview-feedback", async (
             string jobId, string? project, string? watchPath, HttpContext context,
             TaskScannerService scanner, TaskMutationService mutations, TaskRunnerService runner,
-            AgentStudio.Registry.ProjectRegistry projects, AgentStudio.Pipeline.BatchIsolationGuard isolation,
+            AgentStudio.Registry.ProjectRegistry projects, AgentStudio.Gates.BatchIsolationGuard isolation,
             CancellationToken ct) =>
         {
             watchPath = ResolveWatchPath(projects, project, watchPath);
             if (scanner.FindJob(jobId, watchPath) is not { } card) return Results.NotFound();
             if (isolation.Find(card) is { } isolating)
-                return Results.Json(AgentStudio.Pipeline.BatchIsolationGuardPolicy.Body(isolating),
+                return Results.Json(AgentStudio.Gates.BatchIsolationGuardPolicy.Body(isolating),
                     statusCode: StatusCodes.Status409Conflict);
             if (!context.Request.HasFormContentType)
                 return Results.BadRequest(new { error = "A screenshot crop and comment are required." });
@@ -647,6 +601,68 @@ public static class TaskRunnerEndpoints
                 ? Results.Ok(snapshot)
                 : Results.BadRequest(new { error = error ?? "Cannot refresh context usage" });
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Preview);
+    }
+
+    /// <summary>
+    /// The handler of <c>POST /api/tasks/{jobId}/continue</c>. Chat action
+    /// proposals (CH-7) call it with the approving person's request.
+    /// </summary>
+    internal static async Task<IResult> ContinueRouteAsync(string jobId, string? watchPath, ContinueJobRequest req,
+        TaskRunnerService runner, MonolithOrchestrationStore orchestration, TaskScannerService scanner,
+        AgentStudio.Gates.BatchIsolationGuard isolation, HttpContext context, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(req?.Prompt))
+            return Results.BadRequest(new { error = "Prompt is required" });
+
+        var mode = ContinueModes.Normalize(req.Mode);
+        var prior = scanner.FindJob(jobId, watchPath);
+        string? decisionId = null;
+        if (req.TriggeredBy is { } triggeredBy)
+        {
+            decisionId = StudioDecisionEndpoints.ResolveTrigger(context, triggeredBy);
+            if (decisionId is null) return Results.NotFound(new { error = "decision-not-found" });
+        }
+        // AGT-3483: no continue, steer or extend round for a member of a
+        // batch under isolation; eject stays allowed.
+        if (prior is not null && isolation.Find(prior) is { } isolating)
+            return Results.Json(AgentStudio.Gates.BatchIsolationGuardPolicy.Body(isolating),
+                statusCode: StatusCodes.Status409Conflict);
+        IReadOnlyList<string> openDecisions = prior is null
+            ? [] : orchestration.OpenLaneDecisionIds(prior.ProjectName, prior.Id);
+        try
+        {
+            var caller = context.User.Identity?.Name
+                ?? context.Request.Headers["X-Client-Id"].FirstOrDefault()
+                ?? "local-default";
+            // Claims and completion must see the saved intent and Ready move together.
+            var queue = prior is not null && runner.QueuesFollowUp(prior);
+            if (queue) await LeaseEndpoints.ClaimGate.WaitAsync(ct);
+            ContinueJobResponse resp;
+            try
+            {
+                resp = await runner.ContinueJobAsync(jobId, req.Prompt, watchPath, req.Model, req.CliType,
+                    req.ThinkingLevel, mode, req.ModeOverride, author: TimelineActors.Human(caller), ct: ct,
+                    reason: req.Reason, triggeredBy: caller, baseRef: req.BaseRef, decisionId: decisionId);
+            }
+            finally
+            {
+                if (queue) LeaseEndpoints.ClaimGate.Release();
+            }
+            if (prior is not null && scanner.FindJob(jobId, watchPath) is { } current)
+                await orchestration.SupersedeRunsAsync(prior.ProjectName, prior.Id,
+                    openDecisions, current.State, "operator-continue", ct);
+            return resp.Status is "queued" or "saved"
+                ? Results.Accepted(value: resp)
+                : Results.Ok(resp);
+        }
+        catch (TaskOperationException ex) when (ex.Code is not null)
+        {
+            return Results.Json(new { error = ex.Code, message = ex.Message }, statusCode: ex.Status);
+        }
+        catch (TaskOperationException ex)
+        {
+            return Results.Json(new { error = ex.Message }, statusCode: ex.Status);
+        }
     }
 
     private static bool MatchesStopTask(TaskInfo info, string taskKey) =>

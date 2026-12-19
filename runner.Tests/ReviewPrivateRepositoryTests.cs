@@ -89,8 +89,16 @@ public sealed class ReviewPrivateRepositoryTests : IAsyncLifetime
     [Fact]
     public async Task Late_baseline_fetch_keeps_the_credential_away_from_config_written_by_review_commands()
     {
-        var workspace = Workspace("attempt-baseline", WriteCredentials(RepositoryUrl));
-        await workspace.PrepareAsync(null!, default);
+        var state = Path.Combine(_root, "state");
+        var uri = new Uri(RepositoryUrl);
+        AgentStudio.TaskServer.Contracts.GitHubApp.RepositoryGitCredentialFiles.WriteProtected(
+            RepositoryCredentialPaths.ReviewStore(state), $"{uri.Scheme}://reviewer:{_token}@{uri.Authority}{uri.AbsolutePath}\n");
+        AgentStudio.TaskServer.Contracts.GitHubApp.RepositoryGitCredentialFiles.WriteProtected(
+            RepositoryCredentialPaths.EarliestExpiry(state, "review"), DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Utc).ToString("O"));
+        var workspace = Workspace("attempt-baseline", Path.Combine(_root, "retired-review-file"), stateDir: state);
+        var proof = await workspace.PrepareAsync(null!, default);
+        Assert.Equal(_subjectSha, proof.ActualHead);
+        var readsAfterCheckout = _server.AuthorizedRequests;
         // A review command may rewrite the workspace config and hooks before
         // the integration ref is fetched for the baseline comparison.
         var hookLog = Path.Combine(workspace.TempPath, "hook-env.txt");
@@ -110,6 +118,7 @@ public sealed class ReviewPrivateRepositoryTests : IAsyncLifetime
 
         Assert.Contains("subject product", material, StringComparison.Ordinal);
         Assert.Contains(_baselineSha[..7], material, StringComparison.Ordinal);
+        Assert.True(_server.AuthorizedRequests > readsAfterCheckout);
         if (File.Exists(hookLog))
             Assert.DoesNotContain(_token, await File.ReadAllTextAsync(hookLog), StringComparison.Ordinal);
         Assert.Empty(Directory.GetDirectories(workspace.AttemptRoot, ".private-fetch-*"));
@@ -285,7 +294,8 @@ public sealed class ReviewPrivateRepositoryTests : IAsyncLifetime
         string attemptId,
         string? credentialsFile,
         bool privateRepository = true,
-        string? repositoryUrl = null)
+        string? repositoryUrl = null,
+        string? stateDir = null)
     {
         repositoryUrl ??= RepositoryUrl;
         IReadOnlyList<ReviewCommandDto> commands =
@@ -339,6 +349,12 @@ public sealed class ReviewPrivateRepositoryTests : IAsyncLifetime
             BaseBranch = "main",
             ClaudeCliBin = "unused",
         };
+        if (stateDir is not null)
+        {
+            var spec = new DetachedReviewSpec(subject, lease, options.ReviewWorkDir, [],
+                ReviewGitCredentialsFile: credentialsFile, StateDir: stateDir);
+            options = DurableReviewProcess.WorkerOptions(spec);
+        }
         return new RemoteReviewWorkspace(options, subject, lease, _ => { },
             _ => Task.FromResult<FailureFingerprintHistoryDto?>(null));
     }

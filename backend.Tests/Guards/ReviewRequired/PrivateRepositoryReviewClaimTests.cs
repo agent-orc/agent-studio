@@ -42,7 +42,7 @@ public sealed class PrivateRepositoryReviewClaimTests : IDisposable
     public PrivateRepositoryReviewClaimTests()
     {
         // Claims are persisted and reread, but this fixture never simulates a power loss.
-        AgentStudio.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
+        AgentStudio.Infrastructure.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
         _watchPath = Path.Combine(_workspace, "projects", ProjectName);
         foreach (var state in TaskStates.All)
             Directory.CreateDirectory(Path.Combine(_watchPath, state));
@@ -138,7 +138,7 @@ public sealed class PrivateRepositoryReviewClaimTests : IDisposable
         Assert.Equal("empty", claim.Status);
         Assert.Equal(Contract.ReviewClaimEmptyReasons.UnclaimablePlanRequirements, claim.Reason);
         Assert.Equal([WebsiteKey], claim.MissingCapabilities);
-        Assert.Contains("RUNNER_REVIEW_GIT_CREDENTIALS_FILE", claim.Message!, StringComparison.Ordinal);
+        Assert.Contains("GitHub App coverage", claim.Message!, StringComparison.Ordinal);
         // Refused, not consumed: the attempt stays pending for a credentialed host.
         Assert.Single(authority.ListPendingReviewAttempts());
     }

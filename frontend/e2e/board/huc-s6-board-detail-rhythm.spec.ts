@@ -3,6 +3,8 @@ import { connectStudio, edges, expectKeyboardRing, tapEdge, targetBox } from '..
 import { setTheme } from '../helpers/theme';
 import * as path from 'path';
 import { SNAPSHOT } from '../../src/mockups/usage-chips/app/usage-chips.fixtures';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
+import { openPane, openPipeline } from '../helpers/task-panes';
 
 /**
  * HUC-S6 (AGT-2965): board and task protocol rhythm.
@@ -106,14 +108,10 @@ function pipeline() {
 const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
 
 async function installRoutes(page: Page): Promise<void> {
-  // Phone width: hide the Explorer sidebar so the board and detail own the
-  // viewport, as an operator does on a phone.
-  if ((page.viewportSize()?.width ?? 0) < 720) {
-    await page.addInitScript(() => {
-      localStorage.setItem('atp.studio.panelState.v1', JSON.stringify({ active: 'explorer', visible: false }));
-    });
-  }
+  // Phone width: the sidebar is a closed drawer, so the board and detail own
+  // the viewport without any setup.
   await page.route('**/api/**', (route) => route.fulfill(json([])).catch(() => undefined));
+  await stubMockedStudioSession(page);
   await page.route('**/healthz', route => route.fulfill({ body: 'Healthy' }));
   await page.route('**/api/v1/management/credential-inventory', route =>
     route.fulfill(json({ generatedAt: '2026-09-25T09:00:00Z', items: [] })));
@@ -210,7 +208,7 @@ test.describe('HUC-S6 board and task protocol rhythm', () => {
     await installRoutes(page);
     await page.goto(`/?job=${encodeURIComponent(DETAIL_ID)}&watchPath=${encodeURIComponent(WP)}`,
       { waitUntil: 'domcontentloaded', timeout: 60_000 });
-    await page.getByTestId('inspector-tab-activity').click();
+    await openPane(page, 'runs');
     await page.getByTestId('protocol-maximize-log').click();
     const rows = page.getByTestId('protocol-log-row');
     await expect(rows).toHaveCount(3);
@@ -293,12 +291,14 @@ test.describe('HUC-S6 board and task protocol rhythm', () => {
       await page.goto(`/?job=${encodeURIComponent(DETAIL_ID)}&watchPath=${encodeURIComponent(WP)}`,
         { waitUntil: 'domcontentloaded', timeout: 60_000 });
       await cleanOverlays(page);
+      await openPipeline(page);
       const overview = page.getByTestId('overview-pipeline');
       await expect(overview).toBeVisible({ timeout: 15_000 });
 
       // Archived run selection remains: current #2 plus the archived #1.
       const switcher = page.getByTestId('overview-pipeline-run-switcher');
       await expect(switcher).toBeVisible();
+      await openPipeline(page);
       await expect(switcher.locator('[data-testid="overview-pipeline-run-option"]')).toHaveCount(2);
       const archived = switcher.locator('[data-testid="overview-pipeline-run-option"][data-attempt="1"]');
       await archived.click();
@@ -306,7 +306,7 @@ test.describe('HUC-S6 board and task protocol rhythm', () => {
       const current = switcher.locator('[data-testid="overview-pipeline-run-option"][data-attempt="2"]');
       await current.click();
       await expect(current).toHaveAttribute('aria-selected', 'true');
-      await page.getByRole('tab', { name: /Result|Protocol/i }).first().click();
+      await openPane(page, 'result');
       const result = page.getByTestId('result-view');
       await expect(result).toBeVisible();
       await expect(result.getByTestId('protocol-copy-markdown')).toHaveCount(1);
@@ -327,10 +327,11 @@ test.describe('HUC-S6 board and task protocol rhythm', () => {
         expect(box?.width ?? 0).toBeGreaterThan(0);
         expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(width + 1);
       }
+      await openPipeline(page);
       const facts = page.getByTestId('overview-pipeline');
       const factsBox = await facts.boundingBox();
       expect(factsBox).not.toBeNull();
-      for (const control of await page.locator('[data-testid="studio-lane-select"], [data-testid="pane-toggle-prompt"], [data-testid="studio-pane-toggle-prompt"]').all()) {
+      for (const control of await page.locator('[data-testid="studio-lane-select"], [data-testid="task-pane-tab-brief"]').all()) {
         if (!(await control.isVisible())) continue;
         const box = await control.boundingBox();
         expect(box).not.toBeNull();
@@ -394,31 +395,34 @@ test.describe('Phone touch targets', () => {
     }
   });
 
-  test('all three detail pane buttons switch at all four edges', async ({ page }, testInfo) => {
+  test('the detail pane tabs switch at all four edges', async ({ page }, testInfo) => {
     await connectStudio(page);
     await installRoutes(page);
     await page.goto(`/?job=${encodeURIComponent(DETAIL_ID)}&watchPath=${encodeURIComponent(WP)}`, { waitUntil: 'domcontentloaded' });
-    const panes = [['result', 'protocol'], ['git', 'git'], ['overview', 'prompt']] as const;
+    // AGT-5021: the pane tab row replaced the phone pane switcher; the panes
+    // that do not fit at 390 px sit in the row's More menu.
+    const panes = [['review', 'prompt'], ['brief', 'prompt']] as const;
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
-      const overview = page.getByTestId('detail-mobile-pane-overview');
-      await expect(overview).toBeVisible({ timeout: 45_000 });
-      await overview.scrollIntoViewIfNeeded();
+      const brief = page.getByTestId('task-pane-tab-brief');
+      await expect(brief).toBeVisible({ timeout: 45_000 });
+      await brief.scrollIntoViewIfNeeded();
       await page.screenshot({ path: path.join(RESULTS_DIR || testInfo.outputDir, `pane-controls-390-${theme}.png`) });
-      await expectKeyboardRing(overview);
+      await expectKeyboardRing(brief);
       for (const edge of edges) {
         for (const [option, pane] of panes) {
-          const button = page.getByTestId('detail-mobile-pane-' + option);
+          const button = page.getByTestId('task-pane-tab-' + option);
+          await button.scrollIntoViewIfNeeded();
           await targetBox(button, 44, 44);
           await tapEdge(button, edge);
-          await expect(button).toHaveAttribute('aria-pressed', 'true');
+          await expect(button).toHaveAttribute('aria-selected', 'true');
           await expect(page.getByTestId('pane-' + pane)).toBeVisible();
           await expect(page.getByTestId('detail-panes').locator('.pane:visible')).toHaveCount(1);
         }
       }
     }
     await page.setViewportSize({ width: 1024, height: 844 });
-    await expect(page.getByTestId('detail-mobile-pane-switcher')).toBeHidden();
+    await expect(page.getByTestId('task-pane-tab-brief')).toBeVisible();
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
       await page.screenshot({ path: path.join(RESULTS_DIR || testInfo.outputDir, `pane-controls-1024-${theme}.png`) });

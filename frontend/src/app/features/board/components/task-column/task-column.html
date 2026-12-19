@@ -38,6 +38,7 @@
       </button>
     } @else {
     <div class="column"
+         [class.column--compact]="compact()"
          [class.column--dragover]="isDragOver"
          [class.column--archive]="isArchive()"
          [attr.data-testid]="'lane-' + state()"
@@ -141,7 +142,9 @@
       <app-batch-lane-indicator [laneState]="state()" [projectScope]="projectScope()" [jobs]="allBoardJobs()" />
       @if (state() === '2-ready') { <app-ready-wait-split [jobs]="jobs()" /> }
       @if (state() === '5-human-review') {
-        <app-decision-backlog-hint [tasks]="jobs()" [allTasks]="allBoardJobs()" (taskClick)="jobClick.emit($event)" />
+        @defer (when hasDecisionBacklog()) {
+          <app-decision-backlog-hint [tasks]="jobs()" [allTasks]="allBoardJobs()" (taskClick)="jobClick.emit($event)" />
+        }
         @defer (on immediate) { <app-acceptance-readiness-bar [jobs]="jobs()" [mutationsBlocked]="mutationsBlocked()" /> }
       }
       @if (perProjectNote(); as note) { <p class="column__order-note" data-testid="lane-per-project-note">{{ note }}</p> }
@@ -189,7 +192,7 @@
                     [disabled]="archiveLoading()"
                     (click)="loadMoreArchive()">
               @if (archiveLoading()) { Loading… }
-              @else { Load more ({{ archiveRemaining() }} remaining) }
+              @else { Show more ({{ archiveRemaining() }} remaining) }
             </button>
           } @else if (archiveLoading() && !archiveLoaded()) {
             <div class="column__empty" data-testid="archive-loading">Loading archived tasks…</div>
@@ -236,6 +239,13 @@
                  (drop)="onCardDrop($event, jobs().length)"></div>
           }
           @if (jobs().length === 0) { <div class="column__empty">No tasks</div> }
+        }
+        @if (!isArchive() && headerCount() > jobs().length) {
+          <button type="button" class="archive-load-more" [attr.data-testid]="'lane-show-more-' + state()"
+                  [disabled]="loadingMore()" (click)="showMore.emit()">
+            @if (loadingMore()) { Loading… }
+            @else { Show more ({{ headerCount() - jobs().length }} remaining) }
+          </button>
         }
         @if (canAddTask()) {
           <button type="button" class="column__add" data-testid="lane-add-task"

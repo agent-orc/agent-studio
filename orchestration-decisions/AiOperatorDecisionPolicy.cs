@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace AgentStudio.OrchestrationDecisions;
 
 /// <summary>
@@ -57,10 +59,14 @@ public static class AiOperatorDeciders
     public const string DispatchLease = "dispatch-lease";
     public const string ParkedReviewRecall = "parked-review-recall";
 
+    /// <summary>AGT-4727: a brief check with findings returns its card from Ready to Preparation.</summary>
+    public const string BriefCheckRouting = "brief-check-routing";
+
     public static readonly IReadOnlyList<string> All =
     [
         RunLiveness, StaleProgress, SteerTimeout, TimeoutSalvage, GateEnvironmentRetry,
         DeliveryChain, CauseBreaker, IntakeRouting, AcceptanceRail, StallIntervention, DispatchLease, ParkedReviewRecall,
+        BriefCheckRouting,
     ];
 }
 
@@ -89,6 +95,7 @@ public static class AiOperatorEffects
     public const string RequeueRebase = "requeue-rebase";
     public const string RequeueInfrastructure = "requeue-infrastructure";
     public const string RecordHeldBounce = "record-held-bounce";
+    public const string ReturnToPreparation = "return-to-preparation";
 }
 
 /// <summary>Frozen facts of a timeout completion. The salvage pair is null when none was transferred.</summary>
@@ -98,7 +105,7 @@ public sealed record TimeoutSalvageFacts(
     int AutomaticContinuationRoundsUsed,
     string? ReportedReason);
 
-/// <summary>The exact delivery and watchdog park observed by the recall sweep.</summary>
+/// <summary>The exact delivery and park observed by the recall sweep.</summary>
 public sealed record ParkedReviewRecallFacts(
     string RunAttemptId,
     long RunFence,
@@ -108,7 +115,11 @@ public sealed record ParkedReviewRecallFacts(
     string? UnusedParkReceiptId,
     bool BlockerResolved,
     bool HasHumanHold,
-    bool HasRetryBudget);
+    bool HasRetryBudget,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ConditionKind = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CauseKey = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SourceState = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] long TaskWriteTicks = 0);
 
 /// <summary>
 /// One occurrence payload. Exactly the facts record that matches
@@ -128,7 +139,8 @@ public sealed record AiOperatorDecisionPayload(
     AcceptanceRailOperatorFacts? AcceptanceRail = null,
     StallInterventionFacts? StallIntervention = null,
     DispatchLeaseOccurrence? DispatchLease = null,
-    ParkedReviewRecallFacts? ParkedReviewRecall = null);
+    ParkedReviewRecallFacts? ParkedReviewRecall = null,
+    BriefCheckOperatorFacts? BriefCheckRouting = null);
 
 /// <summary>The receipt-bearing answer of one AI Operator occurrence.</summary>
 public sealed record AiOperatorDecision(
@@ -183,6 +195,8 @@ public static class AiOperatorDecisionPolicy
             AiOperatorDeciders.DispatchLease => DispatchLease(payload, Required(payload.DispatchLease, payload.Decider)),
             AiOperatorDeciders.ParkedReviewRecall => ParkedReviewRecall(payload,
                 Required(payload.ParkedReviewRecall, payload.Decider)),
+            AiOperatorDeciders.BriefCheckRouting => BriefCheckRouting(payload,
+                Required(payload.BriefCheckRouting, payload.Decider)),
             _ => throw new ArgumentOutOfRangeException(nameof(payload), payload.Decider,
                 "Unknown AI Operator decider."),
         };
@@ -197,15 +211,25 @@ public static class AiOperatorDecisionPolicy
     };
 
     private static AiOperatorDecision ParkedReviewRecall(AiOperatorDecisionPayload payload, ParkedReviewRecallFacts facts)
-        => facts is { BlockerResolved: true, UnusedParkReceiptId: not null, HasHumanHold: false, HasRetryBudget: true }
-            ? Effect(payload, AutonomyClass.A1, AiOperatorEffects.ReturnToAutoReview, "parked-review-recall",
-                "Restore Auto Review for the unchanged delivery after the watchdog blocker resolved.")
-            : Hold(payload, "parked-review-hold", "The current park remains in force.");
+    {
+        if (facts is not { BlockerResolved: true, HasHumanHold: false, HasRetryBudget: true })
+            return Hold(payload, "parked-review-hold", "The current park remains in force.");
+        return facts.ConditionKind switch
+        {
+            "git-ancestor" when facts.CauseKey is not null =>
+                Effect(payload, AutonomyClass.A1, AiOperatorEffects.StartContinuation, "parked-ancestry-recall",
+                    "Continue the card after its recorded ancestry condition resolved."),
+            null or "review-retry-available" when facts.UnusedParkReceiptId is not null =>
+                Effect(payload, AutonomyClass.A1, AiOperatorEffects.ReturnToAutoReview, "parked-review-recall",
+                    "Restore Auto Review for the unchanged delivery after the watchdog blocker resolved."),
+            _ => Hold(payload, "parked-review-hold", "The current park remains in force."),
+        };
+    }
 
     private static AiOperatorDecision DispatchLease(AiOperatorDecisionPayload payload, DispatchLeaseOccurrence occurrence)
     {
         var decision = DispatchLeasePolicy.Decide(occurrence.State, occurrence.Facts);
-        var held = decision.State == occurrence.State && decision.Persona == occurrence.Facts.CurrentPersona
+        var held = decision.State == occurrence.State && decision.TeamMember == occurrence.Facts.CurrentTeamMember
             && occurrence.LeaseExpiresAt > occurrence.Facts.Now.AddHours(1);
         return new(payload.Decider, payload.SubjectKey, held ? AiOperatorDisposition.Hold : AiOperatorDisposition.Act,
             AutonomyClass.A1, "dispatch-lease", decision.Reason, decision.Reason, DispatchLease: decision);
@@ -322,6 +346,12 @@ public static class AiOperatorDecisionPolicy
             ? Ask(payload, IntakeRoutingPolicy.AlreadyDoneReason,
                 facts.Reason ?? "The prompt declares the card already finished.")
             : Hold(payload, IntakeRoutingPolicy.NoRouting, $"Intake outcome {facts.Outcome} needs no routing.");
+
+    private static AiOperatorDecision BriefCheckRouting(AiOperatorDecisionPayload payload, BriefCheckOperatorFacts facts)
+        => BriefCheckRoutingPolicy.ReturnsToPreparation(facts)
+            ? Effect(payload, AutonomyClass.A1, AiOperatorEffects.ReturnToPreparation, BriefCheckRoutingPolicy.FindingsReason,
+                $"The brief check recorded {facts.FindingCount} finding(s); the card returns to Preparation.")
+            : Hold(payload, BriefCheckRoutingPolicy.NoRouting, $"Brief check verdict {facts.Verdict} needs no routing.");
 
     private static AiOperatorDecision AcceptanceRail(AiOperatorDecisionPayload payload,
         AcceptanceRailOperatorFacts facts)

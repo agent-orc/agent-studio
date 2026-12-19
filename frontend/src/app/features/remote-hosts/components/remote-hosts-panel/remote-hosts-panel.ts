@@ -15,7 +15,7 @@ import {
   deriveBoardRunningTruth,
   latestHostTelemetry,
 } from '../../models/running-truth';
-import { AddHostWizardComponent, type ProvisionedHostDraft } from '../add-host-wizard/add-host-wizard';
+import { AddHostWizardComponent } from '../add-host-wizard/add-host-wizard';
 import { PurgeRetiredHostsDialogComponent } from '../purge-retired-hosts-dialog/purge-retired-hosts-dialog';
 import { type VisibleCliTaskCreated, type VisibleCliTaskWorkspace } from '../../../visible-cli-task';
 import { RunnerSetupDialogComponent } from '../runner-setup-dialog/runner-setup-dialog';
@@ -32,6 +32,7 @@ import { differsFromStableLabel, stableReleaseLabel } from '../../models/host-re
 import { DeploymentCheckpointsComponent } from '../deployment-checkpoints/deployment-checkpoints';
 import { ExecutionInfrastructureComponent, oneShotRouteReports } from '../execution-infrastructure/execution-infrastructure';
 import { HttpClient } from '@angular/common/http';
+import { codingAttachmentTarget } from '../../models/runner-setup.model';
 import { AuthSessionState } from '../../../../services/auth.service';
 import { EnvironmentMapComponent } from '../environment-map/environment-map';
 import { EnvironmentHeaderComponent } from '../environment-header/environment-header';
@@ -95,6 +96,10 @@ export class RemoteHostsPanelComponent implements OnInit, OnDestroy {
   readonly claimGateEvents = this.service.claimGateEvents;
   readonly interactiveUsage = this.service.interactiveUsage;
   readonly wizardOpen = signal(false);
+  readonly networked = computed(() => this.auth.status()?.profile === 'networked');
+  readonly attachmentHosts = computed(() =>
+    this.auth.status()?.standaloneTaskServer && this.auth.status()?.user?.role === 'owner'
+      ? this.hosts().filter(host => !!codingAttachmentTarget(host)) : []);
   readonly purgeRetiredOpen = signal(false);
   readonly showRetired = signal(false);
   readonly view = signal<'list' | 'map' | 'installation' | 'history'>('list');
@@ -241,6 +246,7 @@ export class RemoteHostsPanelComponent implements OnInit, OnDestroy {
     this.tickHandle = setInterval(() => {
       this.now.set(Date.now());
       this.refreshApiHost();
+      if (this.auth.status()?.standaloneTaskServer) this.service.refresh();
     }, 30_000);
     window.addEventListener('hashchange', this.onHashChange);
     this.usageHandle = setInterval(() => this.service.refreshInteractiveUsage(), 5_000);
@@ -386,11 +392,6 @@ export class RemoteHostsPanelComponent implements OnInit, OnDestroy {
   runHostEnrolled(): void {
     this.wizardOpen.set(false);
     this.service.reload();
-  }
-
-  completeWizard(host: ProvisionedHostDraft): void {
-    this.service.addProvisionedHost(host.name, host.address);
-    this.wizardOpen.set(false);
   }
 
   onCapacityChange(change: RuntimeCapacityChange): void {

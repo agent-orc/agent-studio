@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "dev": {
+    "origin": "https://studio-dev.kori.internal",
+    "namespace": "studio-dev",
+    "release": {
+      "release": "v1.2.3",
+      "commit": "0123456789abcdef0123456789abcdef01234567"
+    },
+    "stateVolumes": [
+      { "claim": "studio-data", "path": "/var/lib/rancher/k3s/storage/pvc-1f0c_studio-dev_studio-data" },
+      { "claim": "runner-state", "path": "/var/lib/rancher/k3s/storage/pvc-7a2e_studio-dev_runner-state" }
+    ],
+    "runners": [
+      { "role": "coding", "slot": "a", "runnerId": "runner_dev_coding_a", "enrolledAt": "https://studio-dev.kori.internal" },
+      { "role": "coding", "slot": "b", "runnerId": "runner_dev_coding_b", "enrolledAt": "https://studio-dev.kori.internal" },
+      { "role": "review", "slot": "a", "runnerId": "runner_dev_review_a", "enrolledAt": "https://studio-dev.kori.internal" },
+      { "role": "review", "slot": "b", "runnerId": "runner_dev_review_b", "enrolledAt": "https://studio-dev.kori.internal" }
+    ]
+  },
+  "prod": {
+    "origin": "https://studio.example.test",
+    "statePaths": ["/srv/agent-studio", "/var/lib/agent-host"],
+    "runnerIds": ["runner_prod_kori_coding", "runner_prod_kori_review"]
+  },
+  "probes": {
+    "devRunnersAtProd": [
+      { "runnerId": "runner_dev_coding_a", "status": 401 },
+      { "runnerId": "runner_dev_coding_b", "status": 401 },
+      { "runnerId": "runner_dev_review_a", "status": 401 },
+      { "runnerId": "runner_dev_review_b", "status": 403 }
+    ],
+    "devDeployerPushToProd": "rejected"
+  }
+}

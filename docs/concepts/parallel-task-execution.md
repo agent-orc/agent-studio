@@ -92,6 +92,17 @@ Two cheap stages, both rendered on the timeline (§6):
 1. **Preparation step (once per task, stored on the task):** `exclusive?` (too big / cross-cutting ⇒ runs alone — the exception) + `predictedScope` (which paths/areas it will touch). Default is parallelisable; `exclusive` is rare. Reuses the existing prep loop (`OrchestratorPrepRules` / `OrchestratorPrepHostedService`).
 2. **Pick-gate (runner, when a slot frees, cheap + fast):** `exclusive` ⇒ run alone; else compare this task's stored `predictedScope` against the scopes of the **currently running** tasks ⇒ `parallel-ok` / `serialize`. Only two declared, overlapping scopes serialize. An unknown scope is admitted optimistically because every coding run has its own worktree; any real overlap is contained and becomes an integration conflict rather than shared-checkout corruption. This is the gate added at `ProjectRunner.cs:461`: the single `_activeJobId` latch becomes "N slots, admit only if the pick-gate says `parallel-ok`".
 
+**Operator exclusive mark (AGT-5029).** An operator sets `exclusive` on a card
+with `PUT /api/tasks/{id}/exclusive` (`studio-op exclusive KEY on --reason ...`,
+or "Run alone in project" in the task detail). The mark is stored as
+`task.json.exclusive` with `reason`, `by` and `at`. `TaskScopePrediction.Predict`
+and the running entries of `OverlapComparisonSet` turn it into
+`TaskParallelism.Exclusive`, so the local pick-gate and the remote claim both
+apply rules (2) and (3) of `ParallelSlotPolicy`: nothing else of the project
+starts while a marked card runs, and a marked card starts only when nothing of
+the project runs. A live dispatcher plan's exclusive marks stay an additional
+source. Exclusivity for part of the repository stays with `predictedScope`.
+
 ## 6. Integration strategies
 
 | Strategy | For whom | Integration agent does |

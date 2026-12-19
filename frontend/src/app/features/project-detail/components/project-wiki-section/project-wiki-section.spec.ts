@@ -9,6 +9,7 @@ import { vi } from 'vitest';
 import { of } from 'rxjs';
 import { ProjectWikiSectionComponent } from './project-wiki-section';
 import { WikiStarsService } from './wiki-stars.service';
+import { DecisionRecordsService } from '../../../../services/decision-records.service';
 import { ProjectDocsService } from '../../../../services/project-docs.service';
 import { TaskReferenceNavigationService } from '../../../../services/task-reference-navigation.service';
 import { DossierReferenceHydratorService } from '../../../../services/dossier-reference-hydrator.service';
@@ -36,6 +37,8 @@ import type {
   WikiTree,
 } from '../../../../models/project-docs.model';
 import { preserveOwnProperty } from '../../../../../testing/preserve-own-property';
+import type { ProductStateEntry } from '../../../../models/product-state.model';
+import { ProductStateService } from '../../../../services/product-state.service';
 
 const TREE: WikiTree = {
   projectName: 'Demo',
@@ -251,6 +254,7 @@ async function setup(
       provideHttpClientTesting(),
       provideRouter([]),
       { provide: TaskReferenceNavigationService, useValue: taskNavigationStub },
+      { provide: ProductStateService, useValue: productStateStub },
       provideDossierCatalogueStub(),
     ],
   }).compileComponents();
@@ -271,6 +275,22 @@ async function setup(
   fixture.detectChanges();
   return { fixture, http };
 }
+
+/**
+ * The Wiki reads the product state of every page once per tree (AGT-4786).
+ * Each page answers `on-develop` unless `productStateOverrides` names another entry.
+ */
+let productStateOverrides: Record<string, Partial<ProductStateEntry>> = {};
+const productStateStub = {
+  read: (_project: string, query: { paths?: string[] }) => of({
+    project: 'Demo', availability: 'complete', detail: null, computedAtUtc: null, branch: 'develop', tip: null,
+    environments: [], releases: [], cards: [], documents: [],
+    paths: (query.paths ?? []).map(subject => ({
+      subject, kind: 'file', state: 'on-develop', release: null, changedAfterRelease: false,
+      environments: [], plannedNotDeployed: [], ...productStateOverrides[subject],
+    })),
+  }),
+};
 
 /**
  * The grading trigger seeds its maintenance-model default and the current run
@@ -389,11 +409,13 @@ describe('ProjectWikiSectionComponent', () => {
   });
 
   beforeEach(() => {
+    productStateOverrides = {};
     clearWikiStorage();
     openTaskKey.mockClear();
     // WikiHomeLinksComponent has its own focused HTTP contract tests. Keep this
     // parent suite on a stable landing-page fixture across child remounts.
     vi.spyOn(ProjectDocsService.prototype, 'getWikiHome').mockReturnValue(of(HOME));
+    vi.spyOn(DecisionRecordsService.prototype, 'citing').mockReturnValue(of([]));
     // Deep-link tests drive the hash; reset it so each test starts clean and
     // the existing (hash-agnostic) tests never inherit a stale wiki route.
     window.history.replaceState(null, '', '/');
@@ -516,7 +538,7 @@ describe('ProjectWikiSectionComponent', () => {
     fixture.detectChanges();
 
     const banner = el(fixture).querySelector('[data-testid="project-wiki-update-banner"]');
-    expect(banner?.textContent).toContain('Diese Seite wurde aktualisiert.');
+    expect(banner?.textContent).toContain('This page was updated.');
     expect(el(fixture).querySelector('[data-testid="project-wiki-viewer"]')?.textContent).toContain('Original');
 
     el(fixture).querySelector<HTMLButtonElement>('[data-testid="project-wiki-update-reload"]')!.click();
@@ -584,10 +606,10 @@ describe('ProjectWikiSectionComponent', () => {
     const strip = el(fixture).querySelector('[data-testid="project-wiki-class-concepts/overview.md"]');
     expect(strip, 'classification strip').toBeTruthy();
     const status = strip!.querySelector('[data-testid="project-wiki-class-concepts/overview.md-status"]');
-    expect(status?.textContent?.trim()).toBe('überholt');
+    expect(status?.textContent?.trim()).toBe('superseded');
     expect(status?.getAttribute('data-tone')).toBe('warning');
     const type = strip!.querySelector('[data-testid="project-wiki-class-concepts/overview.md-type"]');
-    expect(type?.textContent?.trim()).toBe('KON');
+    expect(type?.textContent?.trim()).toBe('CON');
     expect(type?.getAttribute('data-tone')).toBe('muted');
 
     // The analysis date lives in the tooltips, not as visible column text.
@@ -612,19 +634,19 @@ describe('ProjectWikiSectionComponent', () => {
 
     const panel = el(fixture).querySelector('[data-testid="project-wiki-classification-panel"]');
     expect(panel, 'classification block').toBeTruthy();
-    expect(panel!.textContent).toContain('Klassifikation');
+    expect(panel!.textContent).toContain('Classification');
 
     // Status chip in tree optics; the successor renders as a navigable link.
     const chip = panel!.querySelector('[data-testid="project-wiki-classification-status-chip"]');
-    expect(chip?.textContent?.trim()).toBe('überholt');
+    expect(chip?.textContent?.trim()).toBe('superseded');
     expect(chip?.getAttribute('data-tone')).toBe('warning');
 
     // Type is spelled out, not the compact tree code; analysis date is visible.
     const type = panel!.querySelector('[data-testid="project-wiki-classification-type"]');
-    expect(type?.textContent).toContain('Konzept');
-    expect(type?.textContent).not.toContain('KON');
+    expect(type?.textContent).toContain('Concept');
+    expect(type?.textContent).not.toContain('CON');
     const analyzed = panel!.querySelector('[data-testid="project-wiki-classification-analyzed"]');
-    expect(analyzed?.textContent).toContain('Analyse');
+    expect(analyzed?.textContent).toContain('Analysed');
     expect(analyzed?.textContent).toContain('18.07.2026');
 
     // Clicking the supersededBy link opens the successor page via openFile.
@@ -707,6 +729,43 @@ describe('ProjectWikiSectionComponent', () => {
 
     expect(fixture.componentInstance.openedRel()).toBe('quality/angular-components.md');
     expect(el(fixture).textContent).toContain('Angular component guide');
+    http.verify();
+  });
+
+  it('shows kind, owner and product state on tree rows and the page header, and filters by kind (AGT-4786)', async () => {
+    productStateOverrides = { 'docs/concepts/overview.md': { state: 'on-develop', changedAfterRelease: true } };
+    const tree: WikiTree = structuredClone(TREE);
+    const overview = tree.root[0].children[0];
+    overview.stewardship = {
+      kind: 'guide', kindSource: 'sidecar', owner: 'operations-warden', ownerTitle: 'Operations warden',
+      ownerSource: 'folder-rule', contributors: [],
+    };
+    const { fixture, http } = await setup(tree);
+    expandConcepts(fixture);
+    const root = el(fixture);
+    expect(root.querySelector('[data-testid="project-wiki-stewardship-concepts/overview.md-kind"]')?.textContent?.trim())
+      .toBe('Guide');
+    expect(root.querySelector('[data-testid="project-wiki-stewardship-concepts/overview.md-state"]')).toBeTruthy();
+
+    const kind = root.querySelector<HTMLSelectElement>('[data-testid="project-wiki-filter-kind"]')!;
+    expect([...kind.options].map(option => option.textContent?.trim())).toContain('Guide (1)');
+    kind.value = 'guide';
+    kind.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    const rows = root.querySelector('[data-testid="project-wiki-tree"]')?.textContent ?? '';
+    expect(rows).toContain('Concept overview');
+    expect(rows).not.toContain('Docs index');
+
+    root.querySelector<HTMLElement>('[data-testid="project-wiki-file-concepts/overview.md"]')!.click();
+    fixture.detectChanges();
+    http.expectOne('/api/projects/Demo/wiki/files/concepts/overview.md')
+      .flush({ relPath: 'concepts/overview.md', content: '# Hello wiki' });
+    http.expectOne('/api/projects/Demo/wiki/history/concepts/overview.md').flush(HISTORY);
+    fixture.detectChanges();
+    const header = root.querySelector('[data-testid="project-wiki-page-stewardship"]')!;
+    expect(header.textContent).toContain('Guide');
+    expect(header.textContent).toContain('Operations warden');
+    expect(header.textContent).toContain('Changed on develop, not released');
     http.verify();
   });
 
@@ -899,7 +958,7 @@ describe('ProjectWikiSectionComponent', () => {
     http.verify();
   });
 
-  it('hides the Aufmerksamkeit card when warnings and inbox are clear', async () => {
+  it('hides the Attention card when warnings and inbox are clear', async () => {
     const clearPulse: WikiPulse = {
       ...PULSE,
       inbox: { available: true, reason: null, count: 0, items: [] },
@@ -973,6 +1032,33 @@ describe('ProjectWikiSectionComponent', () => {
     expect(JSON.parse(localStorage.getItem(wikiStorageKey()) ?? '{}').expandedIds).toContain('concepts');
     http.verify();
   });
+
+  for (const [scenario, stored] of [
+    ['a stored state without an open page', { expandedIds: ['concepts'] }],
+    ['a stored page that no longer exists', { openedRel: 'concepts/removed.md', viewerTab: 'doc' }],
+  ] as const) {
+    it(`opens the entry page in the reader after ${scenario}`, async () => {
+      localStorage.setItem(wikiStorageKey(), JSON.stringify(stored));
+      const tree: WikiTree = {
+        ...TREE,
+        root: [...TREE.root, { name: 'START-HERE.md', title: 'Start here', relPath: 'START-HERE.md', type: 'md', children: [] }],
+      };
+
+      const { fixture, http } = await setup(tree);
+      http.expectOne('/api/projects/Demo/wiki/files/START-HERE.md')
+        .flush({ relPath: 'START-HERE.md', content: '# Start here\n\n## First steps\n\nRead on.' });
+      http.expectOne('/api/projects/Demo/wiki/history/START-HERE.md').flush({ ...HISTORY, relPath: 'START-HERE.md' });
+      fixture.detectChanges();
+
+      const root = el(fixture);
+      expect(fixture.componentInstance.openedRel()).toBe('START-HERE.md');
+      expect(root.querySelector('[data-testid="project-wiki-reader"]')).toBeTruthy();
+      expect(root.querySelector('[data-testid="project-wiki-viewer-empty"]')).toBeNull();
+      expect(root.querySelector('[data-testid="project-wiki-meta-panel"]')).toBeTruthy();
+      expect(JSON.parse(localStorage.getItem(wikiStorageKey()) ?? '{}').openedRel).toBe('START-HERE.md');
+      http.verify();
+    });
+  }
 
   it('surfaces the page drift grade in the meta head, visible even when the rail is collapsed', async () => {
     const { fixture, http } = await setup();
@@ -1228,24 +1314,24 @@ describe('ProjectWikiSectionComponent', () => {
     cmp.startPanelResize(fakePointer(100), 'nav');
     cmp.resizePanel(fakePointer(150));
     cmp.finishPanelResize(fakePointer(150));
-    expect(cmp.navWidth()).toBe(336);
+    expect(cmp.navWidth()).toBe(410);
 
     cmp.startPanelResize(fakePointer(300), 'context');
     cmp.resizePanel(fakePointer(250));
     cmp.finishPanelResize(fakePointer(250));
-    expect(cmp.contextWidth()).toBe(334);
+    expect(cmp.contextWidth()).toBe(302);
 
     const stored = JSON.parse(localStorage.getItem(wikiStorageKey()) ?? '{}') as {
       navWidth?: number;
       contextWidth?: number;
     };
-    expect(stored.navWidth).toBe(336);
-    expect(stored.contextWidth).toBe(334);
+    expect(stored.navWidth).toBe(410);
+    expect(stored.contextWidth).toBe(302);
 
     cmp.onPanelSplitterKeydown(new KeyboardEvent('keydown', { key: 'ArrowRight' }), 'nav');
-    expect(cmp.navWidth()).toBe(352);
+    expect(cmp.navWidth()).toBe(426);
     cmp.onPanelSplitterKeydown(new KeyboardEvent('keydown', { key: 'ArrowLeft' }), 'context');
-    expect(cmp.contextWidth()).toBe(350);
+    expect(cmp.contextWidth()).toBe(318);
     http.verify();
   });
 
@@ -1321,7 +1407,7 @@ describe('ProjectWikiSectionComponent', () => {
     let panel = document.querySelector<HTMLElement>('[data-testid="wiki-ctx-panel"]');
     expect(panel, 'file context menu panel').toBeTruthy();
     expect(document.querySelector('[data-testid="wiki-ctx-item-open-new-tab"]')).toBeTruthy();
-    expect(document.querySelector('[data-testid="wiki-ctx-item-copy-link"]')!.textContent).toContain('Link kopieren');
+    expect(document.querySelector('[data-testid="wiki-ctx-item-copy-link"]')!.textContent).toContain('Copy link');
     expect(document.querySelector('[data-testid="wiki-ctx-item-rename"]')).toBeTruthy();
     expect(document.querySelector('[data-testid="wiki-ctx-item-history"]')).toBeTruthy();
     assertTextOnly(panel!);
@@ -1329,13 +1415,13 @@ describe('ProjectWikiSectionComponent', () => {
     fixture.componentInstance.closeMenu();
     fixture.detectChanges();
 
-    // Category context menu: New page + New category + Link kopieren + Rename + Delete category, text-only.
+    // Category context menu: New page + New category + Copy link + Rename + Delete category, text-only.
     openCtx('concepts');
     panel = document.querySelector<HTMLElement>('[data-testid="wiki-ctx-panel"]');
     expect(panel, 'folder context menu panel').toBeTruthy();
     expect(document.querySelector('[data-testid="wiki-ctx-item-new-page"]')).toBeTruthy();
     expect(document.querySelector('[data-testid="wiki-ctx-item-new-folder"]')).toBeTruthy();
-    expect(document.querySelector('[data-testid="wiki-ctx-item-copy-link"]')!.textContent).toContain('Link kopieren');
+    expect(document.querySelector('[data-testid="wiki-ctx-item-copy-link"]')!.textContent).toContain('Copy link');
     expect(document.querySelector('[data-testid="wiki-ctx-item-delete"]')!.textContent).toContain('Delete');
     assertTextOnly(panel!);
     http.verify();
@@ -1928,9 +2014,9 @@ describe('ProjectWikiSectionComponent', () => {
 
     const view = root.querySelector('[data-testid="wiki-folder-view"]')!;
     expect(view, 'folder overview').toBeTruthy();
-    // Column headers: Titel | Datei | Typ | Status | Reads | Geändert | Größe.
+    // Column headers: Title | File | Type | Status | Reads | Changed | Size.
     const headers = [...view.querySelectorAll('th')].map(th => th.textContent?.trim());
-    expect(headers).toEqual(['Titel', 'Datei', 'Typ', 'Status', 'Reads', 'Geändert', 'Größe']);
+    expect(headers).toEqual(['Title', 'File', 'Type', 'Status', 'Reads', 'Changed', 'Size']);
     // Folders first, then pages in payload order.
     const rowIds = [...view.querySelectorAll('[data-testid^="wiki-folder-row-"]')]
       .map(row => row.getAttribute('data-testid'));
@@ -1940,8 +2026,8 @@ describe('ProjectWikiSectionComponent', () => {
       'wiki-folder-row-concepts/page.html',
     ]);
     // Type / size formatting incl. child count for folders, summary second line.
-    expect(view.querySelector('[data-testid="wiki-folder-type-concepts/deep"]')!.textContent).toContain('Ordner');
-    expect(view.querySelector('[data-testid="wiki-folder-size-concepts/deep"]')!.textContent).toContain('3 Einträge');
+    expect(view.querySelector('[data-testid="wiki-folder-type-concepts/deep"]')!.textContent).toContain('Folder');
+    expect(view.querySelector('[data-testid="wiki-folder-size-concepts/deep"]')!.textContent).toContain('3 entries');
     expect(view.querySelector('[data-testid="wiki-folder-type-concepts/page.html"]')!.textContent).toContain('html');
     expect(view.querySelector('[data-testid="wiki-folder-size-concepts/overview.md"]')!.textContent).toContain('2.0 KB');
     expect(view.querySelector('[data-testid="wiki-folder-size-concepts/page.html"]')!.textContent).toContain('500 B');
@@ -2413,7 +2499,7 @@ describe('ProjectWikiSectionComponent', () => {
       fixture.detectChanges();
 
       expect(el(fixture).querySelector('[data-testid="wiki-search-semantic-unavailable"]')!.textContent)
-        .toContain('Semantische Erweiterung nicht verfügbar');
+        .toContain('Semantic expansion unavailable');
     } finally {
       vi.useRealTimers();
     }
@@ -2431,7 +2517,7 @@ describe('ProjectWikiSectionComponent', () => {
     expect(home, 'Einstiege block').toBeTruthy();
     // The block sits at the very top of the landing article, above the Pulse head.
     expect(landing.firstElementChild!.contains(home)).toBe(true);
-    expect(home.textContent).toContain('Einstiege');
+    expect(home.textContent).toContain('Entry points');
     expect(home.textContent).toContain('Start');
     expect(home.textContent).toContain('Betrieb');
     // Note renders as a dimmed second line.
@@ -2496,7 +2582,7 @@ describe('ProjectWikiSectionComponent', () => {
     const starred = landing.querySelector('[data-testid="project-wiki-starred"]')!;
     expect(starred, 'Gestarrt block').toBeTruthy();
     expect(landing.firstElementChild!.contains(starred)).toBe(true);
-    expect(starred.textContent).toContain('Gestarrt');
+    expect(starred.textContent).toContain('Starred');
     expect(starred.textContent).toContain('Concept overview');
     expect(starred.querySelector('code')!.textContent).toContain('concepts/overview.md');
 

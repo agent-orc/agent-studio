@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { openProjectDirectory } from '../helpers/studio-nav';
 
 test.use({ launchOptions: { executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe' } });
 test.setTimeout(8 * 60_000);
@@ -60,13 +61,8 @@ async function dismissRecovery(page: Page) {
   }
 }
 
-async function captureActivitySurface(page: Page, testid: string, surface: string) {
-  const button = page.getByTestId(testid);
-  if (!await button.isVisible().catch(() => false)) {
-    await recordMissing(page, surface, 'open', `Control ${testid} was not visible.`);
-    return;
-  }
-  await button.click();
+async function captureRouteSurface(page: Page, route: string, surface: string) {
+  await page.goto(route, { waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(700);
   await capture(page, surface, 'open');
 }
@@ -82,7 +78,7 @@ test('App-Vermessung v1 real stable sweep', async ({ page }) => {
   const lanePreflight: Record<string, number | null> = {};
   for (const [key, label] of Object.entries({
     '2-ready': 'Ready', '1-preparation': 'In Preparation', '0-backlog': 'Backlog',
-    '3-progress': 'In Progress', '4-auto-review': 'Post Processing', '5-human-review': 'Human review',
+    '3-progress': 'In Progress', '4-auto-review': 'Auto review', '5-human-review': 'Human review',
     '6-escalation': 'Escalated', '7-delivered': 'Delivered', '8-archive': 'Archive',
   })) {
     const match = new RegExp(`${label}\\s+(\\d+)`, 'i').exec(body);
@@ -97,15 +93,15 @@ test('App-Vermessung v1 real stable sweep', async ({ page }) => {
     }
   }
 
-  const explorerToggle = page.getByTestId('studio-ab-explorer');
-  if (await explorerToggle.isVisible().catch(() => false)) {
-    await explorerToggle.click();
+  const sidebarCollapse = page.getByTestId('studio-sidebar-collapse');
+  if (await sidebarCollapse.isVisible().catch(() => false)) {
+    await sidebarCollapse.click();
     await page.waitForTimeout(350);
-    await capture(page, 'Explorer', 'closed');
-    await explorerToggle.click();
+    await capture(page, 'Sidebar', 'icon rail');
+    await sidebarCollapse.click();
     await page.waitForTimeout(350);
   } else {
-    await recordMissing(page, 'Explorer', 'closed', 'Explorer toggle was not visible.');
+    await recordMissing(page, 'Sidebar', 'icon rail', 'Sidebar collapse toggle was not visible.');
   }
 
   const search = page.getByTestId('studio-global-search-trigger');
@@ -144,6 +140,7 @@ test('App-Vermessung v1 real stable sweep', async ({ page }) => {
   await page.goto('/', { waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(1_500);
   await dismissRecovery(page);
+  await openProjectDirectory(page);
   const projectRow = page.getByTestId('studio-explorer-project-Agent Studio');
   const hubButton = projectRow.getByRole('button', { name: 'Open Deck' });
   if (await hubButton.isVisible().catch(() => false)) {
@@ -166,11 +163,9 @@ test('App-Vermessung v1 real stable sweep', async ({ page }) => {
     await recordMissing(page, 'Deck', 'overview', 'Agent Studio Deck control was not visible.');
   }
 
-  await page.goto('/', { waitUntil: 'domcontentloaded' });
-  await page.waitForTimeout(1_200);
+  await captureRouteSurface(page, '/#/feed', 'Activity feed');
+  await captureRouteSurface(page, '/#/workspace/settings/orchestrator', 'Orchestrator administration');
   await dismissRecovery(page);
-  await captureActivitySurface(page, 'studio-ab-activity', 'Activity feed');
-  await captureActivitySurface(page, 'studio-ab-admin', 'Orchestrator administration');
 
   const usage = page.getByText('Usage', { exact: true }).last();
   if (await usage.isVisible().catch(() => false)) {

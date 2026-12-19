@@ -10,7 +10,8 @@ namespace AgentStudio.Host;
 /// these operations through its legacy handlers, whose wire shapes the Studio
 /// renders. This alias maps exactly those versioned method and path shapes back
 /// onto the legacy handler paths before routing, so every guard, security
-/// check, and handler sees the request it always did. Nothing else under
+/// check, and handler sees the request it always did. The versioned runner
+/// attachment read also uses its legacy handler and lease check. Nothing else under
 /// <c>/api/v1</c> is touched: the local v1 owners or the standalone proxy keep
 /// it. The connector profile never runs this middleware.
 /// When a standalone Task Server is configured it owns all task data and the
@@ -46,6 +47,9 @@ public static class StudioV1LegacyRouteAlias
             return new LegacyTarget("/api/" + segments[2], null);
         if (Is(segments[2], "projects")) return ResolveTask(method, segments);
         if (Is(segments[2], "studio")) return ResolveStudio(get, post, segments[3..]);
+        if (get && segments.Length == 7 && Is(segments[2], "runner") && Is(segments[3], "tasks")
+            && Is(segments[5], "attachments"))
+            return new LegacyTarget("/api/tasks" + Tail(segments, 4), null);
         return null;
     }
 

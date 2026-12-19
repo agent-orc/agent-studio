@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { api } from '../helpers/api';
 import { createJob, waitForJob } from '../helpers/jobs';
+import { openPane, openPaneTab } from '../helpers/task-panes';
 
 interface WatchPath { path: string; name?: string }
 
@@ -17,7 +18,9 @@ async function pickWatchPath(): Promise<string> {
  * sub-views via a single tab strip projected into `<app-pane-header>`'s
  * `[tabs]` slot. The two headers must share the same row geometry,
  * active-state styling, and BEM class vocabulary so they read as one
- * consistent surface.
+ * consistent surface. Since AGT-5021 the Runs pane shows both side by side
+ * (Pipeline and Timeline beside Activity); the panes have no maximize or
+ * hide controls because one pane shows at a time.
  *
  * Uses the real backend (per repo convention) so route stubbing does
  * not race the page bootstrap.
@@ -45,25 +48,21 @@ test.describe('F38: unified pane-header tab strip across prompt + protocol', () 
       await page.setViewportSize({ width: 1600, height: 980 });
       await page.goto(`/?job=${encodeURIComponent(job.id)}&watchPath=${encodeURIComponent(watchPath)}`);
 
+      await openPane(page, 'runs');
       const promptHeader = page.getByTestId('pane-prompt-header');
       const protocolHeader = page.getByTestId('pane-protocol-header');
       await expect(promptHeader).toBeVisible({ timeout: 15_000 });
       await expect(protocolHeader).toBeVisible({ timeout: 15_000 });
 
       // Every documented tab lives inside its own pane-header.
-      for (const id of ['prompt-tab-description', 'prompt-tab-evidence', 'prompt-tab-code-review']) {
+      for (const id of ['prompt-tab-pipeline', 'prompt-tab-timeline']) {
         await expect(promptHeader.getByTestId(id)).toBeVisible();
       }
-      for (const id of ['inspector-tab-protocol', 'inspector-tab-activity']) {
-        await expect(protocolHeader.getByTestId(id)).toBeVisible();
-      }
+      await expect(protocolHeader.getByTestId('inspector-tab-activity')).toBeVisible();
 
-      // The same row carries the maximize + hide buttons that
-      // <app-pane-header> renders at the trailing edge.
-      await expect(promptHeader.getByTestId('pane-header-maximize')).toBeVisible();
-      await expect(protocolHeader.getByTestId('pane-header-maximize')).toBeVisible();
-      await expect(promptHeader.getByTestId('pane-header-hide')).toBeVisible();
-      await expect(protocolHeader.getByTestId('pane-header-hide')).toBeVisible();
+      // One pane shows at a time, so the headers carry no maximize or hide.
+      await expect(promptHeader.getByTestId('pane-header-maximize')).toHaveCount(0);
+      await expect(protocolHeader.getByTestId('pane-header-hide')).toHaveCount(0);
 
       // Visual evidence dedup — the legacy strip is gone from the
       // protocol-pane regardless of layout state.
@@ -92,6 +91,7 @@ test.describe('F38: unified pane-header tab strip across prompt + protocol', () 
     try {
       await page.setViewportSize({ width: 1600, height: 980 });
       await page.goto(`/?job=${encodeURIComponent(job.id)}&watchPath=${encodeURIComponent(watchPath)}`);
+      await openPane(page, 'runs');
 
       const prompt = page.getByTestId('pane-prompt-header');
       const protocol = page.getByTestId('pane-protocol-header');
@@ -127,19 +127,14 @@ test.describe('F38: unified pane-header tab strip across prompt + protocol', () 
       await waitForJob(job.id, watchPath, () => true, { timeoutMs: 15_000 });
       await page.goto(`/?job=${encodeURIComponent(job.id)}&watchPath=${encodeURIComponent(watchPath)}`);
 
-      // The prompt pane defaults to Overview on every task switch; click
-      // into Description to assert the canonical active-class transfers
-      // when the user picks a tab.
-      const description = page.getByTestId('prompt-tab-description');
-      await expect(description).toBeVisible({ timeout: 15_000 });
-      await description.click();
-      await expect(description).toHaveClass(/pane-tab--active/);
+      // The Brief pane opens on Overview; pick Docs to assert the canonical
+      // active-class transfers when the user picks a tab.
+      await openPaneTab(page, 'description');
+      await expect(page.getByTestId('prompt-tab-description')).toHaveClass(/pane-tab--active/);
 
-      // Click into Activity on the right; the same class applies to the
-      // tab the protocol header exposes.
-      const activity = page.getByTestId('inspector-tab-activity');
-      await activity.click();
-      await expect(activity).toHaveClass(/pane-tab--active/);
+      // The Runs pane's Activity carries the same class on its one tab.
+      await openPane(page, 'runs');
+      await expect(page.getByTestId('inspector-tab-activity')).toHaveClass(/pane-tab--active/);
     } finally {
       await api(`/api/tasks/${encodeURIComponent(job.id)}?watchPath=${encodeURIComponent(watchPath)}`, { method: 'DELETE' });
     }

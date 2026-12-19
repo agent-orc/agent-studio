@@ -67,7 +67,10 @@ public sealed record BranchSweepObservation(
     bool CheckedOut,
     string? TaskKey = null,
     string? TaskState = null,
-    bool ReferencedByOpenCard = false);
+    bool ReferencedByOpenCard = false,
+    string? IntegrationBranch = null,
+    bool ContainedInIntegrationBranch = false,
+    bool LatestDeliveryPending = false);
 
 /// <summary>One classified ref in a sweep report.</summary>
 public sealed record BranchSweepCandidate(
@@ -122,7 +125,7 @@ public static class BranchSweepPolicy
         DateTimeOffset now,
         BranchRetentionWindows windows)
     {
-        var ns = BranchRetentionPolicy.ClassifyNamespace(observation.Branch);
+        var ns = BranchRetentionPolicy.ClassifyNamespace(observation.Branch, observation.IntegrationBranch);
         var taskKey = observation.TaskKey ?? DeriveTaskKey(observation.Branch);
         var facts = new BranchRetentionFacts(
             observation.Branch,
@@ -133,12 +136,14 @@ public static class BranchSweepPolicy
             observation.MainAvailable,
             observation.ContainedInDevelop,
             observation.ContainedInMain,
+            MergedIntoIntegrationBranch: observation.ContainedInIntegrationBranch,
+            IntegrationBranch: observation.IntegrationBranch,
             IsTaskTerminal: IsTerminal(observation.TaskState),
-            // A ref whose name carries no key, or whose key matches no card, is
-            // an orphan: the class age rule decides it instead of a task fact.
+            // A ref with no resolvable owning card follows its orphan age rule.
             TaskResolved: observation.TaskState is not null,
             TaskArchived: string.Equals(observation.TaskState, TaskStates.Archive, StringComparison.Ordinal),
-            ReferencedByOpenCard: observation.ReferencedByOpenCard);
+            ReferencedByOpenCard: observation.ReferencedByOpenCard,
+            LatestDeliveryPending: observation.LatestDeliveryPending);
 
         var decision = BranchRetentionPolicy.Evaluate(facts, now, windows);
         var eligible = BranchRetentionPolicy.IsDeletion(decision);
@@ -156,7 +161,7 @@ public static class BranchSweepPolicy
             observation.ReferencedByOpenCard,
             decision.ToString(),
             eligible,
-            BranchRetentionPolicy.ReasonFor(decision));
+            BranchRetentionPolicy.ReasonFor(decision, taskKey, observation.TaskState));
     }
 
     /// <summary>

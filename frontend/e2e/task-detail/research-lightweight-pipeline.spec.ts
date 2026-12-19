@@ -12,6 +12,7 @@
 import { test, expect } from '../fixtures/dev-backend';
 import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { openPipeline } from '../helpers/task-panes';
 
 const CLIENT_ID = 'local-default';
 const RESULTS_DIR = resolve(process.cwd(), '..', 'results', 'AGT-2417');
@@ -185,6 +186,7 @@ test.describe('Research lightweight pipeline @billable', () => {
       if (await leaveUncommitted.isVisible().catch(() => false)) {
         await leaveUncommitted.click();
       }
+      await openPipeline(page);
       const pipelineView = page.getByTestId('overview-pipeline');
       await expect(pipelineView).toBeVisible({ timeout: 20_000 });
       const visibleSteps = await pipelineView

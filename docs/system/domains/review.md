@@ -80,7 +80,10 @@ Machine-bound tests follow the declared suite's filter.
 A successful VSTest command that explicitly reports no match records
 `EmptyTestSelection` as not applicable. The verdict includes the full filter
 even when VSTest abbreviates it in the console. A silent exit still needs a
-report. Required classes still need completed case receipts.
+report. Required classes still need completed case receipts. The review
+projection's build-tests result reads such a step as neither failed nor
+passed: the other build-tests verdicts decide, and a review whose only
+build-tests verdict is an empty selection stays `not-proven` (AGT-4808).
 
 ## Documentation-only coding deliveries (AGT-4771)
 
@@ -322,6 +325,10 @@ an automatic preparation round whose prompt names the full immutable result
 ref and exact plan commit. Git and workspace preparation remain platform-owned;
 the run resolves content conflicts and submits the prepared delivery. The skew
 attempt runs no review commands and spends no review infrastructure retry.
+Settlement keeps the `DeliveryPredatesReviewPlan` outcome and the worker's
+missing-file message even if the frozen plan contains required tests. Those
+tests run when the prepared delivery reaches review. The established required
+test evidence checks still apply to that review.
 A shell exit 127 with no such Git-tree skew remains
 `ReviewInfra/ToolUnavailable` when the host lacks the declared binary. A delivery
 that contains the file runs its plan as before.
@@ -1143,7 +1150,10 @@ on the timeline.
 
 When the target merge used to measure a repaired baseline has unmerged paths,
 the executor stops before running controls on that target. It reports
-`DeliveryMergeConflict` with the exact integration tip and paths. The accepted
+`DeliveryMergeConflict` with the exact integration tip and paths. Its summary
+names the step whose measurement stopped the review, and the report keeps no
+step results. Settlement keeps that outcome even when the frozen plan contains a required
+test step, which has no result in such a report (AGT-5044). The accepted
 report releases the review slot without scheduling another review of that
 delivery. The settlement reconciler or the Engine applies the existing bounded
 integration conflict round with the branch from the frozen review plan and the
@@ -1304,6 +1314,21 @@ themes and widths. A visual concern or block cites both the screenshot and the
 affected region. If a frontend template or style changed without a readable
 screenshot, or only before screenshots, the executor guarantees a `concerns`
 verdict naming the missing after evidence. Nonvisual changes skip this aspect.
+
+Both the local aspect runner and the remote review add the soft rules of
+`docs/quality/design/studio-design-rules.md` (id and statement, read from its
+`design-rules` block) as a checklist, and the Increment 3 reference image of
+each delivered after screenshot whose view is mapped in
+`docs/design/reference/routes.json`, in the screenshot's theme (AGT-5041). The
+local runner reads both from the project checkout and attaches references
+inline within its eight-image cap: after screenshots first, references next,
+before screenshots in the remaining slots. The remote review reads them from
+the Result-SHA checkout and lists absolute reference paths while the copied
+screenshots leave room under its twelve-image cap. The reviewer starts the
+summary of each soft-rule concern with the rule id (`DR-<n>: ...`) and reports
+a difference from a reference only when a soft rule covers it. Matching and
+regeneration are described in
+[docs/design/reference/README.md](../../design/reference/README.md).
 
 `runner/RemoteReviewWorkspace.cs` materializes the immutable delivery
 Result-SHA in a disposable candidate checkout. Before the first semantic aspect
@@ -1588,11 +1613,10 @@ budget.
   subject re-proves that repository's read key on the next advertisement
   instead of reporting a `repository-access` failure, so a bad token pauses
   only that repository, not the executor for every project.
-- **Executor profile.** `RUNNER_REVIEW_GIT_CREDENTIALS_FILE` holds one
-  read-only, repository-scoped `https://` credential per line
-  (`runner/ReviewRepositoryCredentials.cs`). The review daemon registers and
-  advertises one read key per line and passes only the file path to the
-  detached worker.
+- **Executor profile.** The enrolled review role reads its current broker-issued
+  store beneath `RUNNER_STATE_DIR/github-app/review/`. The detached spec carries
+  the state directory and enrolled-route flag. Older detached specs default to
+  the managed store. Explicit local-profile specs can use local setup credentials.
 - **Credential boundary.** `RemoteReviewWorkspace` hands the credential only to
   the git clone and fetch child processes (`CredentialedGitArguments`,
   `CredentialedGitEnvironment`). Inherited helpers, the attempt's global
@@ -1973,6 +1997,16 @@ marker wins. Within that marker the first value for a key is canonical;
 duplicates are preserved as detail and classified `malformed: duplicate-key`,
 so a repeated `summary` cannot silently replace the original conclusion.
 
+`AspectVerdictMarkerParser.NormalizeStatusToken` maps case-insensitive
+`pass`, `concerns` or `concern`, and `block` or `blocked` to the canonical
+report values `pass`, `concerns`, and `block`. A token can be quoted or bold.
+A comma followed by a field assignment ends the status token. Comma-delimited
+`summary`, `classification`, `evidence_checked`, and `missing` values
+supply fields absent from the semicolon form. Other status tokens, including
+literal template placeholders, make the marker unparseable. The remote
+runner reports `concerns` with classification `review:unparseable` and
+includes the raw status in the summary.
+
 `contracts/TaskServer.Contracts/ReviewContracts.cs` owns the shared
 `ReviewVerdictCitationPolicy`. A semantic block without both meaningful
 `evidence_checked` and `missing` values becomes `concerns` with classification
@@ -2167,7 +2201,7 @@ makes that call itself before the card may park.
 
 `DeliveryChainReconciler` hands every `build-gate-failed`,
 `gate-environment-failure`, `gate-evidence-undecidable`, and `gate-interrupted` card to `GateFailureRouter`
-(`backend/Features/Pipeline/GateFailureTriage/`). The router reads the newest
+(`backend/Features/Gates/GateFailureTriage/`). The router reads the newest
 `post-steps/pre-develop-build-gate-N.log` (or `pre-main-test-gate-N.log`) and
 the pure `GateFailureTriagePolicy` assigns one class:
 
@@ -2178,6 +2212,12 @@ the pure `GateFailureTriagePolicy` assigns one class:
 | `integration-branch` | AGT-2916 diagnosis `baseline=red` | Opens or joins the cause card for the fingerprint; the card waits on it |
 | `undecidable` | A failed merge record paired with an `Ok` newest gate log, or a failure with no named items and no other class | Replays integration once per delivery SHA with a passed review. If the evidence is still inconclusive, parks with `[gate-undecidable]` and offers Retry integration when the delivery has a passed review. The reason names the failed merge record and the gate log |
 | `undecidable` | No gate log, conflicting markers (an environment marker and failing items), or a flake label without a re-run | Parks with `[gate-undecidable]`, stating the missing evidence |
+
+For frontend builds, triage uses the first Angular error or TypeScript
+compiler diagnostic from the failed command. An Angular bundle budget error
+carries the budget name and overshoot into the card reason and fix-round
+prompt. Warning lines supply no failing item. Known toolchain startup crashes
+and stopped esbuild services keep their existing triage paths.
 
 A merge whose gate ran no check because the repository defines no verify
 commands never reaches this table: it carries `verify-definition-missing`
@@ -2641,6 +2681,15 @@ the Result-SHA against the integration ref directly, so all three freeze the
 same no-change decision. The replan no longer diffs the result ref, which
 usually exists only under `refs/remotes/origin` in the Studio checkout.
 
+When a card delivers again with an empty round or a clean merge of the
+integration branch, the current integration diff can be empty because it
+already contains the card's changes. If a prior settled review supplies a
+non-empty range for that same work, Remote Review selects the build and
+affected tests from those paths using the current integration branch's
+verification plan. The per-card gate runs again even when batch deferral is
+enabled. Earlier agent verdicts can still carry over under the existing
+rules.
+
 The operator decision stream reports one installation-wide
 `review-retry.scheduler-stalled` fact when a scheduled retry is more than two
 default scheduler intervals overdue, or while the retry scheduler is disabled
@@ -2942,3 +2991,37 @@ The settled report and the card's Result view identify both reviewers. An
 additional reviewer's block appears as a concern. Its findings and execution
 errors are informational. Only the primary aspect verdict feeds grading,
 delivery admission, and automatic fix rounds.
+
+## Design team decisions
+
+Studio opens a `design.review.ui` team decision when the primary
+`visual-review` verdict reports `concerns` and its summary cites a known
+soft rule. The record includes the original verdict text, the cited rule
+statements, the delivered screenshots and the matching Increment 3 reference
+images. A passing verdict creates no decision. The `design.rule.change`
+decision covers the delivery diff for files under `docs/quality/design/`,
+including nested files. Hard rules continue to block through lint.
+
+The delivery's project team supplies the holder for each kind. An absent
+holder leaves an open `owner-only` decision. In active mode, `accept` or
+`waive` resolves the visual aspect as passed. A waiver requires a cited
+rule ID and a reason. `changes-required` leaves the delivery blocked, as
+does an unresolved active owner decision. The acceptance check reads the
+decision for the current delivered commit. A later delivery receives its
+own decision if the trigger still applies.
+
+The host setting `DesignReviewDecisions:Mode` defaults to `Rollout`. Both
+kinds start in Shadow for 14 days from the first Studio host startup with
+this feature, then switch to Active. The deployment timestamp is stored
+in the installation's Decision Record database and survives restarts.
+Set the mode to `Shadow` to keep new decisions advisory or to `Active`
+to enforce new decisions immediately. Each existing decision keeps the
+mode recorded when it started. Shadow records are available for concern
+rate measurement and leave aspect verdicts and acceptance unchanged.
+
+The routes run in Studio's local aspect review and its monolith Review
+Plane report handler. The standalone Task Server's independent review
+settlement does not have the installation team decision coordinator.
+
+See [Design decision rights](../contracts/team-definition.md#design-decision-rights)
+and [Design decision records](../contracts/decision-records.md#design-decision-records).

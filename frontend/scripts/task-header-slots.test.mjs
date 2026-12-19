@@ -12,13 +12,14 @@ test('task header children are registered once and stay in slot order', () => {
     .map(match => match[1]);
   const parsed = parseTemplate(template, 'task-detail.html');
   assert.equal(parsed.errors, null, 'task-detail template must parse');
-  const detail = parsed.nodes.find(node => node.name === 'div'
+  const layout = parsed.nodes.find(node => node.name === 'app-related-layout');
+  const detail = (layout?.children ?? parsed.nodes).find(node => node.name === 'div'
     && node.attributes?.some(attribute => attribute.name === 'class' && attribute.value === 'detail'));
   assert.ok(detail, 'task detail root must exist');
-  const panesIndex = detail.children.findIndex(node => node.name === 'div'
-    && node.attributes?.some(attribute => attribute.name === 'class'
-      && attribute.value.split(/\s+/).includes('detail__panes')));
-  assert.ok(panesIndex > 0, 'pane boundary must exist');
+  const contentIndex = detail.children.findIndex(node => node.branches?.some(branch =>
+    branch.children.some(child => child.name === 'div' && child.attributes?.some(
+      attribute => attribute.name === 'class' && attribute.value === 'detail__page'))));
+  assert.ok(contentIndex > 0, 'task detail content boundary must exist');
 
   function slots(nodes) {
     return nodes.flatMap(node => {
@@ -32,7 +33,7 @@ test('task header children are registered once and stay in slot order', () => {
       return [];
     });
   }
-  const rendered = slots(detail.children.slice(0, panesIndex));
+  const rendered = slots(detail.children.slice(0, contentIndex));
 
   assert.ok(registered.length > 0, 'slot registry must contain task header slots');
   assert.equal(new Set(registered).size, registered.length, 'registry contains duplicate slots');

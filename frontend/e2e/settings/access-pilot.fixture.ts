@@ -188,11 +188,14 @@ export async function stubPilotOwner(page: Page, options: { empty?: boolean } = 
   await page.route('**/api/auth/users', route => json(route, state.users));
   // Operator agents, approvals, standing grants, and their audit views have their own spec (operator-agents.spec.ts).
   await page.route(url => url.pathname.startsWith('/api/auth/iam/operator-agents') || url.pathname.startsWith('/api/auth/iam/operator-approvals')
+    || url.pathname.startsWith('/api/auth/iam/operator-confirmation-levels')
     || url.pathname.startsWith('/api/auth/audit/') || url.pathname === '/api/auth/iam/operator-catalogue'
     || url.pathname.startsWith('/api/auth/iam/standing-grants'),
     route => json(route, { message: 'Not found' }, 404));
   await page.route('**/api/auth/audit/factors', route => json(route, options.empty ? [] : factorEvents));
 
+  // Host-started enrollment requests (AGT-4482): none waiting. Unstubbed, the read answers 401 and signs the stubbed Owner out.
+  await page.route('**/api/auth/runner-enrollment-requests', route => json(route, []));
   await page.route('**/api/auth/runner-enrollments', route => {
     if (route.request().method() !== 'POST') return json(route, runners.enrollments);
     record(route);

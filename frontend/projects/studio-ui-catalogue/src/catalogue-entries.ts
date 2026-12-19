@@ -26,5 +26,6 @@ import { entry as entry24 } from '@studio/ui/components/tree-row/tree-row.catalo
 import { entry as entry25 } from '@studio/ui/components/async-feedback/pending-button.catalogue';
 import { entry as entry26 } from '@studio/ui/components/tooltip/tooltip.catalogue';
 import { entry as entry27 } from '@studio/ui/components/resizable-splitter/resizable-splitter.catalogue';
+import { entry as entry28 } from '@studio/ui/components/product-state-badge/product-state-badge.catalogue';
 
-export const catalogue = [entry0, entry1, entry2, entry3, entry4, entry5, entry6, entry7, entry8, entry9, entry10, entry11, entry12, entry13, entry14, entry15, entry16, entry17, entry18, entry19, entry20, entry21, entry22, entry23, entry24, entry25, entry26, entry27];
+export const catalogue = [entry0, entry1, entry2, entry3, entry4, entry5, entry6, entry7, entry8, entry9, entry10, entry11, entry12, entry13, entry14, entry15, entry16, entry17, entry18, entry19, entry20, entry21, entry22, entry23, entry24, entry25, entry26, entry27, entry28];

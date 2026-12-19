@@ -1,0 +1,59 @@
+<section class="department-reports" aria-labelledby="work-department-heading" data-testid="work-department-reports">
+  <header class="department-reports__head">
+    <div>
+      <h2 class="department-reports__title" id="work-department-heading">Is everything all right?</h2>
+      <p class="department-reports__sub">Latest department reports · {{ scope() }}</p>
+    </div>
+    <a class="department-reports__link" href="#/workspace/team/departments">All reports <span aria-hidden="true">→</span></a>
+  </header>
+  @if (loading()) {
+    <app-loading-surface kind="list" label="Loading department reports…" />
+  } @else {
+    @let data = reports();
+    @if (data?.unavailable?.length) {
+      <p class="department-reports__sub" role="status">Reports unavailable for {{ data?.unavailable?.join(', ') }}.</p>
+    }
+    @if (data?.rows?.length) {
+      <div class="department-reports__scroll">
+        <table class="department-reports__table" aria-labelledby="work-department-heading">
+          <thead>
+            <tr>
+              <th scope="col">Department</th>
+              <th scope="col">Status</th>
+              <th scope="col">Key figures</th>
+              <th scope="col">Next run (UTC)</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (row of data?.rows ?? []; track row.key) {
+              @let state = status[row.report?.status ?? 'pending'];
+              <tr>
+                <th scope="row">
+                  {{ row.name }}
+                  <span class="department-reports__project">{{ row.projectName }}</span>
+                </th>
+                <td><app-status-indicator [label]="state.label" [tone]="state.tone" /></td>
+                <td>
+                  @for (figure of row.report?.figures ?? []; track figure.name) {
+                    <span class="department-reports__figure">{{ figure.name }} <strong>{{ figure.value | number:'1.0-6' }}</strong> {{ figure.unit }}</span>@if (!$last) { · }
+                  } @empty {
+                    <span class="department-reports__sub">Awaiting first report</span>
+                  }
+                </td>
+                <td>
+                  @if (row.nextWake; as wake) {
+                    <time [attr.datetime]="wake.atUtc">{{ wake.atUtc | date:'MMM d, HH:mm':'UTC' }}</time>
+                  } @else {
+                    <span class="department-reports__sub">Unscheduled</span>
+                  }
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    } @else if (!data?.unavailable?.length) {
+      <p class="department-reports__sub">No departments available.</p>
+    }
+  }
+</section>

@@ -17,6 +17,8 @@ export * from './components/menu/menu.types';
 export * from './components/notification/notification.component';
 export * from './components/pane-header/pane-header.component';
 export * from './components/pane-tabs/pane-tabs.component';
+export * from './components/product-state-badge/product-state';
+export * from './components/product-state-badge/product-state-badge.component';
 export * from './components/resizable-splitter/resizable-splitter.directive';
 export * from './components/row/row.component';
 export * from './components/section-header/section-header.component';

@@ -24,6 +24,8 @@ public sealed partial class TaskServerStore
         {
             var existing = await ReadTaskAsync(connection, transaction, projectId, taskIdentity, ct)
                 ?? throw new KeyNotFoundException("Task was not found.");
+            if (request.ExpectedSourceState is { } expected && existing.State != expected)
+                throw new TaskServerConflictException("lane-changed", $"The card left {expected}.");
             var now = UtcNow;
             var activeRunId = await ScalarAsync(connection, """
                 SELECT run_id FROM leases
@@ -60,6 +62,8 @@ public sealed partial class TaskServerStore
                  WHERE task_id = $id;
                 """, ct, transaction,
                 ("$state", request.TargetState), ("$updated", Iso(now)), ("$id", existing.TaskId));
+            if (request.TargetState != existing.State)
+                await ClearCodingPreparationFailuresAsync(connection, transaction, existing.TaskId, ct);
             // Revoke only after the lane write succeeds; the transaction still
             // rolls both changes back if a later step fails.
             if (request.TargetState != existing.State
@@ -139,6 +143,7 @@ public sealed partial class TaskServerStore
                  WHERE id = $id;
                 """, ct, transaction,
                 ("$state", StudioTaskLanes.Ready), ("$rank", rank), ("$updated", Iso(now)), ("$id", existing.TaskId));
+            await ClearCodingPreparationFailuresAsync(connection, transaction, existing.TaskId, ct);
             await AuditAsync(connection, transaction, actorId, "task.start-requested", "task", existing.TaskId,
                 JsonSerializer.Serialize(new { request.Model, request.CliType, request.ThinkingLevel }), ct);
             result = new TaskLifecycleResponse(

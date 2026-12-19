@@ -169,7 +169,7 @@ public sealed class GateFlakyRerunPolicyTests
     {
         var parsed = GateFlakyRerunPolicy.ParseFailedTests(
             "[31m  Failed Product.Tests.Alpha [12 ms][0m\n" +
-            "    Product.Tests.Beta [FAIL]\n" +
+            "    Product.Tests.Beta [FAIL]\r" +
             "  Failed Product.Tests.Alpha [13 ms]\n" +
             "  Passed Product.Tests.Gamma [1 ms]");
 

@@ -1,0 +1,4 @@
+body { font: 1rem system-ui, sans-serif; margin: 2rem; }
+main { max-width: 32rem; margin: auto; }
+form { display: grid; gap: 1rem; }
+output { display: block; margin-top: 1rem; }

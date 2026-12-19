@@ -1,0 +1,125 @@
+@use '../../../../../styles/mixins' as m;
+
+:host {
+  @include m.action-buttons;
+
+  display: grid;
+  gap: var(--studio-spacing-3);
+  min-width: 0;
+}
+
+small {
+  display: block;
+  color: var(--studio-fg-muted);
+}
+
+select {
+  @include m.form-control;
+
+  max-width: 100%;
+}
+
+.waiting-actions {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-2);
+}
+
+.waiting-card time,
+.waiting-context p,
+.waiting-empty {
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+}
+
+.waiting-panel {
+  @include m.deck-panel(0);
+
+  min-width: 0;
+}
+
+.waiting-panel-title {
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-lg);
+  font-weight: 600;
+}
+
+.waiting-panel-title, .waiting-empty {
+  padding: var(--studio-spacing-2) var(--studio-spacing-3);
+}
+
+.waiting-panel-title, .waiting-group-title { font-variant-numeric: tabular-nums; }
+
+.waiting-group-title {
+  @include m.type-label;
+
+  padding: var(--studio-spacing-2) var(--studio-spacing-3) var(--studio-spacing-1);
+  border-block-start: 1px solid var(--studio-border);
+}
+
+.queue-list, .waiting-panel-title, .waiting-group-title, .waiting-context p, .waiting-empty {
+  margin: 0;
+}
+
+.queue-list {
+  list-style: none;
+  padding: 0;
+}
+
+.waiting-row {
+  display: grid;
+  grid-template-columns: minmax(6.5rem, auto) minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--studio-spacing-3);
+  padding: var(--studio-spacing-2) var(--studio-spacing-3);
+  border-block-start: 1px solid var(--studio-border);
+}
+
+.waiting-card {
+  display: grid;
+  font-variant-numeric: tabular-nums;
+}
+
+.waiting-context p { white-space: pre-line; }
+
+.queue-row {
+  display: inline;
+  padding: 0;
+  border: 0;
+  color: var(--studio-fg-strong);
+  background: transparent;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.queue-row:hover { text-decoration: underline; }
+.queue-row:focus-visible {
+  outline: 2px solid var(--studio-accent);
+  outline-offset: 2px;
+}
+
+.desk-picker { display: none; }
+
+@media (max-width: 760px) {
+  .waiting-row { grid-template-columns: minmax(0, 1fr); }
+
+  .waiting-card {
+    display: flex;
+    gap: var(--studio-spacing-2);
+  }
+
+  .desk-picker {
+    display: grid;
+    gap: var(--studio-spacing-1);
+    font-weight: 600;
+  }
+
+  .desk-picker small {
+    display: inline;
+    margin-inline-start: var(--studio-spacing-1);
+    font-weight: 400;
+  }
+}

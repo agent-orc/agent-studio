@@ -5,6 +5,8 @@
   "summary": "Owner direction of 24 November 2026: rework the confusing Access page, turn its lessons into standards, then rework every page step by step with owner review, using standard components developed as an area of their own. Counted at develop 1b5354e53 (inventory script in the Dossier): 59 shared components, but 1,325 buttons outside them with 548 distinct first classes and 20 radii, 107 locally styled tables, 26 local dialogs, fields in 142 templates with no field component, 139 font-size values, no self-hosted font (the capture host renders a CJK fallback) and an undeclared radius token used 50 times. Recommended: an Angular library project frontend/projects/studio-ui with an import boundary, own checks and a catalogue app showing every state in both themes; the 27 generic shared components moved in unchanged; families in order of need (layout and sections, buttons and menus, grid with Access moved on, self-hosted Inter, forms, overlays, states); twelve U-rules in docs/system/ui-standard/rules.md enforced per reworked page by a guard and Stylelint; the design skill and visual review read the standard; pages reworked one card at a time, daily surfaces first, with owner review between cards. Eleven decisions, sixteen slices.",
   "entrypoint": "index.html",
   "status": "documented",
+  "kind": "plan",
+  "state": "current",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-07T12:00:00Z",

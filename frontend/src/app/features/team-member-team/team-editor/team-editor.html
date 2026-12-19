@@ -1,0 +1,160 @@
+<main class="editor" data-testid="team-editor">
+  <header class="editor-header">
+    <div>
+      <div class="scope"><button type="button" class="btn btn--ghost" (click)="back.emit()">Team</button><span>{{ scope().projectId ? 'Project team' : 'Workspace team' }} · {{ scopeLabel() }}</span></div>
+      <h1>Team editor</h1>
+      @if (loaded(); as state) {
+        <div class="version-row">
+          @if (state.version; as version) {
+            <span>Active version <code data-testid="active-team-version" [title]="version">{{ version.slice(0, 10) }}</code></span>
+          } @else {
+            <span data-testid="active-team-version">No active version</span>
+          }
+          @if (dirty() || state.version === null) {
+            <app-status-indicator tone="info" label="Unpublished draft" />
+          } @else if (published()) {
+            <app-status-indicator tone="success" label="Version published" />
+          }
+        </div>
+      }
+    </div>
+    @if (loaded()) {
+      <div class="editor-actions">
+        @if (dirty()) {
+          <button type="button" class="btn btn--ghost" [disabled]="!!busy() || adding()" (click)="discard()">Discard draft</button>
+        }
+        <button type="button" class="btn" [appPendingButton]="busy() === 'check'"
+          [disabled]="!!busy() || adding() || !!connection()" (click)="check()">Check</button>
+        <button type="button" class="btn btn--primary" [appPendingButton]="busy() === 'publish'"
+          [disabled]="!canPublish() || !!publishPreview()" (click)="reviewPublish()">Publish</button>
+      </div>
+    }
+  </header>
+  @if (publishPreview(); as request) {
+    @if (namingChanged()) {
+      <p class="editor-preview-note" role="note" data-testid="team-naming-preview">
+        Naming strategy: applies to members added from now on, existing names stay.</p>
+    }
+    <app-change-preview class="editor-preview" [request]="request" confirmLabel="Publish version"
+      [busy]="busy() === 'publish'" (confirmed)="publish($event)" (cancelled)="publishPreview.set(null)" />
+  }
+
+  @if (loaded()) {
+    <section class="template-tools" aria-label="Team templates">
+      <label>Weekly team budget (USD)
+        <input type="number" min="0" step="any" [value]="definition()?.weeklyBudgetUsd ?? ''"
+          [disabled]="!!busy() || adding()" (change)="setWeeklyBudget($any($event.target).valueAsNumber)" />
+      </label>
+      <app-team-editor-naming [value]="definition()?.namingStrategy" [installation]="loaded()?.installationNamingStrategy"
+        [disabled]="!!busy() || adding()" (changed)="setNamingStrategy($event)" />
+      <div class="editor-actions">
+        <button type="button" class="btn" [disabled]="!!busy() || adding() || !!connection()" (click)="showTemplates('save')">Save as template</button>
+        <button type="button" class="btn" [appPendingButton]="busy() === 'templates'" [disabled]="!!busy() || adding() || !!connection()"
+          (click)="showTemplates('load')">Load from catalog</button>
+      </div>
+      @if (templatePanel() === 'save') {
+        <form (submit)="$event.preventDefault(); saveTemplate()">
+          <label>Template name <input [value]="templateName()" (input)="nameTemplate($any($event.target).value)" maxlength="100" required /></label>
+          <div class="editor-actions">
+            <button type="submit" class="btn btn--primary" [appPendingButton]="busy() === 'save-template'"
+              [disabled]="!!busy() || !templateName().trim()">Save template version</button>
+            <button type="button" class="btn btn--ghost" [disabled]="!!busy()" (click)="templatePanel.set(null)">Cancel</button>
+          </div>
+        </form>
+      } @else if (templatePanel() === 'load' && busy() !== 'templates') {
+        <form (submit)="$event.preventDefault(); loadTemplate()">
+          <label>Template version
+            <select [value]="templateChoice()" (change)="templateChoice.set($any($event.target).value)">
+              <option value="">{{ templates().length ? 'Choose a template version' : 'No templates saved' }}</option>
+              @for (entry of templates(); track versionKey(entry)) {
+                <option [value]="versionKey(entry)">{{ templateLabel(entry) }}</option>
+              }
+            </select>
+          </label>
+          <div class="editor-actions">
+            <button type="submit" class="btn btn--primary" [appPendingButton]="busy() === 'load-template'"
+              [disabled]="!!busy() || !templateChoice()">{{ dirty() ? 'Replace draft' : 'Load draft' }}</button>
+            <button type="button" class="btn btn--ghost" [disabled]="!!busy()" (click)="templatePanel.set(null)">Cancel</button>
+          </div>
+        </form>
+      }
+      @if (verification()) { <app-owner-step-up [disabled]="!!busy()" (verified)="verification.set(false)" /> }
+      @if (templateNotice()) { <p role="status">{{ templateNotice() }}</p> }
+    </section>
+  }
+
+  @if (busy() === 'load') {
+    <app-loading-surface kind="list" label="Loading team definition…" />
+  }
+  @if (error() || stale()) {
+    <div class="request-error" role="alert">
+      <span>{{ error() || 'The active team version changed. Reload the team before publishing.' }}</span>
+      @if (stale() || !loaded()) {
+        <button type="button" class="btn btn--ghost" (click)="reload()">{{ dirty() && loaded() ? 'Reload and discard draft' : 'Reload' }}</button>
+      }
+    </div>
+  }
+  @if (result()) {
+    <section class="check-result" aria-label="Draft check">
+      <p role="status">
+        @if (errors() || warnings()) {
+          {{ errors() }} {{ errors() === 1 ? 'error' : 'errors' }}, {{ warnings() }} {{ warnings() === 1 ? 'warning' : 'warnings' }}
+          @if (errors()) { · Fix errors before publishing }
+        } @else {
+          No errors or warnings
+        }
+      </p>
+      @if (issueRows().length) {
+        <ul>
+          @for (row of issueRows(); track row.key) {
+            @let issue = row.issue;
+            <li>
+              <app-status-indicator [tone]="issue.severity === 'error' ? 'danger' : 'warning'" [label]="issue.severity" />{{ issueMessage(issue) }}
+              @if (issue.code === 'design-rights-missing') {
+                @if (canAddDesignRights(issue)) {
+                  <button type="button" class="btn" data-testid="add-design-rights" [disabled]="!!busy() || adding() || !!connection()"
+                    (click)="addDesignRights(issue)">Add design rights</button>
+                } @else {
+                  <span>The Design lead needs a role revision that supports both rights and autonomy A1 or higher.</span>
+                }
+              }
+            </li>
+          }
+        </ul>
+      }
+    </section>
+  }
+
+  @if (loaded(); as state) {
+    @if (definition(); as draft) {
+      @if (hiringNotice()) { <p class="hiring-notice" role="status">{{ hiringNotice() }}</p> }
+      @if (adding()) {
+        <app-team-editor-add [scope]="state.scope" [members]="availableMembers()" [inTeam]="draft.members"
+          (closed)="adding.set(false)" (added)="add($event)" (hired)="hired($event)" (reviewed)="reviewed($event)" />
+      } @else {
+      <div class="work-area">
+        <app-team-editor-canvas [owner]="state.owner" [ids]="draft.members" [members]="members()" [relations]="draft.relations"
+          [selected]="selectedId()" [issues]="memberIssues()" [rights]="restrictedRights()" [disabled]="!!busy() || adding()"
+          (selectedChange)="selectFromStructure($event)" (connect)="startConnection($event)" />
+        <div class="inspector" #inspector tabindex="-1" role="region" aria-label="Team member inspector">
+            <div class="inspector-actions">
+              <button type="button" class="btn" [disabled]="!!busy() || !!connection() || dirty()" (click)="openAdd()">Add team member</button>
+              @if (dirty()) { <small>Publish or discard the draft to change membership.</small> }
+            </div>
+            @if (selected(); as member) {
+              <app-team-editor-member [member]="member" [team]="draft.members" [workspaceMembers]="state.workspaceMembers"
+                [members]="members()" [relations]="draft.relations" [rights]="draft.rights" [operations]="state.operations"
+                [issues]="selectedIssues()" [connection]="connection()" [disabled]="!!busy()"
+                (connectionChange)="connection.set($event)" (relationSave)="saveRelation($event)" (relationRemove)="removeRelation($event)"
+                (changeRight)="changeRight(member, $event.kind, $event.right)" (removeMember)="remove(member)" />
+            }
+        </div>
+      </div>
+      }
+    }
+  }
+  @if (loaded(); as state) {
+    <app-version-history class="team-versions" kind="team" [objectId]="teamId()" [refresh]="state.version"
+      heading="Team version history" />
+  }
+</main>

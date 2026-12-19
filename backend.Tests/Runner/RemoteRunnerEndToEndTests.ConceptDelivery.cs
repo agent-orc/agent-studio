@@ -10,8 +10,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 using Contract = AgentStudio.TaskServer.Contracts;
 using RClient = Runner::AgentRunner.TaskServerClient;
-using RClaim = Runner::AgentRunner.RunnerClaimRequest;
-using RRemoteComplete = Runner::AgentRunner.RemoteRunCompletionRequest;
+using RClaim = AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimRequest;
+using RRemoteComplete = AgentStudio.TaskServer.Contracts.RunnerWire.RemoteRunCompletionRequest;
 
 namespace AgentStudio.Tests;
 
@@ -28,6 +28,27 @@ public sealed partial class RemoteRunnerEndToEndTests
 {
     private const string ConceptTopic = "remote-concept-flow";
     private const string ConceptEntrypoint = "docs/" + ConceptTopic + "/index.html";
+
+    // AGT-5018 (owner decision E3): a delivered concept that asks for input waits for its
+    // concept review in Human review with its question, never in Escalated.
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Remote_concept_run_that_asks_for_input_waits_for_its_concept_review()
+    {
+        var flow = await RunRemoteConceptAsync(touchProductCode: false, outcome: "NeedsInput",
+            needsInputMessage: "Which retention window becomes the default?");
+        using var factory = flow.Factory;
+        using var http = flow.Http;
+
+        Assert.True(flow.ReportedState == TaskStates.HumanReview, flow.ReportDetail);
+        var card = factory.Services.GetRequiredService<TaskScannerService>().FindJob(flow.TaskKey, _watchPath)!;
+        Assert.Equal(TaskStates.HumanReview, card.State);
+        Assert.NotNull(card.ConceptReview);
+        Assert.Equal(ConceptSightReviewHandoff.SightReviewQuestion, card.ConceptReview!.Question);
+        Assert.Contains("Which retention window", card.NeedsInput?.FirstLine ?? string.Empty);
+        Assert.Contains(new TimelineLog(Microsoft.Extensions.Logging.Abstractions.NullLogger<TimelineLog>.Instance)
+            .ReadAll(card.FolderPath), row => row.Details?.GetValueOrDefault("reportedStatus") == "needsinput");
+    }
 
     [Fact]
     [Trait("Category", "MachineBound")]
@@ -149,7 +170,8 @@ public sealed partial class RemoteRunnerEndToEndTests
     /// Review with the concept-fit verdict.
     /// </summary>
     private async Task<RemoteConceptFlow> RunRemoteConceptAsync(bool touchProductCode,
-        bool withSalvageBranch = false, bool withAppendedExecutionIntent = false)
+        bool withSalvageBranch = false, bool withAppendedExecutionIntent = false,
+        string outcome = "Done", string? needsInputMessage = null)
     {
         var ct = CancellationToken.None;
         var origin = await SeedOriginAsync();
@@ -233,7 +255,7 @@ public sealed partial class RemoteRunnerEndToEndTests
             lease.LeaseId,
             lease.FencingToken,
             RunnerId,
-            "Done",
+            outcome,
             ResultSha: resultSha,
             AttemptChainId: lease.LeaseId,
             Repository: origin,
@@ -245,7 +267,8 @@ public sealed partial class RemoteRunnerEndToEndTests
             ArtifactManifestDigest: new string('a', 64),
             IntegrationBranch: "refs/heads/develop",
             SalvageBranch: withSalvageBranch ? salvageBranch : null,
-            SalvageCommitSha: withSalvageBranch ? resultSha : null), ct);
+            SalvageCommitSha: withSalvageBranch ? resultSha : null,
+            NeedsInputMessage: needsInputMessage), ct);
         Assert.Equal(TaskStates.AutoReview, completion!.TargetState);
         Assert.Equal(TaskStates.AutoReview, scanner.FindJob(taskKey, _watchPath)!.State);
 

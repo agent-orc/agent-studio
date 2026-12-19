@@ -176,7 +176,7 @@ public sealed class WorkerCgroupTests : IDisposable
         if (!attachmentWritable) Directory.CreateDirectory(group.ProcsPath);
 
         Task<ProjectPreparationResult?> PrepareAsync() => RemoteTaskRunner.RunProjectPreparationAsync(
-            workspace, null, false, _root, null, Ignore, CancellationToken.None, (group, grant));
+            workspace, false, _root, null, Ignore, CancellationToken.None, (group, grant));
 
         if (attachmentWritable)
         {
@@ -420,7 +420,7 @@ public sealed class WorkerCgroupTests : IDisposable
         var observation = WorkerCgroup.ObserveWorker(workerDirectory, process.Id);
         Assert.Equal(WorkerAttachment.Failed, observation.Attachment);
         Assert.Equal(new WorkerResourceUsage(0, 0), observation.Usage);
-        Assert.StartsWith("applied=no attachment=failed accounting=measured", observation.Describe());
+        Assert.StartsWith("applied=no memoryLimit=not-enforced attachment=failed accounting=measured", observation.Describe());
     }
 
     [Fact]
@@ -438,13 +438,13 @@ public sealed class WorkerCgroupTests : IDisposable
         var verified = WorkerCgroup.ObserveWorker(workerDirectory, 1234);
         Assert.Equal(WorkerAttachment.Verified, verified.Attachment);
         Assert.Null(verified.Usage);
-        Assert.Equal("applied=yes attachment=verified accounting=unavailable", verified.Describe());
+        Assert.Equal("applied=yes memoryLimit=not-enforced attachment=verified accounting=unavailable", verified.Describe());
 
         File.WriteAllText(stat, "usage_usec 0\n");
         var differentPid = WorkerCgroup.ObserveWorker(workerDirectory, 4321);
         Assert.Equal(WorkerAttachment.Unverified, differentPid.Attachment);
         Assert.Equal(0d, differentPid.Usage!.CpuSeconds);
-        Assert.StartsWith("applied=no attachment=unverified accounting=measured", differentPid.Describe());
+        Assert.StartsWith("applied=no memoryLimit=not-enforced attachment=unverified accounting=measured", differentPid.Describe());
     }
 
     [Fact]
@@ -521,7 +521,9 @@ public sealed class WorkerCgroupTests : IDisposable
         Assert.Equal(271, usage.PeakTasks);
         // The card's test: 2,000 CPU seconds of real work must read differently
         // from a run that spun.
-        Assert.Equal("cpuSeconds=2000.5 peakTasks=271", usage.Describe());
+        Assert.Equal(
+            "cpuSeconds=2000.5 peakTasks=271 memoryMax=unknown memoryPeak=unknown oomKills=unknown",
+            usage.Describe());
     }
 
     [Fact]

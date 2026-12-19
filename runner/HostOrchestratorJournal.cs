@@ -252,6 +252,12 @@ public sealed class HostOrchestratorJournal
         }
     }
 
+    // A writer holds the gate through fsync and atomic replacement.
+    internal void WaitForPendingWrites()
+    {
+        lock (_gate) { }
+    }
+
     private void Persist(HostJournalState next)
     {
         var directory = Path.GetDirectoryName(_path)

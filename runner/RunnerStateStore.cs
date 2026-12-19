@@ -59,7 +59,8 @@ public sealed record PersistedRunnerSlot(
     AgentStudio.TaskServer.Contracts.PhysicalHostGrant? PhysicalGrant = null,
     RemoteRunCompletionRequest? PendingCompletion = null,
     bool CompletionAcknowledged = false,
-    string? ProjectDefinitionRefusal = null);
+    string? ProjectDefinitionRefusal = null,
+    IReadOnlyList<AgentStudio.TaskServer.Contracts.RunSkillCandidate>? SkillExtension = null);
 
 /// <summary>Atomic JSON persistence under RUNNER_STATE_DIR.</summary>
 public sealed class RunnerStateStore
@@ -176,6 +177,7 @@ public sealed class RunnerStateStore
             var path = StatePath(slot.TaskKey);
             if (File.Exists(path)) File.Delete(path);
         }
+        WorkerAttemptTemp.Remove(slot.WorkerDirectory);
         try
         {
             if (Directory.Exists(slot.WorkerDirectory)) Directory.Delete(slot.WorkerDirectory, recursive: true);
@@ -189,6 +191,12 @@ public sealed class RunnerStateStore
 
     /// <summary>All writes are atomic and synchronous, so flush is an explicit lifecycle marker.</summary>
     public void Flush() { }
+
+    // A writer holds the gate through fsync and atomic replacement.
+    internal void WaitForPendingWrites()
+    {
+        lock (_gate) { }
+    }
 
     private string StatePath(string taskKey)
         => Path.Combine(Root, $"{GitWorkspace.SafeSegment(taskKey)}.slot.json");

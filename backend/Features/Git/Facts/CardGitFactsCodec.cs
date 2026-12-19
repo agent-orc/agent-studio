@@ -49,7 +49,7 @@ internal static class CardGitFactsCodec
         var integration = new Dictionary<string, TaskIntegrationStatus>(StringComparer.Ordinal);
         var publish = new Dictionary<string, TaskPublishSignal>(StringComparer.Ordinal);
         var testRuns = new Dictionary<string, TaskTestRunEvidence>(StringComparer.Ordinal);
-        var review = new Dictionary<string, AgentStudio.Review.ReviewProjectionView>(StringComparer.Ordinal);
+        var review = new Dictionary<string, AgentStudio.Shared.ReviewProjectionView>(StringComparer.Ordinal);
         var commits = new Dictionary<string, IReadOnlyList<TaskCommitInfo>>(StringComparer.Ordinal);
         var signatures = new Dictionary<string, string>(StringComparer.Ordinal);
         var subjects = new Dictionary<string, long>(StringComparer.Ordinal);
@@ -91,6 +91,6 @@ internal static class CardGitFactsCodec
         TaskIntegrationStatus? Integration,
         TaskPublishSignal? Publish,
         TaskTestRunEvidence? TestRuns,
-        AgentStudio.Review.ReviewProjectionView? ReviewProjection,
+        AgentStudio.Shared.ReviewProjectionView? ReviewProjection,
         IReadOnlyList<TaskCommitInfo>? ReconstructedCommits);
 }

@@ -1,4 +1,4 @@
-import { kvValueOf, withKvSegment, withRouteSegment } from '../../services/url-hash.util';
+import { kvValueOf, withKvSegment, withRouteSegment } from '../../core/navigation/url-hash.util';
 
 const key = 'mc';
 const route = '/workspace/settings/tokens/model-calls';

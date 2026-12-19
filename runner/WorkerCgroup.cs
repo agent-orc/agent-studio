@@ -3,15 +3,31 @@ using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner;
 
-/// <summary>What one finished worker actually cost, read back from its own cgroup.</summary>
-internal sealed record WorkerResourceUsage(double CpuSeconds, int PeakTasks)
+/// <summary>
+/// What one finished worker actually cost, read back from its own cgroup.
+/// AGT-4234: the memory fields are the effective <c>memory.max</c> (unknown
+/// when the worker ran without a memory limit), <c>memory.peak</c> and the
+/// kernel's <c>oom_kill</c> count inside this worker.
+/// </summary>
+internal sealed record WorkerResourceUsage(
+    double CpuSeconds,
+    int PeakTasks,
+    long MemoryMaxBytes = WorkerCgroupPressure.Unknown,
+    long MemoryPeakBytes = WorkerCgroupPressure.Unknown,
+    long OomKills = WorkerCgroupPressure.Unknown)
 {
     /// <summary>Peak task count is unavailable on kernels without <c>pids.peak</c>.</summary>
     public const int UnknownTasks = -1;
 
+    public bool MemoryLimitEnforced => MemoryMaxBytes > 0;
+
     public string Describe() => string.Create(
         CultureInfo.InvariantCulture,
-        $"cpuSeconds={CpuSeconds:0.0} peakTasks={(PeakTasks == UnknownTasks ? "unknown" : PeakTasks.ToString(CultureInfo.InvariantCulture))}");
+        $"cpuSeconds={CpuSeconds:0.0} peakTasks={(PeakTasks == UnknownTasks ? "unknown" : PeakTasks.ToString(CultureInfo.InvariantCulture))} "
+        + $"memoryMax={Bytes(MemoryMaxBytes)} memoryPeak={Bytes(MemoryPeakBytes)} "
+        + $"oomKills={(OomKills < 0 ? "unknown" : OomKills.ToString(CultureInfo.InvariantCulture))}");
+
+    private static string Bytes(long value) => value < 0 ? "unknown" : WorkerResourceEnvelope.FormatBytes(value);
 }
 
 /// <summary>The command line that starts a worker inside its resource envelope.</summary>
@@ -29,8 +45,15 @@ internal enum WorkerAttachment
 
 internal sealed record WorkerEnvelopeObservation(WorkerAttachment Attachment, WorkerResourceUsage? Usage)
 {
+    /// <summary>
+    /// <c>applied</c> states CPU and task enforcement, <c>memoryLimit</c> states
+    /// memory enforcement (AGT-4234): a host without cgroup v2 memory control
+    /// runs the worker with its CPU ceiling but reports the memory limit as
+    /// not enforced on the same line.
+    /// </summary>
     internal string Describe() =>
         $"applied={(Attachment == WorkerAttachment.Verified ? "yes" : "no")} "
+        + $"memoryLimit={(Usage?.MemoryLimitEnforced == true ? "enforced" : "not-enforced")} "
         + $"attachment={Attachment.ToString().ToLowerInvariant()} "
         + (Usage is null ? "accounting=unavailable" : $"accounting=measured {Usage.Describe()}");
 }
@@ -119,8 +142,20 @@ internal sealed class WorkerCgroup
     internal static AgentStudio.TaskServer.Contracts.TestCommandEnvelope PrepareTestCommand(
         IReadOnlyDictionary<string, string> declared, Action<string> log, string? home = null, string? temp = null,
         AgentStudio.TaskServer.Contracts.TestEnvelopeDefinition? definition = null, string? reservedCgroup = null,
-        int? processorCount = null)
-        => new(declared, log, home, temp, definition, reservedCgroup, processorCount, ReviewCommandOwner.Value);
+        int? processorCount = null, AgentStudio.TaskServer.Contracts.TestCommandMemoryLimit? memory = null)
+        => new(declared, log, home, temp, definition, reservedCgroup, processorCount, ReviewCommandOwner.Value, memory);
+
+    /// <summary>
+    /// AGT-4234: the memory ceiling a host-owned test command (the coding host's
+    /// post-merge run) gets: the same <c>memory.max</c>, <c>memory.high</c> and
+    /// swap ceiling one worker of this host gets, or null when the host's
+    /// memory is unknown.
+    /// </summary>
+    internal static AgentStudio.TaskServer.Contracts.TestCommandMemoryLimit? TestCommandMemory(WorkerResourceEnvelope envelope)
+        => envelope.MemoryMaxBytes is { } max
+            ? new(PageAlignedMemory(max), PageAlignedMemory(envelope.MemoryHighBytes ?? max),
+                WorkerResourceEnvelope.MemorySwapMaxBytes)
+            : null;
 
     internal const string DefaultMountRoot = "/sys/fs/cgroup";
     internal const string DaemonLeafName = "daemon";
@@ -206,7 +241,7 @@ internal sealed class WorkerCgroup
     /// first. Processes that no worker owns any more otherwise prevent
     /// delegation for the rest of the host's life.</para>
     /// </summary>
-    internal static void AnnounceEnvelope(
+    internal static bool AnnounceEnvelope(
         RunnerOptions options,
         IEnumerable<string> retainedWorkerDirectories,
         StraySweepContext strays,
@@ -217,7 +252,7 @@ internal sealed class WorkerCgroup
         {
             log("worker resource envelope disabled by RUNNER_WORKER_ENVELOPE=0; "
                 + $"{uncappedWorkerDescription} run uncapped");
-            return;
+            return false;
         }
 
         var envelope = WorkerResourceEnvelope.FromOptions(options);
@@ -226,7 +261,11 @@ internal sealed class WorkerCgroup
             + $"burst={options.WorkerCpuBurst:0.0}x)");
         var root = EnsureDelegationRoot(log, strays);
         if (root is not null)
+        {
             SweepAbandoned(root, retainedWorkerDirectories, log);
+            log(DescribeMemoryControl(root, envelope));
+        }
+        return root is not null;
     }
 
     /// <summary>
@@ -431,6 +470,8 @@ internal sealed class WorkerCgroup
                 if (expectedMemory == 0 || ReadCounter(memoryMax) != expectedMemory)
                     throw new IOException("The kernel did not apply the memory ceiling.");
             }
+            else if (envelope.MemoryMaxBytes is not null)
+                ApplyMemoryLimit(delegationRoot, directory, envelope, log);
             if (required && (File.ReadAllText(cpuMax).Trim() != envelope.CpuMax
                              || ReadCounter(pidsMax) != envelope.TasksMax))
                 throw new IOException("The kernel did not apply the CPU or task ceiling.");
@@ -447,6 +488,73 @@ internal sealed class WorkerCgroup
             if (created) TryRemove(directory);
             return null;
         }
+    }
+
+    /// <summary>
+    /// AGT-4234: write the worker's memory ceiling: no swap, <c>memory.high</c>
+    /// below <c>memory.max</c>, and <c>memory.max</c> itself, which the kernel
+    /// enforces by killing a process inside this worker only. Best effort like
+    /// the rest of the envelope: a host whose unit does not delegate the memory
+    /// controller keeps the CPU and task ceiling, and the worker-envelope line
+    /// reports <c>memoryLimit=not-enforced</c>.
+    /// </summary>
+    internal static bool ApplyMemoryLimit(
+        string delegationRoot, string directory, WorkerResourceEnvelope envelope, Action<string> log)
+    {
+        if (envelope.MemoryMaxBytes is not { } max) return false;
+        try
+        {
+            EnableMemoryController(delegationRoot);
+            var memoryMax = Path.Combine(directory, "memory.max");
+            if (!File.Exists(memoryMax))
+                throw new IOException("the memory controller is not delegated to this subtree");
+            var swap = Path.Combine(directory, "memory.swap.max");
+            if (File.Exists(swap))
+                File.WriteAllText(swap, WorkerResourceEnvelope.MemorySwapMaxBytes.ToString(CultureInfo.InvariantCulture));
+            File.WriteAllText(Path.Combine(directory, "memory.high"),
+                PageAlignedMemory(envelope.MemoryHighBytes ?? max).ToString(CultureInfo.InvariantCulture));
+            var expected = PageAlignedMemory(max);
+            File.WriteAllText(memoryMax, expected.ToString(CultureInfo.InvariantCulture));
+            if (ReadCounter(memoryMax) != expected)
+                throw new IOException("the kernel did not apply memory.max");
+            return true;
+        }
+        catch (Exception exception) when (
+            exception is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            log($"[runner] worker memory limit not enforced at {directory}: {exception.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>Startup statement of memory enforcement, next to the CPU envelope announcement.</summary>
+    internal static string DescribeMemoryControl(string delegationRoot, WorkerResourceEnvelope envelope)
+    {
+        if (envelope.MemoryMaxBytes is not { } max)
+            return "[runner] worker memory limit not enforced: the host memory size is unknown";
+        string controllers;
+        try { controllers = File.ReadAllText(Path.Combine(delegationRoot, "cgroup.controllers")); }
+        catch (Exception exception) when (
+            exception is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            controllers = string.Empty;
+        }
+        return controllers.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Contains("memory", StringComparer.Ordinal)
+            ? $"[runner] worker memory limit enforced memoryMax={WorkerResourceEnvelope.FormatBytes(max)}"
+            : $"[runner] worker memory limit not enforced: {delegationRoot} has no cgroup v2 memory controller. "
+              + "Add 'Delegate=cpu pids memory' to the agent-host unit and reload systemd; "
+              + "workers keep their CPU and task ceiling until then.";
+    }
+
+    private static void EnableMemoryController(string root)
+    {
+        var path = Path.Combine(root, "cgroup.subtree_control");
+        if (!File.Exists(path)) return;
+        if (File.ReadAllText(path).Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Contains("memory", StringComparer.Ordinal))
+            return;
+        File.WriteAllText(path, "+memory");
     }
 
     // ------------------------------------------------------------ pure decision
@@ -696,7 +804,12 @@ internal sealed class WorkerCgroup
         try
         {
             var microseconds = ReadEventCounters(Path.Combine(cgroupDirectory, "cpu.stat"), ["usage_usec"])[0];
-            return microseconds < 0 ? null : new WorkerResourceUsage(microseconds / 1_000_000d, ReadTaskPeak(cgroupDirectory));
+            return microseconds < 0 ? null : new WorkerResourceUsage(
+                microseconds / 1_000_000d,
+                ReadTaskPeak(cgroupDirectory),
+                ReadCounter(Path.Combine(cgroupDirectory, "memory.max")),
+                ReadCounter(Path.Combine(cgroupDirectory, "memory.peak")),
+                ReadEventCounters(Path.Combine(cgroupDirectory, "memory.events"), ["oom_kill"])[0]);
         }
         catch (Exception exception) when (
             exception is IOException or UnauthorizedAccessException or ArgumentException)

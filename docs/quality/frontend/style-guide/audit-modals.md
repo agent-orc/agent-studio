@@ -4,7 +4,7 @@ Inventory of overlay surfaces. The shell separates **modal** (centred, blocking,
 
 ## Modal — canonical: `<app-dialog>`
 
-Lives in [`frontend/src/app/components/dialog/dialog.component.ts`](../../../../frontend/src/app/components/dialog/dialog.component.ts). Inputs: `eyebrow`, `title`, `subtitle`, `role`, `width`, `closable`, `kind=default|danger|primary`, `size=sm|md` (new), `testid`. Reads `--studio-modal-padding` plus `--studio-modal-padding-*` for body / header / footer paddings; `--studio-scrim` for the backdrop; `--elevation-modal` for the lift.
+Lives in [`frontend/projects/studio-ui/src/components/dialog/dialog.component.ts`](../../../../frontend/projects/studio-ui/src/components/dialog/dialog.component.ts). Inputs: `eyebrow`, `title`, `subtitle`, `role`, `width`, `closable`, `kind=default|danger|primary`, `size=sm|md` (new), `testid`. Reads `--studio-modal-padding` plus `--studio-modal-padding-*` for body / header / footer paddings; `--studio-scrim` for the backdrop; `--elevation-modal` for the lift.
 
 | Consumer                                              | Where                                                                                                                          | Size  |
 | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ----- |
@@ -25,7 +25,7 @@ Lives in [`frontend/src/app/components/dialog/dialog.component.ts`](../../../../
 
 ## Popover / Dropdown — canonical: `<app-menu>`
 
-Lives in [`frontend/src/app/components/menu/menu.component.ts`](../../../../frontend/src/app/components/menu/menu.component.ts). Text-only rows (no leading icons; see AGENTS.md "Menu surfaces are text-only"). The component owns shape + focus + keyboard navigation.
+Lives in [`frontend/projects/studio-ui/src/components/menu/menu.component.ts`](../../../../frontend/projects/studio-ui/src/components/menu/menu.component.ts). Text-only rows (no leading icons; see AGENTS.md "Menu surfaces are text-only"). The component owns shape + focus + keyboard navigation.
 
 | Consumer                                              | Where                                          |
 | ----------------------------------------------------- | ---------------------------------------------- |

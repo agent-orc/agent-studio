@@ -198,7 +198,8 @@ public sealed record SettleReviewAttemptRequest(
     string MaterializedResultSha,
     ReviewTerminalOutcome Outcome,
     string? FailureClassification = null,
-    string? Reason = null);
+    string? Reason = null,
+    bool? DiagnosisRetryAllowed = null);
 
 public sealed record AttemptAuthorityProjection(
     string TaskKey,

@@ -55,7 +55,7 @@ public sealed class OperatorApprovalNotifier(
         }
         catch (OperationCanceledException exception) when (stoppingToken.IsCancellationRequested)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(exception, "OperatorApprovalNotifier: stopped on shutdown");
+            AgentStudio.Shared.SilentCatch.Note(exception, "OperatorApprovalNotifier: stopped on shutdown");
         }
     }
 

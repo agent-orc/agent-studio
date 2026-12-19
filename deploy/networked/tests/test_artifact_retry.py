@@ -15,7 +15,7 @@ DIGEST = "b" * 64
 TRANSIENT = "#12 8.44 E: Failed to fetch https://packages.example/pool/p.deb  Connection timed out [IP: 192.0.2.1 443]"
 TOOL = """#!/usr/bin/env python3
 import json, os, pathlib, sys
-root = pathlib.Path(os.environ["RETRY_FIXTURE"])
+root = pathlib.Path(sys.argv[0]).resolve().parent
 args = sys.argv[1:]
 if pathlib.Path(sys.argv[0]).name == "dotnet":
     with (root / "publishes").open("a") as out:
@@ -24,6 +24,8 @@ if pathlib.Path(sys.argv[0]).name == "dotnet":
     path.mkdir()
     (path / "program.dll").write_text("fixture")
 else:
+    config = json.loads((pathlib.Path(os.environ["DOCKER_CONFIG"]) / "config.json").read_text())
+    assert config == {"auths": {"https://index.docker.io/v1/": {}}}
     counter = root / "builds"
     count = int(counter.read_text()) + 1 if counter.exists() else 1
     counter.write_text(str(count))
@@ -53,11 +55,11 @@ class ArtifactRetryTests(unittest.TestCase):
         self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                  "commit", "--quiet", "-m", "Exact source")
         self.commit = self.git("rev-parse", "HEAD")
-        for tool in ("docker", "dotnet"):
+        for tool in ("buildctl", "dotnet"):
             path = self.root / tool
             path.write_text(TOOL)
             path.chmod(0o700)
-        self.env = {**os.environ, "PATH": f"{self.root}:{os.environ['PATH']}", "RETRY_FIXTURE": str(self.root)}
+        self.env = {**os.environ, "PATH": f"{self.root}:{os.environ['PATH']}"}
         self.inputs = self.root / "package-sources"
         self.inputs.write_text("https://packages.example")
         self.failure = self.root / "failure"
@@ -69,7 +71,7 @@ class ArtifactRetryTests(unittest.TestCase):
         self.journal = self.root / (hashlib.sha256(self.request.encode()).hexdigest() + ".json")
         self.manifest = json.loads((DEPLOY / "manifest.example.json").read_text())
         self.manifest.update(repository=str(self.repo), artifactDirectory=str(self.root / "stage"),
-                             images={"engine": "example/engine"}, targetEnvironment="fixture")
+                             targetEnvironment="fixture")
         self.manifest["artifactRetry"] = {"directory": str(self.root), "project": "test", "workspace": "fixture",
                                           "host": "build-host", "inputFiles": [str(self.inputs)]}
         self.manifest["commands"]["snapshot"] = {
@@ -83,8 +85,8 @@ class ArtifactRetryTests(unittest.TestCase):
         self.write(self.manifest_file, self.manifest)
         observed = dt.datetime.now(dt.timezone.utc)
         common = {"checkedAtUtc": observed.isoformat(), "source": "observed", "logDigest": "c" * 64}
-        candidate = {"commit": self.commit, "apiImage": "test/api@sha256:" + DIGEST,
-                     "webImage": "test/web@sha256:" + DIGEST}
+        candidate = {"commit": self.commit, **{
+            name + "Image": f"{self.manifest['images'][name]}@sha256:{DIGEST}" for name in ("api", "web")}}
         old_commit = "f" * 40
         self.write(self.plan, {"id": "test-plan", "targetVersion": self.commit, "evidenceGaps": [],
                                "expiresAtUtc": (observed + dt.timedelta(minutes=30)).isoformat(),
@@ -178,8 +180,11 @@ sys.exit(deploy.main())
         retry_argv = json.loads((self.root / "argv-2").read_text())
         for argv in (first_argv, retry_argv):
             argv[argv.index("--metadata-file") + 1] = "metadata"
-        self.assertIn("VERSION=1.2.3", retry_argv)
-        self.assertIn("example/engine:op-build-" + self.journal.stem, retry_argv)
+            for index in (i + 1 for i, value in enumerate(argv) if value == "--local"):
+                argv[index] = argv[index].split("=", 1)[0] + "=source"
+        self.assertIn("build-arg:VERSION=1.2.3", retry_argv)
+        self.assertIn("type=image,name=" + self.manifest["images"]["engine"] +
+                      ":op-build-" + self.journal.stem + ",push=true", retry_argv)
         self.assertEqual(first_argv, retry_argv)
 
     def test_bare_apt_exit_100_and_mixed_signature_failure_are_refused(self):

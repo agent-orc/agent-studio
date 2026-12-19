@@ -34,6 +34,7 @@ import {
   buildExternalDoneBadge,
   currentIntegrationStatus,
 } from './task-card-view-model';
+import { WORKSPACE_DIRECTORY_PROVIDER } from '../../../../services/workspace-directory.provider';
 
 /**
  * Cycle 11c smoke. Compiles + instantiates the standalone component.
@@ -51,7 +52,7 @@ describe('TaskCardComponent (smoke)', () => {
   it('renders a summary as plain text and omits the row for older cards', async () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
     const fixture = TestBed.createComponent(TaskCardComponent);
     fixture.componentRef.setInput('job', makeJob({ summary: 'Include **review evidence**.' }));
@@ -68,7 +69,7 @@ describe('TaskCardComponent (smoke)', () => {
   it('shows creator display names to a signed-in viewer', async () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
     TestBed.inject(AuthService).status.set({
       profile: 'networked', bootstrapRequired: false, authenticated: true,
@@ -94,6 +95,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
         { provide: BoardMutationsService, useValue: { changeStateFromDetail } },
       ],
@@ -115,6 +117,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
         { provide: BoardMutationsService, useValue: { moveToQueueEdge } },
       ],
@@ -136,7 +139,7 @@ describe('TaskCardComponent (smoke)', () => {
   it('limits move rows to lanes of the focused board container', async () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
     const fixture = TestBed.createComponent(TaskCardComponent);
     fixture.componentRef.setInput('job', makeJob({ state: '5-human-review' }));
@@ -150,6 +153,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -173,6 +177,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -217,6 +222,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -251,6 +257,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -286,6 +293,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -319,6 +327,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -357,6 +366,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -389,6 +399,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -407,7 +418,9 @@ describe('TaskCardComponent (smoke)', () => {
       'var(--studio-card-compact-padding-block) var(--studio-card-compact-padding-inline)'
     );
     expect(findCssDeclaration('.task-card--compact', 'border-radius')).toBe('var(--studio-card-compact-radius)');
-    expect(findCssDeclarationWithSelectorParts(['.task-card--compact', '.task-card__title'], 'gap')).toBe('var(--studio-spacing-2)');
+    expect(host?.querySelector('[data-testid="task-card-key"]')).not.toBeNull();
+    expect(host?.querySelector('[data-testid="task-card-effective-model"]')).not.toBeNull();
+    expect(host?.querySelector('app-task-live-status')).toBeNull();
     expect(findCssDeclarationWithSelectorParts(['.task-card--compact', '.task-card__title'], 'font-size')).toBe('var(--studio-card-compact-title-size)');
   });
 
@@ -420,6 +433,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -470,6 +484,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -517,6 +532,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -545,6 +561,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -571,6 +588,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -598,6 +616,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -621,6 +640,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -649,7 +669,7 @@ describe('TaskCardComponent (smoke)', () => {
   it('moves an older outcome issue off the card after a later accepted run', async () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
     const fixture = TestBed.createComponent(TaskCardComponent);
     fixture.componentRef.setInput('job', makeJob({
@@ -670,6 +690,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -699,6 +720,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -722,6 +744,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -742,6 +765,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -763,6 +787,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -790,6 +815,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -1109,12 +1135,10 @@ describe('TaskCardComponent (smoke)', () => {
     expect(fixture.componentInstance.commitEmptyBadge()).toBeNull();
   });
 
-  // Regression: the portal migration dropped the native `popover` attribute that
-  // kept the token-usage panel collapsed by default. Without a default-hidden
-  // state every card paints its `position: fixed` popover off the right viewport
-  // edge (operator screenshot: multiple panels hung open + clipped). The panel
-  // must stay hidden until the directive opens it after explicit interaction.
-  it('keeps the token popover hidden until the trigger receives focus', async () => {
+  // AGT-5028: the token chip opens the shared hover inspector; nothing is
+  // painted before interaction, and the panel falls back to the card rollup
+  // when the token analysis has no record of the card.
+  it('opens the usage inspector from the token chip only after focus', async () => {
     const fixture = await renderCard(makeJob({
       tokenSummary: {
         calls: 2,
@@ -1133,27 +1157,23 @@ describe('TaskCardComponent (smoke)', () => {
 
     const bubble = fixture.nativeElement.querySelector('[data-testid="task-card-token-bubble"]') as HTMLElement | null;
     expect(bubble, 'token bubble should render for a non-zero summary').not.toBeNull();
+    expect(bubble?.getAttribute('aria-label')).toContain('$1.25');
+    expect(document.querySelector('[data-testid="hover-inspector"]'), 'no panel before interaction').toBeNull();
 
-    const popover = fixture.nativeElement.querySelector('[data-token-popover]') as HTMLElement | null;
-    expect(popover, 'token popover element should exist in the card').not.toBeNull();
-    expect(popover?.hidden, 'token popover must start hidden, not hang open').toBe(true);
-    expect(getComputedStyle(popover!).display, 'hidden must win over the component host display rule').toBe('none');
-
-    const wrap = fixture.nativeElement.querySelector('[appTokenPopover]') as HTMLElement | null;
-    expect(wrap).not.toBeNull();
-    wrap?.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    bubble!.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
     fixture.detectChanges();
-    expect(popover?.hidden, 'focusing the trigger should reveal the popover').toBe(false);
-    expect(getComputedStyle(popover!).display).not.toBe('none');
-    // Calm layout: the footnote line is short; the full disclaimer text
-    // (incl. "historical list prices") lives in the tooltip, not inline.
-    const footnote = popover?.querySelector('[data-testid="token-cost-tooltip"]');
-    expect(footnote?.textContent).toContain('Total (est.): $1.25');
-    expect(footnote?.textContent).not.toContain('historical list prices');
-    expect(footnote?.getAttribute('aria-label')).toContain('Estimated cost: $1.25');
-    expect(footnote?.getAttribute('aria-label')).toContain('historical list prices');
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne(request => request.url.endsWith('/token-usage/analysis/cards/' + fixture.componentInstance.job().id))
+      .flush({ error: 'none' }, { status: 404, statusText: 'Not Found' });
+    await fixture.whenStable();
+    const panel = document.querySelector('[data-testid="hover-inspector"]') as HTMLElement | null;
+    expect(panel, 'focusing the chip opens the inspector').not.toBeNull();
+    expect(bubble?.getAttribute('aria-expanded')).toBe('true');
+    expect(panel?.querySelector('[data-testid="hover-inspector-total"]')?.textContent).toContain('$1.25');
+    expect(panel?.querySelector('[data-testid="hover-inspector-kind-cache-read"]')?.textContent).toContain('250.0k');
 
     fixture.destroy();
+    expect(document.querySelector('[data-testid="hover-inspector"]'), 'destroying the card closes the panel').toBeNull();
   });
 
   // ── Canonical execution-location badge ─────────────────────────────────
@@ -2183,6 +2203,7 @@ describe('TaskCardComponent external-done badge render', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -2210,6 +2231,7 @@ describe('TaskCardComponent external-done badge render', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -2231,6 +2253,7 @@ describe('TaskCardComponent NeedsInput wait reason', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -2258,6 +2281,7 @@ describe('TaskCardComponent NeedsInput wait reason', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -2297,6 +2321,7 @@ describe('TaskCardComponent — waits-on dependency chip (AGT-2029)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),

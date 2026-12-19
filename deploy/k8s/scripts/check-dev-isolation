@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""Isolation checks of the DEV installation on KORI (AGT-5033).
+
+    check-dev-isolation --inventory <dev-isolation.json> [--matrix <authorization-matrix.json>] [--json]
+
+The inventory records what the operator observed after the install, with the
+commands of docs/operations/agt-dev/install.md ("Isolation check"); its format
+is the example in deploy/k8s/tests/fixtures/dev-isolation/inventory.json. The
+script decides, and exits 0 only when every check passes:
+
+installation-identity  DEV has its own HTTPS origin, the one the authorization
+                       matrix names, apart from PROD, runs in namespace
+                       studio-dev and Flux applied a released record there.
+distinct-state         The DEV volumes studio-data and runner-state share no
+                       path with the PROD state folders.
+enrollments            Each DEV role has its slot identities a and b, enrolled
+                       at the DEV origin, none shared with PROD or each other.
+prod-work              No DEV identity may claim PROD work in the matrix, and
+                       every DEV runner credential was refused by PROD.
+clusters-prod          studio-dev-deployer may write clusters/dev/ and not
+                       clusters/prod/ in the matrix, and the repository refused
+                       its scratch push to clusters/prod/.
+"""
+
+import argparse
+import json
+from pathlib import Path, PurePosixPath
+import sys
+from urllib.parse import urlsplit
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import deploy_tools  # noqa: E402
+from deploy_tools import ScriptError, release_images  # noqa: E402
+
+ROLES = ("coding", "review")
+SLOTS = ("a", "b")
+VOLUMES = ("studio-data", "runner-state")
+DEPLOYER = "studio-dev-deployer"
+REFUSED = (401, 403)
+
+
+def origin(value):
+    parts = urlsplit(value or "")
+    return f"{parts.scheme}://{parts.netloc}" if parts.scheme == "https" and parts.netloc and parts.path in ("", "/") else None
+
+
+def overlaps(first, second):
+    a, b = PurePosixPath(first), PurePosixPath(second)
+    return a == b or a in b.parents or b in a.parents
+
+
+def installation_identity(inventory, matrix):
+    dev, prod = inventory["dev"], inventory["prod"]
+    problems = []
+    dev_origin, prod_origin = origin(dev.get("origin")), origin(prod.get("origin"))
+    if dev_origin is None:
+        problems.append(f"DEV origin {dev.get('origin')!r} is not an HTTPS origin")
+    elif dev_origin != origin(matrix["environments"]["dev"]["origin"]):
+        problems.append(f"DEV origin {dev_origin} is not the DEV origin of the authorization matrix "
+                        f"({matrix['environments']['dev']['origin']})")
+    if prod_origin is None:
+        problems.append(f"PROD origin {prod.get('origin')!r} is not an HTTPS origin")
+    elif prod_origin == dev_origin:
+        problems.append("DEV and PROD share an origin")
+    if dev.get("namespace") != "studio-dev":
+        problems.append(f"DEV runs in namespace {dev.get('namespace')!r}, not studio-dev")
+    release = dev.get("release") or {}
+    if not (release_images.RELEASE.fullmatch(str(release.get("release")))
+            and release_images.COMMIT.fullmatch(str(release.get("commit")))):
+        problems.append(f"Flux has not applied a released record to DEV ({release})")
+    return problems
+
+
+def distinct_state(inventory, _matrix):
+    problems = []
+    volumes = {volume.get("claim"): volume.get("path") for volume in inventory["dev"].get("stateVolumes", [])}
+    for claim in VOLUMES:
+        if not volumes.get(claim):
+            problems.append(f"DEV volume {claim} is missing from the inventory")
+    prod_paths = inventory["prod"].get("statePaths", [])
+    if not prod_paths:
+        problems.append("the inventory names no PROD state folder")
+    for path in [*volumes.values(), *prod_paths]:
+        if path and not PurePosixPath(path).is_absolute():
+            problems.append(f"{path} is not an absolute path")
+    for claim, path in volumes.items():
+        for prod_path in prod_paths:
+            if path and prod_path and overlaps(path, prod_path):
+                problems.append(f"DEV volume {claim} ({path}) shares its path with PROD state {prod_path}")
+    return problems
+
+
+def enrollments(inventory, _matrix):
+    problems = []
+    runners = inventory["dev"].get("runners", [])
+    dev_origin = origin(inventory["dev"].get("origin"))
+    for role in ROLES:
+        slots = sorted(runner.get("slot") for runner in runners if runner.get("role") == role)
+        if slots != list(SLOTS):
+            problems.append(f"DEV role {role} has slots {slots}, expected {list(SLOTS)}")
+    ids = [runner.get("runnerId") for runner in runners]
+    if len(ids) != len(set(ids)):
+        problems.append("two DEV slots share a runner identity")
+    for runner in runners:
+        label = f"{runner.get('role')}/{runner.get('slot')} ({runner.get('runnerId')})"
+        if not str(runner.get("runnerId", "")).startswith("runner_"):
+            problems.append(f"{label} is not an enrolled runner identity")
+        if origin(runner.get("enrolledAt")) != dev_origin:
+            problems.append(f"{label} was enrolled at {runner.get('enrolledAt')}, not at the DEV origin")
+    shared = sorted(set(ids) & set(inventory["prod"].get("runnerIds", [])))
+    if shared:
+        problems.append(f"DEV and PROD share runner identities: {', '.join(shared)}")
+    return problems
+
+
+def prod_work(inventory, matrix_file):
+    problems = []
+    result = deploy_tools.dry_run_table(matrix_file)
+    problems += [f"authorization matrix: {item}" for item in result["violations"] + result["failures"]]
+    allowed = sorted({row["identity"] for row in result["table"] if row["environment"] == "dev"
+                      and row["action"] == "work.claim" and row["resource"] == "work:prod" and row["allowed"]})
+    if allowed:
+        problems.append(f"the matrix lets DEV identities claim PROD work: {', '.join(allowed)}")
+    probes = {probe.get("runnerId"): probe.get("status") for probe in inventory.get("probes", {}).get("devRunnersAtProd", [])}
+    for runner in inventory["dev"].get("runners", []):
+        status = probes.get(runner.get("runnerId"))
+        if status is None:
+            problems.append(f"no PROD refusal was recorded for DEV runner {runner.get('runnerId')}")
+        elif status not in REFUSED:
+            problems.append(f"PROD answered {status} to DEV runner {runner.get('runnerId')}; expected 401 or 403")
+    return problems
+
+
+def clusters_prod(inventory, matrix_file):
+    problems = []
+    if deploy_tools.authorize(DEPLOYER, ["clusters/prod/studio/release.env"], matrix_file):
+        problems.append(f"the matrix lets {DEPLOYER} write clusters/prod/")
+    if not deploy_tools.authorize(DEPLOYER, ["clusters/dev/studio/release.env"], matrix_file):
+        problems.append(f"the matrix does not let {DEPLOYER} write clusters/dev/")
+    push = inventory.get("probes", {}).get("devDeployerPushToProd")
+    if push != "rejected":
+        problems.append(f"the scratch push of {DEPLOYER} to clusters/prod/ was {push or 'not recorded'}, not rejected")
+    return problems
+
+
+CHECKS = (
+    ("installation-identity", installation_identity, "matrix"),
+    ("distinct-state", distinct_state, "matrix"),
+    ("enrollments", enrollments, "matrix"),
+    ("prod-work", prod_work, "file"),
+    ("clusters-prod", clusters_prod, "file"),
+)
+
+
+def check(args):
+    try:
+        inventory = json.loads(Path(args.inventory).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ScriptError(f"cannot read {args.inventory}: {error}") from None
+    if inventory.get("schemaVersion") != 1 or not isinstance(inventory.get("dev"), dict) \
+            or not isinstance(inventory.get("prod"), dict):
+        raise ScriptError(f"{args.inventory} is not a version 1 isolation inventory")
+    matrix_file = Path(args.matrix) if args.matrix else deploy_tools.MATRIX_TOOL.with_suffix(".json")
+    matrix = json.loads(matrix_file.read_text(encoding="utf-8"))
+    results = []
+    for name, function, argument in CHECKS:
+        problems = function(inventory, matrix if argument == "matrix" else matrix_file)
+        results.append({"check": name, "ok": not problems, "problems": problems})
+    passed = all(result["ok"] for result in results)
+    if args.json:
+        print(json.dumps({"ok": passed, "checks": results}, indent=2))
+    else:
+        print(f"DEV isolation check: {'pass' if passed else 'FAIL'}")
+        for result in results:
+            print(f"  {'ok  ' if result['ok'] else 'FAIL'} {result['check']}")
+            for problem in result["problems"]:
+                print(f"       {problem}")
+    return 0 if passed else 1
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--inventory", required=True, help="the DEV isolation inventory (JSON)")
+    parser.add_argument("--matrix", help="authorization matrix (default: deploy/identities/authorization-matrix.json)")
+    parser.add_argument("--json", action="store_true", help="print the result as JSON")
+    args = parser.parse_args()
+    return deploy_tools.main(lambda: check(args))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

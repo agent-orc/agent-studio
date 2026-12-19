@@ -1,0 +1,13 @@
+@use '../../../../styles/mixins' as m;
+
+@include m.action-buttons;
+
+:host { display: block; }
+
+h3, p { margin: 0; }
+.handover { @include m.deck-panel; display: grid; gap: var(--studio-spacing-3); }
+.handover__field { display: grid; gap: var(--studio-compat-space-7); max-width: 640px; }
+.handover__note { color: var(--studio-text-muted); font-size: var(--studio-font-size-sm); }
+.handover__relations { display: grid; gap: var(--studio-spacing-2); min-width: 0; border: 1px solid var(--studio-card-muted-border); border-radius: var(--studio-compat-radius-7); }
+.handover__relations legend { font-weight: 650; }
+select { min-height: 34px; max-width: 100%; border: 1px solid var(--studio-card-muted-border); border-radius: var(--studio-compat-radius-13); padding: var(--studio-spacing-1) var(--studio-spacing-2); color: var(--studio-text-primary); background: var(--studio-bg-editor); }

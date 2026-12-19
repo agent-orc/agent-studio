@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Formats.Tar;
 using AgentStudio.Secrets;
 using AgentStudio.Pipeline;
+using AgentStudio.StudioData;
 
 namespace AgentStudio.Management;
 
@@ -13,7 +14,9 @@ public sealed record BackupCollectRequest(
     string? SecretKeyId,
     IReadOnlyCollection<Func<byte[], bool>> KeyFingerprints,
     IReadOnlyList<string> StorageLocations,
-    string StudioVersion);
+    string StudioVersion,
+    DateTimeOffset? BackupKeyEscrowConfirmedAt = null,
+    DateTimeOffset? SecretKeyEscrowConfirmedAt = null);
 
 /// <summary>
 /// Writes one encrypted archive from the configured sources. Ordinary HTTP
@@ -81,6 +84,9 @@ public sealed class BackupCollector(BackupCatalog catalog, BackupWritePause paus
                         var source = options.Sources.Single(source => source.Name == declared.Name);
                         RequireSourceDirectory(source);
                         var symlinksBefore = stats.Symlinks;
+                        var dataHead = $"{StudioDataGit.RelativeRoot}/.git/HEAD";
+                        var hasStudioData = source.Name == BackupOptions.WorkspaceSource &&
+                            File.Exists(Path.Combine(source.Path, dataHead));
                         var checkouts = source.Projects ? CheckoutRoots(source.Path) : [];
                         var roots = new List<string> { source.Path };
                         if (source.Projects)
@@ -90,6 +96,8 @@ public sealed class BackupCollector(BackupCatalog catalog, BackupWritePause paus
                         foreach (var root in roots)
                             Walk(writer, request, source, root, checkouts, contents, stats, ReleaseWhenOverdue, cancellationToken);
                         RequireSourceDirectory(source);
+                        if (hasStudioData && !contents.Any(entry => entry.Path == $"{source.Name}/{dataHead}"))
+                            throw new BackupException("backup-studio-data-missing", "The Studio data Git repository was not captured.");
                         if (source.Name == "operations" && stats.Unreadable.Any(entry => entry.Path == "operations"
                                 || entry.Path.StartsWith("operations/", StringComparison.Ordinal)))
                             throw new BackupException("backup-operations-unreadable",
@@ -167,15 +175,16 @@ public sealed class BackupCollector(BackupCatalog catalog, BackupWritePause paus
         }
         var notIncluded = new List<string>
         {
-            "The secret store key (Secrets:KeyFile): escrowed by the owner, only its fingerprint is recorded.",
-            "The backup key (Backup:KeyFile): escrowed by the owner.",
+            "The secret store key (Secrets:KeyFile or environment). Restore sealed data with the off-host copy matching SecretKeyId.",
+            "The backup key (Backup:KeyFile). Open the archive with the off-host copy matching KeyId.",
             "Project checkout content: cloned from the recorded origin; Studio refs travel as bundles.",
             "Task worktrees: their branches come back through the checkouts.",
         };
         notIncluded.AddRange(options.Sources.SelectMany(source => DefaultAndSourceExcludes(source)
             .Select(exclude => $"{source.Name}: {exclude}")));
         return (new BackupManifest(BackupArchive.Format, request.Id, request.CreatedAt.ToString("O"), request.StudioVersion,
-            Environment.MachineName, request.Key.Id, request.SecretKeyId, sources, checkouts, notIncluded), bundles);
+            Environment.MachineName, request.Key.Id, request.SecretKeyId, sources, checkouts, notIncluded,
+            request.BackupKeyEscrowConfirmedAt, request.SecretKeyEscrowConfirmedAt), bundles);
     }
 
     private static void RequireSourceDirectory(BackupSource source)

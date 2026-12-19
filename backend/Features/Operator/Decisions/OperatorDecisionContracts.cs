@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using AgentStudio.Tasks;
 
 namespace AgentStudio.Operator;
@@ -34,6 +35,7 @@ public static class OperatorDecisionTypes
     public const string ReviewHostDrift = "review-host.drift";
     public const string ReviewRetrySchedulerStalled = "review-retry.scheduler-stalled";
     public const string EnvironmentIncidentOpen = "environment.incident-open";
+    public const string ServerCheckoutBehind = "server-checkout.behind";
     /// <summary>AGT-3965: a fast or balanced project whose develop moved without a post-merge run.</summary>
     public const string PostMergeRunsMissing = "post-merge.missing";
     /// <summary>RT-1 (AGT-3988): a post-merge incident red for two hours waits for the owner's answer.</summary>
@@ -49,7 +51,7 @@ public static class OperatorDecisionTypes
         EscalationOpened, HumanReviewReady, AcceptanceCandidateChanged, DecisionCardOpened, BackendStalled, BatchGateStuck, ProgressIdleWithReady,
         BatchRed, BatchIsolating, BatchRecordUnreadable, BatchRunningWithoutGate, PushPendingOverdue, PushBlocked, QuotaExhausted, QuotaFallbackActive,
         IntegrationConflictHold, GateHostUnreachable, OperatorApprovalPending, ElevationRateEnded, AuditAlert, HostModelUnavailable, HostDiskPressure, ReviewHostDrift, ReviewRetrySchedulerStalled, EnvironmentIncidentOpen, PostMergeRunsMissing,
-        PostMergeRedIncident,
+        PostMergeRedIncident, ServerCheckoutBehind,
         CapacityUnderused, OverlapStarved, DeployCompleted, WardenHandoff, WatcherHeartbeat,
     ];
 
@@ -114,6 +116,7 @@ public static class OperatorOperations
         OperatorDecisionTypes.ReviewHostDrift => [StallsInspect],
         OperatorDecisionTypes.ReviewRetrySchedulerStalled => [StallsInspect, CardInspect],
         OperatorDecisionTypes.EnvironmentIncidentOpen => [CardInspect],
+        OperatorDecisionTypes.ServerCheckoutBehind => [PushInspect],
         // The repair is the post-merge timers on a host, or the strategy, both the owner's (AGT-3965).
         OperatorDecisionTypes.PostMergeRunsMissing => [OwnerDecide],
         // Revert, fix forward or strict are the owner's answers; the repair card is the evidence (RT-1).
@@ -147,6 +150,9 @@ public sealed record OperatorDecisionFact(
     IReadOnlyList<OperatorOwnerOption>? OwnerOptions = null)
 {
     public string? BatchId { get; init; }
+    internal string? DecisionId { get; init; }
+    internal string? DecisionSource { get; init; }
+    internal IReadOnlyList<StudioDecisionOption>? DecisionOptions { get; init; }
     internal bool RequiresPersonalApproval { get; init; }
     public AcceptanceCandidate? AcceptanceCandidate { get; init; }
 }
@@ -172,6 +178,7 @@ public sealed record OperatorDecisionEvent(
     DateTime ObservedAt)
 {
     public AcceptanceCandidate? AcceptanceCandidate { get; init; }
+    public string? DecisionId { get; init; }
 
     [System.Text.Json.Serialization.JsonIgnore]
     public long Sequence => long.TryParse(Cursor, System.Globalization.NumberStyles.None,

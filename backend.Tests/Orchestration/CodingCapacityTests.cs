@@ -164,6 +164,23 @@ public sealed class CodingCapacityTests
     }
 
     [Fact]
+    public void An_operator_park_is_one_parked_block_with_its_reason()
+    {
+        // AGT-4782: queue and why name the park, not a generic eligibility refusal.
+        var card = Card("A") with { OperatorPark = new OperatorPark
+            { Reason = "Hold for the duplicate", ParkedAt = Now, ParkedBy = "service-account:operator" } };
+        var forecast = new CapacityForecast(new SelectionRoute("codex", "gpt-6-sol", "high"),
+            new QuotaAdmissionPlan(QuotaAdmissionOutcome.LaunchPrimary, "codex", "gpt-6-sol", "high", false, "healthy", null, null));
+        var blocks = CapacityClaimability.Blocks(card, new() { PickupMode = "auto", ExecutionLocation = "runner" },
+            [new("runner", "runner", "host", 12, 0, new HashSet<string>())], TaskReferenceIndex.Build([card]),
+            new Dictionary<string, TaskIntegrationStatus>(), forecast, new(true, 0, null), null);
+        var block = Assert.Single(blocks);
+        Assert.Equal("parked", block.Class);
+        Assert.Contains("Hold for the duplicate", block.Reason);
+        Assert.Contains("service-account:operator", block.Reason);
+    }
+
+    [Fact]
     public void A_dependency_wait_is_not_mislabelled_as_a_dispatch_rule()
     {
         var card = Card("A", TaskStates.Ready, "MISSING");

@@ -6,14 +6,13 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace AgentStudio.Tests;
 
-public sealed class TestRunServiceTests : IDisposable
+public sealed partial class TestRunServiceTests(ITestOutputHelper output) : IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "test-runs-" + Guid.NewGuid().ToString("N"));
-
-    public TestRunServiceTests() => Directory.CreateDirectory(_root);
+    private readonly string _root = AgentStudio.TestSupport.TestTempRoot.Create("test-runs");
 
     public void Dispose()
     {
@@ -118,6 +117,69 @@ public sealed class TestRunServiceTests : IDisposable
             Assert.Equal("perfect", evidence.MatchQuality);
             Assert.True(GitProcessTelemetry.CurrentTally()!.Value.Spawns > 0);
         }
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public void BuildLookup_WithoutRuns_WalksOnlyTaskScopedSourceCommits()
+    {
+        var stack = BuildStack();
+        var first = RevParse(stack.Repo, "HEAD");
+        Commit(stack.Repo, "tested.txt", "tested", "Tested revision");
+        var tested = RevParse(stack.Repo, "HEAD");
+        var plain = Task("plain", stack.Storage, tested);
+        var folder = Path.Combine(stack.Storage, "scoped");
+        var postSteps = Path.Combine(folder, "post-steps");
+        Directory.CreateDirectory(postSteps);
+        File.WriteAllText(Path.Combine(postSteps, "build-test-gate-1.log"), $"verdict=Ok testedSha={tested}\n");
+        var scoped = Task("scoped", stack.Storage, first) with { FolderPath = folder };
+
+        var empty = stack.Service.BuildLookup([plain]);
+        Assert.Equal("unassigned", empty[plain.TaskKey].EvidenceState);
+        Assert.Equal(0, stack.Service.AncestryComputations);
+
+        var evidence = stack.Service.BuildLookup([plain, scoped]);
+        Assert.Equal("proven", evidence[scoped.TaskKey].EvidenceState);
+        Assert.Equal(1, evidence[scoped.TaskKey].Distance);
+        Assert.Equal(1, stack.Service.AncestryComputations);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public void BuildLookup_ReusesAncestryAfterCardStateAndDevelopTipChange()
+    {
+        var stack = BuildStack();
+        Git(stack.Repo, "checkout", "-q", "-b", "tested");
+        Commit(stack.Repo, "tested.txt", "tested", "Tested revision");
+        var tested = RevParse(stack.Repo, "HEAD");
+        stack.Service.Create("Demo", Request(tested, "planned", null));
+        Git(stack.Repo, "checkout", "-q", "develop");
+        Commit(stack.Repo, "later.txt", "later", "Later card revision");
+        Git(stack.Repo, "merge", "--no-ff", "-m", "Merge tested revision", "tested");
+        var newer = Task("newer", stack.Storage, RevParse(stack.Repo, "HEAD"));
+        var exact = Task("exact", stack.Storage, tested);
+
+        var initial = stack.Service.BuildLookup([exact, newer]);
+        Assert.True(initial[exact.TaskKey].AwaitingEvidence);
+        Assert.Equal("before", initial[newer.TaskKey].Direction);
+        Assert.Equal(1, initial[newer.TaskKey].Distance);
+        Assert.Equal(3, stack.Service.AncestryComputations);
+
+        var afterStateChange = stack.Service.BuildLookup([exact with { State = TaskStates.Progress }, newer]);
+        Assert.False(afterStateChange[exact.TaskKey].AwaitingEvidence);
+        Assert.Equal(3, stack.Service.AncestryComputations);
+
+        Commit(stack.Repo, "tip.txt", "tip", "Move develop");
+        var afterRefChange = stack.Service.BuildLookup([exact with { State = TaskStates.Progress }, newer]);
+        Assert.NotSame(afterStateChange[newer.TaskKey], afterRefChange[newer.TaskKey]);
+        Assert.Equal(1, afterRefChange[newer.TaskKey].Distance);
+        Assert.Equal(3, stack.Service.AncestryComputations);
+
+        var newTip = Task("new-tip", stack.Storage, RevParse(stack.Repo, "HEAD"));
+        var afterNewAnchor = stack.Service.BuildLookup([exact, newer, newTip]);
+        Assert.Equal("before", afterNewAnchor[newTip.TaskKey].Direction);
+        Assert.Equal(2, afterNewAnchor[newTip.TaskKey].Distance);
+        Assert.Equal(4, stack.Service.AncestryComputations);
     }
 
     [Fact]
@@ -753,11 +815,19 @@ public sealed class TestRunServiceTests : IDisposable
 
     private static string RevParse(string repo, string value) => Git(repo, "rev-parse", value).Trim();
 
-    private static string Git(string cwd, params string[] args)
+    private static string Git(string cwd, params string[] args) => GitWithInput(cwd, null, args);
+
+    private static string GitWithInput(string cwd, string? input, params string[] args)
     {
         var start = new ProcessStartInfo("git") { WorkingDirectory = cwd, RedirectStandardOutput = true, RedirectStandardError = true };
+        start.RedirectStandardInput = input is not null;
         foreach (var arg in args) start.ArgumentList.Add(arg);
         using var process = Process.Start(start)!;
+        if (input is not null)
+        {
+            process.StandardInput.Write(input);
+            process.StandardInput.Close();
+        }
         var output = process.StandardOutput.ReadToEnd();
         var error = process.StandardError.ReadToEnd();
         Assert.True(process.WaitForExit(15_000), "git command timed out");

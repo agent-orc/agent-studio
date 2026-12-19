@@ -43,6 +43,22 @@ const SUGGESTED_TARGET_LOAD = 80;
  * are summed from. Mixing it with the daemon's own activeTaskCount let the
  * header say "3 active" while the rows below added up to 2.
  */
+const POST_MERGE_ENVELOPE_PREFIX = 'test-envelope=';
+const POST_MERGE_REASON_SEPARATOR = '; ';
+
+/**
+ * The `coding:post-merge` detail is either a refusal reason, or the measured test envelope
+ * (`test-envelope=<kind>`) followed by the latest Studio refusal after `; `. Only a refusal,
+ * or an envelope the host cannot provide, is worth showing.
+ */
+function postMergeRefusal(detail: string | null | undefined): string | null {
+  if (!detail) return null;
+  if (!detail.startsWith(POST_MERGE_ENVELOPE_PREFIX)) return detail;
+  const [envelope, ...reason] = detail.slice(POST_MERGE_ENVELOPE_PREFIX.length).split(POST_MERGE_REASON_SEPARATOR);
+  if (reason.length > 0) return reason.join(POST_MERGE_REASON_SEPARATOR);
+  return envelope === 'unavailable' ? 'No reference test envelope; this host only observes and places windows.' : null;
+}
+
 @Component({
   selector: 'app-runtime-capacity-editor',
   standalone: true,
@@ -53,6 +69,8 @@ const SUGGESTED_TARGET_LOAD = 80;
 })
 export class RuntimeCapacityEditorComponent {
   readonly host = input.required<RemoteHost>();
+  readonly postMergeRefusal = computed(() =>
+    postMergeRefusal(this.host().capabilityHealth?.find(item => item.key === 'coding:post-merge')?.detail));
   /**
    * Slots this host holds according to the board's lease truth. The single
    * source for both the ledger and {@link projectSlots}: the panel derives both

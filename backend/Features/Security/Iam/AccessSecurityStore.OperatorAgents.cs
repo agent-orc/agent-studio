@@ -21,16 +21,29 @@ public sealed partial class AccessSecurityStore
 
     /// <summary>
     /// Validates a proof from the bound key or, during its renewal grace, from the key the last
-    /// renewal replaced (AGT-4734). <paramref name="thumbprint"/> names the key that proved it.
+    /// renewal replaced (AGT-4734). The replaced key proves exactly one request: a <c>POST</c> to
+    /// <see cref="OperatorSessionEndpoints.RenewPath"/>, which the renewal handler answers with the
+    /// renewal Studio already holds (AGT-4813). On every other route and method only the bound key
+    /// proves a request. <paramref name="thumbprint"/> names the key that proved it.
     /// </summary>
     public string? ValidateBoundOperatorProof(HttpRequest request, string token, ServiceAccountPrincipal principal, out string? thumbprint)
     {
         thumbprint = principal.BoundKeyThumbprint;
         if (thumbprint is null) return null;
         var refusal = ValidateOperatorProof(request, token, thumbprint);
-        if (refusal != "dpop-key-mismatch" || principal.GraceKeyThumbprint is not { } grace) return refusal;
+        if (refusal != "dpop-key-mismatch" || principal.GraceKeyThumbprint is not { } grace || !IsRenewalRetry(request))
+            return refusal;
         thumbprint = grace;
         return ValidateOperatorProof(request, token, grace);
+    }
+
+    /// <summary>The only request the key a renewal replaced may still prove: the renewal itself, retried.</summary>
+    private static bool IsRenewalRetry(HttpRequest request)
+    {
+        var path = request.Path.Value ?? "";
+        if (path.Length > 1) path = path.TrimEnd('/');
+        return HttpMethods.IsPost(request.Method)
+            && path.Equals(OperatorSessionEndpoints.RenewPath, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Null when the middleware already verified this request's proof for the session's key, else the proof check.</summary>
@@ -38,7 +51,7 @@ public sealed partial class AccessSecurityStore
     {
         if (principal.BoundKeyThumbprint is null) return null;
         var verified = context.Items[ProofThumbprintItem] as string;
-        if (verified is not null && (verified == principal.BoundKeyThumbprint || verified == principal.GraceKeyThumbprint)) return null;
+        if (verified is not null && verified == principal.BoundKeyThumbprint) return null;
         return ValidateBoundOperatorProof(context.Request, token, principal, out _);
     }
     public static readonly TimeSpan MaxOperatorSessionLifetime = TimeSpan.FromHours(8);
@@ -203,7 +216,7 @@ public sealed partial class AccessSecurityStore
                 || (IsOperatorAgent(agent) ? SessionEnded(state, session, now) : session.ExpiresAt <= now) || !ConfirmingPersonHasFactor(state, session) || string.IsNullOrEmpty(session.SecretHash)
                 || !PasswordSecretHasher.VerifySecret(bearer!, session.SecretHash))
                 return null;
-            if (agent.Origin == ServiceAccountOrigins.Persona && session.OccurrenceId is null) return null;
+            if (agent.Origin == ServiceAccountOrigins.TeamMember && session.OccurrenceId is null) return null;
             if (!ActiveOwnerIds(state.Users, state.RoleBindings, state.Groups).Contains(session.CreatedBy)) return null;
             if (recordUse && (session.LastUsedAt is null || now - session.LastUsedAt >= TimeSpan.FromMinutes(1)))
             {
@@ -215,8 +228,8 @@ public sealed partial class AccessSecurityStore
                 SaveLocked(state);
             }
             return new ServiceAccountPrincipal(agent.Id, agent.Name, session.Id, agent.Origin, agent.CreatedBy,
-                new AgentStudio.Shared.OperatorActor(agent.Id, session.Id, session.CreatedBy, agent.PersonaId),
-                session.OccurrenceId, agent.PersonaWorkspaceId, agent.PersonaId, session.Device?.KeyThumbprint,
+                new AgentStudio.Shared.OperatorActor(agent.Id, session.Id, session.CreatedBy, agent.TeamMemberId),
+                session.OccurrenceId, agent.TeamMemberWorkspaceId, agent.TeamMemberId, session.Device?.KeyThumbprint,
                 session.Device?.PreviousKeyValidUntil > now ? session.Device.PreviousKeyThumbprint : null)
             {
                 ScopedSteering = agent.SteeringActivationRevision is not null,
@@ -269,7 +282,7 @@ public sealed partial class AccessSecurityStore
 
     private static bool IsOperatorAgent(ServiceAccount account) => account.Origin == ServiceAccountOrigins.OperatorAgent;
     private static bool IsOperatorPrincipal(ServiceAccount account)
-        => IsOperatorAgent(account) || account.Origin == ServiceAccountOrigins.Persona;
+        => IsOperatorAgent(account) || account.Origin == ServiceAccountOrigins.TeamMember;
 
     private static ServiceAccount DisabledLocked(ServiceAccount account, DateTime now, string? actingUserId) => account with
     {

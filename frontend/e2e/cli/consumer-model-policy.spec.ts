@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
 
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 test('consumer policy previews historical costs before saving and renders both themes', async ({ page }) => {
   const results = process.env.JOB_RESULTS_DIR ?? 'test-results';
   const pageErrors: string[] = [];
@@ -21,6 +22,7 @@ test('consumer policy previews historical costs before saving and renders both t
     const policy = {
       version: 1,
       consumers: {
+        teamMember: { category: 'Balanced', route: null, primary: null, fallbacks: null },
         coding: { route: 'qualification', primary: null, fallbacks: 'catalogue' },
         'review-aspect': { route: null, primary: { cli: 'claude', model: 'claude-opus-5', thinking: 'high' },
           fallbacks: [{ cli: 'codex', model: 'gpt-6-sol', thinking: 'high' }] },
@@ -46,7 +48,12 @@ test('consumer policy previews historical costs before saving and renders both t
         correctnessFloor: 'Correctness floors still apply at admission. This preview does not authorize a downgrade.' }
       : path === '/api/model-selection/policy' ? policy
       : path === '/api/model-selection/active' ? activeSwitches
-      : path === '/api/model-selection/effective' ? { routes: [
+      : path === '/api/model-selection/effective' ? { teamMemberCategories: ['Light', 'Balanced', 'Frontier'], routes: [
+        { consumer: 'team-member', stepId: null,
+          configured: { cliType: '', model: null, thinkingLevel: 'medium' },
+          effective: { cliType: 'codex', model: 'gpt-6-luna', thinkingLevel: 'medium' },
+          rule: 'team-member-category', reason: 'Newest eligible release in the Light tier.',
+          teamMemberRouting: { category: 'Light', releaseDate: '2026-09-22', pricePerMillion: 0.6 } },
         { consumer: 'coding', stepId: null,
           configured: { cliType: 'codex', model: 'gpt-6-sol', thinkingLevel: 'high' },
           effective: { cliType: 'codex', model: 'gpt-6-sol', thinkingLevel: 'high' }, rule: 'consumer-default', reason: null },
@@ -74,9 +81,10 @@ test('consumer policy previews historical costs before saving and renders both t
       : null;
     await route.fulfill({ status: body === null ? 503 : 200, contentType: 'application/json', body: JSON.stringify(body ?? {}) });
   });
+  await stubMockedStudioSession(page);
   await page.goto('/');
   await dismissDevErrorDialog(page);
-  await page.getByTestId('studio-titlebar-settings').click();
+  await page.getByTestId('studio-nav-settings').click();
   await page.getByTestId('workspace-settings-rail-caps').click();
   const editor = page.getByTestId('consumer-policy-editor');
   await expect(editor).toBeVisible();
@@ -104,6 +112,15 @@ test('consumer policy previews historical costs before saving and renders both t
   await expect.poll(() => writes.length).toBe(1);
   expect(writes[0]).toMatchObject({ primary: { cli: 'claude', model: 'claude-sonnet-5' } });
   await expect(review.getByLabel('Primary route for review-aspect', { exact: true })).toHaveValue('claude:claude-sonnet-5');
+  const teamMember = editor.getByTestId('consumer-policy-team-member');
+  const category = teamMember.getByLabel('Default team member category');
+  await expect(category).toHaveValue('Balanced');
+  await category.selectOption('Light');
+  await teamMember.getByRole('button', { name: 'Save category' }).click();
+  await expect.poll(() => writes.length).toBe(2);
+  expect(writes[1]).toMatchObject({ category: 'Light', primary: null, fallbacks: null });
+  await expect(teamMember).toContainText('gpt-6-luna');
+  await expect(teamMember).toContainText('Newest eligible release in the Light tier.');
   const economy = page.getByTestId('model-routing-economy-mode');
   await economy.check();
   await expect(page.getByTestId('save-economy-mode')).toBeDisabled();
@@ -134,7 +151,7 @@ test('consumer policy previews historical costs before saving and renders both t
   activeSwitches = [];
   await page.reload();
   await dismissDevErrorDialog(page);
-  await page.getByTestId('studio-titlebar-settings').click();
+  await page.getByTestId('studio-nav-settings').click();
   await page.getByTestId('workspace-settings-rail-caps').click();
   await expect(page.getByTestId('active-model-switches')).toContainText('Active fallbacks (0)');
 });

@@ -2,7 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using AgentStudio.Operator;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Projects;
 using AgentStudio.Shared;
 using AgentStudio.TaskServer.Contracts;
@@ -49,7 +49,8 @@ public sealed record ConsumerModelPolicy(
     ConsumerFallbacks? Fallbacks = null,
     bool SameClassOnly = false,
     bool StickyWithinCard = false,
-    double? CostGuardFactor = null);
+    double? CostGuardFactor = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Category = null);
 
 public sealed record ModelSelectionHysteresis(int ReturnBelowCapPoints = 10, int MinDwellMinutes = 30);
 public sealed record ModelSelectionMigration(int InheritedSteps, int ExplicitSteps, int Projects, bool Applied);
@@ -109,10 +110,11 @@ public sealed record ModelSelectionPolicy
     // is read once and never written again.
     public Dictionary<string, CliModelRouteProfile> LegacyProfiles { get; init; } = new(StringComparer.OrdinalIgnoreCase);
     public ModelSelectionMigration Migration { get; init; } = new(0, 0, 0, false);
+    /// <summary>AGT-4746: prefer one provider for new and waiting coding cards; null when none is set.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ProviderPreference? ProviderPreference { get; init; }
 
-    internal static ConsumerModelPolicy DefaultPersona { get; } = new(
-        new ConsumerPolicyRoute(CliTypes.Claude, ModelIds.ClaudeSonnet55, "medium"),
-        Fallbacks: ConsumerFallbacks.Catalogue, SameClassOnly: true);
+    internal static ConsumerModelPolicy DefaultTeamMember { get; } = new(Category: TeamMemberModelCategory.Default);
 
     private static Dictionary<string, ConsumerModelPolicy> Defaults()
     {
@@ -131,7 +133,7 @@ public sealed record ModelSelectionPolicy
             ["one-shot"] = new(new ConsumerPolicyRoute(CliTypes.Claude, ModelIds.ClaudeHaiku55, "low"), Fallbacks: ConsumerFallbacks.Catalogue),
             ["merge-resolver"] = new(new ConsumerPolicyRoute(CliTypes.Claude, ModelIds.ClaudeOpus55, "medium"), Fallbacks: ConsumerFallbacks.Catalogue),
             ["card-creation"] = new(Route: "qualification", Fallbacks: ConsumerFallbacks.Catalogue),
-            [SelectionConsumers.Persona] = DefaultPersona,
+            [SelectionConsumers.TeamMember] = DefaultTeamMember,
         };
     }
 }
@@ -149,7 +151,7 @@ public sealed class ModelSelectionPolicyStore(
         WriteIndented = true,
         TypeInfoResolver = new DefaultJsonTypeInfoResolver
         {
-            Modifiers = { IncludeQuotaChanges },
+            Modifiers = { TeamMemberDataNames.UseStorageProperties, IncludeQuotaChanges },
         },
     };
 
@@ -185,17 +187,25 @@ public sealed class ModelSelectionPolicyStore(
                 AtomicJsonFileWriter.FlushDirectory(path);
                 var stored = JsonSerializer.Deserialize<ModelSelectionPolicy>(File.ReadAllText(path), Json)
                     ?? throw new InvalidDataException($"Invalid model selection policy: {path}");
+                var consumers = new Dictionary<string, ConsumerModelPolicy>(stored.Consumers, StringComparer.OrdinalIgnoreCase);
+                // Policies written before AGT-4986 keep the team member consumer under the earlier key.
+                if (consumers.Remove(TeamMemberDataNames.LegacyKind, out var previous))
+                    consumers.TryAdd(SelectionConsumers.TeamMember, previous);
                 var policyWithComparers = stored with
                 {
-                    Consumers = new(stored.Consumers, StringComparer.OrdinalIgnoreCase),
+                    Consumers = consumers,
                     Caps = stored.Caps.ToDictionary(pair => pair.Key,
                         pair => new Dictionary<string, int>(pair.Value, StringComparer.OrdinalIgnoreCase),
                         StringComparer.OrdinalIgnoreCase),
                     ModelFallbacks = new(stored.ModelFallbacks, StringComparer.OrdinalIgnoreCase),
                     LegacyProfiles = new(stored.LegacyProfiles, StringComparer.OrdinalIgnoreCase),
                 };
-                if (policyWithComparers.Consumers.TryAdd(SelectionConsumers.Persona, ModelSelectionPolicy.DefaultPersona))
+                if (policyWithComparers.Consumers.GetValueOrDefault(SelectionConsumers.TeamMember) is not { Category: not null } teamMember
+                    || teamMember.Primary is not null || teamMember.Fallbacks is not null || teamMember.Route is not null)
+                {
+                    policyWithComparers.Consumers[SelectionConsumers.TeamMember] = ModelSelectionPolicy.DefaultTeamMember;
                     policyWithComparers = SavePolicyEdit(policyWithComparers);
+                }
                 return _cached = policyWithComparers;
             }
 
@@ -226,12 +236,23 @@ public sealed class ModelSelectionPolicyStore(
         }
     }
 
+    internal static string? ValidateConsumerCategory(string consumer, ConsumerModelPolicy setting)
+    {
+        if (!string.Equals(consumer, SelectionConsumers.TeamMember, StringComparison.OrdinalIgnoreCase))
+            return setting.Category is null ? null : "Only the team member consumer uses a category.";
+        if (!TeamMemberModelCategory.IsValid(setting.Category))
+            return "Team member category must be a published Token Economy capability tier.";
+        return setting.Primary is null && setting.Fallbacks is null && setting.Route is null
+            ? null : "Team member settings take a category without an explicit route.";
+    }
+
     public ModelSelectionPolicy SetConsumer(string consumer, ConsumerModelPolicy setting)
     {
         lock (_lock)
         {
             var current = Get();
             if (!current.Consumers.ContainsKey(consumer)) throw new ArgumentException("Unknown consumer class.");
+            if (ValidateConsumerCategory(consumer, setting) is { } error) throw new ArgumentException(error);
             var consumers = new Dictionary<string, ConsumerModelPolicy>(current.Consumers, StringComparer.OrdinalIgnoreCase)
             {
                 [consumer] = setting,
@@ -293,6 +314,12 @@ public sealed class ModelSelectionPolicyStore(
     {
         if (points is < 0 or > 50) throw new ArgumentOutOfRangeException(nameof(points));
         lock (_lock) return SavePolicyEdit(Get() with { ShortStepReservePoints = points });
+    }
+
+    /// <summary>Sets the provider preference, or ends it with null (AGT-4746).</summary>
+    public ModelSelectionPolicy SetProviderPreference(ProviderPreference? preference)
+    {
+        lock (_lock) return SavePolicyEdit(Get() with { ProviderPreference = preference });
     }
 
     private ModelSelectionPolicy SavePolicyEdit(ModelSelectionPolicy policy) =>

@@ -8,8 +8,8 @@
  * without mounting the whole application. They are one unit here, with the lane
  * ordering rules documented where they are decided.
  */
-import type { GroupedJobs, TaskInfo } from '../../../models/task.model';
-import { TaskState } from '../../../models/task.model';
+import type { BoardCardReference, GroupedJobs, GroupedJobsResponse, TaskInfo } from '../../../models/task.model';
+import { BOARD_INITIAL_LIMIT, BOARD_OPEN_LANE_THRESHOLD, BOARD_PAGE_SIZE, STATE_TO_LANE, TaskState } from '../../../models/task.model';
 import { lanePresentation } from '../../../models/lane-presentation';
 import {
   INTEGRATED_DELIVERY_COLUMN_ID,
@@ -19,7 +19,7 @@ import {
   type DeliveryColumnsResponse,
 } from '../../../models/delivery-column.model';
 import { DELIVERY_COPY, deliveryColumnTitle } from '../../../models/delivery-presentation';
-import { splitReadyByPhase } from './ready-lane-split.util';
+import { isReadyIntake, splitReadyByPhase } from './ready-lane-split.util';
 
 /** One rendered board lane: its state key, display chrome, and its cards. */
 export interface BoardLane {
@@ -27,6 +27,9 @@ export interface BoardLane {
   title: string;
   icon: string;
   jobs: TaskInfo[];
+  total?: number;
+  wireLane?: keyof GroupedJobs;
+  localPaging?: boolean;
 }
 
 /** One contiguous board container holding an ordered run of lanes. */
@@ -82,13 +85,17 @@ export function buildFocusLanes(grouped: GroupedJobs): BoardLane[] {
 }
 
 /**
- * Board lane groups. Three contiguous containers map the workflow:
+ * Board lane groups. The Increment 3 Taskboard (AGT-5020) names the open
+ * workflow Plan, Run and Decide; finished work follows in a quiet Done group:
  *
- *  - backlog: 0-backlog, 1-preparation, 2-ready
- *  - active:  3-progress, 4-auto-review
- *  - decide:  5e-escalated, 5-human-review, 6-completed, 7-archive ("Done &
- *             Decide" - intervention precedes acceptance in the user-owned
- *             tail.)
+ *  - backlog ("Plan"):   2-ready, 1-preparation, 0-backlog
+ *  - active ("Run"):     3-progress, 4-auto-review
+ *  - decide ("Decide"):  5e-escalated, 5-human-review (intervention precedes
+ *                        acceptance)
+ *  - done ("Done"):      6-completed, 7-archive
+ *
+ * The container ids stay as they were, so focus keys, scroll memory and the
+ * narrow-board switcher keep their keys.
  *
  * The previous human/agent axis suffix was misleading (Backlog mixes agent prep
  * with human triage) and is removed.
@@ -96,7 +103,11 @@ export function buildFocusLanes(grouped: GroupedJobs): BoardLane[] {
  * @param dragActive keeps the otherwise hide-when-empty Escalated lane rendered
  *   while a card is being dragged, so it stays a drop target.
  */
-export function buildLaneGroups(grouped: GroupedJobs, dragActive: boolean): BoardLaneGroup[] {
+export function buildLaneGroups(grouped: GroupedJobs, dragActive: boolean, paging?: {
+  window: Pick<GroupedJobsResponse, 'laneTotals' | 'laneReferences'>;
+  localPages: Partial<Record<keyof GroupedJobs, number>>;
+  filtered: boolean;
+}): BoardLaneGroup[] {
   // Backlog lanes put the most actionable work first; the old order buried
   // Ready under large backlogs.
   //   1. 2-ready      "Ready"              - pick-up candidates
@@ -106,7 +117,9 @@ export function buildLaneGroups(grouped: GroupedJobs, dragActive: boolean): Boar
   const backlogLanes: BoardLane[] = [
     { ...laneChrome(TaskState.Ready), jobs: readySplit.humanReady },
   ];
-  if (readySplit.intake.length > 0) {
+  const readyReferences = paging?.filtered ? undefined : paging?.window.laneReferences?.ready;
+  const intakeTotal = readyReferences?.filter(card => isReadyIntake(card.phase)).length ?? readySplit.intake.length;
+  if (intakeTotal > 0) {
     // Own "Preparation" lane: only pushed (so only rendered) while the
     // orchestrator-prep/intake loop is actually working a card, so the lane
     // is hidden whenever nothing is mid-preparation.
@@ -131,21 +144,81 @@ export function buildLaneGroups(grouped: GroupedJobs, dragActive: boolean): Boar
   // Future option: metadata could apply this empty-lane policy to exception
   // lanes such as 1-preparation. For now it is intentionally Escalated-only.
   const showEscalated = escalatedJobs.length > 0 || dragActive;
-  return [
-    { id: 'backlog', label: 'Backlog', lanes: backlogLanes },
-    { id: 'active', label: 'Active', lanes: activeLanes },
+  const groups: BoardLaneGroup[] = [
+    { id: 'backlog', label: 'Plan', lanes: backlogLanes },
+    { id: 'active', label: 'Run', lanes: activeLanes },
     {
       id: 'decide',
-      label: 'Done & Decide',
+      label: 'Decide',
       lanes: [
         // Intervention comes before acceptance in the visible workflow.
         ...(showEscalated ? [{ ...laneChrome(TaskState.Escalated), jobs: escalatedJobs }] : []),
         { ...laneChrome(TaskState.HumanReview), jobs: grouped.humanReview },
+      ],
+    },
+    {
+      id: DONE_GROUP_ID,
+      label: 'Done',
+      lanes: [
         { ...laneChrome(TaskState.Completed), jobs: grouped.completed },
         { ...laneChrome(TaskState.Archive), jobs: grouped.archive ?? [] },
       ],
     },
   ];
+  if (!paging) return groups;
+  return groups.map(group => ({
+    ...group,
+    lanes: group.lanes.map(lane => {
+      const wireLane = lane.state === '2-ready-intake' ? 'ready' : STATE_TO_LANE[lane.state];
+      const total = wireLane === 'ready' && readyReferences
+        ? (lane.state === '2-ready-intake' ? intakeTotal : readyReferences.length - intakeTotal)
+        : wireLane === 'ready' || paging.filtered
+          ? lane.jobs.length : paging.window.laneTotals?.[wireLane] ?? lane.jobs.length;
+      const localPaging = paging.filtered || paging.window.laneTotals?.[wireLane] === undefined;
+      const shouldLimit = localPaging && (wireLane === 'completed'
+        || (paging.filtered && lane.jobs.length > BOARD_OPEN_LANE_THRESHOLD));
+      const limit = BOARD_INITIAL_LIMIT + BOARD_PAGE_SIZE * (paging.localPages[wireLane] ?? 0);
+      const ordered = shouldLimit && wireLane === 'completed'
+        ? [...lane.jobs].sort((a, b) => Date.parse(b.enteredLaneAt ?? b.createdAt) - Date.parse(a.enteredLaneAt ?? a.createdAt)
+          || a.taskKey.localeCompare(b.taskKey))
+        : lane.jobs;
+      return { ...lane, total, wireLane, localPaging, jobs: shouldLimit ? ordered.slice(0, limit) : ordered };
+    }),
+  }));
+
+}
+
+/** Container id of finished work; it is not open work, so it stays out of the open sum. */
+export const DONE_GROUP_ID = 'done';
+
+/**
+ * Whether a container shows under the wide-board focus. Done follows Decide:
+ * focusing Decide keeps finished work beside it, as when both were one
+ * "Done & Decide" container, so focus and card-menu targets are unchanged.
+ * The narrow board's switcher still shows one container at a time.
+ */
+export function groupShownUnderFocus(groupId: string, focus: string | null): boolean {
+  return focus === null || groupId === focus || (focus === 'decide' && groupId === DONE_GROUP_ID);
+}
+
+/**
+ * "3 + 1 + 4 = 8": a group head's sum of its counted lanes (R3); a group with
+ * one counted lane shows its count alone.
+ */
+export function laneGroupSumText(group: BoardLaneGroup): string {
+  const counts = countedLanes(group).map(lane => lane.total ?? lane.jobs.length);
+  const total = counts.reduce((sum, count) => sum + count, 0);
+  return counts.length > 1 ? `${counts.join(' + ')} = ${total}` : String(total);
+}
+
+/**
+ * "12 open = Plan 5 + Run 3 + Decide 4": the Taskboard headline over the open
+ * groups the board renders, so it agrees with every group head (R3).
+ */
+export function boardOpenSumText(groups: readonly BoardLaneGroup[]): string {
+  const open = groups.filter((group) => group.id !== DONE_GROUP_ID);
+  const total = open.reduce((sum, group) => sum + laneGroupCount(group), 0);
+  return `${total} open = ${open.map((group) => `${group.label} ${laneGroupCount(group)}`).join(' + ')}`;
 }
 
 /**
@@ -158,7 +231,7 @@ export function countedLanes(group: BoardLaneGroup): BoardLane[] {
 
 /** Cards a lane group holds: the sum of its counted lane counts (R3). */
 export function laneGroupCount(group: BoardLaneGroup): number {
-  return countedLanes(group).reduce((sum, lane) => sum + lane.jobs.length, 0);
+  return countedLanes(group).reduce((sum, lane) => sum + (lane.total ?? lane.jobs.length), 0);
 }
 
 const EMPTY_GROUPED: GroupedJobs = {
@@ -175,11 +248,11 @@ const EMPTY_GROUPED: GroupedJobs = {
  */
 export function focusVisibleLaneStates(focusedContainer: string | null): string[] {
   return buildLaneGroups(EMPTY_GROUPED, false)
-    .filter((group) => focusedContainer === null || group.id === focusedContainer)
+    .filter((group) => groupShownUnderFocus(group.id, focusedContainer))
     .flatMap((group) => group.lanes.map((lane) => lane.state));
 }
 
-/** Container id of the Delivery group; it follows "Done & Decide". */
+/** Container id of the Delivery group; it follows "Done". */
 export const DELIVERY_GROUP_ID = 'delivery';
 
 /** One tile in a Delivery column: the board's own task and the release that placed it. */
@@ -206,6 +279,10 @@ export interface BoardDeliveryColumn {
   headers: BoardDeliveryHeader[];
   landed: BoardDeliveryCard[];
   waiting: BoardDeliveryCard[];
+  total: number;
+  waitingTotal: number;
+  limit: number;
+  missing: BoardCardReference[];
 }
 
 /** The Delivery group; `count` is the sum of the tiles every column shows. */
@@ -216,7 +293,18 @@ export interface BoardDeliveryGroup {
   count: number;
 }
 
-interface PlacedCard extends BoardDeliveryCard { position: number }
+interface DeliveryTask {
+  identity: string;
+  reference: BoardCardReference;
+  task?: TaskInfo;
+}
+
+interface PlacedCard {
+  entry: DeliveryTask;
+  releaseVersion: string | null;
+  rolledBack: boolean;
+  position: number;
+}
 
 /**
  * The Delivery group (AGT-3276 D5 L-B): an Integrated column, then one column
@@ -224,9 +312,8 @@ interface PlacedCard extends BoardDeliveryCard { position: number }
  *
  * Columns of several projects merge by column id in read-model order. A column
  * lists its landed cards first, then its waiting cards; a rolled-back card
- * waits again with its flag. Only cards the board feed carries render, so the
- * active filters apply and every count is the sum of visible tiles (R3). Lane
- * states are untouched: a card can show in every environment it reached.
+ * waits again with its flag. Board references carry the total membership
+ * through paging. Only the displayed slice needs full task cards.
  *
  * @param furthestOnly display option: each card shows once, landed in the
  *   furthest column it reached, or waiting in its first column when it has
@@ -236,11 +323,24 @@ export function buildDeliveryGroup(
   responses: readonly DeliveryColumnsResponse[],
   tasks: readonly TaskInfo[],
   furthestOnly: boolean,
+  paging?: {
+    references: readonly BoardCardReference[];
+    hydrated: ReadonlyMap<string, TaskInfo>;
+    pages: Readonly<Record<string, number>>;
+  },
 ): BoardDeliveryGroup {
-  const byKey = new Map<string, TaskInfo>();
+  const byKey = new Map<string, DeliveryTask>();
+  for (const reference of paging?.references ?? []) {
+    const identity = deliveryRef(reference.projectName, reference.key);
+    byKey.set(identity, { identity, reference, task: paging?.hydrated.get(identity) });
+  }
   for (const task of tasks) {
-    for (const key of [task.taskKey, task.key, task.displayKey]) {
-      if (key) byKey.set(deliveryRef(task.projectName, key), task);
+    const key = task.key || task.displayKey || task.id;
+    const identity = deliveryRef(task.projectName, key);
+    const reference = { projectName: task.projectName, key, enteredLaneAt: task.enteredLaneAt ?? task.createdAt };
+    const entry = { identity, reference, task };
+    for (const alias of [task.taskKey, task.key, task.displayKey, key]) {
+      if (alias) byKey.set(deliveryRef(task.projectName, alias), entry);
     }
   }
   // Columns of several projects merge by id; a column new to the merge sits
@@ -250,8 +350,8 @@ export function buildDeliveryGroup(
   const landed: PlacedCard[] = [];
   const waiting: PlacedCard[] = [];
   const resolve = (project: string, card: DeliveryColumnCard, position: number, into: PlacedCard[]) => {
-    const task = byKey.get(deliveryRef(project, card.key));
-    if (task) into.push({ task, releaseVersion: card.releaseVersion, rolledBack: card.rolledBack, position });
+    const entry = byKey.get(deliveryRef(project, card.key));
+    if (entry) into.push({ entry, releaseVersion: card.releaseVersion, rolledBack: card.rolledBack, position });
   };
   for (const response of responses) {
     let previous = -1;
@@ -262,7 +362,7 @@ export function buildDeliveryGroup(
         index = previous + 1;
         ordered.splice(index, 0, {
           id: column.id, title: deliveryColumnTitle(column), integrated, approvalPending: false,
-          headers: [], landed: [], waiting: [],
+          headers: [], landed: [], waiting: [], total: 0, waitingTotal: 0, limit: 0, missing: [],
         });
       }
       previous = index;
@@ -288,29 +388,44 @@ export function buildDeliveryGroup(
   }
   const furthest = new Map<string, number>();
   const firstWait = new Map<string, number>();
-  for (const card of landed) furthest.set(card.task.taskKey, Math.max(furthest.get(card.task.taskKey) ?? -1, card.position));
-  for (const card of waiting) firstWait.set(card.task.taskKey, Math.min(firstWait.get(card.task.taskKey) ?? Infinity, card.position));
-  const keepLanded = (card: PlacedCard) => !furthestOnly || furthest.get(card.task.taskKey) === card.position;
+  for (const card of landed) furthest.set(card.entry.identity, Math.max(furthest.get(card.entry.identity) ?? -1, card.position));
+  for (const card of waiting) firstWait.set(card.entry.identity, Math.min(firstWait.get(card.entry.identity) ?? Infinity, card.position));
+  const keepLanded = (card: PlacedCard) => !furthestOnly || furthest.get(card.entry.identity) === card.position;
   const keepWaiting = (card: PlacedCard) => !furthestOnly
-    || (!furthest.has(card.task.taskKey) && firstWait.get(card.task.taskKey) === card.position);
+    || (!furthest.has(card.entry.identity) && firstWait.get(card.entry.identity) === card.position);
   ordered.forEach((column, index) => {
-    column.landed = uniqueTiles(landed.filter((card) => card.position === index && keepLanded(card)));
-    column.waiting = uniqueTiles(waiting.filter((card) => card.position === index && keepWaiting(card)));
+    const columnLanded = uniqueTiles(landed.filter(card => card.position === index && keepLanded(card)));
+    const columnWaiting = column.integrated ? []
+      : uniqueTiles(waiting.filter(card => card.position === index && keepWaiting(card)));
+    if (column.integrated) {
+      columnLanded.sort((a, b) => Date.parse(b.entry.reference.enteredLaneAt) - Date.parse(a.entry.reference.enteredLaneAt)
+        || a.entry.identity.localeCompare(b.entry.identity));
+    }
+    column.waitingTotal = columnWaiting.length;
+    column.total = columnLanded.length + columnWaiting.length;
+    column.limit = paging ? BOARD_INITIAL_LIMIT + BOARD_PAGE_SIZE * (paging.pages[column.id] ?? 0) : column.total;
+    const fill = (rows: readonly PlacedCard[], into: BoardDeliveryCard[]) => {
+      for (const { entry, releaseVersion, rolledBack } of rows) {
+        if (entry.task) into.push({ task: entry.task, releaseVersion, rolledBack });
+        else column.missing.push(entry.reference);
+      }
+    };
+    fill(columnLanded.slice(0, column.limit), column.landed);
+    fill(columnWaiting.slice(0, Math.max(0, column.limit - columnLanded.length)), column.waiting);
   });
   return {
     id: DELIVERY_GROUP_ID,
     label: DELIVERY_COPY.groupLabel,
     columns: ordered,
-    count: ordered.reduce((sum, column) => sum + column.landed.length + column.waiting.length, 0),
+    count: ordered.reduce((sum, column) => sum + column.total, 0),
   };
 }
 
-function deliveryRef(project: string, key: string): string {
+export function deliveryRef(project: string, key: string): string {
   return `${project.toLowerCase()}::${key.toLowerCase()}`;
 }
 
-function uniqueTiles(cards: PlacedCard[]): BoardDeliveryCard[] {
+function uniqueTiles(cards: PlacedCard[]): PlacedCard[] {
   const seen = new Set<string>();
-  return cards.filter((card) => !seen.has(card.task.taskKey) && seen.add(card.task.taskKey))
-    .map(({ task, releaseVersion, rolledBack }) => ({ task, releaseVersion, rolledBack }));
+  return cards.filter(({ entry }) => !seen.has(entry.identity) && seen.add(entry.identity));
 }

@@ -4,11 +4,12 @@ import { join } from 'node:path';
 import { api } from '../helpers/api';
 import { createJob, getJob, moveJob } from '../helpers/jobs';
 import { setTheme } from '../helpers/theme';
+import { openAreaView } from '../helpers/studio-nav';
 
 /**
  * AGT-3576: one header entry answers "what needs me".
  *
- * Each header count matches its section in the attention list. The
+ * Attention shortcuts show occurrence facts from the operator stream. The
  * rows are grouped by the decision-event classes of the operator stream and
  * each offers one action. A human review card opens from the list without
  * scrolling the board. Covered at 1280 and 390 px in light and dark themes.
@@ -46,7 +47,7 @@ async function openShortcuts(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Attention shortcuts' }).click();
 }
 
-/** Opens the list and checks the header count against the visible rows and group counts. */
+/** Reconciles the shortcut groups with their own rows and the header notice badge. */
 async function openAndReconcile(page: Page): Promise<number> {
   await openShortcuts(page);
   const list = page.getByTestId('studio-attention-list');
@@ -54,13 +55,13 @@ async function openAndReconcile(page: Page): Promise<number> {
   let total = 0;
   await expect.poll(async () => {
     const counts = await list.evaluate(dialog =>
-      [['Decisions', 'studio-attention-count'], ['Notices', 'studio-attention-notice-count']].map(([name, id]) => {
-        const badge = document.querySelector(`[data-testid="${id}"]`);
+      [['Decisions', null], ['Notices', 'studio-attention-notice-count']].map(([name, id]) => {
+        const badge = id ? document.querySelector(`[data-testid="${id}"]`) : null;
         const section = dialog.querySelector(`section[aria-label="${name}"]`);
         const rows = section?.querySelectorAll('[data-testid="attention-row"]').length ?? 0;
         const groups = Array.from(section?.querySelectorAll('[data-testid="attention-count-in-group"]') ?? [])
           .reduce((sum, group) => sum + Number(group.textContent), 0);
-        return { header: badge ? Number(badge.textContent) : -1, rows, groups };
+        return { header: badge ? Number(badge.textContent) : id ? -1 : rows, rows, groups };
       }));
     total = counts.reduce((sum, section) => sum + section.rows, 0);
     return counts.every(section => section.header === section.rows && section.rows === section.groups);
@@ -96,7 +97,7 @@ test.describe('Operator attention list', () => {
     const trigger = page.getByTestId('studio-attention-trigger');
     await expect(trigger).toHaveAccessibleName(/Partial coverage/);
     await expect(page.getByTestId('attention-trigger-coverage')).toHaveText('Partial');
-    await expect(page.getByTestId('studio-attention-count')).toHaveText('0');
+    await expect(page.getByTestId('studio-attention-other-count')).toHaveCount(0);
     await openShortcuts(page);
     await expect(page.getByTestId('attention-list-coverage')).toContainText('Attention: unavailable');
     await expect(page.getByTestId('attention-list-empty')).toHaveCount(0);
@@ -123,7 +124,7 @@ test.describe('Operator attention list', () => {
     fail = true;
     await openShortcuts(page);
     await expect(page.getByTestId('attention-list-coverage')).toContainText('Attention: stale');
-    await expect(page.getByTestId('studio-attention-count')).toHaveText('0');
+    await expect(page.getByTestId('studio-attention-other-count')).toHaveCount(0);
     await expect(page.getByTestId('attention-list-empty')).toHaveCount(0);
     await page.keyboard.press('Escape');
     const fact = (id: string, observedAt: number) => ({ id, type: 'decision-card.opened',
@@ -139,7 +140,7 @@ test.describe('Operator attention list', () => {
     backupFail = true;
     await openAndReconcile(page);
     await expect(page.getByTestId('attention-list-coverage')).toContainText('Backups: stale');
-    await expect(page.getByTestId('studio-attention-count')).toHaveText('1');
+    await expect(page.getByTestId('studio-attention-other-count')).toHaveText('1');
     await expect(page.getByTestId('attention-group-installation')).toContainText('Backups off');
     for (const viewport of VIEWPORTS) {
       await page.setViewportSize(viewport);
@@ -415,8 +416,8 @@ test.describe('Operator attention list', () => {
 
       const primary = page.getByTestId('studio-triage-action-mark-done');
       for (const [index, card] of [cards[2], cards[1], cards[0]].entries()) {
-        await expect(page.locator('[data-tab-kind="task"]').filter({ hasText: card.title }))
-          .toBeVisible({ timeout: 15_000 });
+        // The view bar names the open task (it replaced the task tab).
+        await expect(page.getByTestId('studio-view-title')).toContainText(card.title, { timeout: 15_000 });
         await expect(primary).toHaveText(/Accept/, { timeout: 15_000 });
         await expect(primary).toBeEnabled({ timeout: 15_000 });
         if (index === 0) {
@@ -488,8 +489,7 @@ test.describe('Operator attention list', () => {
       await expect(page.getByRole('heading', { name: 'Delivered work' })).toBeVisible();
       await page.getByTestId('decision-owner-action').press('Enter');
       await expect(page.getByTestId('decision-question')).toBeHidden();
-      await expect(page.locator(`[data-tab-kind="task"]`).filter({ hasText: `Attention review ${suffix}` }))
-        .toBeVisible({ timeout: 15_000 });
+      await expect(page.getByTestId('studio-view-title')).toContainText(`Attention review ${suffix}`, { timeout: 15_000 });
     } finally {
       for (const job of [review, escalated]) {
         await api(`/api/tasks/${encodeURIComponent(job.id)}?watchPath=${encodeURIComponent(watch.path)}`,
@@ -518,6 +518,7 @@ test.describe('Operator attention list', () => {
           observedAt: new Date().toISOString(), suggestedOperations: [] });
         await route.fulfill({ response, json: { items, count: items.length } });
       });
+      await page.route('**/api/v1/studio/board?**', route => route.fulfill({ json: {} }));
       await page.route('**/api/workbenches', route => route.fulfill({ json: { items: [] } }));
       await page.route('**/api/operator/backups', route => route.fulfill({ json: {
         state: 'ok', stale: false, warnings: [], backups: [], offHost: {},
@@ -549,7 +550,7 @@ test.describe('Operator attention list', () => {
       await expect(page.getByTestId('attention-group-escalation')).toHaveCount(0);
       await expect(page.getByTestId('attention-row')).toHaveCount(1);
       await page.keyboard.press('Escape');
-      await page.getByRole('button', { name: 'Answered', exact: true }).click();
+      await openAreaView(page, 'decisions', 'log');
       await expect(page.getByText('No recorded answers available.')).toBeVisible();
     } finally {
       for (const card of cards) await moveJob(card.id, watch.path, '7-archive');
@@ -588,7 +589,7 @@ test.describe('Operator attention list', () => {
       status: 200, contentType: 'application/json', body: JSON.stringify({ items, count: items.length }),
     }));
     await gotoStudio(page);
-    await expect(page.getByTestId('studio-attention-count')).toHaveText('4');
+    await expect(page.getByTestId('studio-attention-other-count')).toHaveText('2');
 
     for (const viewport of VIEWPORTS) {
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
@@ -681,7 +682,7 @@ test.describe('Operator attention list', () => {
         state: 'expiring', detail: 'Expires soon.' }] }),
     }));
     await gotoStudio(page);
-    await expect(page.getByTestId('studio-attention-count')).toHaveText('10');
+    await expect(page.getByTestId('studio-attention-other-count')).toHaveText('1');
     for (const viewport of VIEWPORTS) {
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
       for (const theme of ['light', 'dark'] as const) {
@@ -726,6 +727,7 @@ test.describe('Decision Desk', () => {
     });
     const older = hold('one-hold', 'REL-11', ['REL-11'], 'Inspect the rollback manifest', old);
     const larger = hold('large-hold', 'REL-12', ['REL-12', 'REL-13'], 'Decide on release validation', observedAt);
+    await page.route('**/api/v1/studio/board?**', route => route.fulfill({ json: {} }));
     const notice = { ...older, id: 'quota-notice', title: 'Quota check', type: 'quota.exhausted', isDecision: false,
       project: null, cardKey: null, cards: [], reason: 'Quota reset time is unknown.' };
     let items = [older, larger, notice];
@@ -818,13 +820,14 @@ test.describe('Decision Desk', () => {
     page.on('pageerror', error => errors.push(error.message));
     await page.setViewportSize({ width: 1440, height: 900 });
     await gotoStudio(page);
-    await expect(page.getByTestId('studio-attention-count')).toHaveText('3');
+    await expect(page.getByTestId('studio-attention-count')).toHaveText('2');
+    await expect(page.getByTestId('studio-attention-other-count')).toHaveText('1');
     await page.getByTestId('studio-attention-trigger').press('Enter');
-    await expect(page).toHaveURL(/#\/decision-desk/);
+    await expect(page).toHaveURL(/#\/decisions$/);
     const question = page.getByTestId('decision-question');
     await expect(question).toHaveText(larger.title + '?');
     await expect(question).toBeFocused();
-    await expect(page.getByTestId('decision-open-count')).toHaveText('Open 3');
+    await expect(page.getByTestId('decision-queue-row')).toHaveCount(3);
     await expect(page.getByTestId('decision-queue-row').first()).toContainText(larger.title);
     await expect(page.getByTestId('decision-notices-toggle')).toHaveAttribute('aria-expanded', 'false');
     expect(questions).toEqual([larger.id]);
@@ -869,7 +872,7 @@ test.describe('Decision Desk', () => {
     await expect(question).toHaveText('What proof should the release checklist require?');
     const choices = page.getByTestId('decision-options');
     await expect(choices.getByRole('listitem')).toHaveCount(5);
-    await expect(page.getByTestId('decision-open-count')).toHaveText('Open 3');
+    await expect(page.getByTestId('decision-queue-row')).toHaveCount(3);
     await page.setViewportSize({ width: 390, height: 844 });
     const picker = page.getByTestId('decision-mobile-selector');
     await expect(picker).toHaveValue('dossier|Release control|release-guide');
@@ -896,7 +899,8 @@ test.describe('Decision Desk', () => {
     await page.getByRole('button', { name: 'Refresh', exact: true }).press('Enter');
     await expect(question).toHaveText(older.title + '?');
     await expect(question).toBeFocused();
-    await expect(page.getByTestId('decision-open-count')).toHaveText('Open 2');
+    await expect(page.getByTestId('studio-attention-count')).toHaveText('1');
+    await expect(page.getByTestId('studio-attention-other-count')).toHaveText('1');
 
     detailStatus = 503;
     await page.getByRole('button', { name: 'Refresh', exact: true }).press('Enter');
@@ -913,7 +917,7 @@ test.describe('Decision Desk', () => {
     await expect(picker).toBeFocused();
 
     detailStatus = 200;
-    await page.getByRole('button', { name: 'Answered', exact: true }).click();
+    await openAreaView(page, 'decisions', 'log');
     await expect(page.getByText('No recorded answers available.')).toBeVisible();
     recorded = true;
     await page.getByRole('button', { name: 'Refresh', exact: true }).click();
@@ -966,7 +970,7 @@ test.describe('Decision Desk', () => {
     });
 
     await gotoStudio(page);
-    await expect(page.getByTestId('studio-attention-count')).toHaveText('1');
+    await expect(page.getByTestId('studio-attention-other-count')).toHaveText('1');
     await page.getByTestId('studio-attention-trigger').press('Enter');
     const question = page.getByTestId('decision-question');
     const picker = page.getByRole('combobox', { name: 'Dossier question' });
@@ -995,7 +999,7 @@ test.describe('Decision Desk', () => {
     await refresh.press('Enter');
     await expect(question).toHaveText(deadline.question);
     await expect(picker).toBeHidden();
-    await expect(page.getByTestId('decision-open-count')).toHaveText('Open 1');
+    await expect(page.getByTestId('studio-attention-other-count')).toHaveText('1');
 
     open = [rollback, deadline];
     revision++;
@@ -1043,14 +1047,14 @@ test.describe('Decision Desk', () => {
     await page.route('**/api/workbenches', route => route.fulfill({ json: { items: [] } }));
     await gotoStudio(page);
     await page.getByTestId('studio-attention-trigger').press('Enter');
-    const heading = page.getByRole('heading', { name: 'Decision Desk' });
+    const heading = page.getByRole('heading', { name: 'Decisions', exact: true });
     await expect(heading).toBeFocused();
     await expect(page.getByText('Loading decisions…')).toBeVisible();
     releaseMembership();
     await expect(page.getByText('No open decisions.')).toBeVisible();
     await expect(heading).toBeFocused();
     await page.getByRole('button', { name: 'Standing grants', exact: true }).press('Enter');
-    await expect(page).toHaveURL(/#\/workspace\/settings\/access/);
+    await expect(page).toHaveURL(/#\/users$/);
     const grant = page.getByTestId('access-grant-sgr_release');
     await expect(grant).toContainText('2 / 6 per hour', { timeout: 30_000 });
     await expect(grant).toContainText('09:00 to 17:00 UTC');

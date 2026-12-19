@@ -58,7 +58,7 @@ public sealed class IntegrationConflictLedger(string? root = null)
         try { ResolveCore(project, cardKey, deliverySha, target, resolution, preserveUnion, integrationTip); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(ex, "Integration conflict resolution evidence could not be persisted.");
+            AgentStudio.Shared.SilentCatch.Note(ex, "Integration conflict resolution evidence could not be persisted.");
         }
     }
 

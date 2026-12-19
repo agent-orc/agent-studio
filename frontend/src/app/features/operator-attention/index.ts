@@ -1,4 +1,5 @@
 /** Operator attention list feature public API (AGT-3576). */
+export { R3CountsService } from './services/r3-counts.service';
 export { OperatorAttentionService } from './services/operator-attention.service';
 export {
   attentionActionLabel,
@@ -16,5 +17,4 @@ export type {
   OperatorAttentionItem,
   OperatorAttentionResponse,
 } from './models/operator-attention.model';
-export { DecisionDeskComponent } from './decision-desk/decision-desk';
 export type { DecisionTaskLink } from './decision-desk/decision-detail';

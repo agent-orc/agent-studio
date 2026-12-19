@@ -305,6 +305,39 @@ public sealed class OrchestratorContextChatEndpointsTests : IDisposable
         Assert.Equal(HttpStatusCode.NotFound, resp.StatusCode);
     }
 
+    [Fact]
+    public async Task Get_ReadsLegacyAndMemberRepliesFromTheLocalTranscript()
+    {
+        // clock-independent: The timestamps are stored values compared only with the fixture.
+        const string legacy = """{"id":"studio_reply","ts":"2026-12-15T10:00:00Z","role":"orchestrator","text":"Studio reply"}""";
+        const string member = """
+            {"id":"member_reply","ts":"2026-12-15T10:01:00Z","role":"orchestrator","text":"Member reply","memberInstanceId":"member-1","memberHandle":"@avery","memberName":"Avery","memberRole":"Reviewer","recipientReason":"Review scope","runId":"run-1","handover":{"fromInstanceId":"member-1","toInstanceId":"member-2","reason":"Needs design input","summary":"Reviewed the proposal."}}
+            """;
+        var path = OrchestratorChat.ResolveContextPath(_projectRoot, context: null);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await File.WriteAllLinesAsync(path, [legacy, member]);
+
+        using var factory = CreateFactory(useLocalStore: true);
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync($"/api/runner/project:{Project}/orchestrator-chat");
+        response.EnsureSuccessStatusCode();
+        using var transcript = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var turns = transcript.RootElement.GetProperty("turns");
+        Assert.Equal(2, turns.GetArrayLength());
+
+        using var legacyFixture = JsonDocument.Parse(legacy);
+        foreach (var field in legacyFixture.RootElement.EnumerateObject())
+            Assert.True(JsonElement.DeepEquals(field.Value, turns[0].GetProperty(field.Name)), field.Name);
+        using var memberFixture = JsonDocument.Parse(member);
+        foreach (var field in memberFixture.RootElement.EnumerateObject())
+        {
+            Assert.True(JsonElement.DeepEquals(field.Value, turns[1].GetProperty(field.Name)), field.Name);
+            if (!legacyFixture.RootElement.TryGetProperty(field.Name, out _))
+                Assert.False(turns[0].TryGetProperty(field.Name, out _), field.Name);
+        }
+        Assert.Equal(new[] { legacy, member }, await File.ReadAllLinesAsync(path));
+    }
+
     // ---- helpers -----------------------------------------------------------
 
     private static OrchestratorChatTurn Turn(string role, string text) =>
@@ -321,7 +354,7 @@ public sealed class OrchestratorContextChatEndpointsTests : IDisposable
             [.. turns.Select(item => Turn(item.Role, item.Text))]);
     }
 
-    private WebApplicationFactory<Program> CreateFactory() =>
+    private WebApplicationFactory<Program> CreateFactory(bool useLocalStore = false) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");
@@ -339,7 +372,11 @@ public sealed class OrchestratorContextChatEndpointsTests : IDisposable
             builder.ConfigureTestServices(services =>
             {
                 services.RemoveAll<IOrchestratorChatPersistence>();
-                services.AddSingleton<IOrchestratorChatPersistence>(_central);
+                if (useLocalStore)
+                    services.AddSingleton<IOrchestratorChatPersistence>(sp =>
+                        sp.GetRequiredService<LocalOrchestratorChatPersistence>());
+                else
+                    services.AddSingleton<IOrchestratorChatPersistence>(_central);
             });
         });
 }

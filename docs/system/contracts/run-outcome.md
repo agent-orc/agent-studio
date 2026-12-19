@@ -26,6 +26,14 @@ branch on idempotent completion replay, while compatibility execution writes
 the same payload to `results/needs-input.md` before teardown or capped-log
 cleanup.
 
+Claude's pre-turn `authentication_failed` result or OAuth refresh refusal is
+`ProviderSignInExpired`. It selects `WaitForCapabilityRecovery`. The fenced
+Task Server completion returns the card to Ready and restores the claimed
+continuation to its original queue position, including after worker-start
+acknowledgement. The compatibility runner sends `TransientFailure` with the
+typed decision and keeps its follow-up available for the next claim. The
+decision detail records the host sign-in issue on the run.
+
 `ProviderRejectedRequest` is the provider's HTTP 400, 403, or 404 refusal of
 the model request, including `invalid_request_error`, `unsupported_parameter`,
 and model or feature availability errors. Its durable evidence is limited to

@@ -29,6 +29,61 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
     // defeat a plain recursive delete on Windows.
     public void Dispose() => TestTempRoot.TryDelete(_workspaceRoot);
 
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Stylesheet_delivery_adds_one_same_session_turn_before_review()
+    {
+        const string job = "skill-extension";
+        const string session = "cba0721e-3bec-4d09-8f25-71886ee2ce10";
+        WriteJob(TaskStates.Ready, job);
+        File.WriteAllText(Path.Combine(_watchPath, TaskStates.Ready, job, "prompt.md"),
+            "Update backend/Tasks/Delivery.cs and verify the result.");
+        var launches = new System.Collections.Concurrent.ConcurrentQueue<(string Prompt, string? Session, bool Resume)>();
+        var cli = new ImmediateFinishCliService(finishedStatus: RunStatuses.Completed)
+        {
+            CapturedSession = session,
+            BeforeFinish = (prompt, cwd, inputSession, resume) =>
+            {
+                launches.Enqueue((prompt, inputSession, resume));
+                if (resume) return;
+                var frontend = Directory.CreateDirectory(Path.Combine(cwd, "frontend", "src"));
+                File.WriteAllText(Path.Combine(frontend.FullName, "delivery.scss"), ".delivery { display: grid; }");
+            },
+        };
+        cli.AllowStartReturn.TrySetResult();
+        var enrichment = new PromptEnrichmentService(TokenTestServices.Pricing(),
+            NullLogger<PromptEnrichmentService>.Instance);
+        var runner = BuildRunner(cli, promptEnrichment: enrichment);
+
+        var outcome = await runner.StartJobManualAsync(job, CancellationToken.None);
+        Assert.NotNull(outcome.Execution);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        string? revisionPath;
+        do
+        {
+            revisionPath = Directory.EnumerateFiles(_watchPath, "skill-selection-*-r2.json", SearchOption.AllDirectories)
+                .SingleOrDefault();
+            if (revisionPath is null || runner.GetStatus().ActiveJobId is not null)
+                await Task.Delay(20, deadline.Token);
+        }
+        while (revisionPath is null || runner.GetStatus().ActiveJobId is not null);
+
+        var turns = launches.ToArray();
+        Assert.Equal(2, turns.Length);
+        Assert.Contains("TASKBOARD-SKILL-STUDIO-DOTNET", turns[0].Prompt);
+        Assert.DoesNotContain("TASKBOARD-SKILL-STUDIO-ANGULAR", turns[0].Prompt);
+        Assert.Equal(session, turns[1].Session);
+        Assert.True(turns[1].Resume);
+        Assert.Contains("Check the current task diff", turns[1].Prompt);
+        Assert.Contains("TASKBOARD-SKILL-STUDIO-ANGULAR", turns[1].Prompt);
+        Assert.Contains("TASKBOARD-SKILL-STUDIO-DESIGN", turns[1].Prompt);
+        using var revision = JsonDocument.Parse(File.ReadAllText(revisionPath));
+        Assert.Equal(2, revision.RootElement.GetProperty("revision").GetInt32());
+        var candidates = revision.RootElement.GetProperty("candidates").EnumerateArray().ToArray();
+        Assert.Equal(new[] { "extension", "included", "extension" },
+            candidates.Select(candidate => candidate.GetProperty("reason").GetString()));
+    }
+
     [Theory]
     [InlineData("manual", TaskModes.Coding)]
     [InlineData("continue", TaskModes.Coding)]
@@ -695,7 +750,8 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         bool networked = false,
         string? executionRunner = null,
         IModelSelectionService? modelSelection = null,
-        ModelQualificationService? modelQualification = null)
+        ModelQualificationService? modelQualification = null,
+        PromptEnrichmentService? promptEnrichment = null)
     {
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -787,7 +843,8 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
             visualQa: visualQa,
             networked: networked,
             modelQualification: modelQualification,
-            modelSelection: modelSelection);
+            modelSelection: modelSelection,
+            promptEnrichment: promptEnrichment);
     }
 
     private sealed class FixedRoutingMode : IModelRoutingModeProvider
@@ -959,6 +1016,9 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         public TaskCompletionSource AllowStartReturn { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Action? BeforeFirstOutputRead { get; init; }
+        public string? CapturedSession { get; init; }
+        public Action<string, string, string?, bool>? BeforeFinish { get; init; }
+        public string? GetCapturedSessionId(string jobKey) => CapturedSession;
         private int _outputReads;
 
         public string GetCliPath() => "fake-claude";
@@ -993,6 +1053,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
             };
             OnStarted?.Invoke(jobKey, started);
             if (!_finishImmediately) return (started, null);
+            BeforeFinish?.Invoke(prompt, workingDirectory, sessionName, resumeSession);
             OnFinished?.Invoke(jobKey, started with
             {
                 Status = _finishedStatus,

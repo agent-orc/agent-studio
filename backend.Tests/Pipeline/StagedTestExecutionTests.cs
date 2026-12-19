@@ -299,7 +299,7 @@ public sealed class TestSelectionPlannerTests : IDisposable
         BackendRepository();
         Write("backend.Tests/GateFlakyRerunTests.cs", "public sealed class GateFlakyRerunBehaviorTests { }");
         var verify = BackendVerifyPlan();
-        string[] changedFiles = ["backend/Features/Pipeline/PreDevelopBuildGate.cs"];
+        string[] changedFiles = ["backend/Features/Gates/PreDevelopBuildGate.cs"];
 
         var result = TestSelectionPlanner.Plan(
             _root, verify, changedFiles, policy: null,
@@ -824,7 +824,7 @@ public sealed class PreMainTestGateTests
     /// neither. Direct matrix test of the pure level policy.
     /// </summary>
     [Theory]
-    [InlineData(TestExecutionLevels.WorkPackage, "backend/Features/Pipeline/PreDevelopBuildGate.cs")]
+    [InlineData(TestExecutionLevels.WorkPackage, "backend/Features/Gates/PreDevelopBuildGate.cs")]
     [InlineData(TestExecutionLevels.WorkPackage, "backend.Tests/GateFlakyRerunTests.cs")]
     [InlineData(TestExecutionLevels.WorkPackage, "backend/OrchestratorApi.csproj")]
     [InlineData(TestExecutionLevels.WorkPackage, "frontend/src/app/app.component.ts")]
@@ -843,7 +843,7 @@ public sealed class PreMainTestGateTests
             TestExecutionLevels.WorkPackage, PreDevelopBuildGate.ResolveTestLevel(null));
 
     [Theory]
-    [InlineData(true, "backend/Features/Pipeline/PreDevelopBuildGate.cs")]
+    [InlineData(true, "backend/Features/Gates/PreDevelopBuildGate.cs")]
     [InlineData(true, "frontend/src/app/app.component.ts")]
     [InlineData(false, "docs/system/domains/pipeline.md")]
     public void PreDevelopAppliesTo_CoversBothWorkPackageStacksWithoutABuildProfile(

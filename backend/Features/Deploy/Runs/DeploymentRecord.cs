@@ -10,6 +10,8 @@ namespace AgentStudio.Deploy;
 /// </summary>
 public sealed record DeploymentRecord
 {
+    public string? TriggeredBy { get; init; }
+
     public required string Id { get; init; }
     public required string ReleaseId { get; init; }
     public required string EnvironmentId { get; init; }
@@ -22,6 +24,12 @@ public sealed record DeploymentRecord
     public required string DeployStep { get; init; }
     public bool NeedsApproval { get; init; }
     public string? RequestedBy { get; init; }
+    /// <summary>Team member responsible for the run (AGT-5140); records written before it have none.</summary>
+    public string? ResponsibleMemberId { get; init; }
+    public string? ResponsibleMemberName { get; init; }
+    public string? DeployClass { get; init; }
+    public bool AutomaticApproval { get; init; }
+    public DeployApprovalDetails? ApprovalRequest { get; init; }
     public string? ApprovedBy { get; init; }
     public DateTime? ApprovedAtUtc { get; init; }
     public string? CancelledBy { get; init; }
@@ -48,6 +56,9 @@ public sealed record DeploymentRecord
     public IReadOnlyList<string> SshStepNames { get; init; } = [];
     public IReadOnlyList<DeployStepResult> StepResults { get; init; } = [];
 }
+
+public sealed record DeployJobAdmission(string RunId, string Trigger, string DeployClass, bool AutomaticApproval,
+    string? ResponsibleMemberId, string? ResponsibleMemberName, DeployApprovalDetails? ApprovalRequest = null);
 
 public sealed record DeploymentStepRecord(string Name, string State, DateTime? StartedAtUtc, DateTime? FinishedAtUtc);
 

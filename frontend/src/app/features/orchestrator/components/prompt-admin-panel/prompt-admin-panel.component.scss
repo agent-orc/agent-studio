@@ -6,6 +6,11 @@
 
 .prompts__layout { display: grid; grid-template-columns: auto 1px minmax(0, 1fr); gap: 0; flex: 1 1 auto; min-height: 0; overflow: hidden; }
 
+/* AGT-5118: the workspace Instructions view has no prompt tree; the catalogue or the open detail takes the full width. */
+.prompts__layout--instructions { grid-template-columns: minmax(0, 1fr); }
+
+.prompts__back { align-self: flex-start; }
+
 .prompts__detail { min-height: 0; overflow: auto; @include m.thin-scroll; }
 
 .prompts__splitter { width: 1px; min-width: 1px; align-self: stretch; position: relative; z-index: 1; background: var(--studio-border); cursor: col-resize; outline: 0; touch-action: none; user-select: none; }
@@ -127,4 +132,9 @@
 
 @media (prefers-reduced-motion: reduce) {
   .prompts * { transition-duration: var(--studio-compat-duration-2) !important; animation-duration: var(--studio-compat-duration-2) !important; }
+}
+
+.prompts__change-preview {
+  display: block;
+  margin-block: var(--studio-spacing-2);
 }

@@ -53,7 +53,7 @@ export interface DossierDecisionReference {
   anchor: string | null;
   status: string;
   chosenOption: string | null;
-  chosenBy: 'operator' | 'document' | 'recommendation' | null;
+  chosenBy: 'operator' | 'document' | 'recommendation' | 'implementation' | null;
 }
 
 export type DossierItemTarget =

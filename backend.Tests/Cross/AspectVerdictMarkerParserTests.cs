@@ -13,6 +13,42 @@ public sealed class AspectVerdictMarkerParserTests
         > summary=one leftover issue.]] [[TASK_DONE]]
         """;
 
+    [Theory]
+    [InlineData("pass", "pass")]
+    [InlineData("concerns", "concerns")]
+    [InlineData("block", "block")]
+    [InlineData(" 'CoNcErN' ", "concerns")]
+    [InlineData("**`BLOCKED`**", "block")]
+    [InlineData("\"PASS\"", "pass")]
+    [InlineData("<pass|concerns|block>; summary=<one short sentence>", null)]
+    [InlineData("mystery", null)]
+    [InlineData("pass, explanation without a field", null)]
+    [InlineData("pass|block, classification=none", null)]
+    [InlineData("'pass", null)]
+    public void NormalizeStatusToken_ValidatesTheStatusFromAMarker(string fields, string? expected)
+    {
+        var marker = Assert.IsType<AspectVerdictMarker>(
+            AspectVerdictMarkerParser.ParseLast($"[[ASPECT_VERDICT: status={fields}]]"));
+
+        Assert.Equal(expected, AspectVerdictMarkerParser.NormalizeStatusToken(marker.Status));
+    }
+
+    [Theory]
+    [InlineData("", "Board filtering, sorting and paging.")]
+    [InlineData("; summary=Canonical summary.", "Canonical summary.")]
+    public void ParseLast_UsesCommaFieldsWhenSemicolonFieldsAreAbsent(string suffix, string expectedSummary)
+    {
+        var marker = Assert.IsType<AspectVerdictMarker>(AspectVerdictMarkerParser.ParseLast(
+            "[[ASPECT_VERDICT: status=pass, classification=none, summary=Board filtering, sorting and paging., "
+            + $"evidence_checked=board.ts, board.spec.ts, missing=none{suffix}]]"));
+
+        Assert.Equal("pass", AspectVerdictMarkerParser.NormalizeStatusToken(marker.Status));
+        Assert.Equal(expectedSummary, marker.Summary);
+        Assert.Equal("none", marker.Classification);
+        Assert.Equal("board.ts, board.spec.ts", marker.EvidenceChecked);
+        Assert.Equal("none", marker.Missing);
+    }
+
     [Fact]
     public void ParseLast_Agt2794Marker_KeepsFirstSummaryAndFlagsDuplicateAsDetail()
     {

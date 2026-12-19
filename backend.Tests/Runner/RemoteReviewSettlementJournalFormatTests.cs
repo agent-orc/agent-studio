@@ -2,7 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text;
 using System.Runtime.InteropServices;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Pipeline;
 using AgentStudio.Runner;
 using AgentStudio.Tasks;
@@ -256,6 +256,144 @@ public sealed class RemoteReviewSettlementJournalFormatTests : IDisposable
     }
 
     [Fact]
+    public void Large_test_report_keeps_its_blocking_verdict_and_failure_identities()
+    {
+        var (task, _, attemptId) = SettledReview();
+        var original = RemoteReviewSettlementJournal.Read(task.FolderPath, attemptId).Entry!;
+        string[] failures = ["board restores filters", "card shows the selected run", "deck renders evidence"];
+        var arguments = new[] { "run", "test:ci", "--" }.Concat(Enumerable.Range(0, 1300)
+            .Select(index => $"--include=src/app/features/review/spec-{index}.spec.ts")).ToArray();
+        var diagnosis = new Contract.DeliveryFailureDiagnosisResult(
+            Contract.DeliveryFailureDiagnosis.Product, 1, [new string('d', 54_000)]);
+        var message = new string('m', 9_000);
+        var evidence = new string('v', 55_000);
+        var artifacts = new[] { StreamArtifact("stdout", 1_350_000), StreamArtifact("stderr", 525_000) };
+        var commands = new[] { "candidate", "clean-repeat", "baseline", "baseline-repeat" }.Select(role =>
+            new Contract.ReviewCommandEvidenceDto(
+                "verify-12", "build-tests", "npm", arguments, "expected", "head", "tree",
+                DateTime.UnixEpoch, DateTime.UnixEpoch.AddSeconds(1),
+                role.StartsWith("baseline", StringComparison.Ordinal) ? 0 : 1,
+                null, artifacts[0].Sha256, artifacts[1].Sha256, NewFailures: failures,
+                WorkspaceRole: role, Diagnosis: diagnosis, BaselineExitCode: 0,
+                FailureMessages: failures.ToDictionary(test => test, _ => message))).ToArray();
+        var report = original.Report with
+        {
+            Outcome = "ProductFailure",
+            Commands = commands,
+            Artifacts = artifacts,
+            Verdicts = [new("build-tests", "block", "ProductFailure", evidence, Diagnosis: diagnosis)],
+        };
+        var hash = RemoteReviewSettlementJournal.Hash(report);
+
+        RemoteReviewSettlementJournal.Write(task.FolderPath, original with
+        {
+            Report = report,
+            ReportSha256 = hash,
+            AcceptedReportSha256 = null,
+        });
+
+        var path = RemoteReviewSettlementJournal.PathFor(task.FolderPath, attemptId);
+        Assert.InRange(new FileInfo(path).Length, 1, RemoteReviewSettlementJournal.MaximumFileBytes);
+        var read = RemoteReviewSettlementJournal.Read(task.FolderPath, attemptId);
+        Assert.Equal(RemoteReviewSettlementReadStatus.Ready, read.Status);
+        var stored = read.Entry!.Report;
+        Assert.Equal(hash, RemoteReviewSettlementJournal.ReportHash(read.Entry));
+        Assert.Equal("ProductFailure", stored.Outcome);
+        var verdict = Assert.Single(stored.Verdicts);
+        Assert.Equal("block", verdict.Status);
+        Assert.Equal("ProductFailure", verdict.Classification);
+        Assert.Contains("55000", verdict.Summary);
+        Assert.True(verdict.Summary.Length < evidence.Length);
+        Assert.Contains("54000", verdict.Diagnosis!.Evidence[^1]);
+        Assert.Equal(artifacts.Select(item => item.Sha256), stored.Artifacts.Select(item => item.Sha256));
+        Assert.All(stored.Artifacts, item => Assert.Null(item.ContentBase64));
+        Assert.Equal(commands.Length, stored.Commands.Count);
+        foreach (var (before, after) in commands.Zip(stored.Commands))
+        {
+            Assert.Equal(before.ExitCode, after.ExitCode);
+            Assert.Equal(before.BaselineExitCode, after.BaselineExitCode);
+            Assert.Equal(before.StdoutSha256, after.StdoutSha256);
+            Assert.Equal(failures, after.NewFailures);
+            Assert.Equal(failures, after.FailureMessages!.Keys);
+            Assert.All(after.FailureMessages.Values, value =>
+            {
+                Assert.Contains("9000", value);
+                Assert.True(value.Length < message.Length);
+            });
+            Assert.Equal(diagnosis.Classification, after.Diagnosis!.Classification);
+            Assert.Contains("54000", after.Diagnosis.Evidence[^1]);
+            Assert.Equal("run", after.Arguments[0]);
+            Assert.Contains(string.Join(' ', arguments).Length.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                after.Arguments[^1]);
+            Assert.True(after.Arguments.Count < before.Arguments.Count);
+        }
+
+        static Contract.ReviewArtifactEvidenceDto StreamArtifact(string name, int size)
+        {
+            var bytes = Encoding.UTF8.GetBytes(new string(name[3], size));
+            return new(name, "text/plain", Convert.ToHexStringLower(
+                System.Security.Cryptography.SHA256.HashData(bytes)), size, Convert.ToBase64String(bytes));
+        }
+    }
+
+    [Fact]
+    public void Large_nested_command_tails_leave_a_bounded_journal_with_proof_and_truncation_flags()
+    {
+        var (task, _, attemptId) = SettledReview();
+        var original = RemoteReviewSettlementJournal.Read(task.FolderPath, attemptId).Entry!;
+        var sha = original.Report.Workspace.ActualHead;
+        var command = new Contract.ReviewCommandEvidenceDto(
+            "verify", "build-tests", "dotnet", ["test"], sha, sha, "tree",
+            DateTime.UnixEpoch, DateTime.UnixEpoch.AddSeconds(1), 1, null, "stdout", "stderr");
+        var nested = command with
+        {
+            ExitCode = 1,
+            OutputTail = new(string.Concat(Enumerable.Repeat("🧪", 150_000)) + "last line", "", false, false),
+        };
+        var verdict = Assert.Single(original.Report.Verdicts) with
+        {
+            NonBlockingReview = new("review-model", "concerns", "SecondaryReview", "Secondary review.",
+                null, null, nested),
+        };
+        var report = original.Report with
+        {
+            Commands = [command with { AssertionEvidence = [new("Example.Test", "filter", "fingerprint",
+                "repeat-fingerprint", nested, null, null)] }],
+            Verdicts = [verdict],
+        };
+        var hash = RemoteReviewSettlementJournal.Hash(report);
+
+        RemoteReviewSettlementJournal.Write(task.FolderPath, original with
+        {
+            Report = report,
+            ReportSha256 = hash,
+            AcceptedReportSha256 = null,
+        });
+
+        var path = RemoteReviewSettlementJournal.PathFor(task.FolderPath, attemptId);
+        Assert.InRange(new FileInfo(path).Length, 1, RemoteReviewSettlementJournal.MaximumFileBytes);
+        var read = RemoteReviewSettlementJournal.Read(task.FolderPath, attemptId);
+        Assert.Equal(RemoteReviewSettlementReadStatus.Ready, read.Status);
+        Assert.Equal(hash, RemoteReviewSettlementJournal.ReportHash(read.Entry!));
+        var stored = read.Entry!.Report;
+        var assertion = Assert.Single(Assert.Single(stored.Commands).AssertionEvidence);
+        Assert.Equal("Example.Test", assertion.Test);
+        Assert.Equal("repeat-fingerprint", assertion.RepeatFingerprint);
+        Assert.Equal(report.Outcome, stored.Outcome);
+        foreach (var bounded in new[] { assertion.Repeat!, Assert.Single(stored.Verdicts).NonBlockingReview!.Command! })
+        {
+            Assert.Equal(nested.ExitCode, bounded.ExitCode);
+            Assert.Equal(nested.StdoutSha256, bounded.StdoutSha256);
+            var tail = Assert.IsType<Contract.ReviewCommandOutputTailDto>(bounded.OutputTail);
+            Assert.True(tail.StdoutTruncated);
+            Assert.EndsWith("last line", tail.Stdout, StringComparison.Ordinal);
+            Assert.DoesNotContain("�", tail.Stdout, StringComparison.Ordinal);
+            Assert.InRange(Encoding.UTF8.GetByteCount(tail.Stdout), 1,
+                RemoteReviewSettlementJournal.MaximumStepTailBytes / 2);
+        }
+    }
+
+    [Fact]
     public void Unbounded_metadata_is_refused_without_replacing_a_valid_journal()
     {
         var (task, _, attemptId) = SettledReview();
@@ -264,7 +402,7 @@ public sealed class RemoteReviewSettlementJournalFormatTests : IDisposable
         var entry = RemoteReviewSettlementJournal.Read(task.FolderPath, attemptId).Entry!;
         var report = entry.Report with { Summary = new string('a', RemoteReviewSettlementJournal.MaximumFileBytes) };
 
-        Assert.Throws<IOException>(() => RemoteReviewSettlementJournal.Write(task.FolderPath,
+        Assert.Throws<RemoteReviewSettlementSizeException>(() => RemoteReviewSettlementJournal.Write(task.FolderPath,
             entry with { Report = report, AcceptedReportSha256 = RemoteReviewSettlementJournal.Hash(report) }));
         Assert.Equal(before, File.ReadAllText(path));
     }

@@ -1,0 +1,920 @@
+<!doctype html>
+<html lang="en" data-document-pattern="concept">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Backend class refactoring seams</title>
+  <style data-article-template="v3">
+    /* Dossier document style v3 (AGT-4770, decision E9). Copy this block
+       verbatim; add page-specific CSS in a second <style> block after it.
+       Every component is shown in article-document-v3-example.html. */
+    :root {
+      color-scheme: light dark;
+      --article-paper: light-dark(#ffffff, #0b1430);
+      --article-band-soft: light-dark(#e8edfb, #16214a);
+      --article-surface: light-dark(#f4f6fd, #111b3d);
+      --article-surface-strong: light-dark(#dce3f7, #22305f);
+      --article-ink: light-dark(#14161c, #eef1fa);
+      --article-muted: light-dark(#4a5068, #b8c1dd);
+      --article-faint: light-dark(#555b73, #a3acca);
+      --article-line: light-dark(#c9d1ea, #2c3a6b);
+      --article-link: light-dark(#2546b8, #a9bcff);
+      --article-link-soft: light-dark(#dfe6fb, #1c2a5e);
+      --article-good: light-dark(#18753a, #6fcf8a);
+      --article-good-soft: light-dark(#e3f3e8, #12301f);
+      --article-warn: light-dark(#8b5a00, #f0c060);
+      --article-warn-soft: light-dark(#fbf0d9, #33290f);
+      --article-bad: light-dark(#b72f2f, #ff8f8f);
+      --article-bad-soft: light-dark(#fbe7e7, #3a1a22);
+      /* Header band: solid royal blue in both themes, white text only. */
+      --article-band: #2c50d0;
+      --article-on-band: #ffffff;
+      --article-on-band-muted: #dfe6fb;
+      /* Categorical colours. One meaning per colour per page; the caption
+         or legend names it. --cat-N-ink is the text colour inside a fill. */
+      --cat-1: #257de0; --cat-1-ink: #000000;
+      --cat-2: #f47230; --cat-2-ink: #14161c;
+      --cat-3: #00b894; --cat-3-ink: #14161c;
+      --cat-4: #f2a600; --cat-4-ink: #14161c;
+      --cat-5: #ee7fac; --cat-5-ink: #14161c;
+      --cat-6: #008a17; --cat-6-ink: #ffffff;
+      --cat-7: #7b5cd6; --cat-7-ink: #ffffff;
+      --cat-8: #8a93a5; --cat-8-ink: #14161c;
+      --article-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+      --article-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+      --article-wide: 1120px;
+      --article-measure: 72ch;
+      --article-gutter: max(20px, calc((100% - var(--article-wide)) / 2));
+    }
+
+    * { box-sizing: border-box; }
+    html { background: var(--article-paper); scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 16.5px/1.65 var(--article-sans);
+      text-rendering: optimizeLegibility;
+    }
+    a { color: var(--article-link); text-underline-offset: 0.16em; }
+    :focus-visible { outline: 2px solid var(--article-link); outline-offset: 3px; border-radius: 3px; }
+    code {
+      padding: 0.08em 0.34em;
+      border-radius: 4px;
+      background: var(--article-surface-strong);
+      font: 0.86em/1.5 var(--article-mono);
+      overflow-wrap: anywhere;
+    }
+    pre {
+      overflow-x: auto;
+      margin: 20px 0;
+      padding: 14px 16px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    pre code { padding: 0; background: transparent; }
+
+    /* Header band: finding, proposal, date and sources, key figures, jump bar. */
+    .doc-band {
+      padding: 52px var(--article-gutter) 22px;
+      background: var(--article-band);
+      color: var(--article-on-band);
+      print-color-adjust: exact;
+    }
+    .doc-band :focus-visible { outline-color: var(--article-on-band); }
+    .doc-band a { color: var(--article-on-band); }
+    .doc-band h1 {
+      max-width: 34ch;
+      margin: 0 0 16px;
+      font-size: clamp(1.75rem, 4vw, 2.75rem);
+      font-weight: 750;
+      line-height: 1.14;
+      letter-spacing: -0.02em;
+      text-wrap: balance;
+    }
+    .doc-band .lede { max-width: 74ch; margin: 0 0 14px; font-size: 1.1rem; line-height: 1.6; }
+    .doc-band .meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 20px;
+      margin: 0;
+      color: var(--article-on-band-muted);
+      font-size: 0.85rem;
+    }
+    .doc-band .meta b { color: var(--article-on-band); font-weight: 650; }
+    .figures {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+      gap: 18px 28px;
+      margin: 34px 0 30px;
+      padding: 0;
+      list-style: none;
+    }
+    .figure { margin: 0; padding-top: 10px; border-top: 1px solid var(--article-on-band); }
+    .figure b {
+      display: block;
+      font-size: clamp(1.9rem, 3.4vw, 2.6rem);
+      font-weight: 750;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
+    }
+    .figure span { display: block; margin-top: 6px; color: var(--article-on-band-muted); font-size: 0.85rem; line-height: 1.4; }
+    .jump {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 16px;
+      border-top: 1px solid color-mix(in srgb, var(--article-on-band) 30%, var(--article-band));
+    }
+    .jump a {
+      padding: 5px 13px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--article-on-band) 10%, var(--article-band));
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .jump a:hover { background: color-mix(in srgb, var(--article-on-band) 16%, var(--article-band)); text-decoration: underline; }
+
+    /* Sections run full width and alternate white and light blue. Prose keeps
+       a bounded measure; tables, charts, and figures use the wide column. */
+    main > section { padding: 52px var(--article-gutter) 56px; scroll-margin-top: 8px; }
+    main > section:nth-of-type(even) { background: var(--article-band-soft); }
+    main > section > :is(p, ul, ol, h2, h3, h4, blockquote, dl, .callout, .box) { max-width: var(--article-measure); }
+    h2, h3, h4 { text-wrap: balance; }
+    h2 { margin: 0 0 12px; font-size: 1.6rem; line-height: 1.25; letter-spacing: -0.01em; }
+    h3 { margin: 30px 0 8px; font-size: 1.12rem; line-height: 1.35; }
+    h4 { margin: 0 0 6px; font-size: 0.96rem; }
+    p { margin: 0 0 16px; }
+    p:last-child { margin-bottom: 0; }
+    ul, ol { margin: 0 0 16px; padding-left: 22px; }
+    li + li { margin-top: 5px; }
+    .section-lede { color: var(--article-muted); font-size: 1.06rem; }
+    .dim { color: var(--article-muted); }
+    figure { margin: 26px 0; }
+    figcaption { margin-top: 10px; color: var(--article-muted); font-size: 0.84rem; line-height: 1.5; max-width: var(--article-measure); }
+    figcaption b { color: var(--article-ink); }
+
+    /* Tables: right-aligned tabular numbers, an ID column, stacked on phones. */
+    table {
+      width: 100%;
+      margin: 20px 0 8px;
+      border-collapse: collapse;
+      background: var(--article-paper);
+      font-size: 0.9rem;
+      line-height: 1.45;
+    }
+    th, td { padding: 9px 12px; border-bottom: 1px solid var(--article-line); text-align: left; vertical-align: top; }
+    thead th { background: var(--article-surface-strong); font-size: 0.8rem; font-weight: 700; white-space: nowrap; }
+    tbody th { font-weight: 650; }
+    tbody tr:hover > :not(.heat) { background: var(--article-surface); }
+    caption { padding: 0 0 8px; color: var(--article-muted); font-size: 0.84rem; text-align: left; caption-side: top; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .id { width: 1%; color: var(--article-faint); font: 0.8rem/1.6 var(--article-mono); white-space: nowrap; }
+    tfoot td, tfoot th { border-bottom: 0; border-top: 2px solid var(--article-line); font-weight: 700; }
+
+    /* Categorical colour classes, shared by bars, legends, diagram nodes. */
+    .c1 { --c: var(--cat-1); --c-ink: var(--cat-1-ink); }
+    .c2 { --c: var(--cat-2); --c-ink: var(--cat-2-ink); }
+    .c3 { --c: var(--cat-3); --c-ink: var(--cat-3-ink); }
+    .c4 { --c: var(--cat-4); --c-ink: var(--cat-4-ink); }
+    .c5 { --c: var(--cat-5); --c-ink: var(--cat-5-ink); }
+    .c6 { --c: var(--cat-6); --c-ink: var(--cat-6-ink); }
+    .c7 { --c: var(--cat-7); --c-ink: var(--cat-7-ink); }
+    .c8 { --c: var(--cat-8); --c-ink: var(--cat-8-ink); }
+    .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 14px; padding: 0; list-style: none; font-size: 0.86rem; }
+    .legend li { margin: 0; transition: opacity 0.15s; }
+    .legend li::before {
+      content: "";
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      margin-right: 7px;
+      border-radius: 3px;
+      background: var(--c);
+      vertical-align: -1px;
+    }
+
+    /* Stacked bars: one row per subject, one flex segment per category. */
+    .chart { margin: 26px 0; }
+    .stack-rows { display: grid; gap: 8px; }
+    .stack-row {
+      display: grid;
+      grid-template-columns: minmax(5.5rem, 10rem) minmax(0, 1fr) 3.5rem;
+      gap: 12px;
+      align-items: center;
+    }
+    .stack-label { color: var(--article-muted); font-size: 0.86rem; line-height: 1.3; }
+    .stack-total { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+    .stack { display: flex; gap: 2px; height: 30px; overflow: hidden; border-radius: 5px; }
+    .seg {
+      display: flex;
+      flex: var(--n, 1) 1 0;
+      align-items: center;
+      justify-content: center;
+      min-width: 3px;
+      overflow: hidden;
+      background: var(--c);
+      color: var(--c-ink);
+      font-size: 0.8rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      transition: opacity 0.15s;
+    }
+    .chart:has(.c1:hover) :is(.seg, .legend li):not(.c1),
+    .chart:has(.c2:hover) :is(.seg, .legend li):not(.c2),
+    .chart:has(.c3:hover) :is(.seg, .legend li):not(.c3),
+    .chart:has(.c4:hover) :is(.seg, .legend li):not(.c4),
+    .chart:has(.c5:hover) :is(.seg, .legend li):not(.c5),
+    .chart:has(.c6:hover) :is(.seg, .legend li):not(.c6),
+    .chart:has(.c7:hover) :is(.seg, .legend li):not(.c7),
+    .chart:has(.c8:hover) :is(.seg, .legend li):not(.c8) { opacity: 0.28; }
+
+    /* Matrix tables: cell background is a colour-mix by value (--v: 0% to 100%). */
+    .matrix { --matrix-hue: var(--cat-1); }
+    .matrix td.heat { background: color-mix(in srgb, var(--matrix-hue) calc(var(--v, 0%) * 0.5), var(--article-paper)); font-weight: 600; }
+    .matrix tbody tr:hover > * { box-shadow: inset 0 -2px 0 var(--article-link); }
+    .ramp { display: flex; align-items: center; gap: 8px; color: var(--article-muted); font-size: 0.8rem; }
+    .ramp i {
+      display: block;
+      width: 120px;
+      height: 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 3px;
+      background: linear-gradient(to right, var(--article-paper), color-mix(in srgb, var(--matrix-hue, var(--cat-1)) 50%, var(--article-paper)));
+    }
+
+    /* Inline SVG diagrams: boxes, labelled arrows, hover highlighting. */
+    .diagram-wrap {
+      margin: 26px 0 0;
+      padding: 14px;
+      overflow-x: auto;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    svg.diagram { display: block; width: 100%; min-width: 600px; height: auto; font-family: var(--article-sans); }
+    /* An uncoloured node is neutral; a .cN class gives it a categorical meaning. */
+    .diagram .node rect { fill: color-mix(in srgb, var(--c, var(--article-faint)) 14%, var(--article-paper)); stroke: var(--c, var(--article-faint)); stroke-width: 1.5; }
+    .diagram .node text { fill: var(--article-ink); font-size: 14px; font-weight: 650; }
+    .diagram .node text.sub { fill: var(--article-muted); font-size: 12px; font-weight: 400; }
+    .diagram .edge path { fill: none; stroke: var(--article-faint); stroke-width: 1.6; }
+    .diagram .edge text { fill: var(--article-muted); font-size: 12px; paint-order: stroke; stroke: var(--article-paper); stroke-width: 4px; stroke-linejoin: round; }
+    .diagram .arrowhead { fill: var(--article-faint); }
+    .diagram :is(.node, .edge) { transition: opacity 0.15s; }
+    .diagram .node { cursor: default; outline: none; }
+    .diagram .node:is(:hover, :focus-visible) rect { stroke-width: 3; }
+    .diagram[data-focus] :is(.node, .edge):not(.is-lit) { opacity: 0.22; }
+    .diagram .edge.is-lit path { stroke: var(--article-ink); }
+
+    /* Callouts and boxes: tinted surfaces, never a coloured left edge. */
+    .box,
+    .callout {
+      margin: 22px 0;
+      padding: 18px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-surface);
+    }
+    .callout > h3:first-child, .box > h3:first-child { margin-top: 0; }
+    .box.accent,
+    .callout[data-tone="accent"] { border-color: color-mix(in srgb, var(--article-link) 35%, var(--article-line)); background: var(--article-link-soft); }
+    .box.good,
+    .callout[data-tone="good"] { border-color: color-mix(in srgb, var(--article-good) 35%, var(--article-line)); background: var(--article-good-soft); }
+    .box.warn,
+    .callout[data-tone="warn"] { border-color: color-mix(in srgb, var(--article-warn) 35%, var(--article-line)); background: var(--article-warn-soft); }
+    .box.bad,
+    .callout[data-tone="bad"] { border-color: color-mix(in srgb, var(--article-bad) 35%, var(--article-line)); background: var(--article-bad-soft); }
+    .badge {
+      display: inline-block;
+      padding: 1px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.74rem;
+      font-weight: 700;
+      line-height: 1.6;
+      vertical-align: 0.1em;
+      white-space: nowrap;
+    }
+    .badge.good { background: var(--article-good-soft); color: var(--article-good); }
+    .badge.warn { background: var(--article-warn-soft); color: var(--article-warn); }
+    .badge.bad { background: var(--article-bad-soft); color: var(--article-bad); }
+    .badge.accent { background: var(--article-link-soft); color: var(--article-link); }
+
+    /* Alternatives and evidence, shared with the v2 contracts. */
+    .variant-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; margin: 22px 0; }
+    .variant {
+      min-width: 0;
+      padding: 18px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .variant h3 { margin: 0 0 8px; }
+    .variant img,
+    .variant svg { display: block; width: 100%; height: auto; margin-top: 12px; }
+    [data-document-pattern="ui"] .variant-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .evidence-list { display: grid; gap: 10px; margin: 22px 0; max-width: 860px; }
+    .evidence {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 10px 14px;
+      align-items: start;
+      padding: 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      text-decoration: none;
+    }
+    a.evidence:hover { border-color: var(--article-link); background: var(--article-link-soft); }
+    .evidence-class {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.72rem;
+      font-weight: 750;
+      white-space: nowrap;
+    }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="observed"] { background: var(--article-good-soft); color: var(--article-good); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="inferred"] { background: var(--article-warn-soft); color: var(--article-warn); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="proposed"] { background: var(--article-link-soft); color: var(--article-link); }
+    .evidence b { display: block; margin-bottom: 2px; font-size: 0.92rem; }
+    .evidence small { display: block; color: var(--article-muted); font-size: 0.82rem; line-height: 1.45; }
+
+    /* Screenshot evidence figures (contract: article-document-authoring.md). */
+    .breakout,
+    .media-breakout { width: 100%; }
+    .evidence-figure { margin: 32px 0; }
+    .evidence-captures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 12px; }
+    .evidence-capture {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    .evidence-capture > img { display: block; width: 100%; height: auto; }
+    .capture-theme,
+    .figure-annotation {
+      position: absolute;
+      z-index: 1;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-surface);
+      color: var(--article-muted);
+      font-size: 0.7rem;
+      font-weight: 750;
+      line-height: 1.35;
+    }
+    .capture-theme { top: 10px; left: 10px; padding: 3px 8px; }
+    .figure-annotation {
+      right: 12px;
+      bottom: 12px;
+      max-width: min(28ch, calc(100% - 24px));
+      padding: 5px 10px;
+      border-color: color-mix(in srgb, var(--article-link) 45%, var(--article-line));
+      background: var(--article-link-soft);
+      color: var(--article-link);
+    }
+    .figure-claim { display: block; color: var(--article-ink); font-size: 0.86rem; }
+    .figure-as-of { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; color: var(--article-faint); font-size: 0.76rem; }
+
+    /* Decision points: the Studio viewer enhances data-decision-* markup. */
+    .decision {
+      max-width: 880px;
+      margin: 22px 0;
+      padding: 20px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .decision > h3 { margin: 0 0 6px; }
+    .decision label[data-option-id] {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      margin-top: 10px;
+      padding: 12px 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    .decision label[data-option-id]:has(input:checked) {
+      border-color: color-mix(in srgb, var(--article-link) 55%, var(--article-line));
+      background: var(--article-link-soft);
+    }
+    .decision label[data-option-id] input { margin-top: 0.3em; accent-color: var(--article-band); }
+    .decision .d { display: block; color: var(--article-muted); font-size: 0.9rem; }
+    .decision [data-comment] { margin-top: 12px; }
+    .decision textarea {
+      width: 100%;
+      min-height: 3.2em;
+      padding: 8px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 8px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: inherit;
+      font-size: 0.9rem;
+    }
+    .decision .decision-record { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--article-line); font-size: 0.92rem; }
+
+    .implementation-log { max-width: var(--article-measure); }
+    .implementation-log li span { display: block; color: var(--article-muted); font-size: 0.92rem; }
+
+    /* Optional clickable references: blocks with data-ref and a selection bar. */
+    [data-ref] { position: relative; border-radius: 10px; }
+    [data-ref].is-ref-selected { outline: 2px solid var(--article-link); outline-offset: 8px; }
+    .ref-toggle {
+      position: absolute;
+      top: 0;
+      right: 0;
+      z-index: 2;
+      padding: 2px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-muted);
+      font: 650 0.74rem/1.6 var(--article-sans);
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    [data-ref]:is(:hover, :focus-within) > .ref-toggle,
+    .ref-toggle[aria-pressed="true"] { opacity: 1; }
+    .ref-toggle[aria-pressed="true"] { border-color: var(--article-link); background: var(--article-link-soft); color: var(--article-link); }
+    .ref-bar {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      z-index: 10;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      align-items: center;
+      width: max-content;
+      max-width: calc(100% - 24px);
+      padding: 8px 10px 8px 16px;
+      border-radius: 16px;
+      background: var(--article-ink);
+      color: var(--article-paper);
+      box-shadow: 0 8px 28px rgb(0 0 0 / 0.28);
+      font-size: 0.86rem;
+      transform: translateX(-50%);
+    }
+    .ref-bar[hidden] { display: none; }
+    .ref-bar output { min-width: 0; max-width: 60ch; overflow-wrap: anywhere; user-select: all; }
+    .ref-bar button {
+      padding: 4px 12px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 650 0.8rem/1.5 var(--article-sans);
+      cursor: pointer;
+    }
+
+    @media (hover: none) {
+      .ref-toggle { opacity: 1; }
+    }
+
+    @media (max-width: 640px) {
+      body { font-size: 16px; }
+      .doc-band { padding-top: 34px; }
+      main > section { padding-top: 38px; padding-bottom: 42px; }
+      h2 { font-size: 1.4rem; }
+      .stack-row { grid-template-columns: minmax(0, 1fr) 3rem; }
+      .stack-label { grid-column: 1 / -1; }
+      .evidence { grid-template-columns: 1fr; }
+      .evidence-captures,
+      [data-document-pattern="ui"] .variant-grid { grid-template-columns: 1fr; }
+      /* Phone tables: each row becomes a block, labels come from the header. */
+      table:not(.keep-grid),
+      table:not(.keep-grid) :is(caption, thead, tbody, tfoot, tr, th, td) { display: block; }
+      table:not(.keep-grid) { background: transparent; }
+      table:not(.keep-grid) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      table:not(.keep-grid) tr { margin: 0 0 10px; padding: 6px 0; border: 1px solid var(--article-line); border-radius: 10px; background: var(--article-paper); }
+      table:not(.keep-grid) :is(td, th) { border: 0; padding: 4px 14px; text-align: left; white-space: normal; width: auto; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id) { display: grid; grid-template-columns: minmax(7em, 42%) minmax(0, 1fr); gap: 12px; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id)::before { content: attr(data-label); color: var(--article-faint); font: 600 0.8rem/1.6 var(--article-sans); }
+      table:not(.keep-grid) th[scope="row"] { padding-top: 6px; font-size: 0.98rem; }
+      table:not(.keep-grid) .num { text-align: right; }
+      table:not(.keep-grid) td.id { display: block; padding-bottom: 0; }
+      table:not(.keep-grid) td.id::before { content: none; }
+      table:not(.keep-grid) td.id:empty { display: none; }
+      table:not(.keep-grid) .num::before { text-align: left; }
+      table.keep-grid { display: block; overflow-x: auto; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *,
+      *::before,
+      *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; }
+    }
+
+    @media print {
+      .jump, .ref-toggle, .ref-bar { display: none !important; }
+      main > section { break-inside: avoid-page; }
+    }
+  </style>
+
+  <style>
+    main, .doc-band { overflow-wrap: anywhere; }
+    .stack { width: var(--mapped-width, 100%); }
+    .doc-band .meta code { background: transparent; padding: 0; }
+    .matrix, .ramp { --matrix-hue: var(--cat-7); }
+    .matrix tbody tr:hover > * { box-shadow: none; }
+    @media (hover: hover) {
+      .matrix tbody tr:hover > * { box-shadow: inset 0 -2px 0 var(--article-link); }
+    }
+    .method { max-width: var(--article-measure); margin: 20px 0; }
+    .method summary { cursor: pointer; font-weight: 650; }
+    .method pre { overflow-x: auto; }
+    .routes :is(td, th):nth-child(2) { width: 22%; }
+    .routes td:nth-child(3) { min-width: 7em; }
+    .routes td:nth-child(4) { width: 26%; }
+    .diagram-wrap { color: var(--article-muted); }
+    .diagram text { font-size: 15px; }
+    .diagram .edge text, .diagram .node .sub { font-size: 12px; }
+    .chain-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 20px; }
+    .chain-list dt { font-weight: 650; }
+    .chain-list dd { margin: 0; }
+    .chain-list dd span { color: var(--article-faint); }
+    .checks { padding-left: 1.15em; margin: 0; }
+    .cards .id { overflow-wrap: normal; }
+    @media (max-width: 640px) {
+      .doc-band .jump a { display: inline-flex; align-items: center; min-height: 44px; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id) {
+        grid-template-columns: minmax(0, 29%) minmax(0, 1fr);
+        gap: 8px;
+      }
+      table.matrix:not(.keep-grid) td.heat[data-label]::before { color: var(--article-ink); }
+      .routes :is(td, th):nth-child(n) { width: auto; min-width: 0; }
+      .chain-list { grid-template-columns: 1fr; gap: 4px; }
+      .chain-list dd { margin-bottom: 10px; }
+    }
+  </style>
+</head>
+<body>
+<header class="doc-band" id="top">
+  <h1>Backend entry points combine workflows with different owners.</h1>
+  <p class="lede">Extract the runner, Git operations and endpoint workflows in stages. Give shared state explicit owners, preserve existing contracts and move fixture defaults into test builders.</p>
+  <p class="meta"><span><time datetime="2026-12-08">8 December 2026</time></span><span>Sources <b>AGT-4853</b> and <a href="https://github.com/agent-orc/agent-studio/commit/f71abd0f38853788f8320b60a0b2c17a8e7251a5"><code>develop f71abd0f38</code></a></span></p>
+  <ul class="figures" aria-label="Key figures">
+    <li class="figure"><b>12,726</b><span>lines in GitService files</span></li>
+<li class="figure"><b>59</b><span>ProjectRunner constructor parameters</span></li>
+<li class="figure"><b>43</b><span>review worker constructor parameters</span></li>
+<li class="figure"><b>1,783</b><span>lines in the coding completion registration</span></li>
+<li class="figure"><b>1,729</b><span>lines in the review report registration</span></li>
+  </ul>
+  <nav class="jump" aria-label="Sections">
+    <a href="#evidence">Evidence</a>
+<a href="#alternatives">Alternatives</a>
+<a href="#recommendation">Recommendation</a>
+<a href="#runner">ProjectRunner</a>
+<a href="#git">GitService</a>
+<a href="#lease">Lease endpoints</a>
+<a href="#review-plane">Review endpoints</a>
+<a href="#review-worker-plan">Review orchestrator</a>
+<a href="#test-approach">Tests</a>
+<a href="#open-decisions">Open decisions</a>
+<a href="#implementation">Card plan</a>
+  </nav>
+</header>
+<main>
+<section id="evidence" data-concept-section="evidence" data-document-section="evidence">
+<h2>Evidence</h2>
+<p class="section-lede">All code figures and inclusive line coordinates below come from the same pinned revision of <code>develop</code>. The worktree base, local branch, and remote head matched when measured. V1, V2, and V5 in the 8 December audit brief were the starting points for the remeasurement.</p><table class="matrix footprint"><caption>Source footprint and constructor surface. Endpoint rows describe the containing file.</caption><thead><tr><th scope="col" class="id">ID</th><th scope="col">Target</th><th scope="col" class="num">Files</th><th scope="col" class="num">Physical lines</th><th scope="col" class="num">Constructor parameters</th><th scope="col" class="num">With defaults</th><th scope="col" class="num">Public methods</th></tr></thead><tbody>
+<tr><td class="id"><div>E1</div></td><th scope="row"><code>GitService</code></th><td class="num"><div>21</div></td><td class="num heat" style="--v:100%"><span>12,726</span></td><td class="num heat" style="--v:20%"><span>12</span></td><td class="num heat" style="--v:24%"><span>9</span></td><td class="num heat" style="--v:100%"><span>207</span></td></tr>
+<tr><td class="id"><div>E2</div></td><th scope="row"><code>ProjectRunner</code></th><td class="num"><div>1</div></td><td class="num heat" style="--v:88%"><span>11,165</span></td><td class="num heat" style="--v:100%"><span>59</span></td><td class="num heat" style="--v:100%"><span>37</span></td><td class="num heat" style="--v:11%"><span>22</span></td></tr>
+<tr><td class="id"><div>E3</div></td><th scope="row"><code>ReviewDecisionOrchestrator</code></th><td class="num"><div>2</div></td><td class="num heat" style="--v:74%"><span>9,480</span></td><td class="num heat" style="--v:73%"><span>43</span></td><td class="num heat" style="--v:92%"><span>34</span></td><td class="num heat" style="--v:2%"><span>5</span></td></tr>
+<tr><td class="id"><div>E4</div></td><th scope="row"><code>MapLeaseEndpoints</code></th><td class="num"><div>1</div></td><td class="num heat" style="--v:34%"><span>4,330</span></td><td class="num"><div>–</div></td><td class="num"><div>–</div></td><td class="num"><div>–</div></td></tr>
+<tr><td class="id"><div>E5</div></td><th scope="row"><code>MapV1ReviewPlaneEndpoints</code></th><td class="num"><div>1</div></td><td class="num heat" style="--v:51%"><span>6,468</span></td><td class="num"><div>–</div></td><td class="num"><div>–</div></td><td class="num"><div>–</div></td></tr>
+</tbody></table><div class="ramp"><i aria-hidden="true"></i> Higher values within each shaded column</div><figure class="chart" aria-labelledby="registration-caption"><ul class="legend"><li class="c2">Longest route registration</li><li class="c1">Rest of mapping method</li></ul><div class="stack-rows"><div class="stack-row"><span class="stack-label">Coding lease</span><div class="stack" style="--mapped-width:100.00%" role="img" aria-label="1,783 longest registration lines and 1,820 other mapping lines"><span class="seg c2" style="--n:1783">1,783</span><span class="seg c1" style="--n:1820">1,820</span></div><b class="stack-total">3,603</b></div><div class="stack-row"><span class="stack-label">Versioned review</span><div class="stack" style="--mapped-width:83.62%" role="img" aria-label="1,729 longest registration lines and 1,284 other mapping lines"><span class="seg c2" style="--n:1729">1,729</span><span class="seg c1" style="--n:1284">1,284</span></div><b class="stack-total">3,013</b></div></div><figcaption id="registration-caption">Mapping-method lines on a common scale. Coding completion and review report are the longest registrations. The coding claim registration spans 1,412 lines.</figcaption></figure><table class=""><caption>Longest named workflows and route maps. Route tables below include each registration range.</caption><thead><tr><th scope="col" class="id">ID</th><th scope="col">Hotspot</th><th scope="col">Pinned lines</th><th scope="col" class="num">Lines</th><th scope="col">Reading</th></tr></thead><tbody>
+<tr><td class="id"><div>E2a</div></td><th scope="row"><code>RunCliAsync</code></th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ProjectRunner.cs#L2702-L3872">2,702–3,872</a></div></td><td class="num"><div>1,171</div></td><td><div>Local start and rollback</div></td></tr>
+<tr><td class="id"><div>E2b</div></td><th scope="row"><code>OnCliFinishedAsync</code></th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ProjectRunner.cs#L6232-L7529">6,232–7,529</a></div></td><td class="num"><div>1,298</div></td><td><div>Local completion and cleanup</div></td></tr>
+<tr><td class="id"><div>E3a</div></td><th scope="row"><code>ProcessDoneAsync</code></th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ReviewDecisionOrchestrator.cs#L2418-L3238">2,418–3,238</a></div></td><td class="num"><div>821</div></td><td><div>Local completion review</div></td></tr>
+<tr><td class="id"><div>E4a</div></td><th scope="row"><code>MapLeaseEndpoints</code></th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Tasks/LeaseEndpoints.cs#L152-L3754">152–3,754</a></div></td><td class="num"><div>3,603</div></td><td><div>12 registrations across lease, chat, claim and completion</div></td></tr>
+<tr><td class="id"><div>E5a</div></td><th scope="row"><code>MapV1ReviewPlaneEndpoints</code></th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/V1ReviewPlaneEndpoints.cs#L49-L3061">49–3,061</a></div></td><td class="num"><div>3,013</div></td><td><div>16 registrations covering 17 verb and template pairs</div></td></tr>
+</tbody></table><details class="method"><summary>Measurement method</summary>
+<p>Count physical lines in tracked C# files containing a declaration of the named class, including imports, comments, blank lines, and companion types. Sum each file once per target. Endpoint hotspots use inclusive source spans of the map methods or mapping invocations. Count each call to a route mapping API once and expand the declared verb array for the verb count.</p>
+<p>Use Roslyn syntax over tracked <code>backend</code> C# in the pinned tree. Count direct method declarations per class across partials, with overloads counted separately. Properties, constructors, accessors, operators, inherited members, and local functions are outside the method count. An optional parameter has a default value in the declaration, including enum or Boolean defaults. ProjectRunner declares 189 explicitly private methods by this count.</p>
+<p>Two repeatable test-seam indicators are 8 member declarations with the literal <code>ForTests</code> suffix in tracked backend C#, and 11 source lines matching the comment wording search below. Use these as scoped indicators. Other suffixes, multiline rationales and unnamed mutable delegates require source inspection. The three constructors and concrete hook examples in <a href="#test-approach">Test approach</a> ground the proposed fixture changes.</p>
+<pre><code>git grep -inE 'optional (so|for).*test|optional:.*test' f71abd0f38 -- 'backend/*.cs'</code></pre>
+</details><div class="evidence-list"><a class="evidence" href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.cs#L729"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>E1 · GitService</b><small>Main declaration, plus partial ranges in the Git seams table.</small></span></a><a class="evidence" href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ProjectRunner.cs#L451"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>E2 · ProjectRunner</b><small>Constructor and fixture defaults.</small></span></a><a class="evidence" href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ReviewDecisionOrchestrator.cs#L268"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>E3 · ReviewDecisionOrchestrator</b><small>Constructor, hosted worker and post-processing.</small></span></a><a class="evidence" href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Tasks/LeaseEndpoints.cs#L34"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>E4 · LeaseEndpoints</b><small>Shared admission state and coding routes.</small></span></a><a class="evidence" href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/V1ReviewPlaneEndpoints.cs#L36"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>E5 · V1ReviewPlaneEndpoints</b><small>Preparation and budget follow-up state above the map.</small></span></a></div>
+</section>
+<section id="alternatives" data-concept-section="alternatives" data-document-section="alternatives">
+<h2>Alternatives</h2>
+<table class=""><caption>Design alternatives</caption><thead><tr><th scope="col" class="id">ID</th><th scope="col">Approach</th><th scope="col">Effect</th><th scope="col">Cost</th></tr></thead><tbody>
+<tr><td class="id"><div>A</div></td><th scope="row">Incremental extraction by responsibility</th><td><div>Keep current entry points. Give each mutable state boundary one owner, then move its workflows in order.</div></td><td><div>Temporary delegation and explicit host wiring.</div></td></tr>
+<tr><td class="id"><div>B</div></td><th scope="row">Reorganize partials and route groups</th><td><div>Makes responsibilities easier to find and lets path moves land first.</div></td><td><div>Dependencies, process state and fixture constructors would still belong to the same types.</div></td></tr>
+<tr><td class="id"><div>C</div></td><th scope="row">Replace entry points and split assemblies in the same change</th><td><div>Makes caller and dependency changes visible at compile time in each new project.</div></td><td><div>Couples caller migration, assembly design and state handoff. Requires broader regression evidence and coordination with the assembly-level cut plan.</div></td></tr>
+</tbody></table><p>The assembly-level dependency plan is tracked separately in AGT-4752. Use its ownership map when choosing namespaces after the move cards land. <a href="../backend-cut-plan/index.html">Backend dependency graph and cut plan</a></p>
+</section>
+<section id="recommendation" data-concept-section="recommendation" data-document-section="recommendation">
+<h2>Recommendation</h2>
+<p class="section-lede">Use incremental extraction. Move services behind the existing public entry points and give each critical section one explicit owner. Cut leaf responsibilities first, then move the start, completion and review transactions after their dependencies are in place.</p>
+<p>Keep transport and persistence services in the host. Existing policies in <code>orchestration-decisions</code> still decide transitions. The extracted classes collect typed facts, call the same gateways and apply returned decisions under the same fences. Preserve the role and feature configuration, including Monolith, Shadow and Engine dispatch.</p>
+<figure aria-labelledby="lock-caption">
+  <div class="diagram-wrap">
+    <svg class="diagram" viewBox="0 0 760 234" role="group" aria-labelledby="lock-diagram">
+      <title id="lock-diagram">Proposed state owners and their consumers</title>
+      <defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L6 3 L0 6 Z" fill="currentColor"/></marker></defs>
+      <g class="edge" data-edge="coding admission"><path d="M256 51 H514" marker-end="url(#arrow)"/><text x="385" y="41" text-anchor="middle">claim and card gates</text></g>
+      <g class="edge" data-edge="deletion admission"><path d="M256 103 H514" marker-end="url(#arrow)"/><text x="385" y="93" text-anchor="middle">same host instance</text></g>
+      <g class="edge" data-edge="claim coordination"><path d="M256 161 H514" marker-end="url(#arrow)"/><text x="385" y="151" text-anchor="middle">plan preparation</text></g>
+      <g class="edge" data-edge="report coordination"><path d="M256 213 H514" marker-end="url(#arrow)"/><text x="385" y="203" text-anchor="middle">follow-up deduplication</text></g>
+      <g class="node" data-node="coding" tabindex="0"><rect x="4" y="26" width="252" height="42" rx="6"/><text x="18" y="52">Coding routes and local start</text></g>
+      <g class="node" data-node="deletion" tabindex="0"><rect x="4" y="78" width="252" height="42" rx="6"/><text x="18" y="104">Operator actions and deletion</text></g>
+      <g class="node" data-node="claim" tabindex="0"><rect x="4" y="136" width="252" height="42" rx="6"/><text x="18" y="162">Review claim</text></g>
+      <g class="node" data-node="report" tabindex="0"><rect x="4" y="188" width="252" height="42" rx="6"/><text x="18" y="214">Review report and recovery</text></g>
+      <g class="node" data-node="admission" tabindex="0"><rect x="514" y="26" width="242" height="94" rx="6"/><text x="530" y="68">CodingAdmissionState</text><text class="sub" x="530" y="88">Host singleton</text></g>
+      <g class="node" data-node="coordination" tabindex="0"><rect x="514" y="136" width="242" height="94" rx="6"/><text x="530" y="178">ReviewPlaneCoordination</text><text class="sub" x="530" y="198">Host singleton</text></g>
+    </svg>
+  </div>
+  <figcaption id="lock-caption">Proposed dependency direction. Coding callers share the semaphore and card-admission registry. Review claim uses the preparation gate, and report and recovery use the same path-keyed follow-up lock.</figcaption>
+</figure>
+<p>Both endpoint maps become ordered lists of verb and route registrations. Each registration binds HTTP inputs and delegates to its own handler. Resolve transient handlers at request time through an explicit service binding, with required constructor collaborators. Keep verbs, grouping, authorization and endpoint filters, demo-denial and reprobe metadata, DTO binding, status codes and bodies. Register state per host and keep request cancellation and host-shutdown cancellation distinct.</p>
+<p>Each chain moves collaborators in the current backend assembly. Keep additive composition wiring local to each slice and let the existing delivery gate integrate shared registration edits. AGT-4847 through AGT-4852 may move source and test files. Type and route names are the implementation anchors. The links below resolve the measured coordinates at the pinned revision.</p>
+</section>
+<section id="runner">
+<h2>ProjectRunner</h2>
+<p class="section-lede">ProjectRunner retains mode, tick, pickup scheduling, event subscriptions, watchdog dispatch and per-project <code>ActiveRuns</code>. Stateless collaborators take typed run inputs. Pass the same project-owned run set and start handshake to the start and completion owners.</p><table class=""><caption>Cut order for ProjectRunner. Ranges include the relevant regions inside the current workflows.</caption><thead><tr><th scope="col" class="id">ID</th><th scope="col">Responsibility</th><th scope="col">Measured lines</th><th scope="col">Proposed owner</th><th scope="col">Dependencies and boundary</th></tr></thead><tbody>
+<tr><td class="id"><div><a href="#runner-status">runner-status</a></div></td><th scope="row">Status and queue projection</th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ProjectRunner.cs#L1286-L1354">1,286–1,354</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ProjectRunner.cs#L10905-L11008">10,905–11,008</a></div></td><td><div><code>ProjectRunnerStatusProjection</code></div></td><td><div>TaskScannerService, CliRouter, ProviderLimitRegistry and ProjectSettingsService. Input is a read snapshot of the mode, breaker, pickup and active-run state. Preserve the published-only scanner path.</div></td></tr>
+<tr><td class="id"><div><a href="#runner-quota">runner-quota</a></div></td><th scope="row">Quota admission and provider recovery</th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ProjectRunner.cs#L881-L1284">881–1,284</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ProjectRunner.cs#L3874-L3913">3,874–3,913</a></div></td><td><div><code>LocalRunQuotaAdmission</code></div></td><td><div>QuotaService, CliQuotaCapsService, QuotaAdmissionService, quota wait/fallback services, WorkspaceQuotaService and ProviderLimitRegistry. Keep pre-launch policy and routing receipts with their current authorities.</div></td></tr>
+<tr><td class="id"><div><a href="#runner-usage">runner-usage</a></div></td><th scope="row">Usage and pipeline evidence</th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ProjectRunner.cs#L4315-L4392">4,315–4,392</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ProjectRunner.cs#L5572-L5622">5,572–5,622</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ProjectRunner.cs#L5930-L6215">5,930–6,215</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ProjectRunner.cs#L8479-L8487">8,479–8,487</a></div></td><td><div><code>LocalRunUsageRecorder</code></div></td><td><div>PipelineExecutionLog, TaskSessionLog, model selection/ledger collaborators, bus capability and logger. Use one run identity across stream and completion receipts.</div></td></tr>
+<tr><td class="id"><div><a href="#runner-worktree">runner-worktree</a></div></td><th scope="row">Worktree integration and lifecycle operations</th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ProjectRunner.cs#L1813-L2633">1,813–2,633</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ProjectRunner.cs#L2680-L2700">2,680–2,700</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ProjectRunner.cs#L3148-L3283">3,148–3,283</a></div></td><td><div><code>LocalWorktreeIntegration</code></div></td><td><div>GitService, IntegrationLeaseService, IntegrationPushQueue, CliRouter for the conflict step and existing evidence logs. Extract prep/teardown operations while the start transaction retains rollback ownership.</div></td></tr>
+<tr><td class="id"><div><a href="#runner-rounds">runner-rounds</a></div></td><th scope="row">Orchestrator boot and follow-up rounds</th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ProjectRunner.cs#L4739-L5347">4,739–5,347</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ProjectRunner.cs#L11040-L11123">11,040–11,123</a></div></td><td><div><code>LocalOrchestratorRounds</code></div></td><td><div>OrchestratorRunner, OrchestratorSessionStore, prompt/default providers, chat and decision logs plus quota collaborators. Return intent and facts for the runner to apply. Keep the pending-decision tick in the runner.</div></td></tr>
+<tr><td class="id"><div><a href="#runner-start">runner-start</a></div></td><th scope="row">CLI start</th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ProjectRunner.cs#L2702-L3872">2,702–3,872</a></div></td><td><div><code>LocalCliStartCoordinator</code></div></td><td><div>CodingAdmissionState, LocalRunQuotaAdmission, LocalWorktreeIntegration, RunPlanner, CliRouter, PickupLockFile, LocalRunClaimAdapter, task/lane services and the existing pre-step collaborators. Share ActiveRuns by reference.</div></td></tr>
+<tr><td class="id"><div><a href="#runner-complete">runner-complete</a></div></td><th scope="row">Completion and retry/teardown</th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ProjectRunner.cs#L6217-L7529">6,217–7,529</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ProjectRunner.cs#L7581-L7915">7,581–7,915</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ProjectRunner.cs#L8199-L8405">8,199–8,405</a></div></td><td><div><code>LocalCliCompletionCoordinator</code></div></td><td><div>ActiveRuns, LocalRunUsageRecorder, LocalWorktreeIntegration, LocalOrchestratorRounds, RemoteResultFinalizationService, task/evidence/recovery services and review-input gateway. The shell still routes each finish by job key.</div></td></tr>
+</tbody></table><p>Keep scheduler and recovery coordination around <code>TickAsync</code>, progress pickup and router events in the shell. Preserve Ready-to-Progress rollback ownership, pickup and authority acquisition order, slot release before post-processing, result finalization and the run-specific completion snapshot. <a href="../concepts/orchestrator-drive-to-conclusion.html">Drive-to-conclusion contract</a></p>
+</section>
+<section id="git">
+<h2>GitService</h2>
+<p class="section-lede">GitService becomes a delegating facade. The implementation separates read observations from operations that change a checkout, assemble a candidate, or publish a Git ref. Each operation takes repository and subject identity explicitly.</p><table class=""><caption>Cut order for GitService. Bare ranges link to its main declaration file. Named ranges link to partials. Mixed ranges give reading coordinates where methods cross a seam.</caption><thead><tr><th scope="col" class="id">ID</th><th scope="col">Responsibility</th><th scope="col">Measured lines</th><th scope="col">Proposed owner</th><th scope="col">Dependencies and boundary</th></tr></thead><tbody>
+<tr><td class="id"><div><a href="#git-command">git-command</a></div></td><th scope="row">Process execution and timeout plumbing</th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.cs#L9968-L10180">9,968–10,180</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.IntegrationTimeouts.cs#L7-L119">IntegrationTimeouts 7–119</a></div></td><td><div><code>GitCommandRunner</code></div></td><td><div>GitProcessRunner, configured timeouts and GitProcessTelemetry. Move subprocess arguments, readonly environment, cancellation and result parsing primitives. Keep retry decisions with the operation.</div></td></tr>
+<tr><td class="id"><div><a href="#git-read">git-read</a></div></td><th scope="row">Repository discovery, read models and caches</th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.cs#L794-L2548">794–2,548</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.cs#L2584-L2801">2,584–2,801</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.cs#L3270-L3507">3,270–3,507</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.cs#L8443-L8879">8,443–8,879</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.cs#L8988-L9604">8,988–9,604</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.cs#L10192-L10573">10,192–10,573</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.ProductState.cs#L13-L74">ProductState 13–74</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.ReleaseChanges.cs#L6-L53">ReleaseChanges 6–53</a></div></td><td><div><code>GitRepositoryReader</code> and <code>GitReadCache</code></div></td><td><div>GitCommandRunner, TaskScannerService, ProjectRegistry, configuration/settings, ApiCacheBudgets and TimeProvider. Own head/ref, status, inventory and budgeted immutable/HEAD-keyed caches. Share invalidation with writers.</div></td></tr>
+<tr><td class="id"><div><a href="#git-worktree">git-worktree</a></div></td><th scope="row">Worktree, checkout and local ref operations</th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.cs#L4220-L4374">4,220–4,374</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.cs#L4569-L4748">4,569–4,748</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.cs#L4878-L4935">4,878–4,935</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.cs#L7983-L8142">7,983–8,142</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.cs#L8172-L8351">8,172–8,351</a></div></td><td><div><code>GitWorktreeService</code></div></td><td><div>GitCommandRunner, GitRepositoryReader, GitReadCache and GitRefLockJanitor. Own add/reuse/remove, checkout, local reset and local ref primitives with existing safety checks.</div></td></tr>
+<tr><td class="id"><div><a href="#git-commit">git-commit</a></div></td><th scope="row">Platform commit assembly and path writes</th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.cs#L2814-L3263">2,814–3,263</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.cs#L3510-L3564">3,510–3,564</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.cs#L8360-L8408">8,360–8,408</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.cs#L9629-L9794">9,629–9,794</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.CommitCoAuthor.cs#L6-L89">CommitCoAuthor 6–89</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.DeliveryEvidence.cs#L3-L24">DeliveryEvidence 3–24</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.RuntimeAssets.cs#L6-L31">RuntimeAssets 6–31</a></div></td><td><div><code>GitCommitService</code></div></td><td><div>GitCommandRunner, GitRepositoryReader, GitReadCache, CommitCandidateGate, StudioCommitIdentity, RuntimePromptService, AdHocUsageRecorder, CliOneShotRegistry and RuntimeAssetPublication. Preserve trailers, withheld and evidence path rules.</div></td></tr>
+<tr><td class="id"><div><a href="#git-integrate">git-integrate</a></div></td><th scope="row">Integration lane, conflict handling and candidate assembly</th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.cs#L5079-L5704">5,079–5,704</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.cs#L5712-L5933">5,712–5,933</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.cs#L6007-L6238">6,007–6,238</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.cs#L6571-L7399">6,571–7,399</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.cs#L7433-L7839">7,433–7,839</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.DispatchConflicts.cs#L7-L147">DispatchConflicts 7–147</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.DocumentKeys.cs#L7-L137">DocumentKeys 7–137</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.IntegrationConflicts.cs#L18-L212">IntegrationConflicts 18–212</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.IntegrationConflictRecovery.cs#L5-L73">IntegrationConflictRecovery 5–73</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.IntegrationLineDiff.cs#L3-L72">IntegrationLineDiff 3–72</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.LaneDivergence.cs#L3-L221">LaneDivergence 3–221</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.MechanicalReplay.cs#L5-L100">MechanicalReplay 5–100</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.PlatformCommitReplay.cs#L37-L188">PlatformCommitReplay 37–188</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.PostMergeTrain.cs#L9-L76">PostMergeTrain 9–76</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.QueuedDeliveryPrecheck.cs#L29-L332">QueuedDeliveryPrecheck 29–332</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.StackedIntegration.cs#L7-L54">StackedIntegration 7–54</a></div></td><td><div><code>GitIntegrationService</code></div></td><td><div>GitCommandRunner, GitRepositoryReader, GitWorktreeService, GitCommitService, DispatchStore and the shared ref coordinator. Keep merge/rebase, conflict evidence, candidate pinning and immutable SHA verification at current checkpoints. Route any publication stage through a lower-level operation or the facade sequence to avoid a dependency cycle.</div></td></tr>
+<tr><td class="id"><div><a href="#git-publish">git-publish</a></div></td><th scope="row">Remote publication and checkout observation</th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.cs#L3570-L4213">3,570–4,213</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.cs#L5939-L6006">5,939–6,006</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.cs#L6272-L6570">6,272–6,570</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.cs#L7400-L7432">7,400–7,432</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.cs#L10072-L10134">10,072–10,134</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.PublicationObservation.cs#L7-L94">PublicationObservation 7–94</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.PostMergeCoverage.cs#L5-L27">PostMergeCoverage 5–27</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Git/GitService.DeployRecords.cs#L5-L28">DeployRecords 5–28</a></div></td><td><div><code>GitPublicationService</code></div></td><td><div>GitCommandRunner, GitRepositoryReader, GitReadCache, GitWorktreeService and a shared repository/remote ref coordinator. Own retry, exact candidate/ref publication, guarded deletion, verification and checkout lag observation.</div></td></tr>
+</tbody></table><p>Keep one cache identity for the existing <code>IApiBudgetedCache</code> registration. Keep ref and remote coordination shared across workflows and retain the existing command and ref-lock cancellation budgets. Callers such as MergeIntoDevelopRunner and BatchGatePilotService keep their current GitService entry points during this chain. The editor launch entry point stays a compatibility adapter for host tooling.</p>
+</section>
+<section id="lease">
+<h2>Lease endpoints</h2>
+<p class="section-lede">Register <code>CodingAdmissionState</code> as a host singleton. It owns the existing global semaphore, immediate alias-aware card marks and deferred requeue log limiter. Move the state before extracting handlers so local starts, operator actions and remote routes continue to synchronize on the same instance.</p>
+<p>State and holder keys live at <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Tasks/LeaseEndpoints.cs#L34-L94">34–94</a>. The staged migration includes ProjectRunner, TaskStateMachine deletion, TaskMutationService operator park and scoped routing, FailureRecoveryHandoff, and the operator/registry/batch/task endpoints and workers that use ClaimGate. Keep lock acquisition order and cancel/exception release. Durable ownership remains in RunLeaseService and AttemptAuthorityService.</p>
+<p>The paths below use <code>/api/runner</code> as their common prefix.</p><table class="routes"><caption>Handler per route. Dependencies use short type names. HTTP inputs remain call arguments.</caption><thead><tr><th scope="col" class="id">ID</th><th scope="col">Verb and path</th><th scope="col">Measured lines</th><th scope="col">Proposed handler</th><th scope="col">Constructor dependencies</th></tr></thead><tbody>
+<tr><td class="id"><div>L1</div></td><th scope="row">POST<br><code>/lease/{attemptId}/revoked-reference</code></th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Tasks/LeaseEndpoints.cs#L156-L190">156–190</a></div></td><td><div><a href="#lease-routes"><code>RecordRevokedRunReferenceHandler</code></a></div></td><td><div>AttemptAuthorityService, ITaskScanner, TimelineLog</div></td></tr>
+<tr><td class="id"><div>L2</div></td><th scope="row">POST<br><code>/lease/acquire</code></th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Tasks/LeaseEndpoints.cs#L192-L268">192–268</a></div></td><td><div><a href="#lease-routes"><code>AcquireRunLeaseHandler</code></a></div></td><td><div>ITaskScanner, ProjectSettingsService, ProjectRegistry, RunLeaseService, V1ReviewExecutorRegistry, RemoteRunStopRequestStore, RunnerIdentity, CodingAdmissionState</div></td></tr>
+<tr><td class="id"><div>L3</div></td><th scope="row">POST<br><code>/lease/renew</code></th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Tasks/LeaseEndpoints.cs#L274-L350">274–350</a></div></td><td><div><a href="#lease-routes"><code>RenewRunLeaseHandler</code></a></div></td><td><div>RunLeaseService, RemoteRunStopRequestStore, TaskScannerService, TaskMutationService, TaskSessionLog, CodingAdmissionState</div></td></tr>
+<tr><td class="id"><div>L4</div></td><th scope="row">POST<br><code>/lease/release</code></th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Tasks/LeaseEndpoints.cs#L352-L471">352–471</a></div></td><td><div><a href="#lease-routes"><code>ReleaseRunLeaseHandler</code></a></div></td><td><div>RunLeaseService, RemoteRunStopRequestStore, TaskScannerService, TaskMutationService, TaskTransitionService, RunTimeoutContinuationService, HumanReviewEscalation, OrchestratorLog, ReviewInputDecisionGateway, IConfiguration, ILoggerFactory, CodingAdmissionState</div></td></tr>
+<tr><td class="id"><div>L5</div></td><th scope="row">GET<br><code>/lease/{taskKey}</code></th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Tasks/LeaseEndpoints.cs#L473-L474">473–474</a></div></td><td><div><a href="#lease-routes"><code>GetRunLeaseHandler</code></a></div></td><td><div>RunLeaseService</div></td></tr>
+<tr><td class="id"><div>L6</div></td><th scope="row">GET<br><code>/project-chat/status</code></th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Tasks/LeaseEndpoints.cs#L480-L482">480–482</a></div></td><td><div><a href="#lease-routes"><code>GetProjectChatStatusHandler</code></a></div></td><td><div>RemoteChatWorkBroker</div></td></tr>
+<tr><td class="id"><div>L7</div></td><th scope="row">GET<br><code>/project-chat/usage</code></th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Tasks/LeaseEndpoints.cs#L483-L484">483–484</a></div></td><td><div><a href="#lease-routes"><code>GetProjectChatUsageHandler</code></a></div></td><td><div>RemoteChatWorkBroker</div></td></tr>
+<tr><td class="id"><div>L8</div></td><th scope="row">POST<br><code>/project-chat/claim</code></th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Tasks/LeaseEndpoints.cs#L485-L532">485–532</a></div></td><td><div><a href="#lease-routes"><code>ClaimProjectChatHandler</code></a></div></td><td><div>RemoteChatWorkBroker, V1ReviewExecutorRegistry, ILoggerFactory</div></td></tr>
+<tr><td class="id"><div>L9</div></td><th scope="row">POST<br><code>/project-chat/renew</code></th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Tasks/LeaseEndpoints.cs#L534-L542">534–542</a></div></td><td><div><a href="#lease-routes"><code>RenewProjectChatHandler</code></a></div></td><td><div>RemoteChatWorkBroker</div></td></tr>
+<tr><td class="id"><div>L10</div></td><th scope="row">POST<br><code>/project-chat/complete</code></th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Tasks/LeaseEndpoints.cs#L544-L552">544–552</a></div></td><td><div><a href="#lease-routes"><code>CompleteProjectChatHandler</code></a></div></td><td><div>RemoteChatWorkBroker</div></td></tr>
+<tr><td class="id"><div>L11</div></td><th scope="row">POST<br><code>/claim</code></th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Tasks/LeaseEndpoints.cs#L558-L1969">558–1,969</a></div></td><td><div><a href="#lease-claim"><code>ClaimCodingRunHandler</code></a></div></td><td><div>TaskScannerService, ProjectSettingsService, ProjectRegistry, OrchestratorDefaultsProvider, TaskTransitionService, RunLeaseService, RemoteRunStopRequestStore, TaskSessionLog, TimelineLog, ClientIdentityStore, HostTelemetryStore, ApiHostDiskService, AccessSecurityStore, HumanReviewEscalation, V1ReviewExecutorRegistry, RuntimePromptService, IConfiguration, ILoggerFactory, PromptEnrichmentService, DossierMaintenanceService, RemoteDispatchRejectionStore, RemoteClaimDecisionLog, OverlapDispatchGuard, CliQuotaWaitPolicyService, IModelSelectionService, ModelSelectionLedger, QuotaAdmissionRecorder, IModelEquivalenceCatalog, TaskMutationService, ModelRoutingPolicyRegistry, TaskListGitProjectionCache, OrchestratorDecisionStore, CodingAdmissionState</div></td></tr>
+<tr><td class="id"><div>L12</div></td><th scope="row">POST<br><code>/completion</code></th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Tasks/LeaseEndpoints.cs#L1971-L3753">1,971–3,753</a></div></td><td><div><a href="#lease-complete"><code>CompleteCodingRunHandler</code></a></div></td><td><div>TaskScannerService, TaskTransitionService, RunLeaseService, AttemptAuthorityService, ReviewAttemptTaskLifecycleService, TaskSessionLog, TimelineLog, AccessSecurityStore, WorkspaceArtifactCommitService, ProjectRegistry, ProjectSettingsService, RemoteReviewPlanBuilder, TaskMutationService, RemoteTokenReceiptService, GitService, TaskStateMachine, OrchestratorChatLog, OrchestratorLog, HumanReviewEscalation, RunTimeoutContinuationService, RemoteRunStopRequestStore, ProviderRejectionContinuationService, ModelSelectionLedger, ModelRoutingPolicyRegistry, IModelEquivalenceCatalog, V1ReviewExecutorRegistry, QuotaAdmissionService, MonolithOrchestrationStore, DecisionGroundsCollector, AiOperatorDecisionGateway, OrchestratorDecisionStore, ReviewInputDecisionGateway, RunTimeRecorder, IConfiguration, ILoggerFactory, PendingCompletionRecoveryService, IntegrationConflictOwnership, SteeringDeliveryScope, CodingAdmissionState</div></td></tr>
+</tbody></table><p>Claim groups runner capacity and identity (<a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Tasks/LeaseEndpoints.cs#L603-L749">603–749</a>), gated replay, recovery and candidate checks (<a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Tasks/LeaseEndpoints.cs#L750-L1608">750–1,608</a>), then lease, lane and run spec (<a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Tasks/LeaseEndpoints.cs#L1609-L1969">1,609–1,969</a>). Completion groups fenced receipt/usage settlement (<a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Tasks/LeaseEndpoints.cs#L2011-L2398">2,011–2,398</a>), delivery verification and outcome evidence (<a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Tasks/LeaseEndpoints.cs#L2399-L2957">2,399–2,957</a>), then continuation, Engine handoff or lane application and review mint (<a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Tasks/LeaseEndpoints.cs#L2958-L3753">2,958–3,753</a>). These are checkpoints for internal methods in the handlers. Retain the shared admission section across the same operations.</p>
+</section>
+<section id="review-plane">
+<h2>Versioned review endpoints</h2>
+<p class="section-lede">Register <code>ReviewPlaneCoordination</code> as a host singleton. It owns the global plan-preparation lock and the full-card-path follow-up locks. Keep executor registration and liveness in the existing <code>V1ReviewExecutorRegistry</code> singleton.</p>
+<p>State fields are at <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/V1ReviewPlaneEndpoints.cs#L36-L47">36–47</a>. Move <code>PreparePublishedPlan</code> and <code>CreateReviewBudgetFollowUpCard</code> with their state. The latter must be shared with settlement recovery via <code>RemoteReviewSettlementPolicy</code> and <code>RemoteReviewSettlementReconciler</code>. Keep JSON options as immutable utilities.</p>
+<p>The paths below use <code>/api/v1</code> as their common prefix.</p><table class="routes"><caption>Handler per route. Dependencies use short type names. HTTP inputs remain call arguments.</caption><thead><tr><th scope="col" class="id">ID</th><th scope="col">Verb and path</th><th scope="col">Measured lines</th><th scope="col">Proposed handler</th><th scope="col">Constructor dependencies</th></tr></thead><tbody>
+<tr><td class="id"><div>V1</div></td><th scope="row">GET<br><code>/protocol</code></th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/V1ReviewPlaneEndpoints.cs#L53-L53">53–53</a></div></td><td><div><a href="#v1-routes"><code>GetReviewProtocolHandler</code></a></div></td><td><div>Protocol contract helpers only</div></td></tr>
+<tr><td class="id"><div>V2</div></td><th scope="row">POST<br><code>/protocol/compatibility</code></th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/V1ReviewPlaneEndpoints.cs#L54-L67">54–67</a></div></td><td><div><a href="#v1-routes"><code>CheckReviewProtocolCompatibilityHandler</code></a></div></td><td><div>Protocol contract helpers only</div></td></tr>
+<tr><td class="id"><div>V3</div></td><th scope="row">PUT<br><code>/runners/{runnerId}</code></th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/V1ReviewPlaneEndpoints.cs#L69-L191">69–191</a></div></td><td><div><a href="#v1-routes"><code>RegisterReviewRunnerHandler</code></a></div></td><td><div>V1ReviewExecutorRegistry, ClientIdentityStore, AttemptAuthorityService, TaskScannerService, OrchestratorChatLog, ILoggerFactory, CombinedOneShotJobs</div></td></tr>
+<tr><td class="id"><div>V4</div></td><th scope="row">PUT<br><code>/runners/{runnerId}/checkout-read-probe</code></th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/V1ReviewPlaneEndpoints.cs#L193-L203">193–203</a></div></td><td><div><a href="#v1-routes"><code>ReportCheckoutReadProbeHandler</code></a></div></td><td><div>V1ReviewExecutorRegistry</div></td></tr>
+<tr><td class="id"><div>V5</div></td><th scope="row">POST<br><code>/runners/{runnerId}/quota/claim</code></th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/V1ReviewPlaneEndpoints.cs#L205-L214">205–214</a></div></td><td><div><a href="#v1-routes"><code>ClaimHostQuotaHandler</code></a></div></td><td><div>V1ReviewExecutorRegistry, HostQuotaCoordinator</div></td></tr>
+<tr><td class="id"><div>V6</div></td><th scope="row">PUT<br><code>/runners/{runnerId}/quota/report</code></th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/V1ReviewPlaneEndpoints.cs#L216-L231">216–231</a></div></td><td><div><a href="#v1-routes"><code>ReportHostQuotaHandler</code></a></div></td><td><div>V1ReviewExecutorRegistry, HostQuotaCoordinator, QuotaService</div></td></tr>
+<tr><td class="id"><div>V7</div></td><th scope="row">POST / PUT<br><code>/runners/{runnerId}/capabilities</code></th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/V1ReviewPlaneEndpoints.cs#L233-L365">233–365</a></div></td><td><div><a href="#v1-routes"><code>ReportRunnerCapabilitiesHandler</code></a></div></td><td><div>V1ReviewExecutorRegistry, AdaptiveReviewParallelismAdvisor, ClientIdentityStore, HostTelemetryStore, CliQuotaFallbackService, IModelEquivalenceCatalog, AttemptAuthorityService, TaskScannerService, RemoteDispatchRejectionStore, IConfiguration, CombinedOneShotJobs</div></td></tr>
+<tr><td class="id"><div>V8</div></td><th scope="row">POST<br><code>/runners/{runnerId}/capability-failures</code></th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/V1ReviewPlaneEndpoints.cs#L375-L417">375–417</a></div></td><td><div><a href="#v1-routes"><code>ReportRunnerCapabilityFailureHandler</code></a></div></td><td><div>V1ReviewExecutorRegistry, ILoggerFactory</div></td></tr>
+<tr><td class="id"><div>V9</div></td><th scope="row">PUT<br><code>/runners/{runnerId}/outbox-status</code></th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/V1ReviewPlaneEndpoints.cs#L425-L459">425–459</a></div></td><td><div><a href="#v1-routes"><code>ReportRunnerOutboxStatusHandler</code></a></div></td><td><div>V1ReviewExecutorRegistry, ILoggerFactory</div></td></tr>
+<tr><td class="id"><div>V10</div></td><th scope="row">POST<br><code>/runners/{runnerId}/review-claims</code></th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/V1ReviewPlaneEndpoints.cs#L461-L1151">461–1,151</a></div></td><td><div><a href="#v1-claim"><code>ClaimReviewAttemptHandler</code></a></div></td><td><div>V1ReviewExecutorRegistry, AttemptAuthorityService, ReviewAttemptTaskLifecycleService, TaskScannerService, ProjectRegistry, ProjectSettingsService, RemoteReviewPlanBuilder, GitService, HumanReviewEscalation, TaskMutationService, TimelineLog, ILoggerFactory, QuotaAdmissionService, QuotaAdmissionRecorder, WorkspaceQuotaService, ReviewClaimUnclaimableLog, ReviewQueueEvidence, CauseBreakerService, ProjectRepositoryVisibility, ClientIdentityStore, ReviewHostPlacementLog, TimeProvider, ReviewPlaneCoordination</div></td></tr>
+<tr><td class="id"><div>V11</div></td><th scope="row">GET<br><code>/reviews/attempts/{attemptId}</code></th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/V1ReviewPlaneEndpoints.cs#L1153-L1177">1,153–1,177</a></div></td><td><div><a href="#v1-routes"><code>GetReviewAttemptHandler</code></a></div></td><td><div>AttemptAuthorityService, TaskScannerService, ProjectRegistry</div></td></tr>
+<tr><td class="id"><div>V12</div></td><th scope="row">POST<br><code>/reviews/attempts/{attemptId}/lease/renew</code></th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/V1ReviewPlaneEndpoints.cs#L1179-L1210">1,179–1,210</a></div></td><td><div><a href="#v1-routes"><code>RenewReviewLeaseHandler</code></a></div></td><td><div>AttemptAuthorityService</div></td></tr>
+<tr><td class="id"><div>V13</div></td><th scope="row">POST<br><code>/reviews/attempts/{attemptId}/reclaim</code></th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/V1ReviewPlaneEndpoints.cs#L1218-L1293">1,218–1,293</a></div></td><td><div><a href="#v1-routes"><code>ReclaimReviewLeaseHandler</code></a></div></td><td><div>V1ReviewExecutorRegistry, AttemptAuthorityService, ILoggerFactory</div></td></tr>
+<tr><td class="id"><div>V14</div></td><th scope="row">POST<br><code>/reviews/attempts/{attemptId}/report</code></th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/V1ReviewPlaneEndpoints.cs#L1295-L3023">1,295–3,023</a></div></td><td><div><a href="#v1-report"><code>ReportReviewAttemptHandler</code></a></div></td><td><div>AttemptAuthorityService, TaskScannerService, ProjectRegistry, ProjectSettingsService, RemoteReviewPlanBuilder, TaskTransitionService, TaskMutationService, TaskSessionLog, HumanReviewEscalation, RemoteDeliveryIntegrationCoordinator, BatchGatePilotService, TimelineLog, FailureInterventionService, CauseBreakerService, IntegrationBranchGateReporter, IRemoteReviewEvidenceProjectionQueue, ReviewProjectionService, MonolithOrchestrationStore, ReviewInputDecisionGateway, TimeProvider, IConfiguration, ILoggerFactory, RemoteReviewChangeSizeMeter, ITokenPricing, IModelSelectionService, IGateFailureFingerprintCounter, IHostApplicationLifetime, ReviewPlaneCoordination</div></td></tr>
+<tr><td class="id"><div>V15</div></td><th scope="row">POST<br><code>/reviews/attempts/{attemptId}/cleanup</code></th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/V1ReviewPlaneEndpoints.cs#L3025-L3051">3,025–3,051</a></div></td><td><div><a href="#v1-routes"><code>CleanupReviewAttemptHandler</code></a></div></td><td><div>AttemptAuthorityService</div></td></tr>
+<tr><td class="id"><div>V16</div></td><th scope="row">GET<br><code>/runs/{runId}/result-handoff</code></th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/V1ReviewPlaneEndpoints.cs#L3053-L3060">3,053–3,060</a></div></td><td><div><a href="#v1-routes"><code>GetRunResultHandoffHandler</code></a></div></td><td><div>AttemptAuthorityService</div></td></tr>
+</tbody></table><p>Review claim separates placement and plan recovery (<a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/V1ReviewPlaneEndpoints.cs#L461-L903">461–903</a>) from the fenced <code>HandOut</code> (<a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/V1ReviewPlaneEndpoints.cs#L913-L1150">913–1,150</a>). Review report separates lease validation and payload normalization (<a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/V1ReviewPlaneEndpoints.cs#L1323-L1475">1,323–1,475</a>), budget/occurrence and journal settlement (<a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/V1ReviewPlaneEndpoints.cs#L1476-L1980">1,476–1,980</a>), and accepted effects and replay repair (<a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/V1ReviewPlaneEndpoints.cs#L1981-L3023">1,981–3,023</a>). Preserve submitted-payload hashing before redaction, journal-before-settlement order, accepted-only occurrence activation, and projection enqueue after lane application. Keep separate HTTP and host-shutdown tokens.</p>
+</section>
+<section id="review-worker-plan">
+<h2>ReviewDecisionOrchestrator</h2>
+<p class="section-lede">ReviewDecisionOrchestrator keeps the hosted loop, rate and concurrency bounds, per-card serialization, status publication and the public <code>ProcessCardAsync</code> and <code>TickOnceAsync</code> entry points. Its completion collaborator composes the existing gates, assessment and disposition operations in their current order.</p><table class=""><caption>Cut order for ReviewDecisionOrchestrator. Shared workflow lines recur where a subphase moves before the enclosing method.</caption><thead><tr><th scope="col" class="id">ID</th><th scope="col">Responsibility</th><th scope="col">Measured lines</th><th scope="col">Proposed owner</th><th scope="col">Dependencies and boundary</th></tr></thead><tbody>
+<tr><td class="id"><div><a href="#review-worker">review-worker</a></div></td><th scope="row">Queue, lane maintenance and blockers</th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ReviewDecisionOrchestrator.cs#L429-L755">429–755</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ReviewDecisionOrchestrator.cs#L956-L1459">956–1,459</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ReviewDecisionOrchestrator.cs#L8252-L8519">8,252–8,519</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ReviewDecisionOrchestrator.MachineBlockers.cs#L9-L336">MachineBlockers 9–336</a></div></td><td><div><code>ReviewWorkQueue</code>, <code>ReviewLaneMaintenance</code> and <code>ReviewMachineBlockerService</code></div></td><td><div>Queue uses scanner, project settings, attempt authority and status. Maintenance uses scanner, state and escalation. Blockers use V1ReviewExecutorRegistry, IHttpClientFactory, TimeProvider, task integration facts, mutations and escalation. Preserve inventory-cache and epoch scope.</div></td></tr>
+<tr><td class="id"><div><a href="#review-post">review-post</a></div></td><th scope="row">Grade and reporting post-steps</th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ReviewDecisionOrchestrator.cs#L2889-L2937">2,889–2,937</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ReviewDecisionOrchestrator.cs#L5413-L5738">5,413–5,738</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ReviewDecisionOrchestrator.cs#L5750-L6107">5,750–6,107</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ReviewDecisionOrchestrator.cs#L6240-L6320">6,240–6,320</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ReviewDecisionOrchestrator.cs#L6365-L6789">6,365–6,789</a></div></td><td><div><code>ReviewGradeRecorder</code> and <code>ReviewReportingPostSteps</code></div></td><td><div>CodeReviewStepService, existing Git/diff readers and step runners, TaskSessionLog, pipeline log, project settings and artifact writer as applicable. Preserve grade subject/reuse, restart checkpoints and reporting-only behavior.</div></td></tr>
+<tr><td class="id"><div><a href="#review-gate">review-gate</a></div></td><th scope="row">Completeness, definition and build/quality/lint gates</th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ReviewDecisionOrchestrator.cs#L2498-L2695">2,498–2,695</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ReviewDecisionOrchestrator.cs#L4223-L4520">4,223–4,520</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ReviewDecisionOrchestrator.cs#L4531-L5208">4,531–5,208</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ReviewDecisionOrchestrator.cs#L5245-L5355">5,245–5,355</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ReviewDecisionOrchestrator.cs#L6332-L6363">6,332–6,363</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ReviewDecisionOrchestrator.cs#L6791-L7278">6,791–7,278</a></div></td><td><div><code>ReviewCompletionEvidenceGate</code> and <code>ReviewGateCoordinator</code></div></td><td><div>Completion evidence uses scanner, subject/dossier and project definition readers. Gate coordinator uses IBuildTestGateRunner, ILintScssRunner, IQualityAnalysisStepRunner, GitService, task integration facts, MonolithOrchestrationStore, TimeProvider, logs and failure intervention. Preserve supersession and later placement of lint/quality.</div></td></tr>
+<tr><td class="id"><div><a href="#review-aspects">review-aspects</a></div></td><th scope="row">Aspect assessment and carry-forward</th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ReviewDecisionOrchestrator.cs#L2697-L2825">2,697–2,825</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ReviewDecisionOrchestrator.cs#L3791-L3906">3,791–3,906</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ReviewDecisionOrchestrator.cs#L7302-L7578">7,302–7,578</a></div></td><td><div><code>LocalReviewAspectAssessment</code></div></td><td><div>AspectRunnerService, GitService, TaskSessionLog, settings/configuration, PipelineStepEconomyAdvisor, quota admission and subject/evidence readers. Collect typed facts from the same pinned subject.</div></td></tr>
+<tr><td class="id"><div><a href="#review-done">review-done</a></div></td><th scope="row">Completion flow and disposition</th><td><div><a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ReviewDecisionOrchestrator.cs#L1475-L2416">1,475–2,416</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ReviewDecisionOrchestrator.cs#L2418-L3238">2,418–3,238</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ReviewDecisionOrchestrator.cs#L3246-L3773">3,246–3,773</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ReviewDecisionOrchestrator.cs#L3940-L4210">3,940–4,210</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ReviewDecisionOrchestrator.cs#L7580-L8242">7,580–8,242</a>, <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/Features/Runner/ReviewDecisionOrchestrator.cs#L8711-L9026">8,711–9,026</a></div></td><td><div><code>LocalReviewCompletion</code> and <code>ReviewDispositionApplier</code></div></td><td><div>The workflow uses the extracted gates, assessment, grade and reporting. The applier uses task transition/mutation and escalation, review-input and authority adapters, logs and concern/budget stores. Preserve stale and report-only paths, once-per-attempt effects and decision application order.</div></td></tr>
+</tbody></table><p>ReviewMachineBlockerService continues to request typed transition decisions. ReviewGateCoordinator hands off only the same durable occurrences for Engine, records Shadow comparisons and preserves the existing cancellation of superseded work. <a href="../system/contracts/orchestration-decisions.md">Orchestration decisions contract</a></p>
+</section>
+<section id="test-approach">
+<h2>Test approach</h2>
+<p class="section-lede">Supply every production collaborator explicitly. Configure roles, feature enablement and mount paths as data. Where deployment has a real disabled mode, use a named capability or a concrete disabled implementation that preserves the current result. Validate each existing host role at composition.</p>
+<p>Keep backend-specific defaults in <code>testsupport/Backend</code> as linked sources compiled only into backend test assemblies. The shared <code>AgentStudio.TestSupport</code> project currently depends on contracts and is reused across suites. Reuse its temporary workspace, Git repository template, loopback and stub CLI helpers. Add a builder per composed service or route fixture. Each builder assembles real cheap services, explicit fakes for effect boundaries, a deterministic <code>TimeProvider</code>, and scenario overrides. Keep test state per fixture. Use the same singleton instance when a test covers concurrent requests or shared admission, and dispose the test host, process and temporary repo.</p>
+<p>Use real application entry points for contract tests, direct seam calls for unit tests and temporary repositories for Git effects. Characterize before moving a boundary. Run the focused suites named in each card and the transition boundary guards where relevant. Report any changed invocation or timing expectation against the pinned baseline.</p><table class=""><caption>Fixture seams and characterization targets</caption><thead><tr><th scope="col" class="id">ID</th><th scope="col">Fixture surface</th><th scope="col">Replacement</th><th scope="col">Coverage to retain</th></tr></thead><tbody>
+<tr><td class="id"><div>T1</div></td><th scope="row">ProjectRunner</th><td><div><code>ProjectRunnerTestBuilder</code> wires real lane and run state with fake CLI, quota and clock. Replace <code>SetActiveJobForTest</code> and <code>CompleteActiveJobForTest</code> through ActiveRuns and the start/finish entry points. Exercise pickup failures through the owning coordinator and provider waits through the registry.</div></td><td><div>Two slots, failed spawn and rollback, fast finish handshake, provider wait, explicit Stop and restart.</div></td></tr>
+<tr><td class="id"><div>T2</div></td><th scope="row">GitService</th><td><div><code>GitServiceTestBuilder</code> chooses a real temp repository or a scripted command runner. Replace <code>IntegrationFetchForTesting</code> and <code>IntegrationGitForTesting</code> with the command seam and <code>ExpireShortLivedProbesForTesting</code> with the clock.</div></td><td><div>Real refs/worktrees, expected tip, ref lock retry, protected checkout, publication and shared cache invalidation.</div></td></tr>
+<tr><td class="id"><div>T3</div></td><th scope="row">Lease handlers</th><td><div>Construct handlers with explicit role-specific fixtures. Use a host fixture that resolves CodingAdmissionState with the real route map. Replace tests reaching into endpoint statics with state-service operations.</div></td><td><div>Verb, template, filters, HTTP binding and status/body, duplicate and concurrent claim, cancellation release and completion replay.</div></td></tr>
+<tr><td class="id"><div>T4</div></td><th scope="row">Review-plane handlers</th><td><div>Use registry, clock and fake authority/projection dependencies for direct tests. Advance registry time to exercise <code>AgeCapabilityFailuresForTests</code> behavior where the owning registry allows a clock. Keep existing private-state alteration limited to that owner while migrating.</div></td><td><div>POST and PUT capabilities alias, stale or wrong lease, plan-skew recovery, report retry and replay, budget follow-up deduplication.</div></td></tr>
+<tr><td class="id"><div>T5</div></td><th scope="row">ReviewDecisionOrchestrator</th><td><div><code>ReviewDecisionOrchestratorTestBuilder</code> wires fake CLI/aspect, gate, integration and clock boundaries. Replace <code>CliRunner</code>, <code>RegressionRadarAnalyzer</code> and gate checkpoints with owning interfaces or controllable fakes.</div></td><td><div>Queued, report-only and code paths, gate supersession, Engine handoff, restart evidence and repeated finding behavior.</div></td></tr>
+</tbody></table><p>Prefer tests of production members on the extracted owner. Where a semantic method needs direct coverage and has only internal callers, make that real method <code>internal</code> and use the existing <code>InternalsVisibleTo</code> grants to <code>OrchestratorApi.Tests</code> and <code>OrchestratorApi.Isolated.Tests</code>. Remove redundant test-name wrappers and public mutable state hooks as each owner moves. Keep true feature and role defaults in production configuration. <a href="https://github.com/agent-orc/agent-studio/blob/f71abd0f38853788f8320b60a0b2c17a8e7251a5/backend/OrchestratorApi.csproj#L49-L50">Existing friend assemblies</a></p>
+</section>
+<section id="later-candidates">
+<h2>Later candidates</h2>
+<p>The original audit set of eight classes occupies <strong>62,692 physical file lines</strong> at the pinned revision using the method above. It consists of the three class targets and the candidates below. The endpoint maps are additional targets. These candidates have no decomposition cards in this Dossier.</p><table class=""><caption>Later candidates on pinned develop. Admission wiring can touch existing callers without decomposing them.</caption><thead><tr><th scope="col" class="id">ID</th><th scope="col">Candidate</th><th scope="col" class="num">Physical lines</th><th scope="col">Boundary</th></tr></thead><tbody>
+<tr><td class="id"><div>A1</div></td><th scope="row"><code>BatchGatePilotService</code></th><td class="num"><div>9,816</div></td><td><div>Batch ownership, verification and release</div></td></tr>
+<tr><td class="id"><div>A2</div></td><th scope="row"><code>AttemptAuthorityService</code></th><td class="num"><div>5,950</div></td><td><div>Attempt fencing and durable authority</div></td></tr>
+<tr><td class="id"><div>A3</div></td><th scope="row"><code>TaskMutationService</code></th><td class="num"><div>4,345</div></td><td><div>Card mutations and filesystem writes</div></td></tr>
+<tr><td class="id"><div>A4</div></td><th scope="row"><code>MergeIntoDevelopRunner</code></th><td class="num"><div>5,775</div></td><td><div>Integration orchestration</div></td></tr>
+<tr><td class="id"><div>A5</div></td><th scope="row"><code>TaskTransitionService</code></th><td class="num"><div>3,435</div></td><td><div>Lane transition execution</div></td></tr>
+</tbody></table>
+</section>
+<section id="open-decisions" data-concept-section="open-decisions" data-document-section="open-decisions">
+<h2>Open decisions</h2>
+<p>Record the owner’s choice in the Dossier. The recommended option is the working decision for promoted cards unless a recorded choice selects another.</p><div class="decision" data-decision-id="git-facade" data-decision-kind="single" data-decision-label="GitService caller migration"><h3>GitService caller migration</h3>
+<label data-option-id="keep-facade" data-option-label="Keep the facade through these cuts"><input type="radio" name="git-facade" value="keep-facade" checked><span><b>Keep the facade through these cuts</b> <span class="badge accent">Recommended</span><span class="d">Existing callers continue through delegating members. Review any later migration by consumer area, after the new services settle.</span></span></label>
+<label data-option-id="direct-callers" data-option-label="Plan direct injection for selected consumers"><input type="radio" name="git-facade" value="direct-callers"><span><b>Plan direct injection for selected consumers</b><span class="d">Create follow-up slices naming the consumers and sequence them after the relevant extraction and any active runner or review chain. The extraction cards still keep existing entry points.</span></span></label>
+<div data-comment="Note (optional)"><textarea aria-label="Note (optional)" placeholder="Note (optional)"></textarea></div></div><div class="decision" data-decision-id="fixture-packaging" data-decision-kind="single" data-decision-label="Backend fixture packaging"><h3>Backend fixture packaging</h3>
+<label data-option-id="linked-sources" data-option-label="Link backend builders from testsupport"><input type="radio" name="fixture-packaging" value="linked-sources" checked><span><b>Link backend builders from testsupport</b> <span class="badge accent">Recommended</span><span class="d">Compile the shared builder sources into the backend test assemblies that use them. The generic support assembly keeps its current dependency direction.</span></span></label>
+<label data-option-id="companion-project" data-option-label="Use a backend-specific test support project"><input type="radio" name="fixture-packaging" value="companion-project"><span><b>Use a backend-specific test support project</b><span class="d">Place a companion under testsupport with references to the backend and generic test support. Grant access only to the backend internals needed by this test assembly and verify the project graph.</span></span></label>
+<div data-comment="Note (optional)"><textarea aria-label="Note (optional)" placeholder="Note (optional)"></textarea></div></div>
+</section>
+<!-- agent-studio:implementation-section:start -->
+<section id="implementation" data-document-section="implementation">
+<h2>Card plan</h2>
+<p>Each chain has one active card at a time. Every successor depends on its predecessor through <code>workbench.json</code>. The ProjectRunner chain also waits for the lease state slice, which changes both local runner construction paths. Other chains can proceed independently under the repository’s delivery rules.</p><dl class="chain-list"><dt>Lease</dt><dd><a href="#lease-state">state</a> <span aria-hidden="true">→</span> <a href="#lease-routes">routes</a> <span aria-hidden="true">→</span> <a href="#lease-claim">claim</a> <span aria-hidden="true">→</span> <a href="#lease-complete">complete</a></dd><dt>Review plane</dt><dd><a href="#v1-routes">routes</a> <span aria-hidden="true">→</span> <a href="#v1-state">state</a> <span aria-hidden="true">→</span> <a href="#v1-claim">claim</a> <span aria-hidden="true">→</span> <a href="#v1-report">report</a></dd><dt>ProjectRunner</dt><dd><a href="#runner-status">status</a> <span aria-hidden="true">→</span> <a href="#runner-quota">quota</a> <span aria-hidden="true">→</span> <a href="#runner-usage">usage</a> <span aria-hidden="true">→</span> <a href="#runner-worktree">worktree</a> <span aria-hidden="true">→</span> <a href="#runner-rounds">rounds</a> <span aria-hidden="true">→</span> <a href="#runner-start">start</a> <span aria-hidden="true">→</span> <a href="#runner-complete">complete</a></dd><dt>GitService</dt><dd><a href="#git-command">command</a> <span aria-hidden="true">→</span> <a href="#git-read">read</a> <span aria-hidden="true">→</span> <a href="#git-worktree">worktree</a> <span aria-hidden="true">→</span> <a href="#git-commit">commit</a> <span aria-hidden="true">→</span> <a href="#git-integrate">integrate</a> <span aria-hidden="true">→</span> <a href="#git-publish">publish</a></dd><dt>ReviewDecisionOrchestrator</dt><dd><a href="#review-worker">worker</a> <span aria-hidden="true">→</span> <a href="#review-post">post</a> <span aria-hidden="true">→</span> <a href="#review-gate">gate</a> <span aria-hidden="true">→</span> <a href="#review-aspects">aspects</a> <span aria-hidden="true">→</span> <a href="#review-done">done</a></dd></dl><h3>Lease</h3><table class="cards"><caption>Lease delivery sequence</caption><thead><tr><th scope="col" class="id">ID</th><th scope="col">Card</th><th scope="col">Scope</th><th scope="col">Depends on</th><th scope="col">Acceptance</th></tr></thead><tbody>
+<tr><td class="id"><div><span id="lease-state">lease-state</span></div></td><th scope="row">Move coding admission state into a shared service</th><td><div>Register one CodingAdmissionState per Studio host. It must coordinate the same remote, local, and operator paths that share static state today. This slice changes the admission plumbing and prepares the lease handlers for extraction.</div></td><td><div>Independent</div></td><td><div><ul class="checks"><li>Search finds no caller of the former static gates. Separate test hosts have independent state, and local and remote claims in one host share the same state.</li><li>CardDeletionSafetyTests, DecisionDeskActionTests, LeasePlacementEndpointsTests and ProjectRunnerPickupAtomicityTests pass via the agent-check wrapper.</li></ul></div></td></tr>
+<tr><td class="id"><div><span id="lease-routes">lease-routes</span></div></td><th scope="row">Extract lease and project-chat handlers</th><td><div>Move lease CRUD and project-chat operations into constructor-injected handlers. These routes establish the registration pattern for claim and completion. Preserve existing HTTP bindings, authorization and side effects.</div></td><td><div><a href="#lease-state">lease-state</a></div></td><td><div><ul class="checks"><li>Endpoint contract fixture covers the extracted route set and public-demo denial paths. LeasePlacementEndpointsTests and RunLeaseServiceTests pass.</li></ul></div></td></tr>
+<tr><td class="id"><div><span id="lease-claim">lease-claim</span></div></td><th scope="row">Extract the coding claim handler</th><td><div>Move the coding claim workflow into ClaimCodingRunHandler. Explicit constructor dependencies make its admission collaborators available to isolated tests. Preserve the route and claim transaction while reducing the mapping to delegation.</div></td><td><div><a href="#lease-routes">lease-routes</a></div></td><td><div><ul class="checks"><li>LeasePlacementEndpointsTests and CardDeletionSafetyTests pass. Exercise repeat request, next candidate after acquire refusal, simultaneous local claim, and cancellation releasing both gates.</li></ul></div></td></tr>
+<tr><td class="id"><div><span id="lease-complete">lease-complete</span></div></td><th scope="row">Extract the coding completion handler</th><td><div>Move coding completion into CompleteCodingRunHandler. Its constructor makes the recovery, settlement and transition collaborators explicit. The endpoint map then consists of route registrations and thin adapters.</div></td><td><div><a href="#lease-claim">lease-claim</a></div></td><td><div><ul class="checks"><li>Cover duplicate/recovered and rejected completion, evidence-write failure followed by retry, superseded lane, and decision authority modes. Run LeasePlacementEndpointsTests and the monolith decision boundary guards.</li></ul></div></td></tr>
+</tbody></table><h3>Review plane</h3><table class="cards"><caption>Review plane delivery sequence</caption><thead><tr><th scope="col" class="id">ID</th><th scope="col">Card</th><th scope="col">Scope</th><th scope="col">Depends on</th><th scope="col">Acceptance</th></tr></thead><tbody>
+<tr><td class="id"><div><span id="v1-routes">v1-routes</span></div></td><th scope="row">Extract review protocol and runner support handlers</th><td><div>Move protocol, host registration and review lease support routes into constructor-injected handlers. This establishes the versioned route contract before claim and report move. Retain the existing registry and authorization posture.</div></td><td><div>Independent</div></td><td><div><ul class="checks"><li>V1ReviewPlaneDiagnosticsEndpointTests and ReviewLeaseHandoffAuthorityTests pass. Verify the capabilities alias, runner identity rejection, stale lease and public-demo metadata.</li></ul></div></td></tr>
+<tr><td class="id"><div><span id="v1-state">v1-state</span></div></td><th scope="row">Move review preparation and follow-up coordination into a shared service</th><td><div>Register one ReviewPlaneCoordination service per Studio host. Claim preparation and budget follow-up recovery must share the same lock scopes they use today. This gives both long review routes an explicit state owner.</div></td><td><div><a href="#v1-routes">v1-routes</a></div></td><td><div><ul class="checks"><li>ReviewPlanSkewBudgetTests, ReviewRoundBudgetFollowUpTests and CompletionContentPolicyTests pass. Concurrent report and recovery leave one budget follow-up per card.</li></ul></div></td></tr>
+<tr><td class="id"><div><span id="v1-claim">v1-claim</span></div></td><th scope="row">Extract the review claim handler</th><td><div>Move review claim and handout into ClaimReviewAttemptHandler. Constructor dependencies expose authority, quota, plan preparation and executor admission to tests. Claim order, recovery and delivery pinning remain compatible.</div></td><td><div><a href="#v1-state">v1-state</a></div></td><td><div><ul class="checks"><li>Cover ineligible executor, successful fenced lease, quota defer and stale route before handout. Run ReviewLeaseHandoffAuthorityTests and review claim coverage in V1ReviewPlaneDiagnosticsEndpointTests.</li></ul></div></td></tr>
+<tr><td class="id"><div><span id="v1-report">v1-report</span></div></td><th scope="row">Extract the review report handler</th><td><div>Move the report workflow into ReportReviewAttemptHandler. Expose report dependencies at construction and retain the existing journal and projection queue. The versioned map then consists of route registrations and thin adapters.</div></td><td><div><a href="#v1-claim">v1-claim</a></div></td><td><div><ul class="checks"><li>RemoteReviewReportEvidenceTests, ReviewSettlementReissueRaceTests, ReviewRoundBudgetFollowUpTests and monolith decision boundary guards pass. Verify stale lease, duplicate report, post-settlement failure recovery and deferred batch replay.</li></ul></div></td></tr>
+</tbody></table><h3>ProjectRunner</h3><table class="cards"><caption>ProjectRunner delivery sequence</caption><thead><tr><th scope="col" class="id">ID</th><th scope="col">Card</th><th scope="col">Scope</th><th scope="col">Depends on</th><th scope="col">Acceptance</th></tr></thead><tbody>
+<tr><td class="id"><div><span id="runner-status">runner-status</span></div></td><th scope="row">Extract the project runner status projection</th><td><div>Move status reporting to ProjectRunnerStatusProjection and establish ProjectRunnerTestBuilder. The projection preserves the published snapshot read path. ProjectRunner keeps ownership of the per-project execution state.</div></td><td><div><a href="#lease-state">lease-state</a></div></td><td><div><ul class="checks"><li>ProjectRunnerModeTests and RunnerDisplayedPickupOrderTests pass. GetPublishedStatus uses published generation reads without adding a scanner or Git probe.</li></ul></div></td></tr>
+<tr><td class="id"><div><span id="runner-quota">runner-quota</span></div></td><th scope="row">Extract local quota admission</th><td><div>Move local provider admission and recovery coordination into LocalRunQuotaAdmission. Quota decisions still come from the current quota and model-selection services. Per-project wait and provider observations remain visible through the runner.</div></td><td><div><a href="#runner-status">runner-status</a></div></td><td><div><ul class="checks"><li>QuotaAdmissionPlannerTests, QuotaAdmissionEventEmissionTests and RunnerPickupWaitReasonTests pass. Check admission refusal, fallback, cooldown and quota wait evidence without external calls.</li></ul></div></td></tr>
+<tr><td class="id"><div><span id="runner-usage">runner-usage</span></div></td><th scope="row">Extract local run usage recording</th><td><div>Move local core-run and streamed usage booking into LocalRunUsageRecorder. The recorder owns accounting evidence, including the fallback usage signals. CLI and completion owners pass the identified run and its observations.</div></td><td><div><a href="#runner-quota">runner-quota</a></div></td><td><div><ul class="checks"><li>Run the focused usage and pipeline suites found through moved method callers. Assert fallback-footer accounting and that repeat delivery or mixed live/final observations preserve current totals.</li></ul></div></td></tr>
+<tr><td class="id"><div><span id="runner-worktree">runner-worktree</span></div></td><th scope="row">Extract local worktree integration</th><td><div>Move local worktree integration into LocalWorktreeIntegration. The service owns the integration-lease and cleanup sequence for a run. ProjectRunner retains start and completion ordering.</div></td><td><div><a href="#runner-usage">runner-usage</a></div></td><td><div><ul class="checks"><li>IntegrationLeaseServiceTests, ProjectRunnerPickupAtomicityTests and GitServiceWorktreeRunCommitTests pass. Test lost fencing, cancellation cleanup and busy-worktree handling with temp Git fixtures.</li></ul></div></td></tr>
+<tr><td class="id"><div><span id="runner-rounds">runner-rounds</span></div></td><th scope="row">Extract local orchestrator rounds</th><td><div>Move local orchestrator session and decision-round work into LocalOrchestratorRounds. Its inputs describe the run and its outcome. ProjectRunner applies the resulting intent at the existing lifecycle boundary.</div></td><td><div><a href="#runner-worktree">runner-worktree</a></div></td><td><div><ul class="checks"><li>ProjectRunnerHumanDecisionRoutingTests pass. Cover fresh session, scoped resume, decision requesting input, and persistence or CLI failure with fixture collaborators.</li></ul></div></td></tr>
+<tr><td class="id"><div><span id="runner-start">runner-start</span></div></td><th scope="row">Extract local CLI start</th><td><div>Move the local start transaction into LocalCliStartCoordinator. Each start keeps its own rollback ownership and handshake. ProjectRunner remains the entry point for manual, continuation and automatic dispatch.</div></td><td><div><a href="#runner-rounds">runner-rounds</a></div></td><td><div><ul class="checks"><li>ProjectRunnerPickupAtomicityTests, ParallelLanesPickupTests and RunnerPickupWaitReasonTests pass. Verify failed start rolls back only its own move and a fast finish waits for start confirmation.</li></ul></div></td></tr>
+<tr><td class="id"><div><span id="runner-complete">runner-complete</span></div></td><th scope="row">Extract local CLI completion</th><td><div>Move local process closeout into LocalCliCompletionCoordinator. The runner keeps event routing and per-project lifecycle state. Complete the migration to required production collaborators and builder-based fixtures.</div></td><td><div><a href="#runner-start">runner-start</a></div></td><td><div><ul class="checks"><li>ProjectRunnerModeTests, ProjectRunnerPickupAtomicityTests, ProjectRunnerHumanDecisionRoutingTests and transition boundary guards pass. Verify two simultaneous job exits, explicit Stop and restart/cleanup behavior. Inspect constructors for defaults that exist to support fixtures.</li></ul></div></td></tr>
+</tbody></table><h3>GitService</h3><table class="cards"><caption>GitService delivery sequence</caption><thead><tr><th scope="col" class="id">ID</th><th scope="col">Card</th><th scope="col">Scope</th><th scope="col">Depends on</th><th scope="col">Acceptance</th></tr></thead><tbody>
+<tr><td class="id"><div><span id="git-command">git-command</span></div></td><th scope="row">Extract the Git command boundary</th><td><div>Give process start and execution one owner in GitCommandRunner. This provides a deterministic failure seam and keeps command semantics shared. GitService continues to serve existing callers.</div></td><td><div>Independent</div></td><td><div><ul class="checks"><li>GitServiceRollbackRetryTests and GitServiceToplevelTests pass. Assert command arguments, timeout, cancellation and stdout/stderr/exit-code contracts. Replace mutable fetch/integration delegates with the injected test transport as those paths migrate.</li></ul></div></td></tr>
+<tr><td class="id"><div><span id="git-read">git-read</span></div></td><th scope="row">Extract Git repository reads and caches</th><td><div>Give GitRepositoryReader and GitReadCache ownership of repository discovery, queries and probe caches. Cache invalidation and metrics remain shared across reads and writes. Existing read call sites can still use GitService.</div></td><td><div><a href="#git-command">git-command</a></div></td><td><div><ul class="checks"><li>GitServiceFileContentTests, GitServiceHeadKeyedCacheTests, GitServiceShaRangeCacheTests, GitServiceRunLocationTests and IdleReadRouteGitSpawnGuardTests pass. Verify that a write through the facade invalidates the same cache used by the reader.</li></ul></div></td></tr>
+<tr><td class="id"><div><span id="git-worktree">git-worktree</span></div></td><th scope="row">Extract Git worktree operations</th><td><div>Move worktree lifecycle and local checkout/ref primitives to GitWorktreeService. The same operations continue to serve the runner and integration flows. Use shared command and read dependencies.</div></td><td><div><a href="#git-read">git-read</a></div></td><td><div><ul class="checks"><li>GitServiceWorktreeRunCommitTests and GitServiceRollbackRetryTests pass against temporary repos. Cover reused branch, conflicting checkout and interrupted rollback.</li></ul></div></td></tr>
+<tr><td class="id"><div><span id="git-commit">git-commit</span></div></td><th scope="row">Extract Git commit creation</th><td><div>Move platform commit and path-scoped commit assembly into GitCommitService. Keep attribution and candidate checks together for review. Existing public callers keep the GitService entry points.</div></td><td><div><a href="#git-worktree">git-worktree</a></div></td><td><div><ul class="checks"><li>GitCommitCoAuthorTests, RuntimeAssetPublicationTests and GitServiceWorktreeRunCommitTests pass. Check withheld paths, concurrent edits and prompted-message fallback.</li></ul></div></td></tr>
+<tr><td class="id"><div><span id="git-integrate">git-integrate</span></div></td><th scope="row">Extract Git integration and candidate assembly</th><td><div>Move integration-lane changes and candidate assembly into GitIntegrationService. This isolates operations that produce or inspect a candidate from the final publication decision. The facade continues to expose current signatures.</div></td><td><div><a href="#git-commit">git-commit</a></div></td><td><div><ul class="checks"><li>PlatformCommitReplayTests, IntegrationConflictOwnershipTests and GitServiceRollbackRetryTests pass. Cover dirty/stale lane, concurrent ref update, candidate identity and conflict custody.</li></ul></div></td></tr>
+<tr><td class="id"><div><span id="git-publish">git-publish</span></div></td><th scope="row">Extract Git publication and keep the compatibility facade</th><td><div>Move remote publication, ref deletion and checkout observation into GitPublicationService. Preserve GitService as a compatibility facade during this chain. Complete required production wiring and fixture migration.</div></td><td><div><a href="#git-integrate">git-integrate</a></div></td><td><div><ul class="checks"><li>GitHubPublishCanaryTests, IntegrationReleaseServiceTests and GitServiceRollbackRetryTests pass using local fixtures. Verify failed push backoff, eventual publication observation and unchanged cache-budget identity. Inspect the facade for independent orchestration.</li></ul></div></td></tr>
+</tbody></table><h3>ReviewDecisionOrchestrator</h3><table class="cards"><caption>ReviewDecisionOrchestrator delivery sequence</caption><thead><tr><th scope="col" class="id">ID</th><th scope="col">Card</th><th scope="col">Scope</th><th scope="col">Depends on</th><th scope="col">Acceptance</th></tr></thead><tbody>
+<tr><td class="id"><div><span id="review-worker">review-worker</span></div></td><th scope="row">Extract review queue and machine-blocker handling</th><td><div>Move queue scanning, backfill and machine-blocker handling into small review services. ReviewDecisionOrchestrator keeps one hosted loop and status lifecycle. Add a builder that permits explicit loading and recovery fixtures.</div></td><td><div>Independent</div></td><td><div><ul class="checks"><li>ReviewDecisionOrchestratorMachineBlockerTests and ReviewDecisionOrchestratorTests pass. Check epoch staleness, outage deadlines, backfill idempotency and queue ordering.</li></ul></div></td></tr>
+<tr><td class="id"><div><span id="review-post">review-post</span></div></td><th scope="row">Extract review reporting post-steps</th><td><div>Move reporting-only post-steps and grade recording to review services. Pipeline records, restart checks and grade subjects retain their existing meaning. The caller still determines when each step runs.</div></td><td><div><a href="#review-worker">review-worker</a></div></td><td><div><ul class="checks"><li>ReviewDecisionOrchestratorGradeStepTests and CodeReviewGradeReuseTests pass. Verify restart reuse and that a reporting failure leaves the existing lane outcome intact.</li></ul></div></td></tr>
+<tr><td class="id"><div><span id="review-gate">review-gate</span></div></td><th scope="row">Extract review gate coordination</th><td><div>Move completeness and build/quality gate coordination into review gate services. Each runner receives typed facts and retains the current cancellation and authority boundaries. Complete the gate-specific fixture seam migration.</div></td><td><div><a href="#review-post">review-post</a></div></td><td><div><ul class="checks"><li>ReviewDecisionOrchestratorCompletionGateTests, ReviewDecisionOrchestratorGateCancellationTests, ReviewDecisionOrchestratorEngineGateDispatchTests and both decision-library boundary suites pass.</li></ul></div></td></tr>
+<tr><td class="id"><div><span id="review-aspects">review-aspects</span></div></td><th scope="row">Extract local review aspect assessment</th><td><div>Move aspect input and execution into LocalReviewAspectAssessment. The result carries the observations the disposition phase needs. The worker preserves the Grade, evidence gate and final decision order.</div></td><td><div><a href="#review-gate">review-gate</a></div></td><td><div><ul class="checks"><li>OrchestratorParallelReviewAndDecisionStepTests, ReviewDecisionOrchestratorEvidenceGateTests and ReviewDecisionOrchestratorTests pass. Cover stale verdict, scoped carry-forward and quota deferral without advancing the lane.</li></ul></div></td></tr>
+<tr><td class="id"><div><span id="review-done">review-done</span></div></td><th scope="row">Extract review disposition and completion workflow</th><td><div>Compose the extracted review services in LocalReviewCompletion and ReviewDispositionApplier. The hosted orchestrator keeps scheduling, per-card serialization and published status. Finish moving construction defaults into test support.</div></td><td><div><a href="#review-aspects">review-aspects</a></div></td><td><div><ul class="checks"><li>ReviewDecisionOrchestratorTests, ReviewDecisionOrchestrator_NoWrapperCardTests, ReviewDecisionOrchestratorEvidenceGateTests and both transition boundary suites pass. Verify report-only, clean accept, repeat finding, no signal and stale epoch paths.</li></ul></div></td></tr>
+</tbody></table>
+<h3>Implementation log</h3>
+<ol class="implementation-log">
+<!-- agent-studio:implementation-log:start -->
+<!-- agent-studio:implementation-log:end -->
+</ol>
+</section>
+<!-- agent-studio:implementation-section:end -->
+</main>
+<script data-article-template="v3">
+  // Dossier v3 behaviour. Inline only; it loads nothing and does nothing on a
+  // page without tables, diagrams, or data-ref blocks.
+  (function () {
+    var each = function (list, fn) { Array.prototype.forEach.call(list, fn); };
+
+    // Phone tables read their cell labels from the header row.
+    each(document.querySelectorAll('table'), function (table) {
+      var labels = [];
+      each(table.querySelectorAll('thead tr:last-child th'), function (th) {
+        for (var span = th.colSpan || 1; span > 0; span -= 1) labels.push(th.textContent.trim());
+      });
+      if (!labels.length) return;
+      each(table.querySelectorAll('tbody tr, tfoot tr'), function (row) {
+        var column = 0;
+        each(row.children, function (cell) {
+          if (!cell.hasAttribute('data-label') && labels[column]) cell.setAttribute('data-label', labels[column]);
+          column += cell.colSpan || 1;
+        });
+      });
+    });
+
+    // Diagrams light a hovered or focused node, its edges, and its neighbours.
+    each(document.querySelectorAll('svg.diagram'), function (svg) {
+      var nodes = svg.querySelectorAll('[data-node]');
+      var edges = svg.querySelectorAll('[data-edge]');
+      var clear = function () {
+        svg.removeAttribute('data-focus');
+        each(svg.querySelectorAll('.is-lit'), function (el) { el.classList.remove('is-lit'); });
+      };
+      var light = function (id) {
+        clear();
+        var lit = [id];
+        each(edges, function (edge) {
+          var ends = (edge.getAttribute('data-edge') || '').split(/\s+/);
+          if (ends.indexOf(id) < 0) return;
+          edge.classList.add('is-lit');
+          lit = lit.concat(ends);
+        });
+        each(nodes, function (node) {
+          if (lit.indexOf(node.getAttribute('data-node')) >= 0) node.classList.add('is-lit');
+        });
+        svg.setAttribute('data-focus', id);
+      };
+      each(nodes, function (node) {
+        var id = node.getAttribute('data-node');
+        node.addEventListener('pointerenter', function () { light(id); });
+        node.addEventListener('pointerleave', clear);
+        node.addEventListener('focus', function () { light(id); });
+        node.addEventListener('blur', clear);
+      });
+    });
+
+    // Optional references: select data-ref blocks, copy one reference line.
+    var refs = document.querySelectorAll('[data-ref]');
+    if (!refs.length) return;
+    var prefix = document.body.getAttribute('data-ref-prefix') || 'Regarding';
+    var documentName = document.title.split(' | ')[0];
+    var bar = document.createElement('div');
+    bar.className = 'ref-bar';
+    bar.setAttribute('role', 'region');
+    bar.setAttribute('aria-label', 'Selected references');
+    bar.hidden = true;
+    var text = document.createElement('output');
+    var copy = document.createElement('button');
+    var reset = document.createElement('button');
+    copy.type = reset.type = 'button';
+    copy.textContent = 'Copy';
+    reset.textContent = 'Clear';
+    bar.append(text, copy, reset);
+    document.body.append(bar);
+    var selected = [];
+    var render = function () {
+      bar.hidden = selected.length === 0;
+      text.value = prefix + ' ' + documentName + ': ' + selected.join('; ');
+      copy.textContent = 'Copy';
+    };
+    each(refs, function (block) {
+      var label = block.getAttribute('data-ref');
+      var toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'ref-toggle';
+      toggle.textContent = label.split(' ')[0];
+      toggle.setAttribute('aria-pressed', 'false');
+      toggle.setAttribute('aria-label', 'Select reference ' + label);
+      toggle.addEventListener('click', function () {
+        var on = selected.indexOf(label) < 0;
+        selected = on ? selected.concat([label]) : selected.filter(function (item) { return item !== label; });
+        toggle.setAttribute('aria-pressed', String(on));
+        block.classList.toggle('is-ref-selected', on);
+        render();
+      });
+      block.append(toggle);
+    });
+    var copied = function () { copy.textContent = 'Copied'; };
+    var fallback = function () {
+      var area = document.createElement('textarea');
+      area.value = text.value;
+      document.body.append(area);
+      area.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+      area.remove();
+      if (ok) copied(); else copy.textContent = 'Select the text to copy';
+    };
+    copy.addEventListener('click', function () {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text.value).then(copied, fallback);
+      else fallback();
+    });
+    reset.addEventListener('click', function () {
+      selected = [];
+      each(document.querySelectorAll('.ref-toggle'), function (toggle) { toggle.setAttribute('aria-pressed', 'false'); });
+      each(refs, function (block) { block.classList.remove('is-ref-selected'); });
+      render();
+    });
+  })();
+</script>
+</body>
+</html>

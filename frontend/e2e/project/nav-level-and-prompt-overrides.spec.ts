@@ -2,6 +2,8 @@ import { expect, test } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { setTheme } from '../helpers/theme';
+import { openProjectDirectory } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const RESULTS_DIR = process.env.JOB_RESULTS_DIR ?? 'test-results';
 const PROJECT = 'Fixture Project';
@@ -15,8 +17,10 @@ test('prompt overrides are explicit and filterable in both themes', async ({ pag
     projects: [{ id: 'PROJ-1', displayName: PROJECT, shortCode: 'FIX', workspaceId: 'WS-1', color: '#7c6cf2', cliDefault: null, modelDefault: null, sortOrder: 0, storageLocation: 'C:/fixtures/project', archived: false, createdAt: '2026-07-10T00:00:00Z' }],
   }];
   const grouped = { backlog: [], preparation: [], orchestratorPrep: [], ready: [], progress: [], failedPickup: [], review: [], autoReview: [], humanReview: [], completed: [], archive: [] };
+  const calls = { totalCalls: 0, calls7d: 0, lastCalledAt: null, inputTokens: 0, costUsd: 0, costUsd7d: 0, unpricedCalls: 0,
+    unpricedCalls7d: 0, currentVersionCalls: 0, isDead: false, daily: [], versions: [] };
   const promptCatalog = { overrideDirectory: 'C:/fixtures/overrides', items: [
-    { name: 'runner-fresh-start.md', title: 'Runner fresh start', description: 'Inherited system prompt', group: 'Runner', hasDefault: true, hasOverride: false, defaultChangedSinceOverride: false, slots: [], usageCount: 1 },
+    { name: 'runner-fresh-start.md', title: 'Runner fresh start', description: 'Inherited system prompt', group: 'Runner', hasDefault: true, hasOverride: false, defaultChangedSinceOverride: false, slots: [], usageCount: 1, calls },
     {
       name: 'review-code.md',
       title: 'Review code',
@@ -28,6 +32,7 @@ test('prompt overrides are explicit and filterable in both themes', async ({ pag
       defaultChangedSinceOverride: true,
       slots: [],
       usageCount: 1,
+      calls,
       projectOverrides: [{
         projectName: PROJECT,
         stepId: 'aspect-code-quality',
@@ -42,8 +47,33 @@ test('prompt overrides are explicit and filterable in both themes', async ({ pag
       }],
     },
   ] };
+  const instructionItem = (id: string, patch: Record<string, unknown>) => ({
+    id, type: 'prompt', name: id, title: id, description: '', group: 'Review', path: null, owner: null, ownerTitle: null,
+    ownerSource: null, revision: null, version: null, lastChange: null, reviewStatus: null, lastReviewedAt: null,
+    reviewFindingCount: null, isOverride: false, overrideScope: null, overrideProject: null, overrideStep: null,
+    overrideOf: null, overrideUpdatedAt: null, productState: null, ...patch,
+  });
+  const instructionCatalog = {
+    items: [
+      instructionItem('prompt:review-code.md', { name: 'review-code.md', title: 'Review code', path: 'prompts/runtime/review-code.md',
+        version: { label: 'v2', id: 'sha256:' + '2'.repeat(64), source: 'kept' } }),
+      instructionItem(`prompt-override:project:${PROJECT}:aspect-code-quality`, { name: 'review-code.md',
+        title: `Review code (override in ${PROJECT})`, isOverride: true, overrideScope: 'project', overrideProject: PROJECT,
+        overrideStep: 'aspect-code-quality', overrideOf: 'prompt:review-code.md',
+        version: { label: 'b1c2d3e', id: 'sha256:b1c2d3e' + '0'.repeat(57), source: 'digest' } }),
+    ],
+    owners: [],
+    history: { state: 'unavailable', refreshedAt: null, reason: 'The installation has no Git checkout of the product source.', releasesKnown: false },
+    productStates: null,
+  };
   await page.route('**/api/**', (route) => {
     const url = new URL(route.request().url());
+    if (url.pathname === '/api/admin/instructions') return route.fulfill(json(instructionCatalog));
+    if (url.pathname === '/api/admin/instructions/detail') return route.fulfill({ status: 404, body: '' });
+    if (url.pathname === '/api/admin/git-telemetry') return route.fulfill({ status: 404, body: '' });
+    if (url.pathname === '/api/admin/board-source') return route.fulfill({ status: 404, body: '' });
+    if (url.pathname.endsWith('/milestones')) return route.fulfill(json({ milestones: [], days: [], summary: { unreadCount: 0,
+      openCourseCorrections: [], autonomyShare: null, teamMemberDecisions: 0, ownerDecisions: 0, codeChangeByArea: [] } }));
     if (url.pathname === '/api/v1/studio/auth/status') return route.fulfill(json({ profile: 'local', bootstrapRequired: false, authenticated: true, user: null }));
     if (url.pathname === '/api/crash-recovery/pending') return route.fulfill(json({ pending: [] }));
     if (url.pathname === '/api/environment') return route.fulfill(json({ isDev: false, devTools: { updateStableEnabled: false, deleteE2EJobsEnabled: false } }));
@@ -90,6 +120,7 @@ test('prompt overrides are explicit and filterable in both themes', async ({ pag
     }));
     return route.fulfill(json([]));
   });
+  await stubMockedStudioSession(page, { auth: false });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/#/projects/fixture-project/prompts');
   const promptList = page.getByTestId('prompt-admin-list');
@@ -100,10 +131,9 @@ test('prompt overrides are explicit and filterable in both themes', async ({ pag
   const overrides = promptList.locator('[data-testid^="prompt-admin-override-"]');
   await expect.poll(() => overrides.count()).toBeGreaterThan(0);
   await expect(overrides.first()).toContainText(`overridden - ${PROJECT}`);
-  await expect(page.getByTestId('prompt-admin-stale-review-code.md')).toHaveAttribute(
-    'aria-label',
-    'Override based on outdated shipped default - review needed',
-  );
+  // The shared status indicator carries its detail as a focusable tooltip, not an aria-label.
+  await expect(page.getByTestId('prompt-admin-stale-review-code.md')).toHaveText('stale');
+  await expect(page.getByTestId('prompt-admin-stale-review-code.md')).toHaveAttribute('tabindex', '0');
   const inherited = promptList.locator('app-tree-row.prompt-catalogue__item--inherited');
   await expect.poll(() => inherited.count()).toBeGreaterThan(0);
 
@@ -131,10 +161,6 @@ test('prompt overrides are explicit and filterable in both themes', async ({ pag
   await expect(page.getByTestId('prompt-admin-project-drift-banner')).toContainText(
     'Project override based on outdated shipped default - review needed.',
   );
-  const projectPadding = await promptList.evaluate((element) => {
-    const style = getComputedStyle(element);
-    return [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft];
-  });
   const projectPanelBox = await page.getByTestId('project-shell-panel-prompts').boundingBox();
   const projectListBox = await promptList.boundingBox();
   expect(projectPanelBox).not.toBeNull();
@@ -148,35 +174,37 @@ test('prompt overrides are explicit and filterable in both themes', async ({ pag
     path: path.join(RESULTS_DIR, 'prompt-catalogue-project-light--mocked.png'),
   });
 
+  // AGT-5118: the workspace Instructions view is one full-width catalogue without the prompt tree;
+  // a project override row opens the same prompt detail, and Back returns to the catalogue.
   await page.goto('/#/workspace/settings/prompts');
   const workspacePromptPanel = page.getByTestId('prompt-admin-panel');
   await expect(workspacePromptPanel).toBeVisible({ timeout: 15_000 });
-  await expect(page.locator('app-prompt-catalogue-nav')).toHaveCount(1);
-  await expect(page.getByTestId('prompt-admin-override-review-code.md'))
-    .toContainText(`overridden - ${PROJECT}`);
-  await page.getByTestId('prompt-admin-item-review-code.md').click();
+  await expect(page.locator('app-prompt-catalogue-nav')).toHaveCount(0);
+  const catalogue = page.getByTestId('instruction-catalogue');
+  await expect(catalogue).toBeVisible();
+  await expect(page.getByTestId('instruction-history-note')).toHaveCount(0);
+  const overrideRow = page.getByTestId(`instruction-row-prompt-override:project:${PROJECT}:aspect-code-quality`);
+  await expect(overrideRow.getByTestId('instruction-override-label')).toContainText(`Override in ${PROJECT} · aspect-code-quality`);
+  await expect(overrideRow.getByTestId('instruction-version')).toHaveText('b1c2d3e');
+  await expect(page.getByTestId('instruction-row-prompt:review-code.md').getByTestId('instruction-version')).toHaveText('v2');
+  const workspacePanelBox = await page.getByTestId('prompt-admin-overlay').boundingBox();
+  const workspaceDetailBox = await page.getByTestId('prompt-admin-detail').boundingBox();
+  expect(workspacePanelBox).not.toBeNull();
+  expect(workspaceDetailBox).not.toBeNull();
+  expect(Math.round(workspaceDetailBox!.x - workspacePanelBox!.x)).toBeLessThanOrEqual(projectOuterInset[0]);
+  expect(workspaceDetailBox!.width).toBeGreaterThan(workspacePanelBox!.width * 0.9);
+  await overrideRow.getByRole('button').click();
   await expect(page.getByTestId('prompt-admin-project-drift-banner')).toContainText(
     'Project override based on outdated shipped default - review needed.',
   );
-  const workspacePadding = await page.getByTestId('prompt-admin-list').evaluate((element) => {
-    const style = getComputedStyle(element);
-    return [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft];
-  });
-  const workspacePanelBox = await page.getByTestId('prompt-admin-overlay').boundingBox();
-  const workspaceListBox = await page.getByTestId('prompt-admin-list').boundingBox();
-  expect(workspacePanelBox).not.toBeNull();
-  expect(workspaceListBox).not.toBeNull();
-  const workspaceOuterInset = [
-    Math.round(workspaceListBox!.x - workspacePanelBox!.x),
-    Math.round(workspaceListBox!.y - workspacePanelBox!.y),
-  ];
-  expect(workspacePadding).toEqual(projectPadding);
-  expect(workspaceOuterInset).toEqual(projectOuterInset);
+  await page.getByTestId('prompt-admin-back').click();
+  await expect(catalogue).toBeVisible();
   await workspacePromptPanel.screenshot({
     path: path.join(RESULTS_DIR, 'prompt-catalogue-workspace-light--mocked.png'),
   });
 
   await page.goto('/');
+  await openProjectDirectory(page);
   const projectButton = page.getByTestId(`studio-explorer-project-${PROJECT}`);
   const boardButton = page.getByTestId(`studio-explorer-project-board-${PROJECT}`);
   await expect(projectButton).toBeVisible({ timeout: 15_000 });
@@ -194,7 +222,8 @@ test('prompt overrides are explicit and filterable in both themes', async ({ pag
   // is what let the AGT-2037 flat-layout regression ship.)
   expect(parsePx(destinationInset)).toBeGreaterThan(parsePx(projectInset));
   await boardButton.click();
-  await expect(boardButton).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByTestId('studio-nav-taskboard')).toHaveAttribute('aria-current', 'page');
+  await openProjectDirectory(page);
 
   await setTheme(page, 'dark');
   await page.mouse.move(800, 50);
@@ -205,6 +234,7 @@ test('prompt overrides are explicit and filterable in both themes', async ({ pag
   await page.screenshot({ path: path.join(RESULTS_DIR, 'explorer-nav-before-dark--mocked.png') });
   await page.reload();
   await setTheme(page, 'light');
+  await expect(page.getByTestId('studio-projects')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId(`studio-explorer-project-${PROJECT}`)).toBeVisible({ timeout: 15_000 });
   const lightBoard = page.getByTestId(`studio-explorer-project-board-${PROJECT}`);
   if (!(await lightBoard.isVisible().catch(() => false))) await page.getByTestId(`studio-explorer-project-${PROJECT}`).click();

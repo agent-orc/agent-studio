@@ -6,6 +6,23 @@ namespace AgentStudio.Tests;
 public class CodexQuotaProbeTests
 {
     [Theory]
+    [InlineData(29, 37, 10)]
+    [InlineData(44, 0, 10)]
+    [InlineData(44, 1, 11)]
+    [InlineData(50, 0, 11)]
+    public void SharedParser_KeepsBareResetOnTheObservationDayThroughFifteenMinutes(int minute, int second, int resetDay)
+    {
+        var observed = new DateTime(2026, 12, 10, 7, minute, second, DateTimeKind.Utc);
+        var expected = new DateTime(2026, 12, resetDay, 7, 29, 0, DateTimeKind.Utc);
+        var codex = Assert.Single(AgentStudio.CliHosting.SubscriptionQuotaParser.ParseCodex(
+            "Weekly limit: 12% left (resets 07:29)", observed, TimeZoneInfo.Utc));
+        var claude = Assert.Single(AgentStudio.CliHosting.SubscriptionQuotaParser.ParseClaude(
+            "Current week (all models) 88% used Resets 07:29 (UTC)", observed));
+        Assert.Equal(expected, codex.ResetAt);
+        Assert.Equal(expected, claude.ResetAt);
+    }
+
+    [Theory]
     [InlineData("2026-11-26T10:00:00Z", "9:49 PM on 27 Nov", "2026-11-27T21:49:00")]
     [InlineData("2026-12-31T10:00:00Z", "9:49 PM on 1 Jan", "2027-01-01T21:49:00")]
     public void SharedParser_ParsesDatedAmPmReset(string observed, string label, string expected)
@@ -70,7 +87,7 @@ public class CodexQuotaProbeTests
         const string status = "Account: example (Plus)\n" +
             "5h limit: [░░] 97% left (resets 02:33)\n" +
             "Weekly limit: [██] 86% left (resets 21:33 on 3 May)";
-        var observed = new DateTime(2026, 5, 2, 20, 0, 0, DateTimeKind.Utc);
+        var observed = TimeZoneInfo.ConvertTimeToUtc(new DateTime(2026, 5, 2, 20, 0, 0), TimeZoneInfo.Local);
 
         var windows = AgentStudio.CliHosting.SubscriptionQuotaParser.ParseCodex(status, observed);
 
@@ -79,7 +96,8 @@ public class CodexQuotaProbeTests
             {
                 Assert.Equal(3, fiveHour.UsedPct);
                 Assert.Equal("02:33", fiveHour.ResetLabel);
-                Assert.Equal(NextLocalOccurrence(observed, 2, 33), fiveHour.ResetAt);
+                Assert.Equal(TimeZoneInfo.ConvertTimeToUtc(
+                    new DateTime(2026, 5, 3, 2, 33, 0), TimeZoneInfo.Local), fiveHour.ResetAt);
             },
             weekly =>
             {
@@ -88,14 +106,6 @@ public class CodexQuotaProbeTests
                 Assert.Equal(TimeZoneInfo.ConvertTimeToUtc(
                     new DateTime(2026, 5, 3, 21, 33, 0), TimeZoneInfo.Local), weekly.ResetAt);
             });
-    }
-
-    private static DateTime NextLocalOccurrence(DateTime observed, int hour, int minute)
-    {
-        var local = TimeZoneInfo.ConvertTimeFromUtc(observed, TimeZoneInfo.Local);
-        var next = new DateTime(local.Year, local.Month, local.Day, hour, minute, 0);
-        if (next <= local) next = next.AddDays(1);
-        return TimeZoneInfo.ConvertTimeToUtc(next, TimeZoneInfo.Local);
     }
 
     [Fact]

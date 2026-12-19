@@ -1,0 +1,17 @@
+.guide-help {
+  display: grid;
+  gap: var(--studio-spacing-2);
+}
+
+.guide-help cac-markdown {
+  display: block;
+  max-block-size: min(40vh, 20rem);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.guide-help__meta {
+  margin: 0;
+  color: var(--studio-text-muted);
+  font-size: var(--studio-font-size-sm);
+}

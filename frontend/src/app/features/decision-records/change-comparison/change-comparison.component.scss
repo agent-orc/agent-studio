@@ -1,0 +1,119 @@
+@use '../../../../styles/mixins' as m;
+
+:host { @include m.action-buttons; display: block; }
+
+section {
+  border-block-start: 1px solid var(--studio-border-muted);
+  padding-block: var(--studio-spacing-5);
+  container-type: inline-size;
+}
+
+h2, h3, p, dl, dd, ul { margin: 0; }
+
+h2 {
+  margin-block-end: var(--studio-spacing-2);
+  font-size: var(--studio-font-size-xl);
+}
+
+h3 {
+  margin-block: var(--studio-spacing-5) var(--studio-spacing-2);
+  font-size: var(--studio-font-size-lg);
+}
+
+.muted, dt { color: var(--studio-text-muted); }
+.numeric, .number { font-variant-numeric: tabular-nums; }
+.intro { margin-block-end: var(--studio-spacing-4); }
+.error { color: var(--studio-error); }
+
+.comparison-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-2) var(--studio-spacing-3);
+  align-items: center;
+  margin-block-end: var(--studio-spacing-3);
+}
+
+.comparison-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-2) var(--studio-spacing-6);
+  margin-block-end: var(--studio-spacing-3);
+}
+
+dt { font-size: var(--studio-font-size-sm); }
+
+dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-2);
+  align-items: center;
+}
+
+input[type='number'] {
+  @include m.form-control('sm');
+  inline-size: 5rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.comparison-table {
+  inline-size: 100%;
+  margin-block: var(--studio-spacing-3) var(--studio-spacing-2);
+  border-collapse: collapse;
+}
+
+.comparison-table th, .comparison-table td {
+  padding: var(--studio-spacing-2) var(--studio-spacing-3);
+  border-block-end: 1px solid var(--studio-border-muted);
+  text-align: start;
+  vertical-align: baseline;
+}
+
+.comparison-table thead th {
+  color: var(--studio-text-muted);
+  font-size: var(--studio-font-size-sm);
+  font-weight: 600;
+}
+
+.comparison-table tbody th { font-weight: 600; }
+.comparison-table .number { text-align: end; white-space: nowrap; }
+.detail { display: block; font-size: var(--studio-font-size-sm); font-weight: 400; }
+.verdict { display: inline-flex; flex-wrap: wrap; gap: var(--studio-spacing-2); align-items: center; }
+.score { white-space: nowrap; }
+.note { display: block; margin-block-start: var(--studio-spacing-1); }
+.comparison-table tbody th { min-inline-size: 14rem; }
+
+.candidates {
+  display: grid;
+  gap: var(--studio-spacing-1);
+  margin-block: var(--studio-spacing-3) var(--studio-spacing-4);
+  padding: 0;
+  list-style: none;
+}
+
+.candidates > li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-1) var(--studio-spacing-3);
+  align-items: baseline;
+}
+
+.candidates .cost { margin-inline-start: auto; }
+
+.unavailable { margin-block-start: var(--studio-spacing-2); }
+
+.phone-label { display: none; }
+
+@container (width <= 560px) {
+  .comparison-table thead { display: none; }
+  .comparison-table, .comparison-table tbody, .comparison-table tr, .comparison-table th, .comparison-table td { display: block; }
+  .comparison-table tr { padding-block: var(--studio-spacing-2); border-block-end: 1px solid var(--studio-border-muted); }
+  .comparison-table th, .comparison-table td { padding: var(--studio-spacing-1) 0; border: 0; min-inline-size: 0; }
+  .comparison-table .number { text-align: start; }
+  .phone-label {
+    display: inline-block;
+    min-inline-size: 7rem;
+    color: var(--studio-text-muted);
+    font-size: var(--studio-font-size-sm);
+  }
+  .candidates .cost { margin-inline-start: 0; }
+}

@@ -13,6 +13,7 @@
           id="human-review-note-{{ job().id }}"
           class="review__input"
           data-testid="human-review-note"
+          [appGraphMentions]="job().projectName" [mentionDraft]="note()"
           rows="4"
           [attr.maxlength]="maxNoteLength"
           placeholder="What has to change before you accept it"

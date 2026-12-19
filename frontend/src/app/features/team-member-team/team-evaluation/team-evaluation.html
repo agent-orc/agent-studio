@@ -1,0 +1,230 @@
+<main class="evaluation" data-testid="team-evaluation">
+  <header class="evaluation-header">
+    <div class="breadcrumb">
+      <button type="button" class="btn btn--ghost" (click)="back.emit()">Team</button>
+      <span>{{ scopeLabel() }}</span>
+    </div>
+    <h1>Team evaluation</h1>
+    @if (evaluation(); as data) {
+      <p class="lede">
+        Fixed figures per team version, from the decisions that named it.
+        @if (data.templateName) { Placed from template {{ data.templateName }} · v{{ data.templateVersion }}. }
+      </p>
+    }
+  </header>
+
+  @if (loading() && !evaluation()) {
+    <app-loading-surface kind="list" label="Computing team figures…" />
+  }
+  @if (error()) {
+    <p class="request-error" role="alert">{{ error() }} <button type="button" class="btn btn--ghost" (click)="reload()">Reload</button></p>
+  }
+
+  @if (evaluation(); as data) {
+    <section class="facts" aria-label="What the figures rest on">
+      <div><span class="studio-label">Team versions measured</span><strong>{{ measured().length }}</strong></div>
+      <div><span class="studio-label">Decisions without team version</span><strong data-testid="unattributed-decisions">{{ data.decisionsWithoutTeamVersion }}</strong>
+        <span class="muted">Written before version sets; not counted per version.</span></div>
+      <div><span class="studio-label">Cost ledger</span>
+        <app-status-indicator [label]="data.ledgerAvailable ? 'Read' : 'Unavailable'" [tone]="data.ledgerAvailable ? 'success' : 'warning'" />
+      </div>
+      <div><span class="studio-label">Computed</span><strong>{{ data.computedAtUtc | date:'d MMM y, HH:mm':'UTC' }} UTC</strong></div>
+    </section>
+
+    <div class="evaluation-body">
+      <section class="comparison" aria-labelledby="version-heading">
+        <div class="section-head">
+          <h2 id="version-heading">Version against version</h2>
+          @if (measured().length) {
+            <div class="pickers">
+              <label>Team version
+                <select (change)="selectedVersion.set($any($event.target).value)">
+                  @for (version of measured(); track version.version) {
+                    <option [value]="version.version" [selected]="version.version === selectedVersion()">{{ versionLabel(version) }}{{ version.current ? ' (current)' : '' }}</option>
+                  }
+                </select>
+              </label>
+              <label>Compare against
+                <select (change)="comparedVersion.set($any($event.target).value)">
+                  <option value="" [selected]="!comparedVersion()">No comparison</option>
+                  @for (version of measured(); track version.version) {
+                    @if (version.version !== selectedVersion()) {
+                      <option [value]="version.version" [selected]="version.version === comparedVersion()">{{ versionLabel(version) }}</option>
+                    }
+                  }
+                </select>
+              </label>
+            </div>
+          }
+        </div>
+        @if (selected(); as after) {
+          @if (compared(); as before) {
+            <p class="tally" data-testid="version-tally">{{ versionLabel(after) }} is better in {{ tally().better }} and worse in
+              {{ tally().worse }} figures than {{ versionLabel(before) }}.</p>
+          }
+          <table class="figures" data-testid="version-comparison">
+            <thead>
+              <tr>
+                <th scope="col">Figure</th>
+                @if (compared(); as before) { <th scope="col" class="number">{{ versionLabel(before) }}</th> }
+                <th scope="col" class="number">{{ versionLabel(after) }}</th>
+                @if (compared()) { <th scope="col">Direction</th> }
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="basis">
+                <th scope="row">Decisions</th>
+                @if (compared(); as before) { <td class="number">{{ before.decisions }}</td> }
+                <td class="number">{{ after.decisions }}</td>
+                @if (compared()) { <td></td> }
+              </tr>
+              @for (row of rows(); track row.definition.id) {
+                <tr>
+                  <th scope="row"><span class="code">{{ row.definition.code }}</span> {{ row.definition.label }}
+                    <span class="unit">{{ row.definition.unit }}</span></th>
+                  @if (compared()) { <td class="number">{{ format(row.definition, row.before) }}</td> }
+                  <td class="number">{{ format(row.definition, row.after) }}</td>
+                  @if (compared()) {
+                    <td>
+                      @if (row.direction; as direction) {
+                        <app-status-indicator [label]="direction === 'same' ? 'Same' : direction === 'better' ? 'Better' : 'Worse'"
+                          [tone]="directionTones[direction]" [compact]="true" />
+                      } @else { <span class="muted">–</span> }
+                    </td>
+                  }
+                </tr>
+              }
+            </tbody>
+          </table>
+        } @else {
+          <p class="empty">No decision names a version of this team yet. Figures appear once team members decide under a published version.</p>
+        }
+      </section>
+
+      <aside class="assessment" aria-labelledby="assessment-heading">
+        <h2 id="assessment-heading">Organisation assessment</h2>
+        @if (latest(); as assessment) {
+          <div class="assessment-status">
+            <app-status-indicator [label]="statusLabels[assessment.status]" [tone]="assessmentTones[assessment.status]" />
+            <span class="muted">{{ assessment.month }}</span>
+          </div>
+          <p>{{ assessment.statusReason }}</p>
+          <ul class="assessment-figures">
+            @for (figure of assessment.figures; track figure.figure) {
+              <li>
+                <span>{{ figure.label }}</span>
+                <span class="number"><strong>{{ plain(figure.value) }}</strong>
+                  @if (figure.previousValue !== null) {
+                    <span class="muted"> vs {{ plain(figure.previousValue) }}</span>
+                  }
+                </span>
+              </li>
+            }
+          </ul>
+          <p class="recommendation"><span class="studio-label">Recommendation</span>{{ assessment.recommendation }}</p>
+          @if (assessment.changes; as changes) {
+            <section class="month-changes" aria-labelledby="month-changes-heading" data-testid="month-changes">
+              <h3 id="month-changes-heading">Changes this month</h3>
+              @if (changes.total) {
+                <ul class="assessment-figures">
+                  @for (kind of changes.kinds; track kind.id) {
+                    <li><span>{{ capitalize(kind.label) }}</span><span class="number"><strong>{{ kind.count }}</strong></span></li>
+                  }
+                </ul>
+                <p class="muted">Outcomes: {{ outcomesLine(changes) }}</p>
+              } @else {
+                <p class="muted">No watched change in this team's area this month.</p>
+              }
+              @if (changes.openReverts.length) {
+                <ul class="open-reverts">
+                  @for (revert of changes.openReverts; track revert.decisionId) {
+                    <li><a [href]="'#/decisions/' + revert.decisionId">{{ revert.question }}</a>
+                      <span class="muted"> · waits for the {{ revert.addresseeKind === 'owner' ? 'owner' : 'team top' }}</span></li>
+                  }
+                </ul>
+              } @else {
+                <p class="muted">No open revert proposal.</p>
+              }
+              <p><span class="studio-label">Notes</span> {{ changes.notes.summary }}</p>
+            </section>
+          }
+          @if (evaluation()!.assessments.length > 1) {
+            <p class="muted">{{ evaluation()!.assessments.length - 1 }} earlier assessments in the archive.</p>
+          }
+        } @else {
+          <p class="muted">No monthly assessment yet. Add the Organisation department to this team; it writes one after each month closes.</p>
+        }
+      </aside>
+
+      @if (selected()) {
+        <section class="weekly" aria-labelledby="weekly-heading">
+          <div class="section-head">
+            <h2 id="weekly-heading">By week</h2>
+            <label>Figure
+              <select (change)="seriesFigure.set($any($event.target).value)">
+                @for (definition of data.definitions; track definition.id) {
+                  <option [value]="definition.id" [selected]="definition.id === seriesFigure()">{{ definition.code }} {{ definition.label }}</option>
+                }
+              </select>
+            </label>
+          </div>
+          <table class="figures">
+            <thead>
+              <tr>
+                <th scope="col">Week of</th>
+                @if (compared(); as before) { <th scope="col" class="number">{{ versionLabel(before) }}</th> }
+                @if (selected(); as after) { <th scope="col" class="number">{{ versionLabel(after) }}</th> }
+              </tr>
+            </thead>
+            <tbody>
+              @for (row of weeks(); track row.week) {
+                <tr>
+                  <th scope="row">{{ row.week }}</th>
+                  @for (point of row.values; track $index) {
+                    <td class="number">{{ point ? format(seriesDefinition(), point.value) : '' }}</td>
+                  }
+                </tr>
+              } @empty {
+                <tr><td [attr.colspan]="compared() ? 3 : 2" class="muted">No weekly points for these versions.</td></tr>
+              }
+            </tbody>
+          </table>
+        </section>
+      }
+
+      @if (data.sameTemplate.length > 1) {
+        <section class="projects" aria-labelledby="projects-heading">
+          <h2 id="projects-heading">Project against project</h2>
+          <p class="muted">Teams placed from {{ data.templateName }}, each with its current version.</p>
+          <table class="figures" data-testid="project-comparison">
+            <thead>
+              <tr>
+                <th scope="col">Team</th>
+                <th scope="col" class="number">Decisions</th>
+                @for (definition of summary(); track definition.id) {
+                  <th scope="col" class="number" [title]="definition.label + ' (' + definition.unit + ')'">{{ definition.code }}</th>
+                }
+              </tr>
+            </thead>
+            <tbody>
+              @for (place of data.sameTemplate; track place.teamId) {
+                <tr [class.self]="place.self">
+                  <th scope="row">
+                    @if (place.self) { {{ place.name }} } @else {
+                      <button type="button" class="btn btn--ghost link" (click)="openEvaluation.emit(place.projectId)">{{ place.name }}</button>
+                    }
+                    <span class="unit">{{ place.versionNumber ? 'version ' + place.versionNumber : 'no version' }} · template v{{ place.templateVersion }}</span>
+                  </th>
+                  <td class="number">{{ place.decisions }}</td>
+                  @for (definition of summary(); track definition.id) {
+                    <td class="number">{{ cell(place.figures, definition) }}</td>
+                  }
+                </tr>
+              }
+            </tbody>
+          </table>
+        </section>
+      }
+    </div>
+  }
+</main>

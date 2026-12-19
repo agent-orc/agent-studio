@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-taskboard.local/schemas/wiki-document-companion.schema.json",
+  "schemaVersion": "wiki-document-companion/v1",
+  "title": "Dossiers and documentation guide",
+  "kind": "guide",
+  "owner": "documentation-editor",
+  "contributors": [
+    "product-manager"
+  ],
+  "source": {
+    "path": "docs/areas/dossiers-and-documentation/guide.md",
+    "type": "markdown",
+    "fingerprint": {
+      "algorithm": "sha256",
+      "hash": "8c335992647da4d96753ced7fc485e495d5ac32ff07fe5e2df7dfce6415df51b",
+      "sizeBytes": 14603,
+      "lineCount": 170,
+      "capturedAt": "2026-12-08T18:05:54.0000000Z"
+    }
+  }
+}

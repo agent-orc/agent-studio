@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTheme } from '../helpers/theme';
+import { openAreaView } from '../helpers/studio-nav';
 
 // AGT-3412: the readiness report the server computes about itself, as the first
 // section of the Environment view, in both themes. The lines use the server's
@@ -97,7 +98,7 @@ test('the environment view lists each readiness check with state, meaning and re
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
   await setTheme(page, 'light');
-  await page.getByTestId('studio-titlebar-environment').click();
+  await openAreaView(page, 'operations', 'environment');
   const panel = page.getByTestId('server-readiness');
   await expect(panel).toBeVisible();
   await expect(panel.locator('h2')).toContainText('3 failing · 3 need attention · checked 12:04 UTC');

@@ -1,3 +1,4 @@
+using AgentStudio.Reports;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -28,7 +29,7 @@ namespace AgentStudio.Analysis;
 ///   editable without recompiling the backend.</description></item>
 ///   <item><description><see cref="TryParseAgentResponse"/> extracts the
 ///   structured JSON sidecar from an agent's free-form Markdown reply with
-///   explicit <see cref="AnalysisReportParseStatus"/> fallbacks. A failed
+///   explicit <see cref="ReportParseStatus"/> fallbacks. A failed
 ///   parse never hides the Markdown body.</description></item>
 /// </list>
 /// <para>
@@ -97,7 +98,7 @@ public sealed class RoadmapAlignmentReviewService
         string project,
         string projectRoot,
         string repoRoot,
-        AnalysisReportStore? reportStore = null,
+        ReportStore<AnalysisReport>? reportStore = null,
         string? workspaceRoot = null,
         DateTime? now = null)
     {
@@ -175,15 +176,15 @@ public sealed class RoadmapAlignmentReviewService
     /// <see cref="AnalysisReport.ParseError"/> when validation failed.
     /// </summary>
     /// <remarks>
-    /// Three states are explicit and mirror <see cref="AnalysisReportParseStatus"/>:
+    /// Three states are explicit and mirror <see cref="ReportParseStatus"/>:
     /// <list type="bullet">
-    ///   <item><description><see cref="AnalysisReportParseStatus.Structured"/>
+    ///   <item><description><see cref="ReportParseStatus.Structured"/>
     ///   - a fenced ```json block was found and validated; typed fields are
     ///   populated.</description></item>
-    ///   <item><description><see cref="AnalysisReportParseStatus.Unstructured"/>
+    ///   <item><description><see cref="ReportParseStatus.Unstructured"/>
     ///   - no fenced JSON block was present. The Markdown body is the only
-    ///   artifact; severity defaults to <see cref="AnalysisReportSeverity.Info"/>.</description></item>
-    ///   <item><description><see cref="AnalysisReportParseStatus.MalformedJson"/>
+    ///   artifact; severity defaults to <see cref="ReportSeverity.Info"/>.</description></item>
+    ///   <item><description><see cref="ReportParseStatus.MalformedJson"/>
     ///   - a fenced JSON block was present but failed to parse or validate. The
     ///   parser error is carried back so a reviewer can fix the sidecar without
     ///   re-running the analysis.</description></item>
@@ -194,8 +195,8 @@ public sealed class RoadmapAlignmentReviewService
         if (string.IsNullOrWhiteSpace(rawText))
         {
             return new RoadmapAlignmentParseResult(
-                Status: AnalysisReportParseStatus.Unstructured,
-                Severity: AnalysisReportSeverity.Info,
+                Status: ReportParseStatus.Unstructured,
+                Severity: ReportSeverity.Info,
                 Summary: "Agent reply was empty; no structured analysis available.",
                 Findings: null,
                 FollowUps: null,
@@ -207,8 +208,8 @@ public sealed class RoadmapAlignmentReviewService
         if (!match.Success)
         {
             return new RoadmapAlignmentParseResult(
-                Status: AnalysisReportParseStatus.Unstructured,
-                Severity: AnalysisReportSeverity.Info,
+                Status: ReportParseStatus.Unstructured,
+                Severity: ReportSeverity.Info,
                 Summary: ExtractFirstHeadingOrLine(rawText)
                     ?? "Agent reply contained no structured JSON sidecar.",
                 Findings: null,
@@ -238,7 +239,7 @@ public sealed class RoadmapAlignmentReviewService
             var findings = (dto.Findings ?? Array.Empty<RoadmapAlignmentFindingDto>())
                 .Select(f => new AnalysisReportFinding(
                     Topic: string.IsNullOrWhiteSpace(f.Topic) ? "drift" : f.Topic.Trim(),
-                    Severity: ParseSeverity(f.Severity) ?? AnalysisReportSeverity.Info,
+                    Severity: ParseSeverity(f.Severity) ?? ReportSeverity.Info,
                     Message: (f.Message ?? string.Empty).Trim(),
                     EvidenceRefs: f.EvidenceRefs))
                 .Where(f => !string.IsNullOrWhiteSpace(f.Message))
@@ -248,14 +249,14 @@ public sealed class RoadmapAlignmentReviewService
                 .Select(s => new AnalysisReportFollowUpTaskSuggestion(
                     Title: (s.Title ?? string.Empty).Trim(),
                     Summary: (s.Summary ?? string.Empty).Trim(),
-                    Priority: ParseFollowUpPriority(s.Priority) ?? AnalysisReportFollowUpPriority.Normal,
+                    Priority: ParseFollowUpPriority(s.Priority) ?? ReportFollowUpPriority.Normal,
                     RelatedTopic: ParseRelatedTopic(s.RelatedTopic),
                     TargetState: NormaliseTargetState(s.TargetState)))
                 .Where(s => !string.IsNullOrWhiteSpace(s.Title))
                 .ToArray();
 
             return new RoadmapAlignmentParseResult(
-                Status: AnalysisReportParseStatus.Structured,
+                Status: ReportParseStatus.Structured,
                 Severity: severity,
                 Summary: dto.Verdict.Trim(),
                 Findings: findings,
@@ -283,8 +284,8 @@ public sealed class RoadmapAlignmentReviewService
         RoadmapAlignmentParseResult parse,
         string reportId,
         DateTime createdAt,
-        AnalysisReportProducerKind producerKind = AnalysisReportProducerKind.Manual,
-        AnalysisReportTrigger trigger = AnalysisReportTrigger.Manual,
+        ReportProducerKind producerKind = ReportProducerKind.Manual,
+        ReportTrigger trigger = ReportTrigger.Manual,
         string? participantId = null,
         string? agent = null)
     {
@@ -297,7 +298,7 @@ public sealed class RoadmapAlignmentReviewService
             ReportId: reportId,
             CreatedAt: createdAt,
             Scope: new AnalysisReportScope(AnalysisReportScopeKind.Project, Project: scope.Project),
-            Producer: new AnalysisReportProducer(producerKind, ParticipantId: participantId, Agent: agent),
+            Producer: new ReportProducer(producerKind, ParticipantId: participantId, Agent: agent),
             Trigger: trigger,
             Topic: Topic,
             Summary: parse.Summary,
@@ -425,7 +426,7 @@ public sealed class RoadmapAlignmentReviewService
     }
 
     private static IReadOnlyList<AnalysisReportPointer> LookupRecentReports(
-        AnalysisReportStore? store, string? workspaceRoot, string project)
+        ReportStore<AnalysisReport>? store, string? workspaceRoot, string project)
     {
         if (store is null || string.IsNullOrWhiteSpace(workspaceRoot)) return Array.Empty<AnalysisReportPointer>();
 
@@ -531,15 +532,15 @@ public sealed class RoadmapAlignmentReviewService
     {
         var tags = new List<string> { "roadmap-alignment", "are-we-on-track" };
         if (!scope.QueueIsClean) tags.Add("queue-dirty");
-        if (parse.Status == AnalysisReportParseStatus.Unstructured) tags.Add("unstructured");
-        if (parse.Status == AnalysisReportParseStatus.MalformedJson) tags.Add("malformed-json");
+        if (parse.Status == ReportParseStatus.Unstructured) tags.Add("unstructured");
+        if (parse.Status == ReportParseStatus.MalformedJson) tags.Add("malformed-json");
         return tags;
     }
 
     private static RoadmapAlignmentParseResult Malformed(string error, string rawText)
         => new(
-            Status: AnalysisReportParseStatus.MalformedJson,
-            Severity: AnalysisReportSeverity.Info,
+            Status: ReportParseStatus.MalformedJson,
+            Severity: ReportSeverity.Info,
             Summary: ExtractFirstHeadingOrLine(rawText)
                 ?? "Agent reply contained an unparseable JSON sidecar; Markdown body remains the durable artifact.",
             Findings: null,
@@ -563,16 +564,16 @@ public sealed class RoadmapAlignmentReviewService
         return null;
     }
 
-    private static AnalysisReportSeverity? ParseSeverity(string? raw)
+    private static ReportSeverity? ParseSeverity(string? raw)
     {
-        if (string.IsNullOrWhiteSpace(raw)) return AnalysisReportSeverity.Info;
-        return Enum.TryParse<AnalysisReportSeverity>(raw.Trim(), ignoreCase: true, out var v) ? v : null;
+        if (string.IsNullOrWhiteSpace(raw)) return ReportSeverity.Info;
+        return Enum.TryParse<ReportSeverity>(raw.Trim(), ignoreCase: true, out var v) ? v : null;
     }
 
-    private static AnalysisReportFollowUpPriority? ParseFollowUpPriority(string? raw)
+    private static ReportFollowUpPriority? ParseFollowUpPriority(string? raw)
     {
-        if (string.IsNullOrWhiteSpace(raw)) return AnalysisReportFollowUpPriority.Normal;
-        return Enum.TryParse<AnalysisReportFollowUpPriority>(raw.Trim(), ignoreCase: true, out var v) ? v : null;
+        if (string.IsNullOrWhiteSpace(raw)) return ReportFollowUpPriority.Normal;
+        return Enum.TryParse<ReportFollowUpPriority>(raw.Trim(), ignoreCase: true, out var v) ? v : null;
     }
 
     private static AnalysisReportFollowUpRelatedTopic? ParseRelatedTopic(string? raw)
@@ -589,7 +590,7 @@ public sealed class RoadmapAlignmentReviewService
         // coerced to 1-preparation regardless. The user can always promote a
         // suggestion to 2-ready through the existing task-creation entry point.
         _ = raw;
-        return AnalysisReportFollowUpTargetStates.OnePreparation;
+        return TaskStates.Preparation;
     }
 
     /// <summary>One queued / in-flight job entry. Title is the user-readable
@@ -655,8 +656,8 @@ public sealed class RoadmapAlignmentReviewScope
 /// Carries the parse status the report should record together with the typed
 /// fields the JSON sidecar described.</summary>
 public sealed record RoadmapAlignmentParseResult(
-    AnalysisReportParseStatus Status,
-    AnalysisReportSeverity Severity,
+    ReportParseStatus Status,
+    ReportSeverity Severity,
     string Summary,
     IReadOnlyList<AnalysisReportFinding>? Findings,
     IReadOnlyList<AnalysisReportFollowUpTaskSuggestion>? FollowUps,

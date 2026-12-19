@@ -2,6 +2,7 @@ import { expect, test, type Page, type Route, type TestInfo } from '@playwright/
 import { mkdirSync } from 'node:fs';
 import * as path from 'node:path';
 import { setTheme } from '../helpers/theme';
+import { installStreamedTurnBridge } from '../helpers/streamed-chat-turns';
 
 /**
  * AGT-2725: opening a Dossier owns its own orchestrator session, scoped to
@@ -147,6 +148,7 @@ async function installRoutes(
     }
     return json(route, []);
   });
+  await installStreamedTurnBridge(page);
 }
 
 async function captureWorkspace(page: Page, testInfo: TestInfo, name: string): Promise<void> {

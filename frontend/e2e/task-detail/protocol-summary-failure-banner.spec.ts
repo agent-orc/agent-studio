@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { api, BACKEND } from '../helpers/api';
 import { createJob } from '../helpers/jobs';
+import { openPane } from '../helpers/task-panes';
 
 interface WatchPathEntry { path: string; name: string }
 
@@ -49,6 +50,7 @@ test.describe('Protocol pane — summary failure banner', () => {
       // F38 removed the redundant header badge — the failure state is
       // surfaced by the inline banner inside the Protocol tab body, and
       // the Protocol tab itself stays enabled in the `failed` state.
+      await openPane(page, 'result');
       const protocolTab = page.getByTestId('inspector-tab-protocol');
       await expect(protocolTab).toBeVisible({ timeout: 15_000 });
       await expect(protocolTab).toBeEnabled();

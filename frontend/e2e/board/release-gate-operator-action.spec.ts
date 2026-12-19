@@ -2,6 +2,9 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import * as path from 'node:path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
+import { openBoardFilters } from '../helpers/studio-nav';
+import { openPane } from '../helpers/task-panes';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * AGT-2709 — the operator affordance for the release gate.
@@ -141,6 +144,7 @@ async function installRoutes(page: Page): Promise<Harness> {
   const releaseWrites: { jobId: string; released: boolean }[] = [];
 
   await page.route('**/api/**', route => json(route, []));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/auth/status', route => json(route, {
     profile: 'local', bootstrapRequired: false, authenticated: true, user: null,
   }));
@@ -213,7 +217,6 @@ async function installRoutes(page: Page): Promise<Harness> {
 async function openBoard(page: Page): Promise<void> {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.addInitScript(() => {
-    localStorage.setItem('atp.flag.vsCodeLayout', '1');
     localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
       v: 1,
       tabs: [{ kind: 'board', projectName: '__all__' }],
@@ -232,6 +235,8 @@ async function openDetail(page: Page, jobId: string): Promise<void> {
     { waitUntil: 'domcontentloaded' },
   );
   await dismissDevErrorDialog(page);
+  // AGT-5021: the references sit in the Relations pane.
+  await openPane(page, 'relations');
   await expect(page.getByTestId('references-section')).toBeVisible({ timeout: 15_000 });
 }
 
@@ -292,7 +297,7 @@ test.describe('release gate operator affordance', () => {
     const cards = page.getByTestId('task-card');
     await expect(cards).toHaveCount(2);
 
-    await page.getByTestId('studio-ab-filters').click();
+    await openBoardFilters(page);
     const toggle = page.getByTestId('kanban-filter-waiting-for-release');
     await expect(toggle).toBeVisible();
     await toggle.locator('input[type="checkbox"]').check();

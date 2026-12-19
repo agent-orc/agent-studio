@@ -83,6 +83,8 @@ export function providerAuthTone(state: ProviderAuthDisplayState): StatusTone {
 
 export function providerLoginStateLabel(badge: ProviderAuthBadge): string {
   if (badge.state === 'limited') return 'rate limited';
+  if (badge.state === 'unavailable' && badge.signal === 'sign-in-expired') return 'sign-in expired';
+  if (badge.state === 'unavailable' && badge.signal === 'interactive-sign-in-unsupported') return 'long-lived token required';
   if (badge.state === 'unavailable' && badge.healthOutcome === 'credential_invalid') return 'expired';
   if (badge.state === 'unavailable' && badge.signal === 'signed-out') return 'missing';
   return badge.state;

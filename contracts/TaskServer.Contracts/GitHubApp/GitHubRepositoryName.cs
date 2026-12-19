@@ -10,6 +10,12 @@ public sealed record GitHubRepositoryName(string Owner, string Name)
 
     public string CloneUrl => $"https://{Host}/{Owner}/{Name}.git";
 
+    public string AppCloneUrl => $"https://{Canonical}.git";
+
+    public static bool MatchesAppCloneUrl(string? registered, string? observed)
+        => TryParse(registered) is { } repository
+            && string.Equals(repository.AppCloneUrl, observed?.Trim(), StringComparison.Ordinal);
+
     /// <summary>Null for a local path, another host, or anything that is not exactly owner and name.</summary>
     public static GitHubRepositoryName? TryParse(string? repositoryUrl)
     {

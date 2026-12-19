@@ -17,6 +17,32 @@ namespace AgentStudio.Tests;
 public sealed class ProjectBasicsEndpointsTests
 {
     [Fact]
+    public async Task PutAutoPushStrategy_defaults_an_omitted_strategy_and_rejects_null()
+    {
+        var root = TempPath("auto-push-default");
+        Directory.CreateDirectory(root);
+        try
+        {
+            await using var factory = BuildFactory(root);
+            using var client = factory.CreateClient();
+            client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+            var project = await CreateProject(client, "Auto Push Project", "APP");
+            var path = $"/api/projects/{Uri.EscapeDataString(project.DisplayName)}/auto-push-strategy";
+            var settings = factory.Services.GetRequiredService<ProjectSettingsService>();
+            settings.SetAutoPushStrategy(project.DisplayName, AutoPushStrategies.Never);
+
+            using var refused = await client.PutAsJsonAsync(path, new { strategy = (string?)null });
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+            Assert.Equal(AutoPushStrategies.Never, settings.Get(project.DisplayName).AutoPushStrategy);
+
+            using var accepted = await client.PutAsJsonAsync(path, new { });
+            Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+            Assert.Equal(AutoPushStrategies.AlwaysImmediate, settings.Get(project.DisplayName).AutoPushStrategy);
+        }
+        finally { DeleteBestEffort(root); }
+    }
+
+    [Fact]
     public async Task PutPipelineStep_keeps_the_route_and_writes_a_consumer_override()
     {
         var root = TempPath("pipeline-step-consumer-override");

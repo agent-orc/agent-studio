@@ -91,32 +91,45 @@ describe('RemoteHostsService', () => {
     expect(svc.hosts().length).toBeGreaterThan(0);
   });
 
-  it('refreshes an already loaded registry without replacing its visible entries', () => {
+  it('refreshes without replacing an already visible registry with a seed', () => {
     svc.ensureLoaded();
-    svc.addProvisionedHost('Runner Berlin 02', 'ssh://runner@berlin.example');
+    const previousIds = svc.hosts().map(host => host.id);
 
     svc.refresh();
 
-    expect(svc.hosts().some((host) => host.id === 'runner-berlin-02')).toBe(true);
-  });
-
-  it('adds a wizard-completed host as an idle remote runner', () => {
-    svc.ensureLoaded();
-    svc.addProvisionedHost('Runner Berlin 02', 'ssh://runner@berlin.example');
-
-    const host = svc.hosts().find((item) => item.id === 'runner-berlin-02');
-    expect(host).toMatchObject({
-      name: 'Runner Berlin 02',
-      address: 'ssh://runner@berlin.example',
-      clientId: 'runner-berlin-02',
-      role: 'remote',
-      status: 'idle',
-    });
+    expect(svc.hosts().map(host => host.id)).toEqual(previousIds);
   });
 
 });
 
 describe('RemoteHostsService client registry hydration', () => {
+  it('displays a standalone coding role only after a registered instance reports', () => {
+    TestBed.configureTestingModule({
+      providers: [RemoteHostsService, provideHttpClient(), provideHttpClientTesting()],
+    });
+    TestBed.inject(AuthSessionState).status.set({
+      profile: 'networked', standaloneTaskServer: true, authenticated: true, bootstrapRequired: false,
+    });
+    const http = TestBed.inject(HttpTestingController);
+    const service = TestBed.inject(RemoteHostsService);
+    const coding = {
+      runnerId: 'physical-a-coding', name: 'Coding', hostId: 'physical-a',
+      instanceId: 'coding-instance', lastSeenAt: new Date().toISOString(),
+      hostAdmission: { admissionState: 'open' }, capabilities: [{ key: 'executor:coding', isFresh: true,
+        healthState: 'healthy', advertisedStatus: 'ready' }],
+    };
+    service.reload();
+    http.expectNone('/api/clients');
+    http.expectOne('/api/v1/management/remote-hosts').flush([{ ...coding, instanceId: null }]);
+    expect(service.hosts().some(host => host.id === coding.runnerId)).toBe(false);
+
+    service.refresh();
+    http.expectOne('/api/v1/management/remote-hosts').flush([coding]);
+    expect(service.hosts().find(host => host.id === coding.runnerId)).toMatchObject({
+      status: 'online', serviceRole: 'coding', runnerInstanceId: coding.instanceId,
+    });
+  });
+
   it('uses capability hosts and ignores legacy client machines in the networked profile', () => {
     TestBed.configureTestingModule({
       providers: [RemoteHostsService, provideHttpClient(), provideHttpClientTesting()],

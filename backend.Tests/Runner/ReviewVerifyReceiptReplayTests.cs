@@ -1,7 +1,7 @@
 extern alias Runner;
 
 using System.Net.Http.Json;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Runner;
 using AgentStudio.TestSupport;
 using Microsoft.AspNetCore.Hosting;

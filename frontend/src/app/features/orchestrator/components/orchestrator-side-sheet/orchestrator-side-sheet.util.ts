@@ -1,5 +1,7 @@
+import { teamHref } from '../../../../core/navigation/studio-route';
 import type { OrchestratorChatTurn } from '../../../../features/orchestrator';
-import type { ChatEvent, ConversationEvent, RawLineRange } from 'coding-agent-chat/core';
+import type { ChatEvent, ConversationEvent, RawLineRange, ToolFamily } from 'coding-agent-chat/core';
+import type { LiveChatTurn, LiveChatTurnStep } from '../../state/orchestrator-chat-turn-stream.store';
 import { adaptChatTurnMetadata, chatMetadataLibraryEnabled } from '../../chat-turn-metadata.adapter';
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 
@@ -65,7 +67,7 @@ export type OptimisticOrchestratorChatTurn = OrchestratorChatTurn & {
  * and every Markdown host run again; Studio's task-reference hydrator then has
  * to replace the same AGT-* text with the same microcards, which is visible as
  * selective pill flicker. Compare the complete persisted turn contract so a
- * real text, metadata, token, error, or attachment change still propagates.
+ * real text, metadata, token, error, attachment or decision change still propagates.
  */
 export function sameOrchestratorChatTurns(
   previous: readonly OrchestratorChatTurn[],
@@ -84,7 +86,10 @@ export function sameOrchestratorChatTurns(
       && sameContextReceipt(left.contextReceipt, right.contextReceipt)
       && sameTokenUsage(left.tokenUsage, right.tokenUsage)
       && JSON.stringify(left.metadata ?? null) === JSON.stringify(right.metadata ?? null)
-      && sameAttachments(left.attachments, right.attachments);
+      && sameAttachments(left.attachments, right.attachments)
+      && JSON.stringify(left.proposals ?? null) === JSON.stringify(right.proposals ?? null)
+      && JSON.stringify(left.decisions ?? null) === JSON.stringify(right.decisions ?? null)
+      && JSON.stringify(left.noted ?? null) === JSON.stringify(right.noted ?? null);
   });
 }
 
@@ -142,6 +147,9 @@ function sameAttachments(
  * event stream, so this adapter suppresses that overlap, resolves both local
  * and persisted attachment URLs, and translates the legacy inline event-card
  * contract into the closest semantic `ConversationEvent` kind.
+ *
+ * Streamed turns (CH-3) add their step rows, the answer text while it
+ * streams, and a Stopped marker; see {@link placeLiveTurns}.
  */
 export function buildOrchestratorConversationEvents(
   serverTurns: readonly OrchestratorChatTurn[],
@@ -150,6 +158,7 @@ export function buildOrchestratorConversationEvents(
   projectName: string | null,
   source: string,
   metadataEnabled = true,
+  liveTurns: readonly LiveChatTurn[] = [],
 ): ConversationEvent[] {
   const persisted = suppressLocalDuplicates(serverTurns, localTurns);
   const turns: readonly OptimisticOrchestratorChatTurn[] = [...persisted, ...localTurns];
@@ -166,9 +175,17 @@ export function buildOrchestratorConversationEvents(
     }));
     const attachments = localAttachments.length > 0 ? localAttachments : persistedAttachments;
     const error = turn.errorMessage?.trim();
-    const body = error
+    const text = error
       ? `${turn.text ? `${turn.text}\n\n` : ''}**Error:** ${error}`
       : turn.text;
+    const noted = turn.noted;
+    const body = noted?.noteIds.length ? [
+      text,
+      `**Noted** · [Open notes](${teamHref({
+        kind: 'team', teamMemberId: noted.instanceId, workspaceId: noted.workspaceId, memberSection: 'notes',
+      })})`,
+      noted.noteIds.map(id => `- \`${id}\``).join('\n'),
+    ].filter(Boolean).join('\n\n') : text;
     const libraryMetadata = metadataEnabled && chatMetadataLibraryEnabled()
       ? adaptChatTurnMetadata(turn.metadata) : null;
 
@@ -217,10 +234,134 @@ export function buildOrchestratorConversationEvents(
     });
   });
 
-  return projected
+  // A turn that ended without a stored reply has no anchor; its rows sort by time.
+  liveTurns
+    .filter(turn => turn.status !== 'running' && !turn.replyTurnId)
+    .flatMap(turn => liveTurnEvents(turn, source))
+    .forEach((event, index) => projected.push({ inputIndex: turns.length + inlineEvents.length + index, event }));
+
+  const ordered = projected
     .sort((left, right) => compareTimestamp(left.event.timestamp, right.event.timestamp)
       || left.inputIndex - right.inputIndex)
     .map(item => item.event);
+  return placeLiveTurns(ordered, liveTurns, source);
+}
+
+/**
+ * Local turns once a streamed turn ended and the history was read again. The
+ * stored transcript now holds the exchange, so they go; a turn that failed
+ * without a stored reply keeps the question with its error instead.
+ */
+export function settleLocalTurns(
+  turn: LiveChatTurn,
+  localTurns: readonly OptimisticOrchestratorChatTurn[],
+): OptimisticOrchestratorChatTurn[] {
+  if (turn.status !== 'failed' || turn.replyTurnId) return [];
+  const message = turn.error?.trim() || 'The chat turn failed.';
+  return localTurns.map(local => local.role === 'user' && !local.errorMessage
+    ? { ...local, pending: false, errorMessage: message } : local);
+}
+
+/**
+ * Place the rows of streamed turns by structure rather than by clock, so a
+ * browser clock that differs from the server's cannot move a step above the
+ * question. Once the stored reply is in the transcript, the turn's steps go
+ * right before it and its Stopped marker right after it, and the streamed
+ * text gives way to the stored reply. Until then (the turn is running, or the
+ * history has not been read again yet) the rows follow the newest message.
+ */
+function placeLiveTurns(
+  ordered: readonly ConversationEvent[],
+  liveTurns: readonly LiveChatTurn[],
+  source: string,
+): ConversationEvent[] {
+  let events = [...ordered];
+  const tail: ConversationEvent[] = [];
+  for (const turn of liveTurns) {
+    if (turn.status !== 'running' && !turn.replyTurnId) continue;
+    const replyIndex = turn.replyTurnId ? events.findIndex(event => event.id === turn.replyTurnId) : -1;
+    if (replyIndex < 0) {
+      tail.push(...liveTurnEvents(turn, source));
+      continue;
+    }
+    let after = replyIndex + 1;
+    while (after < events.length && events[after].id.startsWith(`${turn.replyTurnId}:attachment:`)) after++;
+    events = [
+      ...events.slice(0, replyIndex),
+      ...turn.steps.map(step => liveStepEvent(turn, step, source)),
+      ...events.slice(replyIndex, after),
+      ...(turn.status === 'stopped' ? [stoppedMarker(turn, source)] : []),
+      ...events.slice(after),
+    ];
+  }
+  return [...events, ...tail];
+}
+
+function liveTurnEvents(turn: LiveChatTurn, source: string): ConversationEvent[] {
+  const text = liveTurnText(turn);
+  return [
+    ...turn.steps.map(step => liveStepEvent(turn, step, source)),
+    ...(text ? [{
+      id: `live:${turn.turnId}:reply`,
+      kind: 'message.orchestrator' as const,
+      timestamp: turn.textAt ?? turn.acceptedAt,
+      rawRange: { source, start: turn.lastSeq, end: turn.lastSeq },
+      body: text,
+      actor: 'Orchestrator',
+      pending: turn.status === 'running',
+    }] : []),
+    ...(turn.status === 'stopped' ? [stoppedMarker(turn, source)] : []),
+  ];
+}
+
+function liveStepEvent(turn: LiveChatTurn, step: LiveChatTurnStep, source: string): ConversationEvent {
+  const family = stepFamily(step.kind);
+  const durationMs = step.finishedAt ? Date.parse(step.finishedAt) - Date.parse(step.startedAt) : 0;
+  return {
+    id: `live:${turn.turnId}:step:${step.stepId}`,
+    kind: 'toolBurst',
+    timestamp: step.startedAt,
+    rawRange: { source, start: step.seq, end: step.seq },
+    status: step.status,
+    count: 1,
+    families: { [family]: 1 },
+    failures: step.status === 'failed' ? 1 : 0,
+    durationMs: Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 0,
+    samples: { [family]: step.label },
+    collapsedByDefault: true,
+  };
+}
+
+function stoppedMarker(turn: LiveChatTurn, source: string): ConversationEvent {
+  return {
+    id: `live:${turn.turnId}:stopped`,
+    kind: 'system.status',
+    timestamp: turn.endedAt ?? turn.acceptedAt,
+    rawRange: { source, start: turn.lastSeq, end: turn.lastSeq },
+    category: 'turn-stopped',
+    label: 'Stopped',
+    explanation: liveTurnText(turn)
+      ? 'You stopped this turn. The answer above is what the model wrote before the stop.'
+      : 'You stopped this turn before the model answered.',
+  };
+}
+
+/** The answer text seen so far, joined the way the backend joins a partial answer. */
+function liveTurnText(turn: LiveChatTurn): string {
+  return [...turn.messages, turn.draft].filter(text => text.length > 0).join('\n');
+}
+
+/** CH-1 step kinds (`CodexItemKinds`) to the library's tool families. */
+function stepFamily(kind: string): ToolFamily {
+  switch (kind) {
+    case 'command': return 'command';
+    case 'read': return 'read';
+    case 'search':
+    case 'web_search': return 'search';
+    case 'file_change': return 'edit';
+    case 'plan': return 'todo';
+    default: return 'other';
+  }
 }
 
 function projectInlineEvent(event: ChatEvent, rawRange: RawLineRange): ConversationEvent {

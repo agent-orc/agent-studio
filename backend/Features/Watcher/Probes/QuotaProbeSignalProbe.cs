@@ -106,7 +106,7 @@ public sealed class QuotaProbeSignalProbe : IWatcherSignalProbe
         }
         catch (Exception ex)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(ex, "QuotaProbeSignalProbe: unreadable prior drift-baseline state, starting fresh");
+            AgentStudio.Shared.SilentCatch.Note(ex, "QuotaProbeSignalProbe: unreadable prior drift-baseline state, starting fresh");
             return new(StringComparer.OrdinalIgnoreCase);
         }
     }
@@ -123,7 +123,7 @@ public sealed class QuotaProbeSignalProbe : IWatcherSignalProbe
         }
         catch (Exception ex)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(ex, "QuotaProbeSignalProbe: best-effort drift-baseline persist failed");
+            AgentStudio.Shared.SilentCatch.Note(ex, "QuotaProbeSignalProbe: best-effort drift-baseline persist failed");
         }
     }
 }

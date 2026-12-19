@@ -1,3 +1,5 @@
+using AgentStudio.TaskServer.Contracts;
+
 namespace AgentRunner;
 
 /// <summary>
@@ -10,6 +12,9 @@ namespace AgentRunner;
 /// </summary>
 public sealed class LeaseHeartbeat
 {
+    // Longer than any renewal can take; HttpClient ends a call far earlier.
+    private static readonly TimeSpan MaxRenewalDeadline = TimeSpan.FromDays(1);
+
     private readonly TaskServerClient _client;
     private readonly RunnerOptions _options;
     private readonly RunLeaseInfoDto _lease;
@@ -91,14 +96,19 @@ public sealed class LeaseHeartbeat
                         _lease.TaskKey, _lease.LeaseId, _lease.FencingToken, _options.RunnerId, _options.TtlSeconds,
                         _lease.AttemptId, _lease.AuthorityEpoch,
                         $"heartbeat:{_lease.AttemptId}:{Guid.NewGuid():N}",
-                        inventory,
-                        Volatile.Read(ref _startedPromptSha256));
+                        Inventory: inventory,
+                        StartedPromptSha256: Volatile.Read(ref _startedPromptSha256));
                     renewalAttempted = true;
                     using var renewal = CancellationTokenSource.CreateLinkedTokenSource(stopRun.Token, shutdown);
                     if (exactContainerAuthority)
                     {
+                        // AGT-4829: CancelAfter rejects delays beyond about 49 days.
+                        // A far expiry threw here, the catch below took it for a
+                        // transport failure, and the heartbeat retried until the
+                        // stop-before deadline without ever confirming authority.
                         var remaining = stopBefore - _utcNow();
-                        renewal.CancelAfter(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
+                        renewal.CancelAfter(TimeSpan.FromTicks(
+                            Math.Clamp(remaining.Ticks, 0, MaxRenewalDeadline.Ticks)));
                     }
                     resp = await _client.RenewLeaseAsync(req, renewal.Token, exactContainerAuthority);
                     if (_client.UsesDurableTaskServer && inventory is not null)

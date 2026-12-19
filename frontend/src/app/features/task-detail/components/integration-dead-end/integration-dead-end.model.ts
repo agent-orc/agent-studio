@@ -13,6 +13,8 @@ const DEAD_END_TONES: Readonly<Record<string, StatusTone>> = {
   'push-blocked': 'warning',
   'integration-push-blocked': 'warning',
   'delivery-pending': 'info',
+  'runtime-catalog-waiting': 'info',
+  'runtime-catalog-timeout': 'warning',
   'delivery-gate-failed': 'danger',
   'build-gate-failed': 'danger',
   'gate-environment-failure': 'danger',

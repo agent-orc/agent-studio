@@ -8,13 +8,14 @@ import { ConfirmDialogService } from '@studio/ui/services/confirm-dialog.service
 import { UndoController } from '../../../services/undo.service';
 import { confirmTaskDelete } from '../../../services/task-delete-confirm.util';
 import { describeMoveRefusal } from '../../../models/lane-move-guard';
+import { ArchiveAnywayActions } from '../../../services/archive-anyway-actions.service';
 import { TaskDetailPrefetchService } from './task-detail-prefetch.service';
 import { TaskSelectionService } from './task-selection.service';
 import { LanePagerService, LANE_LABELS } from './lane-pager.service';
 import { AcceptanceRefusalStore, acceptanceRefusalOverridable, acceptanceRefusalSentence, contentRefusalOverrideAllowed, serverAcceptanceRefusal } from './acceptance-refusal.model';
 import { AcceptanceRefusalActions } from './acceptance-refusal-actions.service';
 import { AcceptanceReadinessStore } from '../../acceptance-readiness';
-import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
+import { StudioTabStateService } from '../../../core/navigation/studio-tab-state.service';
 import {
   archiveIntegrationVerdict,
   deliveryClaimVerdict,
@@ -63,6 +64,7 @@ export class TriageController {
   private readonly acceptanceReadiness = inject(AcceptanceReadinessStore);
   private readonly studioTabs = inject(StudioTabStateService);
   private readonly refusalActions = inject(AcceptanceRefusalActions);
+  private readonly archiveAnyway = inject(ArchiveAnywayActions);
   readonly moveRefusal = signal<TaskMoveRefusal | null>(null);
 
   /**
@@ -352,7 +354,7 @@ export class TriageController {
           title: guardRefusal ? `Cannot move to ${laneLabelFor(ev.targetState)}` : 'Failed to move task',
           fallbackMessage: 'Failed to move task',
           source: `Task ${info.id}`,
-          refusal: guardRefusal,
+          refusal: this.archiveAnyway.dialogRefusal(info, guardRefusal),
           returnFocusSelector: `[data-action-id="${ev.actionId}"]`,
         });
       },

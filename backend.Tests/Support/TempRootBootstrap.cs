@@ -22,10 +22,9 @@ internal static class TempRootBootstrap
     internal static void RedirectTempRoot()
     {
         TestTempRoot.Redirect();
-        // AGT-3755: a faulted task can finalize before the first host boot
-        // installs this net, and DOTNET_ThrowUnobservedTaskExceptions=1 then
-        // ends the whole test host. Tests that start background work assert
-        // their own leaks with UnobservedTaskExceptionProbe instead.
+        // Observe faulted tasks before the first host boots and between host
+        // lifetimes. Fixtures can detect their own unobserved exceptions with
+        // UnobservedTaskExceptionProbe.
         AgentStudio.Diagnostics.ProcessGlobalTaskSafety.EnsureUnobservedTaskExceptionsAreObserved();
         var removed = LauncherListenerEnvironment.Strip(
             Environment.GetEnvironmentVariables(),

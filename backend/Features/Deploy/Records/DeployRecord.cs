@@ -53,6 +53,9 @@ public record DeployRecordReport
     public string[]? Machines { get; init; }
     public string[]? Components { get; init; }
     public string? Note { get; init; }
+    public string? Project { get; init; }
+    public string? EnvironmentId { get; init; }
+    public string? Responsible { get; init; }
     public DeployRecordRollout? Rollout { get; init; }
 
     internal string? Validate()
@@ -63,8 +66,8 @@ public record DeployRecordReport
         if (!IsSha(ToCommit) || FromCommit is not null && !IsSha(FromCommit))
             return "toCommit and any supplied fromCommit must be full Git commit SHAs.";
         if (EndedAtUtc < StartedAtUtc) return "endedAtUtc precedes startedAtUtc.";
-        if (Outcome is not (null or "succeeded" or "rolled-back" or "stopped-before-switch" or "partial"))
-            return "outcome must be succeeded, rolled-back, stopped-before-switch or partial.";
+        if (Outcome is not (null or "succeeded" or "rolled-back" or "stopped-before-switch" or "partial" or "failed"))
+            return "outcome must be succeeded, rolled-back, stopped-before-switch, partial or failed.";
         if (Rollout is { } rollout && (!(rollout.DurationSeconds >= 0)
                 || rollout.PreflightSeconds < 0 || rollout.DispatchRejections < 0))
             return "Rollout observations need nonnegative durations and counts.";
@@ -131,5 +134,5 @@ public sealed record DeployRecord : DeployRecordReport
     };
 }
 
-public sealed record DeployRecordPage(IReadOnlyList<DeployRecord> Items, int Total, int Offset, int Limit);
+public sealed record DeployRecordPage(IReadOnlyList<DeployRecord> Items, int Total, int Offset, int Limit, string? MissingRecordVersion = null);
 public sealed record DeployRecordImport(int Imported, int Skipped);

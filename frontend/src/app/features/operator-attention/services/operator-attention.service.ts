@@ -3,7 +3,7 @@ import { Injectable, computed, effect, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { groupAttention, isAttentionDecision, type OperatorAttentionItem, type OperatorAttentionResponse } from '../models/operator-attention.model';
 import type { AcceptanceReadinessItem, AcceptanceReadinessReport } from '../../acceptance-readiness';
-import { CredentialInventoryService, type CredentialInventory } from '../../credentials/credential-inventory.service';
+import { credentialNeedsAttention, CredentialInventoryService, type CredentialInventory } from '../../credentials/credential-inventory.service';
 import { isBackupOverview, type BackupOverview } from '../../backups/backup-status.model';
 import { ProjectDocsService } from '../../../services/project-docs.service';
 
@@ -49,7 +49,7 @@ export class OperatorAttentionService {
     ...this._dossiers().filter(item => !item.project || !this._archivedProjects().has(item.project.toLowerCase())),
     ...(this._backup() ? [this._backup()!] : []),
     ...((this._credentials()?.items ?? [])
-      .filter(item => ['expiring', 'missing', 'unexpected'].includes(item.state))
+      .filter(credentialNeedsAttention)
       .map(item => ({
         id: `installation.credential|${item.id}`, type: 'installation.credential', project: null,
         cardKey: null, cards: [], title: item.label,
@@ -163,9 +163,10 @@ export class OperatorAttentionService {
 
   refresh(forceDossiers = false): void {
     if (!this.dossierInFlight && (forceDossiers || Date.now() - this.lastDossierRead >= 30_000)) {
+      const refreshOverview = forceDossiers || (this.readinessActive && this.lastDossierRead > 0);
       this.dossierInFlight = true;
       this.lastDossierRead = Date.now();
-      this.docs.getWorkbenchOverview().subscribe({
+      this.docs.getWorkbenchOverview(null, { refresh: refreshOverview }).subscribe({
         next: overview => {
           this.dossierInFlight = false;
           if (!Array.isArray(overview?.items)) {

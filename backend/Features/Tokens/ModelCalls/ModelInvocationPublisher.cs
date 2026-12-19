@@ -115,8 +115,10 @@ public sealed class ModelInvocationPublisher(
             Correlation = Safe(context.Correlation) ?? Opaque(context.Correlation)!,
             ManifestId = Safe(context.ManifestId),
             ManifestRevision = Safe(context.ManifestRevision),
-            Persona = Safe(context.Persona),
+            TeamMember = Safe(context.TeamMember),
             SelectionId = Safe(context.SelectionId),
+            DecisionId = Safe(context.DecisionId),
+            Decider = Safe(context.Decider),
         };
     }
 

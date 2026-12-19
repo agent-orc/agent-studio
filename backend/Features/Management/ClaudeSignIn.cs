@@ -1,7 +1,5 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.Text;
-using System.Text.RegularExpressions;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Management;
 
@@ -70,386 +68,78 @@ public interface IClaudeDeviceAuthTransport
 /// appears in the streamed output this coordinator parses, in the returned
 /// response, or in durable Studio state.
 /// </summary>
-public sealed partial class ClaudeSignInCoordinator(
+public sealed class ClaudeSignInCoordinator(
     IClaudeDeviceAuthTransport transport,
     IProviderSignInAudit audit,
     IProviderRenewalJournal? journal = null)
 {
-    internal static readonly TimeSpan SessionTimeout = TimeSpan.FromMinutes(15);
-    private static readonly TimeSpan InstructionTimeout = TimeSpan.FromSeconds(20);
-    private static readonly TimeSpan TerminalSessionRetention = TimeSpan.FromMinutes(30);
-    private readonly ConcurrentDictionary<string, SessionState> _sessions = new(StringComparer.Ordinal);
-    private readonly object _startGate = new();
+    private readonly Flow _flow = new(transport, audit, journal);
+    internal static readonly TimeSpan SessionTimeout = Flow.SessionTimeout;
 
-    public async Task<ClaudeSignInStartResponse> StartAsync(
-        string hostId,
-        ClaudeSignInRequest request,
-        string actor,
-        CancellationToken cancellationToken)
-    {
-        var validation = Validate(hostId, request);
-        if (validation is not null)
-            throw new ClaudeSignInException(400, "invalid-claude-sign-in-request", validation);
-
-        var normalizedHost = hostId.Trim();
-        var now = DateTime.UtcNow;
-        string handle;
-        AgentStudio.TaskServer.Contracts.ProviderRenewalReceiptDto? reservation = null;
-        try
-        {
-            reservation = journal is null ? null : await journal.BeginAsync(normalizedHost,
-                request.Mode == "native" ? "R2" : "R1", actor,
-                request.IdempotencyKey, cancellationToken);
-            handle = reservation?.OperationId ?? "claude_" + Guid.NewGuid().ToString("N");
-        }
-        catch (Exception) when (journal is not null)
-        {
-            throw new ClaudeSignInException(409, "claude-renewal-unavailable",
-                "The durable host renewal could not be reserved. Check the credential binding or resume its current operation.");
-        }
-        if (reservation is not null && reservation.Step != "requested")
-        {
-            if (_sessions.TryGetValue(handle, out var existing))
-            {
-                await existing.InstructionsReady.Task.WaitAsync(InstructionTimeout, cancellationToken);
-                lock (existing.Gate)
-                {
-                    if (existing.State == "pending" && existing.VerificationUrl is not null)
-                        return new(existing.Handle, existing.State, existing.VerificationUrl, existing.ExpiresAt);
-                }
-            }
-            throw new ClaudeSignInException(409, "claude-renewal-resume-required",
-                "The durable renewal already started. Read its status before beginning another login.");
-        }
-        var state = new SessionState(
-            handle,
-            normalizedHost,
-            request.SshTarget.Trim(),
-            actor,
-            now,
-            now.Add(SessionTimeout));
-        lock (_startGate)
-        {
-            foreach (var completed in _sessions.Where(pair => IsExpiredTerminal(pair.Value, now)).ToArray())
-                _sessions.TryRemove(completed.Key, out _);
-            if (_sessions.Values.Any(session => session.HostId == normalizedHost && IsPending(session)))
-                throw new ClaudeSignInException(409, "claude-sign-in-active", "A Claude sign-in is already pending for this host.");
-            if (!_sessions.TryAdd(state.Handle, state))
-                throw new ClaudeSignInException(500, "claude-sign-in-handle-failed", "The Claude sign-in session could not be created.");
-        }
-
-        state.Timeout = new CancellationTokenSource(SessionTimeout);
-        try
-        {
-            if (journal is not null)
-                await journal.AdvanceAsync(state.Handle, "preflight", cancellationToken);
-            state.Transport = reservation is not null
-                ? transport.StartFenced(request.SshTarget.Trim(), reservation.OperationId,
-                    reservation.ExpectedGeneration, request.Mode == "native",
-                    line => CaptureInstructions(state, line), state.Timeout.Token)
-                : request.Mode == "native"
-                    ? transport.StartNative(request.SshTarget.Trim(),
-                        line => CaptureInstructions(state, line), state.Timeout.Token)
-                    : transport.Start(request.SshTarget.Trim(),
-                        line => CaptureInstructions(state, line), state.Timeout.Token);
-            _ = ObserveCompletionAsync(state);
-
-            await state.InstructionsReady.Task.WaitAsync(InstructionTimeout, cancellationToken);
-            if (journal is not null)
-                await journal.AdvanceAsync(state.Handle, "awaiting-human", cancellationToken);
-            lock (state.Gate)
-            {
-                if (state.State != "pending" || state.VerificationUrl is null)
-                    throw new ClaudeSignInException(502, "claude-device-auth-unavailable", state.Detail);
-                return new ClaudeSignInStartResponse(
-                    state.Handle,
-                    state.State,
-                    state.VerificationUrl,
-                    state.ExpiresAt);
-            }
-        }
-        catch (TimeoutException)
-        {
-            state.Transport?.Cancel();
-            await CompleteAsync(state, "failed", "Claude did not provide a sign-in URL.", "failed");
-            throw new ClaudeSignInException(
-                502,
-                "claude-device-auth-unavailable",
-                "Claude did not provide a sign-in URL.");
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            state.Transport?.Cancel();
-            await CompleteAsync(state, "failed", "The sign-in request was cancelled before instructions were returned.", "cancelled");
-            throw;
-        }
-        catch (ClaudeSignInException)
-        {
-            throw;
-        }
-        catch (Exception)
-        {
-            state.Transport?.Cancel();
-            await CompleteAsync(state, "failed", "The SSH device-auth process could not be started.", "failed");
-            if (state.Transport is null)
-            {
-                state.Timeout?.Dispose();
-                state.Timeout = null;
-            }
-            throw new ClaudeSignInException(
-                502,
-                "claude-device-auth-start-failed",
-                "The SSH device-auth process could not be started.");
-        }
-    }
+    public Task<ClaudeSignInStartResponse> StartAsync(
+        string hostId, ClaudeSignInRequest request, string actor, CancellationToken cancellationToken)
+        => _flow.StartAsync(hostId, request?.SshTarget, request?.IdempotencyKey,
+            request?.Mode == "native" ? "R2" : "R1", Validate(hostId, request), actor, cancellationToken);
 
     public ClaudeSignInStatusResponse? Get(string hostId, string handle)
-    {
-        if (!_sessions.TryGetValue(handle, out var session)
-            || !string.Equals(session.HostId, hostId, StringComparison.Ordinal)) return null;
-        lock (session.Gate)
-        {
-            return new ClaudeSignInStatusResponse(
-                session.Handle,
-                session.State,
-                session.Detail,
-                session.RequestedAt,
-                session.ExpiresAt,
-                session.CompletedAt);
-        }
-    }
+        => _flow.Get(hostId, handle);
 
-    public async Task<ClaudeSignInStatusResponse?> GetAsync(
+    public Task<ClaudeSignInStatusResponse?> GetAsync(
         string hostId, string handle, CancellationToken ct, string? sshTarget = null)
+        => _flow.GetAsync(hostId, handle, ct, sshTarget);
+
+    public Task<ClaudeSignInStatusResponse?> CancelAsync(string hostId, string handle, CancellationToken ct)
+        => _flow.CancelAsync(hostId, handle, ct);
+
+    internal static string? Validate(string hostId, ClaudeSignInRequest? request)
+        => Flow.ValidateTarget(hostId, request?.SshTarget)
+           ?? (request!.Mode is "environment" or "native" ? null : "Claude sign-in mode must be environment or native.");
+
+    private sealed class Flow(IClaudeDeviceAuthTransport transport, IProviderSignInAudit audit,
+        IProviderRenewalJournal? journal)
+        : ProviderSignInFlow<ClaudeSignInStartResponse, ClaudeSignInStatusResponse, ClaudeSignInException>(
+            "claude", "Claude", audit, journal)
     {
-        if (journal is null) return Get(hostId, handle);
-        var receipt = await journal.GetAsync(handle, ct);
-        if (receipt is null || receipt.HostId != hostId || receipt.Method is not ("R1" or "R2")) return null;
-        if (receipt.Step is "installed" or "recovery-required")
+        protected override string MissingInstructions => "Claude did not provide a sign-in URL.";
+
+        protected override ClaudeSignInException CreateException(int statusCode, string code, string message)
+            => new(statusCode, code, message);
+
+        protected override bool AcceptsMethod(string method) => method is "R1" or "R2";
+
+        protected override bool AcceptsSignInHost(string host)
+            => host.Equals("claude.ai", StringComparison.OrdinalIgnoreCase)
+               || host.EndsWith(".claude.ai", StringComparison.OrdinalIgnoreCase)
+               || host.Equals("anthropic.com", StringComparison.OrdinalIgnoreCase)
+               || host.EndsWith(".anthropic.com", StringComparison.OrdinalIgnoreCase)
+               || host.Equals("console.anthropic.com", StringComparison.OrdinalIgnoreCase);
+
+        protected override ClaudeSignInStartResponse? ReadInstructions(SessionState state)
+            => state.VerificationUrl is { } url
+                ? new(state.Handle, state.State, url, state.ExpiresAt)
+                : null;
+
+        protected override ClaudeSignInStatusResponse CreateStatus(string handle, string state, string detail,
+            DateTime requestedAt, DateTime expiresAt, DateTime? completedAt)
+            => new(handle, state, detail, requestedAt, expiresAt, completedAt);
+
+        protected override TransportSession StartTransport(string target, string method,
+            ProviderRenewalReceiptDto? reservation, Action<string> onOutput, CancellationToken ct)
         {
-            // After a Studio restart the in-memory session is gone; the polling client
-            // supplies the original target. The host ID is never guessed as an SSH alias.
-            var target = _sessions.TryGetValue(handle, out var session) ? session.SshTarget
-                : sshTarget?.Trim() is { Length: > 0 } supplied && SshTargetPattern().IsMatch(supplied)
-                    ? supplied : null;
-            if (target is null)
-                return new(handle, receipt.Step == "recovery-required" ? "failed" : "pending",
-                    "Host renewal finalization needs this host's configured SSH target; poll with it to continue.",
-                    receipt.UpdatedAt, receipt.Deadline, null);
-            string hostResult;
-            try { hostResult = await transport.FinalizePendingAsync(target, handle, receipt.Method == "R2", ct); }
-            catch (Exception) when (!ct.IsCancellationRequested) { hostResult = "pending"; }
-            if (hostResult is "rollback-restored" or "recovery-required")
+            var native = method == "R2";
+            var session = reservation is not null
+                ? transport.StartFenced(target, reservation.OperationId, reservation.ExpectedGeneration, native, onOutput, ct)
+                : native ? transport.StartNative(target, onOutput, ct) : transport.Start(target, onOutput, ct);
+            return new(async () =>
             {
-                if (receipt.Step != "recovery-required")
-                    receipt = await journal.AdvanceAsync(handle, "recovery-required", ct);
-                return new(handle, "failed", "Host renewal needs recovery before another login can start.",
-                    receipt.UpdatedAt, receipt.Deadline, receipt.UpdatedAt);
-            }
-            else if (hostResult != "verified")
-                return new(handle, receipt.Step == "recovery-required" ? "failed" : "pending",
-                    "Host renewal is awaiting live generation verification from both runner units.",
-                    receipt.UpdatedAt, receipt.Deadline, null);
+                var result = await session.Completion.ConfigureAwait(false);
+                return new(result.ExitCode, result.LoginStatusVerified, result.RestartedServices, result.InstallationPending);
+            }, session.Cancel);
         }
-        if (receipt.Step is "installed" or "recovery-required")
-            receipt = await journal.TryVerifyAsync(receipt, ct);
-        if (receipt.Step == "complete")
-        {
-            if (_sessions.TryGetValue(handle, out var state))
-                await CompleteAsync(state, "completed", "Claude renewal passed both runner real-request checks.", "completed");
-            return new(handle, "completed", "Claude renewal passed both runner real-request checks.",
-                receipt.UpdatedAt, receipt.Deadline, receipt.UpdatedAt);
-        }
-        if (receipt.Step is "cancelled" or "failed" or "recovery-required")
-            return new(handle, "failed", receipt.Step == "recovery-required"
-                ? "Host renewal needs recovery before another login can start."
-                : "Host renewal ended before verification.", receipt.UpdatedAt,
-                receipt.Deadline, receipt.UpdatedAt);
-        return Get(hostId, handle) ?? new(handle, "pending",
-            "Host renewal is awaiting a generation-matched real request from both runner units.",
-            receipt.UpdatedAt, receipt.Deadline, null);
-    }
 
-    public async Task<ClaudeSignInStatusResponse?> CancelAsync(
-        string hostId, string handle, CancellationToken ct)
-    {
-        if (!_sessions.TryGetValue(handle, out var state) || state.HostId != hostId)
-            return await GetAsync(hostId, handle, ct);
-        state.Transport?.Cancel();
-        if (journal is not null) await TryMarkRecoveryAsync(handle);
-        await CompleteAsync(state, "failed", "Claude sign-in was cancelled; host recovery may be required.", "cancelled");
-        return await GetAsync(hostId, handle, ct);
-    }
-
-    internal static string? Validate(string hostId, ClaudeSignInRequest request)
-    {
-        if (string.IsNullOrWhiteSpace(hostId) || !RunnerIdPattern().IsMatch(hostId.Trim()))
-            return "Host identity is required and may contain letters, numbers, dots, underscores, and hyphens.";
-        if (request is null
-            || string.IsNullOrWhiteSpace(request.SshTarget)
-            || !SshTargetPattern().IsMatch(request.SshTarget.Trim()))
-            return "SSH target must be a configured alias or user@host without shell characters.";
-        if (request.Mode is not ("environment" or "native"))
-            return "Claude sign-in mode must be environment or native.";
-        return null;
-    }
-
-    private static void CaptureInstructions(SessionState state, string rawLine)
-    {
-        if (string.IsNullOrWhiteSpace(rawLine)) return;
-        var line = AnsiEscapePattern().Replace(rawLine, string.Empty).Trim();
-        lock (state.Gate)
-        {
-            if (state.State != "pending") return;
-            var urlMatch = HttpsUrlPattern().Match(line);
-            if (urlMatch.Success
-                && Uri.TryCreate(urlMatch.Value.TrimEnd('.', ',', ')', ']'), UriKind.Absolute, out var uri)
-                && IsAnthropicSignInHost(uri.Host))
-            {
-                state.VerificationUrl = uri.ToString();
-                state.InstructionsReady.TrySetResult();
-            }
-        }
-    }
-
-    private async Task ObserveCompletionAsync(SessionState state)
-    {
-        try
-        {
-            var result = await state.Transport!.Completion.ConfigureAwait(false);
-            if (result.ExitCode == 0 && (result.LoginStatusVerified || result.InstallationPending))
-            {
-                if (journal is not null)
-                {
-                    await journal.AdvanceAsync(state.Handle, "staged", CancellationToken.None);
-                    await journal.AdvanceAsync(state.Handle, "installed", CancellationToken.None);
-                    lock (state.Gate)
-                        state.Detail = "Claude installed the host credential. Waiting for real requests from both runner units.";
-                    return;
-                }
-                var detail = result.RestartedServices.Count > 0
-                    ? "Claude sign-in completed. Runner services restarted and a fresh provider probe is expected."
-                    : "Claude sign-in completed. Waiting for the runner's next provider probe.";
-                await CompleteAsync(state, "completed", detail, "completed").ConfigureAwait(false);
-            }
-            else
-            {
-                if (journal is not null)
-                    await journal.AdvanceAsync(state.Handle, "recovery-required", CancellationToken.None);
-                await CompleteAsync(
-                    state,
-                    "failed",
-                    "Claude sign-in did not complete or login status could not be verified.",
-                    "failed").ConfigureAwait(false);
-            }
-        }
-        catch (OperationCanceledException) when (state.Timeout?.IsCancellationRequested == true)
-        {
-            if (journal is not null)
-                await TryMarkRecoveryAsync(state.Handle);
-            await CompleteAsync(state, "failed", "Claude sign-in timed out after 15 minutes.", "timeout").ConfigureAwait(false);
-        }
-        catch (Exception)
-        {
-            if (journal is not null)
-                await TryMarkRecoveryAsync(state.Handle);
-            await CompleteAsync(state, "failed", "The remote Claude sign-in process failed.", "failed").ConfigureAwait(false);
-        }
-        finally
-        {
-            state.Timeout?.Dispose();
-            state.Timeout = null;
-        }
-    }
-
-    private async Task TryMarkRecoveryAsync(string handle)
-    {
-        try { await journal!.AdvanceAsync(handle, "recovery-required", CancellationToken.None); }
-        catch (Exception exception)
-        {
-            SilentCatch.Note(exception, "Claude renewal recovery receipt unavailable; binding remains fenced");
-        }
-    }
-
-    private async Task CompleteAsync(SessionState state, string terminalState, string detail, string auditOutcome)
-    {
-        var writeAudit = false;
-        var actor = "unknown";
-        lock (state.Gate)
-        {
-            if (state.State != "pending") return;
-            state.State = terminalState;
-            state.Detail = detail;
-            state.CompletedAt = DateTime.UtcNow;
-            state.VerificationUrl = null;
-            state.Transport = null;
-            state.InstructionsReady.TrySetResult();
-            actor = state.Actor;
-            state.Actor = "";
-            writeAudit = true;
-        }
-        if (writeAudit)
-        {
-            await audit.WriteAsync(new ProviderSignInAuditEvent(
-                state.HostId,
-                "claude",
-                actor,
-                auditOutcome)).ConfigureAwait(false);
-        }
-    }
-
-    private static bool IsAnthropicSignInHost(string host)
-        => host.Equals("claude.ai", StringComparison.OrdinalIgnoreCase)
-           || host.EndsWith(".claude.ai", StringComparison.OrdinalIgnoreCase)
-           || host.Equals("anthropic.com", StringComparison.OrdinalIgnoreCase)
-           || host.EndsWith(".anthropic.com", StringComparison.OrdinalIgnoreCase)
-           || host.Equals("console.anthropic.com", StringComparison.OrdinalIgnoreCase);
-
-    private static bool IsPending(SessionState state)
-    {
-        lock (state.Gate) return state.State == "pending";
-    }
-
-    private static bool IsExpiredTerminal(SessionState state, DateTime now)
-    {
-        lock (state.Gate)
-            return state.CompletedAt is { } completedAt && now - completedAt >= TerminalSessionRetention;
-    }
-
-    [GeneratedRegex(@"^([A-Za-z0-9][A-Za-z0-9._-]*@)?[A-Za-z0-9][A-Za-z0-9._-]*$")]
-    private static partial Regex SshTargetPattern();
-
-    [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._-]*$")]
-    private static partial Regex RunnerIdPattern();
-
-    [GeneratedRegex(@"https://[^\s<>]+", RegexOptions.IgnoreCase)]
-    private static partial Regex HttpsUrlPattern();
-
-    [GeneratedRegex(@"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")]
-    private static partial Regex AnsiEscapePattern();
-
-    private sealed class SessionState(
-        string handle,
-        string hostId,
-        string sshTarget,
-        string actor,
-        DateTime requestedAt,
-        DateTime expiresAt)
-    {
-        public object Gate { get; } = new();
-        public string Handle { get; } = handle;
-        public string HostId { get; } = hostId;
-        public string SshTarget { get; } = sshTarget;
-        public string Actor { get; set; } = actor;
-        public DateTime RequestedAt { get; } = requestedAt;
-        public DateTime ExpiresAt { get; } = expiresAt;
-        public string State { get; set; } = "pending";
-        public string Detail { get; set; } = "Waiting for browser sign-in.";
-        public string? VerificationUrl { get; set; }
-        public DateTime? CompletedAt { get; set; }
-        public CancellationTokenSource? Timeout { get; set; }
-        public ClaudeDeviceAuthTransportSession? Transport { get; set; }
-        public TaskCompletionSource InstructionsReady { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        protected override Task<string> FinalizePendingAsync(string target, string handle, string method,
+            CancellationToken ct)
+            => transport.FinalizePendingAsync(target, handle, method == "R2", ct);
     }
 }
 
@@ -477,141 +167,38 @@ public sealed class SshClaudeDeviceAuthTransport : IClaudeDeviceAuthTransport
         string sshTarget,
         Action<string> onOutput,
         CancellationToken cancellationToken)
-        => StartScript(sshTarget, onOutput, cancellationToken, FencedScript(RemoteScript, "", ""));
+        => StartScript(sshTarget, onOutput, cancellationToken, ProviderSignInSshTransport.FencedScript(RemoteScript, "", ""));
 
     public ClaudeDeviceAuthTransportSession StartNative(
         string sshTarget, Action<string> onOutput, CancellationToken cancellationToken)
-        => StartScript(sshTarget, onOutput, cancellationToken, FencedScript(NativeScript, "", ""));
+        => StartScript(sshTarget, onOutput, cancellationToken, ProviderSignInSshTransport.FencedScript(NativeScript, "", ""));
 
     public ClaudeDeviceAuthTransportSession StartFenced(string sshTarget, string operationId,
         string expectedGeneration, bool native, Action<string> onOutput, CancellationToken cancellationToken)
         => StartScript(sshTarget, onOutput, cancellationToken,
-            FencedScript(native ? NativeScript : RemoteScript, operationId, expectedGeneration));
+            ProviderSignInSshTransport.FencedScript(native ? NativeScript : RemoteScript, operationId, expectedGeneration));
 
     internal static string BuildFencedScriptForTest(string operationId, string expectedGeneration, bool native)
-        => FencedScript(native ? NativeScript : RemoteScript, operationId, expectedGeneration);
+        => ProviderSignInSshTransport.FencedScript(native ? NativeScript : RemoteScript, operationId, expectedGeneration);
 
-    private static string FencedScript(string script, string operationId, string expectedGeneration)
-    {
-        static bool Safe(string value) => value.Length <= 128 &&
-            value.All(character => char.IsAsciiLetterOrDigit(character) || character is '_' or '-' or '.' or ':');
-        if (!Safe(operationId) || !Safe(expectedGeneration))
-            throw new ArgumentException("Renewal fence identifiers are invalid.");
-        return script.Replace("__OPERATION_ID__", operationId, StringComparison.Ordinal)
-            .Replace("__EXPECTED_GENERATION__", expectedGeneration, StringComparison.Ordinal);
-    }
+    internal static ProcessStartInfo BuildStartInfo(string sshTarget)
+        => ProviderSignInSshTransport.BuildStartInfo(sshTarget);
 
     private static ClaudeDeviceAuthTransportSession StartScript(
         string sshTarget, Action<string> onOutput, CancellationToken cancellationToken, string script)
     {
-        var process = new Process { StartInfo = BuildStartInfo(sshTarget) };
-        if (!process.Start()) throw new InvalidOperationException("SSH could not be started.");
-
-        var completion = RunAsync(process, onOutput, cancellationToken, script);
-        return new ClaudeDeviceAuthTransportSession(completion, () => TryKill(process));
-    }
-
-    internal static ProcessStartInfo BuildStartInfo(string sshTarget)
-    {
-        var startInfo = new ProcessStartInfo
-        {
-            FileName = "ssh",
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            StandardInputEncoding = Encoding.UTF8,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
-        };
-        startInfo.ArgumentList.Add("-o");
-        startInfo.ArgumentList.Add("BatchMode=yes");
-        startInfo.ArgumentList.Add("-o");
-        startInfo.ArgumentList.Add("ConnectTimeout=10");
-        startInfo.ArgumentList.Add("-T");
-        startInfo.ArgumentList.Add(sshTarget);
-        startInfo.ArgumentList.Add("bash");
-        startInfo.ArgumentList.Add("-s");
-        return startInfo;
-    }
-
-    private static async Task<ClaudeDeviceAuthTransportResult> RunAsync(
-        Process process,
-        Action<string> onOutput,
-        CancellationToken cancellationToken,
-        string script)
-    {
-        var safeMarkers = new ConcurrentBag<string>();
-        using var registration = cancellationToken.Register(() => TryKill(process));
-        try
-        {
-            await process.StandardInput.WriteAsync(script.AsMemory(), cancellationToken);
-            await process.StandardInput.FlushAsync(cancellationToken);
-            process.StandardInput.Close();
-
-            var stdout = PumpAsync(process.StandardOutput, onOutput, safeMarkers, cancellationToken);
-            var stderr = PumpAsync(process.StandardError, onOutput, safeMarkers, cancellationToken);
-            await process.WaitForExitAsync(cancellationToken);
-            await Task.WhenAll(stdout, stderr);
-            var markers = safeMarkers.ToArray();
-            return new ClaudeDeviceAuthTransportResult(
-                process.ExitCode,
-                markers.Contains("claude-login-status=verified", StringComparer.Ordinal),
-                markers.Where(line => line.StartsWith("claude-probe-unit=", StringComparison.Ordinal))
-                    .Select(line => line["claude-probe-unit=".Length..])
-                    .Where(unit => unit.Length > 0)
-                    .Distinct(StringComparer.Ordinal)
-                    .ToArray(),
-                markers.Contains("claude-login-status=installed-awaiting-runner", StringComparer.Ordinal));
-        }
-        catch (OperationCanceledException)
-        {
-            TryKill(process);
-            throw;
-        }
-        finally
-        {
-            process.Dispose();
-        }
-    }
-
-    private static async Task PumpAsync(
-        StreamReader reader,
-        Action<string> onOutput,
-        ConcurrentBag<string> safeMarkers,
-        CancellationToken cancellationToken)
-    {
-        while (await reader.ReadLineAsync(cancellationToken) is { } line)
-        {
-            if (line == "claude-login-status=verified"
-                || line == "claude-login-status=installed-awaiting-runner"
-                || line.StartsWith("claude-probe-unit=", StringComparison.Ordinal))
-            {
-                safeMarkers.Add(line);
-                continue;
-            }
-            onOutput(line);
-        }
-    }
-
-    private static void TryKill(Process process)
-    {
-        try
-        {
-            if (!process.HasExited) process.Kill(entireProcessTree: true);
-        }
-        catch (Exception exception)
-        {
-            SilentCatch.Note(exception, "SshClaudeDeviceAuthTransport: bounded SSH process cleanup");
-        }
+        var (completion, cancel) = ProviderSignInSshTransport.Start<ClaudeDeviceAuthTransportResult>(
+            sshTarget, onOutput, cancellationToken, script, "claude", nameof(SshClaudeDeviceAuthTransport),
+            forwardMarkers: false,
+            static (exitCode, verified, restarted, installed) => new(exitCode, verified, restarted, installed));
+        return new(completion, cancel);
     }
 
     // The remote script never lets the setup-token OAuth token itself reach
     // this process's stdout: it redacts every "sk-ant-..." occurrence in the
     // stream Studio parses and separately keeps the raw value only long enough
     // to install it into the shared provider-auth EnvironmentFile on the host.
-    private const string RemoteScript = """
+    private const string RemoteScript = $$"""
 set -uo pipefail
 operation_id='__OPERATION_ID__'
 expected_generation='__EXPECTED_GENERATION__'
@@ -634,16 +221,7 @@ if pgrep -u "$(id -u)" -x claude >/dev/null 2>&1; then
   echo 'claude-login-status=workers-busy'
   exit 73
 fi
-journaled=1
-if [[ -z "$operation_id" ]]; then
-  journaled=0
-  operation_id="local_$(tr -d '-' </proc/sys/kernel/random/uuid)"
-fi
-if [[ -n "$operation_id" ]]; then
-  receipt_dir="$HOME/.local/state/agent-studio/provider-renewal"
-  mkdir -p "$receipt_dir"
-  chmod 0700 "$receipt_dir"
-  receipt_file="$receipt_dir/$operation_id"
+{{ProviderSignInScriptFragments.PrepareReceiptPath}}
   [[ ! -e "$receipt_file" ]] || { echo 'claude-login-status=recovery-required'; exit 74; }
   printf 'started\n' >"$receipt_file"
 fi
@@ -776,14 +354,7 @@ unset token
 expected_units=2
 verified_count=0
 for unit in "${units[@]}"; do
-  if [[ "$unit" == agent-runner-review.service ]]; then
-    sudo -n /usr/local/sbin/agent-runner-deploy restart-review || exit 44
-  else
-    sudo -n systemctl restart "$unit" || exit 44
-  fi
-  pid=$(sudo -n systemctl show --property=MainPID --value "$unit")
-  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || exit 44
-  if ! sudo -n bash -c 'set -a; source /etc/agent-runner/provider-auth.env; set +a; while IFS= read -r -d "" entry; do [[ "$entry" == "CLAUDE_CODE_OAUTH_TOKEN=$CLAUDE_CODE_OAUTH_TOKEN" ]] && exit 0; done <"/proc/$1/environ"; exit 1' bash "$pid"; then
+{{ProviderSignInScriptFragments.RestartRunnerForVerification}}set -a; source /etc/agent-runner/provider-auth.env; set +a; while IFS= read -r -d "" entry; do [[ "$entry" == "CLAUDE_CODE_OAUTH_TOKEN=$CLAUDE_CODE_OAUTH_TOKEN" ]] && exit 0; done <"/proc/$1/environ"; exit 1' bash "$pid"; then
     exit 44
   fi
   verified_count=$((verified_count + 1))
@@ -811,7 +382,7 @@ fi
     // Native login keeps the CLI's refreshable store on this host. Existing
     // environment mode must be removed by the owned host configuration flow
     // before starting; this adapter never guesses which value to discard.
-    private const string NativeScript = """
+    private const string NativeScript = $$"""
 set -uo pipefail
 operation_id='__OPERATION_ID__'
 expected_generation='__EXPECTED_GENERATION__'
@@ -836,16 +407,7 @@ if pgrep -u "$(id -u)" -x claude >/dev/null 2>&1; then
   echo 'claude-login-status=workers-busy'
   exit 73
 fi
-journaled=1
-if [[ -z "$operation_id" ]]; then
-  journaled=0
-  operation_id="local_$(tr -d '-' </proc/sys/kernel/random/uuid)"
-fi
-if [[ -n "$operation_id" ]]; then
-  receipt_dir="$HOME/.local/state/agent-studio/provider-renewal"
-  mkdir -p "$receipt_dir"
-  chmod 0700 "$receipt_dir"
-  receipt_file="$receipt_dir/$operation_id"
+{{ProviderSignInScriptFragments.PrepareReceiptPath}}
   [[ ! -e "$receipt_file" ]] || { echo 'claude-login-status=recovery-required'; exit 74; }
   printf 'started\n' >"$receipt_file"
 fi
@@ -913,17 +475,7 @@ rollback_native_on_failure() {
       || ! agent-host --rebind-provider-auth claude --drained >/dev/null 2>&1; }; then
     rollback_ok=0
   fi
-  if (( rollback_ok )); then
-    for unit in agent-host.service agent-runner.service agent-runner-review.service; do
-      sudo -n systemctl cat "$unit" >/dev/null 2>&1 || continue
-      if [[ "$unit" == agent-runner-review.service ]]; then
-        sudo -n /usr/local/sbin/agent-runner-deploy restart-review || rollback_ok=0
-      else
-        sudo -n systemctl restart "$unit" || rollback_ok=0
-      fi
-      pid=$(sudo -n systemctl show --property=MainPID --value "$unit")
-      [[ "$pid" =~ ^[1-9][0-9]*$ ]] || rollback_ok=0
-      if (( rollback_ok )) && ! sudo -n bash -c '
+{{ProviderSignInScriptFragments.RestartRunnerUnitsAfterRollback}}
         unit_home=; unit_config=; environment_auth=0
         while IFS= read -r -d "" entry; do
           case "$entry" in
@@ -1008,14 +560,7 @@ fi
 verified_count=0
 for unit in agent-host.service agent-runner.service agent-runner-review.service; do
   sudo -n systemctl cat "$unit" >/dev/null 2>&1 || continue
-  if [[ "$unit" == agent-runner-review.service ]]; then
-    sudo -n /usr/local/sbin/agent-runner-deploy restart-review || exit 44
-  else
-    sudo -n systemctl restart "$unit" || exit 44
-  fi
-  pid=$(sudo -n systemctl show --property=MainPID --value "$unit")
-  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || exit 44
-  if ! sudo -n bash -c '
+{{ProviderSignInScriptFragments.RestartRunnerForVerification}}
     unit_home=; unit_config=; environment_auth=0
     while IFS= read -r -d "" entry; do
       case "$entry" in
@@ -1041,16 +586,7 @@ if (( verified_count == expected_units && verified_count > 0 )); then
   verified_all=1
   echo 'claude-login-status=verified'
 else
-  if (( ! journaled )); then exit 45; fi
-  printf 'installed-awaiting-runner\n%s\n%s\n%s\n%s\n' \
-    "$rollback_store" "$new_store_digest" "$published_generation" "$had_prior_store" >"$receipt_file" || exit 74
-  if ! sudo -n systemctl cat agent-host.service >/dev/null 2>&1 \
-      && ! sudo -n systemctl cat agent-runner.service >/dev/null 2>&1; then
-    printf 'pending=coding-runner\n' >>"$receipt_file" || exit 74
-  fi
-  if ! sudo -n systemctl cat agent-runner-review.service >/dev/null 2>&1; then
-    printf 'pending=agent-runner-review.service\n' >>"$receipt_file" || exit 74
-  fi
+{{ProviderSignInScriptFragments.RecordPendingNativeInstall}}
   echo 'claude-login-status=installed-awaiting-runner'
 fi
 """;

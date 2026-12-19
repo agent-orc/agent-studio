@@ -126,10 +126,12 @@ public static class OrchestratorDecisionEndpoints
                 claim.Work is not { } work || store.GetJob(work.JobId) is not { } job ||
                 store.GetInputs(job.OccurrenceId) is not { } input) return Wire(claim);
             var scope = input.Grounds.Scope;
+            var decisionId = store.OpenModelDecision(input);
             var grant = modelCalls.Grant(request.RunnerId, request.RunnerId, work.Cli, work.Model,
                 work.ThinkingLevel, new("decision-job", scope.WorkspaceId, scope.ProjectId, scope.TaskId,
                     job.OccurrenceId, ManifestId: DecisionReceiptPolicy.SchemaVersion, Mode: input.Mode == DecisionReceiptPolicy.ShadowMode ? "shadow" : "live",
-                    SelectionId: job.Admission?.LedgerId), work.Prompt);
+                    SelectionId: job.Admission?.LedgerId, DecisionId: decisionId,
+                    Decider: decisionId is null ? null : "orchestrator-engine"), work.Prompt);
             return Wire(claim with { Work = work with { UsageGrant = grant } });
         })
             .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Claim);

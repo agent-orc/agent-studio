@@ -87,18 +87,17 @@ public sealed class ManagedDatabaseAlerts(TaskScannerService scanner, TaskMutati
             }
             else
             {
-                cardId = scanner.FindJob(slug, watchPath)?.Id ?? mutations.CreateJob(new CreateTaskRequest
+                cardId = scanner.FindJob(slug, watchPath)?.Id ?? mutations.CreateJob(Brief(project, environment, record, alert).Apply(new CreateTaskRequest
                 {
                     Id = slug,
                     Title = $"{Title(alert.Kind)}: {label}",
-                    PromptMarkdown = Prompt(project, environment, record, alert),
                     WatchPath = watchPath,
                     TargetState = TaskStates.Backlog,
                     TaskType = alert.Kind == "volume-threshold" ? TaskTypes.Chore : TaskTypes.Bug,
                     Tags = [HealthAlerts.Tag],
                     CreationSource = CreationSource,
                     CreatedBy = TimelineActors.System,
-                });
+                }));
             }
             if (cardId is null)
                 logger.LogWarning("managed-database alert card creation failed project={Project} database={Database} kind={Kind}",
@@ -160,12 +159,12 @@ public sealed class ManagedDatabaseAlerts(TaskScannerService scanner, TaskMutati
         _ => "Database volume above its alert threshold",
     };
 
-    private static string Prompt(string project, EnvironmentDeclaration environment, ManagedDatabaseRecord record,
+    private static CardBrief Brief(string project, EnvironmentDeclaration environment, ManagedDatabaseRecord record,
         ManagedDatabaseAlert alert)
     {
         var policy = environment.EffectiveDatabasePolicy;
+        var label = $"{environment.Name} database {record.Name}";
         var text = new StringBuilder();
-        text.Append($"# {Title(alert.Kind)}: {environment.Name} database {record.Name}\n\n");
         text.Append(alert.Summary).Append("\n\n");
         text.Append($"- Project: `{project}`\n- Environment: `{environment.Id}` ({environment.Kind}) on run host `{record.HostId}`\n");
         text.Append($"- Database: `{record.Name}`, PostgreSQL {record.RunningVersion ?? record.Version}, size {record.Size}\n");
@@ -175,8 +174,15 @@ public sealed class ManagedDatabaseAlerts(TaskScannerService scanner, TaskMutati
         if (record.LastBackupError is { } error) text.Append($"- Last error: {error}\n");
         if (record.VolumeBytes is { } bytes)
             text.Append($"- Data directory: {bytes} bytes; alert threshold {policy.VolumeAlertFor(record.Size)} bytes\n");
-        text.Append("\nThe run host's log names each attempt. The restore runbook and the backup directory are described in "
-            + "`docs/operations/managed-databases/README.md`. The alert comments on this card when it ends; move the card yourself.\n");
-        return text.ToString();
+        return new CardBrief(
+            Summary: $"{Title(alert.Kind)}: {label} in project {project} since {ManagedDatabaseAlertPolicy.Stamp(alert.Since)}. "
+                + $"{alert.Summary} The alert comments on this card when it ends; move the card yourself.",
+            Goal: $"Resolve the condition \"{Title(alert.Kind)}\" of {label}.",
+            Why: text.ToString(),
+            Do: "The run host's log names each attempt. The restore runbook and the backup directory are described in "
+                + "`docs/operations/managed-databases/README.md`.",
+            NotInThisCard: "Other databases and other alert kinds; each receives its own card. A later alert of the same kind "
+                + "comments on this card while it is open.",
+            Acceptance: "- The alert has ended and commented on this card.\n- The cause is recorded on this card.");
     }
 }

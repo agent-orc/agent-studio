@@ -5,6 +5,8 @@
   "summary": "Decided dossier for context-aware Orchestrator Chat. Operator GO was given on 10 August 2026 for Slices 1 through 5. Binding additions keep Task Activity unchanged, create managed task contexts on open, retain permanent project contexts and hidden archived-task contexts, and place transcript, receipt, lifecycle, and summary authority on the central Task Server.",
   "entrypoint": "index.html",
   "status": "archived",
+  "kind": "plan",
+  "state": "archived",
   "phase": "testing",
   "updatedAt": "2026-12-06T12:00:00Z",
   "editedBy": "Operator bookkeeping via AGT-2725",

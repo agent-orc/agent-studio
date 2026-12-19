@@ -261,14 +261,14 @@ test.describe('Token bubble on job cards', () => {
     await page.goto('/');
     await page.waitForLoadState('domcontentloaded');
     await dismissErrorDialogIfPresent(page);
-    await page.getByRole('tab', { name: 'All projects · Board' }).click();
+    await page.getByTestId('studio-nav-taskboard').click();
 
     const card = page.locator('[data-testid="task-card"]', { hasText: 'Quiet card no tokens' });
     await expect(card).toBeVisible();
     await expect(card.locator('[data-testid="task-card-token-bubble"]')).toHaveCount(0);
   });
 
-  test('card with tokens shows a bubble; hover reveals the popover', async ({ page }) => {
+  test('card with tokens shows a bubble; focus reveals the usage inspector', async ({ page }) => {
     const noisyJob = jobStub({
       id: 'noisy-card',
       title: 'Noisy card with tokens',
@@ -295,30 +295,10 @@ test.describe('Token bubble on job cards', () => {
       }
     });
     await stubGroupedJobs(page, [noisyJob]);
-    await page.route('**/api/tasks/noisy-card/pipeline**', (route) =>
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          pipeline: { id: 'default', displayName: 'Default', version: 1, pre: [], core: [], post: [] },
-          execution: null,
-          cost: {
-            steps: [
-              { stepId: 'core', kind: 'core', model: 'GPT-5 Codex', modelKnown: true, inputTokens: 80_000, outputTokens: 12_000, cacheReadTokens: 180_000, cacheCreationTokens: 8_000, totalTokens: 280_000, inputCostUsd: 0.8, outputCostUsd: 0.15, cacheReadCostUsd: 0.1, cacheCreationCostUsd: 0.05, costUsd: 1.1 },
-              { stepId: 'code-quality', kind: 'aspect', model: 'Claude Haiku 4.5', modelKnown: true, inputTokens: 40_000, outputTokens: 6_000, cacheReadTokens: 70_000, cacheCreationTokens: 4_000, totalTokens: 120_000, inputCostUsd: 0.1, outputCostUsd: 0.03, cacheReadCostUsd: 0.02, cacheCreationCostUsd: 0, costUsd: 0.15 },
-            ],
-            totalInputTokens: 120_000, totalOutputTokens: 18_000, totalCacheReadTokens: 250_000, totalCacheCreationTokens: 12_000, totalTokens: 400_000,
-            totalInputCostUsd: 0.9, totalOutputCostUsd: 0.18, totalCacheReadCostUsd: 0.12, totalCacheCreationCostUsd: 0.05, totalCostUsd: 1.25,
-            anyModelUnknown: false,
-          },
-          config: {},
-        }),
-      }));
-
     await page.goto('/');
     await page.waitForLoadState('domcontentloaded');
     await dismissErrorDialogIfPresent(page);
-    await page.getByRole('tab', { name: 'All projects · Board' }).click();
+    await page.getByTestId('studio-nav-taskboard').click();
 
     const card = page.locator('[data-testid="task-card"]', { hasText: 'Noisy card with tokens' });
     await expect(card).toBeVisible();
@@ -331,51 +311,29 @@ test.describe('Token bubble on job cards', () => {
     // Compact label.
     await expect(bubble).toHaveText('400k');
 
-    // Focusing the bubble reveals the popover (focusin on the wrap drives
-    // TokenPopoverDirective). Equivalent to hover for the user-visible
-    // contract — the popover is keyboard reachable as well — and dodges
-    // pointer-events races with any overlay that might appear before the
-    // cards land.
+    // Focusing the bubble opens the shared hover inspector (AGT-5028). The
+    // analysis route answers null here, so the panel falls back to the card's
+    // recorded calls. Focus is the keyboard path and dodges pointer races
+    // with any overlay that might appear before the cards land.
     await bubble.focus();
-    const popover = page.locator('[data-testid="task-card-token-popover"]');
+    const popover = page.getByTestId('hover-inspector');
     await expect(popover).toBeVisible();
-    await expect(popover.getByTestId('token-row-input')).toContainText('120k');
-    await expect(popover.getByTestId('token-row-output')).toContainText('18k');
-    await expect(popover.getByTestId('token-row-cache-read')).toContainText('250k');
-    await expect(popover.getByTestId('token-row-cache-write')).toContainText('12k');
-    await expect(popover.getByTestId('token-row-total')).toContainText('400k');
-    await expect(popover.getByTestId('token-row-model')).toContainText('GPT-5 Codex');
-    await expect(popover.getByTestId('token-model-mismatch')).toHaveText('Mismatch');
+    await expect(bubble).toHaveAttribute('aria-expanded', 'true');
+    await expect(popover.getByTestId('hover-inspector-total')).toContainText('400.0k tok · $1.25');
+    await expect(popover.getByTestId('hover-inspector-kind-input')).toContainText('120.0k');
+    await expect(popover.getByTestId('hover-inspector-kind-output')).toContainText('18.0k');
+    await expect(popover.getByTestId('hover-inspector-kind-cache-read')).toContainText('250.0k');
+    await expect(popover.getByTestId('hover-inspector-kind-cache-write')).toContainText('12.0k');
+    await expect(popover.getByTestId('hover-inspector-model-mismatch')).toBeVisible();
 
-    // Calm layout: the estimate caveat is a single quiet footnote line with
-    // the honest total, not a paragraph. The full disclaimer text (incl.
-    // "historical list prices") lives in the tooltip, not inline. Focus
-    // (not hover) for the same pointer-events-race reason as the bubble above.
-    const footnote = popover.getByTestId('token-cost-tooltip');
-    await expect(footnote).toContainText('Total (est.): $1.25');
-    await expect(footnote).not.toContainText('historical list prices');
-    await footnote.focus();
-    const tooltip = page.getByTestId('cac-tooltip');
-    await expect(tooltip).toContainText('Estimated - historical list prices');
-
-    // Per-run dated costs: each run is priced at its own timestamp.
-    const runs = popover.getByTestId('token-usage-runs');
-    await expect(runs).toContainText('Claude Haiku 4.5');
-    await expect(runs.getByTestId('token-run-model-mismatch')).toContainText('pinned claude-opus-5-5');
-    await expect(runs).toContainText('$0.15');
-    await expect(runs).toContainText('$0.60');
-
-    // Breakdown by type (lazy-fetched from the job's pipeline endpoint):
-    // the core coding run and the aspect review pass show up as separate rows.
-    const byType = popover.getByTestId('token-usage-by-type');
-    await expect(byType).toContainText('Core agent work');
-    await expect(byType).toContainText('Aspect');
-    await expect(popover).toContainText('By type (current attempt)');
-    const typeCosts = await byType.locator('tbody tr td:last-child').allTextContents();
-    const displayedTypeTotal = typeCosts.reduce((sum, value) => sum + Number(value.trim().replace('$', '')), 0);
-    await expect(byType.getByTestId('token-usage-by-type-total')).toContainText(`$${displayedTypeTotal.toFixed(2)}`);
-
-    await expect(popover.getByTestId('token-popover-timeline-link')).toBeVisible();
+    // One row per model, each priced from its own dated calls.
+    const models = popover.getByTestId('hover-inspector-model-row');
+    await expect(models).toHaveCount(2);
+    await expect(models.nth(0)).toContainText('GPT-5 Codex');
+    await expect(models.nth(0)).toContainText('$1.10');
+    await expect(models.nth(1)).toContainText('Claude Haiku 4.5');
+    await expect(models.nth(1)).toContainText('$0.15');
+    await expect(popover.getByTestId('hover-inspector-analysis-link')).toBeVisible();
 
     // Anti-clipping contract: the directive lifts the panel into the
     // shared body overlay portal, so the card's overflow/content-visibility
@@ -441,7 +399,7 @@ test.describe('Token bubble on job cards', () => {
     await page.goto('/');
     await page.waitForLoadState('domcontentloaded');
     await dismissErrorDialogIfPresent(page);
-    await page.getByRole('tab', { name: 'All projects · Board' }).click();
+    await page.getByTestId('studio-nav-taskboard').click();
 
     const smallBubble = page.locator('[data-testid="task-card"]', { hasText: 'Small spend card' })
       .locator('[data-testid="task-card-token-bubble"]');

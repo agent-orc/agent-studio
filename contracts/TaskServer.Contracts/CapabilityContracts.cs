@@ -58,6 +58,9 @@ public static class CapabilityProtocol
     public static string CliExecution(string cliType)
         => $"cli-execution:{cliType.Trim().ToLowerInvariant()}";
 
+    // Native host inventory and update support. Gemini execution has its own capability.
+    public const string HostAgyInstallation = "toolchain:agy";
+
     public static string ProviderAuthentication(string provider)
         => $"provider-auth:{provider.Trim().ToLowerInvariant()}";
 
@@ -147,6 +150,25 @@ public sealed record CapabilityAdvertisementRequest(
 }
 
 public sealed record ProviderCanaryPermitDto(bool Allowed, DateTime? NextRetryAt, string Reason);
+
+/// <summary>
+/// AGT-5031 (AGT-4893 D7): the Task Server's answer before one real provider
+/// request of a runner's live probe. A DEV installation admits it under its
+/// spend and concurrency cap; a PROD installation admits every request.
+/// </summary>
+public sealed record LiveProbeAdmissionDto(bool Allowed, DateTime? NextRetryAt, string Reason, string? MeterLabel = null);
+
+public static class LiveProbeAdmissionProtocol
+{
+    /// <summary>Server capability that announces <c>POST /api/v1/runners/{runnerId}/live-probe/{provider}</c>.</summary>
+    public const string Capability = "live-probe-admission-v1";
+    public const string Uncapped = "uncapped";
+    public const string Admitted = "dev-cap-admitted";
+    public const string SpendCap = "dev-spend-cap";
+    public const string ConcurrencyCap = "dev-concurrency-cap";
+    /// <summary>The runner's answer when its server does not announce <see cref="Capability"/>.</summary>
+    public const string ServerWithoutAdmission = "server-without-live-probe-admission";
+}
 public sealed record ProviderHealthItemDto(string CohortKey, string CredentialGeneration,
     string Kind, string? RunbookId, DateTime OpenedAt, DateTime? ClosedAt);
 
@@ -189,7 +211,18 @@ public sealed record HostTelemetrySnapshotDto(
     long? NetworkReceiveBytesPerSecond = null,
     long? NetworkTransmitBytesPerSecond = null,
     double? TaskServerRoundTripMs = null, HostStructureReading? Structure = null, HeartbeatPeer? Peer = null,
-    long? SwapUsedBytes = null, long? SwapTotalBytes = null);
+    long? SwapUsedBytes = null, long? SwapTotalBytes = null,
+    // AGT-4234: MemAvailable and the "some avg10" share (percent) of
+    // /proc/pressure/cpu, memory and io. Older hosts and hosts without PSI omit them.
+    long? MemoryAvailableBytes = null, double? CpuPressureAvg10 = null,
+    double? MemoryPressureAvg10 = null, double? IoPressureAvg10 = null,
+    RunnerClaimHoldDto? ClaimHold = null);
+
+/// <summary>A host-local coding refusal, refreshed on the runner heartbeat.</summary>
+public sealed record RunnerClaimHoldDto(string Code, string Reason, DateTime Since, DateTime ObservedAt)
+{
+    public bool IsFresh(DateTime now) => ObservedAt <= now && now - ObservedAt <= TimeSpan.FromMinutes(2);
+}
 
 /// <summary>
 /// The one-shot claim route as this runner observed it while it answered
@@ -210,6 +243,11 @@ public sealed record OneShotClaimRouteConditionDto(
 /// <c>ThresholdSource</c> (AGT-4781) is <c>central</c> when the threshold is the
 /// runner record's value and <c>bootstrap</c> when it is the host's
 /// <c>RUNNER_CLAIM_MAX_LOAD_PER_CORE</c>; older runners omit it.
+/// <para>AGT-4234: <c>Reason</c> names why a closed gate is closed, one of
+/// <see cref="ClaimGateReasons"/>; absent means load (older runners). The memory
+/// fields carry the facts and named thresholds of a memory closure, and
+/// <c>MemoryFactsMissing</c> lists memory facts the host could not read, which
+/// never close claims on their own.</para>
 /// </summary>
 public sealed record ClaimLoadGateDto(
     string State,
@@ -218,7 +256,21 @@ public sealed record ClaimLoadGateDto(
     long SustainedSeconds,
     DateTime? Since,
     int ActiveSlots,
-    string? ThresholdSource = null);
+    string? ThresholdSource = null,
+    string? Reason = null,
+    long? MemoryAvailableBytes = null,
+    long? MinimumMemoryAvailableBytes = null,
+    double? MemoryPressureAvg10 = null,
+    double? MaximumMemoryPressureAvg10 = null,
+    IReadOnlyList<string>? MemoryFactsMissing = null);
+
+/// <summary>Typed reasons of a closed <see cref="ClaimLoadGateDto"/> (AGT-4234).</summary>
+public static class ClaimGateReasons
+{
+    public const string Load = "load";
+    public const string MemoryAvailable = "memory-available";
+    public const string MemoryPressure = "memory-pressure";
+}
 
 /// <summary>
 /// AGT-4781: the central claim load threshold of one runner record, carried on
@@ -436,7 +488,8 @@ public sealed record HostCliUpdateDto(
     int ActiveSlots,
     bool CanCancel,
     string? Detail = null,
-    DateTime? CompletedAt = null);
+    DateTime? CompletedAt = null,
+    string? AgyTargetVersion = null);
 
 public sealed record HostCliUpdateResultRequest(
     string State,
@@ -597,19 +650,18 @@ public static class InstalledCliProjection
     public static IReadOnlyList<InstalledCliDto> FromCapabilities(
         IEnumerable<CapabilityHealthDto> capabilities,
         string? codexTargetVersion = null,
-        string? claudeTargetVersion = null)
+        string? claudeTargetVersion = null,
+        string? agyTargetVersion = null)
         => capabilities
-            .Where(item => item.Key.StartsWith("cli-execution:", StringComparison.Ordinal)
+            .Where(item => (item.Key.StartsWith("cli-execution:", StringComparison.Ordinal)
+                            || item.Key == CapabilityProtocol.HostAgyInstallation)
                            && !string.IsNullOrWhiteSpace(item.Version)
                            && !string.IsNullOrWhiteSpace(item.Identity))
             .Select(item =>
             {
-                var name = item.Key["cli-execution:".Length..];
-                var target = string.Equals(name, "codex", StringComparison.OrdinalIgnoreCase)
-                    ? codexTargetVersion
-                    : string.Equals(name, "claude", StringComparison.OrdinalIgnoreCase)
-                        ? claudeTargetVersion
-                        : null;
+                var name = item.Key == CapabilityProtocol.HostAgyInstallation
+                    ? "agy" : item.Key["cli-execution:".Length..];
+                var target = TargetVersion(name, codexTargetVersion, claudeTargetVersion, agyTargetVersion);
                 return new InstalledCliDto(
                     name,
                     item.Version!,
@@ -621,6 +673,14 @@ public static class InstalledCliProjection
             .OrderBy(item => item.Name, StringComparer.Ordinal)
             .ToArray();
 
+    public static string? TargetVersion(string name, string? codex, string? claude, string? agy)
+        => name.ToLowerInvariant() switch
+        {
+            "codex" => codex,
+            "claude" => claude,
+            "agy" => agy,
+            _ => null,
+        };
 }
 
 /// <summary>SemVer comparison shared by snapshot drift and host policy.</summary>

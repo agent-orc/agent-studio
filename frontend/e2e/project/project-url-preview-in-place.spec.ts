@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { join, resolve } from 'node:path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
+import { openProjectDirectory } from '../helpers/studio-nav';
 
 const PROJECT_NAME = 'Embed Demo';
 const PROJECT_ID = 'PROJ-995';
@@ -142,6 +143,7 @@ test('keeps start, settings, live output, and stop in the embed in both themes',
   await page.setViewportSize({ width: 1440, height: 900 });
   mkdirSync(shots, { recursive: true });
   await page.goto('/#');
+  await openProjectDirectory(page);
   const projectRow = page.getByTestId(`studio-explorer-project-${PROJECT_NAME}`);
   await expect(projectRow).toBeVisible();
   await dismissDevErrorDialog(page);
@@ -261,6 +263,7 @@ test('keeps start, settings, live output, and stop in the embed in both themes',
   profile = 'networked';
   processState = 'running';
   await page.reload();
+  await openProjectDirectory(page);
   const networkedProject = page.getByTestId(`studio-explorer-project-${PROJECT_NAME}`);
   await expect(networkedProject).toBeVisible();
   const networkedUrl = page.getByTestId(`studio-explorer-project-url-${PROJECT_NAME}-${url.id}`);

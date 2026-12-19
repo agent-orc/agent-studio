@@ -123,7 +123,7 @@ test('every working-set command answers with JSON and exit 0', async () => {
     ['backups'],
     ['security'],
     ['routing'],
-    ['routing', 'set-step', '--step', 'aspect-code-quality', '--cli', 'codex', '--model', 'demo-model', '--project', 'Demo App', '--host', 'agent-runner-01-review'],
+    ['routing', 'set-step', '--step', 'aspect-code-quality', '--cli', 'codex', '--model', 'demo-model', '--thinking', 'medium', '--project', 'Demo App'],
     ['preflight', 'restart'],
     ['preflight', 'deploy'],
     ['deploy', 'plan', '--target-version', '1.2.3'],
@@ -149,9 +149,10 @@ test('every working-set command answers with JSON and exit 0', async () => {
   assert.equal(create.body.watchPath, '/demo/app');
   assert.equal(create.body.targetState, '2-ready');
   assert.equal(create.body.project, undefined, 'a display name is not a project handle of the create route');
-  const step = studio.requests.filter(request => request.method === 'POST' && request.path.endsWith('/route-change/requests'));
-  assert.deepEqual(step.map(request => request.path), ['/api/projects/Demo%20App/operator-admission/route-change/requests']);
-  assert.equal(step[0].body.target, 'aspect-code-quality');
+  // AGT-4746: set-step applies directly through the step route change, not a canary preview.
+  const step = studio.requests.filter(request => request.method === 'POST' && request.path.endsWith('/step-routes'));
+  assert.deepEqual(step.map(request => request.path), ['/api/projects/Demo%20App/step-routes']);
+  assert.deepEqual(step[0].body.steps, ['aspect-code-quality']);
 });
 
 test('post-merge lift-stop needs the Owner\'s approval; run-again asks for a fresh run (AGT-4760)', async () => {
@@ -494,6 +495,8 @@ test('usage errors and help', async () => {
   const help = await run(['--help'], { home });
   assert.equal(help.code, 0);
   assert.match(help.stdout, /studio-op watch/);
+  assert.match(help.stdout, /studio-op reoffer\s+reoffer KEY/);
+  assert.match(help.stdout, /studio-op top\s+.*Refuses cards outside Backlog or Ready.*live run lease.*pending completion/);
 });
 
 test('routing rejects an unknown subcommand before reading Studio', async () => {
@@ -529,7 +532,7 @@ function articleFile(name, { summary = '29 cards wait for you: 24 can be accepte
 
 test('magazine publish creates an article once, then refreshes it with the revision it read (MAG-1)', async () => {
   const home = makeHome();
-  const file = articleFile('decision-notes.md');
+  const file = articleFile('decision-notes.md', { extra: 'teamMember: Editor' });
   const created = await run(['magazine', 'publish', file, '--json'], { home });
   assert.equal(created.code, 0, created.stdout + created.stderr);
   assert.equal(created.json.created, true);
@@ -539,22 +542,28 @@ test('magazine publish creates an article once, then refreshes it with the revis
   assert.equal(firstPut.ifMatch, null);
   assert.equal(firstPut.body.kind, 'decision-brief');
   assert.equal(firstPut.body.title, 'Decision notes: 10 November');
+  assert.equal(firstPut.body.teamMember, 'Editor');
   assert.deepEqual(firstPut.body.sources, [
     { kind: 'card', ref: 'AGT-3714' }, { kind: 'dossier', ref: 'docs/dossiers/magazine.md' }, { kind: 'batch', ref: 'batch-17' }]);
   assert.equal(firstPut.body.body, '## Waiting\n\n- AGT-1 can be accepted.\n');
 
-  const refreshed = await run(['magazine', 'publish', articleFile('decision-notes.md', { body: '## Waiting\n\nAll accepted.\n' })], { home });
+  const updatedFile = articleFile('decision-notes.md', {
+    body: '## Waiting\n\nAll accepted.\n', extra: 'persona: Reviewing Editor',
+  });
+  const refreshed = await run(['magazine', 'publish', updatedFile], { home });
   assert.equal(refreshed.code, 0, refreshed.stderr);
   assert.match(refreshed.stdout, /Refreshed project:PROJ-002\/decision-notes at revision 2\./);
   const secondPut = studio.requests.filter(request => request.method === 'PUT' && request.path.startsWith('/api/magazine/')).at(-1);
   assert.equal(secondPut.ifMatch, '"1"');
+  assert.equal(secondPut.body.teamMember, 'Reviewing Editor');
   assert.equal(studio.articles.get('project:PROJ-002/decision-notes').length, 2);
 });
 
 test('magazine publish reports a stale revision as a conflict and refuses what Studio would refuse', async () => {
   const home = makeHome();
-  const file = articleFile('race.md', { extra: 'persona: Editor' });
-  assert.equal((await run(['magazine', 'publish', file, '--slug', 'race-notes'], { home })).code, 0);
+  const file = articleFile('race.md', { extra: 'teamMember: Editor' });
+  const created = await run(['magazine', 'publish', file, '--slug', 'race-notes'], { home });
+  assert.equal(created.code, 0, created.stdout + created.stderr);
   // A writer that lands between the read and the write makes Studio answer 409.
   studio.articleRaces.add('project:PROJ-002/race-notes');
   const conflict = await run(['magazine', 'publish', file, '--slug', 'race-notes', '--json'], { home });
@@ -609,6 +618,16 @@ test('a Studio 401 exits 15, a missing card 5, and only a local credential refus
   assert.equal(missing.code, 5, missing.stdout + missing.stderr);
   const refused = await run(['card', 'DEMO-1', '--json'], { home: makeHome(null), env: { STUDIO_OP_URL: 'https://studio.example.test' } });
   assert.equal(refused.code, 3);
+});
+
+test('deploy integration switch window sends its expiry and preserves the busy result', async () => {
+  const expiry = '2026-12-10T00:00:00Z';
+  const result = await run(['deploy', 'integration-switch-window', '--until', expiry, '--json'], { home: makeHome() });
+  assert.equal(result.code, 0, result.stdout + result.stderr);
+  assert.equal(result.json.supported, true);
+  assert.equal(result.json.gateBusy, true);
+  assert.deepEqual(studio.requests.findLast(request => request.path === '/api/operator/deploy/integration-switch-window').body,
+    { untilUtc: expiry });
 });
 
 // AGT-4734 item 7.

@@ -4,6 +4,12 @@
       <app-studio-releases [project]="projectName()" />
     }
   </div>
+} @else if (activeRail() === 'releases') {
+  <div class="project-area">
+    @defer (on immediate) {
+      <app-release-pages [projectName]="projectName()" [projectId]="projectId()" />
+    }
+  </div>
 } @else if (activeRail() === 'deploy') {
   <div class="project-area">
     @defer (on immediate) {
@@ -16,6 +22,7 @@
 } @else if (activeRail() === 'operations') {
   <div class="project-area" data-testid="project-operations-area">
     <a class="releases-link" data-testid="operations-releases" [href]="'#/projects/' + projectSlug(projectName()) + '/studio-releases'">Releases</a>
+    <a class="releases-link" data-testid="operations-release-pages" [href]="'#/projects/' + projectSlug(projectName()) + '/releases'">Release pages</a>
     <app-structure-view [projectName]="projectName()" [embedded]="true" />
     <a [href]="'#/projects/' + projectSlug(projectName()) + '/operations/structure'">Open structure view</a>
     @defer (on immediate) {
@@ -24,6 +31,29 @@
         (openTask)="openTask.emit($event)" />
       <app-api-stall-panel />
       <app-project-product-runtime-panel [projectName]="projectName()" />
+    }
+  </div>
+} @else if (activeRail() === 'wiki') {
+  <!-- AGT-5022: the Wiki is a page of its own (Increment 3), reached from the
+       sidebar; the header project picker chooses the project. The test id and
+       rail key keep the former Wiki panel hooks. -->
+  <div class="project-area project-area--wiki" data-testid="project-shell-panel-wiki" data-rail-key="wiki">
+    @defer (on immediate) {
+      <app-project-wiki-section
+        [projectName]="projectName()"
+        [projectId]="projectId()"
+        [studioTabTarget]="wikiTarget() ?? { kind: 'overview' }"
+        [openInternalTargetsInTabs]="true"
+        (openWikiTarget)="openWikiTarget($event)"
+        (openWorkbench)="openWorkbench($event)" />
+    }
+  </div>
+} @else if (activeRail() === 'cycle-time') {
+  <div class="project-area" data-testid="project-shell-panel-cycle-time" data-rail-key="cycle-time">
+    @defer (on immediate) {
+      <app-project-cycle-time-panel
+        [projectName]="projectName()"
+        (openTask)="openTask.emit($event)" />
     }
   </div>
 } @else {
@@ -132,13 +162,6 @@
       <app-token-analysis-view [fixedProject]="projectName()" />
     }
   }
-  @defer (when activeRail() === 'cycle-time') {
-    @if (activeRail() === 'cycle-time') {
-      <app-project-cycle-time-panel
-        [projectName]="projectName()"
-        (openTask)="openTask.emit($event)" />
-    }
-  }
   @defer (when activeRail() === 'agent-activity') {
     @if (activeRail() === 'agent-activity') {
       <app-project-observability-panel [projectName]="projectName()" />
@@ -151,17 +174,6 @@
   @defer (when activeRail() === 'steering') {
     @if (activeRail() === 'steering') {
       <app-project-steering-docs-section [projectName]="projectName()" />
-    }
-  }
-  @defer (when activeRail() === 'wiki') {
-    @if (activeRail() === 'wiki') {
-      <app-project-wiki-section
-        [projectName]="projectName()"
-        [projectId]="projectId()"
-        [studioTabTarget]="wikiTarget() ?? { kind: 'overview' }"
-        [openInternalTargetsInTabs]="true"
-        (openWikiTarget)="openWikiTarget($event)"
-        (openWorkbench)="openWorkbench($event)" />
     }
   }
   @defer (when activeRail() === 'workflow') {
@@ -181,6 +193,12 @@
   @defer (when isSettingsRail(activeRail())) {
     @if (isSettingsRail(activeRail())) {
       <app-project-settings-panel [projectName]="projectName()" appSettingFocus [focusSettingKey]="settingKey()" />
+      @if (activeRail() === 'settings') {
+        <!-- AGT-5019: per-project CLI permission modes, formerly in the retired Agents / CLI sidebar panel. -->
+        <section class="project-hub__cli-modes" data-testid="studio-cli-permission-modes" aria-label="CLI permission modes">
+          <app-project-detail [projectName]="projectName()" view="cli" />
+        </section>
+      }
     }
   }
   @defer (when activeRail() === 'orchestrator') {

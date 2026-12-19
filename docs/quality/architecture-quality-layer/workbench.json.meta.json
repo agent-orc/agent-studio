@@ -7,10 +7,10 @@
     "type": "json",
     "fingerprint": {
       "algorithm": "sha256",
-      "hash": "874744194fab308fe18858a2f48e1f1f30019f1d3bd7d1fc718844746186b0ac",
-      "sizeBytes": 734,
-      "lineCount": 22,
-      "capturedAt": "2026-08-04T18:17:38.5723012Z"
+      "hash": "7bb57ef1696ff9174d8a6ff463761d0bf1ac79ee0d01009cf5532e87c6f0f9ad",
+      "sizeBytes": 2947,
+      "lineCount": 74,
+      "capturedAt": "2026-12-09T17:59:31.640Z"
     }
   },
   "agentReads": {

@@ -1,6 +1,5 @@
 import { Injectable, signal } from '@angular/core';
 import {
-  ConfirmDialogKind,
   ConfirmDialogOptions,
   ConfirmDialogState,
 } from '../models/app-dialog.model';
@@ -97,7 +96,3 @@ export class ConfirmDialogService {
     if (resolver) resolver(value);
   }
 }
-
-/** Public constants so call sites can express intent without magic strings. */
-export const CONFIRM_KIND_DANGER: ConfirmDialogKind = 'danger';
-export const CONFIRM_KIND_PRIMARY: ConfirmDialogKind = 'primary';

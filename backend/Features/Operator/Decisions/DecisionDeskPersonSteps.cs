@@ -1,7 +1,7 @@
 using System.Net.Http.Json;
 using System.Text.Json;
 using AgentStudio.Host;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.Registry;
 using AgentStudio.Runner;
 using AgentStudio.Security;
@@ -15,12 +15,12 @@ internal sealed record DeskPersonStep(string Kind, string Status, string Title, 
     string? Request, IReadOnlyList<DeskStepFact> Evidence, string Success, string Recheck);
 
 /// <summary>Installation-configured subjects for a live card handoff. Outcomes are read from their owners.</summary>
-internal sealed record DeskPersonaRequest(string Project, string Card, string PersonaId);
+internal sealed record DeskTeamMemberRequest(string Project, string Card, string TeamMemberId);
 internal sealed record DeskCodingHostRequest(string HostId, string Provider,
     string? Project = null, string? Card = null, string? RunnerId = null, string? ProviderSignInPath = null);
 
 internal sealed class DecisionDeskPersonSteps(IConfiguration configuration, AccessSecurityStore security,
-    PersonaActivationStore personas, WorkspaceRegistry workspaces, V1ReviewExecutorRegistry executors,
+    TeamMemberActivationStore teamMembers, WorkspaceRegistry workspaces, V1ReviewExecutorRegistry executors,
     IHttpClientFactory clients, TimeProvider clock, ILogger<DecisionDeskPersonSteps> logger)
 {
     internal const string ApprovalsPath = "/api/auth/iam/operator-approvals";
@@ -79,9 +79,9 @@ internal sealed class DecisionDeskPersonSteps(IConfiguration configuration, Acce
     public async Task<DeskPersonStep?> Card(HttpContext context, ProjectRecord project, string key, CancellationToken ct)
     {
         if (!SecurityProfiles.IsNetworked(configuration)) return null;
-        var persona = (configuration.GetSection("DecisionDesk:PersonaActivations").Get<DeskPersonaRequest[]>() ?? [])
+        var teamMember = (configuration.GetSection("DecisionDesk:TeamMemberActivations").Get<DeskTeamMemberRequest[]>() ?? [])
             .FirstOrDefault(request => Matches(request.Project, request.Card));
-        if (persona is not null) return Persona(context, project, persona.PersonaId);
+        if (teamMember is not null) return TeamMember(context, project, teamMember.TeamMemberId);
 
         var host = CodingHosts().FirstOrDefault(request => Matches(request.Project, request.Card));
         return host is null ? null : await Host(IsOwner(context), host, ct);
@@ -90,25 +90,25 @@ internal sealed class DecisionDeskPersonSteps(IConfiguration configuration, Acce
             && string.Equals(card, key, StringComparison.OrdinalIgnoreCase);
     }
 
-    private DeskPersonStep? Persona(HttpContext context, ProjectRecord project, string id)
+    private DeskPersonStep? TeamMember(HttpContext context, ProjectRecord project, string id)
     {
         if (workspaces.Find(project.WorkspaceId) is not { } workspace
-            || personas.List(workspace.Id).Personas.FirstOrDefault(entry => entry.Id == id) is not { } person)
+            || teamMembers.List(workspace.Id).TeamMembers.FirstOrDefault(entry => entry.Id == id) is not { } person)
             return null;
         var subject = $"{person.Title} ({person.Id}) · {workspace.DisplayName} ({workspace.Id})";
         var team = new OperatorEvidenceLink("Open Team", "/workspace/team");
-        var read = $"/api/workspaces/{Uri.EscapeDataString(workspace.Id)}/personas";
-        if (person.Activation is { State: PersonaStates.Active or PersonaStates.Shadow } activation)
-            return Observed("persona-activation", $"Persona {activation.State}", subject, team, [],
-                $"Studio read the persona state {activation.State} in Team.", read);
-        if (person.Activation is { State: PersonaStates.Paused or PersonaStates.Retired } unavailable)
-            return new("persona-activation", "waiting", $"Persona {unavailable.State}", subject, null, false, null,
-                team, null, [], "Team shows the current persona state.", $"Studio re-reads {read} for this persona.");
+        var read = $"/api/workspaces/{Uri.EscapeDataString(workspace.Id)}/team-members";
+        if (person.Activation is { State: TeamMemberStates.Active or TeamMemberStates.Shadow } activation)
+            return Observed("team-member-activation", $"Team member {activation.State}", subject, team, [],
+                $"Studio read the team member state {activation.State} in Team.", read);
+        if (person.Activation is { State: TeamMemberStates.Paused or TeamMemberStates.Retired } unavailable)
+            return new("team-member-activation", "waiting", $"Team member {unavailable.State}", subject, null, false, null,
+                team, null, [], "Team shows the current team member state.", $"Studio re-reads {read} for this team member.");
 
-        return new("persona-activation", "required", "Activate a persona", subject, "Owner", IsOwner(context),
-            $"In Team, select {workspace.DisplayName}, open Activate a persona, select {person.Title}, complete Owner verification by verification code or passkey, and select Activate.",
+        return new("team-member-activation", "required", "Activate a team member", subject, "Owner", IsOwner(context),
+            $"In Team, select {workspace.DisplayName}, open Activate a team member, select {person.Title}, complete Owner verification by verification code or passkey, and select Activate.",
             team, null, [new("Catalogue revision", person.Revision)],
-            "Team shows the new activation in its reported state.", $"Studio re-reads {read} for this persona.");
+            "Team shows the new activation in its reported state.", $"Studio re-reads {read} for this team member.");
     }
 
     // Publication provides the audience and exact public subject. The ledger only corroborates the current step.
@@ -263,7 +263,7 @@ internal sealed class DecisionDeskPersonSteps(IConfiguration configuration, Acce
             || context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] is not null
             || context.Items[AccessSecurityMiddleware.RequestAccessItem] is RequestAccess { Subject.Kind: not IamPrincipalKind.User })
             return false;
-        try { security.RequirePersonaOwner(human); return true; }
+        try { security.RequireTeamMemberOwner(human); return true; }
         catch (SecurityOperationException ex) when (ex.Status == StatusCodes.Status403Forbidden) { return false; }
     }
 

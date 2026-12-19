@@ -1,5 +1,6 @@
 import { test, expect, Page } from '@playwright/test';
 import * as path from 'node:path';
+import { installStreamedTurnBridge } from '../helpers/streamed-chat-turns';
 
 /**
  * MC-2 (Concept §4): the orchestrator side sheet follows the operator's
@@ -161,6 +162,7 @@ async function stubWorkspace(page: Page) {
     });
   });
 
+  await installStreamedTurnBridge(page);
   return trace;
 }
 

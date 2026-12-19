@@ -43,6 +43,8 @@ public static class IamPermissions
     public const string ProjectRunsOperate = "project.runs.operate";
     public const string ProjectChatWrite = "project.chat.write";
     public const string ProjectDocsWrite = "project.docs.write";
+    /// <summary>AGT-4761: create Dossier drafts, publish their pages, set their fields and move their status.</summary>
+    public const string ProjectDossiersWrite = "project.dossiers.write";
     public const string ProjectSettingsWrite = "project.settings.write";
     public const string ProjectPipelineWrite = "project.pipeline.write";
 
@@ -82,6 +84,8 @@ public static class IamPermissions
         new(ProjectRunsOperate, PermissionLevel.Project, "Start, stop, and continue runs, pipeline steps, merges, and integrations."),
         new(ProjectChatWrite, PermissionLevel.Project, "Send project, card, and Dossier chat turns."),
         new(ProjectDocsWrite, PermissionLevel.Project, "Edit the wiki, Dossiers, steering, and security documents."),
+        new(ProjectDossiersWrite, PermissionLevel.Project,
+            "Create Dossier drafts, publish their pages, set kind, area, tags, title and summary, and move their status with a reason."),
         new(ProjectSettingsWrite, PermissionLevel.Project, "Change project settings, pipeline, checkout, and URLs."),
         new(ProjectPipelineWrite, PermissionLevel.Project, "Change one pipeline step override of a project: enabled, mode, and model."),
         new(MagazineRead, PermissionLevel.Project,
@@ -159,8 +163,8 @@ public static class IamRoles
     [
         .. ReadSet,
         IamPermissions.ProjectCardsWrite, IamPermissions.ProjectCardsReview, IamPermissions.ProjectRunsOperate,
-        IamPermissions.ProjectChatWrite, IamPermissions.ProjectDocsWrite, IamPermissions.EnvironmentDeploy,
-        IamPermissions.SecretsResolve, IamPermissions.MagazineWrite,
+        IamPermissions.ProjectChatWrite, IamPermissions.ProjectDocsWrite, IamPermissions.ProjectDossiersWrite,
+        IamPermissions.EnvironmentDeploy, IamPermissions.SecretsResolve, IamPermissions.MagazineWrite,
     ];
 
     private static readonly string[] AdminSet =
@@ -179,14 +183,16 @@ public static class IamRoles
     /// deploys. No secret, production, access, or installation setting. It
     /// reads the security view (AGT-3575) so it can watch expiries and audit
     /// anomalies without the Owner's access administration. It publishes the
-    /// magazine articles the orchestrator agent keeps up to date (MAG-1).
+    /// magazine articles the orchestrator agent keeps up to date (MAG-1). It
+    /// creates and maintains Dossiers through the Dossier routes only, never
+    /// the general wiki write (AGT-4761).
     /// </summary>
     private static readonly string[] OperatorAgentSet =
     [
         IamPermissions.WorkspaceRead, IamPermissions.ProjectRead, IamPermissions.ProjectCardsWrite,
         IamPermissions.ProjectRunsOperate, IamPermissions.ProjectPipelineWrite, IamPermissions.WorkspaceOperate,
         IamPermissions.EnvironmentDeploy, IamPermissions.SecurityPostureRead,
-        IamPermissions.MagazineRead, IamPermissions.MagazineWrite,
+        IamPermissions.MagazineRead, IamPermissions.MagazineWrite, IamPermissions.ProjectDossiersWrite,
     ];
 
     public static readonly IReadOnlyList<RoleDefinition> All =

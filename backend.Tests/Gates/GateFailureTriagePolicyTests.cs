@@ -46,6 +46,59 @@ public sealed class GateFailureTriagePolicyTests
     }
 
     [Fact]
+    public void AngularBundleBudgetError_IsProduct_WithTheBudgetAndOvershoot()
+    {
+        var triage = GateFailureTriagePolicy.Classify(Fixture("frontend-budget.AGT-4906.log"));
+
+        Assert.Equal(GateFailureClasses.Product, triage.Class);
+        Assert.Equal(
+            ["bundle initial exceeded maximum budget. Budget 2.12 MB was not met by 596 bytes with a total of 2.12 MB."],
+            triage.FailingItems);
+        Assert.Contains("Budget 2.12 MB was not met by 596 bytes", triage.ReasonLine);
+    }
+
+    [Theory]
+    [InlineData("src/app/example.ts(4,2): error TS2322: Type 'number' is not assignable to type 'string'.")]
+    [InlineData("src/app/example.ts:4:2 - error TS2322: Type 'number' is not assignable to type 'string'.")]
+    [InlineData("TS2322: Type 'number' is not assignable to type 'string'. [plugin angular-compiler]")]
+    public void CompilerFailure_IsProduct_WithTheFirstErrorLine(string diagnostic)
+    {
+        var output = diagnostic.EndsWith("[plugin angular-compiler]", StringComparison.Ordinal)
+            ? $"✘ [ERROR] {diagnostic}"
+            : diagnostic;
+        var triage = ClassifyBuildOutput($"[stderr] \u001b[31m{output}\u001b[0m\n" +
+            "[stderr] src/app/second.ts(5,2): error TS2304: Cannot find name 'value'.");
+
+        Assert.Equal(GateFailureClasses.Product, triage.Class);
+        Assert.Equal([diagnostic], triage.FailingItems);
+        Assert.Contains(diagnostic, triage.ReasonLine);
+    }
+
+    [Theory]
+    [InlineData("[stderr] scripts/npm-frontend.sh: line 6: npm: command not found")]
+    [InlineData("[stderr] ▲ [WARNING] bundle initial exceeded maximum budget. Budget 2.06 MB was not met by 56.60 kB.")]
+    [InlineData("[stderr] ✘ [ERROR] Cannot find module './javascript-transformer-worker'\n[stderr] Require stack: node_modules/@angular/build/index.js")]
+    [InlineData("[stderr] ✘ [ERROR] A previous command printed a diagnostic\n> bash scripts/npm-frontend.sh run build\n[stderr] npm: command not found")]
+    public void BuildWithoutCompilerErrors_KeepsTheToolchainVerdict(string output)
+    {
+        var triage = ClassifyBuildOutput(output);
+
+        Assert.Equal(GateFailureClasses.Environment, triage.Class);
+        Assert.Equal(GateEnvironmentKinds.Toolchain, triage.Kind);
+        Assert.Empty(triage.FailingItems);
+    }
+
+    private static GateFailureTriage ClassifyBuildOutput(string output) =>
+        GateFailureTriagePolicy.Classify($"""
+            verdict=Fail exit=1 failureKind=Environment
+            expectedSha=n/a testedSha=n/a
+            reason=`bash scripts/npm-frontend.sh run build` exit 1
+            --- last-300-lines ---
+            > bash scripts/npm-frontend.sh run build
+            {output}
+            """);
+
+    [Fact]
     public void SameFailingItemOnTwoCards_IsOneFingerprint()
     {
         var first = GateFailureTriagePolicy.Classify(Fixture("shared-cause.AGT-2677.log"));

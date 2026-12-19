@@ -137,8 +137,8 @@ dispatching the existing workflow.
   `GitHubPublishClient` uses the server's publishing App installation for workflow
   dispatch, run tracking, and deployment reconciliation. See
   [Publishing authorization](#publishing-authorization) for setup and cutover.
-- Git primitives: `GitService.GetLatestVersionTag`,
-  `GetMainlineCommitsForScope`, and `GetTipCommitDateUtc`.
+- Git primitives: `GitService.TryGetLatestVersionTag`,
+  `TryGetMainlineCommitsForScope`, and `GetTipCommitDateUtc`.
 - Snapshot fold: `publishTargets` on the project snapshot.
 - Board fold: `TaskInfo.PublishSignal` on task lists and detail.
 - Frontend: `project-publish-panel` provides the guided release/deploy flow; the

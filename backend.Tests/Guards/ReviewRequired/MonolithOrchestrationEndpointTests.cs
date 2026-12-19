@@ -28,8 +28,8 @@ using Xunit;
 namespace AgentStudio.Tests;
 
 using RClient = Runner::AgentRunner.TaskServerClient;
-using RAcquire = Runner::AgentRunner.RunLeaseAcquireRequest;
-using RRemoteComplete = Runner::AgentRunner.RemoteRunCompletionRequest;
+using RAcquire = AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseAcquireRequest;
+using RRemoteComplete = AgentStudio.TaskServer.Contracts.RunnerWire.RemoteRunCompletionRequest;
 using RTaskServerException = Runner::AgentRunner.TaskServerException;
 
 public sealed class MonolithOrchestrationEndpointTests : IDisposable

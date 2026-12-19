@@ -1,6 +1,6 @@
 using System.Text.Json;
 using AgentStudio.Magazine;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using Microsoft.Extensions.Configuration;
 using Xunit;
 
@@ -10,15 +10,15 @@ public sealed class WeeklyIssueTests
 {
     private static readonly DateOnly Monday = new(2026, 11, 9);
     private static readonly DateTime At = new(2026, 11, 8, 10, 0, 0, DateTimeKind.Utc);
-    private static PersonaItemV1 Item(string id, string persona, string role, int importance, string kind = "finding") =>
-        new(id, persona, role, kind, "Story " + id, "Fact body", null, [], 5, 5, 1, 0, importance,
+    private static TeamMemberItemV1 Item(string id, string teamMember, string role, int importance, string kind = "finding") =>
+        new(id, teamMember, role, kind, "Story " + id, "Fact body", null, [], 5, 5, 1, 0, importance,
             "fact:" + id, kind == "proposal" ? "draft" : "open", At, At, []);
-    private static readonly IssuePersona[] Personas =
+    private static readonly IssueTeamMember[] TeamMembers =
     [
         new("prs_design_a", "Ada", "design"), new("prs_design_b", "Bela", "design"),
         new("prs_ops", "Ora", "operations"),
     ];
-    private static readonly PersonaItemV1[] Items =
+    private static readonly TeamMemberItemV1[] Items =
     [
         Item("pit_1", "prs_design_a", "design", 98),
         Item("pit_2", "prs_design_b", "design", 92),
@@ -27,8 +27,8 @@ public sealed class WeeklyIssueTests
         Item("pit_5", "prs_ops", "operations", 50),
     ];
 
-    private static WeeklyIssue Compose(IReadOnlyList<PersonaItemV1>? items = null) =>
-        WeeklyIssueComposer.Compose("ws-demo", Monday, false, items ?? Items, [], Personas, null, TimeZoneInfo.Utc);
+    private static WeeklyIssue Compose(IReadOnlyList<TeamMemberItemV1>? items = null) =>
+        WeeklyIssueComposer.Compose("ws-demo", Monday, false, items ?? Items, [], TeamMembers, null, TimeZoneInfo.Utc);
 
     [Fact]
     public void Previous_calendar_month_starts_on_the_first_day_even_if_the_issue_is_later()
@@ -48,26 +48,26 @@ public sealed class WeeklyIssueTests
         var workspaceZone = TimeZoneInfo.CreateCustomTimeZone("workspace-plus-one", TimeSpan.FromHours(1),
             "Workspace plus one", "Workspace plus one");
         Assert.Equal(new DateTime(2026, 11, 9, 6, 0, 0, DateTimeKind.Utc),
-            WeeklyIssueComposer.Compose("ws-demo", Monday, false, Items, [], Personas, null, workspaceZone).PublishedAtUtc);
+            WeeklyIssueComposer.Compose("ws-demo", Monday, false, Items, [], TeamMembers, null, workspaceZone).PublishedAtUtc);
         Assert.Equal(first.StrapTotal, first.Sections.Sum(s => s.Count));
         Assert.Equal(5, first.StrapTotal);
         Assert.Equal(2, first.Sections.Count);
         Assert.Equal("design", first.Sections[0].RoleId);
-        Assert.Equal("Ada", first.Lead!.Persona);
+        Assert.Equal("Ada", first.Lead!.TeamMember);
         Assert.Contains(first.SideStories, s => s.Id == "pit_2");
         Assert.Equal(15, first.OperationsWatch.Count);
     }
 
     [Fact]
-    public void Shadow_persona_items_stay_out_of_the_magazine_until_activation()
+    public void Shadow_teamMember_items_stay_out_of_the_magazine_until_activation()
     {
-        var shadow = Personas.Select(p => p.Id == "prs_design_a" ? p with { Active = false } : p).ToArray();
+        var shadow = TeamMembers.Select(p => p.Id == "prs_design_a" ? p with { Active = false } : p).ToArray();
         var issue = WeeklyIssueComposer.Compose("ws-demo", Monday, false, Items, [], shadow,
             null, TimeZoneInfo.Utc);
         Assert.Equal(3, issue.StrapTotal);
         Assert.DoesNotContain(issue.Sections.SelectMany(section => section.Stories),
-            story => story.PersonaId == "prs_design_a");
-        Assert.Equal("prs_design_b", issue.Lead!.PersonaId);
+            story => story.TeamMemberId == "prs_design_a");
+        Assert.Equal("prs_design_b", issue.Lead!.TeamMemberId);
     }
 
     [Fact]
@@ -103,11 +103,11 @@ public sealed class WeeklyIssueTests
     }
 
     [Fact]
-    public void Monthly_review_export_keeps_persona_role_and_owner_decision_visible()
+    public void Monthly_review_export_keeps_teamMember_role_and_owner_decision_visible()
     {
-        var value = new PersonaValueV1(90, .2, 80, .1, 20, 1, 5, 2, 1,
-            [new PersonaMissV1("Missed incident", "card", "INC-1", "#/tasks/INC-1", 90, At, 1)],
-            [], [new PersonaSuggestionV1("focus", "Review scope or focus.")], false);
+        var value = new TeamMemberValueV1(90, .2, 80, .1, 20, 1, 5, 2, 1,
+            [new TeamMemberMissV1("Missed incident", "card", "INC-1", "#/tasks/INC-1", 90, At, 1)],
+            [], [new TeamMemberSuggestionV1("focus", "Review scope or focus.")], false);
         var issue = Compose() with { ReviewMonth = "2026-10", MonthlyReview =
             [new IssueMonthlyReview("prs_design_a", "Ada", "design", value),
              new IssueMonthlyReview("prs_design_b", "Bela", "design", value)] };
@@ -138,7 +138,7 @@ public sealed class WeeklyIssueTests
         var snapshot = new OpsPostureFactsV1(published,
             [new OpsPostureFactV1("security.tls", "installation", "0", published,
                 "edge-certificate", TimeSpan.FromHours(26))]);
-        var issue = WeeklyIssueComposer.Compose("ws-demo", Monday, false, Items, [], Personas, snapshot,
+        var issue = WeeklyIssueComposer.Compose("ws-demo", Monday, false, Items, [], TeamMembers, snapshot,
             TimeZoneInfo.Utc);
         Assert.Equal(95, issue.OperationsWatch.Single(row => row.Id == "security.tls").Importance);
     }
@@ -158,7 +158,7 @@ public sealed class WeeklyIssueTests
             var returned = store.Publish(first with { Masthead = "Changed later" });
             Assert.Equal(first.Masthead, returned.Masthead);
             Assert.Equal(bytes, File.ReadAllBytes(path));
-            var brief = WeeklyIssueComposer.Compose("ws-demo", Monday.AddDays(1), true, Items, [], Personas,
+            var brief = WeeklyIssueComposer.Compose("ws-demo", Monday.AddDays(1), true, Items, [], TeamMembers,
                 null, TimeZoneInfo.Utc);
             store.Publish(brief);
             Assert.Equal(brief.Id, store.List("ws-demo")[0].Id);

@@ -337,7 +337,7 @@ public sealed class WorkspaceArtifactCommitServiceTests : IDisposable
                 ["WorkspaceArtifacts:PushRetrySeconds"] = "0",
             })
             .Build();
-        var advisories = new AgentStudio.State.SupervisorAdvisoryStore();
+        var advisories = new AgentStudio.Infrastructure.State.SupervisorAdvisoryStore();
         Task<WorkspaceArtifactPushWorker.PushGitResult> Run(
             string _, IReadOnlyList<string> args, TimeSpan __, CancellationToken ___)
         {

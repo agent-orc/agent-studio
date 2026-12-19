@@ -1,0 +1,10 @@
+@if (markdownEntry()) {
+  <div class="report report--markdown" data-testid="dossier-report-markdown" role="region" tabindex="0"
+       [attr.aria-label]="title()" (keydown)="containScrollKeys($event)">
+    <cac-markdown [attr.data-dossier-reference-scope]="projectName()" [source]="document().html"
+      [resolveImageSrc]="assetResolver()" (click)="onMarkdownLink($event)" (auxclick)="onMarkdownLink($event)" />
+  </div>
+} @else {
+  <iframe #reportFrame class="report report--frame" data-testid="dossier-report-frame" [title]="title()"
+          sandbox="allow-scripts" referrerpolicy="no-referrer" (load)="onFrameLoaded()"></iframe>
+}

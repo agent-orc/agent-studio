@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+snapshots=/var/lib/rancher/k3s/server/db/snapshots
+config=/etc/rancher/k3s/hosting-rclone.conf
+staging=/var/lib/rancher/k3s/server/db/.hosting-upload
+
+# Serialize manual runs with the timer and remove staging left by a crash.
+exec 9>>/var/lib/rancher/k3s/server/db/.hosting-upload.lock
+flock -n 9
+rm -rf -- "$staging"
+umask 077
+mkdir -- "$staging"
+trap 'rm -rf -- "$staging"' EXIT
+
+# Stage hard links on the same filesystem so retention cannot remove a
+# snapshot during transfer. K3s writes the zip at its final path, so check
+# each archive before upload.
+shopt -s nullglob
+failed=0
+for snapshot in "$snapshots"/hosting-{etcd,manual}-*.zip; do
+    if ! ln -- "$snapshot" "$staging/"; then
+        # A concurrent retention pass can remove a listed file.
+        [[ ! -e "$snapshot" ]] || exit 1
+        continue
+    fi
+    staged="$staging/${snapshot##*/}"
+    if ! unzip -tqq "$staged"; then
+        rm -- "$staged"
+        printf 'Skipping incomplete or damaged snapshot %s\n' "$snapshot" >&2
+        failed=1
+    fi
+done
+archives=("$staging"/*.zip)
+if ((${#archives[@]} == 0)); then
+    printf 'No completed hosting snapshots found in %s\n' "$snapshots" >&2
+    exit 1
+fi
+
+for remote in gdrive onedrive; do
+    target="$remote:hosting/etcd"
+    if rclone --config "$config" copy --immutable "$staging" "$target" &&
+       rclone --config "$config" check --download --one-way "$staging" "$target"; then
+        printf 'Verified hosting snapshots at %s\n' "$target"
+    else
+        failed=1
+    fi
+done
+exit "$failed"

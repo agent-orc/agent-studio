@@ -1,5 +1,6 @@
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.TaskServer.Contracts.GitHubApp;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Options;
 using Xunit;
@@ -174,15 +175,95 @@ public sealed class ResultRefGcTests
                         && decision.Reason == "current-attempt");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [Trait("Category", "Git")]
+    public async Task Sweep_brokers_the_registered_project_and_retries_failed_deletion(bool authorized)
+    {
+        using var temp = new TempDirectory();
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 7, 1, 0, 0, 0, TimeSpan.Zero));
+        var store = Store(Path.Combine(temp.Path, "store"), clock);
+        await store.InitializeAsync();
+        var (workspace, project, task) = await SeedReadyTaskAsync(store);
+        const string repository = "https://github.com/example/project.git";
+        const string other = "https://github.com/example/other.git";
+        var (registration, _) = await store.RegisterProjectRepositoryAsync(new(
+            project.ProjectId, workspace.WorkspaceId, project.Name, project.TaskKeyPrefix, repository, "main"), "test", default);
+        await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "test", default);
+        var probe = new ProjectRepositoryProbeRequest(repository, repository, true, true, false);
+        await store.RecordProjectRepositoryProbeAsync(project.ProjectId, "runner-a", probe, default);
+        var remote = Path.Combine(temp.Path, "project.git");
+        await LocalGitHubTransport.GitAsync(temp.Path, "init", "--bare", remote);
+        var seed = Path.Combine(temp.Path, "seed");
+        await LocalGitHubTransport.GitAsync(temp.Path, "init", seed);
+        await LocalGitHubTransport.GitAsync(seed, "-c", "user.name=seed", "-c", "user.email=seed@local",
+            "commit", "--allow-empty", "-m", "Canary");
+        var sha = await LocalGitHubTransport.GitAsync(seed, "rev-parse", "HEAD");
+        var target = authorized ? repository : other;
+        var first = await CompleteRunWithHandoffAsync(store, registration.RepositoryId, target, sha);
+        await RecordTerminalReviewAsync(store, task.TaskId, first.RunId, first.ResultRef, registration.RepositoryId, target);
+        task = (await store.GetTaskAsync(project.ProjectId, task.TaskId, default))!;
+        await MoveAsync(store, project.ProjectId, task, "6-completed");
+
+        clock.Advance(TimeSpan.FromDays(2));
+        task = (await store.GetTaskAsync(project.ProjectId, task.TaskId, default))!;
+        await MoveAsync(store, project.ProjectId, task, "2-ready");
+        await store.RecordProjectRepositoryProbeAsync(project.ProjectId, "runner-a", probe, default);
+        var current = await CompleteRunWithHandoffAsync(store, registration.RepositoryId, repository, sha);
+        task = (await store.GetTaskAsync(project.ProjectId, task.TaskId, default))!;
+        await MoveAsync(store, project.ProjectId, task, "6-completed");
+        clock.Advance(TimeSpan.FromDays(2));
+
+        await LocalGitHubTransport.GitAsync(seed, "push", remote, $"HEAD:{first.ResultRef}", $"HEAD:{current.ResultRef}");
+        var app = new LocalGitHubTransport(target, remote);
+        app.BeforeTransport = start => start.ArgumentList[0] == "push" ? new(1, "", "Simulated interruption.") : null;
+        var options = Options.Create(new TaskServerOptions());
+        var result = await store.SweepResultRefsAsync(new GitResultRefDeleter(store, options, app.Create()), default);
+        var failed = Assert.Single(result.Decisions, decision => decision.Action == ResultRefGcAction.Failed);
+        Assert.Equal(first.RunId, failed.RunId);
+        Assert.NotEmpty(await LocalGitHubTransport.GitAsync(remote, "for-each-ref", "--format=%(refname)", first.ResultRef));
+
+        if (!authorized)
+        {
+            Assert.Equal("result-repository-not-authorized", failed.Reason);
+            Assert.Empty(app.Grants);
+            return;
+        }
+
+        Assert.Equal([(repository, RepositoryAccess.Write), (repository, RepositoryAccess.Read)], app.Grants);
+        var restarted = Store(Path.Combine(temp.Path, "store"), clock);
+        await restarted.InitializeAsync();
+        app.BeforeTransport = null;
+        var deleter = new GitResultRefDeleter(restarted, options, app.Create());
+        var retry = await restarted.SweepResultRefsAsync(deleter, default);
+        Assert.Equal(first.RunId, Assert.Single(retry.Decisions, decision => decision.Action == ResultRefGcAction.Deleted).RunId);
+        Assert.Empty(await LocalGitHubTransport.GitAsync(remote, "for-each-ref", "--format=%(refname)", first.ResultRef));
+        Assert.Equal(current.ResultRef, await LocalGitHubTransport.GitAsync(remote, "for-each-ref", "--format=%(refname)", current.ResultRef));
+        Assert.Equal((repository, RepositoryAccess.Write), app.Grants[^1]);
+        var writes = (await restarted.GetCredentialInventoryAsync(StudioUserRoles.Owner, default)).GitHubOperations!.Writes;
+        var write = Assert.Single(writes);
+        Assert.Equal(("task-server-ref-gc", "github.com/example/project", "https"),
+            (write.Caller, write.Target.Repository, write.Target.Transport));
+        var audit = await restarted.ListAuditAsync(0, default);
+        Assert.Contains(audit, row => row.TargetId == first.RunId && row.Action == "result-ref-gc.failed");
+        Assert.Contains(audit, row => row.TargetId == first.RunId && row.Action == "result-ref-gc.deleted");
+        Assert.DoesNotContain((await restarted.SweepResultRefsAsync(deleter, default)).Decisions, row => row.RunId == first.RunId);
+    }
+
     private static async Task<(string RunId, string ResultRef)> CompleteRunWithHandoffAsync(
-        TaskServerStore store)
+        TaskServerStore store,
+        string repositoryId = "repo-project",
+        string repositoryUrl = "https://example.invalid/repository.git",
+        string? sha = null)
     {
         var claim = await store.ClaimAsync(
             new ClaimRequest("runner-a", "instance-a"),
             "test",
             default);
+        Assert.True(claim.Status == "claimed", $"Claim was {claim.Status}: {claim.PlacementReason}");
         var runId = claim.Run!.RunId;
-        var resultSha = new string(
+        var resultSha = sha ?? new string(
             runId[^1] is >= 'a' and <= 'f' ? runId[^1] : '2',
             40);
         var resultRef = FencedGitRefs.ImmutableResult(
@@ -190,14 +271,14 @@ public sealed class ResultRefGcTests
             claim.Lease!.Fence,
             resultSha);
         var envelope = new ImmutableResultEnvelope(
-            "repo-project",
+            repositoryId,
             runId,
             new string('1', 40),
             resultSha,
             resultRef,
             null,
             new string('3', 64),
-            RepositoryUrl: "https://example.invalid/repository.git");
+            RepositoryUrl: repositoryUrl);
         var digest = ResultEnvelopeDigest.Compute(envelope);
         var handoff = await store.AcknowledgeResultHandoffAsync(
             runId,
@@ -232,13 +313,17 @@ public sealed class ResultRefGcTests
         TaskServerStore store,
         string taskId,
         string runId,
-        string resultRef)
+        string resultRef,
+        string repositoryId = "repo-project",
+        string repositoryUrl = "https://example.invalid/repository.git")
     {
         var subject = await CreateReviewSubjectAsync(
             store,
             taskId,
             runId,
-            resultRef);
+            resultRef,
+            repositoryId,
+            repositoryUrl);
         await using var connection = new SqliteConnection(
             $"Data Source={store.DatabasePath};Pooling=False");
         await connection.OpenAsync();
@@ -259,13 +344,15 @@ public sealed class ResultRefGcTests
         TaskServerStore store,
         string taskId,
         string runId,
-        string resultRef)
+        string resultRef,
+        string repositoryId = "repo-project",
+        string repositoryUrl = "https://example.invalid/repository.git")
         => store.CreateReviewSubjectAsync(
             new CreateReviewSubjectRequest(
                 taskId,
                 runId,
-                "repo-project",
-                "https://example.invalid/repository.git",
+                repositoryId,
+                repositoryUrl,
                 resultRef.Split('/')[^1],
                 resultRef,
                 null,
@@ -346,6 +433,8 @@ public sealed class ResultRefGcTests
         public List<string> DeletedRefs { get; } = [];
 
         public Task<ResultRefDeleteResult> DeleteAsync(
+            string projectId,
+            string repositoryId,
             string repositoryUrl,
             string immutableRemoteRef,
             CancellationToken ct)

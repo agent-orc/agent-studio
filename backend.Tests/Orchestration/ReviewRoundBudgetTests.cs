@@ -358,6 +358,26 @@ public sealed class ReviewRoundBudgetTests
         Assert.Contains("linked follow-up", applied.Reason);
     }
 
+    [Theory]
+    [InlineData("visual-review")]
+    [InlineData("design.rule.change")]
+    public void Exhausted_budget_cannot_transfer_an_active_design_block(string aspect)
+    {
+        var decision = ReviewBudgetPolicy.Decide(new ReviewBudgetFacts(
+            ReviewOutcomeKinds.ProductFailure,
+            [new ReviewFollowUpFinding(aspect, "block", "Design requires a correction.",
+                Classification: ReviewOutcomeKinds.DesignChangesRequired)],
+            ConcernRoundsUsed: 0, MaximumConcernRounds: 1,
+            CardBudget: new CardRoundBudgetState(4, 4), DeliveredRounds: ReviewRoundBudgetLedger.Empty,
+            AttemptId: "review", MaximumDeliveredRounds: 4, ConsecutiveBlockRounds: 2,
+            PriorReissues: 2, MaximumReissues: 2));
+
+        Assert.False(decision.ShouldDegrade);
+        Assert.True(decision.Escalate);
+        Assert.Equal(ReviewFollowUpAction.ReviewFindingRound, decision.FollowUp.Action);
+        Assert.Equal(aspect, Assert.Single(decision.BlockingAspects));
+    }
+
     [Fact]
     public void Final_delivered_round_cannot_open_another_concern_fix()
     {

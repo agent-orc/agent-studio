@@ -26,6 +26,19 @@ public sealed record PostMergeRunRecord(
     public ReviewSuiteSelectionDto? SuiteSelection { get; init; }
     /// <summary>Measured envelope checks when available. Null keeps compatibility with pre-RT-6 receipts.</summary>
     public bool? EnvelopeCanaryPassed { get; init; }
+
+    /// <summary>Set by Studio from its registered execution host on first terminal delivery.</summary>
+    public bool? HostEnvelopeUnavailable { get; init; }
+
+    public const string MissingEnvelopeReason = "Run had no reference envelope.";
+
+    public bool HasMissingEnvelopeEvidence()
+        => HostEnvelopeUnavailable == true || EnvelopeCanaryPassed == false
+            || TestEnvelope.CanaryFailed(Failure?.FailingTests ?? [])
+            || TestEnvelope.CanaryFailed(Verdicts.Where(verdict => verdict.ExitCode != 0)
+                .SelectMany(verdict => verdict.FailedTests ?? []))
+            || TestVerdicts?.Any(test => TestEnvelope.CanaryFailed([test.Test])
+                && test.Attempts.Any(attempt => attempt.Result == PostMergeTestResults.Fail)) == true;
     public bool? FingerprintMatchesReference { get; init; }
     public PostMergeEnvelopeFingerprint? ReferenceEnvelope { get; init; }
     public IReadOnlyList<string> FlakyTests => Verdicts.SelectMany(verdict => verdict.FlakyTests ?? [])
@@ -187,6 +200,8 @@ public sealed record PostMergeProjectState(
     public string? LineStop { get; init; }
     public RuntimeReaderCohort? RuntimeReaders { get; init; }
     public string? InconclusiveRunId { get; init; }
+    public string? InconclusiveReason => InconclusiveRunId is { } id
+        && Runs.Any(run => run.Id == id && run.HasMissingEnvelopeEvidence()) ? PostMergeRunRecord.MissingEnvelopeReason : null;
     public IReadOnlyList<ProjectTestQuarantine> Quarantines { get; init; } = [];
     public IReadOnlyList<TestQuarantineHoldFact> Holds { get; init; } = [];
     /// <summary>
@@ -264,6 +279,8 @@ public static class PostMergeClaimProtocol
 {
     public const string InstanceHeader = "X-Post-Merge-Instance";
     public const string GrantHeader = "X-Post-Merge-Grant";
+    public const string RefusalHeader = "X-Post-Merge-Refusal";
+    public const string EnvelopeUnavailable = "Worker resource envelope unavailable.";
     public const double MaxLoadPerCore = 0.5;
     public static readonly TimeSpan GrantDuration = TimeSpan.FromMinutes(3);
 }

@@ -21,6 +21,11 @@ public sealed record RemoteCommitAttributionResult(
 /// least one key that the card does not reference itself (its relations,
 /// title and brief). A finding or draft id such as <c>AGT-3794-F13</c> is not
 /// a task key.</para>
+/// <para>AGT-4812: an integration repair card starts from the result of the
+/// card it repairs, so its delivery carries that card's commits. With the
+/// repaired card's key as <c>linkedSourceKey</c>, a commit naming that one
+/// card counts as attributable work of the repair. Every other key keeps the
+/// rules above.</para>
 /// </summary>
 public static partial class RemoteCommitAttributionGuard
 {
@@ -71,9 +76,13 @@ public static partial class RemoteCommitAttributionGuard
         IReadOnlyCollection<string>? referencedKeys = null,
         IReadOnlyCollection<TaskCommitInfo>? previousCommits = null,
         Func<string, bool>? mergeParentOnIntegration = null,
-        bool continuationRange = false)
+        bool continuationRange = false,
+        string? linkedSourceKey = null)
     {
         var expected = taskKey.Trim();
+        var linkedSource = string.IsNullOrWhiteSpace(linkedSourceKey)
+            || string.Equals(linkedSourceKey.Trim(), expected, StringComparison.OrdinalIgnoreCase)
+            ? null : linkedSourceKey.Trim();
         var normalizedBranch = TaskIntegrationBranch.Name(deliveryBranch);
         var lastSegment = normalizedBranch
             .Split('/', StringSplitOptions.RemoveEmptyEntries)
@@ -114,10 +123,13 @@ public static partial class RemoteCommitAttributionGuard
             return Rejected($"Remote commit attribution rejected for '{expected}': the continuation range carries new commits that are not integration merges.");
         if (mergeOnlyContinuation || orphanContinuation)
         {
+            // AGT-4812: a linked repair's delivery also carries the repaired
+            // card's commits (AGT-4810 delivered AGT-4746's commits unchanged).
             var missing = commits.Where(commit => !commit.IsMerge
                 && !IsOwnedFallbackCommit(commit, expected)
-                && !TaskKeyPattern().Matches(commit.Subject).Cast<Match>().Any(match =>
-                    string.Equals(match.Value, expected, StringComparison.OrdinalIgnoreCase)))
+                && !NamesKey(commit.Subject, expected)
+                && (linkedSource is null || !IsOwnedFallbackCommit(commit, linkedSource)
+                    && !NamesKey(commit.Subject, linkedSource)))
                 .Select(commit => $"{commit.ShortSha} ({commit.Subject})").ToList();
             missing.AddRange(newCommits.Where(commit => commit.IsMerge && (commit.ParentShas.Count < 2
                     || mergeParentOnIntegration is null
@@ -131,6 +143,7 @@ public static partial class RemoteCommitAttributionGuard
         {
             if (RunnerSalvageCommit.IsTeardownFor(commit.Body, expected)) continue;
             if ((mergeOnlyContinuation || orphanContinuation) && commit.IsMerge) continue;
+            if (linkedSource is not null && NamesKey(commit.Subject, linkedSource)) continue;
             if (ForeignKeyInSubject(commit.Subject, expected, referencedKeys) is { } foreign)
             {
                 return Rejected(
@@ -203,6 +216,11 @@ public static partial class RemoteCommitAttributionGuard
             return null;
         return keys.FirstOrDefault(key => referencedKeys?.Contains(key, StringComparer.OrdinalIgnoreCase) != true);
     }
+
+    /// <summary>True when <paramref name="subject"/> names the task key <paramref name="taskKey"/>.</summary>
+    internal static bool NamesKey(string subject, string taskKey)
+        => TaskKeyPattern().Matches(subject).Any(match =>
+            string.Equals(match.Value, taskKey.Trim(), StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The first task key in <paramref name="subject"/> other than <paramref name="taskKey"/>.</summary>
     internal static string? OtherKeyInSubject(string subject, string taskKey)

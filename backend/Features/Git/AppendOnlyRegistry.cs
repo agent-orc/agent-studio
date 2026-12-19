@@ -28,7 +28,7 @@ internal sealed record AppendOnlyRegistry(string Path, string StartMarker, strin
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(ex, "Append-only registry could not be read.");
+            AgentStudio.Shared.SilentCatch.Note(ex, "Append-only registry could not be read.");
             return null;
         }
     }

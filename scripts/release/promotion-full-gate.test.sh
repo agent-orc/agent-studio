@@ -35,6 +35,10 @@ cat > "$fake_bin/node" <<'FAKE'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FAKE_NODE_CALLS"
 if [[ "$1" == --version ]]; then printf 'v22.0.0\n'; exit 0; fi
+if [[ "$*" == scripts/lint-repository.mjs ]]; then
+  [[ -f .project-fixture ]]
+  exit $?
+fi
 [[ "$*" == tools/studio-op/tools-contract.mjs ]] || exit 2
 exit "${FAKE_TOOLS_EXIT:-0}"
 FAKE
@@ -74,6 +78,7 @@ grep -Fxq PROMOTION_FULL_GATE=reused "$test_root/reuse.log"
 grep -Fxq PROMOTION_FULL_GATE=passed "$test_root/reuse.log"
 ! grep -q '^test ' "$FAKE_DOTNET_CALLS"
 test "$(grep -Fxc tools/studio-op/tools-contract.mjs "$FAKE_NODE_CALLS")" -eq 1
+test "$(grep -Fxc scripts/lint-repository.mjs "$FAKE_NODE_CALLS")" -eq 1
 grep -Fxq 'npm run lint' "$FAKE_COREPACK_CALLS"
 ! grep -Fxq 'npm run lint:ci' "$FAKE_COREPACK_CALLS"
 
@@ -81,7 +86,8 @@ grep -Fxq 'npm run lint' "$FAKE_COREPACK_CALLS"
 FAKE_VERDICT_STATUS=missing "$repo/scripts/release/promotion-full-gate.sh" --repo "$repo" \
   --project Demo --verdict-api http://example.invalid --token-file "$test_root/token" \
   > "$test_root/mismatch.log"
-test "$(grep -c '^test ' "$FAKE_DOTNET_CALLS")" -eq 9
+test "$(grep -c '^test .*Category!=MachineBound' "$FAKE_DOTNET_CALLS")" -eq 9
+test "$(grep -c '^test .*Deployment_regression_scenario_smoke' "$FAKE_DOTNET_CALLS")" -eq 1
 grep -Fq '"status": "green"' "$FAKE_PUBLISHED_VERDICT"
 grep -Fxq PROMOTION_FULL_GATE=passed "$test_root/mismatch.log"
 ! grep -Fxq PROMOTION_FULL_GATE=reused "$test_root/mismatch.log"

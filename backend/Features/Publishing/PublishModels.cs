@@ -97,7 +97,6 @@ public record PublishWorkflowRun
 
 public record PublishPackageRequest(string TargetId, string Version, bool DryRun = false);
 public record DeployWebsiteRequest(string TargetId = "website");
-public record SetPublishAutomationRequest(string TargetId, string Mode);
 
 /// <summary>
 /// One derived publish target for a project, as rendered by the Project Hub

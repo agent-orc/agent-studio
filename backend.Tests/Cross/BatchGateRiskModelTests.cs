@@ -33,6 +33,21 @@ public sealed class BatchGateRiskModelTests
             $"{shape}: risk {risk:0.000} is outside [{minimum}, {maximum}].");
     }
 
+    [Theory]
+    [InlineData("backend/Features/Concept/ConceptPromotionService.cs", true)]
+    [InlineData("backend/Features/Gates/BatchGate/BatchGatePilotService.cs", true)]
+    [InlineData("backend/Features/Integration/MergeIntoDevelopRunner.cs", true)]
+    [InlineData("backend/Features/ModelRouting/ModelRoutingPolicyRegistry.cs", true)]
+    [InlineData("backend/Features/Wiki/WikiLearningsPostStepRunner.cs", true)]
+    [InlineData("backend/Features/Review/ReviewSubjectStore.cs", true)]
+    [InlineData("backend/Features/Review/ReviewVerificationStore.cs", true)]
+    [InlineData("backend/Features/Review/ReviewDecisionOrchestrator.cs", false)]
+    [InlineData("backend/Features/Pipeline/BatchGate/BatchGatePilotService.cs", true)]
+    public void Pipeline_split_preserves_infrastructure_classification(string path, bool infrastructure)
+    {
+        Assert.Equal(infrastructure, BatchGateRiskModel.IsInfrastructure(path));
+    }
+
     [Fact]
     public void Score_stays_bounded_with_every_input_at_its_maximum()
     {

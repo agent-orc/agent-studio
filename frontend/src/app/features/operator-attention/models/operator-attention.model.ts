@@ -8,6 +8,7 @@ export interface OperatorAttentionItem {
   id: string;
   type: string;
   isDecision?: boolean;
+  decisionId?: string | null;
   canDismiss?: boolean;
   project: string | null;
   cardKey: string | null;
@@ -20,6 +21,8 @@ export interface OperatorAttentionItem {
   enrollmentRequest?: RunnerEnrollmentRequest | null;
   ownerOptions?: { id: string; label: string; recommended: boolean }[] | null;
   evidence?: { label: string; href: string }[];
+  /** AGT-5018: a Human review occurrence of a concept card waiting for its concept review. */
+  conceptReview?: boolean;
 }
 
 export interface OperatorAttentionResponse {
@@ -39,7 +42,7 @@ export function isAttentionDecision(item: OperatorAttentionItem): boolean {
 
 /** The decision-event classes of the operator stream, in the order the list shows them. */
 export type AttentionClass =
-  | 'incident' | 'decision' | 'dossier' | 'escalation' | 'human-review' | 'push-blocked' | 'gate-host' | 'post-merge'
+  | 'incident' | 'decision' | 'concept-review' | 'dossier' | 'escalation' | 'human-review' | 'push-blocked' | 'gate-host' | 'post-merge'
   | 'approval' | 'host-enrollment' | 'red-develop' | 'overlap' | 'elevation' | 'integration-hold'
   | 'batch' | 'batch-record' | 'push'
   | 'capacity' | 'quota'
@@ -61,7 +64,9 @@ const CLASSES: readonly AttentionClassSpec[] = [
   { key: 'elevation', label: 'Elevated access', action: 'Review elevated sessions', target: 'access' },
   { key: 'incident', label: 'Environment incidents', action: 'Open incident card', target: 'card' },
   { key: 'decision', label: 'Decision cards', action: 'Decide', target: 'card' },
-  { key: 'dossier', label: 'Dossiers', action: 'Open Dossiers', target: 'dossiers' },
+  // AGT-5018 (owner decision E3): a finished concept card waits here, never in Escalated.
+  { key: 'concept-review', label: 'Concept review', action: 'Review concept', target: 'card' },
+  { key: 'dossier', label: 'Documents', action: 'Open documents', target: 'dossiers' },
   { key: 'escalation', label: laneName(TaskState.Escalated), action: 'Open card', target: 'card' },
   { key: 'human-review', label: laneName(TaskState.HumanReview), action: 'Review', target: 'card' },
   { key: 'push-blocked', label: 'Push blocked', action: 'Open card', target: 'card' },
@@ -123,6 +128,11 @@ export function attentionClassOf(type: string): AttentionClass {
   return CLASS_OF_TYPE[type] ?? 'other';
 }
 
+/** A Human review row of a concept card that waits for its concept review lands in its own group (E3). */
+function attentionItemClass(item: OperatorAttentionItem): AttentionClass {
+  return item.type === 'human-review.ready' && item.conceptReview ? 'concept-review' : attentionClassOf(item.type);
+}
+
 export interface AttentionGroup {
   readonly spec: AttentionClassSpec;
   readonly dismissible: readonly OperatorAttentionItem[];
@@ -136,7 +146,7 @@ export interface AttentionGroup {
 export function groupAttention(items: readonly OperatorAttentionItem[]): AttentionGroup[] {
   const byClass = new Map<AttentionClass, OperatorAttentionItem[]>();
   for (const item of items) {
-    const key = attentionClassOf(item.type);
+    const key = attentionItemClass(item);
     const bucket = byClass.get(key);
     if (bucket) bucket.push(item);
     else byClass.set(key, [item]);

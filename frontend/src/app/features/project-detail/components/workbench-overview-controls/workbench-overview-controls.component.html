@@ -1,7 +1,15 @@
 <div class="overview-controls" data-testid="workbench-overview-controls">
   <input class="overview-controls__search" type="search" autocomplete="off"
-    aria-label="Search Dossiers" data-testid="workbench-overview-filter"
-    placeholder="Search Dossiers" [value]="query()" (input)="onQueryInput($event)" />
+    aria-label="Search documents" data-testid="workbench-overview-filter"
+    placeholder="Search documents" [value]="query()" (input)="onQueryInput($event)" />
+
+  <select aria-label="Kind" data-testid="workbench-overview-kind-filter"
+    [value]="kindFilter()" (change)="onKindFilter($event)">
+    <option value="all" [selected]="kindFilter() === 'all'">Kind: all</option>
+    @for (option of kindOptions(); track option.value) {
+      <option [value]="option.value" [selected]="kindFilter() === option.value">{{ option.label }}</option>
+    }
+  </select>
 
   <select aria-label="Created" data-testid="workbench-overview-created-filter"
     [value]="createdFilter()" (change)="onCreatedFilter($event)">
@@ -24,8 +32,8 @@
 
   <ng-content />
 
-  <div class="overview-controls__sort" role="group" aria-label="Sort Dossiers">
-    <select aria-label="Sort Dossiers" data-testid="workbench-overview-sort-select"
+  <div class="overview-controls__sort" role="group" aria-label="Sort documents">
+    <select aria-label="Sort documents" data-testid="workbench-overview-sort-select"
       [value]="sortKey()" (change)="onSortSelection($event)">
       <option value="default" [selected]="sortKey() === 'default'">Sort: default</option>
       @for (option of sortOptions; track option.key) {

@@ -76,6 +76,7 @@ public class UpdateServiceRestartIdentityDrillTests
         var installedManifest = ManifestJson(PreviousVersion, checkout!.ReadStableHead());
         var candidateCommit = checkout.PublishReleaseCandidate(CandidateTag, ProjectDefinitionYaml);
         var candidateManifest = ManifestJson(CandidateVersion, candidateCommit);
+        checkout.DisconnectCheckoutRemote();
 
         checkout.InstallManifest(installedManifest);
         checkout.PublishCandidateManifest(candidateManifest, CandidateTag);

@@ -11,7 +11,7 @@ namespace AgentStudio.Tests;
 /// passes after another one fails in one of the other orders. An unknown value fails
 /// the class instead of quietly running the default order.
 /// <code>
-/// AGENT_STUDIO_TEST_ORDER=reverse dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter "FullyQualifiedName~MyTests"
+/// AGENT_STUDIO_TEST_ORDER=reverse dotnet test backend.Tests/OrchestratorApi.Tests.slnf --no-build --filter "FullyQualifiedName~MyTests"
 /// AGENT_STUDIO_TEST_ORDER=random:7 dotnet test ...
 /// </code>
 /// xUnit runs all rows of one method together, methods in the order their first
@@ -21,7 +21,7 @@ namespace AgentStudio.Tests;
 public sealed class SharedHostTestOrder(IMessageSink diagnostics) : ITestCaseOrderer
 {
     public const string TypeName = "AgentStudio.Tests.SharedHostTestOrder";
-    public const string AssemblyName = "OrchestratorApi.Tests";
+    public const string AssemblyName = "OrchestratorApi.Support.Tests";
     public const string Variable = "AGENT_STUDIO_TEST_ORDER";
 
     private readonly DefaultTestCaseOrderer _default = new(diagnostics);

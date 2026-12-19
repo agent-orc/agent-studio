@@ -69,7 +69,7 @@ public sealed partial class ModelCallEndpointTests
         var usage = new ModelInvocationUsage(at, "completed", true, null, [response]);
         var delivery = new ModelInvocationDelivery(Guid.NewGuid().ToString("N"), "engine-ledger", "host-a", "codex",
             "gpt-6-sol", "low", null, context, usage);
-        using var forbidden = await engine.PostAsJsonAsync(write, delivery with { Context = context with { Kind = "persona" } });
+        using var forbidden = await engine.PostAsJsonAsync(write, delivery with { Context = context with { Kind = "team-member" } });
         Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
         using var accepted = await engine.PostAsJsonAsync(write, delivery);
         accepted.EnsureSuccessStatusCode();
@@ -125,7 +125,7 @@ public sealed partial class ModelCallEndpointTests
             "gemini", new(at, "completed", true, null, [], "session")), "committed");
         await Upload(Delivery(card with { Kind = "coding", Correlation = "session-b" },
             "claude", new(at, "completed", true, counters, [], "session")), "committed");
-        await Upload(Delivery(new("persona", "ledger-workspace", null, null, "occurrence", Persona: "guardian"),
+        await Upload(Delivery(new("team-member", "ledger-workspace", null, null, "occurrence", TeamMember: "guardian"),
             "claude", new(at, "completed", true, counters, [])), "committed");
         await Upload(Delivery(new("workspace-chat", "ledger-workspace", null, null, "workspace-turn"),
             "codex", new(at, "completed", true, counters, [])), "committed");

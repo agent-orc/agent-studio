@@ -1,0 +1,9 @@
+# Root of the dev cluster folder. Flux bootstrap (flux bootstrap git
+# --path=clusters/dev) writes flux-system/ and reconciles this folder with
+# Flux's own rights, so only the operator changes this file, flux-system/ and
+# studio/studio.yaml (see ../../README.md).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - flux-system
+  - studio

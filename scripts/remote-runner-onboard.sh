@@ -20,11 +20,12 @@ git_push_remote=""
 package_id="CodingAgentRunner"
 runner_command="agent-host"
 minimum_version="0.5.0"
-codex_cli_version="0.172.0"
+codex_cli_version="0.177.4"
 claude_cli_version="2.1.332"
 provider_auth_file="/etc/agent-runner/provider-auth.env"
 skip_auth=0
 host_record=""
+coding_handoff=0
 host_id=""
 coding_slots=2
 review_slots=2
@@ -45,6 +46,8 @@ Usage: remote-runner-onboard.sh \
   [--git-push-remote <write-origin-url>] [options]
 
 Options:
+  --coding-handoff       Install the Owner-staged native coding attachment (central/LAN).
+                          Requires --runner-id <physical-host>-coding; uses the App broker.
   --role <role>           Managed service role (default: coding)
   --package-id <id>       NuGet DotnetTool package (default: CodingAgentRunner)
   --runner-command <cmd>  Installed tool command (default: agent-host)
@@ -83,6 +86,7 @@ while (($#)); do
     --project) requested_projects+=("${2:-}"); shift 2 ;;
     --auth-token-file) auth_token_file="${2:-}"; shift 2 ;;
     --runner-name) runner_name="${2:-}"; shift 2 ;;
+    --coding-handoff) coding_handoff=1; shift ;;
     --role) role="${2:-}"; shift 2 ;;
     --git-remote) git_remote="${2:-}"; shift 2 ;;
     --git-push-remote) git_push_remote="${2:-}"; shift 2 ;;
@@ -98,6 +102,41 @@ while (($#)); do
     *) die "Unknown argument '$1'. Run with --help." ;;
   esac
 done
+
+if ((coding_handoff)); then
+  [[ "$topology" == central || "$topology" == lan ]] || die "A coding handoff needs central or LAN HTTPS."
+  [[ "$host" =~ ^([A-Za-z0-9][A-Za-z0-9._-]*@)?[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "Enter a configured SSH alias or user@host."
+  [[ "$server_url" =~ ^https://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?/?$ ]] || die "A coding handoff needs a credential-free HTTPS origin."
+  [[ "$runner_id" =~ ^[A-Za-z0-9_-]{1,80}-coding$ && "$role" == coding ]] || die "A coding handoff needs the enrolled <physical-host>-coding runner id."
+  [[ -z "$host_record$auth_token_file$git_remote$git_push_remote$runner_name$client_id$host_id" ]] \
+    && (("${#requested_projects[@]}" == 0 && !coding_slots_explicit && !review_slots_explicit)) \
+    || die "The native coding handoff owns identity, repository access and role settings."
+
+  printf '[onboarding] phase=coding-attachment Installing the approved setup for %s on %s.\n' "$runner_id" "$host"
+  printf -v remote_command '%q ' bash -s -- "${server_url%/}" "$runner_id"
+  if ! ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -T -- "$host" "$remote_command" <<'REMOTE_CODING_HANDOFF'
+set -euo pipefail
+server_url="$1"
+runner_id="$2"
+join_file="/etc/agent-host/coding-handoffs/$runner_id.join"
+curl --fail --show-error --silent --max-time 10 "$server_url/healthz" >/dev/null
+sudo -n test -s "$join_file" || {
+  echo '[remote] No approved coding join file is staged on this host. Verify the SSH target and authorize the handoff in Studio.' >&2
+  exit 40
+}
+command -v agent-studio-setup >/dev/null || {
+  echo '[remote] Install a native agent-studio-setup release with coding attachment support, then rerun the same command.' >&2
+  exit 41
+}
+sudo -n agent-studio-setup --join --unattended --join-token-file "$join_file" \
+  --runner-name "${runner_id%-coding}" --server-url "$server_url" --agent-cli codex
+REMOTE_CODING_HANDOFF
+  then
+    die "Coding setup did not finish. Check the host message and rerun the same command to resume. For an unused expired handoff, see coding attachment recovery in the Linux runner-host runbook."
+  fi
+  printf '[onboarding] Native setup returned for %s. Check its registration in Execution Hosts.\n' "$runner_id"
+  exit 0
+fi
 
 if [[ -n "$host_record" ]]; then
   [[ -f "$host_record" ]] || die "--host-record '$host_record' does not exist."
@@ -522,9 +561,12 @@ fi
 # Refresh privileged assets before activating a role. Re-running onboarding on
 # an existing host must not leave the previous helper or CLI allowlist in place.
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-tar -C "$repo_root" -cf - scripts/upgrade-agent-runner-deploy.sh deploy/agent-host \
+tar -C "$repo_root" -cf - scripts/upgrade-agent-runner-deploy.sh deploy/agent-host deploy/agy \
   | "${ssh_base[@]}" -T "$host" \
       'set -euo pipefail; upgrade_tmp="$(mktemp -d)"; trap '"'"'rm -rf -- "$upgrade_tmp"'"'"' EXIT; tar -xf - -C "$upgrade_tmp"; sudo bash "$upgrade_tmp/scripts/upgrade-agent-runner-deploy.sh" --apply'
+if [[ "$role" != "deploy" ]]; then
+  "${ssh_base[@]}" -T "$host" 'sudo -n /usr/local/sbin/agent-runner-deploy --install-agy "$(id -un)"'
+fi
 
 printf '[onboarding] phase=systemd Writing configuration and enabling the OS-owned service.\n'
 resource_governance_script="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/agent-host-resource-governance.sh"
@@ -714,6 +756,7 @@ User=$runner_user
 Group=$runner_group
 WorkingDirectory=$service_root
 Environment=HOME=$runner_home
+Environment=AGY_CLI_DISABLE_AUTO_UPDATE=true
 Environment="PATH=$runner_home/.dotnet/tools:$runner_home/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 EnvironmentFile=$env_file
 # One shared provider credential file for coding and review units. Keeping it

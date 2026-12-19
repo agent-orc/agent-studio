@@ -1,3 +1,4 @@
+using AgentStudio.Reports;
 using System.Text;
 
 namespace AgentStudio.Analysis;
@@ -5,7 +6,7 @@ namespace AgentStudio.Analysis;
 /// <summary>
 /// Read + manual-trigger surface for the Analysis Reports project view
 /// (ROADMAP "Analysis Reports and Meta-Actions"). Backed by
-/// <see cref="AnalysisReportStore"/>: disk is the source of truth, the store
+/// <see cref="ReportStore{AnalysisReport}"/>: disk is the source of truth, the store
 /// keeps an in-memory projection per (workspace, project) pair so list polls
 /// from the UI never block on a full scan.
 /// </summary>
@@ -35,7 +36,7 @@ public static class AnalysisReportEndpoints
         group.MapGet("/{project}/reports", (
             string project,
             IConfiguration config,
-            AnalysisReportStore store,
+            ReportStore<AnalysisReport> store,
             string? trigger,
             string? severity,
             string? topic,
@@ -55,9 +56,9 @@ public static class AnalysisReportEndpoints
                 store.InvalidateProjection(workspace!, project);
             var snap = store.Snapshot(workspace!, project);
             IEnumerable<AnalysisReport> q = snap;
-            if (!string.IsNullOrWhiteSpace(trigger) && Enum.TryParse<AnalysisReportTrigger>(trigger, ignoreCase: true, out var t))
+            if (!string.IsNullOrWhiteSpace(trigger) && Enum.TryParse<ReportTrigger>(trigger, ignoreCase: true, out var t))
                 q = q.Where(r => r.Trigger == t);
-            if (!string.IsNullOrWhiteSpace(severity) && Enum.TryParse<AnalysisReportSeverity>(severity, ignoreCase: true, out var s))
+            if (!string.IsNullOrWhiteSpace(severity) && Enum.TryParse<ReportSeverity>(severity, ignoreCase: true, out var s))
                 q = q.Where(r => r.Severity == s);
             if (!string.IsNullOrWhiteSpace(topic))
                 q = q.Where(r => string.Equals(r.Topic, topic, StringComparison.OrdinalIgnoreCase));
@@ -71,7 +72,7 @@ public static class AnalysisReportEndpoints
             string project,
             string reportId,
             IConfiguration config,
-            AnalysisReportStore store) =>
+            ReportStore<AnalysisReport> store) =>
         {
             if (string.IsNullOrWhiteSpace(project) || string.IsNullOrWhiteSpace(reportId))
                 return Results.BadRequest(new { error = "project and reportId required" });
@@ -91,7 +92,7 @@ public static class AnalysisReportEndpoints
             string project,
             ManualAnalysisReportRequest body,
             IConfiguration config,
-            AnalysisReportStore store,
+            ReportStore<AnalysisReport> store,
             CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(project))
@@ -116,12 +117,12 @@ public static class AnalysisReportEndpoints
                 ReportId: reportId,
                 CreatedAt: DateTime.UtcNow,
                 Scope: new AnalysisReportScope(AnalysisReportScopeKind.Project, Project: project),
-                Producer: new AnalysisReportProducer(AnalysisReportProducerKind.Manual, ParticipantId: "user", Agent: null),
-                Trigger: AnalysisReportTrigger.Manual,
+                Producer: new ReportProducer(ReportProducerKind.Manual, ParticipantId: "user", Agent: null),
+                Trigger: ReportTrigger.Manual,
                 Topic: topic,
                 Summary: summary,
-                Severity: AnalysisReportSeverity.Info,
-                ParseStatus: AnalysisReportParseStatus.Structured,
+                Severity: ReportSeverity.Info,
+                ParseStatus: ReportParseStatus.Structured,
                 References: Array.Empty<AnalysisReportReference>(),
                 FollowUpTaskSuggestions: Array.Empty<AnalysisReportFollowUpTaskSuggestion>(),
                 Tags: new[] { "manual", "placeholder" });
@@ -149,7 +150,7 @@ public static class AnalysisReportEndpoints
         group.MapGet("/{project}/actions/roadmap-alignment/prompt", (
             string project,
             IConfiguration config,
-            AnalysisReportStore store,
+            ReportStore<AnalysisReport> store,
             RuntimePromptService prompts,
             RoadmapAlignmentReviewService action) =>
         {
@@ -186,7 +187,7 @@ public static class AnalysisReportEndpoints
             string project,
             RoadmapAlignmentRunRequest? body,
             IConfiguration config,
-            AnalysisReportStore store,
+            ReportStore<AnalysisReport> store,
             RuntimePromptService prompts,
             RoadmapAlignmentReviewService action,
             AgentMessageBusBridge bus,
@@ -220,8 +221,8 @@ public static class AnalysisReportEndpoints
                 // requested. The Markdown body embeds the prompt itself so an
                 // operator can copy it into a CLI session.
                 parse = new RoadmapAlignmentParseResult(
-                    Status: AnalysisReportParseStatus.Unstructured,
-                    Severity: AnalysisReportSeverity.Info,
+                    Status: ReportParseStatus.Unstructured,
+                    Severity: ReportSeverity.Info,
                     Summary: scope.QueueIsClean
                         ? "Evidence assembled; no agent narrative supplied. Run the embedded prompt against a CLI to produce a verdict."
                         : "Evidence assembled; queue has stray lane folders, narrative deferred to agent run.",
@@ -231,9 +232,9 @@ public static class AnalysisReportEndpoints
                         new AnalysisReportFollowUpTaskSuggestion(
                             Title: "Run roadmap alignment review against a CLI agent",
                             Summary: "Hand the embedded prompt to Claude / Codex / Copilot / Gemini and POST the reply back to /api/analysis/{project}/actions/roadmap-alignment to produce the structured verdict.",
-                            Priority: AnalysisReportFollowUpPriority.Normal,
+                            Priority: ReportFollowUpPriority.Normal,
                             RelatedTopic: AnalysisReportFollowUpRelatedTopic.RoadmapAlignment,
-                            TargetState: AnalysisReportFollowUpTargetStates.OnePreparation),
+                            TargetState: TaskStates.Preparation),
                     },
                     PriorityOrder: null,
                     ParseError: null);
@@ -252,11 +253,11 @@ public static class AnalysisReportEndpoints
             // not falsely advertise a supporting-agent run.
             var hasAgentRun = !string.IsNullOrWhiteSpace(agentResponse);
             var producerKind = hasAgentRun
-                ? AnalysisReportProducerKind.SupportingAgent
-                : AnalysisReportProducerKind.Manual;
+                ? ReportProducerKind.SupportingAgent
+                : ReportProducerKind.Manual;
             var trigger = hasAgentRun
-                ? AnalysisReportTrigger.SupportingAgent
-                : AnalysisReportTrigger.Manual;
+                ? ReportTrigger.SupportingAgent
+                : ReportTrigger.Manual;
             var participantId = hasAgentRun
                 ? AgentMessageBusBridge.ParticipantSupportingFor(RoadmapAlignmentReviewService.Topic)
                 : "user";
@@ -280,9 +281,9 @@ public static class AnalysisReportEndpoints
                 displayName: "Roadmap alignment review",
                 skill: RoadmapAlignmentReviewService.Topic,
                 ct: ct).ConfigureAwait(false);
-            var markdownPath = AnalysisReportPaths.MarkdownFile(workspace!, project, reportId);
-            var jsonSidecarPath = report.ParseStatus == AnalysisReportParseStatus.Structured
-                ? AnalysisReportPaths.JsonSidecarFile(workspace!, project, reportId)
+            var markdownPath = ReportPaths.MarkdownFile(ReportKind.Analysis, workspace!, project, reportId);
+            var jsonSidecarPath = report.ParseStatus == ReportParseStatus.Structured
+                ? ReportPaths.JsonSidecarFile(ReportKind.Analysis, workspace!, project, reportId)
                 : null;
             await bus.EmitSupportingAgentReportAsync(
                 project: project,
@@ -320,7 +321,7 @@ public static class AnalysisReportEndpoints
         group.MapGet("/{project}/actions/steering-docs-drift/prompt", (
             string project,
             IConfiguration config,
-            AnalysisReportStore store,
+            ReportStore<AnalysisReport> store,
             RuntimePromptService prompts,
             SteeringDocsSummaryDriftService action) =>
         {
@@ -359,7 +360,7 @@ public static class AnalysisReportEndpoints
             string project,
             SteeringDocsDriftRunRequest? body,
             IConfiguration config,
-            AnalysisReportStore store,
+            ReportStore<AnalysisReport> store,
             RuntimePromptService prompts,
             SteeringDocsSummaryDriftService action,
             AgentMessageBusBridge bus,
@@ -388,8 +389,8 @@ public static class AnalysisReportEndpoints
             if (string.IsNullOrWhiteSpace(agentResponse))
             {
                 parse = new SteeringDocsSummaryDriftParseResult(
-                    Status: AnalysisReportParseStatus.Unstructured,
-                    Severity: AnalysisReportSeverity.Info,
+                    Status: ReportParseStatus.Unstructured,
+                    Severity: ReportSeverity.Info,
                     Summary: scope.InventoryClean
                         ? "Steering inventory assembled; no agent narrative supplied. Run the embedded prompt against a CLI to produce the verdict."
                         : "Steering inventory assembled; warnings present, narrative deferred to agent run.",
@@ -399,9 +400,9 @@ public static class AnalysisReportEndpoints
                         new AnalysisReportFollowUpTaskSuggestion(
                             Title: "Run steering docs summary and drift check against a CLI agent",
                             Summary: "Hand the embedded prompt to Claude / Codex / Copilot / Gemini and POST the reply back to /api/analysis/{project}/actions/steering-docs-drift to produce the structured verdict.",
-                            Priority: AnalysisReportFollowUpPriority.Normal,
+                            Priority: ReportFollowUpPriority.Normal,
                             RelatedTopic: AnalysisReportFollowUpRelatedTopic.DocsDrift,
-                            TargetState: AnalysisReportFollowUpTargetStates.OnePreparation),
+                            TargetState: TaskStates.Preparation),
                     },
                     ProposalRefs: null,
                     Sources: null,
@@ -421,11 +422,11 @@ public static class AnalysisReportEndpoints
             // not falsely advertise a supporting-agent run.
             var hasAgentRun = !string.IsNullOrWhiteSpace(agentResponse);
             var producerKind = hasAgentRun
-                ? AnalysisReportProducerKind.SupportingAgent
-                : AnalysisReportProducerKind.Manual;
+                ? ReportProducerKind.SupportingAgent
+                : ReportProducerKind.Manual;
             var trigger = hasAgentRun
-                ? AnalysisReportTrigger.SupportingAgent
-                : AnalysisReportTrigger.Manual;
+                ? ReportTrigger.SupportingAgent
+                : ReportTrigger.Manual;
             var participantId = hasAgentRun
                 ? AgentMessageBusBridge.ParticipantSupportingFor(SteeringDocsSummaryDriftService.Topic)
                 : "user";
@@ -453,9 +454,9 @@ public static class AnalysisReportEndpoints
                     displayName: "Steering docs summary and drift check",
                     skill: SteeringDocsSummaryDriftService.Topic,
                     ct: ct).ConfigureAwait(false);
-                var markdownPath = AnalysisReportPaths.MarkdownFile(workspace!, project, reportId);
-                var jsonSidecarPath = report.ParseStatus == AnalysisReportParseStatus.Structured
-                    ? AnalysisReportPaths.JsonSidecarFile(workspace!, project, reportId)
+                var markdownPath = ReportPaths.MarkdownFile(ReportKind.Analysis, workspace!, project, reportId);
+                var jsonSidecarPath = report.ParseStatus == ReportParseStatus.Structured
+                    ? ReportPaths.JsonSidecarFile(ReportKind.Analysis, workspace!, project, reportId)
                     : null;
                 await bus.EmitSupportingAgentReportAsync(
                     project: project,

@@ -190,7 +190,8 @@
   }
 }
 
-.pane-tabs--header .pane-tab__badge {
+// Keep the count host separate from the chat package's light-theme badge hook.
+.pane-tabs--header .pane-tab__count {
   display: inline-flex;
   align-items: center;
   align-self: center;
@@ -239,7 +240,7 @@
   white-space: nowrap;
 }
 
-.pane-tab__badge,
+.pane-tab__count,
 .pane-tab__spinner,
 .pane-tab__livedot {
   flex: 0 0 auto;

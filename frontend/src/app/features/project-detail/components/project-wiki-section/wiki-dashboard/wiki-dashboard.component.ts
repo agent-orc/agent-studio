@@ -91,19 +91,19 @@ export class WikiDashboardComponent {
     return { grade, tone: driftGradeTone(grade) };
   });
 
-  /** "vor X" caption of the newest feed entry (the feed arrives newest first). */
+  /** "3h ago" caption of the newest feed entry (the feed arrives newest first). */
   readonly lastEditedLabel = computed(() => {
     const iso = this.pulse()?.feed?.items?.[0]?.authorDateUtc;
     if (!iso) return '–';
     const ms = new Date(iso).getTime();
     if (Number.isNaN(ms)) return '–';
     const minutes = Math.floor((Date.now() - ms) / 60_000);
-    if (minutes < 1) return 'gerade eben';
-    if (minutes < 60) return `vor ${minutes} min`;
+    if (minutes < 1) return 'just now';
+    if (minutes < 60) return `${minutes}m ago`;
     const hours = Math.floor(minutes / 60);
-    if (hours < 24) return `vor ${hours} h`;
+    if (hours < 24) return `${hours}h ago`;
     const days = Math.floor(hours / 24);
-    if (days < 30) return `vor ${days} d`;
+    if (days < 30) return `${days}d ago`;
     return new Date(ms).toLocaleDateString('en-US');
   });
 }

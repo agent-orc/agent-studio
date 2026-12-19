@@ -4,7 +4,9 @@ Durable contracts that code, CLIs, and agents must respect.
 
 | File | Contract |
 |---|---|
+| [studio-board.md](studio-board.md) | Board lane totals, progressive loading, and delivery card lookups. |
 | [studio-releases.md](studio-releases.md) | Studio release ancestry, revision observations and card live state. |
+| [product-state.md](product-state.md) | Product state of cards, documents and repository files (planned, on develop, released, live), `GET /api/product-state`, the deploy release to product version mapping and the shared badge. |
 | [agent-task.md](agent-task.md) | App-owned task lifecycle boundary copied into watched targets. |
 | [agent-contract-pattern.md](agent-contract-pattern.md) | Contract-bounded agent pattern and self-heal limits. |
 | [filesystem.md](filesystem.md) | Job-folder layout, lane catalog, and on-disk shape. |

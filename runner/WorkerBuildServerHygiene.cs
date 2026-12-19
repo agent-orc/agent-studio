@@ -28,7 +28,8 @@ namespace AgentRunner;
 /// descendant inherits it. <see cref="ReviewBuildServerIsolation"/> stays the
 /// stricter, attempt-scoped fence for a fenced review plan (it also removes the
 /// shared Roslyn compiler server and redirects MSBuild's debug output); this one
-/// is the host-hygiene floor both roles carry.
+/// is the host-hygiene floor both roles carry. Detached coding workers also
+/// disable shared Roslyn compilation at their process boundary (AGT-4745).
 /// </para>
 /// </summary>
 internal static class WorkerBuildServerHygiene
@@ -87,7 +88,7 @@ internal static class WorkerBuildServerHygiene
     /// Failures are swallowed: the run is over and the cgroup teardown is the
     /// authoritative sweep.
     /// </summary>
-    internal static void ShutdownBuildServers(Action<string>? log = null)
+    internal static void ShutdownBuildServers(Action<string>? log = null, bool includeCompiler = true)
     {
         try
         {
@@ -100,6 +101,12 @@ internal static class WorkerBuildServerHygiene
             };
             start.ArgumentList.Add("build-server");
             start.ArgumentList.Add("shutdown");
+            if (!includeCompiler)
+            {
+                // The default Roslyn endpoint is shared with other workloads on this host.
+                start.ArgumentList.Add("--msbuild");
+                start.ArgumentList.Add("--razor");
+            }
             ApplyTo(start.Environment);
             using var process = Process.Start(start);
             if (process is null) return;

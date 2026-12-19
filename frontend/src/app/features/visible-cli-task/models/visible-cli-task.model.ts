@@ -15,6 +15,7 @@ export interface VisibleCliTaskRequest {
 export interface VisibleCliTaskCreated {
   jobId: string;
   watchPath: string;
+  projectId?: string;
 }
 
-export type VisibleCliTaskWorkspace = Pick<WatchPathEntry, 'name' | 'path'>;
+export type VisibleCliTaskWorkspace = Pick<WatchPathEntry, 'name' | 'path'> & { projectId?: string };

@@ -1,0 +1,6 @@
+# The applier Role shared by deploy/k8s/cluster/dev and deploy/k8s/cluster/prod;
+# each sets the Role's namespace.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - role.yaml

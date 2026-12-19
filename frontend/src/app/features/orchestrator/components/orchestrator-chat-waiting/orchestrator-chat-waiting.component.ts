@@ -9,6 +9,8 @@ interface RemoteChatStatus {
   runnerId: string;
   queuedAt: string;
   reason: string | null;
+  /** 1-based position of a local turn in the host's chat queue (CH-4); absent for remote turns. */
+  queuePosition?: number | null;
 }
 
 @Component({
@@ -29,6 +31,12 @@ export class OrchestratorChatWaitingComponent implements OnInit, OnDestroy {
     const status = this.status();
     if (!this.sending() || status?.state !== 'queued' || status.contextKey !== this.contextKey()) return null;
     const since = new Date(status.queuedAt).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+    if (status.queuePosition != null) {
+      return {
+        state: `Queued at position ${status.queuePosition} since ${since}.`,
+        reason: status.reason ?? 'Another chat turn is running.',
+      };
+    }
     return {
       state: `Waiting for ${status.runnerId} since ${since}.`,
       reason: status.reason ?? 'The runner has not picked up this turn.',

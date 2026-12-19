@@ -50,6 +50,7 @@ public static class RunnerActiveAttemptReporter
         var active = new List<Contract.RunnerActiveAttempt>();
         foreach (var slot in slots)
         {
+            if (slot.Phase == ReviewStateStore.AuthorityLostPhase) continue;
             var observed = slot;
             if ((slot.ProcessId is null || slot.ProcessStartedAtUtc is null)
                 && DurableReviewProcess.TryRecoverIdentity(slot, out var recovered, out _))

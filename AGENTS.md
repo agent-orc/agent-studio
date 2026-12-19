@@ -39,10 +39,10 @@ apply only under `frontend/`.
   green. Background deciders submit facts through `AiOperatorDecisionGateway`;
   the per-transition switch (default `Monolith`) selects whether the monolith
   or the Orchestrator Engine decides (AGT-3060).
-- UI work obeys the style-guide hard rules in
-  [docs/quality/design/style-guide-hard-rules.md](./docs/quality/design/style-guide-hard-rules.md).
-  Most-cited: no coloured left accent line or bar on cards, panels, rows,
-  banners, or pill groups (encode status via background tint, badge, or dot).
+- UI work obeys the Studio design rules in
+  [docs/quality/design/studio-design-rules.md](./docs/quality/design/studio-design-rules.md),
+  owned by the Design team member. Hard rules block through `npm run lint`;
+  soft rules are review concerns.
 - New or touched admin UI also obeys the flat-surface contract and reference
   mockup in
   [docs/operations/admin-design-guideline/index.html](./docs/operations/admin-design-guideline/index.html).
@@ -96,7 +96,7 @@ apply only under `frontend/`.
 | Tasks | [docs/system/domains/tasks.md](./docs/system/domains/tasks.md) | Job folders, lane states, API mutations, task access, Dossier links and archive-inclusive history, and the project onboarding and central-store contract. |
 | Frontend | [docs/system/domains/frontend.md](./docs/system/domains/frontend.md) | Angular surfaces, design system, Playwright proof. |
 | Style guides | [docs/quality/README.md](./docs/quality/README.md) | Technology-aware Angular and .NET guidance selected into coding prompts; incorporates the hard design baseline. |
-| Design rules | [docs/quality/design/style-guide-hard-rules.md](./docs/quality/design/style-guide-hard-rules.md) | Hard, non-negotiable design rules (no left accent bars, full-bleed views, aggregate = sum of visible children, acute-only signals, both themes). |
+| Design rules | [docs/quality/design/studio-design-rules.md](./docs/quality/design/studio-design-rules.md) | Every Studio design rule with id, kind and check; hard rules are blocking lints, soft rules go to visual review. |
 | CLI | [docs/system/domains/cli.md](./docs/system/domains/cli.md) | Claude, Codex, Copilot, Gemini drivers and quota probes. |
 | ADRs | [docs/system/architecture/decisions/adr-archive.md](./docs/system/architecture/decisions/adr-archive.md) | Load-bearing decisions and deliberate non-goals. |
 | Skills | [.agents/skills/README.md](.agents/skills/README.md) | Portable specialist workflows. |

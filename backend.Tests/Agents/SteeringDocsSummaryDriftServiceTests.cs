@@ -1,3 +1,4 @@
+using AgentStudio.Reports;
 using System.Text;
 
 using Xunit;
@@ -85,11 +86,11 @@ public class SteeringDocsSummaryDriftServiceTests : IDisposable
 
         Assert.False(scope.InventoryClean);
         Assert.Contains(scope.Warnings, w =>
-            w.SourceId == "agents" && w.Severity == AnalysisReportSeverity.High);
+            w.SourceId == "agents" && w.Severity == ReportSeverity.High);
         Assert.Contains(scope.Warnings, w =>
-            w.SourceId == "readme" && w.Severity == AnalysisReportSeverity.High);
+            w.SourceId == "readme" && w.Severity == ReportSeverity.High);
         Assert.Contains(scope.Warnings, w =>
-            w.SourceId == "task-contract" && w.Severity == AnalysisReportSeverity.High);
+            w.SourceId == "task-contract" && w.Severity == ReportSeverity.High);
     }
 
     [Fact]
@@ -110,11 +111,11 @@ public class SteeringDocsSummaryDriftServiceTests : IDisposable
         Assert.Contains(scope.Warnings, w =>
             w.SourceId == "claude-shim"
             && w.Kind == SteeringInventoryWarningKind.PossibleConflict
-            && w.Severity == AnalysisReportSeverity.Warn);
+            && w.Severity == ReportSeverity.Warn);
         Assert.Contains(scope.Warnings, w =>
             w.SourceId == "gemini-shim"
             && w.Kind == SteeringInventoryWarningKind.PossibleConflict
-            && w.Severity == AnalysisReportSeverity.Warn);
+            && w.Severity == ReportSeverity.Warn);
     }
 
     [Fact]
@@ -237,8 +238,8 @@ public class SteeringDocsSummaryDriftServiceTests : IDisposable
         var svc = new SteeringDocsSummaryDriftService();
         var parse = svc.TryParseAgentResponse(raw);
 
-        Assert.Equal(AnalysisReportParseStatus.Structured, parse.Status);
-        Assert.Equal(AnalysisReportSeverity.Warn, parse.Severity);
+        Assert.Equal(ReportParseStatus.Structured, parse.Status);
+        Assert.Equal(ReportSeverity.Warn, parse.Severity);
         Assert.Equal("On track but two areas drifting.", parse.Summary);
         Assert.Null(parse.ParseError);
         Assert.Single(parse.Findings!);
@@ -249,7 +250,7 @@ public class SteeringDocsSummaryDriftServiceTests : IDisposable
         Assert.Equal(AnalysisReportFollowUpRelatedTopic.DocsDrift, parse.FollowUps![0].RelatedTopic);
         // Constraint: agent-supplied targetState=2-ready is coerced to
         // 1-preparation. Open-ended producer must not bypass the user.
-        Assert.Equal(AnalysisReportFollowUpTargetStates.OnePreparation, parse.FollowUps![0].TargetState);
+        Assert.Equal(TaskStates.Preparation, parse.FollowUps![0].TargetState);
         Assert.Equal(2, parse.Sources!.Count);
     }
 
@@ -267,7 +268,7 @@ public class SteeringDocsSummaryDriftServiceTests : IDisposable
         var svc = new SteeringDocsSummaryDriftService();
         var parse = svc.TryParseAgentResponse(raw);
 
-        Assert.Equal(AnalysisReportParseStatus.Unstructured, parse.Status);
+        Assert.Equal(ReportParseStatus.Unstructured, parse.Status);
         Assert.Null(parse.ParseError);
         Assert.Equal("Steering docs summary", parse.Summary);
         Assert.Null(parse.Findings);
@@ -288,7 +289,7 @@ public class SteeringDocsSummaryDriftServiceTests : IDisposable
         var svc = new SteeringDocsSummaryDriftService();
         var parse = svc.TryParseAgentResponse(raw);
 
-        Assert.Equal(AnalysisReportParseStatus.MalformedJson, parse.Status);
+        Assert.Equal(ReportParseStatus.MalformedJson, parse.Status);
         Assert.False(string.IsNullOrWhiteSpace(parse.ParseError));
     }
 
@@ -306,7 +307,7 @@ public class SteeringDocsSummaryDriftServiceTests : IDisposable
         var svc = new SteeringDocsSummaryDriftService();
         var parse = svc.TryParseAgentResponse(raw);
 
-        Assert.Equal(AnalysisReportParseStatus.MalformedJson, parse.Status);
+        Assert.Equal(ReportParseStatus.MalformedJson, parse.Status);
         Assert.Contains("severity", parse.ParseError, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -324,7 +325,7 @@ public class SteeringDocsSummaryDriftServiceTests : IDisposable
         var svc = new SteeringDocsSummaryDriftService();
         var parse = svc.TryParseAgentResponse(raw);
 
-        Assert.Equal(AnalysisReportParseStatus.MalformedJson, parse.Status);
+        Assert.Equal(ReportParseStatus.MalformedJson, parse.Status);
         Assert.Contains("kind", parse.ParseError, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -332,8 +333,8 @@ public class SteeringDocsSummaryDriftServiceTests : IDisposable
     public void TryParseAgentResponse_EmptyInputProducesUnstructuredWithoutCrashing()
     {
         var svc = new SteeringDocsSummaryDriftService();
-        Assert.Equal(AnalysisReportParseStatus.Unstructured, svc.TryParseAgentResponse(null).Status);
-        Assert.Equal(AnalysisReportParseStatus.Unstructured, svc.TryParseAgentResponse("").Status);
+        Assert.Equal(ReportParseStatus.Unstructured, svc.TryParseAgentResponse(null).Status);
+        Assert.Equal(ReportParseStatus.Unstructured, svc.TryParseAgentResponse("").Status);
     }
 
     // ------------------------------------------------------------------
@@ -360,7 +361,7 @@ public class SteeringDocsSummaryDriftServiceTests : IDisposable
             reportId: "01HX0000000000000000000RID",
             createdAt: new DateTime(2026, 5, 6, 11, 0, 0, DateTimeKind.Utc));
 
-        Assert.True(AnalysisReportValidator.TryValidate(report, out var error), error);
+        Assert.True(ReportValidator.TryValidate(report, out var error), error);
         Assert.Equal("steering-docs-summary-and-drift", report.Topic);
         Assert.Equal(AnalysisReportScopeKind.Project, report.Scope.Kind);
         Assert.Equal("agent-taskboard", report.Scope.Project);
@@ -398,7 +399,7 @@ public class SteeringDocsSummaryDriftServiceTests : IDisposable
             reportId: "01HX0000000000000000000PRP",
             createdAt: DateTime.UtcNow);
 
-        Assert.True(AnalysisReportValidator.TryValidate(report, out var error), error);
+        Assert.True(ReportValidator.TryValidate(report, out var error), error);
         Assert.Contains(report.References, r => r.Ref == "AGENTS.md" && (r.Label ?? string.Empty).StartsWith("proposal", StringComparison.OrdinalIgnoreCase));
         Assert.Contains(report.References, r => r.Ref == "new:docs/onboarding.md");
     }

@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using AgentRunner;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TestSupport;
 using Xunit;
 

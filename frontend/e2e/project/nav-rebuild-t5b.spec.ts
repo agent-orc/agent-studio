@@ -143,29 +143,13 @@ test('Prompts rail hosts the prompt-admin surface', async ({ page }) => {
   await page.screenshot({ path: path.join(SCREENSHOT_DIR, '04-prompts-admin-light.png'), fullPage: true });
 });
 
-test('Admin / CLI & Modelle hosts the per-project CLI permission modes', async ({ page }) => {
-  // Seed the studio tab state so `projectName` is the sole active project; the
-  // active-tab effect runs setSoleProject, which is what scopes the embedded
-  // CLI-modes control in the Admin panel.
-  await page.goto('/');
-  await page.evaluate((name) => {
-    localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
-      v: 1,
-      tabs: [
-        { kind: 'board', projectName: '__all__', sticky: true },
-        { kind: 'board', projectName: name },
-      ],
-      activeKey: `board:${name}`,
-    }));
-    localStorage.setItem('activeProjects', JSON.stringify([name]));
-    location.hash = '';
-  }, projectName);
-  await page.reload();
-  await page.waitForLoadState('domcontentloaded');
-
-  await page.getByTestId('studio-ab-admin').click();
-  const adminCliModes = page.getByTestId('studio-admin-cli-modes');
-  await expect(adminCliModes).toBeVisible({ timeout: 10_000 });
+test('Project Settings hosts the per-project CLI permission modes', async ({ page }) => {
+  // AGT-5019: the Agents / CLI sidebar panel was retired; the same control
+  // renders in the project hub's Settings section.
+  const slug = projectName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  await page.goto(`/#/projects/${slug}/settings`);
+  const adminCliModes = page.getByTestId('studio-cli-permission-modes');
+  await expect(adminCliModes).toBeVisible({ timeout: 20_000 });
   await expect(adminCliModes.getByTestId('project-detail-cli-modes')).toBeVisible();
 
   await adminCliModes.scrollIntoViewIfNeeded();

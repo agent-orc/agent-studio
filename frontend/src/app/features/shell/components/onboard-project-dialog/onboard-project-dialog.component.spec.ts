@@ -4,13 +4,13 @@ import { TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
 import { HttpClient } from '@angular/common/http';
 import { OnboardProjectDialogComponent } from './onboard-project-dialog.component';
-import { WorkspaceManagerService } from '../../state/workspace-manager.service';
+import { WorkspaceManagerService } from '../../../../core/workspace/workspace-manager.service';
 import { TaskService } from '../../../../services/task.service';
 import { NotificationService } from '@studio/ui/services/notification.service';
 import { CliCatalogStore } from '../../../cli';
 import { RemoteHostsService, seedRemoteHosts, type RemoteHost } from '../../../remote-hosts';
 import type { CreateRegistryProjectRequest } from '../../../../models/task.model';
-import { StudioTabStateService } from '../../../studio-shell/services/studio-tab-state.service';
+import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 import { ServerCheckoutStore } from '../../../server-checkout';
 
 describe('OnboardProjectDialogComponent', () => {
@@ -25,6 +25,7 @@ describe('OnboardProjectDialogComponent', () => {
     const hosts = signal<RemoteHost[]>([]);
     const ensureLoaded = vi.fn(() => hosts.set([...hosts()]));
     const getCapability = vi.fn(() => of({ localCodingAdmitted: true }));
+    const post = vi.fn();
     await TestBed.configureTestingModule({
       imports: [OnboardProjectDialogComponent],
       providers: [
@@ -41,7 +42,7 @@ describe('OnboardProjectDialogComponent', () => {
         { provide: NotificationService, useValue: { success: vi.fn(), error: vi.fn() } },
         { provide: CliCatalogStore, useValue: { ensure: () => of(null), modelsFor: () => [] } },
         { provide: RemoteHostsService, useValue: { ensureLoaded, hosts } },
-        { provide: HttpClient, useValue: { get: getCapability } },
+        { provide: HttpClient, useValue: { get: getCapability, post } },
         { provide: ServerCheckoutStore, useValue: serverCheckout },
         { provide: StudioTabStateService, useValue: tabs },
       ],
@@ -57,12 +58,13 @@ describe('OnboardProjectDialogComponent', () => {
     component.executionCapabilityLoaded.set(true);
     component.localCodingAdmitted.set(true);
     component.executionRunner.set('local');
-    return { component, fixture, manager, tabs, hosts, ensureLoaded, getCapability, serverCheckout, submitted: () => submitted };
+    return { component, fixture, manager, tabs, hosts, ensureLoaded, getCapability, post, serverCheckout, submitted: () => submitted };
   }
 
-  it('opens project setup immediately after creation', async () => {
-    const { component, tabs, manager } = await setup();
+  it('opens project setup without placing a team when no template is selected', async () => {
+    const { component, tabs, manager, post } = await setup();
     component.onSubmit();
+    expect(post).not.toHaveBeenCalled();
     expect(manager.refreshAfterProjectCreate).toHaveBeenCalledTimes(1);
     expect(tabs.open).toHaveBeenCalledWith({ kind: 'hub', projectName: 'Fresh Site', section: 'settings' });
   });

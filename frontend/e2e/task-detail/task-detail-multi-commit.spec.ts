@@ -1,5 +1,7 @@
 import { test, expect, Page } from '@playwright/test';
 import * as path from 'path';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
+import { openPane } from '../helpers/task-panes';
 
 /**
  * Multi-commit task detail rendering.
@@ -185,6 +187,7 @@ async function installRoutes(page: Page) {
   await page.route('**/api/**', (route) => {
     route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }).catch(() => undefined);
   });
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/auth/status', (route) =>
     route.fulfill({
       status: 200,
@@ -370,6 +373,7 @@ async function installWorktreeRoutes(page: Page) {
   await page.route('**/api/**', (route) => {
     route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }).catch(() => undefined);
   });
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/auth/status', (route) =>
     route.fulfill({
       status: 200,
@@ -603,9 +607,6 @@ test.describe('Task-detail multi-commit chain', () => {
 
   test('slim board card opens the full commit chain on demand', async ({ page }) => {
     test.setTimeout(90_000);
-    await page.addInitScript(() => {
-      localStorage.setItem('atp.flag.vsCodeLayout', '0');
-    });
     await installRoutes(page);
     await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
     const card = page.locator('[data-testid="task-card"]', { hasText: SLIM_CARD.title });
@@ -613,6 +614,7 @@ test.describe('Task-detail multi-commit chain', () => {
     await expect(card).toContainText('3 commits');
 
     await card.dispatchEvent('click');
+    await openPane(page, 'changes');
     await expect(page.getByTestId('pane-git')).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId('pane-git')).toContainText('3 task commits');
     await expect(page.getByTestId('pane-git')).toContainText('3333333');
@@ -623,6 +625,7 @@ test.describe('Task-detail multi-commit chain', () => {
   test('defaults to a collapsed aggregated all-commits group', async ({ page }) => {
     await installRoutes(page);
     await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
+    await openPane(page, 'changes');
     await expect(page.getByTestId('pane-git')).toBeVisible({ timeout: 10_000 });
 
     // The group is the single aggregate control: collapsed by default,
@@ -668,6 +671,7 @@ test.describe('Task-detail multi-commit chain', () => {
     });
 
     await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
+    await openPane(page, 'changes');
     await expect(page.getByTestId('pane-git')).toBeVisible({ timeout: 10_000 });
 
     await expect(page.getByTestId('git-diff')).toContainText('published by the fact producer', { timeout: 15_000 });
@@ -680,6 +684,7 @@ test.describe('Task-detail multi-commit chain', () => {
   test('renders all three commits in chronological order', async ({ page }) => {
     await installRoutes(page);
     await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
+    await openPane(page, 'changes');
     await expect(page.getByTestId('pane-git')).toBeVisible({ timeout: 10_000 });
 
     await page.getByTestId('git-commit-group-toggle').click();
@@ -711,6 +716,7 @@ test.describe('Task-detail multi-commit chain', () => {
   test('clicking a commit narrows to it, then "All" returns to the aggregate', async ({ page }) => {
     await installRoutes(page);
     await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
+    await openPane(page, 'changes');
     await expect(page.getByTestId('pane-git')).toBeVisible({ timeout: 10_000 });
 
     // Some test runs leave the board filter sidesheet auto-opened
@@ -757,6 +763,7 @@ test.describe('Task-detail multi-commit chain', () => {
   test('pane title surfaces the multi-commit count', async ({ page }) => {
     await installRoutes(page);
     await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
+    await openPane(page, 'changes');
     await expect(page.getByTestId('pane-git')).toBeVisible({ timeout: 10_000 });
 
     // The pane title for a multi-commit task reads "3 task commits"
@@ -773,6 +780,7 @@ test.describe('Task-detail multi-commit chain', () => {
       await installRoutes(page);
       await installMechanicallySupersededDetail(page);
       await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
+      await openPane(page, 'changes');
       await expect(page.getByTestId('pane-git')).toBeVisible({ timeout: 10_000 });
 
       await page.getByTestId('git-commit-group-toggle').click();
@@ -795,6 +803,7 @@ test.describe('Task-detail multi-commit chain', () => {
   test('diff layout toggle switches side-by-side <-> unified and persists the choice', async ({ page }) => {
     await installRoutes(page);
     await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
+    await openPane(page, 'changes');
     await expect(page.getByTestId('pane-git')).toBeVisible({ timeout: 10_000 });
 
     // Default layout is side-by-side (pressed). The combined diff must be
@@ -824,6 +833,7 @@ test.describe('Task-detail multi-commit chain', () => {
   test('commit-meta head collapses to a compact strip and back', async ({ page }) => {
     await installRoutes(page);
     await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
+    await openPane(page, 'changes');
     await expect(page.getByTestId('pane-git')).toBeVisible({ timeout: 10_000 });
 
     const head = page.getByTestId('git-head-collapse-toggle');
@@ -846,6 +856,7 @@ test.describe('Task-detail multi-commit chain', () => {
   test('tree|diff splitter resizes the tree in the maximized split layout and persists', async ({ page }) => {
     await installRoutes(page);
     await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
+    await openPane(page, 'changes');
     await expect(page.getByTestId('pane-git')).toBeVisible({ timeout: 10_000 });
     await expect(page.getByTestId('git-diff')).toContainText('aggregated across all commits', { timeout: 5_000 });
 
@@ -884,6 +895,7 @@ test.describe('Task-detail multi-commit chain', () => {
       }, theme);
       await installRoutes(page);
       await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
+      await openPane(page, 'changes');
       await expect(page.getByTestId('pane-git')).toBeVisible({ timeout: 10_000 });
       await expect(page.getByTestId('git-diff')).toContainText('aggregated across all commits', { timeout: 5_000 });
       await page.getByTestId('pane-maximize-git').click();
@@ -937,6 +949,7 @@ test.describe('Task-detail multi-commit chain', () => {
   test('studio overflow menu exposes worktree commit actions', async ({ page }) => {
     await installWorktreeRoutes(page);
     await page.goto(`/?job=${encodeURIComponent(WORKTREE_JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
+    await openPane(page, 'changes');
     await expect(page.getByTestId('pane-git')).toBeVisible({ timeout: 10_000 });
     await expect(page.getByTestId('git-files-count')).toHaveText('1 files', { timeout: 10_000 });
 

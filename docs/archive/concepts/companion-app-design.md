@@ -4,7 +4,7 @@
 > App is not a current product capability and must not be advertised or
 > extended as one.
 
-> Status: V1 contract. Backend `CompanionSyncService` and the standalone relay project under `companion/relay/` implement this contract. The PWA front-end is a follow-up task.
+> This contract records the original design. The backend sync service and its settings were removed in AGT-4840. The relay under `companion/relay/` remains as reference code.
 
 The Agent Software Studio runs on a private machine without inbound network reachability. The Companion App lets the user check pipeline status, token usage, and open decisions from a phone, and post small steering interventions back. Both legs of the conversation flow through a public relay; the local processor only opens outbound HTTPS.
 

@@ -1,6 +1,6 @@
 # Tabs
 
-Canonical: [`<app-pane-tabs>`](../../../../frontend/src/app/components/pane-tabs/pane-tabs.component.ts) (F38). Two variants share one component, so callers do not pick between "the header tabs" and "the pill tabs" — they pass `variant`.
+Canonical: [`<app-pane-tabs>`](../../../../frontend/projects/studio-ui/src/components/pane-tabs/pane-tabs.component.ts) (F38). Two variants share one component, so callers do not pick between "the header tabs" and "the pill tabs" — they pass `variant`.
 
 ## Variants
 
@@ -12,7 +12,7 @@ Canonical: [`<app-pane-tabs>`](../../../../frontend/src/app/components/pane-tabs
 Both variants share:
 
 - `.pane-tab` shape: `display: inline-flex; gap: 6px; font-size: 12px; transition: 120ms ease`.
-- `.pane-tab__badge`: numeric badge (canonical for this family).
+- `.pane-tab__count`: numeric badge (canonical for this family).
 - `.pane-tab__icon`: leading icon slot.
 - `.pane-tab__spinner`: 10px spinner for "loading" tab state.
 - `.pane-tab__livedot`: 6px pulse dot for "live" tab state.
@@ -28,7 +28,7 @@ Both variants share:
     <app-studio-icon name="protocol" [size]="14" class="pane-tab__icon"></app-studio-icon>
     <span class="pane-tab__label">Protocol</span>
     @if (protocolCount() > 0) {
-      <span class="pane-tab__badge">{{ protocolCount() }}</span>
+      <span class="pane-tab__count">{{ protocolCount() }}</span>
     }
   </button>
   <button

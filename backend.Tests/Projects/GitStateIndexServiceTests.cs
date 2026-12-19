@@ -319,7 +319,7 @@ public sealed class GitStateIndexServiceTests(ITestOutputHelper output) : IDispo
             new Dictionary<string, TaskIntegrationStatus>(StringComparer.Ordinal),
             new Dictionary<string, TaskPublishSignal>(StringComparer.Ordinal),
             new Dictionary<string, TaskTestRunEvidence>(StringComparer.Ordinal),
-            new Dictionary<string, AgentStudio.Review.ReviewProjectionView>(StringComparer.Ordinal)),
+            new Dictionary<string, AgentStudio.Shared.ReviewProjectionView>(StringComparer.Ordinal)),
             DateTimeOffset.UtcNow.AddMinutes(-1));
 
         var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -388,18 +388,7 @@ public sealed class GitStateIndexServiceTests(ITestOutputHelper output) : IDispo
     {
         const int repoCount = 6;
         const int maxConcurrent = 2;
-        var jobsPaths = Enumerable.Range(0, repoCount).Select(i => NewRepoWatchPath($"proj-{i}")).ToArray();
-
-        var config = new ConfigurationBuilder().AddInMemoryCollection(
-            Enumerable.Range(0, repoCount).SelectMany(i => new[]
-            {
-                new KeyValuePair<string, string?>($"WatchPaths:{i}:Name", $"proj-{i}"),
-                new KeyValuePair<string, string?>($"WatchPaths:{i}:Path", jobsPaths[i]),
-                new KeyValuePair<string, string?>($"WatchPaths:{i}:RootPath", Path.Combine(Path.GetDirectoryName(jobsPaths[i])!, "repo")),
-                new KeyValuePair<string, string?>($"WatchPaths:{i}:RepositoryPath", Path.Combine(Path.GetDirectoryName(jobsPaths[i])!, "repo")),
-            })).Build();
-        var summary = new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config);
-        var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance, summary);
+        var scanner = BuildScannerForRepositories(repoCount);
         var watcher = BuildWatcher(scanner);
         var cache = new TaskListGitProjectionCache();
         var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -427,6 +416,65 @@ public sealed class GitStateIndexServiceTests(ITestOutputHelper output) : IDispo
         {
             await service.StopAsync(CancellationToken.None);
         }
+    }
+
+    [Fact]
+    public async Task RepositoryWaitingForItsFirstRun_LogsOnceAtFiveMinutes()
+    {
+        var scanner = BuildScannerForRepositories(2);
+        var logger = new RecordingLogger();
+        var timers = NewClock();
+        var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var builder = new FakeBuilder { Gate = gate };
+        var options = FastOptions(maxConcurrentRepos: 1) with { SweepInterval = TimeSpan.FromHours(1) };
+        using var service = new GitStateIndexService(scanner, BuildWatcher(scanner), new TaskListGitProjectionCache(),
+            builder.BuildAsync, _ => { }, logger, options, NewClock(), timerProvider: timers);
+
+        await service.StartAsync(CancellationToken.None);
+        try
+        {
+            await service.Restoration;
+            timers.Advance(TimeSpan.FromMinutes(5) - TimeSpan.FromMilliseconds(1));
+            await WaitUntilAsync(() => Volatile.Read(ref builder.Calls) == 1);
+            Assert.All(service.GetRepositoryStatuses(), status => Assert.True(status.Refreshing));
+            var waiting = Assert.Single(service.GetRepositoryStatuses(), status => status.FirstRunStartedAt is null);
+            const string marker = "git-index-no-run-since-start";
+            Assert.Equal(0, logger.Count(marker));
+
+            timers.Advance(TimeSpan.FromMilliseconds(1));
+            Assert.Equal(1, logger.Count(marker));
+            var warning = logger.First(marker);
+            Assert.Equal(LogLevel.Warning, warning.Level);
+            Assert.Equal($"{marker} repository={waiting.ProjectName}", warning.Message);
+
+            timers.Advance(TimeSpan.FromMinutes(5));
+            Assert.Equal(1, logger.Count(marker));
+            gate.SetResult(true);
+            await WaitUntilAsync(() => service.GetRepositoryStatuses().All(status => status.FirstRunStartedAt is not null));
+        }
+        finally
+        {
+            gate.TrySetResult(true);
+            await service.StopAsync(CancellationToken.None);
+        }
+    }
+
+    private TaskScannerService BuildScannerForRepositories(int count)
+    {
+        var paths = new Dictionary<string, string?>();
+        for (var i = 0; i < count; i++)
+        {
+            var project = $"proj-{i}";
+            var jobs = NewRepoWatchPath(project);
+            var repo = Path.Combine(Path.GetDirectoryName(jobs)!, "repo");
+            paths[$"WatchPaths:{i}:Name"] = project;
+            paths[$"WatchPaths:{i}:Path"] = jobs;
+            paths[$"WatchPaths:{i}:RootPath"] = repo;
+            paths[$"WatchPaths:{i}:RepositoryPath"] = repo;
+        }
+        var config = new ConfigurationBuilder().AddInMemoryCollection(paths).Build();
+        var summary = new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config);
+        return new TaskScannerService(config, NullLogger<TaskScannerService>.Instance, summary);
     }
 
     [Fact]

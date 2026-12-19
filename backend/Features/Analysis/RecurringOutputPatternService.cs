@@ -1,3 +1,4 @@
+using AgentStudio.Reports;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -29,7 +30,7 @@ namespace AgentStudio.Analysis;
 ///   steering update against actual repeated evidence.</description></item>
 ///   <item><description><see cref="TryParseAgentResponse"/> extracts the JSON
 ///   sidecar from the agent's free-form Markdown reply with explicit
-///   <see cref="AnalysisReportParseStatus"/> fallbacks. A failed parse never
+///   <see cref="ReportParseStatus"/> fallbacks. A failed parse never
 ///   hides the Markdown body.</description></item>
 /// </list>
 /// <para>
@@ -108,7 +109,7 @@ public sealed class RecurringOutputPatternService
         string projectRoot,
         DateTime windowFrom,
         DateTime windowTo,
-        AnalysisReportStore? reportStore = null,
+        ReportStore<AnalysisReport>? reportStore = null,
         string? workspaceRoot = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(project);
@@ -188,7 +189,7 @@ public sealed class RecurringOutputPatternService
     /// <see cref="AnalysisReport.ParseError"/> when validation failed.
     /// </summary>
     /// <remarks>
-    /// Three states are explicit and mirror <see cref="AnalysisReportParseStatus"/>:
+    /// Three states are explicit and mirror <see cref="ReportParseStatus"/>:
     /// Structured (fenced JSON parsed cleanly), Unstructured (no fenced JSON
     /// at all - Markdown body is the only artifact), MalformedJson (JSON
     /// present but failed to parse or validate; parser error carried back).
@@ -198,8 +199,8 @@ public sealed class RecurringOutputPatternService
         if (string.IsNullOrWhiteSpace(rawText))
         {
             return new RecurringPatternParseResult(
-                Status: AnalysisReportParseStatus.Unstructured,
-                Severity: AnalysisReportSeverity.Info,
+                Status: ReportParseStatus.Unstructured,
+                Severity: ReportSeverity.Info,
                 Summary: "Agent reply was empty; no structured analysis available.",
                 Findings: null,
                 FollowUps: null,
@@ -211,8 +212,8 @@ public sealed class RecurringOutputPatternService
         if (!match.Success)
         {
             return new RecurringPatternParseResult(
-                Status: AnalysisReportParseStatus.Unstructured,
-                Severity: AnalysisReportSeverity.Info,
+                Status: ReportParseStatus.Unstructured,
+                Severity: ReportSeverity.Info,
                 Summary: ExtractFirstHeadingOrLine(rawText)
                     ?? "Agent reply contained no structured JSON sidecar.",
                 Findings: null,
@@ -242,7 +243,7 @@ public sealed class RecurringOutputPatternService
             var findings = (dto.Findings ?? Array.Empty<RecurringPatternFindingDto>())
                 .Select(f => new AnalysisReportFinding(
                     Topic: string.IsNullOrWhiteSpace(f.Topic) ? "recurring-pattern" : f.Topic.Trim(),
-                    Severity: ParseSeverity(f.Severity) ?? AnalysisReportSeverity.Info,
+                    Severity: ParseSeverity(f.Severity) ?? ReportSeverity.Info,
                     Message: (f.Message ?? string.Empty).Trim(),
                     EvidenceRefs: f.EvidenceRefs))
                 .Where(f => !string.IsNullOrWhiteSpace(f.Message))
@@ -252,14 +253,14 @@ public sealed class RecurringOutputPatternService
                 .Select(s => new AnalysisReportFollowUpTaskSuggestion(
                     Title: (s.Title ?? string.Empty).Trim(),
                     Summary: (s.Summary ?? string.Empty).Trim(),
-                    Priority: ParseFollowUpPriority(s.Priority) ?? AnalysisReportFollowUpPriority.Normal,
+                    Priority: ParseFollowUpPriority(s.Priority) ?? ReportFollowUpPriority.Normal,
                     RelatedTopic: ParseRelatedTopic(s.RelatedTopic),
                     TargetState: NormaliseTargetState(s.TargetState)))
                 .Where(s => !string.IsNullOrWhiteSpace(s.Title))
                 .ToArray();
 
             return new RecurringPatternParseResult(
-                Status: AnalysisReportParseStatus.Structured,
+                Status: ReportParseStatus.Structured,
                 Severity: severity,
                 Summary: dto.Verdict.Trim(),
                 Findings: findings,
@@ -287,8 +288,8 @@ public sealed class RecurringOutputPatternService
         RecurringPatternParseResult parse,
         string reportId,
         DateTime createdAt,
-        AnalysisReportProducerKind producerKind = AnalysisReportProducerKind.Manual,
-        AnalysisReportTrigger trigger = AnalysisReportTrigger.Manual,
+        ReportProducerKind producerKind = ReportProducerKind.Manual,
+        ReportTrigger trigger = ReportTrigger.Manual,
         string? participantId = null,
         string? agent = null)
     {
@@ -300,14 +301,14 @@ public sealed class RecurringOutputPatternService
         var summary = noFinding
             ? "No recurring pattern detected in the inspected window."
             : parse.Summary;
-        var severity = noFinding ? AnalysisReportSeverity.Info : parse.Severity;
+        var severity = noFinding ? ReportSeverity.Info : parse.Severity;
 
         var references = BuildReferences(scope);
         return new AnalysisReport(
             ReportId: reportId,
             CreatedAt: createdAt,
             Scope: new AnalysisReportScope(AnalysisReportScopeKind.Project, Project: scope.Project),
-            Producer: new AnalysisReportProducer(producerKind, ParticipantId: participantId, Agent: agent),
+            Producer: new ReportProducer(producerKind, ParticipantId: participantId, Agent: agent),
             Trigger: trigger,
             Topic: Topic,
             Summary: summary,
@@ -589,7 +590,7 @@ public sealed class RecurringOutputPatternService
     // ------------------------------------------------------------------
 
     private static IReadOnlyList<AnalysisReportPointer> LookupRecentReports(
-        AnalysisReportStore? store, string? workspaceRoot, string project)
+        ReportStore<AnalysisReport>? store, string? workspaceRoot, string project)
     {
         if (store is null || string.IsNullOrWhiteSpace(workspaceRoot)) return Array.Empty<AnalysisReportPointer>();
         var snapshot = store.Snapshot(workspaceRoot, project);
@@ -699,15 +700,15 @@ public sealed class RecurringOutputPatternService
                 if (!tags.Contains(t)) tags.Add(t);
             }
         }
-        if (parse.Status == AnalysisReportParseStatus.Unstructured) tags.Add("unstructured");
-        if (parse.Status == AnalysisReportParseStatus.MalformedJson) tags.Add("malformed-json");
+        if (parse.Status == ReportParseStatus.Unstructured) tags.Add("unstructured");
+        if (parse.Status == ReportParseStatus.MalformedJson) tags.Add("malformed-json");
         return tags;
     }
 
     private static RecurringPatternParseResult Malformed(string error, string rawText)
         => new(
-            Status: AnalysisReportParseStatus.MalformedJson,
-            Severity: AnalysisReportSeverity.Info,
+            Status: ReportParseStatus.MalformedJson,
+            Severity: ReportSeverity.Info,
             Summary: ExtractFirstHeadingOrLine(rawText)
                 ?? "Agent reply contained an unparseable JSON sidecar; Markdown body remains the durable artifact.",
             Findings: null,
@@ -730,16 +731,16 @@ public sealed class RecurringOutputPatternService
         return null;
     }
 
-    private static AnalysisReportSeverity? ParseSeverity(string? raw)
+    private static ReportSeverity? ParseSeverity(string? raw)
     {
-        if (string.IsNullOrWhiteSpace(raw)) return AnalysisReportSeverity.Info;
-        return Enum.TryParse<AnalysisReportSeverity>(raw.Trim(), ignoreCase: true, out var v) ? v : null;
+        if (string.IsNullOrWhiteSpace(raw)) return ReportSeverity.Info;
+        return Enum.TryParse<ReportSeverity>(raw.Trim(), ignoreCase: true, out var v) ? v : null;
     }
 
-    private static AnalysisReportFollowUpPriority? ParseFollowUpPriority(string? raw)
+    private static ReportFollowUpPriority? ParseFollowUpPriority(string? raw)
     {
-        if (string.IsNullOrWhiteSpace(raw)) return AnalysisReportFollowUpPriority.Normal;
-        return Enum.TryParse<AnalysisReportFollowUpPriority>(raw.Trim(), ignoreCase: true, out var v) ? v : null;
+        if (string.IsNullOrWhiteSpace(raw)) return ReportFollowUpPriority.Normal;
+        return Enum.TryParse<ReportFollowUpPriority>(raw.Trim(), ignoreCase: true, out var v) ? v : null;
     }
 
     private static AnalysisReportFollowUpRelatedTopic? ParseRelatedTopic(string? raw)
@@ -754,7 +755,7 @@ public sealed class RecurringOutputPatternService
         // ups must land in 1-preparation so the user reviews the proposed
         // steering update before it becomes a queued task.
         _ = raw;
-        return AnalysisReportFollowUpTargetStates.OnePreparation;
+        return TaskStates.Preparation;
     }
 
     private static double? NormaliseConfidence(double? raw)
@@ -855,8 +856,8 @@ public sealed class RecurringPatternScope
 /// Mirrors <see cref="RoadmapAlignmentParseResult"/> shape so consumers can
 /// share rendering code.</summary>
 public sealed record RecurringPatternParseResult(
-    AnalysisReportParseStatus Status,
-    AnalysisReportSeverity Severity,
+    ReportParseStatus Status,
+    ReportSeverity Severity,
     string Summary,
     IReadOnlyList<AnalysisReportFinding>? Findings,
     IReadOnlyList<AnalysisReportFollowUpTaskSuggestion>? FollowUps,

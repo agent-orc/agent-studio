@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using AgentStudio.Prompts;
 using AgentStudio.Shared;
 using AgentStudio.Tasks;
 using AgentStudio.Registry;
@@ -11,7 +12,7 @@ public interface IBreakGlassReviewCardWriter
 {
     bool ValidProject(string project);
     string? Find(string id);
-    string? Create(BreakGlassWindow window, string id, string prompt);
+    string? Create(BreakGlassWindow window, string id, CardBrief brief);
 }
 
 public sealed class TaskBreakGlassReviewCardWriter(TaskScannerService scanner, TaskMutationService mutations,
@@ -19,12 +20,12 @@ public sealed class TaskBreakGlassReviewCardWriter(TaskScannerService scanner, T
 {
     public bool ValidProject(string project) => projects.FindById(project) is not null || projects.FindByShortCode(project) is not null;
     public string? Find(string id) => scanner.FindJob(id)?.Id;
-    public string? Create(BreakGlassWindow window, string id, string prompt) => mutations.CreateJob(new CreateTaskRequest
+    public string? Create(BreakGlassWindow window, string id, CardBrief brief) => mutations.CreateJob(brief.Apply(new CreateTaskRequest
     {
         Id = id, Project = window.Project, Title = $"Review break-glass window {window.Id}",
-        PromptMarkdown = prompt, TargetState = TaskStates.HumanReview,
+        TargetState = TaskStates.HumanReview,
         CreationSource = "break-glass", CreatedBy = TimelineActors.System,
-    });
+    }));
 }
 
 public sealed class BreakGlassWindowService(
@@ -110,23 +111,33 @@ public sealed class BreakGlassWindowService(
                 && journalEntries.Select(entry => entry!.Raw).SequenceEqual(entries.Select(entry => entry.Raw));
             var forwarded = store.ControlPlaneAudit.ReadForwardPosition().Sequence;
             var sinkCaughtUp = entries.Count == 0 || forwarded >= entries[^1].Sequence;
-            var prompt = new StringBuilder()
-                .AppendLine("# Break-glass review")
-                .AppendLine()
-                .AppendLine($"Window: {window.Id}")
-                .AppendLine($"Opened: {window.OpenedAt:O}")
-                .AppendLine($"Closed: {window.ClosedAt:O}")
-                .AppendLine($"Sessions: {string.Join(", ", window.SessionIds)}")
-                .AppendLine($"Host journal: {(journalMatches ? "matches the control plane entries" : "MISMATCH, investigate")}")
-                .AppendLine($"Off-host sink: {(sinkCaughtUp ? "forwarded through this window" : "PENDING, verify after recovery")}, acknowledged through #{forwarded}")
-                .AppendLine()
-                .AppendLine("Reconcile these entries with the host journal and the off-host audit sink:")
-                .AppendLine();
+            var journal = journalMatches ? "matches the control plane entries" : "MISMATCH, investigate";
+            var sink = sinkCaughtUp ? "forwarded through this window" : "PENDING, verify after recovery";
+            var why = new StringBuilder()
+                .AppendLf($"Window: {window.Id}")
+                .AppendLf($"Opened: {window.OpenedAt:O}")
+                .AppendLf($"Closed: {window.ClosedAt:O}")
+                .AppendLf($"Sessions: {string.Join(", ", window.SessionIds)}")
+                .AppendLf($"Host journal: {journal}")
+                .AppendLf($"Off-host sink: {sink}, acknowledged through #{forwarded}")
+                .AppendLf()
+                .AppendLf("Reconcile these entries with the host journal and the off-host audit sink:")
+                .AppendLf();
             foreach (var entry in entries)
-                prompt.AppendLine($"- #{entry.Sequence} {entry.At:O} {entry.Actor} {entry.Operation} "
+                why.AppendLf($"- #{entry.Sequence} {entry.At:O} {entry.Actor} {entry.Operation} "
                     + $"target={entry.Target ?? "none"} digest={entry.ParameterDigest ?? "none"} outcome={entry.Outcome} hash={entry.Hash}");
-            prompt.AppendLine().AppendLine("Review the emergency actions, the chain, host journal and sink positions. Record any gap as an incident.");
-            var created = cards.Create(window, id, prompt.ToString());
+            var brief = new CardBrief(
+                Summary: $"Break-glass window {window.Id} closed {window.ClosedAt:O} after {entries.Count} recorded actions. "
+                    + $"Host journal: {journal}. Off-host sink: {sink}. "
+                    + "Review the emergency actions and record any gap as an incident.",
+                Goal: $"Review the emergency actions of break-glass window {window.Id} and confirm that the control plane, "
+                    + "the host journal and the off-host audit sink agree.",
+                Why: why.ToString(),
+                Do: "Review the emergency actions, the chain, host journal and sink positions. Record any gap as an incident.",
+                NotInThisCard: "Other break-glass windows; each closed window receives its own review card.",
+                Acceptance: "- Every entry listed under Why is reviewed.\n"
+                    + "- Each gap between the control plane, the host journal and the off-host sink is recorded as an incident.");
+            var created = cards.Create(window, id, brief);
             if (created is null) existing = cards.Find(id);
             else store.SetBreakGlassReviewCard(window.Id, created);
         }

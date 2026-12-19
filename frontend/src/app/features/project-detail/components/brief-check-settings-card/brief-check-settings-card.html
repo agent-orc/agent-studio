@@ -1,0 +1,33 @@
+<article class="brief-check-card" data-testid="project-settings-brief-check">
+  <div class="brief-check-card__head">
+    <span class="brief-check-card__icon" aria-hidden="true">✓</span>
+    <span class="brief-check-card__title">Brief check</span>
+    @if (settings(); as current) {
+      <app-status-indicator [tone]="current.enabled ? 'success' : 'neutral'" [label]="current.enabled ? 'On' : 'Off'"
+                            [compact]="true" testId="project-settings-brief-check-state" />
+    }
+  </div>
+  <p class="brief-check-card__desc">
+    When a card enters Ready, one model call checks its summary and brief against the card-writing guide.
+    Findings return the card to Preparation; a check that fails or takes longer than five minutes lets the card run.
+  </p>
+  @if (settings(); as current) {
+    <label class="brief-check-card__toggle">
+      <input type="checkbox" data-testid="project-settings-brief-check-enabled" [checked]="current.enabled"
+             [disabled]="saving()" (change)="setEnabled($any($event.target).checked)" />
+      Check briefs before a run
+    </label>
+    <app-cli-model-selector
+      [cliType]="$any(current.cliType)"
+      [model]="current.model"
+      [thinkingLevel]="current.thinkingLevel"
+      [disabled]="saving() || !current.enabled"
+      eyebrow="Brief check model"
+      triggerTestid="project-settings-brief-check-model"
+      pickerTestidPrefix="project-settings-brief-check-picker"
+      (commit)="setModel($event)" />
+  }
+  @if (error(); as message) {
+    <p class="brief-check-card__error" data-testid="project-settings-brief-check-error">{{ message }}</p>
+  }
+</article>

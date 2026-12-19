@@ -17,6 +17,9 @@ namespace AgentStudio.Tasks;
 /// </summary>
 public static class TaskFilesEndpoints
 {
+    /// <summary>The largest section one prompt append accepts (AGT-4746).</summary>
+    private const int MaxPromptSectionChars = 64 * 1024;
+
     public static void MapTaskFilesEndpoints(this RouteGroupBuilder group)
     {
         // Never starts git (AGT-3086): legacy versions come from the card's
@@ -164,6 +167,44 @@ public static class TaskFilesEndpoints
                 var success = mutations.UpdateJobFile(jobId, fileName, req.Content, watchPath,
                     TaskCrudEndpoints.OperatorActor(context));
                 return success ? Results.Ok() : Results.NotFound("Job not found or file is not editable.");
+            }
+            catch (IOException ex)
+            {
+                return SaveFailureResult(ex);
+            }
+        });
+
+        // AGT-4746: append one section to prompt.md. A repeated append of the same
+        // section changes nothing; the brief change is recorded on the card timeline.
+        group.MapPost("/{jobId}/prompt/append", (string jobId, string? project, string? watchPath, AppendPromptSectionRequest req,
+            HttpContext context, TaskMutationService mutations, TaskRunnerService runner, AgentStudio.Registry.ProjectRegistry projects) =>
+        {
+            if (TaskMutationService.PromptSectionMarker(req?.Section) is null)
+                return Results.BadRequest(new { error = "empty-section", message = "The section is empty." });
+            if (req!.Section!.Length > MaxPromptSectionChars)
+                return Results.BadRequest(new { error = "section-too-large", message = $"A section holds at most {MaxPromptSectionChars} characters." });
+            watchPath = ResolveWatchPath(projects, project, watchPath);
+            // Like the move route: an operator API token holds the card's attention lease and sends its revision.
+            if (context.RequestServices.GetRequiredService<TaskScannerService>().FindJob(jobId, watchPath) is not { } card)
+                return Results.NotFound(new { error = "not-found" });
+            if (TaskCrudEndpoints.CheckCardWriteCoordination(context, card,
+                    context.RequestServices.GetRequiredService<AgentStudio.Operator.OperatorCoordinationStore>(), requireRevision: false) is { } refusal)
+                return refusal;
+            if (runner.IsJobLive(jobId, watchPath))
+                return Results.Conflict(new
+                {
+                    error = "card-running",
+                    message = "The card is running; its run keeps the prompt it started with. Append after the run ends.",
+                });
+            try
+            {
+                var result = mutations.AppendPromptSection(jobId, req.Section, watchPath, TaskCrudEndpoints.OperatorActor(context));
+                return result.Status switch
+                {
+                    PromptAppendStatus.Appended => Results.Ok(new { appended = true, marker = result.Marker }),
+                    PromptAppendStatus.AlreadyPresent => Results.Ok(new { appended = false, reason = "section-present", marker = result.Marker }),
+                    _ => Results.NotFound(new { error = "not-found" }),
+                };
             }
             catch (IOException ex)
             {

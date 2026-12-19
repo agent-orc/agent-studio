@@ -1,5 +1,8 @@
 using AgentStudio.Clients;
 using AgentStudio.Pipeline;
+using AgentStudio.Operator;
+using AgentStudio.Registry;
+using AgentStudio.Tasks;
 using AgentStudio.Runner;
 using AgentStudio.Projects;
 using AgentStudio.Shared;
@@ -24,6 +27,9 @@ public sealed class OperationalStallProbe : IWatcherSignalProbe
     private readonly IConfiguration _configuration;
     private readonly ProjectSettingsService _settings;
     private readonly CauseBreakerService? _causeBreakers;
+    private readonly ProjectRegistry _projects;
+    private readonly WatcherCaseStore _cases;
+    private readonly ProjectPreflightOutageTracker _preflightOutages = new();
 
     public string Name => "operational-stalls";
 
@@ -38,7 +44,8 @@ public sealed class OperationalStallProbe : IWatcherSignalProbe
         AttemptAuthorityService attempts, BatchGateStore gates, TaskScannerService tasks,
         HostReleaseDriftWatchdog releaseDrift, V1ReviewExecutorRegistry reviewHosts,
         ReviewClaimUnclaimableLog unclaimable, GateSlotUsageTracker gateSlots, PullGateStore pullGates,
-        IConfiguration configuration, ProjectSettingsService settings, CauseBreakerService? causeBreakers = null)
+        IConfiguration configuration, ProjectSettingsService settings, ProjectRegistry projects,
+        WatcherCaseStore cases, CauseBreakerService? causeBreakers = null)
     {
         _clients = clients;
         _telemetry = telemetry;
@@ -52,6 +59,8 @@ public sealed class OperationalStallProbe : IWatcherSignalProbe
         _pullGates = pullGates;
         _configuration = configuration;
         _settings = settings;
+        _projects = projects;
+        _cases = cases;
         _causeBreakers = causeBreakers;
     }
 
@@ -183,10 +192,21 @@ public sealed class OperationalStallProbe : IWatcherSignalProbe
                     ? "coding" : "review", host.RunnerId, host.RegisteredAt))
             .ToArray();
         var ready = jobs.Where(job => job.State == TaskStates.Ready).ToArray();
-        var pendingCards = ready.Select(job => job.Id)
+        var codingHosts = CodingCapacityService.Hosts(nowUtc, _clients.ListPublished(), allReviewHosts,
+                requireFallbackWriteAccess: false)
+            .Where(host => host.InstanceId is not null || UseLegacyClientIdentities(_configuration)).ToArray();
+        var outages = _preflightOutages.Observe(ready.GroupBy(card => card.ProjectName, StringComparer.OrdinalIgnoreCase)
+            .Select(cards => ObservePreflightProject(cards, codingHosts)).OfType<ProjectPreflightObservation>().ToArray(),
+            nowUtc, () => _cases.All(workspaceRoot));
+
+        // A project preflight outage has its own clock and owner notice.
+        // Leave the fleet detector responsible for all other waiting work.
+        var projectOutageNames = outages.Select(outage => outage.Project).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var fleetReady = ready.Where(card => !projectOutageNames.Contains(card.ProjectName)).ToArray();
+        var pendingCards = fleetReady.Select(job => job.Id)
             .Concat(pendingReviews.Select(review => review.TaskKey))
             .Distinct(StringComparer.Ordinal).ToArray();
-        var claimRefusals = ready.Where(job => job.RemoteDispatchRejection is not null)
+        var claimRefusals = fleetReady.Where(job => job.RemoteDispatchRejection is not null)
             .Select(job => new FleetClaimRefusalFact(
                 job.RemoteDispatchRejection!.Code,
                 job.RemoteDispatchRejection.RejectedAtUtc, job.Id))
@@ -204,7 +224,7 @@ public sealed class OperationalStallProbe : IWatcherSignalProbe
             .DefaultIfEmpty().Max();
         var fleetClaims = pendingCards.Length == 0 ? null : new FleetClaimStallFact(
             pendingCards,
-            ready.Select(job => job.EnteredLaneAt)
+            fleetReady.Select(job => job.EnteredLaneAt)
                 .Concat(pendingReviews.Select(review => review.CreatedAt))
                 .DefaultIfEmpty(nowUtc).Min(),
             lastClaim == default ? null : lastClaim,
@@ -285,7 +305,24 @@ public sealed class OperationalStallProbe : IWatcherSignalProbe
 
         return OperationalStallDetector.Detect(new OperationalStallSnapshot(hostFacts, capacity,
             claims, providers, gateFacts, lanes, deployments, heartbeats,
-            legacyModelHosts, fleetClaims, projectPreflights, planReaderHolds), thresholds, nowUtc);
+            legacyModelHosts, fleetClaims, projectPreflights, planReaderHolds, outages), thresholds, nowUtc);
+    }
+
+    private ProjectPreflightObservation? ObservePreflightProject(IGrouping<string, TaskInfo> cards,
+        IReadOnlyList<CapacityHost> codingHosts)
+    {
+        var settings = _settings.Get(cards.Key);
+        if (!ProjectExecutionPolicy.AllowsAutomaticPickup(settings) || ProjectExecutionPolicy.IsLocalExecution(settings))
+            return null;
+
+        var registered = _projects.FindByStorageLocation(cards.First().WatchPath)
+            ?? _projects.FindByIdOrDisplayName(cards.Key);
+        if (registered is null) return null;
+        var repository = RemoteProjectRepositoryResolver.Resolve(registered, settings.IntegrationBranch);
+        var fingerprint = repository is null
+            ? ProjectDeliveryPreflightFingerprint.CreateUnconfigured(registered.Id, settings.IntegrationBranch)
+            : ProjectDeliveryPreflightFingerprint.Create(repository);
+        return ProjectPreflightObservation.ForProject(cards.Key, registered.Id, fingerprint, settings, cards, codingHosts);
     }
 
     /// <summary>True when the review host's admitted capabilities satisfy the attempt's plan.</summary>

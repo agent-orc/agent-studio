@@ -189,6 +189,8 @@ public sealed record WatcherProposalDecisionRecord
     public string? MergedIntoJobId { get; init; }
     public DateTime DecidedAtUtc { get; init; } = DateTime.UtcNow;
     public string DecidedBy { get; init; } = "";
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? DecisionId { get; init; }
 }
 
 /// <summary>The closed set of decision outcomes a proposal can receive.</summary>
@@ -209,13 +211,4 @@ public sealed record WatcherSuppression
     public required string Reason { get; init; }
     public DateTime SuppressedAtUtc { get; init; } = DateTime.UtcNow;
     public DateTime ExpiresAtUtc { get; init; }
-}
-
-/// <summary>Per-class acceptance tracking used to evaluate the §10.4 promotion rule later (ten unedited acceptances, hygiene/repetition only). Read-only bookkeeping; W1+W2 never auto-approve.</summary>
-public sealed record WatcherClassAcceptanceStats
-{
-    public required string DetectorClass { get; init; }
-    public int AcceptedWithoutEdit { get; init; }
-    public int AcceptedWithEdit { get; init; }
-    public int Rejected { get; init; }
 }

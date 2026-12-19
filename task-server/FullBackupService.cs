@@ -3,7 +3,9 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using AgentStudio.Retention;
+using AgentStudio.TaskServer.AttemptCredentials;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.TaskServer.RootKeys;
 using Microsoft.Data.Sqlite;
 
 namespace AgentStudio.TaskServer;
@@ -39,7 +41,8 @@ public sealed partial class TaskServerStore
         int ColdPayloadCount,
         long TotalBytes,
         string SetSha256,
-        IReadOnlyList<string> Warnings);
+        IReadOnlyList<string> Warnings,
+        string? AttemptWrappingKeyFingerprint = null);
 
     private sealed record FullBackupCompletion(int SchemaVersion, DateTime CompletedAt, string SetSha256);
 
@@ -83,10 +86,11 @@ public sealed partial class TaskServerStore
             await CopyAndVerifyContentObjectsAsync(root, snapshotPath, ct);
             var taskCount = await WriteAnalysisExportAsync(root, snapshotPath, ct);
 
+            var wrappingKey = AttemptRoots.Capture(Path.Combine(root, "attempt-root-secrets"));
             var files = await InventoryFullBackupSetAsync(root, ct);
             var setHash = FullBackupSetHash(files);
             var inventory = new FullBackupInventory(
-                1,
+                2,
                 UtcNow,
                 files,
                 taskCount,
@@ -97,7 +101,8 @@ public sealed partial class TaskServerStore
                     .Count(),
                 files.Sum(file => file.Size),
                 setHash,
-                []);
+                [],
+                wrappingKey);
             await File.WriteAllTextAsync(
                 Path.Combine(root, "inventory.json"),
                 JsonSerializer.Serialize(inventory, RetentionJson) + Environment.NewLine,
@@ -194,11 +199,23 @@ public sealed partial class TaskServerStore
             throw new TaskServerConflictException("maintenance-required", "Full backup restore requires maintenance mode.");
 
         var root = ResolveFullBackupPath(backupId);
+        var inventory = JsonSerializer.Deserialize<FullBackupInventory>(
+            await File.ReadAllTextAsync(Path.Combine(root, "inventory.json"), ct), RetentionJson)!;
+        var backedUpRoots = Path.Combine(root, "attempt-root-secrets");
+        if (inventory.SchemaVersion >= 2) AttemptRoots.RequireReplaceableDirectory();
+        if (inventory.AttemptWrappingKeyFingerprint is null && Directory.Exists(backedUpRoots))
+            throw new InvalidDataException("A backup with attempt root secrets must name its wrapping key fingerprint.");
         var manifests = await ReadBackupManifestFilesAsync(root, ct);
         var archiveRoot = ValidateManagedArchiveRoot(_options.ResolveRetentionArchivePath());
         var stagedArchive = archiveRoot + $".restore-{Guid.NewGuid():N}";
         var previousArchive = archiveRoot + $".pre-restore-{Guid.NewGuid():N}";
         var stagedSnapshot = Path.Combine(BackupDirectory, $"{backupId}.restore-staging.db");
+        var rootsDirectory = EncryptedAttemptRootSecretStore.DirectoryFor(DataDirectory);
+        var stagedRoots = rootsDirectory + $".restore-{Guid.NewGuid():N}";
+        var previousRoots = rootsDirectory + $".pre-restore-{Guid.NewGuid():N}";
+        var rootsReplaced = false;
+        var rootsMoved = false;
+        var committed = false;
         BackupResult? rollbackBackup = null;
         var databaseRestored = false;
         var archiveMoved = false;
@@ -207,6 +224,22 @@ public sealed partial class TaskServerStore
         try
         {
             Directory.CreateDirectory(stagedArchive);
+            if (inventory.SchemaVersion >= 2)
+            {
+                if (OperatingSystem.IsWindows()) Directory.CreateDirectory(stagedRoots);
+                else Directory.CreateDirectory(stagedRoots, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                if (Directory.Exists(backedUpRoots))
+                    foreach (var path in Directory.GetFiles(backedUpRoots, "*.enc"))
+                        RootKeyRotation.AtomicWrite(
+                            Path.Combine(stagedRoots, Path.GetFileName(path)), await File.ReadAllBytesAsync(path, ct));
+                if (inventory.AttemptWrappingKeyFingerprint is { } wrappingKey)
+                    AttemptRoots.VerifyBackup(wrappingKey, stagedRoots);
+                // Keep the installed generation's metadata on an in-place restore.
+                var keyMetadata = Path.Combine(rootsDirectory, EncryptedAttemptRootSecretStore.MetadataFileName);
+                if (File.Exists(keyMetadata))
+                    RootKeyRotation.AtomicWrite(Path.Combine(stagedRoots, Path.GetFileName(keyMetadata)),
+                        await File.ReadAllBytesAsync(keyMetadata, ct));
+            }
             CopyDirectory(Path.Combine(root, "cold"), stagedArchive);
             // Content objects are immutable and addressed by hash, so restoring them is additive.
             CopyDirectory(Path.Combine(root, "objects"), ContentObjects.Root);
@@ -227,6 +260,16 @@ public sealed partial class TaskServerStore
             }
             Directory.Move(stagedArchive, archiveRoot);
             archiveMoved = true;
+            if (inventory.SchemaVersion >= 2)
+            {
+                if (Directory.Exists(rootsDirectory))
+                {
+                    Directory.Move(rootsDirectory, previousRoots);
+                    rootsMoved = true;
+                }
+                Directory.Move(stagedRoots, rootsDirectory);
+                rootsReplaced = true;
+            }
 
             await InWriteTransactionAsync(
                 async (connection, transaction) => await AuditAsync(
@@ -237,6 +280,7 @@ public sealed partial class TaskServerStore
             if (restoredIdentity != verification.IdentitySha256)
                 throw new InvalidDataException("Restored authority identity differs from the verified full backup snapshot.");
             if (previousArchiveMoved && Directory.Exists(previousArchive)) Directory.Delete(previousArchive, recursive: true);
+            committed = true;
             return new RestoreFullBackupResult(backupId, true,
                 "Full backup restored and archive manifest paths were rebound to this host.", restoredIdentity);
         }
@@ -244,6 +288,8 @@ public sealed partial class TaskServerStore
         {
             try
             {
+                if (rootsReplaced && Directory.Exists(rootsDirectory)) Directory.Delete(rootsDirectory, recursive: true);
+                if (rootsMoved && Directory.Exists(previousRoots)) Directory.Move(previousRoots, rootsDirectory);
                 if (archiveMoved && Directory.Exists(archiveRoot)) Directory.Delete(archiveRoot, recursive: true);
                 if (previousArchiveMoved && Directory.Exists(previousArchive)) Directory.Move(previousArchive, archiveRoot);
                 if (databaseRestored && rollbackBackup is not null)
@@ -257,6 +303,8 @@ public sealed partial class TaskServerStore
         }
         finally
         {
+            if (committed && rootsMoved) Directory.Delete(previousRoots, recursive: true);
+            if (Directory.Exists(stagedRoots)) Directory.Delete(stagedRoots, recursive: true);
             if (File.Exists(stagedSnapshot)) File.Delete(stagedSnapshot);
             if (Directory.Exists(stagedArchive)) Directory.Delete(stagedArchive, recursive: true);
             if (Directory.Exists(previousArchive) && !previousArchiveMoved) Directory.Delete(previousArchive, recursive: true);

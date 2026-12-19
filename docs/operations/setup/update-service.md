@@ -6,6 +6,22 @@ dev or Stable checkout and keeps answering while the Studio backend restarts.
 (which updater owns which installation) live in the
 [installation upgrade contract](./installation-upgrade-contract.md).
 
+## Checkout release reads
+
+The checkout Update Service uses the same [Stable read source](../develop-main-promotion.md#deploy-cron-handoff)
+for branch probes, fast-forward updates and immutable candidate tag fetches.
+Set `ATP_STABLE_READ_URL` or `UpdateService:ReleaseReadUrl` to the explicit
+repository URL. The default is public GitHub HTTPS. A trusted local mirror
+uses a `file:///` URL. The service executes the helper via its configured Bash;
+set `ATP_RELEASE_GIT_SCRIPT` or `UpdateService:ReleaseGitScript` to an absolute
+helper path during rollout if the Stable checkout has an older revision.
+
+If the branch source is unavailable, a branch-mode trigger returns HTTP 202
+with `runId=(none)` and `message=Stable release source unavailable`. In
+manifest mode the candidate tag fetch must succeed and the fetched tag must
+dereference to the approved commit before any runner is paused. The local
+Git remote and cached refs do not authorize an update.
+
 ## Bind address
 
 The service listens on loopback only: `http://127.0.0.1:5039` and

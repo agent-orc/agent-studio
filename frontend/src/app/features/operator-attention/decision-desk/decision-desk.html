@@ -1,24 +1,27 @@
-<header class="desk-head">
-  <h1 #pageHeading tabindex="-1">Decision Desk</h1>
-  @if (allowed()) {
+@if (allowed()) {
+  <div class="desk-head">
     <div class="desk-tools">
       <button type="button" class="btn" (click)="refresh()">Refresh</button>
       <button type="button" class="btn" (click)="openShortcuts.emit()">Attention shortcuts</button>
       <button type="button" class="btn" (click)="openStandingGrants.emit()">Standing grants</button>
     </div>
-  }
-</header>
+  </div>
+}
 @if (!allowed()) {
   <p class="desk-state" role="status">You do not have access to the Decision Desk.</p>
 } @else {
-  <div class="desk-views">
-    <sui-segmented-control ariaLabel="Decision Desk views" [options]="views()" [value]="view()" (valueChange)="view.set($event)" />
-  </div>
-  @if (view() === 'answered') {
+  @if (pinnedTeamEntries().length && view() === 'open') {
+    <app-team-decision-list class="desk-history" title="Pinned team decisions" [entries]="pinnedTeamEntries()" />
+  }
+  @if (view() === 'changes') {
+    <app-change-decision-list class="desk-history"
+      [entries]="lists.changes.hasValue() ? lists.changes.value() : null" [failed]="!!lists.changes.error()" />
+  }
+  @else if (view() === 'answered') {
     <section class="desk-history" aria-labelledby="desk-answered">
       <h2 id="desk-answered">Answered decisions</h2>
       @if (receiptLoading()) { <p role="status">Loading receipt…</p> } @if (receiptError(); as message) { <p role="alert">{{ message }}</p> }
-      @defer (on immediate) { <app-decision-history [reload]="retry()" [opened]="openedReceipt()" [linkTemplate]="evidenceLink" (emptyChange)="journalEmpty.set($event)" /> }
+      @defer (on immediate) { <app-decision-history [entries]="lists.logEntries()" [error]="!!lists.log.error()" [opened]="openedReceipt()" [linkTemplate]="evidenceLink" (emptyChange)="journalEmpty.set($event)" /> }
       @if (history(); as entries) {
         @for (entry of entries; track entry.project + ':' + entry.occurrenceId) {
           @if (value(entry.recordedChoice); as choice) {
@@ -56,46 +59,25 @@
         <p role="status">Checking recorded outcomes…</p>
       }
     </section>
+    <section class="desk-history" aria-label="Team decisions">
+      <button type="button" class="disclosure" [attr.aria-expanded]="teamOpen()" aria-controls="desk-team-changes"
+        (click)="teamOpen.set(!teamOpen())"><app-disclosure-marker [open]="teamOpen()" /> Team changes</button>
+      <div id="desk-team-changes" [hidden]="!teamOpen()">
+        <app-team-decision-list title="Team changes" [entries]="teamEntries()" [failed]="teamEntriesError()" />
+      </div>
+    </section>
   } @else {
     @if (!attention.complete()) {
       <p class="desk-coverage" role="status">{{ attention.coverageLabel() }}. {{ attention.coverageDetail() }}.</p>
     }
     @defer (when batchable() || batchPending()) { <app-decision-batch [rows]="queue()" (settled)="refresh()" (kept)="batchPending.set($event)" /> }
     <div class="desk-grid">
-      <aside class="desk-queue" aria-label="Decision queue ordered by impact">
-        @if (queue().length) {
-          <div class="desk-index">
-            <div class="queue-head"><h2>Decision queue</h2><span class="muted">By impact</span></div>
-            <ul class="queue-list">
-              @for (row of queue(); track row.item.id) {
-                <li>
-                  <button type="button" class="queue-row" data-testid="decision-queue-row"
-                          [attr.aria-current]="selectedId() === row.item.id ? 'true' : null"
-                          aria-keyshortcuts="ArrowUp ArrowDown Home End"
-                          [attr.tabindex]="selectedId() === row.item.id ? 0 : -1"
-                          (keydown)="onQueueKey($event, row.item.id)" (click)="select(row.item.id)">
-                    <span class="queue-label">
-                      <strong>{{ row.title }}</strong>
-                      <small>{{ row.spec.label }} @if (row.item.project) { · {{ row.item.project }} }</small>
-                    </span>
-                    @if (row.blocked; as blocked) {
-                      <span class="queue-impact"><strong>{{ blocked }}</strong><small>{{ blocked === 1 ? 'card' : 'cards' }}</small></span>
-                    }
-                  </button>
-                </li>
-              }
-            </ul>
-          </div>
-          <label class="desk-picker">
-            <span>Decision queue <small>By impact</small></span>
-            <select data-testid="decision-mobile-selector" (change)="select($any($event.target).value)">
-              @for (row of queue(); track row.item.id) {
-                <option [value]="row.item.id" [selected]="selectedId() === row.item.id">{{ row.title }}</option>
-              }
-            </select>
-          </label>
-        }
-      </aside>
+      <app-decision-waiting-list [panels]="panels()" [decisions]="visibleDecisions()" [selectedId]="selectedId()"
+        (inspectRequested)="inspect($event)" (selectionRequested)="select($event)"
+        (roundRequested)="round.set($event)" />
+      @if (round(); as row) {
+        <app-decision-round [row]="row" [current]="roundCurrent()" (dismissed)="round.set(null)" (settled)="refresh()" />
+      }
       @if (selected(); as row) {
         @let data = detail();
         <article class="desk-sheet" [class.desk-sheet--enrollment]="!!row.item.enrollmentRequest" aria-labelledby="desk-question">
@@ -113,6 +95,7 @@
             </label>
           }
           <h2 #questionHeading id="desk-question" data-testid="decision-question" tabindex="-1">{{ data?.question || row.title }}</h2>
+          @if (row.item.decisionId; as decisionId) { <a [href]="'#/decisions/' + decisionId">Decision trail · {{ decisionId }}</a> }
           @if (row.item.enrollmentRequest; as request) {
             <app-decision-enrollment [request]="request" [reason]="row.item.reason" [actionLabel]="ownerLabel()" (review)="goToOwner(row)" />
           } @else if (data) {
@@ -220,9 +203,7 @@
             <p role="status">You do not have access to this decision’s evidence.</p>
           } @else if (current()?.state === 'unavailable') {
             <p role="status">Decision evidence is unavailable. Refresh to check whether this decision is still open.</p>
-          } @else {
-            <p role="status">Loading decision evidence…</p>
-          }
+          } @else { <p role="status">Loading decision evidence…</p> }
         </article>
       } @else {
         <p class="desk-state" role="status">

@@ -23,9 +23,9 @@ using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 using RClient = Runner::AgentRunner.TaskServerClient;
-using RClaim = Runner::AgentRunner.RunnerClaimRequest;
-using RAcquire = Runner::AgentRunner.RunLeaseAcquireRequest;
-using RComplete = Runner::AgentRunner.RemoteRunCompletionRequest;
+using RClaim = AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimRequest;
+using RAcquire = AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseAcquireRequest;
+using RComplete = AgentStudio.TaskServer.Contracts.RunnerWire.RemoteRunCompletionRequest;
 
 namespace AgentStudio.Tests;
 
@@ -721,7 +721,7 @@ public sealed class NetworkedSecurityEndpointTests
         var claim = await runner.ClaimAsync(new RClaim(
             enrolled.RunnerId, enrolled.RunnerName, "runner-host", 42, "remote-runner", AvailableSlots: 1),
             CancellationToken.None);
-        Assert.NotEqual(Runner::AgentRunner.RunnerClaimStatus.Invalid, claim.Status);
+        Assert.NotEqual(AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimStatus.Invalid, claim.Status);
 
         using var drainRequest = new HttpRequestMessage(HttpMethod.Post, "/api/v1/management/commands")
         {

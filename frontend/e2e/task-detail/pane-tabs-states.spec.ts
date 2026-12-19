@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { test, expect } from '@playwright/test';
 import { api } from '../helpers/api';
 import { createJob, moveJob } from '../helpers/jobs';
+import { openPane } from '../helpers/task-panes';
 
 interface WatchPath { path: string; name?: string }
 
@@ -17,8 +18,8 @@ async function pickWatchPath(): Promise<string> {
  * the Protocol / Activity tab visuals. We can't reliably observe the
  * livedot/spinner without a running CLI, so this spec focuses on the
  * deterministic cases:
- *   - Protocol tab is DISABLED when the summary is `none` and there is
- *     no statusMarkdown (the default for a fresh 2-ready task).
+ *   - A fresh 2-ready task's Result pane (AGT-5021: the former Result tab)
+ *     opens and says there is no result yet instead of a disabled tab.
  *   - Activity tab carries a `.pane-tab__livedot` indicator in DOM when
  *     the job moves into `3-progress` (the runner is the source of
  *     `isRunning`; moving the job to `3-progress` is a sufficient
@@ -26,7 +27,7 @@ async function pickWatchPath(): Promise<string> {
  */
 
 test.describe('F38: pane-tab indicator states', () => {
-  test('Protocol tab is disabled when summary is none on a fresh ready task', async ({ page }) => {
+  test('Result pane says there is no result yet on a fresh ready task', async ({ page }) => {
     const watchPath = await pickWatchPath();
     const job = await createJob({
       title: `f38-tab-disabled-${Date.now()}`,
@@ -41,9 +42,11 @@ test.describe('F38: pane-tab indicator states', () => {
       await page.setViewportSize({ width: 1600, height: 980 });
       await page.goto(`/?job=${encodeURIComponent(job.id)}&watchPath=${encodeURIComponent(watchPath)}`);
 
+      await openPane(page, 'result');
       const protocol = page.getByTestId('inspector-tab-protocol');
       await expect(protocol).toBeVisible({ timeout: 15_000 });
-      await expect(protocol).toBeDisabled();
+      await expect(protocol).toBeEnabled();
+      await expect(page.getByTestId('protocol-no-result-state').first()).toBeVisible();
     } finally {
       await api(`/api/tasks/${encodeURIComponent(job.id)}?watchPath=${encodeURIComponent(watchPath)}`, { method: 'DELETE' });
     }

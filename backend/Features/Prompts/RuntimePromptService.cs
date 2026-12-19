@@ -170,7 +170,7 @@ public sealed partial class RuntimePromptService
         {
             parts.Add(Render(ModeFramingVerificationScope, new Dictionary<string, string?>
             {
-                ["guard_filter"] = AgentStudio.Pipeline.GuardFirstGatePlan.GuardFilter,
+                ["guard_filter"] = AgentStudio.Gates.GuardFirstGatePlan.GuardFilter,
                 ["documentation_impact_severity"] = RenderDocumentationImpactSeverity(context),
             }, context).Trim());
             parts.Add(RenderCodeQualityChecklist(context));
@@ -228,6 +228,31 @@ public sealed partial class RuntimePromptService
                     ? "application-override"
                     : "file");
         });
+    }
+
+    /// <summary>The effective template content with its version, as a run reads it (AGT-4975).</summary>
+    public (string Content, string Version)? TryGetEffective(string templateName)
+    {
+        try
+        {
+            var loaded = Load(templateName);
+            return (loaded.Content, loaded.Version);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+            or FileNotFoundException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The file the effective template is read from: the override or the shipped default.</summary>
+    public string? TryGetEffectivePath(string templateName)
+    {
+        try { return ResolveTemplatePath(templateName); }
+        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     public string? TryGetEffectiveVersion(string templateName)

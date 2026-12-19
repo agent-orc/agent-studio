@@ -1,31 +1,8 @@
 import { test, expect, Page } from '@playwright/test';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
-/**
- * Regression guard for the lane-rename task: the board used to surface the
- * 2-ready and 5-human-review lanes as "Human Ready" and "Human Review".
- * The user dropped that human/non-human naming SCHEME - 2-ready reads simply
- * "Ready", and the orchestrator-owned pass (4-auto-review) reads "Post
- * Processing" rather than "Auto Review".
- *
- * SUPERSEDED IN PART BY AGT-2715. The 5-human-review heading used to read
- * "Review" here. The operator then reported the opposite problem: one lane
- * wearing four names at once, because the board said "Review" while the
- * Result tab said "Human review lane", a badge said "Human review", and the
- * project workflow section said "Awaiting human review." Every surface now
- * reads the single name from `src/app/models/lane-presentation.ts`, which is
- * "Human review". The original intent of this spec is preserved: the retired
- * SCHEME ("Human Ready", "Auto Review", and the title-cased "Human Review"
- * that paired with them) must never come back.
- *
- * The underlying state keys (2-ready, 5-human-review, 4-auto-review) are
- * unchanged - this is a display-label change only - so the mock fixture
- * still groups jobs under the same state keys; only the rendered headings
- * differ.
- *
- * This spec mocks every API call, so it renders the board from the lane
- * config alone and needs no live backend.
- */
-
+// The board reads its display labels from the shared lane catalogue. The
+// workflow keys remain the same for new and existing cards.
 const FIXTURE_WATCH = 'C:/fixtures/lane-rename-demo';
 const FIXTURE_PROJECT = 'lane-rename-demo';
 
@@ -88,6 +65,7 @@ async function installBoardMocks(page: Page): Promise<void> {
     }
     await route.fallback();
   });
+  await stubMockedStudioSession(page);
   // The shell renders behind an auth gate. Without this the blanket `[]` GET
   // stub above answers /api/auth/status, the app shows the sign-in card, and
   // every board assertion below fails on a missing element rather than on a
@@ -126,16 +104,16 @@ test.describe('lane rename - no "Human" prefix', () => {
     await installBoardMocks(page);
   });
 
-  test('renders Ready / Human review / Post Processing headings and never legacy human-prefixed or auto-review headings', async ({ page }) => {
+  test('renders the shared lane names in sentence case', async ({ page }) => {
     await page.goto('/');
-    await expect(page.locator('[data-testid="studio-board"], [data-testid="kanban-dashboard"]').first())
+    await expect(page.locator('[data-testid="studio-board"]').first())
       .toBeVisible({ timeout: 10_000 });
 
     // The renamed lanes. 5-human-review reads "Human review" since AGT-2715
     // gave every surface the same word; see the header note above.
     await expect(page.getByRole('heading', { name: 'Human review', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Ready', exact: true })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Post Processing' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Auto review', exact: true })).toBeVisible();
 
     // The dropped SCHEME must be gone from every heading on the board. These
     // are case-sensitive on purpose: the retired pairing was the title-cased

@@ -248,6 +248,108 @@ public sealed class AppendOnlyLogCacheTests : IDisposable
         Assert.Equal(["one", "spanned", "three"], journal.Read(project).Select(e => e.Summary));
     }
 
+    /// <summary>
+    /// AGT-4821: the live Agent Studio journal (18.8 MB in four segments) is
+    /// estimated above the old 32 MiB budget and was parsed whole on every
+    /// read. With the default budget a second read reads no segment bytes and
+    /// an append reads only the new bytes. Also the status.md measurement.
+    /// </summary>
+    [Fact]
+    public void OrchestratorJournalAboveTheOldBudget_IsServedFromTheCache()
+    {
+        const long OldBudgetBytes = 32L * 1024 * 1024;
+        var project = Path.Combine(_root, "large");
+        var directory = WriteJournal(project, segments: 4, segmentBytes: 4_700_000);
+        var length = JournalBytes(directory);
+        Assert.True(length > 18_000_000);
+
+        // The read before AGT-4821: the journal does not fit the old budget.
+        var old = new AppendOnlyLogCache(OldBudgetBytes);
+        var oldJournal = new OrchestratorLog(NullLogger<OrchestratorLog>.Instance, logCache: old);
+        oldJournal.Read(project);
+        var oldAllocated = GC.GetAllocatedBytesForCurrentThread();
+        var oldCount = oldJournal.Read(project).Count;
+        oldAllocated = GC.GetAllocatedBytesForCurrentThread() - oldAllocated;
+        Assert.Equal(2 * length, old.BytesRead);
+        Assert.Equal(0, old.Statistics().Entries);
+
+        var cache = new AppendOnlyLogCache();
+        var journal = new OrchestratorLog(NullLogger<OrchestratorLog>.Instance, logCache: cache);
+        var first = journal.Read(project);
+        Assert.Equal(length, cache.BytesRead);
+        Assert.InRange(cache.Statistics().UsedBytes, OldBudgetBytes + 1, cache.Statistics().BudgetBytes);
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread();
+        var second = journal.Read(project);
+        allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+        Assert.Equal(length, cache.BytesRead);
+        Assert.Equal(oldCount, second.Count);
+        Assert.Equal(first.Select(e => e.Summary), second.Select(e => e.Summary));
+        _output.WriteLine($"journal bytes: {length}; entries: {second.Count}; estimate: {cache.Statistics().UsedBytes}");
+        _output.WriteLine($"second read, old 32 MiB budget: bytes read {length}, allocated {oldAllocated}");
+        _output.WriteLine($"second read, default budget: bytes read 0, allocated {allocated}");
+        Assert.True(allocated < oldAllocated / 10);
+
+        Assert.True(journal.Append(project, new OrchestratorLogEntry { Summary = "appended" }));
+        var appended = JournalBytes(directory) - length;
+        var after = journal.Read(project);
+        Assert.InRange(cache.BytesRead - length, appended, appended + 64);
+        Assert.Equal(second.Count + 1, after.Count);
+        Assert.Equal("appended", after[^1].Summary);
+    }
+
+    [Fact]
+    public void OrchestratorJournal_ReadLatestReadsABoundedTail()
+    {
+        var project = Path.Combine(_root, "tail");
+        var directory = WriteJournal(project, segments: 2, segmentBytes: 3_000_000);
+        var all = new OrchestratorLog(NullLogger<OrchestratorLog>.Instance, logCache: new AppendOnlyLogCache()).Read(project);
+
+        var cache = new AppendOnlyLogCache();
+        var journal = new OrchestratorLog(NullLogger<OrchestratorLog>.Instance, logCache: cache);
+        var latest = journal.ReadLatest(project, 10);
+        Assert.Equal(all.TakeLast(10).Select(e => e.Summary), latest.Select(e => e.Summary));
+        Assert.InRange(cache.BytesRead, 1, OrchestratorLog.RecentWindowBytes);
+        var read = cache.BytesRead;
+        Assert.Equal(latest.Select(e => e.Summary), journal.ReadLatest(project, 10).Select(e => e.Summary));
+        Assert.Equal(read, cache.BytesRead);
+
+        // More entries than the window holds: the whole journal is read.
+        var many = journal.ReadLatest(project, all.Count);
+        Assert.Equal(all.Select(e => e.Summary), many.Select(e => e.Summary));
+        Assert.Equal(read + JournalBytes(directory), cache.BytesRead);
+        // A cached whole read serves the tail without reading.
+        Assert.Equal(latest.Select(e => e.Summary), journal.ReadLatest(project, 10).Select(e => e.Summary));
+        Assert.Equal(read + JournalBytes(directory), cache.BytesRead);
+    }
+
+    /// <summary>Segments of about 800-byte entries, the live journal's average.</summary>
+    private static string WriteJournal(string project, int segments, int segmentBytes)
+    {
+        var directory = Path.Combine(project, OrchestratorLog.JournalDirectory);
+        Directory.CreateDirectory(directory);
+        var n = 0;
+        for (var number = 1; number <= segments; number++)
+        {
+            using var writer = new StreamWriter(Path.Combine(directory, OrchestratorLog.SegmentName(number)), append: false,
+                new UTF8Encoding(false));
+            while (writer.BaseStream.Length < segmentBytes)
+            {
+                writer.Write(JsonSerializer.Serialize(new OrchestratorLogEntry
+                {
+                    Kind = OrchestratorLogKinds.Decision,
+                    Topic = OrchestratorLogTopics.TaskPicked,
+                    Summary = $"entry {n}",
+                    Reasoning = new string('r', 600 + n % 7 * 20),
+                    JobId = $"AGT-{n++}",
+                }, WriteOpts) + "\n");
+                writer.Flush();
+            }
+        }
+        File.WriteAllText(Path.Combine(directory, OrchestratorLog.IndexName), segments.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        return directory;
+    }
+
     /// <summary>The status.md measurement: 100 reads of an unchanged 5 MB ledger.</summary>
     [Fact]
     public void HundredReadsOfAnUnchangedFiveMegabyteTimeline_ReadItOnce()

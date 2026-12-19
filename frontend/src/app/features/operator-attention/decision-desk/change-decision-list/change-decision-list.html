@@ -1,0 +1,21 @@
+<section aria-label="Changes" data-testid="decision-changes">
+  <h2>Changes</h2>
+  @if (failed()) {
+    <p role="alert">Changes could not be loaded.</p>
+  } @else if (entries(); as rows) {
+    @for (entry of rows; track entry.decisionId) {
+      <article>
+        <app-status-indicator [tone]="entry.kind === 'team-change' ? 'neutral' : 'info'"
+          [label]="entry.kind === 'team-change' ? 'Team change' : kindLabel(entry.change?.objectKind ?? 'change')" />
+        <span class="muted"> · {{ actor(entry) }} · {{ date(entry) }}</span>
+        <h3><a [href]="'#/decisions/' + entry.decisionId">{{ entry.question }}</a></h3>
+        @if (diff(entry.change)) { <p class="muted">{{ diff(entry.change) }}</p> }
+        @if (entry.effect; as effect) {
+          <app-status-indicator [tone]="effectTone(effect)" [label]="'Effect: ' + effectLabel(effect)" />
+        }
+      </article>
+    } @empty { <p role="status">No changes recorded.</p> }
+  } @else {
+    <p role="status">Loading changes…</p>
+  }
+</section>

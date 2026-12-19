@@ -16,6 +16,7 @@ internal sealed class ReviewLoadGateObservation
     private double _loadPerCore;
     private DateTime _since;
     private int _activeSlots;
+    private HostMemoryAdmissionDecision? _memory;
 
     public void Observe(ReviewSlotAdmissionDecision decision, int activeSlots, DateTime now)
     {
@@ -23,10 +24,11 @@ internal sealed class ReviewLoadGateObservation
         var state = decision.Admitted ? "open" : "closed";
         lock (_sync)
         {
-            if (state != _state) _since = now;
+            if (state != _state || decision.Memory?.Reason != _memory?.Reason) _since = now;
             _state = state;
             _loadPerCore = load;
             _activeSlots = activeSlots;
+            _memory = decision.Memory;
         }
     }
 
@@ -36,9 +38,28 @@ internal sealed class ReviewLoadGateObservation
         lock (_sync)
         {
             if (_state is null) return null;
-            return new ClaimLoadGateDto(_state, _loadPerCore, threshold,
+            return ClaimGateSnapshot.WithMemory(new ClaimLoadGateDto(_state, _loadPerCore, threshold,
                 _state == "closed" ? Math.Max(0, (long)(now - _since).TotalSeconds) : 0,
-                _since, _activeSlots, thresholdSource);
+                _since, _activeSlots, thresholdSource), _memory);
         }
     }
+}
+
+/// <summary>
+/// AGT-4234: one way for both roles to put the memory half of admission on the
+/// claim gate the waiting line and Operations read. A closed gate names its
+/// typed reason: memory when memory closed it, load otherwise.
+/// </summary>
+internal static class ClaimGateSnapshot
+{
+    public static ClaimLoadGateDto WithMemory(ClaimLoadGateDto gate, HostMemoryAdmissionDecision? memory)
+        => gate with
+        {
+            Reason = gate.State != "closed" ? null : memory?.Reason ?? ClaimGateReasons.Load,
+            MemoryAvailableBytes = memory?.AvailableBytes,
+            MinimumMemoryAvailableBytes = memory?.MinimumAvailableBytes,
+            MemoryPressureAvg10 = memory?.PressureAvg10,
+            MaximumMemoryPressureAvg10 = memory is null ? null : HostMemoryAdmission.MaximumPressureSomeAvg10,
+            MemoryFactsMissing = memory is { MissingFacts.Count: > 0 } ? memory.MissingFacts : null,
+        };
 }

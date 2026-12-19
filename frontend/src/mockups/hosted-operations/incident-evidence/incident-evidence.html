@@ -1,0 +1,80 @@
+<section>
+  <div class="section-head">
+    <div><h2>{{ review.incidentTitle() }}</h2>
+      <p class="muted">{{ review.memo() ? 'Example Alertmanager receipts, runtime logs and traces · capture through 14:00 UTC' : 'No incident source connected' }}</p></div>
+  </div>
+  @if (review.memo()) {
+    @if (review.route().record === 'follow-up') {
+      <div class="deck-panel">
+        <h3>MW-191 · Investigate query queue saturation</h3>
+        <p>Owner: Web Platform. Compare query plans from build mw-614 against mw-613 and reproduce the slow query with the same workload in staging.</p>
+        <p><a [href]="review.href('incidents', 'search-latency')">Back to originating incident</a></p>
+      </div>
+    } @else {
+      <nav class="incident-list" aria-label="Grouped incidents">
+        @for (group of review.projection().incidents; track group.id) {
+          <a class="deck-panel" [href]="review.href('incidents', group.id)" [attr.aria-current]="review.route().record === group.id ? 'page' : null">
+            <strong>{{ group.service }}</strong>
+            <app-status-indicator [compact]="true" [tone]="group.resolved ? 'neutral' : 'warning'" [label]="group.resolved ? 'Recovered' : 'Open'" />
+            <small>{{ group.count }} {{ group.count === 1 ? 'unique signal' : 'unique signals' }} · {{ group.inhibited }} inhibited · {{ group.first }}–{{ group.last }} UTC</small>
+          </a>
+        }
+      </nav>
+      @if (review.incident(); as selected) {
+        <div class="deck-panel">
+          <h3>{{ selected.group }}</h3>
+          <dl class="facts">
+            <div><dt>Affected replicas</dt><dd>{{ selected.replicas.join(', ') }}</dd></div>
+            <div><dt>Owner and runbook</dt><dd>{{ selected.service === 'Search' ? 'Web Platform · RB-12' : 'Data Platform · RB-18' }}</dd></div>
+            <div><dt>Recovery</dt><dd>{{ selected.resolved ? 'Search synthetic passed at ' + selected.last + ' UTC; both replicas cleared' : 'Awaiting recovery signal' }}</dd></div>
+            @if (selected.service === 'Search') {
+              <div><dt>Release and cause</dt><dd><a [href]="review.href('release', '2.7.4', 'delivery')">2.7.4 at 13:18 UTC</a> preceded the first alert. Queue wait is observed. Cause is unverified.</dd></div>
+            }
+          </dl>
+          @if (selected.service === 'Search') {
+            <a [href]="review.href('incidents', 'follow-up')">Open follow-up MW-191</a>
+          }
+          <details>
+            <summary>Open runbook</summary>
+            <p>{{ selected.service === 'Search' ? 'RB-12 · Check both replicas for query queue wait. Compare reads and searches, then verify the search synthetic on each replica after recovery.' : 'RB-18 · Compare primary and standby WAL positions. Confirm the standby catches up while the primary remains readable.' }}</p>
+          </details>
+        </div>
+      }
+      <div class="deck-panel">
+        <div class="section-head">
+          <div><h3>Source evidence</h3><p class="muted">Example intake · 13:00–14:00 UTC, as of 14:00 UTC</p></div>
+          <div class="actions">
+            <button type="button" (click)="review.replay('redelivery')" [disabled]="review.hasDuplicate()">Replay duplicate</button>
+            <button type="button" (click)="review.replay('recovery')" [disabled]="review.hasRecovery()">Replay late recovery</button>
+          </div>
+        </div>
+        <dl class="facts">
+          <div><dt>Input rate</dt><dd>{{ review.projection().evidence.length }} receipts/h</dd></div>
+          <div><dt>Maximum processing lag</dt><dd>{{ review.maxLag() }} s from event to intake · unique events</dd></div>
+          <div><dt>Drops</dt><dd>0 events · measured zero in the scenario</dd></div>
+          <div><dt>Trace index</dt><dd>Stale · last indexed 13:24 UTC (36 min old)</dd></div>
+        </dl>
+        <label class="search">Search evidence
+          <input type="search" placeholder="Source ID, replica, trace or message" [value]="review.query()" #evidenceQuery (input)="review.query.set(evidenceQuery.value)" />
+        </label>
+        <div aria-live="polite">
+          <p class="muted">{{ review.evidence().length }} receipts shown</p>
+          @for (row of review.evidence(); track row.id) {
+            <details class="evidence-row">
+              <summary>
+                <code>{{ row.event.id }}</code> · {{ row.event.replica }} · {{ row.event.time }} UTC
+                @if (row.duplicate) { <span> · Redelivery</span> }
+                @else if (row.inhibited) { <span> · Inhibited</span> }
+                @else if (row.event.state === 'resolved') { <span> · Recovered</span> }
+              </summary>
+              <p>{{ row.event.message }}</p>
+              <small>Receipt {{ row.id }} · received {{ row.received }} UTC · Alertmanager · {{ row.event.signal }}</small>
+            </details>
+          }
+        </div>
+      </div>
+    }
+  } @else {
+    <p class="deck-panel empty">Incident groups and source events are unavailable.</p>
+  }
+</section>

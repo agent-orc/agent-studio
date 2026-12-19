@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 using AgentStudio.Security;
 
 namespace AgentStudio.TaskServer.Contracts;
@@ -66,7 +68,14 @@ public sealed record StudioBoardResponse(
     IReadOnlyList<TaskDto> Escalated,
     IReadOnlyList<TaskDto> Completed,
     IReadOnlyList<TaskDto> Archive,
-    DateTime GeneratedAt);
+    DateTime GeneratedAt)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, int>? LaneTotals { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, IReadOnlyList<StudioBoardCardReference>>? LaneReferences { get; init; }
+}
 
 public sealed record StudioActiveRunDto(
     string TaskId,
@@ -87,7 +96,10 @@ public sealed record StudioRunnerStatusResponse(
     DateTime ObservedAt);
 
 public sealed record MoveTaskRequest(string TargetState, int? TargetIndex = null, string? Reason = null,
-    string? RunIntent = null);
+    string? RunIntent = null)
+{
+    public string? ExpectedSourceState { get; init; }
+}
 public sealed record OlderBriefDeliveryDecisionRequest(string Decision);
 public sealed record StartTaskRequest(string? Model = null, string? CliType = null, string? ThinkingLevel = null);
 

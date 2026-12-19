@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Text.Json;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.TaskServer.Contracts;
@@ -23,21 +24,25 @@ public sealed class OrchestratorDecisionStore
     private readonly string? _directory;
     private readonly TimeProvider _time;
     private readonly ITokenPricing _pricing;
+    private readonly StudioDecisionStore? _decisions;
     private readonly Dictionary<string, DecisionShadowInputV1> _inputs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, JobRecord> _jobs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, OrchestratorDecisionReceiptV1> _receipts = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DecisionOperatorIntentV1> _operatorIntents = new(StringComparer.Ordinal);
 
-    public OrchestratorDecisionStore(IConfiguration configuration, TimeProvider time, ITokenPricing pricing)
+    public OrchestratorDecisionStore(IConfiguration configuration, TimeProvider time, ITokenPricing pricing,
+        StudioDecisionStore? decisions = null)
         : this(string.IsNullOrWhiteSpace(configuration["TaskRepository"]) ? null
-            : Path.Combine(configuration["TaskRepository"]!, ".orchestrator-decisions"), time, pricing) { }
+            : Path.Combine(configuration["TaskRepository"]!, ".orchestrator-decisions"), time, pricing, decisions) { }
 
     /// <param name="directory">Null keeps the records in memory, like the occurrence journal.</param>
-    public OrchestratorDecisionStore(string? directory, TimeProvider time, ITokenPricing pricing)
+    public OrchestratorDecisionStore(string? directory, TimeProvider time, ITokenPricing pricing,
+        StudioDecisionStore? decisions = null)
     {
         _directory = directory;
         _time = time;
         _pricing = pricing;
+        _decisions = decisions;
         if (directory is null) return;
         foreach (var input in Load<DecisionShadowInputV1>("inputs")) _inputs[input.Grounds.OccurrenceId] = input;
         foreach (var job in Load<JobRecord>("jobs")) _jobs[job.Dto.JobId] = job;
@@ -54,7 +59,28 @@ public sealed class OrchestratorDecisionStore
             if (_inputs.TryGetValue(occurrenceId, out var existing)) return existing;
             Save("inputs", occurrenceId, input);
             _inputs.Add(occurrenceId, input);
-            return input;
+        }
+        StartRunVersions(input);
+        return input;
+    }
+
+    /// <summary>
+    /// AGT-4975: an engine decision call starts when its grounds freeze. Its version set holds
+    /// the team, model route and platform known then; the receipt adds the call it made.
+    /// </summary>
+    private void StartRunVersions(DecisionShadowInputV1 input)
+    {
+        if (_decisions?.Capture is not { } capture) return;
+        var route = input.Grounds.ModelRoute;
+        var at = _time.GetUtcNow().UtcDateTime;
+        try
+        {
+            _decisions.StartRun(StudioRunIds.Engine(input.Grounds.OccurrenceId), capture.Run(input.Grounds.Scope.ProjectId,
+                null, route.Cli, route.Model, route.ThinkingLevel, at), at);
+        }
+        catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException)
+        {
+            AgentStudio.Shared.SilentCatch.Warn(ex, "Engine decision run versions could not be stored.");
         }
     }
 
@@ -77,8 +103,9 @@ public sealed class OrchestratorDecisionStore
             input = input with { AdmittedAt = now };
             Save("inputs", occurrenceId, input);
             _inputs.Add(occurrenceId, input);
-            return new(input, null);
         }
+        StartRunVersions(input);
+        return new(input, null);
     }
 
     public DecisionShadowInputV1? GetInputs(string occurrenceId)
@@ -348,7 +375,7 @@ public sealed class OrchestratorDecisionStore
             if (receipt.ReceiptId != MonolithTransitionAdapter.DecisionReceiptPolicyReceiptId(receipt.OccurrenceId, expected)
                 || receipt.EvidenceRef != MonolithTransitionAdapter.DecisionReceiptPolicyEvidenceRef(receipt.ReceiptId))
                 throw new InvalidOperationException("decision-receipt-identity-mismatch");
-            Save("receipts", receipt.ReceiptId, receipt);
+            receipt = SaveReceipt(receipt);
             _receipts.Add(receipt.OccurrenceId, receipt);
             // A receipt written after an expired wait closes the occurrence; an
             // unclaimed or still running job must not spend a later call.
@@ -360,6 +387,54 @@ public sealed class OrchestratorDecisionStore
             }
             return receipt;
         }
+    }
+
+    internal string? OpenModelDecision(DecisionShadowInputV1 input) =>
+        _decisions?.Open(StudioDecisionWriter.Source("orchestrator-receipt", input.Grounds.OccurrenceId),
+            input.Grounds.Scope.ProjectId, $"Orchestrator decision for {input.Grounds.Trigger.Profile}",
+            input.Grounds.Trigger.ObservedAt, input.Grounds.Scope.TaskId,
+            options: input.Grounds.Alternatives.DistinctBy(option => option.Action)
+                .Select(option => new StudioDecisionOption(option.Action, option.Action, option.Target)).ToArray());
+
+    private OrchestratorDecisionReceiptV1 SaveReceipt(OrchestratorDecisionReceiptV1 receipt)
+    {
+        if (_decisions is null)
+        {
+            Save("receipts", receipt.ReceiptId, receipt);
+            return receipt;
+        }
+
+        var facts = new StudioDecisionReceiptEvidence(receipt.GroundsDigest, receipt.Grounds.Facts, receipt.Call,
+            OtherBilledCallsLocked(receipt));
+        var choice = receipt.Chosen.FirstOrDefault()?.Action ?? receipt.DeterministicAction;
+        var step = StudioDecisionWriter.Step("orchestrator-receipt", receipt.EndedAt, choice,
+            receipt.Reasoning ?? receipt.DeterministicReason, receipt.Call.Model ?? "Orchestrator Engine",
+            "engine", shadow: receipt.Mode == DecisionReceiptPolicy.ShadowMode) with { OrchestratorEvidence = facts };
+        var sources = receipt.Grounds.Facts.Select(fact => StudioDecisionSource.Capture(
+                fact.Source.Kind, fact.Id, fact, fact.Source.Digest, receipt.Scope.ProjectId, fact.Source.Ref))
+            .Concat(receipt.Grounds.PriorDecisions.Select(prior =>
+                StudioDecisionSource.Capture("decision", prior.ReceiptId, prior))).ToArray();
+        var citations = receipt.Citations ?? receipt.Grounds.Facts.Where(fact => receipt.CitedFacts.Contains(fact.Id))
+            .Select(fact => new DecisionCitationV1(fact.Id, DecisionCitationV1.Cited, fact.Value)).ToArray();
+        var run = StudioRunIds.Engine(receipt.OccurrenceId);
+        _decisions.AddRunVersions(run, StudioVersionIdentity.Union(
+            receipt.PromptVersion is { Length: > 0 } prompt ? [StudioVersionIdentity.Prompt("orchestrator-decision", prompt)] : null,
+            receipt.Call.Model is { Length: > 0 } model
+                ? [StudioVersionIdentity.Model(receipt.Call.Provider, model, receipt.Call.ThinkingLevel)] : null));
+        step = step with { Deciders = [step.Deciders[0].WithSources(sources, citations).WithRun(run) with
+        { Model = receipt.Call.Model, ThinkingLevel = receipt.Call.ThinkingLevel }] };
+        var options = receipt.Offered.DistinctBy(option => option.Action)
+            .Select(option => new StudioDecisionOption(option.Action, option.Action, option.Target)).ToArray();
+        _decisions.Create(StudioDecisionWriter.Source("orchestrator-receipt", receipt.OccurrenceId),
+            receipt.Scope.ProjectId, $"Orchestrator decision for {receipt.Trigger.Profile}", options,
+            new StudioDecisionPlaces { CardKeys = receipt.Scope.TaskId is { } card ? [card] : [] }, step,
+            id =>
+            {
+                receipt = receipt with { DecisionId = id };
+                Save("receipts", receipt.ReceiptId, receipt);
+                return true;
+            }, operation: "receipt");
+        return receipt;
     }
 
     public (OrchestratorDecisionReceiptV1 Receipt, bool Created,
@@ -382,6 +457,23 @@ public sealed class OrchestratorDecisionStore
     public OrchestratorDecisionReceiptV1? ReceiptForOccurrence(string occurrenceId)
     {
         lock (_gate) return _receipts.GetValueOrDefault(occurrenceId);
+    }
+
+    /// <summary>
+    /// AGT-4979: the prompt and route of the job the receipt's call ran, for a comparison run that
+    /// replays it. Only a job with the receipt's grounds digest counts, so the stored input is the one
+    /// the receipt decided on.
+    /// </summary>
+    internal (string Prompt, string Cli, string Model, string? ThinkingLevel)? CallPrompt(OrchestratorDecisionReceiptV1 receipt)
+    {
+        lock (_gate)
+        {
+            var jobs = _jobs.Values.Where(job => job.Dto.OccurrenceId == receipt.OccurrenceId
+                && job.GroundsDigest == receipt.GroundsDigest && job.Prompt.Length > 0).ToArray();
+            var job = receipt.Call.JobId is { } id ? jobs.FirstOrDefault(job => job.Dto.JobId == id)
+                : jobs.OrderByDescending(job => job.Dto.Attempt).FirstOrDefault();
+            return job is null ? null : (job.Prompt, job.Dto.Cli, job.Dto.Model, job.Dto.ThinkingLevel);
+        }
     }
 
     public DecisionOperatorIntentV1? GetOperatorIntent(string receiptId)
@@ -576,7 +668,7 @@ public sealed class OrchestratorDecisionStore
             prices.Count(price => price.Status != DecisionPriceStatuses.Priced)
                 + (receipt.Call.Price.Status == DecisionPriceStatuses.NoUsage && receipt.Call.Tokens.Total > 0 ? 1 : 0)
                 + lateCalls.Count(call => call.Price.Status == DecisionPriceStatuses.NoUsage && call.Tokens.Total > 0),
-            receipt.Scope.HostId, receipt.Scope.WorkspaceId);
+            receipt.Scope.HostId, receipt.Scope.WorkspaceId) { DecisionId = receipt.DecisionId };
     }
 
     public OrchestratorDecisionSpendSummary SpendSummary(string? taskId, string? projectId,

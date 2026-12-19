@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
-import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
+import { GraphPreviewDirective } from '../../features/focus-graph/references/graph-preview/graph-preview';
 import { laneName } from '../../models/lane-presentation';
 import { DossierAnchorRequestService } from '../../services/dossier-anchor-request.service';
 import { dossierItemAnchor, type DossierItemTarget } from '../../services/dossier-item-reference.util';
@@ -11,11 +11,13 @@ const DECISION_STATUS: Record<string, string> = {
   decided: 'Decided',
   superseded: 'Superseded',
   open: 'Open',
+  assumed: 'Assumed',
 };
 const CHOSEN_BY: Record<string, string> = {
   operator: 'chosen by the operator',
   document: 'recorded in the Dossier',
   recommendation: 'recommended',
+  implementation: 'built by a linked card',
 };
 
 /**
@@ -27,7 +29,7 @@ const CHOSEN_BY: Record<string, string> = {
 @Component({
   selector: 'app-dossier-item-link',
   standalone: true,
-  imports: [AppTooltipDirective],
+  imports: [GraphPreviewDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './dossier-item-link.html',
   styleUrl: './dossier-item-link.scss',
@@ -77,8 +79,8 @@ export class DossierItemLinkComponent {
     const card = this.card();
     if (target.kind === 'slice') {
       return card
-        ? `Open card ${card.key} for slice ${target.token}: ${target.slice.title}`
-        : `Open slice ${target.token} in Dossier ${this.dossierName()}`;
+        ? `Open card ${card.key} for planned card ${target.token}: ${target.slice.title}`
+        : `Open planned card ${target.token} in Dossier ${this.dossierName()}`;
     }
     if (target.kind === 'decision') return `Open decision ${target.token} in Dossier ${this.dossierName()}`;
     return `Open Dossier ${this.dossierName()}: ${target.dossier.title}`;
@@ -89,8 +91,8 @@ export class DossierItemLinkComponent {
     if (target.kind === 'slice') {
       const card = this.card();
       return [
-        `Slice ${target.slice.id}: ${target.slice.title}`,
-        card ? `Card ${card.key}: ${card.title}` : 'No card yet; opens the slice in the Dossier.',
+        `Planned card ${target.slice.id}: ${target.slice.title}`,
+        card ? `Card ${card.key}: ${card.title}` : 'Opens the planned card in the Dossier.',
         card ? `Lane: ${laneName(card.state)}` : null,
         dossier,
       ].filter(Boolean).join('\n');
@@ -100,13 +102,21 @@ export class DossierItemLinkComponent {
       return [
         `Decision ${decision.label}`,
         decision.chosenOption
-          ? `Chosen: ${decision.chosenOption}${decision.chosenBy ? ` (${CHOSEN_BY[decision.chosenBy] ?? decision.chosenBy})` : ''}`
+          ? `${decision.status === 'assumed' ? 'Built' : 'Chosen'}: ${decision.chosenOption}${decision.chosenBy ? ` (${CHOSEN_BY[decision.chosenBy] ?? decision.chosenBy})` : ''}`
           : 'No option chosen yet',
         `Status: ${DECISION_STATUS[decision.status] ?? decision.status}`,
         dossier,
       ].join('\n');
     }
     return dossier;
+  });
+
+  readonly preview = computed(() => {
+    const item = this.target();
+    const id = item.dossier.id;
+    const focus = item.kind === 'slice' ? `planned:${id}:${item.slice.index}`
+      : item.kind === 'decision' ? `decision:${id}:${item.decision.code}` : `document:${id}`;
+    return { project: item.projectName, focus, title: item.token, detail: this.tooltip() };
   });
 
   open(event: MouseEvent): void {

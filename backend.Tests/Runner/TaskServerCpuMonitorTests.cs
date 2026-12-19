@@ -2,7 +2,7 @@ using System.Text.Json;
 using AgentStudio.Git;
 using AgentStudio.Management;
 using AgentStudio.Pipeline;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Runner;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;

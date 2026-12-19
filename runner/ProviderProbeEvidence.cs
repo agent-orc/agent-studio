@@ -69,6 +69,10 @@ public static partial class ProviderProbeClassifier
         if (result.ExitCode == 0)
             return new(ProviderProbeOutcome.Healthy, "Real provider request succeeded.");
 
+        if (request.Provider == "claude"
+            && ProviderAccessClassifier.IsClaudeSignInExpired(result.ExitCode, result.StdOut, result.StdErr))
+            return new(ProviderProbeOutcome.CredentialInvalid, ProviderAccessClassifier.ClaudeSignInExpiredDetail);
+
         var output = $"{result.StdOut}\n{result.StdErr}";
         if (NetworkRegex().IsMatch(output))
             return new(ProviderProbeOutcome.NetworkFailure, "Provider request failed before a trustworthy authentication response.");

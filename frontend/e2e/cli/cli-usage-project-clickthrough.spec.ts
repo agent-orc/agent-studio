@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { selectWorkspaceSettingsSection } from '../helpers/studio-nav';
 import * as fs from 'fs';
 import * as path from 'path';
 import { api } from '../helpers/api';
@@ -101,8 +102,8 @@ async function stubAggregate(page: import('@playwright/test').Page, project: str
  *  usage-detail displays out of "Usage caps" into the single "Token usage"
  *  section, so the by-project rows now live there. */
 async function openUsageDetail(page: import('@playwright/test').Page) {
-  await page.getByTestId('studio-titlebar-settings').click();
-  await page.getByTestId('workspace-settings-rail-tokens').click();
+  await page.getByTestId('studio-nav-settings').click();
+  await selectWorkspaceSettingsSection(page, 'guardrails', 'tokens');
   await expect(page.getByTestId('token-usage-section')).toBeVisible();
   await expect(page.getByTestId('cli-usage-detail')).toBeVisible();
 }
@@ -125,7 +126,7 @@ test('clicking a project usage row opens that project Settings rail', async ({ p
   await row.click();
 
   // The project settings panel opens from the workspace token usage view.
-  await expect(page.getByTestId('workspace-settings-overlay')).not.toBeVisible();
+  await expect(page.getByTestId('workspace-settings-inline')).not.toBeVisible();
   await expect(page.getByTestId('project-shell-panel-settings')).toBeVisible({ timeout: 10_000 });
   await expect(page.getByTestId('project-settings-panel')).toBeVisible();
 

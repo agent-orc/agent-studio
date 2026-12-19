@@ -2,8 +2,10 @@
 
 ## Install from this checkout
 
-This is the recommended installation until the first GitHub Release is
-published (see [the setup guide](./README.md#choose-your-path)).
+The root `docker-compose.yml` runs the distributed one-box target. This is
+the recommended one-box installation until the first GitHub Release is
+published (see [the setup guide](./README.md#choose-your-path)). For production
+Studio placement, see the [runtime inventory](../runtime-inventory.md).
 
 Prerequisites:
 

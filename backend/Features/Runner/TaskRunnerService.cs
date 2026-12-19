@@ -1,4 +1,6 @@
+using AgentStudio.TaskServer.Contracts;
 using System.Collections.Concurrent;
+using AgentStudio.Pipeline;
 using AgentStudio.Prompts;
 
 namespace AgentStudio.Runner;
@@ -24,12 +26,14 @@ public class TaskRunnerService : BackgroundService
     private readonly OverlapDispatchGuard? _overlapGuard;
     private readonly TaskListGitProjectionCache? _dependencyGitProjection;
     private readonly TaskStateMachine _states;
+    private readonly IntegrationConflictOwnership? _conflictOwnership;
     private readonly TaskMutationService _mutations;
     private readonly TaskSessionLog _sessions;
     private readonly CliRouter _router;
     private readonly ContextUsageParser _contextUsageParser;
     private readonly SummaryGenerationService _summaryService;
     private readonly RemoteResultFinalizationService? _resultFinalization;
+    private readonly AgentStudio.DecisionRecords.StudioDecisionStore? _versions;
     private readonly RuntimePromptService _prompts;
     private readonly TaskTransitionService _transitions;
     private readonly ProjectSettingsService _projectSettings;
@@ -58,9 +62,9 @@ public class TaskRunnerService : BackgroundService
     private readonly IntegrationLeaseService? _integrationLeases;
     private readonly TimelineLog? _timeline;
     private readonly AgentStudio.Pipeline.PipelineExecutionLog? _pipelineLog;
-    private readonly AgentStudio.Pipeline.ModelQualificationService? _modelQualification;
-    private readonly AgentStudio.Pipeline.ModelMigrationCatalogRegistry? _modelMigrationCatalog;
-    private readonly AgentStudio.Pipeline.IntegrationPushQueue? _integrationPushQueue;
+    private readonly AgentStudio.ModelRouting.ModelQualificationService? _modelQualification;
+    private readonly AgentStudio.ModelRouting.ModelMigrationCatalogRegistry? _modelMigrationCatalog;
+    private readonly AgentStudio.Integration.IntegrationPushQueue? _integrationPushQueue;
     private readonly PromptEnrichmentService? _promptEnrichment;
     private readonly DossierMaintenanceService? _dossierMaintenance;
     private readonly IVisualQaService? _visualQa;
@@ -105,8 +109,8 @@ public class TaskRunnerService : BackgroundService
     private readonly AgentStudio.Clients.ClientIdentityStore? _clients;
     private readonly StartupExecutionAdmission? _executionAdmission;
     private readonly RemoteDispatchRejectionStore? _dispatchRejections;
-    private readonly AgentStudio.Pipeline.FailureInterventionService? _failureInterventions;
-    private readonly AgentStudio.Registry.IProjectUrlPortInspector? _projectUrlPortInspector;
+    private readonly AgentStudio.Gates.FailureInterventionService? _failureInterventions;
+    private readonly AgentStudio.ProjectPreview.IProjectUrlPortInspector? _projectUrlPortInspector;
     private readonly ILocalCodingAdmissionPolicy? _localCodingAdmission;
     private readonly ConcurrentDictionary<string, ProjectRunner> _runners = new();
 
@@ -167,9 +171,9 @@ public class TaskRunnerService : BackgroundService
         RunnerIdentity? runnerIdentity = null,
         CliQuotaFallbackService? quotaFallback = null,
         ILoadThrottleGate? loadThrottle = null,
-        AgentStudio.Pipeline.ModelQualificationService? modelQualification = null,
-        AgentStudio.Pipeline.ModelMigrationCatalogRegistry? modelMigrationCatalog = null,
-        AgentStudio.Pipeline.IntegrationPushQueue? integrationPushQueue = null,
+        AgentStudio.ModelRouting.ModelQualificationService? modelQualification = null,
+        AgentStudio.ModelRouting.ModelMigrationCatalogRegistry? modelMigrationCatalog = null,
+        AgentStudio.Integration.IntegrationPushQueue? integrationPushQueue = null,
         AgentStudio.Clients.ClientIdentityStore? clients = null,
         CliQuotaWaitPolicyService? quotaWaitPolicy = null,
         PromptEnrichmentService? promptEnrichment = null,
@@ -178,8 +182,8 @@ public class TaskRunnerService : BackgroundService
         StartupExecutionAdmission? executionAdmission = null,
         ProviderLimitRegistry? providerLimits = null,
         QuotaAdmissionService? quotaAdmission = null,
-        AgentStudio.Pipeline.FailureInterventionService? failureInterventions = null,
-        AgentStudio.Registry.IProjectUrlPortInspector? projectUrlPortInspector = null,
+        AgentStudio.Gates.FailureInterventionService? failureInterventions = null,
+        AgentStudio.ProjectPreview.IProjectUrlPortInspector? projectUrlPortInspector = null,
         RemoteDispatchRejectionStore? dispatchRejections = null,
         ILocalCodingAdmissionPolicy? localCodingAdmission = null,
         AttemptAuthorityService? attemptAuthority = null,
@@ -191,14 +195,18 @@ public class TaskRunnerService : BackgroundService
         TaskIntegrationStatusService? dependencyIntegration = null,
         TaskListGitProjectionCache? dependencyGitProjection = null,
         OverlapDispatchGuard? overlapGuard = null,
-        RemoteResultFinalizationService? resultFinalization = null)
+        RemoteResultFinalizationService? resultFinalization = null,
+        IntegrationConflictOwnership? conflictOwnership = null,
+        AgentStudio.DecisionRecords.StudioDecisionStore? versions = null)
     {
+        _versions = versions;
         _config = config;
         _logger = logger;
         _scanner = scanner;
         _dependencyIntegration = dependencyIntegration;
         _dependencyGitProjection = dependencyGitProjection;
         _overlapGuard = overlapGuard;
+        _conflictOwnership = conflictOwnership;
         _states = states;
         _mutations = mutations;
         _sessions = sessions;
@@ -349,7 +357,7 @@ public class TaskRunnerService : BackgroundService
         => ResolveRunnerBadge(AgentStudio.Shared.TaskIdentity.AuthorityKey(job));
 
     /// <inheritdoc cref="ResolveRunnerBadge(AgentStudio.Shared.TaskInfo)"/>
-    public AgentStudio.Shared.TaskRunnerInfo? ResolveRunnerBadge(AgentStudio.Tasks.TaskCoreRecord core)
+    public AgentStudio.Shared.TaskRunnerInfo? ResolveRunnerBadge(AgentStudio.Shared.TaskCoreRecord core)
         => ResolveRunnerBadge(AgentStudio.Shared.TaskIdentity.AuthorityKey(core));
 
     private AgentStudio.Shared.TaskRunnerInfo? ResolveRunnerBadge(string authorityKey)
@@ -385,7 +393,7 @@ public class TaskRunnerService : BackgroundService
     /// so the lokal-vs-remote decision is unit-testable without the runner's DI graph.
     /// </summary>
     public static AgentStudio.Shared.TaskRunnerInfo? ProjectRunnerBadge(
-        AgentStudio.Shared.RunLeaseInfoDto? lease, string? localRunnerId)
+        AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseInfoDto? lease, string? localRunnerId)
     {
         if (lease is null) return null;
         var isRemote = string.IsNullOrWhiteSpace(localRunnerId)
@@ -467,6 +475,7 @@ public class TaskRunnerService : BackgroundService
                 dependencyGitProjection: _dependencyGitProjection,
                 overlapGuard: _overlapGuard,
                 resultFinalization: _resultFinalization,
+                versions: _versions,
                 failureInterventions: _failureInterventions,
                 projectUrls: registryProject?.Urls,
                 projectUrlPortInspector: _projectUrlPortInspector,
@@ -786,7 +795,7 @@ public class TaskRunnerService : BackgroundService
     /// continuation they asked for instead of a 400 - at the cost of conversation
     /// memory that wasn't already on disk.
     /// </summary>
-    public async Task<ContinueJobResponse> ContinueJobAsync(string jobId, string followupPrompt, string? watchPath = null, string? modelOverride = null, string? cliTypeOverride = null, string? thinkingLevelOverride = null, string? mode = null, string? modeOverride = null, string? author = null, CancellationToken ct = default, string? reason = null, string? triggeredBy = null, string? baseRef = null, string? operationId = null)
+    public async Task<ContinueJobResponse> ContinueJobAsync(string jobId, string followupPrompt, string? watchPath = null, string? modelOverride = null, string? cliTypeOverride = null, string? thinkingLevelOverride = null, string? mode = null, string? modeOverride = null, string? author = null, CancellationToken ct = default, string? reason = null, string? triggeredBy = null, string? baseRef = null, string? operationId = null, string? decisionId = null)
     {
         _executionAdmission?.Demand(ExecutionAdmissionPath.Continue);
         var info = _scanner.FindJob(jobId, watchPath);
@@ -820,7 +829,7 @@ public class TaskRunnerService : BackgroundService
 
         // AGT-3483: the run base is decided before the first write, so a ref the
         // card does not own leaves the card exactly as it was.
-        var (fixRoundBase, roundBase, liveRun) = DecideContinueBase(info, admission, baseRef);
+        var (fixRoundBase, roundBase, liveRun, replacedBase) = DecideContinueBase(info, admission, baseRef);
         if (roundBase.Action == ContinueRoundBaseAction.RejectUnknownRef)
             throw new TaskOperationException(roundBase.Message!, 400, roundBase.Code);
         if (roundBase.Action == ContinueRoundBaseAction.RejectNotClaimed)
@@ -852,6 +861,7 @@ public class TaskRunnerService : BackgroundService
             followupPrompt = followupPrompt.TrimEnd() + "\n\n" + ReviewFixRoundBase.PromptSentence(true);
 
         followupPrompt = DeliveryFailureEvidence.Append(info.FolderPath, followupPrompt);
+        var roundId = decisionId is null ? null : operationId ?? Guid.NewGuid().ToString("N");
         var queuedForPickup = admission.Action == FollowUpAdmissionAction.Queue;
         await RecordUserFollowUpAsync(info, jobId, followupPrompt, normalizedMode, watchPath,
             appendToBrief: !(queuedForPickup && liveRun), ct);
@@ -869,13 +879,14 @@ public class TaskRunnerService : BackgroundService
         {
             if (fixRoundBase is not null)
                 return QueueFixRoundFollowUp(info, jobId, watchPath, normalizedMode, followupPrompt, admission,
-                    author, triggerMetadata, fixRoundBase, operationId);
+                    author, triggerMetadata, fixRoundBase, operationId, decisionId, roundId);
             if (roundBase is { Action: ContinueRoundBaseAction.Use, Base: { } chosen })
                 return QueueFollowUpWithBase(info, jobId, watchPath, normalizedMode, followupPrompt, admission,
                     author, triggerMetadata, chosen, roundBase.Source!,
                     folder => ContinueRoundBasePolicy.RecordOnTimeline(_timeline, folder, chosen,
-                        roundBase.Source!, normalizedMode, author, _time.GetUtcNow().UtcDateTime), operationId);
-            var queued = QueueFollowUp(info, jobId, watchPath, normalizedMode, followupPrompt, admission, author, triggerMetadata, operationId);
+                        roundBase.Source!, normalizedMode, author, _time.GetUtcNow().UtcDateTime), operationId, replacedBase, decisionId, roundId);
+            var queued = QueueFollowUp(info, jobId, watchPath, normalizedMode, followupPrompt, admission, author,
+                triggerMetadata, operationId, decisionId: decisionId, roundId: roundId);
             return roundBase is { Action: ContinueRoundBaseAction.Keep, Base: { } kept }
                 ? queued with { Base = BaseInfo(kept, roundBase.Source!) }
                 : queued;
@@ -885,14 +896,43 @@ public class TaskRunnerService : BackgroundService
         if (!cli.IsAvailable()) throw new TaskOperationException($"{cli.CliType} CLI is not installed or not on PATH", 400);
 
         var startedFrom = info.State;
+        if (decisionId is not null && roundId is not null &&
+            !_mutations.RecordDecisionRound(info.FolderPath, decisionId, roundId, roundId, author))
+            throw new TaskOperationException("Could not save the continue round's decision link.", 500);
+        using var attribution = roundId is null ? null : ModelInvocationPublisher.Attribute(new(
+            TaskModes.IsReadOnly(info.Mode) ? "research" : "coding", null, info.ProjectName, info.Id, roundId));
         var outcome = await runner.ContinueJobAsync(
             jobId,
             followupPrompt,
             normalizedMode,
             ct,
             triggerMetadata);
-        var response = ShapeOutcome(outcome, info, jobId, watchPath, normalizedMode, followupPrompt, author, triggerMetadata);
+        var response = ShapeOutcome(outcome, info, jobId, watchPath, normalizedMode, followupPrompt, author,
+            triggerMetadata, decisionId, roundId);
         return await ConfirmStartedRunAsync(response, info, jobId, watchPath, startedFrom, ct);
+    }
+
+    internal ContinueJobResponse QueueAcceptanceRound(TaskInfo info, string prompt, string actor, string decisionId)
+    {
+        _executionAdmission?.Demand(ExecutionAdmissionPath.Continue);
+        var decision = FollowUpAdmissionPolicy.Decide(BuildFollowUpAdmissionFacts(info));
+        var existingBase = ContinuationBaseStore.Read(info.FolderPath);
+        var (fixRound, round, live, _) = DecideContinueBase(info, decision, baseRef: null);
+        if (live || decision.Action != FollowUpAdmissionAction.Queue || info.State != TaskStates.HumanReview
+            || round.Action is ContinueRoundBaseAction.RejectUnknownRef or ContinueRoundBaseAction.RejectNotClaimed)
+            throw new TaskOperationException("The acceptance round must wait for the attempt to settle.", 409);
+
+        var chosen = fixRound ?? round.Base;
+        var trigger = new RunTriggerMetadata(RunTriggers.OperatorContinue, actor,
+            "The acceptance verdicts require another round.", RunTriggerMetadata.PromptPreview(prompt));
+        return QueueFollowUp(info, info.Id, info.WatchPath, ContinueModes.Extend, prompt, decision, actor,
+            trigger, operationId: decisionId, decisionId: decisionId, roundId: decisionId, queueActor: actor,
+            beforePromote: () =>
+            {
+                if (chosen is not null && !ContinuationBaseStore.TrySaveWhen(info.FolderPath, existingBase,
+                    chosen, () => Directory.Exists(info.FolderPath)))
+                    throw new TaskOperationException("The acceptance continuation base changed before queueing.", 409);
+            });
     }
 
     internal ContinueJobResponse QueueSettledDiagnostic(TaskInfo info, string prompt, string? resultRef, string operationId)
@@ -900,7 +940,7 @@ public class TaskRunnerService : BackgroundService
         _executionAdmission?.Demand(ExecutionAdmissionPath.Continue);
         var decision = FollowUpAdmissionPolicy.Decide(BuildFollowUpAdmissionFacts(info));
         var existingBase = ContinuationBaseStore.Read(info.FolderPath);
-        var (fixRound, round, live) = DecideContinueBase(info, decision, resultRef);
+        var (fixRound, round, live, _) = DecideContinueBase(info, decision, resultRef);
         if (live || decision.Action != FollowUpAdmissionAction.Queue || info.State == TaskStates.Progress)
             throw new TaskOperationException("The diagnostic must wait for the attempt to settle.", 409);
         if (existingBase?.RecoveryOperation != operationId &&
@@ -985,7 +1025,7 @@ public class TaskRunnerService : BackgroundService
         string mode,
         string prompt,
         string? author = null,
-        RunTriggerMetadata? triggerMetadata = null)
+        RunTriggerMetadata? triggerMetadata = null, string? decisionId = null, string? roundId = null)
     {
         if (outcome.Execution != null)
         {
@@ -1006,7 +1046,7 @@ public class TaskRunnerService : BackgroundService
                 activeJobId: rej.BusyJobId,
                 watchPath: watchPath,
                 author: author,
-                triggerMetadata: triggerMetadata);
+                triggerMetadata: triggerMetadata, decisionId: decisionId, intentId: roundId);
             if (savedIntent is null)
                 throw new TaskOperationException("Could not save the follow-up intent.", 500);
 
@@ -1075,6 +1115,9 @@ public class TaskRunnerService : BackgroundService
             throw new TaskOperationException(rej.Message ?? "Quota cap exceeded", 429);
 
         // CliUnavailable, None, or anything else: 400 with the message.
+        if (rej.Reason == RunRejectReason.SkillContextOverflow)
+            throw new TaskOperationException(rej.Message ?? RunSkillSelection.Overflow, 400, RunSkillSelection.Overflow);
+
         throw new TaskOperationException(rej.Message ?? "Cannot start job", 400);
     }
 
@@ -1123,7 +1166,7 @@ public class TaskRunnerService : BackgroundService
         if (string.IsNullOrWhiteSpace(taskKey)) return null;
         return ReviewFixRoundBase.ForOperatorContinue(
             ReviewFixRoundBase.LatestSettledReview(_attemptAuthority.GetTaskProjection(taskKey)),
-            AgentStudio.Pipeline.ReviewSubjectStore.Read(info.FolderPath),
+            AgentStudio.Review.ReviewSubjectStore.Read(info.FolderPath),
             ContinuationBaseStore.Read(info.FolderPath),
             _time.GetUtcNow().UtcDateTime);
     }
@@ -1135,7 +1178,7 @@ public class TaskRunnerService : BackgroundService
     /// The base only travels through a runner claim, so it applies to a queued
     /// round on a card without a live run.
     /// </summary>
-    private (ContinuationBaseRecord? FixRound, ContinueRoundBaseDecision Round, bool LiveRun) DecideContinueBase(
+    private (ContinuationBaseRecord? FixRound, ContinueRoundBaseDecision Round, bool LiveRun, ContinuationBaseRecord? ReplacedBase) DecideContinueBase(
         TaskInfo info, FollowUpAdmissionDecision admission, string? baseRef)
     {
         var taskKey = info.Key ?? info.TaskKey;
@@ -1151,16 +1194,26 @@ public class TaskRunnerService : BackgroundService
         if (fixRound is not null
             && (string.IsNullOrWhiteSpace(baseRef)
                 || ContinueRoundBasePolicy.NormalizeRef(baseRef) == fixRound.Ref))
-            return (fixRound, new ContinueRoundBaseDecision(ContinueRoundBaseAction.None), liveRun);
+            return (fixRound, new ContinueRoundBaseDecision(ContinueRoundBaseAction.None), liveRun, null);
         var existingBase = ContinuationBaseStore.Read(info.FolderPath);
+        if (startsFromClaim && string.IsNullOrWhiteSpace(baseRef)
+            && existingBase is not null && !ReviewFixRoundBase.IsFixRound(existingBase.Reason)
+            && _conflictOwnership?.ResolutionForContinue(info,
+                _projectSettings.Get(info.ProjectName).IntegrationBranch, existingBase) is { } resolution)
+        {
+            var replacement = resolution with { RetainUntilIntegrated = true, SavedAtUtc = _time.GetUtcNow().UtcDateTime };
+            var useResolution = new ContinueRoundBaseDecision(ContinueRoundBaseAction.Use, replacement,
+                ContinueRoundBaseSources.ConflictResolution);
+            return (null, useResolution, liveRun, existingBase);
+        }
         var decision = ContinueRoundBasePolicy.Decide(
             baseRef,
-            ContinueRoundBasePolicy.Collect(projection, AgentStudio.Pipeline.ReviewSubjectStore.Read(info.FolderPath),
+            ContinueRoundBasePolicy.Collect(projection, AgentStudio.Review.ReviewSubjectStore.Read(info.FolderPath),
                 existingBase),
             existingBase,
             startsFromClaim: startsFromClaim,
             _time.GetUtcNow().UtcDateTime);
-        return (null, decision, liveRun);
+        return (null, decision, liveRun, null);
     }
 
     /// <summary>
@@ -1174,7 +1227,7 @@ public class TaskRunnerService : BackgroundService
     {
         ArgumentNullException.ThrowIfNull(info);
         var admission = FollowUpAdmissionPolicy.Decide(BuildFollowUpAdmissionFacts(info));
-        var (fixRound, round, _) = DecideContinueBase(info, admission, baseRef: null);
+        var (fixRound, round, _, _) = DecideContinueBase(info, admission, baseRef: null);
         if (fixRound is not null) return BaseInfo(fixRound, ContinueRoundBaseSources.ReviewFixRound);
         return round is { Action: ContinueRoundBaseAction.Use or ContinueRoundBaseAction.Keep, Base: { } chosen }
             ? BaseInfo(chosen, round.Source!)
@@ -1198,11 +1251,12 @@ public class TaskRunnerService : BackgroundService
         string? author,
         RunTriggerMetadata? triggerMetadata,
         ContinuationBaseRecord fixRoundBase,
-        string? operationId = null)
+        string? operationId = null, string? decisionId = null, string? roundId = null)
         => QueueFollowUpWithBase(info, jobId, watchPath, mode, prompt, decision, author, triggerMetadata,
             fixRoundBase, ContinueRoundBaseSources.ReviewFixRound,
             folder => ReviewFixRoundBase.RecordOnTimeline(_timeline, folder,
-                fixRoundBase, ReviewFixRoundBase.SourceOperatorContinue, _time.GetUtcNow().UtcDateTime), operationId);
+                fixRoundBase, ReviewFixRoundBase.SourceOperatorContinue, _time.GetUtcNow().UtcDateTime), operationId,
+            decisionId: decisionId, roundId: roundId);
 
     /// <summary>
     /// Queues a round with its base written in the card folder first, so the
@@ -1221,18 +1275,29 @@ public class TaskRunnerService : BackgroundService
         ContinuationBaseRecord continuationBase,
         string source,
         Action<string> recordOnTimeline,
-        string? operationId = null)
+        string? operationId = null,
+        ContinuationBaseRecord? replacedBase = null, string? decisionId = null, string? roundId = null)
     {
-        if (!ContinuationBaseStore.Save(info.FolderPath, continuationBase))
+        var saved = replacedBase is null
+            ? ContinuationBaseStore.Save(info.FolderPath, continuationBase)
+            : ContinuationBaseStore.TrySaveWhen(info.FolderPath, replacedBase, continuationBase,
+                () => Directory.Exists(info.FolderPath));
+        if (!saved)
             throw new TaskOperationException("Could not record the round's continuation base.", 500);
         ContinueJobResponse response;
         try
         {
-            response = QueueFollowUp(info, jobId, watchPath, mode, prompt, decision, author, triggerMetadata, operationId);
+            response = QueueFollowUp(info, jobId, watchPath, mode, prompt, decision, author, triggerMetadata, operationId,
+                decisionId: decisionId, roundId: roundId);
         }
         catch
         {
-            ContinuationBaseStore.Clear((_scanner.FindJob(jobId, watchPath) ?? info).FolderPath);
+            var folder = (_scanner.FindJob(jobId, watchPath) ?? info).FolderPath;
+            if (replacedBase is null)
+                ContinuationBaseStore.Clear(folder);
+            else if (!ContinuationBaseStore.TrySaveWhen(folder, continuationBase, replacedBase,
+                () => Directory.Exists(folder)))
+                _logger.LogWarning("Could not restore the previous continuation base for {JobId} after queueing failed.", jobId);
             throw;
         }
         recordOnTimeline((_scanner.FindJob(jobId, watchPath) ?? info).FolderPath);
@@ -1255,7 +1320,7 @@ public class TaskRunnerService : BackgroundService
         FollowUpAdmissionDecision decision,
         string? author = null,
         RunTriggerMetadata? triggerMetadata = null,
-        string? operationId = null, Action? beforePromote = null)
+        string? operationId = null, Action? beforePromote = null, string? decisionId = null, string? roundId = null, string? queueActor = null)
     {
         var reason = decision.QueueReason ?? FollowUpQueueReasons.LaneNotRunnable;
         var hasPrompt = !string.IsNullOrWhiteSpace(prompt);
@@ -1267,7 +1332,8 @@ public class TaskRunnerService : BackgroundService
                 activeJobId: null,
                 watchPath: watchPath,
                 author: author,
-                triggerMetadata: triggerMetadata, intentId: operationId, protectExisting: beforePromote is not null);
+                triggerMetadata: triggerMetadata, intentId: roundId ?? operationId, protectExisting: beforePromote is not null,
+                decisionId: decisionId);
             if (savedIntent is null)
                 throw new TaskOperationException("Could not save the follow-up intent.", 500);
         }
@@ -1277,7 +1343,7 @@ public class TaskRunnerService : BackgroundService
         var fromState = info.State;
         var position = _states.PromoteToReadyTop(
             jobId, watchPath,
-            expectedSourceState: operationId is null ? null : fromState,
+            cause: queueActor, expectedSourceState: operationId is null ? null : fromState,
             transitionCause: LaneChangeCauses.ForOperatorMove(fromState, TaskStates.Ready),
             transitionDetail: $"follow-up-queued-{reason}", operationId: operationId);
 
@@ -1575,17 +1641,17 @@ public class TaskRunnerService : BackgroundService
             // AGT-2869: a heartbeat that stopped before its own lease ran out is
             // a phantom, not a blip. The pure policy makes that the only place
             // the distinction is decided.
-            var liveness = AgentStudio.Shared.RemoteRunStalenessPolicy.ForLeasedRun(
+            var liveness = AgentStudio.Runner.RemoteRunStalenessPolicy.ForLeasedRun(
                 inspection.State, heartbeat, now);
             var remoteState = liveness switch
             {
-                AgentStudio.Shared.RemoteRunLiveness.Running
+                AgentStudio.Runner.RemoteRunLiveness.Running
                     => AgentStudio.Shared.TaskExecutionStates.RemoteRunning,
-                AgentStudio.Shared.RemoteRunLiveness.Disconnected
+                AgentStudio.Runner.RemoteRunLiveness.Disconnected
                     => AgentStudio.Shared.TaskExecutionStates.RemoteDisconnected,
                 _ => AgentStudio.Shared.TaskExecutionStates.RemoteStale,
             };
-            var stale = liveness != AgentStudio.Shared.RemoteRunLiveness.Running;
+            var stale = liveness != AgentStudio.Runner.RemoteRunLiveness.Running;
             return baseProjection with
             {
                 State = remote
@@ -1602,14 +1668,14 @@ public class TaskRunnerService : BackgroundService
                 ConnectionState = stale ? "disconnected" : "connected",
                 LeaseState = inspection.State,
                 LastRunnerEvent = remote
-                    ? AgentStudio.Shared.RemoteRunStalenessPolicy.DescribeLastRunnerEvent(
+                    ? AgentStudio.Runner.RemoteRunStalenessPolicy.DescribeLastRunnerEvent(
                         liveness, heartbeat, Max(clientLastSeenAt, job.LastActivity))
                     : null,
                 TrustReason = liveness switch
                 {
-                    AgentStudio.Shared.RemoteRunLiveness.Stale
+                    AgentStudio.Runner.RemoteRunLiveness.Stale
                         => "The heartbeat of this run stopped before its fenced lease ran out; no authority is driving it.",
-                    AgentStudio.Shared.RemoteRunLiveness.Disconnected
+                    AgentStudio.Runner.RemoteRunLiveness.Disconnected
                         => "The last fenced run lease owner is retained, but its heartbeat is stale or the lease expired.",
                     _ => job.State == AgentStudio.Shared.TaskStates.Progress
                         ? "The task server currently holds a fenced run lease for this runner and has a recent heartbeat."
@@ -1688,10 +1754,10 @@ public class TaskRunnerService : BackgroundService
                 // waiting for the result to land and the lane to move. Keep the
                 // job-folder verdict an ownerless run gets, but name the owner
                 // and say that the attempt ended instead of blaming a restart.
-                var ended = AgentStudio.Shared.RemoteRunStalenessPolicy.ForOwnerlessRun(freshest, now);
+                var ended = AgentStudio.Runner.RemoteRunStalenessPolicy.ForOwnerlessRun(freshest, now);
                 return baseProjection with
                 {
-                    State = ended == AgentStudio.Shared.RemoteRunLiveness.Running
+                    State = ended == AgentStudio.Runner.RemoteRunLiveness.Running
                         ? AgentStudio.Shared.TaskExecutionStates.RemoteRunning
                         : AgentStudio.Shared.TaskExecutionStates.RemoteStale,
                     ExecutionKind = "remote",
@@ -1704,7 +1770,7 @@ public class TaskRunnerService : BackgroundService
                     ProcessId = lease.Pid > 0 ? lease.Pid : null,
                     ConnectionState = recentActivity ? "connected" : "reconnecting",
                     LeaseState = inspection.State,
-                    LastRunnerEvent = AgentStudio.Shared.RemoteRunStalenessPolicy.DescribeLastRunnerEvent(
+                    LastRunnerEvent = AgentStudio.Runner.RemoteRunStalenessPolicy.DescribeLastRunnerEvent(
                         ended, lease.LastHeartbeatAt, freshest),
                     TrustReason = recentActivity
                         ? "The run attempt ended and released its fenced lease; its result is still arriving in the job folder."
@@ -1725,11 +1791,11 @@ public class TaskRunnerService : BackgroundService
                 // exactly like this, and an operator (or the acceptance rail)
                 // has to be able to tell it from a live run, so silence is
                 // projected as remote-stale with the last runner event named.
-                var ownerless = AgentStudio.Shared.RemoteRunStalenessPolicy.ForOwnerlessRun(
+                var ownerless = AgentStudio.Runner.RemoteRunStalenessPolicy.ForOwnerlessRun(
                     freshest, now);
                 return baseProjection with
                 {
-                    State = ownerless == AgentStudio.Shared.RemoteRunLiveness.Running
+                    State = ownerless == AgentStudio.Runner.RemoteRunLiveness.Running
                         ? AgentStudio.Shared.TaskExecutionStates.RemoteRunning
                         : AgentStudio.Shared.TaskExecutionStates.RemoteStale,
                     ExecutionKind = "remote",
@@ -1739,7 +1805,7 @@ public class TaskRunnerService : BackgroundService
                     LastActivityAt = freshest ?? baseProjection.LastActivityAt,
                     ConnectionState = recentActivity ? "connected" : "reconnecting",
                     LeaseState = "none",
-                    LastRunnerEvent = AgentStudio.Shared.RemoteRunStalenessPolicy.DescribeLastRunnerEvent(
+                    LastRunnerEvent = AgentStudio.Runner.RemoteRunStalenessPolicy.DescribeLastRunnerEvent(
                         ownerless, lastHeartbeatUtc: null, freshest),
                     TrustReason = recentActivity
                         ? "No run lease is held (e.g. after a task-server restart), but the configured remote runner is still replaying fresh activity from the job folder."
@@ -2009,6 +2075,7 @@ public class TaskRunnerService : BackgroundService
             dependencyGitProjection: _dependencyGitProjection,
             overlapGuard: _overlapGuard,
             resultFinalization: _resultFinalization,
+            versions: _versions,
             loadThrottle: _loadThrottle,
             modelMigrationCatalog: _modelMigrationCatalog,
             promptEnrichment: _promptEnrichment,

@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
+import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
 import { mkdirSync } from 'fs';
 import * as path from 'path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
@@ -6,7 +7,7 @@ import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
 /**
  * AGT-3590 (walkthrough AGT-3561, finding F15): at 390 px the studio board
  * squeezed its three containers to about 110 px each and clipped card titles
- * and lane counts. Below tablet width the board now shows one container at a
+ * and lane counts. At tablet width the board shows one container at a
  * time, picked in a switcher that carries every container's card count.
  *
  * Fully mocked (`--mocked` screenshots), both themes.
@@ -15,6 +16,7 @@ import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
 const PROJECT = 'narrow-board';
 const WATCH_PATH = '/fixtures/narrow-board';
 const PHONE = { width: 390, height: 844 };
+const TABLET = { width: 640, height: 844 };
 const DESKTOP = { width: 1440, height: 900 };
 const RESULTS_DIR = process.env.JOB_RESULTS_DIR?.trim()
   ? path.resolve(process.env.JOB_RESULTS_DIR)
@@ -56,6 +58,7 @@ function json(route: Route, body: unknown): Promise<void> {
 async function bootBoard(page: Page, viewport: { width: number; height: number }): Promise<string[]> {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.stack ?? error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   await page.setViewportSize(viewport);
   await page.addInitScript(() => localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
     v: 1, tabs: [{ kind: 'board', projectName: '__all__' }], activeKey: 'board:__all__',
@@ -82,6 +85,14 @@ async function bootBoard(page: Page, viewport: { width: number; height: number }
     json(route, [{ name: PROJECT, path: WATCH_PATH, rootPath: WATCH_PATH, repositoryPath: WATCH_PATH }]));
   await page.route('**/api/environment**', (route) => json(route, { isDev: false, devTools: {} }));
   await page.route('**/api/projects/settings**', (route) => json(route, {}));
+  await page.route(/\/api\/projects\/[^/]+\/milestones(\?|$)/, route => json(route, fixtureMilestoneList([])));
+  await page.route('**/api/workspaces/*/quota/admission', route => json(route, {
+    projects: [], workspace: { status: 'ok', codingAllowed: true, hostingAllowed: true, limited: false },
+  }));
+  await page.route('**/api/v1/management/credential-inventory', route => json(route, { items: [] }));
+  await page.route('**/api/operator/attention', route => json(route, { items: [] }));
+  await page.route('**/api/operator/backups', route => json(route, { state: 'ok', warnings: [], offHost: {} }));
+  await page.route('**/api/workbenches', route => json(route, { items: [], count: 0 }));
   const project = {
     sourceType: 'local', id: 'PROJ-0390', displayName: PROJECT, shortCode: 'NB', workspaceId: 'ws-default',
     color: null, cliDefault: null, modelDefault: null, sortOrder: 0, storageLocation: WATCH_PATH,
@@ -141,16 +152,17 @@ test.describe('Narrow board: one container at a time (AGT-3590)', () => {
   test.beforeAll(() => mkdirSync(RESULTS_DIR, { recursive: true }));
 
   for (const theme of ['light', 'dark'] as const) {
-    test(`390 px shows one container with a counted switcher (${theme})`, async ({ page }) => {
-      const errors = await bootBoard(page, PHONE);
+    test(`640 px shows one container with a counted switcher (${theme})`, async ({ page }) => {
+      const errors = await bootBoard(page, TABLET);
       await setTheme(page, theme);
 
       const switcher = page.getByTestId('board-group-switcher');
       await expect(switcher).toBeVisible();
       const groups = [
-        { id: 'backlog', label: 'Backlog', count: READY.length + BACKLOG.length },
-        { id: 'active', label: 'Active', count: PROGRESS.length },
-        { id: 'decide', label: 'Done & Decide', count: HUMAN_REVIEW.length + COMPLETED.length },
+        { id: 'backlog', label: 'Plan', count: READY.length + BACKLOG.length },
+        { id: 'active', label: 'Run', count: PROGRESS.length },
+        { id: 'decide', label: 'Decide', count: HUMAN_REVIEW.length },
+        { id: 'done', label: 'Done', count: COMPLETED.length },
       ];
 
       for (const group of groups) {
@@ -177,30 +189,58 @@ test.describe('Narrow board: one container at a time (AGT-3590)', () => {
 
         // The switcher keeps every label and count on screen.
         const box = await option.boundingBox();
-        expect(box!.x + box!.width).toBeLessThanOrEqual(PHONE.width);
+        expect(box!.x + box!.width).toBeLessThanOrEqual(TABLET.width);
         expect(await option.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
 
-        await page.screenshot({ path: path.join(RESULTS_DIR, `board-390-${group.id}-${theme}--mocked.png`) });
+        await page.screenshot({ path: path.join(RESULTS_DIR, `board-640-${group.id}-${theme}--mocked.png`) });
       }
       expect(errors, 'no page errors').toEqual([]);
     });
   }
 
-  test('desktop keeps the three containers side by side without the switcher', async ({ page }) => {
+  test('desktop keeps the containers side by side without the switcher', async ({ page }) => {
     const errors = await bootBoard(page, DESKTOP);
     await expect(page.getByTestId('board-group-switcher')).toHaveCount(0);
-    for (const id of ['backlog', 'active', 'decide']) {
+    for (const id of ['backlog', 'active', 'decide', 'done']) {
       await expect(page.getByTestId(`lane-group-${id}`)).toBeVisible();
     }
     // A phone pick does not leave the wide board focused.
-    await page.setViewportSize(PHONE);
+    await page.setViewportSize(TABLET);
     await page.getByTestId('board-group-switch-active').click();
     await expect(page.getByTestId('lane-group-backlog')).toBeHidden();
     await page.setViewportSize(DESKTOP);
     await expect(page.getByTestId('board-group-switcher')).toHaveCount(0);
-    for (const id of ['backlog', 'active', 'decide']) {
+    for (const id of ['backlog', 'active', 'decide', 'done']) {
       await expect(page.getByTestId(`lane-group-${id}`)).toBeVisible();
     }
     expect(errors, 'no page errors').toEqual([]);
   });
+});
+
+test('Taskboard keeps the first card close to the toolbar in both themes', async ({ page }) => {
+  const errors = await bootBoard(page, DESKTOP);
+  // Before UI-3, the same fixture put the first card at y=275, y=271 and y=427.
+  for (const [viewport, before] of [[DESKTOP, 275], [{ width: 1024, height: 900 }, 271], [PHONE, 427]] as const) {
+    const { width } = viewport;
+    await page.setViewportSize(viewport);
+    if (width === PHONE.width) await expect(page.getByTestId('mobile-lane-picker')).toBeVisible();
+    const first = page.getByTestId('task-card').filter({ hasText: READY[0].title });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await expect(first).toBeVisible();
+      const bounds = await first.boundingBox();
+      expect(bounds!.y, `${width} px in ${theme}`).toBeLessThanOrEqual(before - 70);
+      const viewbar = page.getByTestId('studio-viewbar');
+      await expect(viewbar.getByRole('searchbox')).toBeVisible();
+      await expect(viewbar.getByRole('button', { name: 'Board', exact: true })).toBeVisible();
+      await expect(viewbar.getByTestId('studio-board-add-task')).toBeVisible();
+      expect(await viewbar.evaluate(bar => bar.scrollWidth - bar.clientWidth)).toBeLessThanOrEqual(1);
+      console.log(`First task card at ${width} px in ${theme}: y=${bounds!.y}`);
+      await page.screenshot({ path: path.join(RESULTS_DIR, `ui3-after-${width}-${theme}.png`) });
+    }
+  }
+  await expect(page.getByTestId('shared-tag-filters')).toHaveCount(0);
+  await page.getByTestId('studio-board-filters-toggle').click();
+  await expect(page.getByTestId('studio-board-filters').getByTestId('shared-tag-filters')).toBeVisible();
+  expect(errors).toEqual([]);
 });

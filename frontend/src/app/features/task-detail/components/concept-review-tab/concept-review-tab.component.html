@@ -1,0 +1,66 @@
+<section class="concept" data-testid="concept-review-tab" aria-labelledby="concept-review-title">
+  <header class="concept__head">
+    <div class="concept__heading">
+      <h3 class="concept__title" id="concept-review-title">Report and decisions</h3>
+      @if (inReview()) {
+        <app-status-indicator tone="info" label="Waits for your concept review" testId="concept-review-state" [compact]="true" />
+      } @else if (approved()) {
+        <app-status-indicator tone="success" label="Approved" testId="concept-review-state" [compact]="true" />
+      }
+    </div>
+    <p class="concept__summary" data-testid="concept-review-summary">
+      <span><span class="concept__figure">{{ counts().confirmed }} of {{ counts().total }}</span> decisions confirmed</span>
+      <span aria-hidden="true">·</span>
+      <span>Run cost <span class="concept__figure" data-testid="concept-review-cost">{{ runCost() ?? 'not reported' }}</span></span>
+      <span aria-hidden="true">·</span>
+      <span data-testid="concept-review-decider">{{ decider }} confirms</span>
+    </p>
+    @if (job().conceptReview?.question; as question) {
+      <p class="concept__question" data-testid="concept-review-question">{{ question }}</p>
+    }
+  </header>
+
+  @if (error(); as text) {
+    <p class="concept__error" role="alert" data-testid="concept-review-error">{{ text }}</p>
+  }
+
+  @switch (loadState()) {
+    @case ('loading') {
+      <p class="concept__muted">Loading the Dossier of this concept…</p>
+    }
+    @case ('missing') {
+      <p class="concept__muted" data-testid="concept-review-missing">This concept names no workbench the Studio can read yet.</p>
+    }
+    @case ('error') {
+      <p class="concept__error" role="alert">The workbench could not be read. Reload the card to try again.</p>
+    }
+    @default {
+      @if (document(); as delivered) {
+        <app-dossier-report-workspace [projectName]="job().projectName" [document]="delivered" [locked]="locked()"
+          [actor]="decider" [comments]="comments().length" (saved)="confirmed()">
+          <div railFoot class="concept__approve" data-testid="concept-review-approve-bar">
+            @if (approvedCards(); as cards) {
+              <p class="concept__done" data-testid="concept-review-approved">
+                Approved. Implementation cards: {{ cards.length > 0 ? cards.join(', ') : 'none proposed' }}.
+              </p>
+            } @else {
+              <p class="concept__muted">
+                @if (canApprove()) { Every decision is confirmed. Approval creates the implementation cards once and accepts this card. }
+                @else if (!inReview()) { Approval is available while the concept waits in Human review. }
+                @else { Confirm every decision to approve the concept. }
+              </p>
+              <button type="button" class="btn btn--primary concept__approve-action" data-testid="concept-review-approve"
+                      [appPendingButton]="approving()" pendingLabel="Approving…" [disabled]="!canApprove()"
+                      (click)="approve()">Approve and create cards</button>
+            }
+          </div>
+          <app-concept-comment-panel railComments [sections]="sections()" [comments]="comments()"
+            [locked]="!inReview()" [sending]="sending()"
+            (add)="addComment($event)" (remove)="removeComment($event)" (send)="sendComments()" />
+        </app-dossier-report-workspace>
+
+        <app-concept-preview-workbench [projectName]="job().projectName" [document]="delivered" [cardKey]="cardKey()" />
+      }
+    }
+  }
+</section>

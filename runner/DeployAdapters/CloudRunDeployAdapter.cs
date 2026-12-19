@@ -1,60 +1,93 @@
+using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner.DeployAdapters;
 
-/// <summary>Deploys the immutable image to Cloud Run using keyless workload federation.</summary>
-public sealed partial class CloudRunDeployAdapter(IDeploySecretResolver secrets, IDeployCommandRunner commands)
-    : IDeployTargetAdapter
+/// <summary>Uses the file-backed external_account exchange and service account impersonation from the Cloud Run adapter.</summary>
+internal sealed class CloudRunDeployAdapter(DeployTargetTransport transport, TimeProvider clock)
 {
-    public string Kind => "cloud-run";
+    private const string ApiRoot = "https://run.googleapis.com/v2/";
 
-    public async Task DeployAsync(DeployTargetRequest request, CancellationToken ct)
+    internal async Task DeployAsync(FederatedDeployTarget target, string subject, string image, CancellationToken ct)
     {
-        DeployArtifactVerifier.Verify(request);
-        if (request.Step.Step != "start-container")
-            throw new InvalidDataException("Cloud Run target needs a start-container step.");
-        var image = DeployTargetValidation.Image(request.Artifact);
-        var project = DeployTargetValidation.Identifier(request.Target.Project);
-        var region = DeployTargetValidation.Identifier(request.Target.Region);
-        var service = DeployTargetValidation.Identifier(request.Target.CloudService);
-        var poolProject = request.Target.IdentityPoolProjectNumber;
-        if (poolProject is null || !PoolProjectNumber().IsMatch(poolProject))
-            throw new InvalidDataException("Cloud Run needs a workload pool project number.");
-        var pool = DeployTargetValidation.Identifier(request.Target.IdentityPool);
-        var provider = DeployTargetValidation.Identifier(request.Target.IdentityProvider);
-        var account = request.Target.CloudServiceAccount;
-        if (account is null || !ServiceAccount().IsMatch(account))
-            throw new InvalidDataException("Cloud Run needs a valid impersonated service account.");
-        using var temp = new DeployTempDirectory();
-        var subjectToken = await temp.SecretFileAsync("subject.jwt",
-            await secrets.ResolveAsync(request.Target.CredentialSecret, ct), ct);
-        var audience = "//iam.googleapis.com/projects/" + poolProject
-            + "/locations/global/workloadIdentityPools/" + pool + "/providers/" + provider;
-        var credential = JsonSerializer.Serialize(new Dictionary<string, object>
+        var bearer = await ExchangeAsync(target, subject, ct);
+        var service = $"projects/{target.CloudProject}/locations/{target.Region}/services/{target.CloudService}";
+        var serviceUrl = ApiRoot + service;
+        using var read = DeployTargetTransport.Bearer(HttpMethod.Get, serviceUrl, bearer);
+        using var serviceResponse = await transport.JsonAsync(read, ct);
+        var root = serviceResponse.RootElement;
+        var containers = JsonNode.Parse(DeployTargetTransport.Field(
+            DeployTargetTransport.Field(root, "template"), "containers") is { ValueKind: JsonValueKind.Array } array
+            ? array.GetRawText() : "null") as JsonArray;
+        if (containers is null) throw new FederationFailure("federation-response-invalid");
+        var matches = containers.OfType<JsonObject>()
+            .Where(container => target.Container is null || (string?)container["name"] == target.Container).Take(2).ToArray();
+        if (matches is not [var selected])
+            throw new FederationFailure("federation-target-invalid");
+        selected["image"] = image;
+
+        // The etag fences the read-modify-write of the container list.
+        using var update = DeployTargetTransport.Bearer(HttpMethod.Patch, serviceUrl + "?updateMask=template.containers", bearer);
+        update.Content = JsonContent.Create(new
         {
-            ["type"] = "external_account",
-            ["audience"] = audience,
-            ["subject_token_type"] = "urn:ietf:params:oauth:token-type:jwt",
-            ["token_url"] = "https://sts.googleapis.com/v1/token",
-            ["credential_source"] = new { file = subjectToken },
-            ["service_account_impersonation_url"] =
-                "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/"
-                + account + ":generateAccessToken",
+            name = service,
+            etag = DeployTargetTransport.RequireString(root, "etag"),
+            template = new { containers }
         });
-        var credentialFile = await temp.SecretFileAsync("cloud-federation.json", credential, ct);
-        var environment = new Dictionary<string, string> { ["CLOUDSDK_CONFIG"] = temp.Path };
-        await commands.RunAsync("gcloud", ["--quiet", "auth", "login", "--cred-file", credentialFile],
-            environment, ct);
-        await commands.RunAsync("gcloud", ["--quiet", "run", "deploy", service, "--image", image,
-            "--project", project, "--region", region, "--platform", "managed",
-            "--no-allow-unauthenticated"], environment, ct);
+        using var operation = await transport.JsonAsync(update, ct);
+        await WaitForRolloutAsync(operation.RootElement, bearer, ct);
     }
 
-    [GeneratedRegex(@"\A[1-9][0-9]{5,19}\z", RegexOptions.CultureInvariant)]
-    private static partial Regex PoolProjectNumber();
+    private async Task<string> ExchangeAsync(FederatedDeployTarget target, string subject, CancellationToken ct)
+    {
+        // The old external_account configuration used this same assertion type,
+        // credential source, STS audience and impersonation endpoint.
+        using var exchange = WorkloadFederationRequests.Google(target.ProviderResource!, subject);
+        using var externalAccount = await transport.JsonAsync(exchange, ct, exchange: true);
+        var exchanged = DeployTargetTransport.OAuthToken(externalAccount);
+        using var impersonate = DeployTargetTransport.Bearer(HttpMethod.Post,
+            "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/"
+                + Uri.EscapeDataString(target.CloudServiceAccount!) + ":generateAccessToken", exchanged);
+        impersonate.Content = JsonContent.Create(new { scope = new[] { WorkloadFederationRequests.GoogleCloudScope },
+            lifetime = "3600s" });
+        using var serviceAccount = await transport.JsonAsync(impersonate, ct, exchange: true);
+        DeployTargetTransport.RequireExpiration(DeployTargetTransport.ReadString(serviceAccount.RootElement, "expireTime"), clock);
+        return DeployTargetTransport.RequireString(serviceAccount.RootElement, "accessToken");
+    }
 
-    [GeneratedRegex(@"\A[a-z][a-z0-9-]{2,62}@[a-z][a-z0-9-]{2,62}\.iam\.gserviceaccount\.com\z",
-        RegexOptions.CultureInvariant)]
-    private static partial Regex ServiceAccount();
+    private async Task WaitForRolloutAsync(JsonElement initial, string bearer, CancellationToken ct)
+    {
+        if (Done(initial)) return;
+        var name = DeployTargetTransport.RequireString(initial, "name");
+        if (!Regex.IsMatch(name, @"\Aprojects/[a-zA-Z0-9-]+/locations/[a-z0-9-]+/operations/[a-zA-Z0-9_-]+\z"))
+            throw new FederationFailure("federation-response-invalid");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(10), clock);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, ct);
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(2), clock, limit.Token);
+                using var read = DeployTargetTransport.Bearer(HttpMethod.Get, ApiRoot + name, bearer);
+                using var operation = await transport.JsonAsync(read, limit.Token);
+                if (Done(operation.RootElement)) return;
+            }
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            throw new FederationFailure("federation-target-timeout");
+        }
+    }
+
+    private static bool Done(JsonElement operation)
+    {
+        if (DeployTargetTransport.Field(operation, "done").ValueKind != JsonValueKind.True)
+            return false;
+        if (DeployTargetTransport.Field(operation, "error").ValueKind != JsonValueKind.Undefined)
+            throw new FederationFailure("federation-rollout-failed");
+        return true;
+    }
 }

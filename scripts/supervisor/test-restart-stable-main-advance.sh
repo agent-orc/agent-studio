@@ -28,6 +28,7 @@ git -C "$source_checkout" remote add origin "$remote"
 git -C "$source_checkout" push --quiet -u origin main
 git --git-dir="$remote" symbolic-ref HEAD refs/heads/main
 git clone --quiet "$remote" "$stable"
+git -C "$stable" remote set-url origin 'git@old-key.invalid:fixture/obsolete.git'
 
 mkdir -p "$fake_bin" "$workspace"
 printf '%s\n' 0 > "$update_count"
@@ -37,8 +38,10 @@ cat > "$update" <<'EOF'
 set -eu
 count=$(cat "$ATP_TEST_UPDATE_COUNT")
 printf '%s\n' $((count + 1)) > "$ATP_TEST_UPDATE_COUNT"
-git -C "$ATP_STABLE_CHECKOUT" fetch --quiet origin main
-git -C "$ATP_STABLE_CHECKOUT" reset --hard --quiet origin/main
+target=$("$ATP_RELEASE_GIT_SCRIPT" fetch "$ATP_STABLE_CHECKOUT" "$ATP_STABLE_READ_URL" \
+  '+refs/heads/main:refs/remotes/origin/main')
+test "$target" = "$ATP_STABLE_EXPECTED_SHA"
+git -C "$ATP_STABLE_CHECKOUT" merge --ff-only --quiet "$target"
 EOF
 chmod +x "$update"
 
@@ -81,6 +84,7 @@ run_tick() {
     ATP_WORKSPACE="$workspace" \
     ATP_PROJECT=fixture \
     ATP_STABLE_CHECKOUT="$stable" \
+    ATP_STABLE_READ_URL="file://$remote" \
     ATP_STABLE_API=http://stable.invalid \
     ATP_RESTART_TRIGGER=main-advance \
     ATP_UPDATE_SCRIPT="$update" \
@@ -90,7 +94,7 @@ run_tick() {
     ATP_RESUME_MAX_ATTEMPTS=1 \
     ATP_TEST_BUSY_FILE="$busy_file" \
     PATH="$fake_bin:$PATH" \
-    sh "$watcher" 2>&1
+    "$watcher" 2>&1
 }
 
 # No main movement is a clean cron no-op.
@@ -118,5 +122,12 @@ touch "$busy_file"
 output=$(run_tick)
 test "$(cat "$update_count")" = 1
 printf '%s' "$output" | grep -q 'stable has an active job; skipping'
+
+# The following tick retries the pending update once Stable reaches a quiet point.
+rm "$busy_file"
+output=$(run_tick)
+test "$(cat "$update_count")" = 2
+test "$(git -C "$stable" rev-parse HEAD)" = "$(git -C "$source_checkout" rev-parse HEAD)"
+printf '%s\n' "$output" | grep -q 'and stable is idle; calling'
 
 printf '%s\n' 'stable main-advance deploy tests passed'

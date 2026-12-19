@@ -246,6 +246,9 @@ public sealed class FakeStableCheckout : IDisposable
         Run(GitPath, cloneDir, "push", "origin", "main");
     }
 
+    public void DisconnectCheckoutRemote()
+        => Run(GitPath, StableDir, "remote", "set-url", "origin", Path.Combine(Root, "unavailable.git"));
+
     public void AdvanceLocalMain(string message = "test: local divergent update")
     {
         File.WriteAllText(Path.Combine(StableDir, $"local-{Guid.NewGuid():N}.txt"), DateTime.UtcNow.ToString("O"));

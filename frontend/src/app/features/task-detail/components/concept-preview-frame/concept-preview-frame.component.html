@@ -1,0 +1,57 @@
+<div class="frame" data-testid="concept-preview-frame" [class.frame--max]="maximized()"
+     [attr.data-preview-id]="preview().id" [attr.data-frame-label]="label()"
+     [attr.role]="maximized() ? 'dialog' : null" [attr.aria-modal]="maximized() ? 'true' : null"
+     [attr.aria-label]="maximized() ? frameTitle() : null">
+  <div class="frame__bar" role="toolbar" [attr.aria-label]="'Browser bar for ' + preview().title">
+    <button type="button" class="frame__tool" data-testid="concept-preview-reload" aria-label="Reload" title="Reload"
+            (click)="reload()">↻</button>
+    <span class="frame__address" data-testid="concept-preview-address" [title]="address()">
+      @if (label(); as side) { <span class="frame__side">{{ side }}</span> }
+      <span class="frame__address-text">{{ address() }}</span>
+    </span>
+    <app-segmented-control class="frame__viewports" [options]="viewportOptions" [value]="viewport().id"
+                           ariaLabel="Viewport width" (valueChange)="setViewport($event)" />
+    @if (hasSource()) {
+      <button type="button" class="frame__tool frame__tool--text frame__tool--source" data-testid="concept-preview-source"
+              [attr.aria-pressed]="showSource()" aria-label="Show source" title="Show source"
+              (click)="toggleSource()">&lt;/&gt;</button>
+    }
+    <button type="button" class="frame__tool" data-testid="concept-preview-open-tab" aria-label="Open in a new tab"
+            title="Open in a new tab" (click)="openInTab()">↗</button>
+    <button type="button" class="frame__tool" data-testid="concept-preview-maximize"
+            [attr.aria-pressed]="maximized()" [attr.aria-label]="maximized() ? 'Restore (Esc)' : 'Maximize'"
+            [title]="maximized() ? 'Restore (Esc)' : 'Maximize'" (click)="maximize.emit()">{{ maximized() ? '⤡' : '⤢' }}</button>
+  </div>
+
+  <div #stage class="frame__stage" data-testid="concept-preview-stage" [style.height.px]="maximized() ? null : height()">
+    @if (showSource()) {
+      @switch (sourceState()) {
+        @case ('loading') { <p class="frame__note">Loading the source…</p> }
+        @case ('error') { <p class="frame__note frame__note--error" role="alert">The source could not be read.</p> }
+        @default {
+          <pre class="frame__source" data-testid="concept-preview-source-view" tabindex="0"
+               [attr.aria-label]="'Source of ' + preview().title">{{ source() }}</pre>
+        }
+      }
+    } @else {
+      @for (nonce of [reloads()]; track nonce) {
+        <div class="frame__canvas" data-testid="concept-preview-canvas" [class.frame__canvas--fit]="!viewport().width"
+             [style.width.px]="viewport().width ? viewport().width! * scale() : null" [attr.data-scale]="scale()">
+          <div class="frame__scaler" [style.width.px]="viewport().width" [style.height.%]="100 / scale()"
+               [style.transform]="scale() < 1 ? 'scale(' + scale() + ')' : null">
+            @if (preview().kind === 'html') {
+              <iframe #htmlFrame class="frame__iframe" data-testid="concept-preview-iframe" [attr.data-reload]="nonce"
+                      sandbox="allow-scripts" referrerpolicy="no-referrer" [title]="frameTitle()"></iframe>
+            } @else {
+              <iframe class="frame__iframe" data-testid="concept-preview-iframe" [attr.data-reload]="nonce"
+                      sandbox="allow-scripts" referrerpolicy="no-referrer" [title]="frameTitle()" [src]="frameSrc()"></iframe>
+            }
+          </div>
+        </div>
+      }
+    }
+  </div>
+  @if (preview().kind === 'url' && !showSource()) {
+    <p class="frame__note">Sites that refuse to be framed stay blank here; open them in a new tab.</p>
+  }
+</div>

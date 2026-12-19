@@ -36,7 +36,7 @@ internal static class CapacityClaimability
         if (count < available && limits is not null)
         {
             var stop = HostCapacityPolicy.Decide(targets, facts with { ActiveRuns = facts.ActiveRuns + count, LastAdmissionAt = facts.Now });
-            limits.Add(stop.ReasonCode == AgentStudio.Shared.HostAdmissionReasons.RampLimited
+            limits.Add(stop.ReasonCode == AgentStudio.Clients.HostAdmissionReasons.RampLimited
                 ? $"{RunnerRampStrategies.Normalize(targets.RampStrategy)} ramp admits one run every {HostCapacityPolicy.RampInterval(targets.RampStrategy).TotalSeconds:0}s and limits admission to {count} of {available} free slots"
                 : $"{stop.Detail}; admission is limited to {count} of {available} free slots");
         }
@@ -103,6 +103,8 @@ internal static class CapacityClaimability
     {
         var blocks = new List<CapacityBlock>();
         if (task.ParkedBlocker is not null) blocks.Add(new("parked", task.ParkedBlocker.Reason));
+        // AGT-4782: the operator's park reason, as card and queue show it.
+        if (task.OperatorPark is { } park) blocks.Add(new("parked", $"Parked by {park.ParkedBy} at {park.ParkedAt:u}: {park.Reason}"));
         if (forecast.Plan.Outcome is QuotaAdmissionOutcome.Wait or QuotaAdmissionOutcome.Throttle)
             blocks.Add(new("quota", forecast.Plan.Reason));
         if (forecast.Plan.Outcome == QuotaAdmissionOutcome.HostCapabilityMissing)
@@ -114,12 +116,13 @@ internal static class CapacityClaimability
         if (!ProjectExecutionPolicy.AllowsAutomaticPickup(project))
             blocks.Add(new("dispatch-rule", "Automatic pickup is paused or manual"));
         else if (eligible.Length == 0) blocks.Add(new("dispatch-rule", "No fresh coding host at the project execution location"));
-        else if (!references.EvaluateWaitsOn(task, integration, project.IntegrationBranch).Blocked
+        else if (task.OperatorPark is null && !references.EvaluateWaitsOn(task, integration, project.IntegrationBranch).Blocked
             && !eligible.Any(host => ProjectExecutionPolicy.IsLocalExecution(project)
             ? AgentTypes.IsAutoPickupEligible(task.Agent) && !TaskKinds.IsDecision(task.Kind)
                 && !RetiredContainerTask.IsRetired(task) && !TaskSlugs.IsHumanDecisionNeeded(task.Id)
                 && BuildProfileGate.AllowsAutoPickup(project.BuildProfile)
                 && (!project.IntakeEnabled.GetValueOrDefault() || task.Phase == LifecyclePhases.IntakePassed)
+                && !BriefCheckGate.Holds(task)
             : RemoteDispatchEligibility.IsAssignedAndRunnable(task, project, host.Id, host.Name, references, integration)))
             blocks.Add(new("dispatch-rule", "Current pickup eligibility rejects this card"));
         if (dispatch is { Admit: false })

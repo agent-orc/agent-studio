@@ -515,7 +515,9 @@ public sealed partial class RemoteCompletionAttributionSweep
             RemoteCommitAttributionGuard.CardReferencedKeys(task),
             task.Commits,
             parent => _git.IsAncestor(repository, parent, integrationRef),
-            continuationRange);
+            continuationRange,
+            new IntegrationConflictOwnership(_scanner).RepairedSource(task) is { } repairedSource
+                ? repairedSource.Key ?? repairedSource.Id : null);
         if (!attribution.Accepted)
             return (0, RejectedPrefix + (attribution.Warning ?? "attribution rejected"));
 

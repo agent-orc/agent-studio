@@ -1,7 +1,7 @@
 namespace AgentStudio.OrchestrationDecisions;
 
-/// <summary>DS-5 narrow capability authority, independent of persona-team grant storage.</summary>
-public sealed record DispatcherOperationFacts(string Operation, string Persona, bool Shadow,
+/// <summary>DS-5 narrow capability authority, independent of team-member-team grant storage.</summary>
+public sealed record DispatcherOperationFacts(string Operation, string TeamMember, bool Shadow,
     bool CurrentLease, bool StandingGrant, bool Packaging = false, string? EdgeOrigin = null,
     bool SameProject = true, bool UnstartedBacklogOrReady = true, bool Acyclic = true,
     bool AutomatedSource = true, bool SameDossier = true, bool Undo24Hours = true,
@@ -20,7 +20,7 @@ public static class DispatcherAuthorityPolicy
             "dispatch.plan.write" => f.WithinBounds,
             "dispatch.hold" or "dispatch.release" or "dispatch.exclusive.set" => f.WithinBounds || t2,
             "dispatch.dependency.add" => f.SameProject && f.UnstartedBacklogOrReady && f.Acyclic,
-            "dispatch.dependency.remove" => MayRemoveDependency(f.Persona, f.EdgeOrigin, t2),
+            "dispatch.dependency.remove" => MayRemoveDependency(f.TeamMember, f.EdgeOrigin, t2),
             "dispatch.recut.propose" => f.Packaging,
             "dispatch.recut.apply" => f.Packaging && f.SameProject && ((f.UnstartedBacklogOrReady
                 && f.AutomatedSource && f.SameDossier && f.Undo24Hours && f.WithinBounds) || t2),
@@ -29,11 +29,11 @@ public static class DispatcherAuthorityPolicy
     }
 
     /// <summary>A redeemed T2 receipt already passed expiry and use-cap checks at the request boundary.</summary>
-    public static bool MayRemoveDependency(string persona, string? origin, bool redeemedT2)
-        => origin == "dispatch:" + persona || redeemedT2;
+    public static bool MayRemoveDependency(string teamMember, string? origin, bool redeemedT2)
+        => origin == "dispatch:" + teamMember || redeemedT2;
 
-    public static bool MayAcquireLease(string persona, bool Active, bool LiveGrants,
+    public static bool MayAcquireLease(string teamMember, bool Active, bool LiveGrants,
         bool ShadowGatePassed, bool CurrentLeaseExpired, long ExpectedFence, long CurrentFence)
-        => Active && LiveGrants && (persona == "queue-keeper" || ShadowGatePassed)
+        => Active && LiveGrants && (teamMember == "queue-keeper" || ShadowGatePassed)
            && CurrentLeaseExpired && ExpectedFence == CurrentFence;
 }

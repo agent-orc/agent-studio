@@ -16,7 +16,7 @@ public sealed record ProjectTestQuarantine(
     public IReadOnlyList<string> OwnerExemptCardIds { get; init; } = [];
 }
 
-/// <summary>One immutable incident decision with the PersonaLogEntryV1 decision fields.</summary>
+/// <summary>One immutable incident decision with the TeamMemberLogEntryV1 decision fields.</summary>
 public sealed record PostMergeIncidentLogEntry(
     string DecisionId, string Rule, string Revision, string FactsDigest, string Class, double? Confidence,
     IReadOnlyList<string> Actions, IReadOnlyList<string> HeldCards, string LiftCondition, string Reason,

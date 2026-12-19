@@ -118,11 +118,18 @@ Create a job. Body:
 }
 ```
 
+Write `summary` and `promptMarkdown` by the project's card-writing guide:
+`GET /api/projects/{projectName}/card-writing-guide` returns its effective
+`markdown`, `version` and `hash` (see the
+[card-writing guide contract](../../../../docs/system/contracts/card-writing-guide.md)).
+
 `agent` and `cliType` must be supported CLI values (`claude`, `codex`,
 `copilot`, or `gemini`) and should match. Do not use `agent: "human"` as a
 parking mechanism; choose a non-running lane instead.
 
-Returns `200 {"id":"..."}` or `409 "Job already exists or invalid input"`.
+Returns `200 {"id":"...","taskKey":"ASS-123","routing":null}` or `409 "Job already exists or invalid input"`.
+`id` is the folder id; `taskKey` is the stable card key (AGT-4742). An older
+Studio omits `taskKey`; read `GET /api/tasks/{id}?project=<name>` and use `info.key`.
 
 ### `PUT /api/tasks/{jobId}/state?watchPath=...`
 
@@ -271,6 +278,15 @@ appends one `task_released` timeline event attributed to the request's
 
 `404` when the job id / watchPath pair does not resolve.
 
+### `POST /api/tasks/{jobId}/brief-check/run-anyway?watchPath=...` and `.../brief-check/skip`
+
+Owner or operator only. `run-anyway` releases a card whose brief check found
+problems and moves it from Preparation to Ready; `skip` exempts a card from the
+brief check. Body `{ "reason": "..." }` (optional, recorded with the actor).
+`POST /api/projects/{projectName}/brief-check/evaluate` checks a summary and
+brief without a card. See the
+[brief check contract](../../../../docs/system/contracts/brief-check.md).
+
 ### `POST /api/tasks/{jobId}/intake`
 
 Trigger the orchestrator-intake gate for a single job (when configured).
@@ -381,7 +397,7 @@ Event types, the fact each one publishes, and the suggested operations:
 | Type | Published when | Suggested operations |
 |---|---|---|
 | `escalation.opened` | A card enters `5e-escalated` | `card.inspect`, `card.continue`, `card.move` |
-| `human-review.ready` | A card enters `5-human-review` | `card.inspect`, `card.accept`, `card.continue` |
+| `human-review.ready` | A card enters `5-human-review`. On `GET /api/operator/attention` a concept card that waits for its concept review carries `conceptReview: true` and is listed under Concept review (AGT-5018). | `card.inspect`, `card.accept`, `card.continue` |
 | `decision-card.opened` | A decision card is pending | `card.inspect`, `owner.decide` |
 | `backend.stalled` | The watcher opened a stall case of kind `host-offline`, `host-overload`, `memory-pressure`, `deploy-drift`, `claim-refusal`, or `batch-gate-stuck` | `stalls.inspect`, `capacity.read` |
 | `progress.idle-with-ready` | The watcher opened a stall case of kind `idle-capacity` or `fleet-claim-stall` | `stalls.inspect`, `capacity.read` |

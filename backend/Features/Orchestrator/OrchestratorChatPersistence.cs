@@ -459,8 +459,20 @@ public sealed class TaskServerOrchestratorChatPersistence(
                     metadata.QueuedAt, metadata.StartedAt, metadata.FinishedAt,
                     metadata.InputTokens, metadata.CachedInputTokens, metadata.OutputTokens,
                     metadata.ReasoningTokens, metadata.Cost, metadata.Currency,
-                    metadata.PriceCatalogueVersion)
-                : null);
+                    metadata.PriceCatalogueVersion) { Status = metadata.Status }
+                : null)
+        {
+            MemberInstanceId = turn.MemberInstanceId,
+            MemberHandle = turn.MemberHandle,
+            MemberName = turn.MemberName,
+            MemberRole = turn.MemberRole,
+            RecipientReason = turn.RecipientReason,
+            RunId = turn.RunId,
+            Handover = turn.Handover,
+            Decisions = turn.Decisions?.Select(item => new OrchestratorChatDecisionDto(
+                item.Id, item.Mode, item.LeadHandle, item.Question)).ToArray(),
+            Noted = turn.Noted is { } noted ? new(noted.WorkspaceId, noted.InstanceId, noted.NoteIds) : null,
+        };
     }
 
     private static OrchestratorChatTurn FromDto(OrchestratorContextTurnDto turn)
@@ -511,6 +523,16 @@ public sealed class TaskServerOrchestratorChatPersistence(
             Role = turn.Role,
             Text = turn.Body,
             Model = turn.Model,
+            MemberInstanceId = turn.MemberInstanceId,
+            MemberHandle = turn.MemberHandle,
+            MemberName = turn.MemberName,
+            MemberRole = turn.MemberRole,
+            RecipientReason = turn.RecipientReason,
+            RunId = turn.RunId,
+            Handover = turn.Handover,
+            Decisions = turn.Decisions?.Select(item => new ChatDecisionResponse(
+                item.Id, item.Mode, item.LeadHandle, item.Question)).ToArray(),
+            Noted = turn.Noted is { } noted ? new(noted.WorkspaceId, noted.InstanceId, noted.NoteIds) : null,
             TokenUsage = usage,
             Metadata = turn.Metadata is { } metadata
                 ? new ChatTurnMetadata
@@ -529,6 +551,7 @@ public sealed class TaskServerOrchestratorChatPersistence(
                     Cost = metadata.Cost,
                     Currency = metadata.Currency,
                     PriceCatalogueVersion = metadata.PriceCatalogueVersion,
+                    Status = metadata.Status,
                     Capabilities = new ChatTurnMetadataCapabilities(
                         metadata.InputTokens.HasValue, metadata.Cost.HasValue,
                         metadata.ReasoningTokens.HasValue,

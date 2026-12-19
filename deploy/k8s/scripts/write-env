@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Deploy a Studio release to DEV as studio-dev-deployer (AGT-5033).
+
+    write-env --release v<major>.<minor>.<patch> --env dev --repository <environment repository checkout>
+              [--record release-images.json] [--dry-run [--output <folder>]]
+
+Writes the release id, commit and image digests of the release record into
+clusters/dev/studio/release.env of the environment repository, commits that
+one file as studio-dev-deployer and pushes it. Flux in the DEV cluster copies
+the digests into the spec.images of Kustomization studio-dev
+(deploy/k8s/flux/environment-repository/README.md). Reverting the commit is
+the rollback.
+
+Only DEV: clusters/prod/ changes only through an approved promotion
+(AGT-5036), so --env prod is refused. Before the commit the authorization
+matrix (AGT-5031) must allow studio-dev-deployer every changed path. The push
+uses the deploy key in the file named by STUDIO_ENV_REPO_KEY_FILE.
+
+--dry-run writes a copy of clusters/dev/ (from --repository, else from the
+template in deploy/k8s/flux/environment-repository) with the new release.env
+into --output or a new temporary folder and prints its path. It does not touch
+the repository or any credential.
+"""
+
+import argparse
+import os
+from pathlib import Path
+import shlex
+import shutil
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import deploy_tools  # noqa: E402
+from deploy_tools import PACKAGE, ScriptError, release_images, run, tool  # noqa: E402
+
+IDENTITY = "studio-dev-deployer"
+FOLDER = "clusters/dev"
+RELEASE_ENV = f"{FOLDER}/studio/release.env"
+TEMPLATE = PACKAGE / "flux/environment-repository"
+
+
+def git(repository, *args, check=True, environment=None):
+    return run([*tool("GIT", "git"), "-C", str(repository), *args], check=check, env=environment)
+
+
+def dry_run(args, record):
+    source = Path(args.repository) if args.repository else TEMPLATE
+    if not (source / FOLDER / "studio/kustomization.yaml").is_file():
+        raise ScriptError(f"{source} has no {FOLDER}/studio/kustomization.yaml")
+    output = Path(args.output) if args.output else Path(tempfile.mkdtemp(prefix="write-env-"))
+    if output.exists() and any(output.iterdir()):
+        raise ScriptError(f"{output} is not empty")
+    target = output / FOLDER
+    shutil.copytree(source / FOLDER, target, ignore=shutil.ignore_patterns(".git"), dirs_exist_ok=True)
+    release_images.write_atomically(output / RELEASE_ENV, release_images.environment_record(record, "dev"))
+    print(f"Dry run: wrote {target} for {args.release} (commit {record['commit']}); nothing was committed.")
+    for key, entry in record["images"].items():
+        print(f"  {key:18} {entry['repository']}@{entry['digest']}")
+    print(target)
+    return 0
+
+
+def deploy(args, record):
+    repository = Path(args.repository)
+    if git(repository, "rev-parse", "--is-inside-work-tree", check=False).stdout.strip() != "true":
+        raise ScriptError(f"{repository} is not a checkout of the environment repository")
+    deploy_tools.check_credential(IDENTITY)
+    key = os.environ["STUDIO_ENV_REPO_KEY_FILE"]
+    environment = dict(os.environ, GIT_SSH_COMMAND=(
+        f"ssh -i {shlex.quote(key)} -o IdentitiesOnly=yes -o IdentityAgent=none"))
+    if git(repository, "status", "--porcelain").stdout.strip():
+        raise ScriptError(f"{repository} has uncommitted changes; deploy from a clean checkout")
+    branch = git(repository, "symbolic-ref", "--short", "HEAD").stdout.strip()
+    git(repository, "pull", "--ff-only", "origin", branch, environment=environment)
+    previous = git(repository, "rev-parse", "HEAD").stdout.strip()
+    if not (repository / FOLDER / "studio/kustomization.yaml").is_file():
+        raise ScriptError(f"{repository} has no {FOLDER}/studio/; set it up from the template first")
+
+    try:
+        release_images.write_atomically(repository / RELEASE_ENV, release_images.environment_record(record, "dev"))
+        git(repository, "add", "--", RELEASE_ENV)
+        changed = git(repository, "diff", "--cached", "--name-only").stdout.split()
+        if not changed:
+            print(f"{RELEASE_ENV} already names {args.release}; nothing to deploy.")
+            return 0
+        if not deploy_tools.authorize(IDENTITY, changed):
+            raise ScriptError(f"{IDENTITY} may not write {', '.join(changed)}")
+        git(repository, "-c", f"user.name={IDENTITY}", "-c", f"user.email={IDENTITY}@users.noreply.invalid",
+            "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", f"Deploy {args.release} to dev",
+            "-m", f"Release commit {record['commit']}, digests from release-images.json (deploy/k8s/scripts/write-env).")
+        pushed = git(repository, "push", "origin", f"HEAD:{branch}", check=False, environment=environment)
+        if pushed.returncode:
+            detail = (pushed.stderr or pushed.stdout).strip().splitlines()
+            raise ScriptError(f"the push was refused, the deploy commit is undone: {detail[-1] if detail else 'no detail'}")
+    except BaseException:
+        # Leave the checkout as it was, so a retry starts from the remote state.
+        git(repository, "reset", "--quiet", "--hard", previous, check=False)
+        raise
+    commit = git(repository, "rev-parse", "HEAD").stdout.strip()
+    print(f"Deployed {args.release} to dev: commit {commit} changes {RELEASE_ENV}. "
+          f"Roll back with: git -C {repository} revert --no-edit {commit} && git -C {repository} push")
+    return 0
+
+
+def write_env(args):
+    if args.env != "dev":
+        raise ScriptError("clusters/prod/ changes only through an approved promotion (AGT-5036); "
+                          f"{IDENTITY} writes clusters/dev/ only")
+    record = deploy_tools.load_release(args.record, args.release)
+    if args.dry_run:
+        return dry_run(args, record)
+    if args.output:
+        raise ScriptError("--output applies to --dry-run only")
+    if not args.repository:
+        raise ScriptError("--repository names the checkout of the environment repository")
+    return deploy(args, record)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--release", required=True, help="release id v<major>.<minor>.<patch>")
+    parser.add_argument("--env", required=True, choices=release_images.ENVIRONMENTS)
+    parser.add_argument("--repository", help="checkout of the environment repository")
+    parser.add_argument("--record", default="release-images.json",
+                        help="release-images.json of the release (default: ./release-images.json)")
+    parser.add_argument("--dry-run", action="store_true", help="write a copy of clusters/dev/ and commit nothing")
+    parser.add_argument("--output", help="empty folder for the dry-run copy (default: a new temporary folder)")
+    args = parser.parse_args()
+    return deploy_tools.main(lambda: write_env(args))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

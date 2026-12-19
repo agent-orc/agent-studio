@@ -1,4 +1,5 @@
 using System.Text.Json;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Deploy;
 
@@ -16,6 +17,11 @@ public sealed class DeployStore
     private readonly IConfiguration _configuration;
     private readonly object _auditGate = new();
     private readonly JsonSerializerOptions _json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private static readonly JsonSerializerOptions ReleaseChangesJson = new(JsonSerializerDefaults.Web)
+    {
+        TypeInfoResolver = TeamMemberDataNames.StorageResolver,
+        WriteIndented = true,
+    };
     private readonly JsonSerializerOptions _line = new(JsonSerializerDefaults.Web);
 
     public DeployStore(IConfiguration configuration) => _configuration = configuration;
@@ -214,30 +220,123 @@ public sealed class DeployStore
         }
     }
 
-    /// <summary>Newest first.</summary>
+    private sealed record StoredDeploySettings(string DeployClass, bool HoldAutomatic, IReadOnlyList<DeployAuditEntry> Changes);
+
+    private StoredDeploySettings LoadSettings(string project)
+    {
+        var path = Path.Combine(ProjectRoot(project), "deploy-settings.json");
+        return File.Exists(path)
+            ? JsonSerializer.Deserialize<StoredDeploySettings>(File.ReadAllText(path), _json)
+                ?? throw new JsonException("Deploy settings are empty.")
+            : new(DeployClasses.K2, false, []);
+    }
+
+    internal DeploySettingsResponse ReadSettings(string project)
+    {
+        var settings = LoadSettings(project);
+        return new(DeployClasses.Effective(settings.DeployClass), settings.HoldAutomatic);
+    }
+
+    internal DeploySettingsResponse SaveSettings(string project, string deployClass, bool? hold,
+        string actor, DateTime now)
+    {
+        lock (_auditGate)
+        {
+            var old = LoadSettings(project);
+            var held = hold ?? old.HoldAutomatic;
+            var oldClass = DeployClasses.Effective(old.DeployClass);
+            if (oldClass == deployClass && old.HoldAutomatic == held) return new(deployClass, held);
+
+            var entry = new DeployAuditEntry(now, actor, "deploy-settings-changed", null, null, null,
+                $"Deploy class {oldClass} to {deployClass}. Automatic hold {old.HoldAutomatic} to {held}.");
+            var stored = new StoredDeploySettings(deployClass, held, [.. old.Changes, entry]);
+            var root = ProjectRoot(project);
+            Directory.CreateDirectory(root);
+            var path = Path.Combine(root, "deploy-settings.json");
+            var temporary = WriteFlushed(path, stored);
+            try { File.Move(temporary, path, overwrite: true); }
+            finally { File.Delete(temporary); }
+            return new(deployClass, held);
+        }
+    }
+
+    /// <summary>Newest first, including settings changes committed with the settings.</summary>
     public IReadOnlyList<DeployAuditEntry> ReadAudit(string project, int limit)
     {
         var path = Path.Combine(ProjectRoot(project), "audit.jsonl");
         lock (_auditGate)
         {
-            if (!File.Exists(path)) return [];
-            return File.ReadLines(path).Where(line => line.Length > 0)
-                .Select(line => JsonSerializer.Deserialize<DeployAuditEntry>(line, _line)!)
-                .Reverse().Take(limit).ToArray();
+            var settings = LoadSettings(project).Changes.Reverse();
+            var runs = File.Exists(path)
+                ? File.ReadLines(path).Where(line => line.Length > 0)
+                    .Select(line => JsonSerializer.Deserialize<DeployAuditEntry>(line, _line)!).Reverse()
+                : Enumerable.Empty<DeployAuditEntry>();
+            return runs.Concat(settings).OrderByDescending(entry => entry.AtUtc).Take(limit).ToArray();
         }
     }
+
+    /// <summary>
+    /// The documents, instructions and team members that differ between two release
+    /// commits (AGT-4788). Commits are immutable, so a stored set is final.
+    /// </summary>
+    public ReleaseChangeSet? ReadReleaseChanges(string project, string fromCommit, string toCommit)
+    {
+        var path = ReleaseChangesPath(project, fromCommit, toCommit);
+        if (!File.Exists(path)) return null;
+        try
+        {
+            return JsonSerializer.Deserialize<ReleaseChangeSet>(File.ReadAllText(path), ReleaseChangesJson);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Written once like a release: a flushed temporary file moved into place without overwrite.</summary>
+    public void SaveReleaseChanges(string project, ReleaseChangeSet changes)
+    {
+        var path = ReleaseChangesPath(project, changes.FromCommit, changes.ToCommit);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        if (File.Exists(path)) return;
+        var temporary = WriteFlushed(path, changes, ReleaseChangesJson);
+        try
+        {
+            File.Move(temporary, path, overwrite: false);
+        }
+        catch (IOException exception) when (File.Exists(path))
+        {
+            AgentStudio.Shared.SilentCatch.Note(exception, "A concurrent writer stored the same immutable release changes first");
+        }
+        finally
+        {
+            if (File.Exists(temporary)) File.Delete(temporary);
+        }
+    }
+
+    private string ReleaseChangesPath(string project, string fromCommit, string toCommit)
+    {
+        if (!IsCommit(fromCommit) || !IsCommit(toCommit))
+            throw new ArgumentException("Invalid release commit.");
+        return Path.Combine(ProjectRoot(project), "release-changes",
+            fromCommit.ToLowerInvariant() + "-" + toCommit.ToLowerInvariant() + ".json");
+    }
+
+    /// <summary>A full or abbreviated commit id, the only names a release change set is stored under.</summary>
+    public static bool IsCommit(string value)
+        => value.Length is >= 7 and <= 64 && value.All(char.IsAsciiHexDigit);
 
     private ReleaseRecord ReadRelease(string path)
         => JsonSerializer.Deserialize<ReleaseRecord>(File.ReadAllText(path), _json) is { Release: not null } record
             ? record with { Environments = record.Environments ?? [] }
             : throw new JsonException($"Release file {Path.GetFileName(path)} has no release.");
 
-    private string WriteFlushed<T>(string path, T value)
+    private string WriteFlushed<T>(string path, T value, JsonSerializerOptions? options = null)
     {
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
         {
-            JsonSerializer.Serialize(stream, value, _json);
+            JsonSerializer.Serialize(stream, value, options ?? _json);
             stream.Flush(flushToDisk: true);
         }
         return temporary;

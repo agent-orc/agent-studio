@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
 
 export const TAG_PROJECT = 'Tag UI';
 export const TAG_DOSSIER_ID = 'runner-contract';
@@ -7,7 +8,7 @@ export const TAG_DOSSIER_ID = 'runner-contract';
 export async function installTagUiFixture(page: Page): Promise<void> {
   const project = { sourceType: 'local-folder', id: 'PROJ-002', displayName: TAG_PROJECT, shortCode: 'TAG',
     workspaceId: 'workspace', sortOrder: 0, storageLocation: '/repo', rootPath: '/repo', repositoryPath: '/repo',
-    archived: false, createdAt: '2026-01-01T00:00:00Z' };
+    archived: false, urls: [], createdAt: '2026-01-01T00:00:00Z' };
   const tags = [
     { id: 'execution-and-runner', label: 'Execution and runner', color: '#7fa8da', description: 'Task execution', kind: 'area' },
     { id: 'decision', label: 'Decision', color: '#b1a0cd', description: '', kind: 'facet' },
@@ -16,7 +17,8 @@ export async function installTagUiFixture(page: Page): Promise<void> {
   const dossier = { id: TAG_DOSSIER_ID, key: 'TAG-W1', title: 'Runner contract', summary: 'Execution terms and decisions.',
     status: 'active', phase: 'testing', updatedAtUtc: '2026-09-25T12:00:00Z',
     entryPath: 'docs/runner-contract/index.html', valid: true, error: null, sourceTaskKeys: [], relatedTaskKeys: [],
-    tags: ['execution-and-runner'], openDecisionCount: 0, pattern: 'concept' };
+    tags: ['execution-and-runner'], openDecisionCount: 0, pattern: 'concept',
+    state: 'in-delivery', stateLabel: 'In delivery', column: 'in-delivery' };
   const card = { id: 'runner-card', taskKey: '/repo::runner-card', title: 'Document the runner contract', state: '2-ready',
     order: 1, agent: 'claude', cliType: 'claude', projectName: TAG_PROJECT, watchPath: '/repo',
     folderPath: '/repo/tasks/2-ready/runner-card', createdAt: '2026-09-25T12:00:00Z', lastActivity: '2026-09-25T12:00:00Z',
@@ -39,6 +41,7 @@ export async function installTagUiFixture(page: Page): Promise<void> {
     else if (pathname === '/api/workbenches') body = { projectName: null, count: 1, currentCount: 1, historyCount: 0,
       items: [{ projectName: TAG_PROJECT, workbench: dossier }] };
     else if (pathname.endsWith('/workbenches')) body = { projectName: TAG_PROJECT, items: [dossier] };
+    else if (pathname.endsWith('/milestones')) body = fixtureMilestoneList([]);
     else if (pathname.endsWith('/wiki/tree')) body = { projectName: TAG_PROJECT, baseDir: '/repo/docs', exists: true,
       root: [{ name: 'guide.md', title: 'Runner guide', relPath: 'guide.md', type: 'md', children: [],
         tags: ['execution-and-runner'] }] };
@@ -46,6 +49,11 @@ export async function installTagUiFixture(page: Page): Promise<void> {
     else if (pathname.endsWith('/wiki/pulse')) body = null;
     else if (pathname.endsWith('/style-guides')) body = { snapshotId: 'fixture', technologies: [], guides: [], warnings: [] };
     else if (pathname === '/api/crash-recovery/pending') body = { pending: [] };
+    else if (pathname.endsWith('/quota/admission')) body = {
+      projects: [], workspace: { status: 'ok', codingAllowed: true, hostingAllowed: true, limited: false },
+    };
+    else if (pathname === '/api/product-state') body = { paths: [], documents: [] };
+    else if (pathname === '/api/v1/management/credential-inventory') body = { items: [] };
     else if (pathname === '/api/cli/quota') body = { snapshots: [], ttlSeconds: 600 };
     else if (pathname === '/api/runner/status' || pathname === '/api/v1/studio/runner/status') body = { projects: {} };
     else if (pathname === '/api/tasks/grouped' || pathname === '/api/v1/studio/board') body = { backlog: [], preparation: [], ready: [card], progress: [],

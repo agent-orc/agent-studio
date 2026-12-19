@@ -1,0 +1,229 @@
+// Increment 3 sidebar (docs/design/prototype-inc3/styles.css, "Sidebar").
+:host {
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+}
+
+.studio-nav {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 0;
+  background: var(--studio-bg-sidebar);
+  border-right: 1px solid var(--studio-border);
+  user-select: none;
+}
+
+.studio-nav__brand {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--studio-spacing-1);
+  flex: 0 0 auto;
+  height: var(--studio-topbar-h);
+  padding: 0 var(--studio-spacing-3);
+  border-bottom: 1px solid var(--studio-border-muted);
+}
+
+.studio-nav__brand-mark {
+  display: flex;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--studio-fg-strong);
+  font: inherit;
+  font-size: var(--studio-shell-brand-size);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.studio-nav__logo {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--studio-shell-radius-sm);
+  background: var(--studio-fg-strong);
+  color: var(--studio-bg-surface);
+  --studio-nav-icon-size: 14px;
+}
+
+.studio-nav__brand-text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.studio-nav__collapse {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: var(--studio-shell-icon-btn);
+  height: var(--studio-shell-icon-btn);
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--studio-shell-radius-sm);
+  background: transparent;
+  color: var(--studio-fg-dim);
+  cursor: pointer;
+
+  &:hover {
+    background: var(--studio-bg-hover);
+    color: var(--studio-fg-strong);
+  }
+}
+
+.studio-nav__scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--studio-spacing-1) var(--studio-spacing-2) var(--studio-spacing-2);
+}
+
+.studio-nav__group {
+  margin-bottom: var(--studio-spacing-2);
+}
+
+.studio-nav__group-label {
+  padding: 3px var(--studio-spacing-2);
+  color: var(--studio-fg-faint);
+  font-size: var(--studio-shell-group-size);
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.studio-nav__item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+  width: 100%;
+  min-height: 28px;
+  padding: 4.5px var(--studio-spacing-2);
+  border: 0;
+  border-radius: var(--studio-shell-radius-sm);
+  background: transparent;
+  color: var(--studio-fg);
+  font: inherit;
+  font-size: var(--studio-shell-nav-size);
+  font-weight: 500;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  box-sizing: border-box;
+  --studio-nav-icon-size: var(--studio-shell-nav-icon);
+
+  app-studio-nav-icon {
+    opacity: 0.82;
+  }
+
+  &:hover {
+    background: var(--studio-bg-hover);
+    color: var(--studio-fg-strong);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--studio-accent);
+    outline-offset: -2px;
+  }
+}
+
+// Sanctioned R1 exception: the shared navigation active-item bar (AGT-2010).
+.studio-nav__item--active {
+  background: var(--studio-nav-active-bg);
+  color: var(--studio-nav-active-fg);
+  font-weight: 600;
+
+  &:hover {
+    background: var(--studio-nav-active-bg-hover);
+    color: var(--studio-nav-active-fg);
+  }
+
+  app-studio-nav-icon {
+    opacity: 1;
+  }
+
+  &::before {
+    content: '';
+    position: absolute;
+    top: 6px;
+    bottom: 6px;
+    left: 0;
+    width: 2.5px;
+    border-radius: 2px;
+    background: var(--studio-nav-active-bar);
+  }
+}
+
+.studio-nav__footer {
+  padding: var(--studio-spacing-2);
+  border-top: 1px solid var(--studio-border);
+}
+
+.studio-nav__label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.studio-nav__count {
+  margin-left: auto;
+  color: var(--studio-fg-dim);
+  font-size: var(--studio-shell-count-size);
+  font-variant-numeric: tabular-nums;
+}
+
+.studio-nav__count--acute {
+  padding: 0 5px;
+  border-radius: var(--studio-radius-pill);
+  background: var(--studio-state-danger-bg);
+  color: var(--studio-state-danger);
+  font-weight: 600;
+}
+
+// Collapsed: the 56 px icon rail.
+.studio-nav--rail {
+  .studio-nav__brand {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .studio-nav__brand-mark,
+  .studio-nav__brand-text,
+  .studio-nav__group-label,
+  .studio-nav__label,
+  .studio-nav__count {
+    display: none;
+  }
+
+  .studio-nav__group {
+    padding-top: var(--studio-spacing-1);
+    border-top: 1px solid var(--studio-border-muted);
+  }
+
+  .studio-nav__group:first-child {
+    padding-top: 0;
+    border-top: 0;
+  }
+
+  .studio-nav__item {
+    justify-content: center;
+    padding: var(--studio-spacing-2) 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .studio-nav__item,
+  .studio-nav__collapse {
+    transition-duration: 0s;
+  }
+}

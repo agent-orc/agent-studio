@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Text.Json;
 
 namespace AgentStudio.Runner;
@@ -52,24 +53,26 @@ public sealed class OperatorReviewRequeueService
 
     private readonly string? _workspaceRoot;
     private readonly TimelineLog? _timeline;
+    private readonly StudioDecisionStore? _decisions;
     private readonly ILogger<OperatorReviewRequeueService> _logger;
 
     public OperatorReviewRequeueService(
         IConfiguration configuration,
         ILogger<OperatorReviewRequeueService> logger,
-        TimelineLog? timeline = null)
-        : this(configuration["TaskRepository"], logger, timeline)
+        TimelineLog? timeline = null, StudioDecisionStore? decisions = null)
+        : this(configuration["TaskRepository"], logger, timeline, decisions)
     {
     }
 
     internal OperatorReviewRequeueService(
         string? workspaceRoot,
         ILogger<OperatorReviewRequeueService> logger,
-        TimelineLog? timeline = null)
+        TimelineLog? timeline = null, StudioDecisionStore? decisions = null)
     {
         _workspaceRoot = workspaceRoot;
         _logger = logger;
         _timeline = timeline;
+        _decisions = decisions;
     }
 
     public static bool IsOperatorRequeue(
@@ -142,7 +145,7 @@ public sealed class OperatorReviewRequeueService
                     FollowUp: string.Empty)
                 {
                     AttemptEpoch = epoch,
-                });
+                }, _decisions);
             }
             catch (Exception ex)
             {

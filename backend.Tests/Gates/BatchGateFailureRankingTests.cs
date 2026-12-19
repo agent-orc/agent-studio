@@ -125,6 +125,37 @@ public sealed class BatchGateFailureRankingTests
     }
 
     [Fact]
+    public void Cache_evicts_the_least_recently_read_execution_fact()
+    {
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".jsonl");
+        try
+        {
+            File.WriteAllText(path, """{"GateRunId":"gate","TestedSha":"sha","GateCompletedAtUtc":"2026-11-05T12:00:00Z","RecordedFailedTests":["Tests.Failure"]}""" + "\n");
+            var reads = 0;
+            var reader = new BatchGateEvidenceReader(evidencePath =>
+            {
+                reads++;
+                return File.ReadLines(evidencePath);
+            });
+            var first = new BatchGateExecutionFact("Project", "batch", "first", "sha", "fail", "host",
+                Now, Now, 0, 0, path, MemberKeys: ["AGT-1"], EvidenceGateRunId: "gate");
+            Assert.Equal("first", Assert.Single(reader.Read(first)).RunId);
+            for (var index = 1; index < 512; index++)
+                Assert.Equal($"run-{index}", Assert.Single(reader.Read(first with { BatchRunId = $"run-{index}" })).RunId);
+            Assert.Equal(512, reads);
+
+            reader.Read(first);
+            reader.Read(first with { BatchRunId = "new" });
+            reader.Read(first);
+            Assert.Equal(513, reads);
+
+            reader.Read(first with { BatchRunId = "run-1" });
+            Assert.Equal(514, reads);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public void Store_projection_adds_new_execution_after_first_read()
     {
         var root = Path.Combine(Path.GetTempPath(), "failure-ranking-" + Guid.NewGuid().ToString("N"));
@@ -240,7 +271,7 @@ public sealed class BatchGateFailureRankingTests
     }
 
     [Fact]
-    public void Evidence_read_failure_after_persistence_does_not_fail_recording_and_retries_only_that_fact()
+    public void Evidence_read_failure_after_persistence_is_retried_without_reparsing_other_facts()
     {
         var root = Path.Combine(Path.GetTempPath(), "failure-ranking-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -248,26 +279,30 @@ public sealed class BatchGateFailureRankingTests
         var reads = new Dictionary<string, int>(StringComparer.Ordinal);
         try
         {
-            var store = new BatchGateStore(root, fact =>
+            var firstPath = Path.Combine(root, "first.jsonl");
+            var secondPath = Path.Combine(root, "second.jsonl");
+            File.WriteAllText(firstPath, """{"GateRunId":"one-run","TestedSha":"sha","GateCompletedAtUtc":"2026-11-05T11:00:00Z","RecordedFailedTests":["Product.Tests.Unstable"]}""" + "\n");
+            File.WriteAllText(secondPath, """{"GateRunId":"two-run","TestedSha":"sha","GateCompletedAtUtc":"2026-11-05T12:00:00Z","RecordedFailedTests":["Product.Tests.Unstable"]}""" + "\n");
+            var reader = new BatchGateEvidenceReader(path =>
             {
-                reads[fact.BatchId!] = reads.GetValueOrDefault(fact.BatchId!) + 1;
-                if (fact.BatchId == "two" && !secondEvidenceAvailable)
+                reads[path] = reads.GetValueOrDefault(path) + 1;
+                if (path == secondPath && !secondEvidenceAvailable)
                     throw new IOException("Evidence is temporarily unavailable.");
-                return [new BatchTestFailure("Product.Tests.Unstable", fact.BatchId!, fact.BatchRunId!,
-                    fact.MemberKeys ?? [], fact.CompletedAtUtc, "Error Message: timed out", false)];
+                return File.ReadLines(path);
             });
+            var store = new BatchGateStore(root, reader.Read);
             var first = new BatchGateExecutionFact("Project", "one", "one-run", "sha", "fail", "host",
-                Now.AddHours(-1), Now.AddHours(-1), 0, 0, "evidence", MemberKeys: ["AGT-1"], EvidenceGateRunId: "one-run");
+                Now.AddHours(-1), Now.AddHours(-1), 0, 0, firstPath, MemberKeys: ["AGT-1"], EvidenceGateRunId: "one-run");
             store.RecordExecution(first);
             Assert.Equal(1, Assert.Single(store.FailedTestRanking("Project", Now).Tests).Batches);
 
             store.RecordExecution(first with { BatchId = "two", BatchRunId = "two-run",
-                StartedAtUtc = Now, CompletedAtUtc = Now, MemberKeys = ["AGT-2"],
-                EvidenceGateRunId = "two-run" });
+                StartedAtUtc = Now, CompletedAtUtc = Now, EvidencePath = secondPath,
+                MemberKeys = ["AGT-2"], EvidenceGateRunId = "two-run" });
 
             Assert.Equal(2, store.ListExecutions("Project").Count);
             Assert.Empty(store.RunFailures("Project", "two", "two-run"));
-            Assert.Equal(1, reads["two"]);
+            Assert.Equal(1, reads[secondPath]);
             var pending = store.FailedTestRanking("Project", Now);
             Assert.Equal(1, pending.PendingEvidenceRuns);
             Assert.Single(Assert.Single(pending.Tests).Failures);
@@ -277,8 +312,36 @@ public sealed class BatchGateFailureRankingTests
             Assert.Equal(0, recovered.PendingEvidenceRuns);
             Assert.Equal(2, Assert.Single(recovered.Tests).Failures.Count);
             Assert.Equal("two-run", Assert.Single(store.RunFailures("Project", "two", "two-run")).RunId);
-            Assert.Equal(1, reads["one"]);
-            Assert.Equal(3, reads["two"]);
+            Assert.Equal(1, reads[firstPath]);
+            Assert.Equal(3, reads[secondPath]);
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData("""{"gateRunId":"run","testedSha":"sha","recordedFailedTests":[]}""")]
+    [InlineData("""{"gateRunId":"run","gateCompletedAtUtc":"2026-11-05T12:00:00Z","recordedFailedTests":[]}""")]
+    public void Incomplete_evidence_is_read_again_with_unchanged_metadata(string partial)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "failure-ranking-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var path = Path.Combine(root, "evidence.jsonl");
+        try
+        {
+            File.WriteAllText(path, partial + "\n");
+            var reads = 0;
+            var reader = new BatchGateEvidenceReader(evidencePath =>
+            {
+                reads++;
+                return File.ReadLines(evidencePath);
+            });
+            var store = new BatchGateStore(root, reader.Read);
+            store.RecordExecution(new BatchGateExecutionFact("Project", "batch", "run", "sha", "fail", "host",
+                Now, Now, 0, 0, path, MemberKeys: ["AGT-1"], EvidenceGateRunId: "run"));
+
+            Assert.Equal(1, store.FailedTestRanking("Project", Now).PendingEvidenceRuns);
+            Assert.Equal(1, store.FailedTestRanking("Project", Now).PendingEvidenceRuns);
+            Assert.Equal(2, reads);
         }
         finally { Directory.Delete(root, recursive: true); }
     }

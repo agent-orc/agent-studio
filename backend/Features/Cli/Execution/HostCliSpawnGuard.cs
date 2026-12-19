@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 
 namespace AgentStudio.Cli;
 
@@ -9,6 +10,29 @@ public static class HostCliSpawnGuard
     {
         Validate(startInfo, networked, provider);
         return Process.Start(startInfo);
+    }
+
+    internal static Process StartCodexAppServer(IConfiguration config, string workingDirectory, string codexHome)
+    {
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = GenericCliExecutionService.ResolveExecutable(config["CodexCli:Path"] ?? "codex"),
+            WorkingDirectory = workingDirectory,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardInputEncoding = new UTF8Encoding(false),
+            StandardOutputEncoding = Encoding.UTF8,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        startInfo.ArgumentList.Add("app-server");
+        startInfo.Environment["CODEX_HOME"] = codexHome;
+        startInfo.Environment.Remove("OPENAI_API_KEY");
+        startInfo.Environment.Remove("CODEX_API_KEY");
+        startInfo.Environment.Remove("CODEX_ACCESS_TOKEN");
+        return HostCliSpawnGuard.Start(startInfo, !SecurityProfiles.IsLocal(config), CliTypes.Codex)
+            ?? throw new IOException("Codex app-server could not start.");
     }
 
     public static void ValidateInteractive(bool networked)
@@ -22,7 +46,7 @@ public static class HostCliSpawnGuard
         if (!networked) return;
         var executable = (provider ?? Path.GetFileNameWithoutExtension(
             startInfo.FileName.Replace('\\', '/'))).ToLowerInvariant();
-        if (executable is not ("claude" or "codex" or "gemini")) return;
+        if (executable is not ("claude" or "codex" or "gemini" or "agy")) return;
         throw new InvalidOperationException(
             $"Host {executable} execution is disabled in the networked profile; use a runner job.");
     }

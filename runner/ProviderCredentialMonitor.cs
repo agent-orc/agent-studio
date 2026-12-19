@@ -11,7 +11,8 @@ public sealed record ProviderCredentialFreshness(
     string EffectiveSource = "unknown",
     bool NativeFileShadowed = false,
     string ExpiryProvenance = "unknown",
-    string? CredentialGeneration = null);
+    string? CredentialGeneration = null,
+    string? SignInKind = null);
 
 /// <summary>
 /// Discovers the effective source from the daemon environment before reading
@@ -21,6 +22,7 @@ public sealed record ProviderCredentialFreshness(
 /// </summary>
 public static class ProviderCredentialMonitor
 {
+    public const string InteractiveClaudeFile = "interactive file";
     public static readonly TimeSpan ExpiryWarningWindow = TimeSpan.FromDays(14);
 
     private static readonly HashSet<string> ExpiryNames = new(StringComparer.OrdinalIgnoreCase)
@@ -49,19 +51,19 @@ public static class ProviderCredentialMonitor
             "claude" => Path.Combine(Variable("CLAUDE_CONFIG_DIR") ?? Path.Combine(home, ".claude"), ".credentials.json"),
             _ => null,
         };
-        var environmentSource = provider switch
-        {
-            "claude" when !string.IsNullOrWhiteSpace(Variable("CLAUDE_CODE_OAUTH_TOKEN")) ||
-                          !string.IsNullOrWhiteSpace(Variable("ANTHROPIC_API_KEY")) => true,
-            _ => false,
-        };
+        var claudeToken = daemonEnvironment is null
+            ? ProviderAuthEnvironment.ClaudeTokenForChild()
+            : Variable(ProviderAuthEnvironment.ClaudeCodeOAuthToken);
+        var environmentSource = provider == "claude"
+            && (!string.IsNullOrWhiteSpace(claudeToken) || !string.IsNullOrWhiteSpace(Variable("ANTHROPIC_API_KEY")));
         if (environmentSource)
             return new ProviderCredentialFreshness(
                 null, null,
                 "Daemon environment credential is active; native file metadata is shadowed.",
                 EffectiveSource: "environment-file",
                 NativeFileShadowed: path is not null && File.Exists(path),
-                CredentialGeneration: SafeEnvironmentGeneration(Variable("AGENT_STUDIO_CLAUDE_AUTH_GENERATION")));
+                CredentialGeneration: SafeEnvironmentGeneration(Variable("AGENT_STUDIO_CLAUDE_AUTH_GENERATION")),
+                SignInKind: string.IsNullOrWhiteSpace(claudeToken) ? "API key" : "long-lived token");
         if (path is null)
             return new ProviderCredentialFreshness(null, null, "No credential metadata format is known for this provider.");
         if (provider == "codex" && !string.IsNullOrWhiteSpace(Variable("OPENAI_API_KEY")))
@@ -87,7 +89,8 @@ public static class ProviderCredentialMonitor
                 ExpiryProvenance: accessExpiresAt is null ? "unknown" : "access-token-unverified",
                 // The CLI rewrites the store whenever it installs a new secret;
                 // the write time is an opaque version marker, never token material.
-                CredentialGeneration: $"native-cli-store:{new DateTimeOffset(DateTime.SpecifyKind(modifiedAt, DateTimeKind.Utc)).ToUnixTimeMilliseconds()}");
+                CredentialGeneration: $"native-cli-store:{new DateTimeOffset(DateTime.SpecifyKind(modifiedAt, DateTimeKind.Utc)).ToUnixTimeMilliseconds()}",
+                SignInKind: provider == "claude" ? InteractiveClaudeFile : null);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or ArgumentOutOfRangeException)
         {
@@ -95,7 +98,8 @@ public static class ProviderCredentialMonitor
                 null,
                 null,
                 $"Credential freshness metadata is temporarily unreadable ({exception.GetType().Name}).",
-                EffectiveSource: "native-cli-store");
+                EffectiveSource: "native-cli-store",
+                SignInKind: provider == "claude" ? InteractiveClaudeFile : null);
         }
     }
 

@@ -1,4 +1,4 @@
-# Isolated service-boundary rehearsal. This is not the complete one-box product.
+# Isolated Operations Server and Agent rehearsal and CI smoke stack.
 # No host ports, host filesystem, browser edge or Docker socket are exposed.
 name: agent-operations-foundation
 x-runtime: &runtime

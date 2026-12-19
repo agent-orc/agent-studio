@@ -2,6 +2,8 @@ import { test, expect, type Page, type Route } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
 import { setTheme, type Theme } from '../helpers/theme';
+import { openProjectDirectory, openSidebarItem } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * AGT-2023 regression — switching between the Project (Overview) and Wiki
@@ -16,7 +18,9 @@ import { setTheme, type Theme } from '../helpers/theme';
  *
  * This spec is fully MOCKED (no backend): it stubs `/api/**` + `/hubs/**`
  * so it reproduces the surface deterministically and captures labelled
- * `--mocked` screenshots for review. The strict unit assertions live in
+ * `--mocked` screenshots for review. In the Increment 3 shell (AGT-5019) the
+ * project rows live on the Projects page and the sidebar Overview and Wiki
+ * items reach the same Hub sections. The strict unit assertions live in
  * `studio-tab-state.service.spec.ts` and `project-hub-view.component.spec.ts`.
  *
  * Screenshots land in HUB_SWITCH_SHOT_DIR (the job folder's results/ when
@@ -48,6 +52,7 @@ async function installMocks(page: Page): Promise<void> {
     if (route.request().method() !== 'GET') return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
     return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
   });
+  await stubMockedStudioSession(page);
   await page.route('**/api/crash-recovery/pending', (route: Route) =>
     route.fulfill({
       status: 200,
@@ -263,21 +268,35 @@ async function gotoStudio(page: Page): Promise<void> {
   if (screenshotTheme) await setTheme(page, screenshotTheme);
 }
 
-/** Expand the seeded project so its Board / Hub / Wiki child rows show. */
+/** Open the Projects page and expand the seeded project so its Board / Hub / Wiki rows show. */
 async function expandProject(page: Page): Promise<void> {
-  const hubRow = page.getByTestId(`studio-explorer-project-hub-${PROJECT}`);
-  if (!(await hubRow.count()) || !(await hubRow.isVisible())) {
+  await openProjectDirectory(page);
+  const row = hubRow(page);
+  if (!(await row.count()) || !(await row.isVisible())) {
     await page.getByTestId(`studio-explorer-project-${PROJECT}`).first().click();
   }
-  await expect(hubRow).toBeVisible({ timeout: 5_000 });
+  await expect(row).toBeVisible({ timeout: 5_000 });
+}
+
+/** Keys of the views the shell keeps, read from its persisted state. */
+async function storedViewKeys(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const raw = localStorage.getItem('atp.studio.tabs.v1');
+    const state = raw ? JSON.parse(raw) as { tabs: { kind: string; projectName?: string; section?: string }[] } : { tabs: [] };
+    return state.tabs
+      .filter(tab => tab.kind === 'hub')
+      .map(tab => tab.section === 'wiki' ? `hub:${tab.projectName}:wiki` : `hub:${tab.projectName}`);
+  });
 }
 
 const hubRow = (page: Page) => page.getByTestId(`studio-explorer-project-hub-${PROJECT}`);
 const wikiRow = (page: Page) => page.getByTestId(`studio-explorer-project-wiki-${PROJECT}`);
 const rail = (page: Page, key: string) => page.getByTestId(`project-shell-rail-${key}`);
+/** AGT-5022: the Wiki is a page of its own, without the project hub rail. */
+const wikiPage = (page: Page) => page.getByTestId('project-shell-panel-wiki');
 
-test.describe('Project ⇄ Wiki switch with the Hub tab already open (AGT-2023)', () => {
-  test('internal destination opens once and active close returns to MRU tab', async ({ page }) => {
+test.describe('Project ⇄ Wiki switch with the Hub view already open (AGT-2023)', () => {
+  test('the sidebar Overview and Wiki items move the open Hub between its sections', async ({ page }) => {
     fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
     await gotoStudio(page);
     await page.evaluate(projectName => {
@@ -286,39 +305,30 @@ test.describe('Project ⇄ Wiki switch with the Hub tab already open (AGT-2023)'
         tabs: [
           { kind: 'board', projectName: '__all__' },
           { kind: 'hub', projectName, section: 'overview' },
-          { kind: 'workspace-settings' },
         ],
         activeKey: `hub:${projectName}`,
       }));
     }, PROJECT);
     await page.reload();
-    await expect(page.getByTestId('studio-sidebar')).toBeVisible({ timeout: 15_000 });
-    await page.getByTestId(`studio-tab-hub:${PROJECT}`).click();
-    await expect(rail(page, 'overview')).toHaveAttribute('aria-current', 'page');
-    await expandProject(page);
+    await expect(rail(page, 'overview')).toHaveAttribute('aria-current', 'page', { timeout: 15_000 });
+    await expect(page.getByTestId('studio-nav-overview')).toHaveAttribute('aria-current', 'page');
 
-    // (a) The Wiki rail is an internal destination, so it opens beside the
-    // current Deck tab instead of replacing it.
+    // (a) The Wiki rail is an internal destination; it opens the Wiki view.
     await rail(page, 'wiki').click();
-    const wikiTab = page.getByTestId(`studio-tab-hub:${PROJECT}:wiki`);
-    await expect(wikiTab.getByRole('tab')).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByTestId(`studio-tab-hub:${PROJECT}`)).toHaveCount(1);
-    await shot(page, 'acceptance-01-internal-link-opens-app-tab.png');
+    await expect(wikiPage(page)).toBeVisible();
+    await expect(page.getByTestId('studio-nav-wiki')).toHaveAttribute('aria-current', 'page');
+    await shot(page, 'acceptance-01-internal-link-opens-wiki.png');
 
-    // (b) Focus Deck, then use the Explorer's Wiki entry. The already-open
-    // destination is activated and its count stays at one.
-    await page.getByTestId(`studio-tab-hub:${PROJECT}`).click();
-    await wikiRow(page).click();
-    await expect(wikiTab.getByRole('tab')).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByTestId(`studio-tab-hub:${PROJECT}:wiki`)).toHaveCount(1);
-    await shot(page, 'acceptance-02-repeat-click-focuses-existing-tab.png');
+    // (b) Overview, with the project scoped, lands on the Hub Overview.
+    await openSidebarItem(page, 'overview');
+    await expect(rail(page, 'overview')).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByTestId('studio-nav-overview')).toHaveAttribute('aria-current', 'page');
 
-    // (c) Workspace Settings is immediately left of Wiki, but Deck was the
-    // previously active tab. Closing Wiki must therefore activate Deck.
-    await wikiTab.getByRole('button', { name: /^Close / }).click();
-    await expect(page.getByTestId(`studio-tab-hub:${PROJECT}`).getByRole('tab')).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByTestId('studio-tab-workspace-settings').getByRole('tab')).toHaveAttribute('aria-selected', 'false');
-    await shot(page, 'acceptance-03-active-close-returns-to-mru.png');
+    // (c) Wiki again reuses the one Wiki view.
+    await openSidebarItem(page, 'wiki');
+    await expect(wikiPage(page)).toBeVisible();
+    await shot(page, 'acceptance-02-repeat-click-reuses-wiki.png');
+    expect((await storedViewKeys(page)).sort()).toEqual([`hub:${PROJECT}`, `hub:${PROJECT}:wiki`]);
   });
 
   test('Wiki open → click Project → lands on Overview; then → Wiki again', async ({ page }) => {
@@ -326,57 +336,38 @@ test.describe('Project ⇄ Wiki switch with the Hub tab already open (AGT-2023)'
     await gotoStudio(page);
     await expandProject(page);
 
-    // 1) Open the Wiki first — Hub tab opens deep-linked to the Wiki rail.
+    // 1) Open the Wiki first: the Hub opens deep-linked to the Wiki rail.
     await wikiRow(page).click();
-    await expect(page.getByTestId('project-shell')).toBeVisible({ timeout: 15_000 });
-    await expect(wikiRow(page)).toHaveAttribute('aria-current', 'page', { timeout: 5_000 });
-    await expect(rail(page, 'wiki')).toHaveAttribute('aria-current', 'page', { timeout: 5_000 });
+    await expect(wikiPage(page)).toBeVisible({ timeout: 15_000 });
     await shot(page, '01-wiki-open--mocked.png');
 
-    // 2) The bug: with the Deck tab already open, clicking "Deck" used
-    //    to do nothing. It must now move the rail to Overview.
+    // 2) The bug: with the Hub already open, clicking "Deck" used to do
+    //    nothing. It must now move the rail to Overview.
+    await expandProject(page);
     await hubRow(page).click();
-    await expect(hubRow(page)).toHaveAttribute('aria-current', 'page', { timeout: 5_000 });
     await expect(rail(page, 'overview')).toHaveAttribute('aria-current', 'page', { timeout: 5_000 });
-    await expect(wikiRow(page)).not.toHaveAttribute('aria-current', 'page');
     await shot(page, '02-clicked-project-now-overview--mocked.png');
 
     // 3) And the reverse direction: from Overview, "Wiki" moves back.
+    await expandProject(page);
     await wikiRow(page).click();
-    await expect(rail(page, 'wiki')).toHaveAttribute('aria-current', 'page', { timeout: 5_000 });
-    await expect(wikiRow(page)).toHaveAttribute('aria-current', 'page');
+    await expect(wikiPage(page)).toBeVisible({ timeout: 5_000 });
     await shot(page, '03-clicked-wiki-back-to-wiki--mocked.png');
 
-    // No duplicate Hub tab was spun up across all the switching — the Open
-    // Tabs list holds exactly one entry keyed on the project's Hub tab.
-    await expect(page.getByTestId(`studio-explorer-open-tab-hub:${PROJECT}`)).toHaveCount(1);
+    // No duplicate Hub view was spun up across all the switching.
+    expect((await storedViewKeys(page)).sort()).toEqual([`hub:${PROJECT}`, `hub:${PROJECT}:wiki`]);
   });
 
-  test('existing Deck plus Explorer Wiki produces two distinct editor tabs', async ({ page }) => {
+  test('Hub rail Wiki click opens a distinct Wiki view', async ({ page }) => {
     await gotoStudio(page);
     await expandProject(page);
-
     await hubRow(page).click();
     await expect(rail(page, 'overview')).toHaveAttribute('aria-current', 'page');
-    await wikiRow(page).click();
-
-    await expect(rail(page, 'wiki')).toHaveAttribute('aria-current', 'page');
-    await expect(page.getByTestId(`studio-explorer-open-tab-hub:${PROJECT}`)).toHaveCount(1);
-    await expect(page.getByTestId(`studio-explorer-open-tab-hub:${PROJECT}:wiki`)).toHaveCount(1);
-    await expect(page.getByRole('tab', { name: 'AGT · Deck' })).toHaveCount(1);
-    await expect(page.getByRole('tab', { name: 'AGT · Wiki' })).toHaveCount(1);
-    await shot(page, '04-hub-and-wiki-separate-tabs--mocked.png');
-  });
-
-  test('Hub rail Wiki click opens a distinct editor tab', async ({ page }) => {
-    await gotoStudio(page);
-    await expandProject(page);
-    await hubRow(page).click();
 
     await rail(page, 'wiki').click();
 
-    await expect(rail(page, 'wiki')).toHaveAttribute('aria-current', 'page');
-    await expect(page.getByTestId(`studio-explorer-open-tab-hub:${PROJECT}`)).toHaveCount(1);
-    await expect(page.getByTestId(`studio-explorer-open-tab-hub:${PROJECT}:wiki`)).toHaveCount(1);
+    await expect(wikiPage(page)).toBeVisible();
+    await expect(page.getByTestId('studio-view-title')).toContainText('Wiki');
+    expect((await storedViewKeys(page)).sort()).toEqual([`hub:${PROJECT}`, `hub:${PROJECT}:wiki`]);
   });
 });

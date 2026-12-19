@@ -1,5 +1,6 @@
 import { test, expect, Page } from '@playwright/test';
 import { listJobs } from '../helpers/jobs';
+import { openPane } from '../helpers/task-panes';
 
 /**
  * Activity log - live "agent is working" indicator.
@@ -170,7 +171,7 @@ test.describe('Activity log - live status indicator', () => {
     await installRunningJobMocks(page, target, output);
 
     await page.goto(`/?job=${encodeURIComponent(target.id)}&watchPath=${encodeURIComponent(target.watchPath)}`);
-    await page.getByTestId('inspector-tab-activity').click();
+    await openPane(page, 'runs');
 
     const live = page.getByTestId('activity-log-live-status');
     await expect(live).toBeVisible({ timeout: 5_000 });
@@ -207,7 +208,7 @@ test.describe('Activity log - live status indicator', () => {
     });
 
     await page.goto(`/?job=${encodeURIComponent(target.id)}&watchPath=${encodeURIComponent(target.watchPath)}`);
-    await page.getByTestId('inspector-tab-activity').click();
+    await openPane(page, 'runs');
 
     // Wait for the activity log to mount, then assert no live row exists.
     await expect(page.getByTestId('activity-log-body')).toBeVisible({ timeout: 5_000 });

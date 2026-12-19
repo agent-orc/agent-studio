@@ -76,7 +76,10 @@ public sealed record PrincipalDto(
     DateTime? RevokedAt,
     DateTime? LastSeenAt,
     string? Role = null,
-    string? BoundHostId = null);
+    string? BoundHostId = null)
+{
+    public string? AuthenticationMode { get; init; }
+}
 
 public sealed record IssuedPrincipalCredential(
     PrincipalDto Principal,

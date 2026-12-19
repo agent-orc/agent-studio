@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { api } from '../helpers/api';
 import { setTheme } from '../helpers/theme';
+import { openAreaView } from '../helpers/studio-nav';
 
 // IP-14: the project Operations tab and the workspace Environment view read the
 // control-plane health checks. The health endpoints are mocked so the screenshots
@@ -102,14 +103,9 @@ test('Environment view lists application health across the workspace', async ({ 
   await mockHealth(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
-  // The title bar decides between the inline button and the overflow menu once it has rendered.
+  // The Environment dialog is a view tab of the sidebar Operations area.
   await expect(page.getByTestId('studio-titlebar-theme')).toBeVisible();
-  const inline = page.getByTestId('studio-titlebar-environment');
-  if (await inline.isVisible()) await inline.click();
-  else {
-    await page.getByRole('button', { name: 'More navigation' }).click();
-    await page.getByRole('menuitem', { name: 'Environment' }).click();
-  }
+  await openAreaView(page, 'operations', 'environment');
   const overview = page.getByTestId('environment-health-overview');
   await expect(overview).toBeVisible();
   await expect(overview).toContainText('3 environments · 1 open incidents');
@@ -151,12 +147,7 @@ test('Production without telemetry reads not observed in Operations and Environm
   }
   await page.goto('/');
   await expect(page.getByTestId('studio-titlebar-theme')).toBeVisible();
-  const inline = page.getByTestId('studio-titlebar-environment');
-  if (await inline.isVisible()) await inline.click();
-  else {
-    await page.getByRole('button', { name: 'More navigation' }).click();
-    await page.getByRole('menuitem', { name: 'Environment' }).click();
-  }
+  await openAreaView(page, 'operations', 'environment');
   await expect(page.getByTestId('health-overview-' + projectName + '-production'))
     .toContainText('Not observed');
 });

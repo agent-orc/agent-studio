@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-taskboard.local/schemas/wiki-document-companion.schema.json",
+  "schemaVersion": "wiki-document-companion/v1",
+  "title": "Execution and runner guide",
+  "kind": "guide",
+  "owner": "reliability-engineer",
+  "contributors": [
+    "fleet-operator"
+  ],
+  "source": {
+    "path": "docs/areas/execution-and-runner/guide.md",
+    "type": "markdown",
+    "fingerprint": {
+      "algorithm": "sha256",
+      "hash": "7a6155239016d5865b2c71ac9b9a7fca8e38dae6db8aa4f4e8c7f9a6f149820d",
+      "sizeBytes": 12673,
+      "lineCount": 142,
+      "capturedAt": "2026-12-14T22:20:18Z"
+    }
+  }
+}

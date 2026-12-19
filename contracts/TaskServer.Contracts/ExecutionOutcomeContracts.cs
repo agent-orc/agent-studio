@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace AgentStudio.TaskServer.Contracts;
@@ -29,6 +30,7 @@ public enum ExecutionOutcomeKind
     ProtocolInconclusive,
     MechanicalFallback,
     TransientModelCapacity,
+    ProviderSignInExpired,
 }
 
 public enum ExecutionRecoveryAction
@@ -119,7 +121,9 @@ public sealed record ExecutionRawFacts(
     string? EffectiveModel = null,
     string? EffectiveThinkingLevel = null,
     IReadOnlyList<string>? ObservedModels = null,
-    int ModelCapacityRetryAttempts = 0);
+    int ModelCapacityRetryAttempts = 0,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? SkillDeliveryFailure = null);
 
 /// <summary>
 /// Safe provider refusal evidence. The request and raw response are deliberately
@@ -242,6 +246,14 @@ public static class ExecutionOutcomeAdapter
             return Decide(facts, ExecutionOutcomeKind.Timeout, OutcomeConfidence.High, null, infrastructure: true);
         if (facts.OomKilled || (!honestTerminal && OutOfMemory.IsMatch(diagnostic)))
             return Decide(facts, ExecutionOutcomeKind.OutOfMemory, OutcomeConfidence.High, null, infrastructure: true);
+        if (!honestTerminal && facts.Signal is null
+            && string.Equals(facts.EffectiveCliType, "claude", StringComparison.OrdinalIgnoreCase)
+            && ProviderAccessClassifier.IsClaudeSignInExpired(facts.ExitCode ?? 1,
+                facts.StdOut ?? providerFailureEvent, facts.StdErr))
+            return Decide(facts, ExecutionOutcomeKind.ProviderSignInExpired, OutcomeConfidence.High, null,
+                infrastructure: true,
+                detail: facts.StdErr?.Trim() == ProviderAccessClassifier.InteractiveClaudeUnsupported
+                    ? ProviderAccessClassifier.InteractiveClaudeUnsupported : ProviderAccessClassifier.ClaudeSignInExpiredDetail);
         if (facts.SessionState == ExecutionSessionState.Invalid || (!honestTerminal && InvalidSession.IsMatch(diagnostic)))
             return Decide(facts, ExecutionOutcomeKind.InvalidSession, OutcomeConfidence.High, null, infrastructure: true);
         if (TryClassifyClaudeUnrecognizedModel(diagnostic, facts.EffectiveModel, out var unrecognized))
@@ -287,6 +299,10 @@ public static class ExecutionOutcomeAdapter
             return Decide(facts, ExecutionOutcomeKind.InvalidModelOrConfiguration, OutcomeConfidence.High, null, infrastructure: true);
         if (facts.LaunchFailed)
             return Decide(facts, ExecutionOutcomeKind.LaunchFailure, OutcomeConfidence.High, null, infrastructure: true);
+
+        if (facts.AttemptKind == ExecutionAttemptKind.Coding && facts.SkillDeliveryFailure is { } skillFailure)
+            return Decide(facts, ExecutionOutcomeKind.ExplicitAgentBlocker, OutcomeConfidence.High,
+                null, infrastructure: false, detail: skillFailure);
 
         if (sentinel?.Keyword is "BLOCKED" or "NEEDS_INPUT")
             return Decide(
@@ -464,7 +480,7 @@ public static class ExecutionOutcomeAdapter
                 ? ExecutionRecoveryAction.ResumeSameSession
                 : ExecutionRecoveryAction.StartFreshAttemptFromSalvage;
 
-        if (outcome is ExecutionOutcomeKind.AuthenticationFailure
+        if (outcome is ExecutionOutcomeKind.ProviderSignInExpired or ExecutionOutcomeKind.AuthenticationFailure
             or ExecutionOutcomeKind.QuotaExceeded
             or ExecutionOutcomeKind.InvalidModelOrConfiguration
             or ExecutionOutcomeKind.LaunchFailure)

@@ -1,0 +1,70 @@
+@if (created(); as result) {
+  <app-secret-reveal testId="access-api-token-issued" [title]="'New API token ' + result.token.name" [value]="result.secret"
+                     [note]="'It is not shown again. It expires ' + time(result.token.expiresAt) + '.'" copyLabel="Copy token" (dismissed)="done()">
+    <div class="token-setup" data-testid="access-api-token-setup">
+      <p><strong>Set up studio-op.</strong> Run this line as the agent user, paste the token, press Enter, then Ctrl-D.</p>
+      <code class="token-setup__line" data-testid="access-api-token-setup-line">{{ setupLine() }}</code>
+      <p class="access-hint">It writes {{ configPath }} with this Studio's address and reads the token into the owner-only file {{ tokenPath }}. The token never appears in a shell argument or in the shell history. It replaces an existing {{ configPath }}. Then run <code>studio-op auth status</code>.</p>
+      <div class="access-form__actions">
+        <button type="button" class="btn" data-testid="access-api-token-setup-copy" (click)="copySetup()">{{ setupCopied() ? 'Copied' : 'Copy setup line' }}</button>
+      </div>
+      @if (setupCopyFailed()) { <p class="access-hint" role="alert">Copy failed. Select the line above and copy it.</p> }
+    </div>
+  </app-secret-reveal>
+} @else {
+  <div class="access-form" data-testid="access-api-token-form">
+    <label class="access-field">Name
+      <input data-testid="access-api-token-name" autocomplete="off" maxlength="100" placeholder="studio-op on build host"
+             [value]="name()" (input)="name.set($any($event.target).value)" />
+    </label>
+
+    <fieldset class="access-choices" data-testid="access-api-token-role">
+      <legend>Role</legend>
+      @for (choice of roles; track choice.role) {
+        <label class="token-role">
+          <span class="access-choice">
+            <input type="radio" name="api-token-role" [attr.data-testid]="'access-api-token-role-' + choice.role"
+                   [checked]="role() === choice.role" (change)="role.set(choice.role)" />
+            {{ choice.label }}
+          </span>
+          <span class="access-hint" [attr.data-testid]="'access-api-token-role-help-' + choice.role">{{ choice.explanation }}</span>
+        </label>
+      }
+    </fieldset>
+
+    <fieldset class="access-choices" data-testid="access-api-token-projects">
+      <legend>Projects</legend>
+      <label class="access-choice">
+        <input type="checkbox" data-testid="access-api-token-all-projects" [checked]="allProjects()" (change)="allProjects.set($any($event.target).checked)" />
+        All projects, including new ones
+      </label>
+      @if (!allProjects()) {
+        @for (project of access.projects(); track project.id) {
+          <label class="access-choice">
+            <input type="checkbox" [attr.data-testid]="'access-api-token-project-' + project.id" [checked]="chosen().has(project.id)"
+                   (change)="toggleProject(project.id, $any($event.target).checked)" />
+            {{ project.displayName }}
+          </label>
+        } @empty {
+          <p class="access-hint">No project is listed. Reload Access, or choose all projects.</p>
+        }
+      }
+    </fieldset>
+
+    <label class="access-field token-expiry">Expires after
+      <select data-testid="access-api-token-lifetime" (change)="days.set(+$any($event.target).value)">
+        @for (lifetime of lifetimes; track lifetime) { <option [value]="'' + lifetime" [selected]="lifetime === days()">{{ lifetime }} days</option> }
+      </select>
+    </label>
+
+    <div class="access-form__actions">
+      <button type="button" class="btn btn--primary" data-testid="access-api-token-create" [disabled]="!!missing() || access.busy()" (click)="create()">Create API token</button>
+      @if (missing(); as reason) {
+        <span class="access-hint" data-testid="access-api-token-missing">{{ reason }}</span>
+      } @else if (access.busy()) {
+        <span class="access-hint">Creating the token…</span>
+      }
+    </div>
+    <p class="access-hint">The token works for you: it stops if your account is disabled. Studio shows its secret once.</p>
+  </div>
+}

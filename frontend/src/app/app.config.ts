@@ -15,11 +15,10 @@ import { sessionSecurityInterceptor } from './services/session-security.intercep
 import { shellReadInterceptor } from './services/shell-read.interceptor';
 import { buildIdentityInterceptor } from './services/build-identity.interceptor';
 import { MediaLightboxService } from '@studio/ui/services/media-lightbox.service';
-import { TaskReferenceMicrocardHydratorService } from './services/task-reference-microcard-hydrator.service';
-import { DossierReferenceHydratorService } from './services/dossier-reference-hydrator.service';
-import { DossierItemReferenceHydratorService } from './services/dossier-item-reference-hydrator.service';
+import { loadReferenceHydratorsOnFirstDocument } from './services/reference-hydrator-loader';
 import { ProviderAuthStatusService } from './features/remote-hosts';
 import { ShellAccessService } from './services/shell-access.service';
+import { WORKSPACE_DIRECTORY_PROVIDER } from './services/workspace-directory.provider';
 
 export const appConfig: ApplicationConfig = {
   providers: [
@@ -42,20 +41,12 @@ export const appConfig: ApplicationConfig = {
     // Click-to-enlarge images route into the app's existing root service.
     // Markdown task-key links are provided by the views that render Markdown.
     { provide: CHAT_MEDIA_LIGHTBOX, useExisting: MediaLightboxService },
+    // Core workspace state reads the registry and refreshes tasks through this port.
+    WORKSPACE_DIRECTORY_PROVIDER,
     {
       provide: ENVIRONMENT_INITIALIZER,
       multi: true,
-      useValue: () => inject(TaskReferenceMicrocardHydratorService).start(),
-    },
-    {
-      provide: ENVIRONMENT_INITIALIZER,
-      multi: true,
-      useValue: () => inject(DossierReferenceHydratorService).start(),
-    },
-    {
-      provide: ENVIRONMENT_INITIALIZER,
-      multi: true,
-      useValue: () => inject(DossierItemReferenceHydratorService).start(),
+      useValue: loadReferenceHydratorsOnFirstDocument,
     },
     {
       provide: ENVIRONMENT_INITIALIZER,

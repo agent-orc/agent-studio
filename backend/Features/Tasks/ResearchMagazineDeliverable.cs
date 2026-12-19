@@ -1,7 +1,7 @@
 using System.Text.Json;
 using AgentStudio.Magazine;
 using AgentStudio.Operator;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.Registry;
 using AgentStudio.TaskServer.Contracts;
 
@@ -38,7 +38,7 @@ internal static class ResearchMagazineDeliverable
     }
 
     internal static MagazineAccess.Resolution Authorize(HttpContext context, MagazineDeliverableRequest request,
-        ProjectRegistry projects, WorkspaceRegistry workspaces, PersonaCatalogue catalogue)
+        ProjectRegistry projects, WorkspaceRegistry workspaces, TeamMemberCatalogue catalogue)
     {
         var error = MagazineDeliverableContract.Validate(request, id => catalogue.Find(id) is not null);
         return error is null
@@ -56,21 +56,21 @@ internal static class ResearchMagazineDeliverable
         group.MapPost("/{jobId}/magazine-deliverable/preview", (
             string jobId, string? project, string? watchPath, AttachMagazineDeliverableRequest request,
             HttpContext context, ProjectRegistry projects, WorkspaceRegistry workspaces,
-            PersonaCatalogue catalogue, TaskScannerService scanner, TaskMutationService mutations,
+            TeamMemberCatalogue catalogue, TaskScannerService scanner, TaskMutationService mutations,
             TaskFileHistoryService history, AcceptedResearchArticlePublisher publisher) => Attach(jobId, project, watchPath, request, context,
                 projects, workspaces, catalogue, scanner, mutations, history, publisher, previewOnly: true));
 
         group.MapPut("/{jobId}/magazine-deliverable", (
             string jobId, string? project, string? watchPath, AttachMagazineDeliverableRequest request,
             HttpContext context, ProjectRegistry projects, WorkspaceRegistry workspaces,
-            PersonaCatalogue catalogue, TaskScannerService scanner, TaskMutationService mutations,
+            TeamMemberCatalogue catalogue, TaskScannerService scanner, TaskMutationService mutations,
             TaskFileHistoryService history, AcceptedResearchArticlePublisher publisher) => Attach(jobId, project, watchPath, request, context,
                 projects, workspaces, catalogue, scanner, mutations, history, publisher, previewOnly: false));
     }
 
     private static IResult Attach(string jobId, string? project, string? watchPath,
         AttachMagazineDeliverableRequest request, HttpContext context, ProjectRegistry projects,
-        WorkspaceRegistry workspaces, PersonaCatalogue catalogue, TaskScannerService scanner,
+        WorkspaceRegistry workspaces, TeamMemberCatalogue catalogue, TaskScannerService scanner,
         TaskMutationService mutations, TaskFileHistoryService history, AcceptedResearchArticlePublisher publisher,
         bool previewOnly)
     {

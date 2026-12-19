@@ -24,7 +24,35 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "model-effective-" + Guid.NewGuid().ToString("N"));
 
     [Fact]
-    public async Task Existing_installation_can_configure_persona_without_rewriting_an_explicit_project_route()
+    public void A_policy_with_the_earlier_consumer_key_is_read_and_rewritten_with_the_team_member_key()
+    {
+        Directory.CreateDirectory(_root);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TaskRepository"] = _root,
+        }).Build();
+        var projects = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, config);
+        ModelSelectionPolicyStore Open() => new(config, projects,
+            new LoggingModelSelectionLedger(NullLogger<LoggingModelSelectionLedger>.Instance, config));
+        var path = Path.Combine(_root, "model-selection-policy.json");
+        Open().Get();
+        var current = File.ReadAllText(path);
+        Assert.Contains("\"team-member\"", current);
+        File.WriteAllText(path, current
+            .Replace("\"team-member\"", "\"persona\"", StringComparison.Ordinal)
+            .Replace("\"Balanced\"", "\"Light\"", StringComparison.Ordinal));
+
+        Assert.Equal("Light", Open().Get().Consumers[SelectionConsumers.TeamMember].Category);
+
+        Open().SetConsumer(SelectionConsumers.TeamMember, new(Category: "Light"));
+        var rewritten = File.ReadAllText(path);
+        Assert.Contains("\"team-member\"", rewritten);
+        Assert.DoesNotContain("\"persona\"", rewritten);
+        Assert.Equal("Light", Open().Get().Consumers[SelectionConsumers.TeamMember].Category);
+    }
+
+    [Fact]
+    public async Task Existing_installation_can_configure_teamMember_without_rewriting_an_explicit_project_route()
     {
         Directory.CreateDirectory(_root);
         var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
@@ -40,7 +68,7 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
             CliType = CliTypes.Claude, Model = ModelIds.ClaudeOpus5, ThinkingLevel = "high", PinMode = "hard",
         });
         var legacy = new ModelSelectionPolicy { Migration = new(1, 2, 3, true) };
-        legacy.Consumers.Remove(SelectionConsumers.Persona);
+        legacy.Consumers.Remove(SelectionConsumers.TeamMember);
         var oldOneShot = new ConsumerPolicyRoute(CliTypes.Claude, ModelIds.ClaudeHaiku45, "medium");
         legacy.Consumers["one-shot"] = new(oldOneShot);
         var path = Path.Combine(_root, "model-selection-policy.json");
@@ -53,23 +81,67 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
         client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
         const string endpoint = "/api/model-selection/policy";
         var seeded = await client.GetFromJsonAsync<ModelSelectionPolicy>(endpoint);
-        Assert.Equal(new ConsumerPolicyRoute(CliTypes.Claude, ModelIds.ClaudeSonnet55, "medium"),
-            seeded!.Consumers[SelectionConsumers.Persona].Primary);
+        Assert.Equal("Balanced", seeded!.Consumers[SelectionConsumers.TeamMember].Category);
+        Assert.Null(seeded.Consumers[SelectionConsumers.TeamMember].Primary);
         Assert.Equal(legacy.Migration, seeded.Migration);
         Assert.Equal(oldOneShot, seeded.Consumers["one-shot"].Primary);
-        Assert.Contains("\"persona\"", File.ReadAllText(path));
+        Assert.Contains("\"team-member\"", File.ReadAllText(path));
+        Assert.DoesNotContain("\"persona\"", File.ReadAllText(path));
 
-        var configured = new ConsumerPolicyRoute(CliTypes.Claude, ModelIds.ClaudeSonnet5, "high");
-        using var save = await client.PutAsJsonAsync(endpoint + "/consumers/persona",
-            seeded.Consumers[SelectionConsumers.Persona] with { Primary = configured });
+        using var invalid = await client.PutAsJsonAsync(endpoint + "/consumers/team-member", new { category = "balanced" });
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        const string configured = "Light";
+        using var save = await client.PutAsJsonAsync(endpoint + "/consumers/team-member", new { category = configured });
         save.EnsureSuccessStatusCode();
         var reloaded = new ModelSelectionPolicyStore(config, projects,
             new LoggingModelSelectionLedger(NullLogger<LoggingModelSelectionLedger>.Instance, config)).Get();
-        Assert.Equal(configured, reloaded.Consumers[SelectionConsumers.Persona].Primary);
+        Assert.Equal(configured, reloaded.Consumers[SelectionConsumers.TeamMember].Category);
+        using var routing = JsonDocument.Parse(await client.GetStringAsync("/api/model-selection"));
+        Assert.Equal(Enum.GetNames<TokenEconomy.CapabilityTier>(),
+            routing.RootElement.GetProperty("teamMemberCategories").EnumerateArray().Select(value => value.GetString()));
+        var teamMember = Assert.Single(routing.RootElement.GetProperty("routes").EnumerateArray(),
+            row => row.GetProperty("consumer").GetString() == SelectionConsumers.TeamMember);
+        Assert.Equal(configured, teamMember.GetProperty("teamMemberRouting").GetProperty("category").GetString());
+        Assert.Equal(JsonValueKind.Null, teamMember.GetProperty("effective").ValueKind);
         var step = PipelineTypeSettings.ForType(projects.Get("demo"), PipelineTypes.Task)!.PipelineSteps!["aspect-code-quality"];
         Assert.Equal(ModelIds.ClaudeOpus5, step.Model);
         Assert.Equal("high", step.ThinkingLevel);
         Assert.Equal("hard", step.PinMode);
+    }
+
+    [Theory]
+    [InlineData(true, 10, "gpt-6.1-sol")]
+    [InlineData(false, 10, "gpt-6-sol")]
+    [InlineData(true, 100, "claude-opus-5-5")]
+    public void TeamMember_selection_uses_release_then_price_and_skips_unavailable_candidates(
+        bool newestAccepted, int codexUsed, string expected)
+    {
+        var now = new DateTime(2026, 12, 9, 12, 0, 0, DateTimeKind.Utc);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["TaskRepository"] = _root }).Build();
+        var pricing = TokenTestServices.Pricing();
+        var service = new ModelSelectionService(
+            new QuotaService(NullLogger<QuotaService>.Instance, [], config,
+                new QuotaCacheStore(config, NullLogger<QuotaCacheStore>.Instance)),
+            new CliQuotaCapsService(NullLogger<CliQuotaCapsService>.Instance, config),
+            new CliQuotaFallbackService(config, NullLogger<CliQuotaFallbackService>.Instance, new ModelEquivalenceCatalog(pricing)),
+            new CliQuotaWaitPolicyService(NullLogger<CliQuotaWaitPolicyService>.Instance, config),
+            new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, config),
+            timeProvider: new MutableClock(now), pricing: pricing);
+        var decision = service.Select(new(new SelectionRequest { Consumer = SelectionConsumers.TeamMember },
+            "test-team-member", Preview: true, TeamMemberCategory: "Frontier",
+            HostAccepts: (_, model) => model is "gpt-6-sol" or "claude-opus-5-5"
+                || newestAccepted && model == "gpt-6.1-sol",
+            SnapshotOverride: cli => new QuotaSnapshot { CliType = cli!, FetchedAt = now,
+                Windows = [new() { Label = "Weekly", UsedPct = cli == CliTypes.Codex ? codexUsed : 10,
+                    ResetAt = now.AddDays(1) }] }));
+
+        Assert.True(decision.Result.ShouldLaunch, decision.Result.Reason);
+        Assert.Equal(expected, decision.Result.Route.Model);
+        Assert.Equal("medium", decision.Result.Route.ThinkingLevel);
+        Assert.Equal("Frontier", decision.TeamMemberRouting!.Category);
+        Assert.NotNull(decision.TeamMemberRouting.ReleaseDate);
+        Assert.True(decision.TeamMemberRouting.PricePerMillion > 0);
     }
 
     [Fact]

@@ -2,6 +2,8 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import * as path from 'node:path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
+import { openSidebarItem } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * AGT-3709 (playthrough AGT-3649 finding F16), board half.
@@ -25,6 +27,8 @@ const DESKTOP = { width: 1440, height: 900 };
 const PHONE = { width: 390, height: 844 };
 const HOST_ID = 'host-capability';
 const SLICE_ID = 'dossier-slice';
+const DOSSIER_KEY = 'AGT-W54';
+const DOSSIER_PATH = 'docs/operations/billing-export-concept/index.html';
 const REFUSED_AT = new Date(Date.now() - 9.5 * 60_000).toISOString();
 const REFUSAL = 'Host capability missing on agent-runner-02: model-acceptance:claude:claude-opus-5. Upgrade or repair the host probe.';
 
@@ -94,7 +98,7 @@ function sliceCard() {
     title: 'Slice 2: move the export scheduler behind the billing feature flag',
     order: 2,
     dossier: {
-      path: 'docs/operations/billing-export-concept/index.html',
+      path: DOSSIER_PATH,
       section: '§4.2',
       decision: 'BE-D3',
       implementationIndex: 2,
@@ -124,16 +128,41 @@ async function installRoutes(page: Page): Promise<void> {
     });
   });
   await page.route('**/api/**', route => json(route, []));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/auth/status', route => json(route, {
-    profile: 'local', bootstrapRequired: false, authenticated: false, user: null,
+    profile: 'local', bootstrapRequired: false, authenticated: true, user: null,
   }));
+  await page.route('**/api/workspaces/*/quota/admission', route => json(route, {
+    workspaceId: 'ws-default', projects: [],
+    workspace: { status: 'ok', message: null, overrideActive: false, codingAllowed: true, hostingAllowed: true },
+  }));
+  await page.route('**/api/v1/management/credential-inventory', route => json(route, { items: [] }));
+  await page.route('**/api/workspaces/*/usage/cockpit', route => json(route, { workspaceId: 'ws-default', clis: [], cost: null }));
   await page.route('**/api/crash-recovery/pending', route => json(route, { pending: [] }));
   await page.route('**/api/v1/studio/board**', route => json(route, grouped()));
+  await page.route('**/api/projects/*/milestones**', route => json(route, {
+    milestones: [], summary: { unreadCount: 0 },
+  }));
+  await page.route('**/api/operator/attention', route => json(route, { items: [], count: 0 }));
+  await page.route('**/api/operator/backups', route => json(route, { state: 'ok', warnings: [], backups: [], offHost: {} }));
+  await page.route('**/api/watcher/stalls', route => json(route, { cases: [], count: 0 }));
+  await page.route('**/api/workbenches', route => json(route, {
+    items: [{
+      projectName: PROJECT,
+      workbench: {
+        id: 'billing-export-concept', key: DOSSIER_KEY, title: 'Billing export',
+        status: 'decision-pending', state: 'proposed', entryPath: DOSSIER_PATH,
+        valid: true, openDecisionCount: 1,
+      },
+    }],
+  }));
   await page.route('**/api/watch-paths**', route => json(route, [
     { name: PROJECT, path: WATCH_PATH, rootPath: WATCH_PATH, repositoryPath: WATCH_PATH },
   ]));
   await page.route('**/api/environment**', route => json(route, { isDev: false, devTools: {} }));
-  await page.route('**/api/projects/settings**', route => json(route, {}));
+  await page.route('**/api/projects/settings**', route => json(route, {
+    [PROJECT]: { laneSortStrategies: { '2-ready': 'manual' } },
+  }));
   await page.route(/\/api\/v1\/workspaces(\?|$)/, route => json(route, [{
     id: 'ws-default', displayName: 'Default', sortOrder: 0, isDefault: true, color: null,
     createdAt: '2026-11-01T00:00:00Z',
@@ -178,7 +207,7 @@ async function openBoard(page: Page): Promise<void> {
     content: 'app-error-dialog, app-offline-banner, [data-testid="offline-banner"], [data-testid="error-dialog-overlay"] { display: none !important; }',
   });
   await dismissDevErrorDialog(page);
-  await page.getByRole('tab', { name: 'All projects · Board' }).click();
+  await openSidebarItem(page, 'taskboard');
   await expect(page.getByTestId('lane-2-ready')).toBeVisible({ timeout: 15_000 });
 }
 
@@ -203,6 +232,28 @@ test.describe('Card polish (AGT-3709)', () => {
   test.beforeAll(() => mkdirSync(RESULTS_DIR, { recursive: true }));
   test.afterEach(async ({ page }) => {
     await page.unrouteAll({ behavior: 'ignoreErrors' });
+  });
+
+  test('the Taskboard shares one workspace Dossier request and loads the feed when opened', async ({ page }) => {
+    const reads: string[] = [];
+    page.on('request', request => {
+      if (request.method() === 'GET') reads.push(new URL(request.url()).pathname);
+    });
+
+    await openBoard(page);
+    await expect(page.getByTestId('task-card-dossier')).toContainText(DOSSIER_KEY);
+    await expect(page.getByTestId('studio-attention-other-count')).toHaveText('1');
+    await expect(page.getByTestId('lane-sort-indicator-2-ready')).toHaveAttribute('data-strategy', 'manual');
+    expect(reads.filter(path => path === '/api/workbenches')).toHaveLength(1);
+    expect(reads).toContain('/api/watcher/stalls');
+    expect(reads).not.toContain('/api/runner/orchestrator-feed');
+
+    const feedResponse = page.waitForResponse(response => new URL(response.url()).pathname === '/api/runner/orchestrator-feed'
+      && response.ok());
+    await page.evaluate(() => { window.location.hash = '#/feed'; });
+    await feedResponse;
+    await expect(page.getByTestId('orchestrator-feed')).toBeVisible();
+    expect(reads.filter(path => path === '/api/workbenches')).toHaveLength(1);
   });
 
   test('a Ready card held by a host capability names the model and the wait', async ({ page }) => {

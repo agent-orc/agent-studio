@@ -124,6 +124,46 @@ public sealed class GlobalSearchIndexTests : IDisposable
         Assert.Equal(2, indexes.TaskTextReads);
     }
 
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public void TaskText_HoldsItsByteBudget_AndKeepsTheCardReadMostRecently()
+    {
+        // AGT-4798: the card text used to be kept for every card with no bound.
+        var indexes = Build(new Dictionary<string, string?> { ["ApiMemory:CacheBudgets:SearchTaskTextMiB"] = "1" });
+        TaskInfo Card(string name)
+        {
+            var folder = Path.Combine(_root, "jobs", name);
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, "prompt.md"), new string('p', 30_000));
+            return new TaskInfo { TaskKey = $"demo/{name}", FolderPath = folder, LastActivity = new DateTime(2026, 12, 7) };
+        }
+        var kept = Card("kept");
+        var cards = Enumerable.Range(0, 40).Select(index => Card($"card-{index}")).ToList();
+
+        indexes.TaskText(kept);
+        foreach (var card in cards)
+        {
+            indexes.TaskText(card);
+            indexes.TaskText(kept);
+        }
+
+        Assert.Equal(41, indexes.TaskTextReads);
+        Assert.InRange(indexes.TaskTextCachedBytes, 1, 1024L * 1024);
+        Assert.Equal(1024L * 1024, indexes.TaskTextBudgetBytes);
+        indexes.TaskText(cards[^1]);
+        Assert.Equal(41, indexes.TaskTextReads);
+        indexes.TaskText(cards[0]);
+        Assert.Equal(42, indexes.TaskTextReads);
+        var reading = Assert.Single(indexes.CacheReadings());
+        Assert.Equal(indexes.TaskTextCachedEntries, reading.Entries);
+        Assert.Equal(indexes.TaskTextCachedBytes, reading.EstimatedBytes);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public void TaskText_DefaultBudgetIs128MiB()
+        => Assert.Equal(128L * 1024 * 1024, Build().TaskTextBudgetBytes);
+
     private GlobalSearchIndexes Build(Dictionary<string, string?>? settings = null) =>
         new(Configuration(settings), BuildGit(), NullLogger<GlobalSearchIndexes>.Instance);
 

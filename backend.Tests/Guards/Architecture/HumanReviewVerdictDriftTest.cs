@@ -10,7 +10,7 @@ namespace AgentStudio.Tests;
 /// a card may only land in <c>5e-escalated</c> through a code path that
 /// records an orchestrator verdict or an operator Stop outcome. A system move
 /// into the human-review lane with no accompanying
-/// <see cref="AgentStudio.Runner.ReviewDecisionRecord"/>
+/// <see cref="AgentStudio.Review.ReviewDecisionRecord"/>
 /// produces a card the board cannot explain - <c>orchestratorVerdict == null</c>
 /// and an empty <c>status.md</c>.
 ///
@@ -48,7 +48,7 @@ public class HumanReviewVerdictDriftTest
     private static readonly IReadOnlyDictionary<string, string> Whitelist =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            ["backend/Features/Runner/ReviewDecisionOrchestrator.cs"] =
+            ["backend/Features/Review/ReviewDecisionOrchestrator.cs"] =
                 "Agent-driven review path: every escalate move writes a ReviewDecisionLog Escalate record.",
             ["backend/Features/Runner/HumanReviewEscalation.cs"] =
                 "Deterministic system-escalation funnel: move + Escalate verdict + status.md stub.",

@@ -87,7 +87,9 @@
     }
   }
   @if (wizardOpen()) {
-    <app-add-host-wizard (cancelled)="closeWizard()" (completed)="completeWizard($event)" (runHostEnrolled)="runHostEnrolled()" />
+    <app-add-host-wizard [networked]="networked()" [attachmentHosts]="attachmentHosts()"
+      (cancelled)="closeWizard()" (completed)="runHostEnrolled()" (runHostEnrolled)="runHostEnrolled()"
+      (attachCoding)="closeWizard(); openSetup($event)" />
   }
 
   @if (purgeRetiredOpen()) {
@@ -97,6 +99,7 @@
   @if (setupHost(); as host) {
     <app-runner-setup-dialog
       [host]="host"
+      [networkedOnly]="networked()"
       [workspaces]="workspaces()"
       (cancelled)="closeSetup()"
       (taskCreated)="onSetupTaskCreated($event)" />

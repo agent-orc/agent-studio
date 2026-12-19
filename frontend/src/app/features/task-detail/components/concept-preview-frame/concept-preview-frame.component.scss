@@ -1,0 +1,113 @@
+:host { display: block; min-width: 0; }
+
+// AGT-5027: one embedded browser frame. A flat bordered surface with a browser
+// bar; no left bar (R1), tokens only so both themes follow (R5). Maximized, the
+// frame covers the viewport until Esc or the restore button.
+.frame {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-radius-sm);
+  background: var(--studio-bg-surface);
+  overflow: hidden;
+}
+
+.frame--max {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  border-radius: var(--studio-radius-none);
+}
+
+.frame__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-1);
+  padding: var(--studio-spacing-1) var(--studio-spacing-2);
+  border-bottom: 1px solid var(--studio-border);
+  background: var(--studio-bg-elevated);
+}
+
+.frame__address {
+  display: flex;
+  flex: 1 1 8rem;
+  align-items: center;
+  gap: var(--studio-spacing-1);
+  min-width: 0;
+  padding: var(--studio-spacing-1) var(--studio-spacing-2);
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-radius-pill);
+  background: var(--studio-bg-surface);
+  color: var(--studio-fg-muted);
+  font-family: var(--font-mono);
+  font-size: var(--studio-compat-type-10);
+}
+.frame__address-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.frame__side { flex: none; color: var(--studio-fg-strong); font-family: inherit; font-weight: 600; }
+
+// The address row comes first; viewport and source wrap below it in a narrow pane.
+.frame__viewports { flex: none; order: 5; font-variant-numeric: tabular-nums; }
+.frame__tool--source { order: 6; }
+
+.frame__tool {
+  min-width: 28px;
+  min-height: 28px;
+  padding: var(--studio-spacing-0) var(--studio-spacing-1);
+  border: 1px solid transparent;
+  border-radius: var(--studio-spacing-1);
+  background: transparent;
+  color: var(--studio-fg);
+  font: inherit;
+  font-size: var(--studio-compat-type-13);
+  cursor: pointer;
+}
+.frame__tool--text { font-family: var(--font-mono); font-size: var(--studio-compat-type-10); }
+.frame__tool:hover { background: var(--studio-bg-hover); }
+.frame__tool[aria-pressed='true'] { border-color: var(--studio-border-strong); background: var(--studio-bg-selected); color: var(--studio-fg-strong); }
+.frame__tool:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 1px; }
+
+.frame__stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden auto;
+  background: var(--studio-bg-editor);
+}
+
+// A fixed viewport wider than the stage is scaled to fit, never scrolled sideways (UI-1).
+.frame__canvas { height: 100%; margin: var(--studio-spacing-0) auto; overflow: hidden; }
+.frame__canvas--fit { width: 100%; }
+.frame__scaler { height: 100%; transform-origin: top left; }
+.frame__canvas--fit .frame__scaler { width: 100%; }
+
+.frame__iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  // A previewed page expects a browser's light default canvas, also in the dark theme.
+  color-scheme: light;
+  background: Canvas;
+}
+
+.frame__source {
+  box-sizing: border-box;
+  min-height: 100%;
+  margin: var(--studio-spacing-0);
+  padding: var(--studio-spacing-3);
+  color: var(--studio-fg);
+  font-family: var(--font-mono);
+  font-size: var(--studio-compat-type-10);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.frame__source:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: -2px; }
+
+.frame__note {
+  margin: var(--studio-spacing-0);
+  padding: var(--studio-spacing-1) var(--studio-spacing-2);
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-compat-type-10);
+}
+.frame__note--error { color: var(--studio-error); }

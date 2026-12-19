@@ -2,9 +2,12 @@ using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Xunit;
 
+#if RUNNER_TESTS
+namespace AgentRunner.Tests;
+#else
 namespace AgentStudio.Tests;
+#endif
 
-// >>> cli-invocation-guard: mirrored region begin (backend.Tests <-> runner.Tests; keep byte-identical)
 /// <summary>
 /// Architecture guard for the CAR migration chain (AGT-2370 -&gt; AGT-2373,
 /// <c>docs/operations/car-migration-plan.md</c> §3, tranche T3).
@@ -14,7 +17,7 @@ namespace AgentStudio.Tests;
 /// (<c>ProcessStartInfo</c> / <c>Process.Start</c> / <c>ProcessRunner.RunAsync</c>)
 /// is a violation when it carries a CLI identity, in either of two flavours:</para>
 /// <list type="bullet">
-///   <item>a quoted <c>claude</c> / <c>codex</c> / <c>agentapi</c> / <c>gemini</c>
+///   <item>a quoted <c>claude</c> / <c>codex</c> / <c>agy</c> / <c>agentapi</c> / <c>gemini</c>
 ///   binary, one of the <c>Cli*</c> option knobs that resolve to one, or an
 ///   indirect <c>GetCliPath</c> / executable-resolver call, within
 ///   <see cref="ProximityLines"/> lines of the spawn;</item>
@@ -36,21 +39,11 @@ namespace AgentStudio.Tests;
 /// fixtures that prove the scanner still fires
 /// (<c>testdata/cli-fixtures/guard/</c>).</para>
 ///
-/// <para>The class exists twice, once per deployable test suite, so neither the
-/// backend nor the runner can ship without the check. The two copies are held
-/// byte-identical by <see cref="Both_guard_instances_stay_byte_identical"/>.</para>
+/// <para>Both the backend and runner test suites compile and run this source.</para>
 /// </summary>
+[Trait("Category", "Guard")]
 public class CliInvocationCentralizationGuardTests
 {
-    private const string BackendInstancePath =
-        "backend.Tests/Guards/Architecture/CliInvocationCentralizationGuardTests.cs";
-
-    private const string RunnerInstancePath =
-        "runner.Tests/CliInvocationCentralizationGuardTests.cs";
-
-    private const string MirrorBeginMarker = "cli-invocation-guard: mirrored region begin";
-    private const string MirrorEndMarker = "cli-invocation-guard: mirrored region end";
-
     /// <summary>Justification prefix every allowlist entry has to carry.</summary>
     private const string DocumentedException =
         "documented non-card exception - grows never. ";
@@ -60,6 +53,7 @@ public class CliInvocationCentralizationGuardTests
         "runner",
         "backend/Features/Cli",
         "backend/Features/Runner",
+        "backend/Features/Review",
     ];
 
     /// <summary>Anything that turns a command line into a live operating-system process.</summary>
@@ -69,11 +63,11 @@ public class CliInvocationCentralizationGuardTests
 
     /// <summary>
     /// Evidence near the spawn that the command is a coding-agent CLI: a quoted
-    /// binary name, or one of the runner option knobs that resolve to one.
+    /// binary name, a runner option that resolves to one, or the host update helper.
     /// </summary>
     private static readonly Regex NearbyCliIdentity = new(
         """
-        "[^"\r\n]*\b(?:claude|codex|agentapi|gemini)\b[^"\r\n]*"|\b(?:Claude|Codex|Gemini|AgentApi)?CliBin\b|\bCliArgs\b|\bCliResumeArgs\b|\b(?:GetCliPath|ResolveExecutable|ResolveCliPath|ResolveCliExecutable)\s*\(
+        "/usr/local/sbin/agent-runner-deploy",\s*"update-clis"|"[^"\r\n]*\b(?:claude|codex|agy|agentapi|gemini)\b[^"\r\n]*"|\b(?:Claude|Codex|Gemini|AgentApi)?CliBin\b|\bCliArgs\b|\bCliResumeArgs\b|\b(?:GetCliPath|ResolveExecutable|ResolveCliPath|ResolveCliExecutable)\s*\(
         """,
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
@@ -177,11 +171,6 @@ public class CliInvocationCentralizationGuardTests
             + "AGT-2373 bounds image-bearing non-card model calls claimed from the Task Server. "
             + "The host runs a single read-only turn with no tools, a timeout and an output cap."),
 
-        new("backend/Features/Cli/Execution/BuiltInCliBehaviors.cs",
-            DocumentedException
-            + "AGT-2373 keeps only Antigravity's bounded --version availability probe here; card runs "
-            + "use CAR and this file no longer constructs their argv."),
-
         new("backend/Features/Cli/Execution/HostCliSpawnGuard.cs",
             DocumentedException
             + "AGT-2373 bounds local host launches; the networked profile refuses provider CLIs."),
@@ -204,6 +193,12 @@ public class CliInvocationCentralizationGuardTests
             DocumentedException
             + "Same bounded one-shot boundary as ClaudeOneShot, for Codex; retained by AGT-2373."),
 
+        new("backend/Features/Review/SummaryGenerationService.cs",
+            DocumentedException
+            + "AGT-4847 brings the existing summary fallback into the scan. Tests that construct "
+            + "the service without the one-shot registry use HostCliSpawnGuard for summary generation. "
+            + "Production summaries use the registry under the AGT-2373 one-shot boundary."),
+
     ];
 
     [Fact]
@@ -219,7 +214,7 @@ public class CliInvocationCentralizationGuardTests
             violations.Count == 0,
             "A coding-agent CLI must not be started outside the execution layer. Route the run "
             + "through the execution layer (CodingAgentRunner ICliDriver after AGT-2370/2371) or, if "
-            + "this really is a new legitimate site, add it to the allowlist in BOTH guard instances "
+            + "this really is a new legitimate site, add it to the shared allowlist "
             + "with a justification naming the card that removes it again:\n  "
             + string.Join("\n  ", violations));
     }
@@ -239,7 +234,7 @@ public class CliInvocationCentralizationGuardTests
         Assert.True(
             stale.Count == 0,
             "These allowlist entries no longer invoke a CLI (migration progress) or no longer exist. "
-            + "Delete them from BOTH guard instances so the ratchet keeps its grip:\n  "
+            + "Remove them from the shared allowlist:\n  "
             + string.Join("\n  ", stale));
     }
 
@@ -321,21 +316,6 @@ public class CliInvocationCentralizationGuardTests
     }
 
     [Fact]
-    public void Both_guard_instances_stay_byte_identical()
-    {
-        var root = RepoRoot();
-        var backend = MirroredRegion(Path.Combine(root, BackendInstancePath.Replace('/', Path.DirectorySeparatorChar)));
-        var runner = MirroredRegion(Path.Combine(root, RunnerInstancePath.Replace('/', Path.DirectorySeparatorChar)));
-
-        Assert.True(
-            string.Equals(backend, runner, StringComparison.Ordinal),
-            "The rule, the allowlist and the scanner exist twice on purpose - once per deployable "
-            + "test suite. They have drifted apart. Copy the mirrored region from one instance to the "
-            + "other so a relaxation cannot hide in the suite that was not run:\n  "
-            + BackendInstancePath + "\n  " + RunnerInstancePath);
-    }
-
-    [Fact]
     public void Backend_and_runner_use_one_exact_CodingAgentRunner_package_pin()
     {
         var root = RepoRoot();
@@ -350,17 +330,6 @@ public class CliInvocationCentralizationGuardTests
         Assert.True(backendMatch.Success, "Backend must use an exact bracketed CodingAgentRunner package pin.");
         Assert.True(runnerMatch.Success, "Runner must use an exact bracketed CodingAgentRunner package pin.");
         Assert.Equal(backendMatch.Groups["version"].Value, runnerMatch.Groups["version"].Value);
-    }
-
-    private static string MirroredRegion(string file)
-    {
-        var text = File.ReadAllText(file).Replace("\r\n", "\n");
-        var begin = text.IndexOf(MirrorBeginMarker, StringComparison.Ordinal);
-        var end = text.LastIndexOf(MirrorEndMarker, StringComparison.Ordinal);
-        Assert.True(begin >= 0 && end > begin, $"Mirror markers missing or reversed in {file}.");
-        var from = text.IndexOf('\n', begin) + 1;
-        var to = text.LastIndexOf('\n', end - 1) + 1;
-        return text[from..to];
     }
 
     /// <summary>
@@ -488,4 +457,3 @@ public class CliInvocationCentralizationGuardTests
             "agent-taskboard.sln not found above the guard source file or the test base directory.");
     }
 }
-// <<< cli-invocation-guard: mirrored region end

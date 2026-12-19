@@ -19,6 +19,7 @@ import type {
   ServiceAccount,
 } from '../models/access.model';
 import { RUN_HOST_SCOPE, withRepositoryAccess } from '../models/access.model';
+import type { ApiTokenRole, CreatedApiToken } from '../models/api-token.model';
 
 const IAM = '/api/auth/iam';
 
@@ -71,7 +72,7 @@ export class AccessService {
         ? 'Access settings, runner enrollments, and production approval need a signed-in Owner.'
         : status === 403 ? 'Your account cannot view access settings.'
           : status === 404 ? 'This Studio uses a standalone Task Server, which keeps its own accounts.'
-            : message(error, 'Access settings could not be loaded.'));
+            : accessErrorMessage(error, 'Access settings could not be loaded.'));
     }
   }
 
@@ -108,6 +109,11 @@ export class AccessService {
   createToken(accountId: string, name: string, expiresAt: string | null): Promise<OneTimeServiceAccountToken | null> {
     return this.mutate(this.http.post<OneTimeServiceAccountToken>(
       `${IAM}/service-accounts/${encodeURIComponent(accountId)}/tokens`, { name, expiresAt }));
+  }
+
+  /** An API token for a tool (AGT-4748): the secret comes back once; the overview reloads with its service account. */
+  createApiToken(name: string, role: ApiTokenRole, projects: readonly string[], expiresAt: string): Promise<CreatedApiToken | null> {
+    return this.mutate(this.http.post<CreatedApiToken>('/api/auth/api-tokens', { name, role, projects, expiresAt }));
   }
 
   revokeToken(accountId: string, tokenId: string): Promise<unknown> {
@@ -183,7 +189,7 @@ export class AccessService {
       error.set(null);
       return value;
     } catch (failure: unknown) {
-      error.set(message(failure, fallback));
+      error.set(accessErrorMessage(failure, fallback));
       return empty;
     }
   }
@@ -202,7 +208,7 @@ export class AccessService {
         this.clearProtectedState();
         this.state.set('denied');
       }
-      this.error.set(message(error, 'The change could not be saved.'));
+      this.error.set(accessErrorMessage(error, 'The change could not be saved.'));
       return null;
     } finally {
       this.busy.set(false);
@@ -217,7 +223,8 @@ export class AccessService {
   }
 }
 
-function message(error: unknown, fallback: string): string {
+/** The server's `message` from an error body, or the fallback. */
+export function accessErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof HttpErrorResponse) {
     const body = error.error as { message?: unknown } | null;
     if (body && typeof body.message === 'string' && body.message) return body.message;

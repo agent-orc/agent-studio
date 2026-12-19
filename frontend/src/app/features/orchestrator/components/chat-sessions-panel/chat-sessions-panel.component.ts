@@ -16,7 +16,7 @@ import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components
 import { TaskService } from '../../../../services/task.service';
 import { clearVisibleInterval, setVisibleInterval, type VisibleIntervalHandle } from '../../../../utils/visible-interval';
 import { CliCatalogStore } from '../../../cli/catalog';
-import { StudioTabStateService } from '../../../studio-shell/services/studio-tab-state.service';
+import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 import type { OrchestratorContextSession } from '../../models/orchestrator.model';
 import {
   buildChatSessionGroups,
@@ -46,7 +46,7 @@ export function chatLiveTone(live: string | null | undefined): StatusTone {
 const SCOPE_OPTIONS: readonly { value: ChatSessionScopeFilter; label: string }[] = [
   { value: 'all', label: 'All scopes' },
   { value: 'projects', label: 'Projects' },
-  { value: 'dossiers', label: 'Dossiers' },
+  { value: 'dossiers', label: 'Documents' },
   { value: 'tasks', label: 'Tasks' },
 ];
 

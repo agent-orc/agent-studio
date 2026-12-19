@@ -367,23 +367,12 @@
     // a 390 px card, so it overlapped the title. Long chips truncate instead.
     .task-card__subtask-chip {
       display: block;
-      box-sizing: border-box;
       width: fit-content;
       max-width: 100%;
-      min-height: var(--studio-card-pill-height);
-      margin: var(--studio-spacing-0) var(--studio-spacing-0) var(--studio-spacing-1);
-      padding: var(--studio-spacing-0) var(--studio-card-pill-padding-x);
-      overflow: hidden;
-      border-radius: var(--studio-card-pill-radius);
+      margin-block-end: var(--studio-spacing-1);
       font-size: var(--studio-card-meta-size);
       font-weight: 600;
       line-height: calc(var(--studio-card-pill-height) - 2px);
-      color: var(--studio-fg-muted);
-      background: transparent;
-      border: 1px dashed var(--studio-border);
-      text-overflow: ellipsis;
-      user-select: none;
-      white-space: nowrap;
     }
     .task-card__badges {
       display: flex;
@@ -1391,74 +1380,46 @@
       color: color-mix(in srgb, var(--studio-accent-strong) 76%, var(--studio-fg-dim));
     }
 
-    /* Compact cards show identity and recency in one dense row. */
     .task-card--compact {
       padding: var(--studio-card-compact-padding-block) var(--studio-card-compact-padding-inline);
       border-radius: var(--studio-card-compact-radius);
-      // Match scroll geometry to the compact card's painted height.
-      contain-intrinsic-size: 56px;
-    }
-    .task-card--compact .task-card__header,
-    .task-card--compact .task-card__badges,
-    .task-card--compact .task-card__meta,
-    .task-card--compact .task-card__pipeline,
-    .task-card--compact .task-card__git,
-    .task-card--compact .task-card__change-context,
-    .task-card--compact .task-card__commits,
-    .task-card--compact .task-card__no-commits,
-    .task-card--compact .task-card__activity {
-      display: none;
-    }
-    .task-card--compact .task-card__title {
-      display: flex;
-      align-items: center;
-      gap: var(--studio-spacing-2);
-      margin: var(--studio-spacing-0);
-      font-size: var(--studio-card-compact-title-size);
-      font-weight: 500;
-      line-height: var(--studio-card-compact-title-lh);
-      min-width: 0;
-    }
-    .task-card--compact .task-card__subtask-chip {
-      flex: 0 1 auto;
-      min-width: 0;
-      max-width: 45%;
-      margin: var(--studio-spacing-0);
-    }
-    .task-card--compact .task-card__title-text {
-      flex: 1 1 auto;
-      min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .task-card--compact .task-card__compact-disk {
-      display: inline-grid;
-      place-items: center;
-      width: 16px;
-      height: 16px;
-      border-radius: var(--studio-radius-pill);
-      background: var(--project-color, var(--studio-accent-strong));
-      color: var(--project-on, var(--studio-on-accent));
-      font-size: var(--studio-compat-type-4);
-      font-weight: 800;
-      flex: 0 0 auto;
-    }
-    .task-card--compact .task-card__compact-cli {
-      font-size: var(--studio-font-size-sm);
-      line-height: 1;
-      flex: 0 0 auto;
-    }
-    .task-card--compact .task-card__compact-time {
-      font-size: var(--studio-compat-type-1);
-      color: var(--studio-fg-muted);
-      font-variant-numeric: tabular-nums;
-      flex: 0 0 auto;
-      white-space: nowrap;
-    }
-    /* Tinted running state keeps compact cards visually steady. */
-    .task-card.task-card--compact.task-card--running {
-      background: var(--studio-bg-running);
+      contain-intrinsic-size: auto 80px;
+
+      .task-card__header { margin-bottom: var(--studio-spacing-1); }
+      .task-card__header-signals { flex-wrap: nowrap; }
+      .task-card__compact-project {
+        margin-inline-end: auto;
+        overflow: hidden;
+        color: var(--studio-fg-muted);
+        font-size: var(--studio-font-size-sm);
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+
+      .task-card__title {
+        margin-bottom: var(--studio-spacing-1);
+        font-size: var(--studio-card-compact-title-size);
+        line-height: var(--studio-card-compact-title-lh);
+      }
+
+      .task-card__title-text {
+        display: -webkit-inline-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        overflow: hidden;
+        font-weight: 500;
+        vertical-align: top;
+      }
+
+      .task-card__compact-reason {
+        display: block;
+        max-inline-size: 100%;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+
+      .task-card__meta { margin-bottom: var(--studio-spacing-0); }
     }
 .task-card__better-candidates {
   margin-block: var(--studio-spacing-1);
@@ -1482,4 +1443,10 @@
   color: var(--studio-fg-strong);
   font-size: var(--studio-font-size-sm);
   line-height: 1.4;
+}
+
+.task-card[data-document-highlight='dimmed']:not(:hover, :focus-within) { opacity: 0.45; }
+.task-card[data-document-highlight='match'] {
+  outline: 1px solid var(--studio-accent);
+  outline-offset: -1px;
 }

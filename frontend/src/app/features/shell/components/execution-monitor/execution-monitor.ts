@@ -7,7 +7,8 @@ import { TaskState } from '../../../../models/task.model';
 import { laneName } from '../../../../models/lane-presentation';
 import { executionHostRoute } from '../../../../models/remedy-action.model';
 import { NowTickService } from '../../../../services/now-tick.service';
-import { withRouteSegment } from '../../../../services/url-hash.util';
+import { withRouteSegment } from '../../../../core/navigation/url-hash.util';
+import { taskPanePath } from '../../../../core/navigation/task-detail-pane';
 import { ExecutionWeeklyQuotaComponent } from '../execution-weekly-quota/execution-weekly-quota';
 import { pollExecutionEvidence, readExecutionEvidence } from '../../services/execution-evidence-poll';
 import { executionMachines, type ExecutionSnapshot, type QueueEvidence, type Machine } from './execution-monitor.model';
@@ -82,15 +83,13 @@ export class ExecutionMonitorComponent {
     return withRouteSegment(this.document.location.hash, route);
   }
 
+  /** A run or a pipeline step opens the card's Runs pane on it (AGT-5021). */
   card(key: string, attempt?: string | null, step?: string): string {
     const params = new URLSearchParams();
     if (step) params.set('focus', 'step:' + step);
-    else if (attempt) {
-      params.set('view', 'overview:activity');
-      params.set('focus', 'run:' + attempt);
-    }
+    else if (attempt) params.set('focus', 'run:' + attempt);
     const query = params.toString();
-    return this.href('/tasks/' + encodeURIComponent(key) + (query ? '?' + query : ''));
+    return this.href(taskPanePath(key, query ? 'runs' : null) + (query ? '?' + query : ''));
   }
 
   host(id: string, capability?: string): string {

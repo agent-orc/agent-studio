@@ -7,10 +7,10 @@
     "type": "markdown",
     "fingerprint": {
       "algorithm": "sha256",
-      "hash": "2176a5a23e9b4897f27a9b0c434a497bde24a05810b7ca2882026f2276b82527",
-      "sizeBytes": 13705,
-      "lineCount": 117,
-      "capturedAt": "2026-08-04T18:27:51.3992241Z"
+      "hash": "f2178d586ad15b860d58fa58adf8514aea5f9713adf8fe22c15299f0b5c6cc40",
+      "sizeBytes": 30658,
+      "lineCount": 207,
+      "capturedAt": "2026-12-09T17:59:31.640Z"
     }
   },
   "agentReads": {

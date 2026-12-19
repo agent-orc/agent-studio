@@ -1,3 +1,4 @@
+using AgentStudio.Reports;
 
 using Xunit;
 
@@ -30,7 +31,7 @@ public class DriftReportArchitectureModelTests : IDisposable
     public void Validator_AcceptsReportWithoutArchitectureModel()
     {
         var report = MakeBaseReport(architectureModel: null);
-        Assert.True(DriftReportValidator.TryValidate(report, out var error), error);
+        Assert.True(ReportValidator.TryValidate(report, out var error), error);
     }
 
     [Fact]
@@ -41,7 +42,7 @@ public class DriftReportArchitectureModelTests : IDisposable
             .ToArray();
         var model = new DriftArchitectureModel("model-a", "Sample Map", elements);
         var report = MakeBaseReport(architectureModel: model);
-        Assert.True(DriftReportValidator.TryValidate(report, out var error), error);
+        Assert.True(ReportValidator.TryValidate(report, out var error), error);
     }
 
     [Fact]
@@ -52,7 +53,7 @@ public class DriftReportArchitectureModelTests : IDisposable
             .ToArray();
         var model = new DriftArchitectureModel("model-a", "Sample Map", elements);
         var report = MakeBaseReport(architectureModel: model);
-        Assert.False(DriftReportValidator.TryValidate(report, out var error));
+        Assert.False(ReportValidator.TryValidate(report, out var error));
         Assert.Contains("at most ten", error, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -64,7 +65,7 @@ public class DriftReportArchitectureModelTests : IDisposable
             "Sample Map",
             new[] { MakeElement("dup"), MakeElement("dup") });
         var report = MakeBaseReport(architectureModel: model);
-        Assert.False(DriftReportValidator.TryValidate(report, out var error));
+        Assert.False(ReportValidator.TryValidate(report, out var error));
         Assert.Contains("not unique", error, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -74,7 +75,7 @@ public class DriftReportArchitectureModelTests : IDisposable
         var bad = MakeElement("e1") with { Score = 120 };
         var model = new DriftArchitectureModel("m", "T", new[] { bad });
         var report = MakeBaseReport(architectureModel: model);
-        Assert.False(DriftReportValidator.TryValidate(report, out var error));
+        Assert.False(ReportValidator.TryValidate(report, out var error));
         Assert.Contains("score", error, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -110,7 +111,7 @@ public class DriftReportArchitectureModelTests : IDisposable
             Label: id.ToUpperInvariant(),
             ExpectedRole: "Owns " + id,
             Score: 80,
-            Severity: DriftSeverity.Info,
+            Severity: ReportSeverity.Info,
             SourceCoverage: 0.8,
             Status: DriftFindingStatus.New,
             EvidenceRefs: new[] { $"docs/{id}.md" });
@@ -121,7 +122,7 @@ public class DriftReportArchitectureModelTests : IDisposable
             ReportId: "01TEST" + Guid.NewGuid().ToString("N").Substring(0, 8),
             Project: "demo",
             CreatedAt: DateTime.UtcNow,
-            Trigger: DriftReportTrigger.Manual,
+            Trigger: ReportTrigger.Manual,
             Scope: new DriftReportScope(DriftReportScopeKind.Project),
             OverallScore: 70,
             ScoreBand: DriftScoreBand.Watch,
@@ -130,7 +131,7 @@ public class DriftReportArchitectureModelTests : IDisposable
                 new DriftDimension(
                     Type: DriftDimensionType.Architecture,
                     Score: 70,
-                    Severity: DriftSeverity.Info,
+                    Severity: ReportSeverity.Info,
                     Confidence: 0.8,
                     SourceCoverage: 0.8,
                     Status: DriftFindingStatus.New,
@@ -142,7 +143,7 @@ public class DriftReportArchitectureModelTests : IDisposable
             FollowUpTaskSuggestions: Array.Empty<DriftFollowUpSuggestion>(),
             SchemaVersion: 1,
             ArchitectureModel: architectureModel,
-            Producer: DriftReportDefaults.ManualProducer,
-            ParseStatus: DriftReportParseStatus.Structured);
+            Producer: new ReportProducer(ReportProducerKind.Manual),
+            ParseStatus: ReportParseStatus.Structured);
     }
 }

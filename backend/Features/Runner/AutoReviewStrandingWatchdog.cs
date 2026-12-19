@@ -427,9 +427,20 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
             : $"{review.AttemptId}:{review.Outcome}:{review.TestedResultSha ?? review.Subject.ExpectedResultSha}";
     }
 
-    internal bool HasSupersededVerdict(TaskInfo card)
+    internal IReadOnlyDictionary<string, DeliveryVerdictInput>? ReadDeliveryVerdictInputs()
+        => _authority.ReadBoardAuthoritySnapshot().DeliveryVerdicts;
+
+    internal bool HasSupersededVerdict(TaskInfo card) => ReadSupersededVerdict(card) == true;
+
+    internal bool? ReadSupersededVerdict(TaskInfo card, DeliveryVerdictInput? input = null)
     {
+        if (input is { } known && (known.Run.AttemptId is null || known.Review.AttemptId is null))
+            return false;
         var projection = _authority.GetTaskProjection(CardKey(card));
+        // A current ID can outlive a temporarily unreadable archive shard.
+        // Match the existing false answer for this pass and retry on the next.
+        if (input.HasValue && (projection.CurrentRunAttempt is null || projection.CurrentReviewAttempt is null))
+            return null;
         return projection.CurrentRunAttempt is { State: AttemptLifecycleState.Completed, ResultSha: not null } run
             && projection.CurrentReviewAttempt is
                 { State: AttemptLifecycleState.Completed or AttemptLifecycleState.Superseded } review
@@ -1011,7 +1022,7 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
             && projection.CurrentReviewAttempt?.AttemptId == record.ReviewAttemptId;
     }
 
-    private static string CardKey(TaskInfo card)
+    internal static string CardKey(TaskInfo card)
         => !string.IsNullOrWhiteSpace(card.Key) ? card.Key :
             !string.IsNullOrWhiteSpace(card.TaskKey) ? card.TaskKey : card.Id;
 

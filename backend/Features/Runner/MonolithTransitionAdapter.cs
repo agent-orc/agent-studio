@@ -10,8 +10,23 @@ namespace AgentStudio.Runner;
 /// <summary>Host boundary for the shared decision library. No transition rules belong here.</summary>
 public static class MonolithTransitionAdapter
 {
+    internal static string? SkillContextAdmission(IEnumerable<RunSkillCandidate> candidates)
+        => RunSkillPolicy.AdmissionFailure(candidates);
+
+    internal static bool MatchesSkill(RunSkillPackage package, string mode, IEnumerable<string> paths)
+        => RunSkillPolicy.Matches(package, mode, paths);
+
+    internal static IReadOnlyList<RunSkillCandidate> BudgetSkills(IEnumerable<RunSkillCandidate> candidates)
+        => RunSkillPolicy.ApplyBudget(candidates);
+
+    internal static IReadOnlyList<RunSkillCandidate> CheckSkillDelivery(
+        RunSkillSelection selection, IReadOnlyList<string> paths) => RunSkillPolicy.Delivery(selection, paths);
+
     internal static bool ParksIncompatibleProjectDefinition(string? outcome)
         => ProjectDefinitionCompatibilityPolicy.ParksPrelaunchRelease(outcome);
+
+    internal static bool ParksInvalidCardDefinition(string? outcome)
+        => ProjectDefinitionCompatibilityPolicy.ParksCardDefinitionRelease(outcome);
 
     internal static bool ParksProjectDefinitionReview(IReadOnlyList<ProjectDefinitionIssue> issues,
         int priorReissues, int maxReissues)
@@ -61,8 +76,8 @@ public static class MonolithTransitionAdapter
         => AutomaticAcceptancePolicy.Permits(autonomyLevel);
 
     public static Contract.ReviewReportRequest ReviewMeasurements(
-        Contract.ReviewReportRequest request, Contract.ReviewPlanDto? plan)
-        => ReviewMeasurementPolicy.NormalizeReport(request, plan);
+        Contract.ReviewReportRequest request, Contract.ReviewPlanDto? plan, bool replayInfrastructureOutcome = false)
+        => ReviewMeasurementPolicy.NormalizeReport(request, plan, replayInfrastructureOutcome);
 
     internal static bool ReviewPlanReaderMayBuild(
         ReviewPlanReaderHold hold, int readerVersion, string? inputRevision)
@@ -154,6 +169,15 @@ public static class MonolithTransitionAdapter
     internal static bool OwnsIntegrationConflict(ConflictOwner? owner, string cardId, string attemptId, long fence)
         => IntegrationConflictPolicy.Owns(owner, cardId, attemptId, fence);
 
+    internal static ConflictOwnerReleaseReason? ReleaseIntegrationConflictOwner(string? lane, bool integrated,
+        bool accepted = false, bool deliverySuperseded = false, bool sourceRecoveryActive = false,
+        bool retiredAttempt = false, bool repairOwner = false)
+        => IntegrationConflictPolicy.ReleaseOwner(lane, integrated, accepted, deliverySuperseded, sourceRecoveryActive,
+            retiredAttempt, repairOwner);
+
+    internal static bool MaySettlePublishedRepair(string originalLane, bool originalDeliveryContained)
+        => IntegrationConflictPolicy.MaySettlePublishedRepair(originalLane, originalDeliveryContained);
+
     public static int DispatchWaveOrder(int requested, int allocated, string? wave)
         => DispatchWavePolicy.InitialOrder(requested, allocated, wave);
     public static bool DispatchNeedsWave(int count) => DispatchWavePolicy.NeedsWave(count);
@@ -180,8 +204,8 @@ public static class MonolithTransitionAdapter
     public static string? DispatchLaterCard(IReadOnlyList<(string Card, DateTimeOffset At)> admissions)
         => DispatchLeasePolicy.LaterCard(admissions);
 
-    public static bool DispatchDependencyRemoval(string persona, string? origin, bool redeemedT2)
-        => DispatcherAuthorityPolicy.MayRemoveDependency(persona, origin, redeemedT2);
+    public static bool DispatchDependencyRemoval(string teamMember, string? origin, bool redeemedT2)
+        => DispatcherAuthorityPolicy.MayRemoveDependency(teamMember, origin, redeemedT2);
 
     public static bool GuardianShadowWeekComplete(DateTimeOffset? since, DateTimeOffset now)
         => LineGuardianPolicy.ShadowWeekComplete(since, now);
@@ -193,9 +217,9 @@ public static class MonolithTransitionAdapter
     public static bool DispatcherOperation(DispatcherOperationFacts facts)
         => DispatcherAuthorityPolicy.Admits(facts);
 
-    public static bool DispatcherLease(string persona, bool active, bool grants, bool shadowGate,
+    public static bool DispatcherLease(string teamMember, bool active, bool grants, bool shadowGate,
         bool expired, long expectedFence, long fence)
-        => DispatcherAuthorityPolicy.MayAcquireLease(persona, active, grants, shadowGate, expired, expectedFence, fence);
+        => DispatcherAuthorityPolicy.MayAcquireLease(teamMember, active, grants, shadowGate, expired, expectedFence, fence);
 
     public static DispatchPlan DispatchExclusive(DispatchPlan plan, IReadOnlyList<DispatchExclusiveMark> prior,
         IReadOnlySet<string> present) => DispatchPickupPolicy.PreserveExclusive(plan, prior, present);
@@ -273,6 +297,12 @@ public static class MonolithTransitionAdapter
     public static IntegrationResultDecision IntegrationResult(string outcome, int attemptsUsed)
         => IntegrationResultPolicy.Decide(outcome, attemptsUsed);
     public static TimeSpan IntegrationHoldRecheckInterval => IntegrationResultPolicy.HoldRecheckInterval;
+    public static bool PublicationAwaitsCatalog(string? status)
+        => RuntimeAssetPublicationPolicy.AwaitsCatalog(status);
+    public static bool RuntimeCatalogWaitExpired(DateTimeOffset since, DateTimeOffset now)
+        => RuntimeAssetPublicationPolicy.CatalogWaitExpired(since, now);
+    public static TimeSpan MissingRuntimeCatalogRetryDelay(int attempts)
+        => RuntimeAssetPublicationPolicy.MissingCatalogRetryDelay(attempts);
     public static bool MayIntegrateLineStop(string? lineStop, string cardId, IReadOnlyList<string> repairs)
         => TestQuarantineLifecyclePolicy.MayIntegrateLineStop(lineStop, cardId, repairs);
     public static ReviewBudgetDecision ReviewBudget(ReviewBudgetFacts facts) => ReviewBudgetPolicy.Decide(facts);
@@ -304,6 +334,9 @@ public static class MonolithTransitionAdapter
 
     public static TransitionDecision StageCoding(string taskId, string attemptId, string? targetState)
         => StageDecisionPolicy.Coding(taskId, attemptId, targetState);
+
+    public static bool AbandonsCodingCompletion(string currentState)
+        => StageDecisionPolicy.AbandonsCodingCompletion(currentState);
 
     public static bool ReportReviewHostRuns(bool reportOnly, bool monolithOwnsAutoReview)
         => ReportReviewPolicy.HostRunsReportReview(reportOnly, monolithOwnsAutoReview);
@@ -771,6 +804,14 @@ public static class MonolithTransitionAdapter
     public static bool ReviewCheckoutRetryExcludesHost(DateTime? lastFailureOnHostAt, DateTime? checkoutReadProbeIssuedAt)
         => ReviewCheckoutRetryPolicy.ExcludesHost(lastFailureOnHostAt, checkoutReadProbeIssuedAt);
 
+    public static ReviewDiagnosisGrade CaptureInvalidReviewDiagnosis(string attemptId,
+        Contract.ReviewReportRequest report, Contract.ReviewPlanDto? plan)
+        => ReviewDiagnosisRepeatPolicy.Capture(attemptId, report, plan);
+
+    public static ReviewDiagnosisRepeatDecision? RepeatedReviewDiagnosis(
+        ReviewDiagnosisGrade current, IEnumerable<ReviewDiagnosisGrade> previous)
+        => ReviewDiagnosisRepeatPolicy.Decide(current, previous);
+
     public static ReviewInfrastructureRepeatDiagnosis? ReviewInfrastructureRepeatPolicyDiagnose(IReadOnlyList<ReviewInfrastructureAttemptFact> chainOldestFirst, string? plannedIntegrationRef)
         => ReviewInfrastructureRepeatPolicy.Diagnose(chainOldestFirst, plannedIntegrationRef);
 
@@ -806,6 +847,9 @@ public static class MonolithTransitionAdapter
 
     public static string TransitionDecisionPolicyCompletionLane(string outcome, bool providerRejected)
         => TransitionDecisionPolicy.CompletionLane(outcome, providerRejected);
+
+    public static string TransitionDecisionPolicyConceptCompletionOutcome(string outcome, bool concept, bool delivered)
+        => TransitionDecisionPolicy.ConceptCompletionOutcome(outcome, concept, delivered);
 
     public static bool TransitionDecisionPolicyCreateReview(string outcome, bool verifiedDelivery, bool reportOnly)
         => TransitionDecisionPolicy.CreateReview(outcome, verifiedDelivery, reportOnly);

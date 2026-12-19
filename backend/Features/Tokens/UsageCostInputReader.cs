@@ -11,14 +11,15 @@ internal static class UsageCostInputReader
     public static IReadOnlyList<UsageCostInput> Read(IReadOnlyList<ProjectRecord> allProjects,
         IReadOnlyList<ProjectRecord> visibleProjects, ProjectTokenLedger ledger,
         AgentMessageBusStore bus, TaskScannerService scanner, IConfiguration configuration,
-        DateTime weekStartUtc, bool includeUnattributed)
+        DateTime weekStartUtc, bool includeUnattributed, UsageCostInputCache.Week? cache = null)
     {
         var inputs = new List<UsageCostInput>();
         foreach (var project in visibleProjects)
         {
             try
             {
-                var snapshot = ledger.LoadSnapshot(project.DisplayName, project.StorageLocation);
+                var snapshot = cache?.Project(project.Id).ReadLedger(ledger, project)
+                    ?? ledger.LoadSnapshot(project.DisplayName, project.StorageLocation);
                 inputs.Add(new UsageCostInput(project.Id, project.DisplayName,
                     snapshot.Entries, snapshot.Freshness,
                     snapshot.ReceiptSummaries.Values.Select(summary => (DateTime?)summary.LastUpdate).Max()));
@@ -42,7 +43,9 @@ internal static class UsageCostInputReader
             {
                 var current = inputs[index];
                 if (current.ProjectId is null) continue;
-                inputs[index] = current with { Entries = workspaceUsage.MergeInto(current.ProjectId, current.Entries) };
+                var merged = cache?.Project(current.ProjectId).Merge(workspaceUsage, current.Entries)
+                    ?? workspaceUsage.MergeInto(current.ProjectId, current.Entries);
+                inputs[index] = current with { Entries = merged };
             }
             inputs.Add(new UsageCostInput(null, "Unattributed one-shot jobs", unattributed,
                 new ProjectTokenDataFreshness

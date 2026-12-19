@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-taskboard.local/schemas/wiki-document-companion.schema.json",
+  "schemaVersion": "wiki-document-companion/v1",
+  "title": "Delivery chain guide",
+  "kind": "guide",
+  "owner": "fleet-operator",
+  "contributors": [
+    "reliability-engineer"
+  ],
+  "source": {
+    "path": "docs/areas/delivery-chain/guide.md",
+    "type": "markdown",
+    "fingerprint": {
+      "algorithm": "sha256",
+      "hash": "b37189f78bfe85239b95f9f3895ba64ac8328e0597380bf1eb4140b774cbea51",
+      "sizeBytes": 12476,
+      "lineCount": 150,
+      "capturedAt": "2026-12-09T17:59:31.640Z"
+    }
+  }
+}

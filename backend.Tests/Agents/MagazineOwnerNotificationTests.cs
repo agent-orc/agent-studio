@@ -1,7 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using AgentStudio.Magazine;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Security;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;

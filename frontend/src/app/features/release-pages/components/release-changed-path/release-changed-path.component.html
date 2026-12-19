@@ -1,0 +1,15 @@
+<span class="status" [attr.data-status]="change().status">{{ statusLabel() }}</span>
+<span class="path">
+  @if (href(); as target) {
+    <a [href]="target" data-testid="release-changed-path-link">{{ change().path }}</a>
+  } @else {
+    <code>{{ change().path }}</code>
+  }
+  @if (change().oldPath) { <span class="old">from <code>{{ change().oldPath }}</code></span> }
+  @if (!href() && change().status !== 'removed') { <span class="old">No Studio page</span> }
+</span>
+@if (showKind()) { <span class="kind">{{ kindLabel() }}</span> }
+@if (productState(); as state) {
+  <sui-product-state-badge class="state" [value]="state" [compact]="true"
+    testId="release-changed-path-product-state" />
+}

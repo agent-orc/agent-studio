@@ -1,0 +1,7 @@
+/* The product state keeps its whole label in a crowded header row; the title absorbs the squeeze. */
+:host {
+  display: inline-flex;
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 100%;
+}

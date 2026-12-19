@@ -181,6 +181,92 @@ public sealed class TaskRoutingPublicationRaceTests : IDisposable
             Clock).Status);
     }
 
+    /// <summary>AGT-4746: the operator's card route is one fenced write, recorded on the timeline.</summary>
+    [Fact]
+    public void OperatorRoute_WritesTheWholeRouteAsAHardPin_AndRecordsItOnTheTimeline()
+    {
+        var fixture = CreateFixture($$"""
+            {"id":"routing","key":"TST-41","title":"Routing","state":"2-ready","order":10,
+             "agent":"codex","cliType":"codex","model":"{{ModelIds.Gpt6Sol}}","thinkingLevel":"medium",
+             "pinMode":"preference","sessionName":"previous"}
+            """);
+        var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
+        var mutations = Mutations(fixture, timeline: timeline);
+
+        var write = mutations.SetJobRoute("routing", CliTypes.Claude, ModelIds.ClaudeOpus55, "high", "hard",
+            fixture.WatchPath, "service-account:operator");
+
+        Assert.Equal(CardRouteWriteStatus.Applied, write.Status);
+        Assert.Equal(new CardRouteValue(CliTypes.Codex, ModelIds.Gpt6Sol, "medium", "preference"), write.From);
+        Assert.Equal(new CardRouteValue(CliTypes.Claude, ModelIds.ClaudeOpus55, "high", "hard"), write.To);
+        using (var persisted = JsonDocument.Parse(File.ReadAllText(fixture.TaskPath)))
+        {
+            var root = persisted.RootElement;
+            Assert.Equal(CliTypes.Claude, root.GetProperty("cliType").GetString());
+            Assert.Equal(CliTypes.Claude, root.GetProperty("agent").GetString());
+            Assert.Equal(ModelIds.ClaudeOpus55, root.GetProperty("model").GetString());
+            Assert.Equal("high", root.GetProperty("thinkingLevel").GetString());
+            Assert.Equal("hard", root.GetProperty("pinMode").GetString());
+            Assert.True(root.GetProperty("modelExplicit").GetBoolean());
+            Assert.Equal("", root.GetProperty("sessionName").GetString());
+        }
+        var claim = Assert.Single(fixture.Scanner.GetLiveSnapshotWithReferenceIndex().Live);
+        Assert.Equal((CliTypes.Claude, ModelIds.ClaudeOpus55, "high", "hard"), (claim.CliType, claim.Model, claim.ThinkingLevel, claim.PinMode));
+        var recorded = Assert.Single(timeline.ReadAll(fixture.Folder), row => row.Kind == TimelineEventKinds.RouteChanged);
+        Assert.Equal("service-account:operator", recorded.Actor);
+        Assert.Equal(CliTypes.Codex, recorded.Details!["fromCliType"]);
+        Assert.Equal(ModelIds.ClaudeOpus55, recorded.Details["toModel"]);
+        Assert.Equal("preference", recorded.Details["fromPinMode"]);
+        Assert.Equal("hard", recorded.Details["toPinMode"]);
+    }
+
+    [Fact]
+    public void OperatorRoute_RefusesARunningCardAndLeavesItUntouched()
+    {
+        var fixture = CreateFixture("""
+            {"id":"routing","key":"TST-41","title":"Routing","state":"2-ready","order":10,
+             "agent":"codex","cliType":"codex","model":"gpt-6-sol","thinkingLevel":"medium"}
+            """);
+        var authority = new AttemptAuthorityService(fixture.Config, NullLogger<AttemptAuthorityService>.Instance);
+        var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
+        var mutations = Mutations(fixture, authority, timeline);
+        Assert.True(authority.AcquireRun("TST-41", "project", null, "runner", "host", 60, "running").Accepted);
+        var bytes = File.ReadAllText(fixture.TaskPath);
+
+        Assert.Equal(CardRouteWriteStatus.Running, mutations.SetJobRoute("routing", CliTypes.Claude, ModelIds.ClaudeOpus55,
+            "high", "hard", fixture.WatchPath).Status);
+        Assert.Equal(bytes, File.ReadAllText(fixture.TaskPath));
+        Assert.DoesNotContain(timeline.ReadAll(fixture.Folder), row => row.Kind == TimelineEventKinds.RouteChanged);
+        Assert.Equal(CardRouteWriteStatus.NotFound, mutations.SetJobRoute("missing", CliTypes.Claude, null, null, "hard",
+            fixture.WatchPath).Status);
+    }
+
+    [Fact]
+    public void PromptAppend_AddsTheSectionOnce_AndRecordsTheBriefChange()
+    {
+        var fixture = CreateFixture("""{"id":"routing","title":"Routing","state":"2-ready","order":10}""");
+        File.WriteAllText(Path.Combine(fixture.Folder, "prompt.md"), "# Task\n\nFix the parser.\n");
+        var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
+        var mutations = Mutations(fixture, timeline: timeline);
+        const string section = "\r\n## Addendum: Windows\r\n\r\nRun the contract on Windows 11.\r\n";
+
+        var first = mutations.AppendPromptSection("routing", section, fixture.WatchPath, "service-account:operator");
+        Assert.Equal(new PromptAppendResult(PromptAppendStatus.Appended, "## Addendum: Windows"), first);
+        var prompt = File.ReadAllText(Path.Combine(fixture.Folder, "prompt.md"));
+        Assert.Equal("# Task\n\nFix the parser.\n\n## Addendum: Windows\n\nRun the contract on Windows 11.\n", prompt);
+        Assert.Single(timeline.ReadAll(fixture.Folder), row => row.Kind == TimelineEventKinds.BriefChanged
+            && row.Actor == "service-account:operator");
+
+        Assert.Equal(PromptAppendStatus.AlreadyPresent,
+            mutations.AppendPromptSection("routing", "## Addendum: Windows\nOther text.", fixture.WatchPath).Status);
+        Assert.Equal(prompt, File.ReadAllText(Path.Combine(fixture.Folder, "prompt.md")));
+        Assert.Single(timeline.ReadAll(fixture.Folder), row => row.Kind == TimelineEventKinds.BriefChanged);
+        // A heading that only contains the marker is not the section.
+        Assert.Equal(PromptAppendStatus.Appended,
+            mutations.AppendPromptSection("routing", "## Addendum", fixture.WatchPath).Status);
+        Assert.Throws<ArgumentException>(() => mutations.AppendPromptSection("routing", " \n ", fixture.WatchPath));
+    }
+
     private static readonly FakeTimeProvider Clock = new(new DateTimeOffset(2026, 11, 28, 12, 0, 0, TimeSpan.Zero));
 
     private static ConfirmedRouteRequest Request(CardRouteSnapshot card) => new(Guid.NewGuid(),
@@ -221,11 +307,12 @@ public sealed class TaskRoutingPublicationRaceTests : IDisposable
         return fixture;
     }
 
-    private static TaskMutationService Mutations(Fixture fixture, AttemptAuthorityService? authority = null) => new(fixture.Scanner,
+    private static TaskMutationService Mutations(Fixture fixture, AttemptAuthorityService? authority = null,
+        TimelineLog? timeline = null) => new(fixture.Scanner,
         new ClientIdentityStore(fixture.Config, NullLogger<ClientIdentityStore>.Instance),
         new ProjectRegistry(fixture.Config, NullLogger<ProjectRegistry>.Instance),
         new TaskChangeNotifier(NullLogger<TaskChangeNotifier>.Instance),
-        NullLogger<TaskMutationService>.Instance, routingAuthority: authority);
+        NullLogger<TaskMutationService>.Instance, timeline: timeline, routingAuthority: authority);
 
     private sealed class Fixture(IConfiguration config, WatcherRaceScanner scanner,
         string watchPath, string folder, string taskPath)

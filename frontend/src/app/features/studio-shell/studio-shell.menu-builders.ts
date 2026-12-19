@@ -1,72 +1,21 @@
 /**
  * Pure helpers that turn the studio-shell's reactive state into MenuItem
- * lists for the shared <app-menu> surfaces (tab right-click + project
- * picker). Extracted out of studio-shell.component.ts to keep the
+ * lists for the shared <app-menu> surface of the project picker. Extracted out of studio-shell.component.ts to keep the
  * component's TypeScript size under its baseline budget after F23.
  */
 import type { MenuItem } from '@studio/ui/components/menu/index';
-
-export interface ProjectPickerRow {
-  name: string;
-  initial: string;
-  color: string;
-  totalJobs: number;
-  isActive: boolean;
-}
-
-export interface TabCtxMenuInputs {
-  totalTabs: number;
-  hasTabsToRight: boolean;
-  hasTabsToLeft: boolean;
-  /** When the tab is a task, provide its identifiers for copy actions. */
-  task?: { title: string; id: string; key?: string | null } | null;
-}
-
-export function buildTabCtxMenuItems(input: TabCtxMenuInputs): readonly MenuItem[] {
-  const items: MenuItem[] = [];
-
-  if (input.task) {
-    items.push(
-      { kind: 'row', id: 'copy-name', label: 'Copy Name' },
-      { kind: 'row', id: 'copy-id', label: 'Copy ID' },
-    );
-    if (input.task.key) {
-      items.push({ kind: 'row', id: 'copy-key', label: `Copy Key (${input.task.key})` });
-    }
-    items.push({ kind: 'separator' });
-  }
-
-  items.push({ kind: 'row', id: 'close', label: 'Close' });
-  items.push(
-    {
-      kind: 'row',
-      id: 'close-others',
-      label: 'Close Others',
-      disabled: input.totalTabs <= 1,
-    },
-    {
-      kind: 'row',
-      id: 'close-right',
-      label: 'Close to the Right',
-      disabled: !input.hasTabsToRight,
-    },
-    {
-      kind: 'row',
-      id: 'close-left',
-      label: 'Close to the Left',
-      disabled: !input.hasTabsToLeft,
-    },
-    { kind: 'separator' },
-    { kind: 'row', id: 'close-all', label: 'Close All' },
-  );
-  return items;
-}
+import type { ExplorerProjectNode } from './components/explorer-workspace-tree/explorer-workspace-groups';
 
 export interface ProjectPickerInputs {
-  rows: readonly ProjectPickerRow[];
+  rows: readonly ExplorerProjectNode[];
   totalProjectJobs: number;
   allProjectsActive: boolean;
   activeTabKind: string | undefined;
+  activeProjectId: string | null;
+}
+
+export function projectPickerLabel(project: Pick<ExplorerProjectNode, 'displayLabel' | 'shortCode'>): string {
+  return project.shortCode ? `${project.displayLabel} (${project.shortCode})` : project.displayLabel;
 }
 
 export function buildProjectPickerItems(input: ProjectPickerInputs): readonly MenuItem[] {
@@ -80,15 +29,26 @@ export function buildProjectPickerItems(input: ProjectPickerInputs): readonly Me
       active: input.allProjectsActive,
     },
   ];
-  for (const p of input.rows) {
+  const projectRows = new Map<string, ExplorerProjectNode>();
+  for (const row of input.rows) {
+    // A watch path and task rows can use different names for one registered project.
+    const key = row.projectId ? `id:${row.projectId}` : `name:${row.name}`;
+    const current = projectRows.get(key);
+    if (!current || row.totalJobs > current.totalJobs || (row.totalJobs === current.totalJobs && row.isActive)) {
+      projectRows.set(key, row);
+    }
+  }
+  for (const p of projectRows.values()) {
     items.push({
       kind: 'row',
       id: p.name,
-      label: p.name,
+      label: p.displayLabel,
+      hint: p.shortCode ? `(${p.shortCode})` : undefined,
       leadingGlyph: { background: p.color, initial: p.initial },
       trailingBadge: String(p.totalJobs),
-      active: p.isActive && input.activeTabKind !== 'welcome',
-      tooltip: `${p.name} (double-click for Deck)`,
+      active: (p.isActive || (p.projectId !== null && p.projectId === input.activeProjectId))
+        && input.activeTabKind !== 'welcome',
+      tooltip: projectPickerLabel(p),
     });
   }
   return items;

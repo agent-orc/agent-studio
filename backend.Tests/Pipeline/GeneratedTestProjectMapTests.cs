@@ -34,6 +34,22 @@ public sealed class GeneratedTestProjectMapTests
         Assert.Contains(plan.Audit.OmittedTestCommands, command => command.Contains(BackendTests));
     }
 
+    /// <summary>
+    /// AGT-4988 (AGT-4860): the dependency-map tests sit outside the solution the
+    /// declared build builds, so their command builds the project itself.
+    /// </summary>
+    [Fact]
+    public void ProjectOutsideTheBuiltSolutionRunsWithoutNoBuild()
+    {
+        var plan = Plan("tools/dependency-map/src/Planner.cs");
+
+        Assert.False(plan.Audit.FullSuiteRequired);
+        var test = Assert.Single(Tests(plan));
+        Assert.Equal(
+            "dotnet test \"tools/dependency-map/tests/DependencyMap.Tests.csproj\" --filter Category!=MachineBound",
+            test.Command);
+    }
+
     [Fact]
     public void RunnerDiffSelectsBackendRunnerAndTaskServerTests()
     {
@@ -86,6 +102,10 @@ public sealed class GeneratedTestProjectMapTests
             && command.Command == "bash scripts/npm-frontend.sh run typecheck");
         Assert.Contains(plan.Commands, command => command.Kind == VerifyCommandKind.Lint
             && command.Command == "bash scripts/npm-frontend.sh run lint");
+        var repositoryLint = Assert.Single(plan.Commands, command => command.Kind == VerifyCommandKind.Lint
+            && command.Command == "node scripts/lint-repository.mjs");
+        Assert.Equal("", repositoryLint.WorkingSubdir);
+        Assert.Equal("repository-lint", repositoryLint.Stage?.Id);
         Assert.Contains("fast check format: frontend/ declares no 'format:check' script", plan.Audit.Reasons);
     }
 

@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { contrastRatio } from '../helpers/contrast';
 import { sampleColours, setTheme } from '../helpers/theme';
 
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 const PROJECT = 'fixture-commit-contrast';
 const WATCH_PATH = 'C:/fixtures/commit-contrast-repo';
 
@@ -87,6 +88,7 @@ async function installRoutes(page: Page) {
     }
     route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }).catch(() => undefined);
   });
+  await stubMockedStudioSession(page);
 
   const grouped = { status: 200, contentType: 'application/json', body: JSON.stringify(GROUPED_PAYLOAD) };
   await page.route('**/api/v1/studio/board**', (route) => route.fulfill(grouped));
@@ -145,7 +147,7 @@ async function gotoBoard(page: Page): Promise<void> {
   await installRoutes(page);
   await page.goto('/?includeFixtures=true');
   await page.waitForLoadState('domcontentloaded');
-  await expect(page.locator('[data-testid="studio-board"], [data-testid="kanban-dashboard"]').first())
+  await expect(page.getByTestId('studio-board').first())
     .toBeVisible({ timeout: 15_000 });
   await expect(page.locator('[data-testid="task-card"]').first()).toBeVisible({ timeout: 15_000 });
 }

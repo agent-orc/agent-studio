@@ -148,7 +148,7 @@ public sealed class RemoteReviewExecutorTests : IDisposable
     [InlineData(true, true, false)]
     public async Task Reattach_with_durable_result_reports_it_without_starting_a_worker(bool container, bool missing, bool superseded)
     {
-        var handler = new InterruptedArtifactHandler { ConfirmRenewal = container, NewAuthorityEpoch = superseded };
+        var handler = new InterruptedArtifactHandler { ConfirmRenewal = true, NewAuthorityEpoch = superseded };
         using var http = new HttpClient(handler) { BaseAddress = new Uri("http://task-server") };
         var options = Options();
         using var client = new TaskServerClient(
@@ -199,7 +199,7 @@ public sealed class RemoteReviewExecutorTests : IDisposable
             Assert.Single(handler.Renewals);
             return;
         }
-        if (container) Assert.Single(handler.Renewals);
+        Assert.Single(handler.Renewals);
         Assert.Equal(3, exitCode); // The fixture acknowledges every report as ReviewInfra.
         var report = Assert.Single(handler.Reports);
         Assert.Equal(missing ? "ReviewInfra" : "Pass", report.Outcome);
@@ -414,10 +414,13 @@ public sealed class RemoteReviewExecutorTests : IDisposable
         Assert.Empty(state.LoadAll());
     }
 
-    [Fact]
-    public async Task Product_failure_exit_deletes_the_cleaned_slot_record()
+    [Theory]
+    [InlineData("ProductFailure", null, 2)]
+    [InlineData("ReviewInfra", "ReviewReportOversize", 3)]
+    public async Task Terminal_report_acknowledgement_deletes_the_cleaned_slot_record(
+        string outcome, string? classification, int expectedExitCode)
     {
-        var handler = new ReportSequenceHandler(reportOutcome: "ProductFailure");
+        var handler = new ReportSequenceHandler(reportOutcome: outcome, reportClassification: classification);
         using var http = new HttpClient(handler) { BaseAddress = new Uri("http://task-server") };
         var options = Options();
         using var client = new TaskServerClient(
@@ -432,11 +435,13 @@ public sealed class RemoteReviewExecutorTests : IDisposable
         var exitCode = await new RemoteReviewExecutor(options, client, state, logs.Add)
             .ReattachAsync(slot, CancellationToken.None);
 
-        Assert.Equal(2, exitCode);
+        Assert.Equal(expectedExitCode, exitCode);
+        Assert.Equal(1, handler.ReportAttempts);
+        Assert.Equal(1, handler.CleanupAttempts);
         Assert.Empty(state.LoadAll());
         Assert.Contains(logs, line =>
             line.Contains("review slot state deleted", StringComparison.Ordinal)
-            && line.Contains("terminalOutcome=ProductFailure", StringComparison.Ordinal));
+            && line.Contains($"terminalOutcome={outcome}", StringComparison.Ordinal));
     }
 
     /// <summary>
@@ -863,7 +868,8 @@ public sealed class RemoteReviewExecutorTests : IDisposable
         int transientFailures = 0,
         HttpStatusCode? terminalStatus = null,
         string? terminalCode = null,
-        string reportOutcome = "Pass") : HttpMessageHandler
+        string reportOutcome = "Pass",
+        string? reportClassification = null) : HttpMessageHandler
     {
         public int ReportAttempts { get; private set; }
         public int CleanupAttempts { get; private set; }
@@ -873,6 +879,8 @@ public sealed class RemoteReviewExecutorTests : IDisposable
             CancellationToken cancellationToken)
         {
             var path = request.RequestUri?.AbsolutePath ?? string.Empty;
+            if (path.EndsWith("/lease/renew", StringComparison.Ordinal))
+                return Task.FromResult(JsonResponse(Claim().Lease!));
             if (path.EndsWith("/report", StringComparison.Ordinal))
             {
                 ReportAttempts++;
@@ -885,7 +893,7 @@ public sealed class RemoteReviewExecutorTests : IDisposable
                     "attempt-1",
                     "subject-1",
                     reportOutcome,
-                    null,
+                    reportClassification,
                     "review passed",
                     new string('c', 64),
                     DateTime.UtcNow,
@@ -960,6 +968,13 @@ public sealed class RemoteReviewExecutorTests : IDisposable
             HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri?.AbsolutePath ?? string.Empty;
+            if (path.EndsWith("/lease/renew", StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(JsonSerializer.Serialize(Claim().Lease!, Json)),
+                };
+            }
             if (path.EndsWith("/report", StringComparison.Ordinal))
             {
                 var report = JsonSerializer.Deserialize<ReviewReportRequest>(

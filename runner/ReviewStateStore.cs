@@ -42,11 +42,20 @@ public sealed record PersistedReviewSlot(
 {
     public string AttemptId => Claim.Attempt?.AttemptId
                                ?? throw new InvalidDataException("Persisted review claim has no attempt.");
+
+    internal PersistedReviewSlot WithLostAuthority() => this with
+    {
+        Phase = ReviewStateStore.AuthorityLostPhase,
+        TerminalClassification = ReviewReportSubmissionPolicy.TerminalClassification(
+            ReviewReportSubmissionAction.TerminalRejected),
+    };
 }
 
 /// <summary>Atomic review-slot persistence below RUNNER_STATE_DIR/reviews.</summary>
 public sealed class ReviewStateStore
 {
+    internal const string AuthorityLostPhase = "authority-lost";
+
     private static readonly JsonSerializerOptions Json =
         new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private readonly object _gate = new();
@@ -144,7 +153,7 @@ public sealed class ReviewStateStore
             : pending.Max(slot => utcNow - (slot.ReportPendingSinceUtc ?? slot.UpdatedAtUtc));
         if (oldest < TimeSpan.Zero) oldest = TimeSpan.Zero;
         var cleanupPending = slots.Count(slot =>
-            string.Equals(slot.Phase, "terminal-cleanup-pending", StringComparison.Ordinal));
+            slot.Phase is "terminal-cleanup-pending" or AuthorityLostPhase);
         return new ReviewSlotHygieneSnapshot(
             slots.Count,
             pending.Count,

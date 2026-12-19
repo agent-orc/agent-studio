@@ -396,7 +396,7 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
     {
         ReviewBaseInventory(mapped: false);
         var verify = VerifyCommandPlanner.Plan(_repo, null);
-        var classes = DeterministicTestScope.DotNetProjectCommand(verify,
+        var classes = DeterministicTestScope.DotNetProjectCommand(verify, DotNetBuiltProjects.Read(_repo, verify),
             "backend.Tests/OrchestratorApi.Tests.csproj", ["BoardReadMutationTests", "RequestDelegateGeneratorCoverageTests"])!;
         var selected = PerCardVerifyPlanner.WithReviewBase(_repo, verify,
             new StagedVerifyPlan([classes], new TestSelectionAudit()), ["backend/FooService.cs"]);
@@ -414,9 +414,9 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
     {
         ReviewBaseInventory(mapped: false);
         var verify = VerifyCommandPlanner.Plan(_repo, null);
-        var backend = DeterministicTestScope.DotNetProjectCommand(verify,
+        var backend = DeterministicTestScope.DotNetProjectCommand(verify, DotNetBuiltProjects.Read(_repo, verify),
             "backend.Tests/OrchestratorApi.Tests.csproj", ["Example.CutoverTests"])!;
-        var engine = DeterministicTestScope.DotNetProjectCommand(verify,
+        var engine = DeterministicTestScope.DotNetProjectCommand(verify, DotNetBuiltProjects.Read(_repo, verify),
             "engine.Tests/Engine.Tests.csproj", ["Example.CutoverTests"])!;
         var selected = PerCardVerifyPlanner.WithReviewBase(_repo, verify,
             new StagedVerifyPlan([backend, engine], new TestSelectionAudit()), ["contracts/Changed.cs"]);
@@ -443,7 +443,7 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
     {
         ReviewBaseInventory(mapped: false);
         var verify = VerifyCommandPlanner.Plan(_repo, null);
-        var retained = DeterministicTestScope.DotNetProjectCommand(verify,
+        var retained = DeterministicTestScope.DotNetProjectCommand(verify, DotNetBuiltProjects.Read(_repo, verify),
             "backend.Tests/OrchestratorApi.Tests.csproj", ["Example.CutoverTests"])!;
         retained = difference switch
         {
@@ -876,7 +876,7 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
             [{ "suite": "backend-routine", "paths": ["*"], "requiredClasses": ["Example.ContractTests"] }]
             """);
         var declared = VerifyCommandPlanner.Plan(_repo, null);
-        var affected = DeterministicTestScope.DotNetProjectCommand(declared,
+        var affected = DeterministicTestScope.DotNetProjectCommand(declared, DotNetBuiltProjects.Read(_repo, declared),
             "backend.Tests/OrchestratorApi.Tests.csproj", ["Example.ContractTests."])!;
 
         var plan = PerCardVerifyPlanner.WithReviewBase(_repo, declared,
@@ -920,7 +920,7 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
             [{ "suite": "backend-routine", "paths": ["*"], "requiredClasses": ["Example.ContractTests"] }]
             """);
         var declared = VerifyCommandPlanner.Plan(_repo, null);
-        var affected = DeterministicTestScope.DotNetProjectCommand(declared,
+        var affected = DeterministicTestScope.DotNetProjectCommand(declared, DotNetBuiltProjects.Read(_repo, declared),
             "backend.Tests/OrchestratorApi.Tests.csproj", ["Example.ContractTests"])!;
 
         var plan = PerCardVerifyPlanner.WithReviewBase(_repo, declared,
@@ -959,6 +959,64 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
     private static string TestSource(string name, string? reference = null)
         => $"public sealed class {name}\n{{\n    [Fact]\n    public void Runs() {{ "
             + (reference is null ? "" : $"_ = typeof({reference});") + " }\n}\n";
+
+    /// <summary>
+    /// AGT-4988 (AGT-4860): the remote review receives a synthesized command that
+    /// builds a test project outside the solution the declared build builds, and
+    /// keeps <c>--no-build</c> for an undeclared test project inside it.
+    /// </summary>
+    [Fact]
+    public void Review_plan_builds_a_test_project_outside_the_built_solution()
+    {
+        var definition = Path.Combine(_repo, ".agent-studio", "project.yml");
+        File.WriteAllText(definition, File.ReadAllText(definition)
+            .Replace("    - echo build\n", "    - dotnet build app.sln --no-restore\n", StringComparison.Ordinal));
+        Write("app.sln", string.Concat(new[]
+        {
+            "backend\\OrchestratorApi.csproj", "backend.Tests\\OrchestratorApi.Tests.csproj",
+            "runner\\AgentRunner.csproj", "runner.Tests\\AgentRunner.Tests.csproj",
+        }.Select(project => "Project(\"{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}\") = \"Project\", "
+            + $"\"{project}\", \"{{{Guid.NewGuid().ToString().ToUpperInvariant()}}}\"\nEndProject\n")));
+        Write("runner/RunnerService.cs", "namespace AgentStudio;\npublic sealed class RunnerService { }\n");
+        Write("runner.Tests/AgentRunner.Tests.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\">\n"
+            + "  <ItemGroup><ProjectReference Include=\"..\\runner\\AgentRunner.csproj\" /></ItemGroup>\n</Project>\n");
+        Write("runner.Tests/RunnerServiceTests.cs",
+            "namespace AgentStudio.Tests;\n" + TestSource("RunnerServiceTests", "AgentStudio.RunnerService"));
+        Write("tools/dependency-map/src/DependencyMap.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />\n");
+        Write("tools/dependency-map/src/Planner.cs", "namespace DependencyMap;\npublic sealed class Planner { }\n");
+        Write("tools/dependency-map/tests/DependencyMap.Tests.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\">\n"
+            + "  <ItemGroup><ProjectReference Include=\"..\\src\\DependencyMap.csproj\" /></ItemGroup>\n</Project>\n");
+        Write("tools/dependency-map/tests/PlannerTests.cs",
+            "namespace DependencyMap.Tests;\n" + TestSource("PlannerTests", "DependencyMap.Planner"));
+        Git("add", ".");
+        Git("commit", "-qm", "solution build and a tool outside it");
+        string[] changed = ["runner/RunnerService.cs", "tools/dependency-map/src/Planner.cs"];
+        Git("switch", "-qc", "agent-studio/results/task");
+        foreach (var path in changed) File.AppendAllText(Path.Combine(_repo, path), "// changed\n");
+        Git("add", ".");
+        Git("commit", "-qm", "delivery");
+        var resultSha = Git("rev-parse", "HEAD").Trim();
+        Git("switch", "-q", "develop");
+
+        var plan = Builder().Build(new TaskInfo
+        {
+            Id = "task", TaskKey = "task", ProjectName = "project",
+            WatchPath = _repo, FolderPath = _folder, State = TaskStates.AutoReview, Mode = TaskModes.Coding,
+        }, _repo, Settings(TestingStrategies.Fast), "develop", resultSha, changed, ResultRef);
+
+        var shells = plan.Commands.Where(command => command.Arguments.Count == 2)
+            .Select(command => command.Arguments[1]).ToList();
+        Assert.Contains(shells, shell => shell.StartsWith(
+            "dotnet test \"runner.Tests/AgentRunner.Tests.csproj\" --no-build --filter ", StringComparison.Ordinal));
+        // The class selection and the fast .NET review slice both name the project.
+        var dependencyMap = shells.Where(shell => shell.Contains("DependencyMap.Tests.csproj", StringComparison.Ordinal)).ToList();
+        Assert.NotEmpty(dependencyMap);
+        Assert.All(dependencyMap, shell =>
+        {
+            Assert.StartsWith("dotnet test \"tools/dependency-map/tests/DependencyMap.Tests.csproj\" --filter ", shell);
+            Assert.DoesNotContain("--no-build", shell);
+        });
+    }
 
     [Fact]
     public void AffectedBackendDiffRunsTheReferencingClassesBuildAndLint()
@@ -1183,6 +1241,93 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
         Assert.Empty(full.CarriedVerdicts ?? []);
     }
 
+    [Theory]
+    [InlineData("empty", "echo backend-build", "echo backend-test")]
+    [InlineData("merge", "echo backend-build", "echo backend-test")]
+    [InlineData("own", "echo frontend-build", "echo frontend-test")]
+    public void RedeliveryPlansBuildAndTestsForTheCardChange(
+        string round, string expectedBuild, string expectedTest)
+    {
+        Write(".agent-studio/project.yml", """
+            schemaVersion: 1
+            stack: [custom]
+            commands:
+              prepare: .agent-studio/prepare
+              build: [echo backend-build, echo frontend-build]
+              test: [echo backend-test, echo frontend-test]
+            testSuites:
+              - id: backend
+                category: routine
+                expectedDurationSeconds: 1
+                command: echo backend-test
+              - id: frontend
+                category: routine
+                expectedDurationSeconds: 1
+                command: echo frontend-test
+            testSelection:
+              - paths: [backend/]
+                suites: [backend]
+                build: [0]
+              - paths: [frontend/]
+                suites: [frontend]
+                build: [1]
+            """);
+        Git("add", ".");
+        Git("commit", "-qm", "declare affected suites");
+
+        const string backendPath = "backend/FooService.cs";
+        const string frontendPath = "frontend/src/app.ts";
+        var previousSha = Commit(backendPath);
+        var previousBase = Git("rev-parse", "develop").Trim();
+        var settings = Settings(TestingStrategies.Strict);
+        var firstPlan = Build(settings, previousSha, backendPath);
+        Assert.Equal(["echo backend-build", "echo backend-test"], GateCommands(firstPlan));
+        RecordPassedReview(previousSha, previousBase);
+
+        if (round == "merge")
+        {
+            // Publish the card's content without making its original commit an ancestor.
+            Git("cherry-pick", "-x", previousSha);
+            Write(frontendPath, "export const app = 2;\n");
+            Git("add", ".");
+            Git("commit", "-qm", "advance integration independently");
+        }
+        else
+            Git("merge", "--ff-only", previousSha);
+
+        Git("switch", "-q", "agent-studio/results/task");
+        if (round == "merge")
+            Git("merge", "-q", "develop");
+        else if (round == "own")
+        {
+            Write(frontendPath, "export const app = 3;\n");
+            Git("add", ".");
+            Git("commit", "-qm", "change card code");
+        }
+        else
+            Git("commit", "--allow-empty", "-qm", "deliver again");
+        var resultSha = Git("rev-parse", "HEAD").Trim();
+        Git("switch", "-q", "develop");
+
+        if (round == "merge")
+            Assert.Empty(RemoteReviewPlanBuilder.ReadMergeOnlyRound(_repo, previousSha, resultSha, "develop")!
+                .ResolutionFiles);
+        Assert.Equal(round == "own" ? frontendPath : "", Git("diff", "--name-only", $"develop...{resultSha}").Trim());
+
+        var deliverySettings = round == "own" ? settings
+            : settings with { BatchGate = new(Enabled: true, Scope: "code") };
+        var plan = Build(deliverySettings, resultSha, round == "own" ? frontendPath : null);
+
+        Assert.Equal([expectedBuild, expectedTest], GateCommands(plan));
+        Assert.Contains("build-tests", plan.RequiredAspects);
+        Assert.False(plan.BuildTestDeferredToBatch);
+        Assert.DoesNotContain(plan.CarriedVerdicts ?? [], verdict => verdict.Aspect == "build-tests");
+
+        static string[] GateCommands(Contract.ReviewPlanDto plan)
+            => plan.Commands.Where(command => command.Aspect == "build-tests")
+                .SelectMany(command => command.Arguments.Skip(1)).ToArray();
+    }
+
     private void RecordPassedReview(string resultSha, string mergeBase)
     {
         var report = new Contract.ReviewReportRequest(
@@ -1192,7 +1337,7 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
             new Contract.ReviewEnvironmentDto("host", "executor", "instance", "linux", "x64", "test",
                 new Dictionary<string, string>(), new Dictionary<string, string>()),
             [], [],
-            new[] { "requirement-fit", "code-quality", "documentation-impact", "tests-and-evidence" }
+            new[] { "build-tests", "requirement-fit", "code-quality", "documentation-impact", "tests-and-evidence" }
                 .Select(aspect => new Contract.ReviewVerdictDto(aspect, "pass", "clean", "Passed."))
                 .ToArray(),
             BriefSha256: BriefVersionStore.ReadOrCreate(_folder));

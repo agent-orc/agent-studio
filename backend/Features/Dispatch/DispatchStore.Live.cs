@@ -11,22 +11,22 @@ public sealed partial class DispatchStore
 {
     public DispatchLiveRecordV1? ReadLive(string project)
     {
-        lock (PersonaGate(project)) return Read<DispatchLiveRecordV1>(Path.Combine(Project(project), "live.json"));
+        lock (TeamMemberGate(project)) return Read<DispatchLiveRecordV1>(Path.Combine(Project(project), "live.json"));
     }
 
     internal (DispatchLiveRecordV1? Plan, DispatchLeaseV1? Lease) ReadPlanAndLease(string project)
     {
-        lock (PersonaGate(project)) return (ReadLive(project), ReadLease(project));
+        lock (TeamMemberGate(project)) return (ReadLive(project), ReadLease(project));
     }
 
     public bool WriteLive(DispatchLiveRecordV1 record, DateTimeOffset now)
     {
         var project = record.Record.Plan.Project;
-        lock (PersonaGate(project))
+        lock (TeamMemberGate(project))
         {
             var lease = ReadLease(project);
             if (lease is null || lease.Fence != record.Fence || lease.ExpiresAt <= now
-                || lease.Persona != record.Record.Plan.Persona) return false;
+                || lease.TeamMember != record.Record.Plan.TeamMember) return false;
             AppendShadow(record.Record with { Shadow = false });
             Write(Path.Combine(Project(project), "live.json"), record);
             return true;
@@ -35,7 +35,7 @@ public sealed partial class DispatchStore
 
     public void AppendRunDecision(string project, DispatchRunDecisionV1 decision)
     {
-        lock (PersonaGate(project))
+        lock (TeamMemberGate(project))
         {
             var path = Path.Combine(Project(project), "run-decisions.jsonl");
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -45,7 +45,7 @@ public sealed partial class DispatchStore
 
     public IReadOnlyList<DispatchRunDecisionV1> ReadRunDecisions(string project)
     {
-        lock (PersonaGate(project))
+        lock (TeamMemberGate(project))
         {
             var path = Path.Combine(Project(project), "run-decisions.jsonl");
             return File.Exists(path) ? File.ReadLines(path).Select(line =>
@@ -55,7 +55,7 @@ public sealed partial class DispatchStore
 
     public void BindRun(string project, string card, string decisionId, string? attemptId)
     {
-        lock (PersonaGate(project))
+        lock (TeamMemberGate(project))
         {
             var decision = ReadRunDecisions(project).LastOrDefault(d => d.DecisionId == decisionId && d.Card == card && d.Admitted);
             if (decision is not null && !decision.Claimed)

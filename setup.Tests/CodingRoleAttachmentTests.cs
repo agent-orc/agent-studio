@@ -97,7 +97,7 @@ public sealed class CodingRoleAttachmentTests
                 fi
                 """);
 
-            async Task<(int ExitCode, string Output)> Join(JoinPayload token, string name)
+            async Task<(int ExitCode, string Output)> Join(JoinPayload token, string name, string? server = null)
             {
                 var joinFile = Path.Combine(root, name);
                 if (!File.Exists(joinFile)) SetupSecrets.WriteOwnerOnly(joinFile, JoinTokenCodec.Encode(token));
@@ -107,7 +107,8 @@ public sealed class CodingRoleAttachmentTests
                     RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
                 };
                 foreach (var argument in new[] { assembly, "--join", "--unattended",
-                             "--join-token-file", joinFile, "--release-dir", root })
+                             "--join-token-file", joinFile, "--release-dir", root, "--runner-name", "machine-b",
+                             "--server-url", server ?? authority.Urls.Single() })
                     start.ArgumentList.Add(argument);
                 start.Environment["PATH"] = commands + ":" + Environment.GetEnvironmentVariable("PATH");
                 start.Environment["ATTACH_FIXTURE"] = root;
@@ -132,6 +133,10 @@ public sealed class CodingRoleAttachmentTests
             Assert.Contains("different Linux machine", wrong.Output);
             Assert.Empty(proofs);
             Assert.False(File.Exists(Path.Combine(config, CodingRoleAttachment.ReceiptName)));
+            var wrongOrigin = await Join(payload, "wrong-origin.join", "https://other.example.test");
+            Assert.Equal(1, wrongOrigin.ExitCode);
+            Assert.Contains("The join token names authority", wrongOrigin.Output);
+            Assert.Empty(proofs);
             var interrupted = await Join(payload, "original.join");
             Assert.Equal(1, interrupted.ExitCode);
             Assert.Contains(operation, interrupted.Output);

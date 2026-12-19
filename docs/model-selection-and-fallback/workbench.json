@@ -5,6 +5,8 @@
   "summary": "Owner goal of 3 November 2026: choose CLI, model and thinking level in one place, never stand still when a quota is spent or a provider rejects a model, and log every switch on the management page. The inventory of develop d63df0be4 finds quota admission shared by local runs, remote claims, review aspects, grade, chat and one-shots, but bypassed by the merge resolver, the local provider-limit skip and non-one-shot aspect paths. Deep review is never downgraded, review settings are per project step (the 72-PUT switch of 2 and 3 November), and capacity rejections never switch the model; the rate-limit-before-capacity classifier order explains the 60-minute Codex block of 2 November. Three alternatives compared; Option B recommended: a pure selection planner in the contracts package behind one ModelSelectionService, a 90-day selection ledger with API and a CLI Management view, a workspace policy per consumer class with project overrides, and eight ordered cards starting with one provider switch for every consumer.",
   "entrypoint": "index.html",
   "status": "documented",
+  "kind": "plan",
+  "state": "current",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-06T12:00:00Z",

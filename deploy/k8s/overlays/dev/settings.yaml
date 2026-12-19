@@ -1,0 +1,70 @@
+# DEV sizes. The limits of every pod fit the 8-core, 16 GiB quota while every
+# rolling workload runs one extra pod: the frontend surge and, during a worker
+# rollout, a second coding and a second review runner (runners.yaml). Control
+# services take 2 cores and 5.25 GiB; the runner roles take 3 cores and
+# 4.5 GiB, twice during a rollout. A review worker needs two cores
+# (AGT-4893 D3 pilot, AGT-5033).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: studio-data
+spec:
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 50Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+spec:
+  template:
+    spec:
+      # The API runs agent CLIs and build gates: VM isolation (Kata).
+      runtimeClassName: kata
+      containers:
+        - name: api
+          resources:
+            requests:
+              cpu: 500m
+              memory: 2Gi
+            # DEV work runs on the runner roles, not in the API.
+            limits:
+              cpu: "1"
+              memory: 4Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+spec:
+  replicas: 1
+  template:
+    spec:
+      containers:
+        - name: frontend
+          resources:
+            limits:
+              cpu: 250m
+              memory: 256Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: operations-server
+spec:
+  template:
+    spec:
+      initContainers:
+        - name: operations-bootstrap
+          resources:
+            limits:
+              cpu: 250m
+              memory: 256Mi
+      containers:
+        - name: operations-server
+          resources:
+            limits:
+              cpu: 250m
+              memory: 512Mi

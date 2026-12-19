@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using AgentStudio.Tasks;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace AgentStudio.Git;
 
@@ -35,6 +37,11 @@ public enum BranchRetentionDecision
     AuthorityUnavailable,
     CurrentAttemptRef,
     ActiveReviewRef,
+    ResultRefTaskNotTerminal,
+    ResultRefTooYoung,
+    ResultRefAged,
+    OrphanResultRefTooYoung,
+    OrphanResultRefAged,
 }
 
 public enum BranchNamespace
@@ -64,37 +71,36 @@ public sealed record BranchRetentionFacts(
     bool IsTaskTerminal = false,
     // --- stale-branch sweep facts (AGT-2794) ---
     /// <summary>
-    /// False only when the sweep looked the task key up and found no card
-    /// (including a ref whose name carries no key at all). The default is true
-    /// so callers that do not collect task facts keep the pre-sweep behaviour.
+    /// False when the sweep found no owning card. Null when ownership was not
+    /// collected, which preserves the lifecycle cleanup's containment rules.
     /// </summary>
-    bool TaskResolved = true,
+    bool? TaskResolved = null,
     /// <summary>The resolved card sits in <c>7-archive</c>.</summary>
     bool TaskArchived = false,
     /// <summary>An open (non-terminal) card still references this exact ref.</summary>
-    bool ReferencedByOpenCard = false);
+    bool ReferencedByOpenCard = false,
+    bool LatestDeliveryPending = false);
 
 /// <summary>
 /// Per-class retention windows in days. <see cref="Default"/> carries the
 /// values decided on the branch lifecycle card (AGT-2793); a project may
-/// override any of them through its branch-sweep settings (AGT-2794). Results
-/// refs have no age window at all: they are bound to main containment only.
+/// override any of them through its branch-sweep settings (AGT-2794).
 /// </summary>
 public sealed record BranchRetentionWindows(
     int TaskDays = BranchRetentionWindows.DefaultTaskDays,
     int SalvageDays = BranchRetentionWindows.DefaultSalvageDays,
     int QuarantineDays = BranchRetentionWindows.DefaultQuarantineDays,
-    int AbandonedDays = BranchRetentionWindows.DefaultAbandonedDays)
+    int AbandonedDays = BranchRetentionWindows.DefaultAbandonedDays,
+    int ResultDays = BranchRetentionWindows.DefaultResultDays)
 {
     public const int DefaultTaskDays = GitBranchRetentionService.DefaultRetentionDays;
     public const int DefaultSalvageDays = 14;
     public const int DefaultQuarantineDays = 30;
+    public const int DefaultResultDays = 30;
 
     /// <summary>
-    /// How long an unmerged task, runner, or delivery ref survives once its
-    /// card is archived or gone. Deliberately far longer than the merged
-    /// window: this is the only rule that drops work which never reached the
-    /// integration line, so it trades disk for a wide recovery window.
+    /// Recovery window for orphan result refs and for unmerged task, runner,
+    /// or delivery refs whose card is archived or gone.
     /// </summary>
     public const int DefaultAbandonedDays = 90;
 
@@ -105,7 +111,8 @@ public sealed record BranchRetentionWindows(
         Math.Clamp(TaskDays, 1, 3650),
         Math.Clamp(SalvageDays, 1, 3650),
         Math.Clamp(QuarantineDays, 1, 3650),
-        Math.Clamp(AbandonedDays, 1, 3650));
+        Math.Clamp(AbandonedDays, 1, 3650),
+        Math.Clamp(ResultDays, 1, 3650));
 }
 
 /// <summary>
@@ -133,18 +140,21 @@ public static class BranchRetentionPolicy
         DateTimeOffset now,
         BranchRetentionWindows windows)
     {
-        var ns = ClassifyNamespace(facts.Branch);
+        var ns = ClassifyNamespace(facts.Branch, facts.IntegrationBranch);
         var clamped = windows.Clamped();
 
         if (facts.ReferencedByOpenCard && ns is not (BranchNamespace.Unknown or BranchNamespace.Protected))
             return OpenCardProtection(ns);
+        if (facts.LatestDeliveryPending && !facts.CheckedOut && !facts.MergedIntoIntegrationBranch
+            && ns is not (BranchNamespace.Unknown or BranchNamespace.Protected))
+            return BranchRetentionDecision.ResultRefPending;
 
         return ns switch
         {
             BranchNamespace.Task or BranchNamespace.Runner or BranchNamespace.Delivery
                 => EvaluateTaskDeliveryBranch(facts, now, clamped),
             BranchNamespace.ResultsRef
-                => EvaluateResultsRef(facts),
+                => EvaluateResultsRef(facts, now, clamped),
             BranchNamespace.SalvageRef
                 => EvaluateSalvageRef(facts, now, clamped),
             BranchNamespace.QuarantineRef
@@ -156,13 +166,12 @@ public static class BranchRetentionPolicy
     }
 
     /// <summary>
-    /// Whether a decision authorises removing the ref. Two decisions delete:
-    /// the ordinary merged-and-aged <see cref="BranchRetentionDecision.Delete"/>
-    /// and the sweep's <see cref="BranchRetentionDecision.AbandonedRefAged"/>.
-    /// Call this instead of comparing against <c>Delete</c>.
+    /// Whether a decision authorises removing the ref, including the sweep's
+    /// age-based decisions.
     /// </summary>
     public static bool IsDeletion(BranchRetentionDecision decision)
-        => decision is BranchRetentionDecision.Delete or BranchRetentionDecision.AbandonedRefAged;
+        => decision is BranchRetentionDecision.Delete or BranchRetentionDecision.AbandonedRefAged
+            or BranchRetentionDecision.ResultRefAged or BranchRetentionDecision.OrphanResultRefAged;
 
     internal static BranchRetentionDecision OpenCardProtection(BranchNamespace ns)
         => ns == BranchNamespace.QuarantineRef
@@ -183,12 +192,20 @@ public static class BranchRetentionPolicy
             return BranchRetentionDecision.MissingCommitTime;
         if (facts.TipCommittedAtUtc.Value > now - TimeSpan.FromDays(windows.TaskDays))
             return BranchRetentionDecision.TooYoung;
-        if (!facts.DevelopAvailable)
-            return BranchRetentionDecision.DevelopUnavailable;
-        if (!facts.MainAvailable)
-            return BranchRetentionDecision.MainUnavailable;
-        if (facts.MergedIntoDevelop && facts.MergedIntoMain)
-            return BranchRetentionDecision.Delete;
+        if (facts.DevelopAvailable)
+        {
+            if (!facts.MainAvailable)
+                return BranchRetentionDecision.MainUnavailable;
+            if (facts.MergedIntoDevelop && facts.MergedIntoMain)
+                return BranchRetentionDecision.Delete;
+        }
+        else
+        {
+            if (facts.IntegrationBranch is null)
+                return BranchRetentionDecision.DevelopUnavailable;
+            if (facts.MergedIntoIntegrationBranch)
+                return BranchRetentionDecision.Delete;
+        }
         // Unmerged. The event-driven path can only ever keep these, which is
         // how the backlog of refs from cards archived without integration and
         // from crashed runs accumulated. The sweep reclaims them only once the
@@ -203,36 +220,45 @@ public static class BranchRetentionPolicy
     }
 
     /// <summary>
-    /// The one rule that drops unmerged work. It needs all three: no live card
-    /// owning the ref, no open card referencing it, and a tip older than the
-    /// abandoned window. Orphans (no derivable or no matching task key) take
-    /// the same path, so a ref whose card no longer exists is decided by the
-    /// age rule of its class instead of being retained forever.
+    /// Unmerged task, runner and delivery refs need an archived or missing
+    /// card and a tip past the abandoned window.
     /// </summary>
     private static bool Abandoned(
         BranchRetentionFacts facts,
         DateTimeOffset now,
         BranchRetentionWindows windows)
     {
-        if (facts.TaskResolved && !facts.TaskArchived) return false;
+        if (facts.TaskResolved is not false && !facts.TaskArchived) return false;
         if (facts.TipCommittedAtUtc is null) return false;
         return facts.TipCommittedAtUtc.Value <= now - TimeSpan.FromDays(windows.AbandonedDays);
     }
 
-    private static BranchRetentionDecision EvaluateResultsRef(BranchRetentionFacts facts)
+    private static BranchRetentionDecision EvaluateResultsRef(
+        BranchRetentionFacts facts,
+        DateTimeOffset now,
+        BranchRetentionWindows windows)
     {
         if (facts.CheckedOut)
             return BranchRetentionDecision.CheckedOut;
         if (facts.TipCommittedAtUtc is null)
             return BranchRetentionDecision.MissingCommitTime;
 
-        if (!facts.MainAvailable)
+        if (!facts.MainAvailable && facts.IntegrationBranch is null)
             return BranchRetentionDecision.MainUnavailable;
 
-        if (!facts.MergedIntoMain)
+        if (facts.MergedIntoIntegrationBranch || facts.MergedIntoMain)
+            return BranchRetentionDecision.Delete;
+        if (facts.TaskResolved is null)
             return BranchRetentionDecision.ResultRefNotInMain;
-
-        return BranchRetentionDecision.Delete;
+        if (facts.TaskResolved is false)
+            return facts.TipCommittedAtUtc.Value <= now.AddDays(-windows.AbandonedDays)
+                ? BranchRetentionDecision.OrphanResultRefAged
+                : BranchRetentionDecision.OrphanResultRefTooYoung;
+        if (!facts.IsTaskTerminal)
+            return BranchRetentionDecision.ResultRefTaskNotTerminal;
+        return facts.TipCommittedAtUtc.Value <= now.AddDays(-windows.ResultDays)
+            ? BranchRetentionDecision.ResultRefAged
+            : BranchRetentionDecision.ResultRefTooYoung;
     }
 
     private static BranchRetentionDecision EvaluateSalvageRef(
@@ -278,15 +304,17 @@ public static class BranchRetentionPolicy
         return BranchRetentionDecision.Delete;
     }
 
-    public static BranchNamespace ClassifyNamespace(string branch)
+    public static BranchNamespace ClassifyNamespace(string branch, string? integrationBranch = null)
     {
+        if (branch == integrationBranch)
+            return BranchNamespace.Protected;
         if (branch.StartsWith("task/", StringComparison.Ordinal))
             return BranchNamespace.Task;
         if (branch.StartsWith("runner/", StringComparison.Ordinal))
             return BranchNamespace.Runner;
         if (branch.StartsWith("delivery/", StringComparison.Ordinal))
             return BranchNamespace.Delivery;
-        if (branch.StartsWith("agent-studio/results/", StringComparison.Ordinal))
+        if (branch.StartsWith(ResultRefPrefix, StringComparison.Ordinal))
             return BranchNamespace.ResultsRef;
         if (branch.StartsWith("agent-studio/salvage/", StringComparison.Ordinal))
             return BranchNamespace.SalvageRef;
@@ -295,6 +323,16 @@ public static class BranchRetentionPolicy
         if (IsProtectedRef(branch))
             return BranchNamespace.Protected;
         return BranchNamespace.Unknown;
+    }
+
+    private const string ResultRefPrefix = "agent-studio/results/";
+
+    internal static string? ResultRunId(string branch)
+    {
+        if (!branch.StartsWith(ResultRefPrefix, StringComparison.Ordinal)) return null;
+        var end = branch.IndexOf('/', ResultRefPrefix.Length);
+        if (end < 0) end = branch.Length;
+        return end > ResultRefPrefix.Length ? branch[ResultRefPrefix.Length..end] : null;
     }
 
     private static bool IsProtectedRef(string branch)
@@ -308,10 +346,11 @@ public static class BranchRetentionPolicy
             or BranchNamespace.ResultsRef or BranchNamespace.SalvageRef or BranchNamespace.QuarantineRef;
     }
 
-    public static string ReasonFor(BranchRetentionDecision decision) => decision switch
+    public static string ReasonFor(BranchRetentionDecision decision, string? taskKey = null, string? taskState = null)
+        => decision switch
     {
         BranchRetentionDecision.Delete => "Eligible for deletion; deletion policy met.",
-        BranchRetentionDecision.UnsupportedNamespace => "Branch is outside managed namespaces.",
+        BranchRetentionDecision.UnsupportedNamespace => "Branch is protected or outside managed namespaces.",
         BranchRetentionDecision.CheckedOut => "Branch is checked out in a live worktree.",
         BranchRetentionDecision.MissingCommitTime => "Tip commit time is unavailable.",
         BranchRetentionDecision.TooYoung => "Tip commit is within the retention window.",
@@ -322,7 +361,12 @@ public static class BranchRetentionPolicy
         BranchRetentionDecision.ChangedBeforeDelete => "Branch changed before deletion attempt.",
         BranchRetentionDecision.DeleteFailed => "Deletion failed; branch kept.",
         BranchRetentionDecision.ResultRefNotInMain => "Result ref tip is not contained in main.",
-        BranchRetentionDecision.ResultRefPending => "Result ref is pending integration.",
+        BranchRetentionDecision.ResultRefPending => $"Latest delivery of {taskKey} ({taskState}) is pending integration.",
+        BranchRetentionDecision.ResultRefTaskNotTerminal => $"Result belongs to {taskKey} ({taskState}), a card in an active lane.",
+        BranchRetentionDecision.ResultRefTooYoung => $"Result of {taskKey} ({taskState}) is within the result retention window.",
+        BranchRetentionDecision.ResultRefAged => $"Result of {taskKey} ({taskState}) passed the result retention window.",
+        BranchRetentionDecision.OrphanResultRefTooYoung => $"{MissingOwner(taskKey)} Result is within the abandoned window.",
+        BranchRetentionDecision.OrphanResultRefAged => $"{MissingOwner(taskKey)} Result passed the abandoned window.",
         BranchRetentionDecision.SalvageRefTaskNotTerminal => "Task is not terminal; ref retained for recovery.",
         BranchRetentionDecision.SalvageRefTooYoung => "Salvage ref is within 14-day retention window.",
         BranchRetentionDecision.QuarantineRefTooYoung => "Quarantine ref is within 30-day retention window.",
@@ -334,6 +378,9 @@ public static class BranchRetentionPolicy
         BranchRetentionDecision.ActiveReviewRef => "A current review may still need this ref.",
         _ => "Unknown retention decision.",
     };
+
+    private static string MissingOwner(string? taskKey)
+        => taskKey is null ? "No owning card was found." : $"No owning card was found for {taskKey}.";
 }
 
 public sealed record BranchRetentionAction(
@@ -384,17 +431,14 @@ public sealed class GitBranchRetentionService
     public const int DefaultRetentionDays = 7;
 
     private const string OriginPrefix = "origin/";
-    private static readonly string[] LocalPatterns =
+    private static readonly string[] CandidatePatterns =
     [
         "refs/heads/task",
         "refs/heads/runner",
         "refs/heads/delivery",
         "refs/heads/agent-studio/results",
         "refs/heads/agent-studio/salvage",
-        "refs/heads/agent-studio/quarantine"
-    ];
-    private static readonly string[] RemotePatterns =
-    [
+        "refs/heads/agent-studio/quarantine",
         "refs/remotes/origin/task",
         "refs/remotes/origin/runner",
         "refs/remotes/origin/delivery",
@@ -402,6 +446,14 @@ public sealed class GitBranchRetentionService
         "refs/remotes/origin/agent-studio/salvage",
         "refs/remotes/origin/agent-studio/quarantine"
     ];
+
+    private static readonly string[] ProtectedPatterns =
+    [
+        "refs/remotes/origin/develop", "refs/heads/develop",
+        "refs/remotes/origin/main", "refs/heads/main"
+    ];
+
+    private static readonly string[] SweepPatterns = [.. CandidatePatterns, .. ProtectedPatterns];
 
     private readonly GitService _git;
     private readonly AgentStudio.Registry.ProjectRegistry _projects;
@@ -506,6 +558,30 @@ public sealed class GitBranchRetentionService
         bool dryRun,
         CancellationToken cancellationToken = default)
     {
+        using var telemetry = GitProcessTelemetry.BeginRequest(
+            "branch-retention", NullLogger.Instance, includeNested: true);
+        var timer = Stopwatch.StartNew();
+        try
+        {
+            return RunRepositoryCore(project, repositoryPath, now, retentionDays, dryRun, cancellationToken);
+        }
+        finally
+        {
+            var spawns = GitProcessTelemetry.CurrentTally()?.Spawns ?? 0;
+            _logger.LogInformation(
+                "git-branch-retention-repository project={Project} repository={Repository} gitProcesses={GitProcesses} elapsedMs={ElapsedMs}",
+                project, repositoryPath, spawns, timer.ElapsedMilliseconds);
+        }
+    }
+
+    private BranchRetentionProjectReport RunRepositoryCore(
+        string project,
+        string repositoryPath,
+        DateTimeOffset now,
+        int retentionDays,
+        bool dryRun,
+        CancellationToken cancellationToken)
+    {
         if (string.IsNullOrWhiteSpace(repositoryPath) || !Directory.Exists(repositoryPath))
             return Failed(project, repositoryPath, "Repository path does not exist.");
 
@@ -525,20 +601,20 @@ public sealed class GitBranchRetentionService
                 $"Origin refresh failed; retention skipped: {fetch.Error}");
         }
 
-        var develop = ResolveProtectedRef(repositoryPath, "develop");
-        var main = ResolveProtectedRef(repositoryPath, "main");
+        var refs = ListSweepRefs(repositoryPath);
+        var develop = ResolveProtectedRef(refs, "develop");
+        var main = ResolveProtectedRef(refs, "main");
+        var merged = ReadMergedTips(_git, repositoryPath, develop, main);
         var worktrees = _git.ListWorktrees(repositoryPath);
         var checkedOut = worktrees
             .Where(worktree => Directory.Exists(worktree.Path) && !string.IsNullOrWhiteSpace(worktree.Branch))
             .Select(worktree => worktree.Branch!)
             .ToHashSet(StringComparer.Ordinal);
 
-        var candidates = RemotePatterns
-            .SelectMany(pattern => _git.ListRefs(repositoryPath, pattern))
-            .Select(reference => ToCandidate(reference, remote: true))
-            .Concat(LocalPatterns
-                .SelectMany(pattern => _git.ListRefs(repositoryPath, pattern))
-                .Select(reference => ToCandidate(reference, remote: false)))
+        var candidates = refs.Values
+            .Where(reference => MatchesSweepPattern(reference.FullName))
+            .Select(reference => ToCandidate(reference,
+                remote: reference.FullName.StartsWith("refs/remotes/origin/", StringComparison.Ordinal)))
             .OrderBy(candidate => candidate.Branch, StringComparer.Ordinal)
             .ThenBy(candidate => candidate.Remote ? 0 : 1)
             .ToList();
@@ -546,10 +622,13 @@ public sealed class GitBranchRetentionService
         var actions = new List<BranchRetentionAction>(candidates.Count);
         var authority = _boundary.Collect(project, repositoryPath);
         var minimumAge = TimeSpan.FromDays(Math.Clamp(retentionDays, 1, 3650));
+        IReadOnlyDictionary<string, GitRefLine>? dryRunRefs = null;
         foreach (var candidate in candidates)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var facts = FactsFor(repositoryPath, candidate, checkedOut, develop, main);
+            var facts = FactsFor(candidate, checkedOut.Contains(candidate.Branch), develop, main,
+                IsMerged(merged, develop, candidate.Reference.Sha),
+                IsMerged(merged, main, candidate.Reference.Sha));
             var decision = authority.ProtectionFor(candidate.Branch, candidate.Reference.Sha)
                 ?? BranchRetentionPolicy.Evaluate(facts, now, minimumAge);
             if (!BranchRetentionPolicy.IsDeletion(decision))
@@ -558,8 +637,11 @@ public sealed class GitBranchRetentionService
                 continue;
             }
 
+            // Preview the current refs once. Actual deletions still read live refs per candidate.
+            if (dryRun)
+                dryRunRefs ??= ListSweepRefs(repositoryPath);
             actions.Add(DeleteAfterRecheck(
-                project, repositoryPath, candidate, now, minimumAge, dryRun, cancellationToken));
+                project, repositoryPath, candidate, now, minimumAge, merged, dryRunRefs, cancellationToken));
         }
 
         _evidence?.AppendDeleted(project, actions);
@@ -580,32 +662,32 @@ public sealed class GitBranchRetentionService
         RetentionCandidate candidate,
         DateTimeOffset now,
         TimeSpan minimumAge,
-        bool dryRun,
+        IReadOnlyDictionary<string, IReadOnlySet<string>> merged,
+        IReadOnlyDictionary<string, GitRefLine>? dryRunRefs,
         CancellationToken cancellationToken)
     {
-        var current = _git.ListRefs(root, candidate.Reference.FullName)
-            .SingleOrDefault(reference => string.Equals(
-                reference.FullName, candidate.Reference.FullName, StringComparison.Ordinal));
+        var refs = dryRunRefs ?? _git.ListRefs(root, [candidate.Reference.FullName, .. ProtectedPatterns])
+            .ToDictionary(reference => reference.FullName, StringComparer.Ordinal);
+        var current = refs.GetValueOrDefault(candidate.Reference.FullName);
         if (current is null)
             return Changed(candidate, "Candidate disappeared before deletion.");
         if (!string.Equals(current.Sha, candidate.Reference.Sha, StringComparison.OrdinalIgnoreCase))
             return Changed(candidate, "Branch tip changed after retention classification; kept.");
 
-        var develop = ResolveProtectedRef(root, "develop");
-        var main = ResolveProtectedRef(root, "main");
+        var develop = ResolveProtectedRef(refs, "develop");
+        var main = ResolveProtectedRef(refs, "main");
         var checkedOut = _git.ListWorktrees(root)
             .Any(worktree => Directory.Exists(worktree.Path)
                 && string.Equals(worktree.Branch, candidate.Branch, StringComparison.Ordinal));
-        var facts = FactsFor(root, candidate with { Reference = current },
-            checkedOut ? new HashSet<string>(StringComparer.Ordinal) { candidate.Branch } : [],
-            develop,
-            main);
+        var facts = FactsFor(candidate with { Reference = current }, checkedOut, develop, main,
+            RecheckMerged(develop), RecheckMerged(main));
         var decision = BranchRetentionPolicy.Evaluate(facts, now, minimumAge);
         if (!BranchRetentionPolicy.IsDeletion(decision))
             return ToKeptAction(candidate with { Reference = current }, decision);
 
         var result = _boundary.DeleteAtTip(
-            project, root, [(candidate.Branch, current.Sha)], candidate.Remote, dryRun, cancellationToken).Single();
+            project, root, [(candidate.Branch, current.Sha)], candidate.Remote,
+            dryRun: dryRunRefs is not null, cancellationToken).Single();
         return new BranchRetentionAction(
             candidate.Remote ? "remote" : "local",
             candidate.Branch,
@@ -615,35 +697,70 @@ public sealed class GitBranchRetentionService
             result.Deleted,
             result.Reason ?? "Deleted after ancestry and authority recheck.",
             BranchRetentionPolicy.ClassifyNamespace(candidate.Branch));
+
+        // The candidate still has its original tip. A changed protected tip needs a fresh proof.
+        bool RecheckMerged(GitRefLine? target)
+            => target is not null && (merged.TryGetValue(target.Sha, out var tips)
+                ? tips.Contains(current.Sha)
+                : _git.IsAncestor(root, current.Sha, target.Sha));
     }
 
-    private BranchRetentionFacts FactsFor(
-        string root,
+    private static BranchRetentionFacts FactsFor(
         RetentionCandidate candidate,
-        IReadOnlySet<string> checkedOut,
+        bool checkedOut,
         GitRefLine? develop,
-        GitRefLine? main)
+        GitRefLine? main,
+        bool mergedIntoDevelop,
+        bool mergedIntoMain)
         => new(
             candidate.Branch,
             BranchRetentionPolicy.ClassifyNamespace(candidate.Branch),
             candidate.Reference.CommittedAtUtc,
-            checkedOut.Contains(candidate.Branch),
+            checkedOut,
             develop is not null,
             main is not null,
-            develop is not null && _git.IsAncestor(root, candidate.Reference.Sha, develop.Sha),
-            main is not null && _git.IsAncestor(root, candidate.Reference.Sha, main.Sha));
+            mergedIntoDevelop,
+            mergedIntoMain);
 
-    private GitRefLine? ResolveProtectedRef(string root, string branch)
+    private Dictionary<string, GitRefLine> ListSweepRefs(string root)
+        => _git.ListRefs(root, SweepPatterns).ToDictionary(reference => reference.FullName, StringComparer.Ordinal);
+
+    private static bool MatchesSweepPattern(string fullName)
+        => CandidatePatterns.Any(pattern => fullName.StartsWith(pattern, StringComparison.Ordinal)
+            && (fullName.Length == pattern.Length || fullName[pattern.Length] == '/'));
+
+    private static GitRefLine? ResolveProtectedRef(IReadOnlyDictionary<string, GitRefLine> refs, string branch)
+        => refs.GetValueOrDefault($"refs/remotes/origin/{branch}")
+            ?? refs.GetValueOrDefault($"refs/heads/{branch}");
+
+    internal static GitRefLine? ResolveIntegrationRef(
+        GitService git, string root, string? configuredBranch, GitRefLine? develop, GitRefLine? main)
     {
-        var remote = _git.ListRefs(root, $"refs/remotes/origin/{branch}")
-            .SingleOrDefault(reference => string.Equals(
-                reference.FullName, $"refs/remotes/origin/{branch}", StringComparison.Ordinal));
-        if (remote is not null)
-            return remote;
-        return _git.ListRefs(root, $"refs/heads/{branch}")
-            .SingleOrDefault(reference => string.Equals(
-                reference.FullName, $"refs/heads/{branch}", StringComparison.Ordinal));
+        var branch = string.IsNullOrWhiteSpace(configuredBranch) ? "develop" : configuredBranch.Trim();
+        return branch switch
+        {
+            "develop" => develop,
+            "main" => main,
+            _ => ResolveProtectedRef(git.ListRefs(root, $"refs/remotes/origin/{branch}", $"refs/heads/{branch}")
+                .ToDictionary(reference => reference.FullName, StringComparer.Ordinal), branch),
+        };
     }
+
+    internal static Dictionary<string, IReadOnlySet<string>> ReadMergedTips(
+        GitService git, string root, params GitRefLine?[] targets)
+    {
+        var merged = new Dictionary<string, IReadOnlySet<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var target in targets)
+        {
+            if (target is not null && !merged.ContainsKey(target.Sha))
+                merged.Add(target.Sha, git.ListBranchTipsMergedInto(root, target.Sha));
+        }
+        return merged;
+    }
+
+    internal static bool IsMerged(
+        IReadOnlyDictionary<string, IReadOnlySet<string>> merged, GitRefLine? target, string tip)
+        => target is not null && merged[target.Sha].Contains(tip);
 
     private static RetentionCandidate ToCandidate(GitRefLine reference, bool remote)
     {
@@ -717,8 +834,14 @@ public sealed class GitBranchRetentionService
                     startedAt);
             }
 
-            var integration = ResolveProtectedRef(repositoryPath, integrationBranch);
-            var main = ResolveProtectedRef(repositoryPath, "main");
+            var protectedRefs = _git.ListRefs(repositoryPath, ProtectedPatterns)
+                .ToDictionary(reference => reference.FullName, StringComparer.Ordinal);
+            var main = ResolveProtectedRef(protectedRefs, "main");
+            // Reclaim classifies against the configured integration line. The final sweep
+            // policy still rechecks develop and main before allowing a deletion.
+            var develop = ResolveProtectedRef(protectedRefs, "develop");
+            var integration = ResolveIntegrationRef(_git, repositoryPath, integrationBranch, develop, main);
+            var merged = ReadMergedTips(_git, repositoryPath, integration, main, develop);
             var worktrees = _git.ListWorktrees(repositoryPath);
             var checkedOut = worktrees
                 .Where(worktree => Directory.Exists(worktree.Path) && !string.IsNullOrWhiteSpace(worktree.Branch))
@@ -726,8 +849,7 @@ public sealed class GitBranchRetentionService
                 .ToHashSet(StringComparer.Ordinal);
 
             var taskPatterns = new[] { $"refs/remotes/origin/task/{taskKey}", $"refs/remotes/origin/runner/*/{taskKey}*", $"refs/remotes/origin/delivery/{taskKey}" };
-            var candidates = taskPatterns
-                .SelectMany(pattern => _git.ListRefs(repositoryPath, pattern))
+            var candidates = _git.ListRefs(repositoryPath, taskPatterns)
                 .Select(reference => ToCandidate(reference, remote: true))
                 .OrderBy(candidate => candidate.Branch, StringComparer.Ordinal)
                 .ToList();
@@ -739,7 +861,7 @@ public sealed class GitBranchRetentionService
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var facts = FactsForReclaim(
-                    repositoryPath, candidate, checkedOut, integration, main, taskKey, isArchive);
+                    candidate, checkedOut.Contains(candidate.Branch), integration, main, merged, isArchive);
                 var decision = authority.ProtectionFor(candidate.Branch, candidate.Reference.Sha)
                     ?? BranchRetentionPolicy.Evaluate(facts, startedAt, minimumAge);
                 if (!BranchRetentionPolicy.IsDeletion(decision))
@@ -749,7 +871,7 @@ public sealed class GitBranchRetentionService
                 }
 
                 actions.Add(DeleteAfterRecheck(
-                    project, repositoryPath, candidate, startedAt, minimumAge, dryRun: false, cancellationToken));
+                    project, repositoryPath, candidate, startedAt, minimumAge, merged, dryRunRefs: null, cancellationToken));
             }
 
             // Every candidate here was scoped to this one task key (the
@@ -777,27 +899,21 @@ public sealed class GitBranchRetentionService
         }
     }
 
-    private BranchRetentionFacts FactsForReclaim(
-        string root,
+    private static BranchRetentionFacts FactsForReclaim(
         RetentionCandidate candidate,
-        IReadOnlySet<string> checkedOut,
+        bool checkedOut,
         GitRefLine? integration,
         GitRefLine? main,
-        string taskKey,
+        IReadOnlyDictionary<string, IReadOnlySet<string>> merged,
         bool isArchive)
-        => new(
-            candidate.Branch,
-            BranchRetentionPolicy.ClassifyNamespace(candidate.Branch),
-            candidate.Reference.CommittedAtUtc,
-            checkedOut.Contains(candidate.Branch),
-            integration is not null,
-            main is not null,
-            integration is not null && _git.IsAncestor(root, candidate.Reference.Sha, integration.Sha),
-            main is not null && _git.IsAncestor(root, candidate.Reference.Sha, main.Sha),
-            false,
-            integration?.ShortName,
-            true,
-            isArchive);
+        => FactsFor(candidate, checkedOut, integration, main,
+            IsMerged(merged, integration, candidate.Reference.Sha),
+            IsMerged(merged, main, candidate.Reference.Sha)) with
+        {
+            IntegrationBranch = integration?.ShortName,
+            IsTaskIntegrated = true,
+            IsTaskTerminal = isArchive
+        };
 
     private sealed record RetentionCandidate(GitRefLine Reference, string Branch, bool Remote);
 }
@@ -810,16 +926,30 @@ internal sealed class BranchRetentionBoundary(
     IConfiguration? configuration,
     ILogger logger)
 {
+    internal sealed record SweepScope(
+        TaskIntegrationStatusService IntegrationStatus,
+        Func<string, bool> NeedsIntegrationStatus);
+
     internal sealed record Snapshot(
-        Dictionary<string, string> TaskStatesByKey,
+        Dictionary<string, TaskInfo> CardsByKey,
         HashSet<string> OpenRefs,
         HashSet<string> CurrentRunKeys,
         HashSet<string> CurrentRunIds,
         HashSet<string> ReviewRefs,
         HashSet<string> ReviewShas,
-        bool Available = true)
+        IReadOnlyDictionary<string, string> RunTaskKeys,
+        IReadOnlyDictionary<string, TaskInfo> PendingCompletedDeliveries,
+        string? AuthorityUnavailableReason = null)
     {
-        internal static readonly Snapshot Unavailable = new([], [], [], [], [], [], false);
+        internal bool Available => AuthorityUnavailableReason is null;
+
+        internal static Snapshot Unavailable(string reason) => new([], [], [], [], [], [],
+            new Dictionary<string, string>(), new Dictionary<string, TaskInfo>(), reason);
+
+        internal string? TaskKeyFor(string branch)
+            => BranchRetentionPolicy.ResultRunId(branch) is { } runId
+                ? RunTaskKeys.GetValueOrDefault(runId)
+                : BranchSweepPolicy.DeriveTaskKey(branch);
 
         internal bool ReferencedByOpenCard(string branch)
         {
@@ -829,8 +959,8 @@ internal sealed class BranchRetentionBoundary(
             // A live card can recover a matching generation by its task key.
             return BranchRetentionPolicy.ClassifyNamespace(branch) is BranchNamespace.SalvageRef or BranchNamespace.QuarantineRef
                 && BranchSweepPolicy.DeriveTaskKey(branch) is { } key
-                && TaskStatesByKey.TryGetValue(key, out var state)
-                && state is not (TaskStates.Archive or TaskStates.Completed);
+                && CardsByKey.TryGetValue(key, out var card)
+                && card.State is not (TaskStates.Archive or TaskStates.Completed);
         }
 
         internal BranchRetentionDecision? ProtectionFor(string branch, string sha)
@@ -842,42 +972,50 @@ internal sealed class BranchRetentionBoundary(
             if (ReferencedByOpenCard(branch))
                 return BranchRetentionPolicy.OpenCardProtection(ns);
             if (BranchSweepPolicy.DeriveTaskKey(branch) is { } key && CurrentRunKeys.Contains(key)
-                || ns == BranchNamespace.ResultsRef && CurrentRunIds.Contains(branch.Split('/')[2]))
+                || BranchRetentionPolicy.ResultRunId(branch) is { } runId && CurrentRunIds.Contains(runId))
                 return BranchRetentionDecision.CurrentAttemptRef;
             return Available ? null : BranchRetentionDecision.AuthorityUnavailable;
         }
     }
 
-    internal Snapshot Collect(string project, string root)
+    internal Snapshot Collect(string project, string root, SweepScope? sweep = null)
     {
         try
         {
-            if (tasks is null || attempts is null || configuration is null
-                || configuration["TaskRepository"] is not { Length: > 0 } workspace
-                || !Directory.Exists(workspace) || attempts.RecoverySource is not null
-                || TaskServerPlaneProxy.IsConfigured(configuration))
-                return Snapshot.Unavailable;
+            if (tasks is null || attempts is null || configuration is null)
+                return Snapshot.Unavailable("Local task or attempt authority is not configured.");
+            if (configuration["TaskRepository"] is not { Length: > 0 } workspace || !Directory.Exists(workspace))
+                return Snapshot.Unavailable("Task workspace is unavailable.");
+            if (attempts.RecoverySource is { } recovery)
+                return Snapshot.Unavailable($"Attempt authority recovered from {recovery}.");
+            if (TaskServerPlaneProxy.IsConfigured(configuration))
+                return Snapshot.Unavailable("Task Server owns task and attempt authority.");
 
             var watchPaths = tasks.GetWatchPaths()
                 .Where(path => string.Equals(path.Name, project, StringComparison.OrdinalIgnoreCase)
                     || WatchPathComparison.PathsEqual(
                         string.IsNullOrWhiteSpace(path.RepositoryPath) ? path.RootPath : path.RepositoryPath, root))
                 .ToList();
-            if (watchPaths.Count == 0 || watchPaths.Any(path => !Directory.Exists(path.Path)))
-                return Snapshot.Unavailable;
+            if (watchPaths.Count == 0)
+                return Snapshot.Unavailable($"No card index watch path for {project}.");
+            if (watchPaths.FirstOrDefault(path => !Directory.Exists(path.Path)) is { } missingPath)
+                return Snapshot.Unavailable($"Card index watch path is missing: {missingPath.Path}.");
 
             var projects = watchPaths.Select(path => path.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var cards = tasks.ScanAllJobsWithArchiveForBackgroundIndex()
                 .Where(card => projects.Contains(card.ProjectName))
                 .ToList();
             var board = attempts.ReadBoardAuthoritySnapshot();
+            var pendingDeliveries = new Dictionary<string, TaskInfo>(StringComparer.Ordinal);
             var snapshot = new Snapshot(
                 new(StringComparer.OrdinalIgnoreCase),
                 new(StringComparer.Ordinal),
                 new(StringComparer.OrdinalIgnoreCase),
                 new(StringComparer.OrdinalIgnoreCase),
                 new(StringComparer.Ordinal),
-                new(StringComparer.OrdinalIgnoreCase));
+                new(StringComparer.OrdinalIgnoreCase),
+                sweep is not null ? attempts.GetIndexedRunTaskKeys() : new Dictionary<string, string>(),
+                pendingDeliveries);
 
             foreach (var run in board.Runs!.Values.Where(run => run.State == AttemptLifecycleState.Leased))
             {
@@ -886,25 +1024,37 @@ internal sealed class BranchRetentionBoundary(
             }
 
             var openKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var completedKeys = new Dictionary<string, TaskInfo>(StringComparer.OrdinalIgnoreCase);
+            var latestByFolder = new Dictionary<string, string>(FileSystemPathComparer.Instance);
             // On overlapping publications, an open copy takes precedence.
-            foreach (var card in cards.OrderBy(card => card.State == TaskStates.Archive))
+            foreach (var card in cards.OrderBy(card => card.State == TaskStates.Archive ? 2
+                : sweep is not null && card.State == TaskStates.Completed ? 1 : 0))
             {
+                var completed = sweep is not null && card.State == TaskStates.Completed;
                 var keys = new[] { card.Key, card.TaskKey, card.Id };
                 var running = keys.Any(key => key is not null && snapshot.CurrentRunKeys.Contains(key));
                 foreach (var key in keys)
                 {
                     if (string.IsNullOrWhiteSpace(key)) continue;
-                    snapshot.TaskStatesByKey.TryAdd(key, card.State);
+                    var ownsKey = snapshot.CardsByKey.TryAdd(key, card);
                     if (running) snapshot.CurrentRunKeys.Add(key);
-                    if (card.State != TaskStates.Archive) openKeys.Add(key);
+                    if (completed && ownsKey) completedKeys.Add(key, card);
+                    if (!completed && card.State != TaskStates.Archive) openKeys.Add(key);
                 }
 
                 if (card.State == TaskStates.Archive) continue;
-                if (!Directory.Exists(card.FolderPath)) return snapshot with { Available = false };
+                if (!Directory.Exists(card.FolderPath))
+                    return snapshot with { AuthorityUnavailableReason = $"Missing card folder for {card.Key ?? card.TaskKey}." };
 
                 var continuation = ReadCardRecord(
                     Path.Combine(card.FolderPath, ContinuationBaseStore.FileName),
                     () => ContinuationBaseStore.Read(card.FolderPath));
+                if (completed)
+                {
+                    if (ToBranchName(continuation?.Ref) is { } branch)
+                        latestByFolder.Add(card.FolderPath, branch);
+                    continue;
+                }
                 AddRef(snapshot.OpenRefs, continuation?.Ref);
 
                 var subject = ReadCardRecord(ReviewSubjectStore.PathFor(card.FolderPath),
@@ -922,36 +1072,78 @@ internal sealed class BranchRetentionBoundary(
                 if (review.State is not (AttemptLifecycleState.Pending or AttemptLifecycleState.Leased)
                     && review.PendingInfrastructureRetryAt is null)
                     continue;
-                var subject = review.AttemptId is { } id ? attempts.GetReview(id)?.Subject : null;
+                ReviewSubjectDto? subject;
+                try
+                {
+                    subject = review.AttemptId is { } id ? attempts.GetReview(id)?.Subject : null;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogWarning(ex, "Branch retention review subject could not be read for {AttemptId}", review.AttemptId);
+                    return snapshot with
+                    {
+                        AuthorityUnavailableReason = $"Unreadable pending-review subject for attempt {review.AttemptId}.",
+                    };
+                }
                 if (subject is null || !ReviewSubjectStore.IsValidResultSha(subject.ExpectedResultSha))
-                    return snapshot with { Available = false };
+                    return snapshot with
+                    {
+                        AuthorityUnavailableReason = $"Unreadable pending-review subject for attempt {review.AttemptId}.",
+                    };
                 AddRef(snapshot.ReviewRefs, subject.ResultRef);
                 snapshot.ReviewShas.Add(subject.ExpectedResultSha);
             }
 
-            foreach (var reference in attempts.GetIndexedDeliveryRefs(openKeys, includeArchived: true))
-                AddRef(snapshot.OpenRefs, reference.Ref);
+            foreach (var reference in attempts.GetIndexedDeliveryRefs(openKeys.Concat(completedKeys.Keys), includeArchived: true))
+            {
+                if (openKeys.Contains(reference.TaskKey))
+                    AddRef(snapshot.OpenRefs, reference.Ref);
+                else if (completedKeys.TryGetValue(reference.TaskKey, out var card)
+                    && ToBranchName(reference.Ref) is { } branch)
+                    latestByFolder.TryAdd(card.FolderPath, branch);
+            }
+
+            if (sweep is not null && latestByFolder.Count > 0)
+            {
+                var unmerged = cards.Where(card => latestByFolder.TryGetValue(card.FolderPath, out var branch)
+                    && sweep.NeedsIntegrationStatus(branch)).ToArray();
+                if (unmerged.Length > 0)
+                {
+                    var statuses = sweep.IntegrationStatus.ReadForBranchRetention(unmerged);
+                    foreach (var card in unmerged)
+                    {
+                        if (statuses.GetValueOrDefault(card.TaskKey)?.Status
+                            is not (IntegrationStatuses.Integrated or IntegrationStatuses.NotApplicable))
+                            pendingDeliveries.TryAdd(latestByFolder[card.FolderPath], card);
+                    }
+                }
+            }
 
             // A move can hide a sidecar at its former path or make an archived
             // card live again while the attempt snapshot stays unchanged.
-            var available = ArchiveIndexComplete(workspace, attempts)
-                && CardIndexMatches(watchPaths, cards)
-                && ReferenceEquals(board, attempts.ReadBoardAuthoritySnapshot());
-            return snapshot with { Available = available };
+            var reason = ArchiveIndexUnavailableReason(workspace, attempts)
+                ?? CardIndexUnavailableReason(watchPaths, cards);
+            // Every committed ownership change advances this version, including
+            // changes that are reversed during collection. Board snapshots also
+            // publish heartbeat and log receipt writes, which leave ref ownership
+            // and the pending-delivery decision unchanged.
+            if (reason is null && board.BranchRetentionVersion != attempts.ReadBoardAuthoritySnapshot().BranchRetentionVersion)
+                reason = "Board snapshot changed during collection.";
+            return snapshot with { AuthorityUnavailableReason = reason };
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger.LogWarning(ex, "Branch retention authority could not be read for {Project}", project);
-            return Snapshot.Unavailable;
+            return Snapshot.Unavailable($"Authority read failed: {ex.Message}");
         }
     }
 
-    private static bool CardIndexMatches(IReadOnlyList<WatchPathEntry> paths, IReadOnlyList<TaskInfo> cards)
+    private static string? CardIndexUnavailableReason(IReadOnlyList<WatchPathEntry> paths, IReadOnlyList<TaskInfo> cards)
     {
         var folders = new HashSet<string>(FileSystemPathComparer.Instance);
         foreach (var path in paths)
         {
-            if (!Directory.Exists(path.Path)) return false;
+            if (!Directory.Exists(path.Path)) return $"Card index watch path is missing: {path.Path}.";
             var flat = TaskStorageLayout.EnumerateJobDirs(path.Path).ToList();
             var expected = flat.Count > 0
                 ? flat
@@ -962,13 +1154,18 @@ internal sealed class BranchRetentionBoundary(
             folders.UnionWith(expected);
         }
 
-        if (!folders.SetEquals(cards.Select(card => card.FolderPath))) return false;
-        return cards.All(card =>
+        foreach (var card in cards)
         {
+            if (!folders.Contains(card.FolderPath))
+                return $"Card index folder differs for {card.Key ?? card.TaskKey}: {card.FolderPath}.";
             var taskJson = new FileInfo(Path.Combine(card.FolderPath, "task.json"));
-            return taskJson.Exists && taskJson.Length == card.TaskJsonLength
-                && taskJson.LastWriteTimeUtc.Ticks == card.TaskJsonWriteTicks;
-        });
+            if (!taskJson.Exists || taskJson.Length != card.TaskJsonLength
+                || taskJson.LastWriteTimeUtc.Ticks != card.TaskJsonWriteTicks)
+                return $"Card index task.json differs for {card.Key ?? card.TaskKey}: {taskJson.FullName}.";
+        }
+        var indexedFolders = cards.Select(card => card.FolderPath).ToHashSet(FileSystemPathComparer.Instance);
+        var unindexed = folders.FirstOrDefault(folder => !indexedFolders.Contains(folder));
+        return unindexed is null ? null : $"Card index is missing folder {unindexed}.";
     }
 
     private static T? ReadCardRecord<T>(string path, Func<T?> read) where T : class
@@ -980,16 +1177,26 @@ internal sealed class BranchRetentionBoundary(
         return read() ?? throw new InvalidDataException($"Branch retention could not read {path}.");
     }
 
-    private static bool ArchiveIndexComplete(string workspace, AttemptAuthorityService attempts)
+    private static string? ArchiveIndexUnavailableReason(string workspace, AttemptAuthorityService attempts)
     {
         var metadata = Path.GetDirectoryName(Path.Combine(workspace, AttemptAuthorityService.RelativePath))!;
         string[] shards;
         try { shards = Directory.GetFiles(metadata, "attempt-authority.archive-*.json*"); }
-        catch (DirectoryNotFoundException) { return attempts.WarmArchiveIndex() == 0; }
+        catch (DirectoryNotFoundException) { shards = []; }
         // The index can serve partial history after an unreadable shard. That
         // is useful for display, but an incomplete index cannot authorize GC.
-        return !shards.Any(path => path.Contains(".json.corrupt-", StringComparison.Ordinal))
-            && attempts.WarmArchiveIndex() == shards.Count(path => path.EndsWith(".json", StringComparison.Ordinal));
+        var corrupt = shards.FirstOrDefault(path => path.Contains(".json.corrupt-", StringComparison.Ordinal));
+        if (corrupt is not null)
+            return $"Archive index incomplete: quarantined shard {corrupt}.";
+        var indexed = attempts.GetIndexedArchiveShardPaths().Select(Path.GetFullPath)
+            .ToHashSet(FileSystemPathComparer.Instance);
+        var onDisk = shards.Where(path => path.EndsWith(".json", StringComparison.Ordinal))
+            .Select(Path.GetFullPath).ToHashSet(FileSystemPathComparer.Instance);
+        var missing = indexed.Except(onDisk, FileSystemPathComparer.Instance).Order(StringComparer.Ordinal).FirstOrDefault();
+        if (missing is not null)
+            return $"Archive index incomplete: indexed shard {missing} is not on disk.";
+        var unindexed = onDisk.Except(indexed, FileSystemPathComparer.Instance).Order(StringComparer.Ordinal).FirstOrDefault();
+        return unindexed is null ? null : $"Archive index incomplete: shard {unindexed} is not indexed.";
     }
 
     private static void AddRef(HashSet<string> refs, string? value)
@@ -1009,7 +1216,8 @@ internal sealed class BranchRetentionBoundary(
         return branch;
     }
 
-    internal sealed record Deletion(string Branch, bool Deleted, BranchRetentionDecision? KeepDecision, string? Reason);
+    internal sealed record Deletion(string Branch, bool Deleted, BranchRetentionDecision? KeepDecision, string? Reason,
+        string? AuthorityUnavailableReason = null);
 
     internal IReadOnlyList<Deletion> DeleteAtTip(
         string project,
@@ -1017,7 +1225,9 @@ internal sealed class BranchRetentionBoundary(
         IReadOnlyList<(string Branch, string ExpectedSha)> candidates,
         bool remote,
         bool dryRun,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        SweepScope? sweep = null,
+        Func<Snapshot, string, string?>? sweepRefusal = null)
     {
         var outcomes = new List<Deletion>(candidates.Count);
         foreach (var batch in candidates.Chunk(GitService.MaxRefsPerDeletePush))
@@ -1027,7 +1237,7 @@ internal sealed class BranchRetentionBoundary(
                 .Where(worktree => Directory.Exists(worktree.Path) && worktree.Branch is not null)
                 .Select(worktree => worktree.Branch!)
                 .ToHashSet(StringComparer.Ordinal);
-            var authority = Collect(project, root);
+            var authority = Collect(project, root, sweep);
             var allowed = new List<(string Branch, string ExpectedSha)>(batch.Length);
             foreach (var candidate in batch)
             {
@@ -1035,7 +1245,10 @@ internal sealed class BranchRetentionBoundary(
                 if (protection is null && checkedOut.Contains(candidate.Branch))
                     protection = BranchRetentionDecision.CheckedOut;
                 if (protection is { } keep)
-                    outcomes.Add(new Deletion(candidate.Branch, false, keep, BranchRetentionPolicy.ReasonFor(keep)));
+                    outcomes.Add(new Deletion(candidate.Branch, false, keep, BranchRetentionPolicy.ReasonFor(keep),
+                        authority.AuthorityUnavailableReason));
+                else if (sweepRefusal?.Invoke(authority, candidate.Branch) is { } reason)
+                    outcomes.Add(new Deletion(candidate.Branch, false, null, reason));
                 else if (dryRun)
                     outcomes.Add(new Deletion(candidate.Branch, false, null,
                         "[DRY RUN] Would be deleted after ancestry and authority recheck."));

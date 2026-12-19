@@ -1,0 +1,1058 @@
+<!doctype html>
+<html lang="en" data-document-pattern="concept">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Quota-aware distribution of cards across providers | Dossier</title>
+  <style data-article-template="v3">
+    /* Dossier document style v3 (AGT-4770, decision E9). Copy this block
+       verbatim; add page-specific CSS in a second <style> block after it.
+       Every component is shown in article-document-v3-example.html. */
+    :root {
+      color-scheme: light dark;
+      --article-paper: light-dark(#ffffff, #0b1430);
+      --article-band-soft: light-dark(#e8edfb, #16214a);
+      --article-surface: light-dark(#f4f6fd, #111b3d);
+      --article-surface-strong: light-dark(#dce3f7, #22305f);
+      --article-ink: light-dark(#14161c, #eef1fa);
+      --article-muted: light-dark(#4a5068, #b8c1dd);
+      --article-faint: light-dark(#555b73, #a3acca);
+      --article-line: light-dark(#c9d1ea, #2c3a6b);
+      --article-link: light-dark(#2546b8, #a9bcff);
+      --article-link-soft: light-dark(#dfe6fb, #1c2a5e);
+      --article-good: light-dark(#18753a, #6fcf8a);
+      --article-good-soft: light-dark(#e3f3e8, #12301f);
+      --article-warn: light-dark(#8b5a00, #f0c060);
+      --article-warn-soft: light-dark(#fbf0d9, #33290f);
+      --article-bad: light-dark(#b72f2f, #ff8f8f);
+      --article-bad-soft: light-dark(#fbe7e7, #3a1a22);
+      /* Header band: solid royal blue in both themes, white text only. */
+      --article-band: #2c50d0;
+      --article-on-band: #ffffff;
+      --article-on-band-muted: #dfe6fb;
+      /* Categorical colours. One meaning per colour per page; the caption
+         or legend names it. --cat-N-ink is the text colour inside a fill. */
+      --cat-1: #257de0; --cat-1-ink: #000000;
+      --cat-2: #f47230; --cat-2-ink: #14161c;
+      --cat-3: #00b894; --cat-3-ink: #14161c;
+      --cat-4: #f2a600; --cat-4-ink: #14161c;
+      --cat-5: #ee7fac; --cat-5-ink: #14161c;
+      --cat-6: #008a17; --cat-6-ink: #ffffff;
+      --cat-7: #7b5cd6; --cat-7-ink: #ffffff;
+      --cat-8: #8a93a5; --cat-8-ink: #14161c;
+      --article-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+      --article-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+      --article-wide: 1120px;
+      --article-measure: 72ch;
+      --article-gutter: max(20px, calc((100% - var(--article-wide)) / 2));
+    }
+
+    * { box-sizing: border-box; }
+    html { background: var(--article-paper); scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 16.5px/1.65 var(--article-sans);
+      text-rendering: optimizeLegibility;
+    }
+    a { color: var(--article-link); text-underline-offset: 0.16em; }
+    :focus-visible { outline: 2px solid var(--article-link); outline-offset: 3px; border-radius: 3px; }
+    code {
+      padding: 0.08em 0.34em;
+      border-radius: 4px;
+      background: var(--article-surface-strong);
+      font: 0.86em/1.5 var(--article-mono);
+      overflow-wrap: anywhere;
+    }
+    pre {
+      overflow-x: auto;
+      margin: 20px 0;
+      padding: 14px 16px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    pre code { padding: 0; background: transparent; }
+
+    /* Header band: finding, proposal, date and sources, key figures, jump bar. */
+    .doc-band {
+      padding: 52px var(--article-gutter) 22px;
+      background: var(--article-band);
+      color: var(--article-on-band);
+      print-color-adjust: exact;
+    }
+    .doc-band :focus-visible { outline-color: var(--article-on-band); }
+    .doc-band a { color: var(--article-on-band); }
+    .doc-band h1 {
+      max-width: 34ch;
+      margin: 0 0 16px;
+      font-size: clamp(1.75rem, 4vw, 2.75rem);
+      font-weight: 750;
+      line-height: 1.14;
+      letter-spacing: -0.02em;
+      text-wrap: balance;
+    }
+    .doc-band .lede { max-width: 74ch; margin: 0 0 14px; font-size: 1.1rem; line-height: 1.6; }
+    .doc-band .meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 20px;
+      margin: 0;
+      color: var(--article-on-band-muted);
+      font-size: 0.85rem;
+    }
+    .doc-band .meta b { color: var(--article-on-band); font-weight: 650; }
+    .figures {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+      gap: 18px 28px;
+      margin: 34px 0 30px;
+      padding: 0;
+      list-style: none;
+    }
+    .figure { margin: 0; padding-top: 10px; border-top: 1px solid var(--article-on-band); }
+    .figure b {
+      display: block;
+      font-size: clamp(1.9rem, 3.4vw, 2.6rem);
+      font-weight: 750;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
+    }
+    .figure span { display: block; margin-top: 6px; color: var(--article-on-band-muted); font-size: 0.85rem; line-height: 1.4; }
+    .jump {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 16px;
+      border-top: 1px solid color-mix(in srgb, var(--article-on-band) 30%, var(--article-band));
+    }
+    .jump a {
+      padding: 5px 13px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--article-on-band) 10%, var(--article-band));
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .jump a:hover { background: color-mix(in srgb, var(--article-on-band) 16%, var(--article-band)); text-decoration: underline; }
+
+    /* Sections run full width and alternate white and light blue. Prose keeps
+       a bounded measure; tables, charts, and figures use the wide column. */
+    main > section { padding: 52px var(--article-gutter) 56px; scroll-margin-top: 8px; }
+    main > section:nth-of-type(even) { background: var(--article-band-soft); }
+    main > section > :is(p, ul, ol, h2, h3, h4, blockquote, dl, .callout, .box) { max-width: var(--article-measure); }
+    h2, h3, h4 { text-wrap: balance; }
+    h2 { margin: 0 0 12px; font-size: 1.6rem; line-height: 1.25; letter-spacing: -0.01em; }
+    h3 { margin: 30px 0 8px; font-size: 1.12rem; line-height: 1.35; }
+    h4 { margin: 0 0 6px; font-size: 0.96rem; }
+    p { margin: 0 0 16px; }
+    p:last-child { margin-bottom: 0; }
+    ul, ol { margin: 0 0 16px; padding-left: 22px; }
+    li + li { margin-top: 5px; }
+    .section-lede { color: var(--article-muted); font-size: 1.06rem; }
+    .dim { color: var(--article-muted); }
+    figure { margin: 26px 0; }
+    figcaption { margin-top: 10px; color: var(--article-muted); font-size: 0.84rem; line-height: 1.5; max-width: var(--article-measure); }
+    figcaption b { color: var(--article-ink); }
+
+    /* Tables: right-aligned tabular numbers, an ID column, stacked on phones. */
+    table {
+      width: 100%;
+      margin: 20px 0 8px;
+      border-collapse: collapse;
+      background: var(--article-paper);
+      font-size: 0.9rem;
+      line-height: 1.45;
+    }
+    th, td { padding: 9px 12px; border-bottom: 1px solid var(--article-line); text-align: left; vertical-align: top; }
+    thead th { background: var(--article-surface-strong); font-size: 0.8rem; font-weight: 700; white-space: nowrap; }
+    tbody th { font-weight: 650; }
+    tbody tr:hover > :not(.heat) { background: var(--article-surface); }
+    caption { padding: 0 0 8px; color: var(--article-muted); font-size: 0.84rem; text-align: left; caption-side: top; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .id { width: 1%; color: var(--article-faint); font: 0.8rem/1.6 var(--article-mono); white-space: nowrap; }
+    tfoot td, tfoot th { border-bottom: 0; border-top: 2px solid var(--article-line); font-weight: 700; }
+
+    /* Categorical colour classes, shared by bars, legends, diagram nodes. */
+    .c1 { --c: var(--cat-1); --c-ink: var(--cat-1-ink); }
+    .c2 { --c: var(--cat-2); --c-ink: var(--cat-2-ink); }
+    .c3 { --c: var(--cat-3); --c-ink: var(--cat-3-ink); }
+    .c4 { --c: var(--cat-4); --c-ink: var(--cat-4-ink); }
+    .c5 { --c: var(--cat-5); --c-ink: var(--cat-5-ink); }
+    .c6 { --c: var(--cat-6); --c-ink: var(--cat-6-ink); }
+    .c7 { --c: var(--cat-7); --c-ink: var(--cat-7-ink); }
+    .c8 { --c: var(--cat-8); --c-ink: var(--cat-8-ink); }
+    .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 14px; padding: 0; list-style: none; font-size: 0.86rem; }
+    .legend li { margin: 0; transition: opacity 0.15s; }
+    .legend li::before {
+      content: "";
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      margin-right: 7px;
+      border-radius: 3px;
+      background: var(--c);
+      vertical-align: -1px;
+    }
+
+    /* Stacked bars: one row per subject, one flex segment per category. */
+    .chart { margin: 26px 0; }
+    .stack-rows { display: grid; gap: 8px; }
+    .stack-row {
+      display: grid;
+      grid-template-columns: minmax(5.5rem, 10rem) minmax(0, 1fr) 3.5rem;
+      gap: 12px;
+      align-items: center;
+    }
+    .stack-label { color: var(--article-muted); font-size: 0.86rem; line-height: 1.3; }
+    .stack-total { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+    .stack { display: flex; gap: 2px; height: 30px; overflow: hidden; border-radius: 5px; }
+    .seg {
+      display: flex;
+      flex: var(--n, 1) 1 0;
+      align-items: center;
+      justify-content: center;
+      min-width: 3px;
+      overflow: hidden;
+      background: var(--c);
+      color: var(--c-ink);
+      font-size: 0.8rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      transition: opacity 0.15s;
+    }
+    .chart:has(.c1:hover) :is(.seg, .legend li):not(.c1),
+    .chart:has(.c2:hover) :is(.seg, .legend li):not(.c2),
+    .chart:has(.c3:hover) :is(.seg, .legend li):not(.c3),
+    .chart:has(.c4:hover) :is(.seg, .legend li):not(.c4),
+    .chart:has(.c5:hover) :is(.seg, .legend li):not(.c5),
+    .chart:has(.c6:hover) :is(.seg, .legend li):not(.c6),
+    .chart:has(.c7:hover) :is(.seg, .legend li):not(.c7),
+    .chart:has(.c8:hover) :is(.seg, .legend li):not(.c8) { opacity: 0.28; }
+
+    /* Matrix tables: cell background is a colour-mix by value (--v: 0% to 100%). */
+    .matrix { --matrix-hue: var(--cat-1); }
+    .matrix td.heat { background: color-mix(in srgb, var(--matrix-hue) calc(var(--v, 0%) * 0.5), var(--article-paper)); font-weight: 600; }
+    .matrix tbody tr:hover > * { box-shadow: inset 0 -2px 0 var(--article-link); }
+    .ramp { display: flex; align-items: center; gap: 8px; color: var(--article-muted); font-size: 0.8rem; }
+    .ramp i {
+      display: block;
+      width: 120px;
+      height: 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 3px;
+      background: linear-gradient(to right, var(--article-paper), color-mix(in srgb, var(--matrix-hue, var(--cat-1)) 50%, var(--article-paper)));
+    }
+
+    /* Inline SVG diagrams: boxes, labelled arrows, hover highlighting. */
+    .diagram-wrap {
+      margin: 26px 0 0;
+      padding: 14px;
+      overflow-x: auto;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    svg.diagram { display: block; width: 100%; min-width: 600px; height: auto; font-family: var(--article-sans); }
+    /* An uncoloured node is neutral; a .cN class gives it a categorical meaning. */
+    .diagram .node rect { fill: color-mix(in srgb, var(--c, var(--article-faint)) 14%, var(--article-paper)); stroke: var(--c, var(--article-faint)); stroke-width: 1.5; }
+    .diagram .node text { fill: var(--article-ink); font-size: 14px; font-weight: 650; }
+    .diagram .node text.sub { fill: var(--article-muted); font-size: 12px; font-weight: 400; }
+    .diagram .edge path { fill: none; stroke: var(--article-faint); stroke-width: 1.6; }
+    .diagram .edge text { fill: var(--article-muted); font-size: 12px; paint-order: stroke; stroke: var(--article-paper); stroke-width: 4px; stroke-linejoin: round; }
+    .diagram .arrowhead { fill: var(--article-faint); }
+    .diagram :is(.node, .edge) { transition: opacity 0.15s; }
+    .diagram .node { cursor: default; outline: none; }
+    .diagram .node:is(:hover, :focus-visible) rect { stroke-width: 3; }
+    .diagram[data-focus] :is(.node, .edge):not(.is-lit) { opacity: 0.22; }
+    .diagram .edge.is-lit path { stroke: var(--article-ink); }
+
+    /* Callouts and boxes: tinted surfaces, never a coloured left edge. */
+    .box,
+    .callout {
+      margin: 22px 0;
+      padding: 18px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-surface);
+    }
+    .callout > h3:first-child, .box > h3:first-child { margin-top: 0; }
+    .box.accent,
+    .callout[data-tone="accent"] { border-color: color-mix(in srgb, var(--article-link) 35%, var(--article-line)); background: var(--article-link-soft); }
+    .box.good,
+    .callout[data-tone="good"] { border-color: color-mix(in srgb, var(--article-good) 35%, var(--article-line)); background: var(--article-good-soft); }
+    .box.warn,
+    .callout[data-tone="warn"] { border-color: color-mix(in srgb, var(--article-warn) 35%, var(--article-line)); background: var(--article-warn-soft); }
+    .box.bad,
+    .callout[data-tone="bad"] { border-color: color-mix(in srgb, var(--article-bad) 35%, var(--article-line)); background: var(--article-bad-soft); }
+    .badge {
+      display: inline-block;
+      padding: 1px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.74rem;
+      font-weight: 700;
+      line-height: 1.6;
+      vertical-align: 0.1em;
+      white-space: nowrap;
+    }
+    .badge.good { background: var(--article-good-soft); color: var(--article-good); }
+    .badge.warn { background: var(--article-warn-soft); color: var(--article-warn); }
+    .badge.bad { background: var(--article-bad-soft); color: var(--article-bad); }
+    .badge.accent { background: var(--article-link-soft); color: var(--article-link); }
+
+    /* Alternatives and evidence, shared with the v2 contracts. */
+    .variant-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; margin: 22px 0; }
+    .variant {
+      min-width: 0;
+      padding: 18px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .variant h3 { margin: 0 0 8px; }
+    .variant img,
+    .variant svg { display: block; width: 100%; height: auto; margin-top: 12px; }
+    [data-document-pattern="ui"] .variant-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .evidence-list { display: grid; gap: 10px; margin: 22px 0; max-width: 860px; }
+    .evidence {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 10px 14px;
+      align-items: start;
+      padding: 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      text-decoration: none;
+    }
+    a.evidence:hover { border-color: var(--article-link); background: var(--article-link-soft); }
+    .evidence-class {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.72rem;
+      font-weight: 750;
+      white-space: nowrap;
+    }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="observed"] { background: var(--article-good-soft); color: var(--article-good); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="inferred"] { background: var(--article-warn-soft); color: var(--article-warn); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="proposed"] { background: var(--article-link-soft); color: var(--article-link); }
+    .evidence b { display: block; margin-bottom: 2px; font-size: 0.92rem; }
+    .evidence small { display: block; color: var(--article-muted); font-size: 0.82rem; line-height: 1.45; }
+
+    /* Screenshot evidence figures (contract: article-document-authoring.md). */
+    .breakout,
+    .media-breakout { width: 100%; }
+    .evidence-figure { margin: 32px 0; }
+    .evidence-captures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 12px; }
+    .evidence-capture {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    .evidence-capture > img { display: block; width: 100%; height: auto; }
+    .capture-theme,
+    .figure-annotation {
+      position: absolute;
+      z-index: 1;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-surface);
+      color: var(--article-muted);
+      font-size: 0.7rem;
+      font-weight: 750;
+      line-height: 1.35;
+    }
+    .capture-theme { top: 10px; left: 10px; padding: 3px 8px; }
+    .figure-annotation {
+      right: 12px;
+      bottom: 12px;
+      max-width: min(28ch, calc(100% - 24px));
+      padding: 5px 10px;
+      border-color: color-mix(in srgb, var(--article-link) 45%, var(--article-line));
+      background: var(--article-link-soft);
+      color: var(--article-link);
+    }
+    .figure-claim { display: block; color: var(--article-ink); font-size: 0.86rem; }
+    .figure-as-of { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; color: var(--article-faint); font-size: 0.76rem; }
+
+    /* Decision points: the Studio viewer enhances data-decision-* markup. */
+    .decision {
+      max-width: 880px;
+      margin: 22px 0;
+      padding: 20px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .decision > h3 { margin: 0 0 6px; }
+    .decision label[data-option-id] {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      margin-top: 10px;
+      padding: 12px 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    .decision label[data-option-id]:has(input:checked) {
+      border-color: color-mix(in srgb, var(--article-link) 55%, var(--article-line));
+      background: var(--article-link-soft);
+    }
+    .decision label[data-option-id] input { margin-top: 0.3em; accent-color: var(--article-band); }
+    .decision .d { display: block; color: var(--article-muted); font-size: 0.9rem; }
+    .decision [data-comment] { margin-top: 12px; }
+    .decision textarea {
+      width: 100%;
+      min-height: 3.2em;
+      padding: 8px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 8px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: inherit;
+      font-size: 0.9rem;
+    }
+    .decision .decision-record { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--article-line); font-size: 0.92rem; }
+
+    .implementation-log { max-width: var(--article-measure); }
+    .implementation-log li span { display: block; color: var(--article-muted); font-size: 0.92rem; }
+
+    /* Optional clickable references: blocks with data-ref and a selection bar. */
+    [data-ref] { position: relative; border-radius: 10px; }
+    [data-ref].is-ref-selected { outline: 2px solid var(--article-link); outline-offset: 8px; }
+    .ref-toggle {
+      position: absolute;
+      top: 0;
+      right: 0;
+      z-index: 2;
+      padding: 2px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-muted);
+      font: 650 0.74rem/1.6 var(--article-sans);
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    [data-ref]:is(:hover, :focus-within) > .ref-toggle,
+    .ref-toggle[aria-pressed="true"] { opacity: 1; }
+    .ref-toggle[aria-pressed="true"] { border-color: var(--article-link); background: var(--article-link-soft); color: var(--article-link); }
+    .ref-bar {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      z-index: 10;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      align-items: center;
+      width: max-content;
+      max-width: calc(100% - 24px);
+      padding: 8px 10px 8px 16px;
+      border-radius: 16px;
+      background: var(--article-ink);
+      color: var(--article-paper);
+      box-shadow: 0 8px 28px rgb(0 0 0 / 0.28);
+      font-size: 0.86rem;
+      transform: translateX(-50%);
+    }
+    .ref-bar[hidden] { display: none; }
+    .ref-bar output { min-width: 0; max-width: 60ch; overflow-wrap: anywhere; user-select: all; }
+    .ref-bar button {
+      padding: 4px 12px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 650 0.8rem/1.5 var(--article-sans);
+      cursor: pointer;
+    }
+
+    @media (hover: none) {
+      .ref-toggle { opacity: 1; }
+    }
+
+    @media (max-width: 640px) {
+      body { font-size: 16px; }
+      .doc-band { padding-top: 34px; }
+      main > section { padding-top: 38px; padding-bottom: 42px; }
+      h2 { font-size: 1.4rem; }
+      .stack-row { grid-template-columns: minmax(0, 1fr) 3rem; }
+      .stack-label { grid-column: 1 / -1; }
+      .evidence { grid-template-columns: 1fr; }
+      .evidence-captures,
+      [data-document-pattern="ui"] .variant-grid { grid-template-columns: 1fr; }
+      /* Phone tables: each row becomes a block, labels come from the header. */
+      table:not(.keep-grid),
+      table:not(.keep-grid) :is(caption, thead, tbody, tfoot, tr, th, td) { display: block; }
+      table:not(.keep-grid) { background: transparent; }
+      table:not(.keep-grid) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      table:not(.keep-grid) tr { margin: 0 0 10px; padding: 6px 0; border: 1px solid var(--article-line); border-radius: 10px; background: var(--article-paper); }
+      table:not(.keep-grid) :is(td, th) { border: 0; padding: 4px 14px; text-align: left; white-space: normal; width: auto; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id) { display: grid; grid-template-columns: minmax(7em, 42%) minmax(0, 1fr); gap: 12px; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id)::before { content: attr(data-label); color: var(--article-faint); font: 600 0.8rem/1.6 var(--article-sans); }
+      table:not(.keep-grid) th[scope="row"] { padding-top: 6px; font-size: 0.98rem; }
+      table:not(.keep-grid) .num { text-align: right; }
+      table:not(.keep-grid) td.id { display: block; padding-bottom: 0; }
+      table:not(.keep-grid) td.id::before { content: none; }
+      table:not(.keep-grid) td.id:empty { display: none; }
+      table:not(.keep-grid) .num::before { text-align: left; }
+      table.keep-grid { display: block; overflow-x: auto; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *,
+      *::before,
+      *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; }
+    }
+
+    @media print {
+      .jump, .ref-toggle, .ref-bar { display: none !important; }
+      main > section { break-inside: avoid-page; }
+    }
+  </style>
+  <style>
+    /* Page-specific styles for this Dossier. */
+    .box > ul { margin-bottom: 0; }
+    .box p.dim { margin: 8px 0 4px; }
+  </style>
+</head>
+<body>
+<header class="doc-band" id="top">
+  <h1>The Studio can move a card to another provider, but no one decides which waiting cards should move before a window resets, so on 15 December an operator did it by hand</h1>
+  <p class="lede">Proposal: pure rules in the decision library turn quota readings into window states and a set of allowed moves. A new Quota steward team member picks from those moves using card fit, and the rules apply their own plan when the member is silent. Every move is time-boxed to the window reset, recorded with its reason in one decision record per round, and can be undone. Nothing touches a claimed attempt, a hard pin, an Owner route or a higher tier. Ten card-sized slices follow; QD-1 needs no open decision.</p>
+  <p class="meta"><span><b>Updated</b> <time datetime="2026-12-15">15 December 2026</time></span><span><b>Sources</b> develop 647a46f1b8 (15 December 2026, 09:27Z), Owner brief of 15 December 2026, card AGT-5114</span><span><b>Status</b> decision-pending</span><span><b>Phase</b> decision-ready</span></p>
+  <ul class="figures" aria-label="Key figures">
+    <li class="figure"><b>95&nbsp;%</b><span>Claude weekly window used at 10:00Z, reset at 12:00Z</span></li>
+    <li class="figure"><b>12&nbsp;%</b><span>Codex weekly window used at the same time, reset 21 December</span></li>
+    <li class="figure"><b>9</b><span>UI and chat cards the operator moved to Claude by hand</span></li>
+    <li class="figure"><b>85&nbsp;%</b><span>where default admission stops Claude coding (cap 95 minus reserve 10)</span></li>
+    <li class="figure"><b>13</b><span>admission call sites; none looks for points left before a reset</span></li>
+  </ul>
+  <nav class="jump" aria-label="Sections">
+    <a href="#case">Case</a>
+    <a href="#mechanics">Mechanics</a>
+    <a href="#signals">Signals</a>
+    <a href="#loop">Decision loop</a>
+    <a href="#alternatives">Alternatives</a>
+    <a href="#recommendation">Recommendation</a>
+    <a href="#evidence">Evidence</a>
+    <a href="#open-decisions">Open decisions</a>
+    <a href="#implementation">Implementation</a>
+  </nav>
+</header>
+<main>
+  <section id="case">
+    <h2>Case</h2>
+    <p class="section-lede">On 15 December 2026 the Claude week was nearly spent with two hours to its reset, while Codex had used an eighth of its week. Points not used before a reset are lost, and a provider near its limit stalls the cards bound to it.</p>
+    <p>Since 8 December almost every card ran on Codex by operator decision; new cards default to Codex unless the request or the owner client names another CLI (<code>backend/Features/Tasks/TaskMutationService.cs:2642-2651</code>). At 10:00Z the operator moved nine UI and chat cards to Claude one by one with a script, and moved review steps by hand. The Owner's words the same day: "Ich möchte gerne noch die letzten Prozent benutzen ... dass die Umschaltung nach Kontingenten intelligent steuert. Also die Karten klug verteilt .. das kann auch Hardcodiertes nutzen, aber nicht nur."</p>
+    <figure class="chart" data-ref="F1 Windows on 15 December">
+      <ul class="legend">
+        <li class="c2">Claude, used</li>
+        <li class="c1">Codex, used</li>
+        <li class="c6">free for coding</li>
+        <li class="c4">short-step reserve (review, grade; coding stops below it)</li>
+        <li class="c5">above the cap, never admitted</li>
+      </ul>
+      <div class="stack-rows">
+        <div class="stack-row"><span class="stack-label">Claude weekly, reset 12:00Z</span><div class="stack" role="img" aria-label="Claude weekly: 95 percent used, 0 free for coding, 0 reserve left, 5 above the cap"><span class="seg c2" style="--n:95">95</span><span class="seg c5" style="--n:5">5</span></div><span class="stack-total">2 h</span></div>
+        <div class="stack-row"><span class="stack-label">Codex weekly, reset 21 Dec</span><div class="stack" role="img" aria-label="Codex weekly: 12 percent used, 73 free for coding, 10 reserve, 5 above the cap"><span class="seg c1" style="--n:12">12</span><span class="seg c6" style="--n:73">73</span><span class="seg c4" style="--n:10">10</span><span class="seg c5" style="--n:5">5</span></div><span class="stack-total">6 d</span></div>
+      </div>
+      <figcaption><b>F1 · Weekly windows at 10:00Z on 15 December 2026, in percentage points.</b> Used values from the card brief; bands from the default cap of 95&nbsp;% (<code>QuotaDecisionContracts.cs:32</code>) and the 10-point short-step reserve (<code>ModelSelectionPolicyStore.cs:106</code>). The right column is the time to reset. Under default settings the Claude week was already past the coding cap at 85&nbsp;% and at the hard cap of 95&nbsp;%, so its last 5 points could not be admitted at all. The workspace's caps on that day are not recorded in the repository.</figcaption>
+    </figure>
+    <figure data-ref="T1 Manual steps">
+      <table>
+        <caption>T1 · What the operator had to do by hand on 15 December, and the tool the Studio offers for each step.</caption>
+        <thead><tr><th class="id">ID</th><th>Step</th><th>Tool available today</th><th>What the tool cannot do</th></tr></thead>
+        <tbody>
+          <tr><td class="id">M1</td><th scope="row">Read both windows and reset times</th><td><code>studio-op quota</code>, <code>GET /api/cli/quota</code></td><td>Says nothing about points lost at the reset</td></tr>
+          <tr><td class="id">M2</td><th scope="row">Choose nine UI and chat cards that suit Claude</th><td>Judgment only</td><td>No card fit exists anywhere in code, configuration or team files</td></tr>
+          <tr><td class="id">M3</td><th scope="row">Move the nine cards</th><td>The operator's script; the repository's bulk tool is <code>studio-op route claude &lt;model&gt; &lt;level&gt; KEY...</code> → <code>PUT /api/tasks/{id}/route</code></td><td>Both default to <code>pinMode</code> <code>hard</code>; the pins stay after the reset and block every later fallback</td></tr>
+          <tr><td class="id">M4</td><th scope="row">Move review steps</th><td><code>studio-op routing set-step</code> → <code>POST /api/projects/{p}/step-routes</code></td><td>No expiry; undo by hand, newest first</td></tr>
+          <tr><td class="id">M5</td><th scope="row">Let Claude admit work above 85&nbsp;%</th><td>Time-boxed quota change (<code>QuotaChangeAdapter</code>, kind <code>cap</code>)</td><td>Needs an exact preview and acknowledgement each time</td></tr>
+          <tr><td class="id">M6</td><th scope="row">Move everything back after 12:00Z</th><td><code>studio-op route</code> again, <code>routing undo</code></td><td>Nothing records which pins were temporary</td></tr>
+        </tbody>
+      </table>
+    </figure>
+    <p class="dim">The brief names a script but not which one, so M3 to M6 describe the tools the repository offers. M5 is inferred: with default settings the step was necessary for any Claude coding on that window. The card brief does not say whether it was taken. The provider preference of AGT-4746 (<code>studio-op routing prefer claude --until 12:00Z</code>) would have covered M3 for all Codex cards at once. It cannot pick nine cards by fit: its only per-card list is <code>keep</code>, the cards that must not move.</p>
+  </section>
+
+  <section id="mechanics">
+    <h2>Mechanics</h2>
+    <p class="section-lede">Measured at develop <code>647a46f1b8</code>. Quota is checked again at every claim and every CLI launch, and the check only reacts to the moment of the claim. Three operator tools can switch providers, and none of them chooses which cards to move.</p>
+    <figure data-ref="T2 Admission and routing today">
+      <table>
+        <caption>T2 · Components that decide route and admission today, with paths.</caption>
+        <thead><tr><th class="id">ID</th><th>Component</th><th>Path</th><th>What it decides</th></tr></thead>
+        <tbody>
+          <tr><td class="id">C1</td><th scope="row">Quota admission planner</th><td><code>contracts/TaskServer.Contracts/ModelSelection/ModelSelectionPlanner.cs</code>; adapters <code>backend/Features/Cli/Quota/QuotaAdmissionService.cs</code>, <code>QuotaAdmissionPlanner.cs</code>, <code>QuotaWindowProjection.cs</code></td><td>Outcome <code>LaunchPrimary</code>, <code>LaunchFallback</code>, <code>Wait</code>, <code>Throttle</code> or <code>HostCapabilityMissing</code> per claim</td></tr>
+          <tr><td class="id">C2</td><th scope="row">Quota arithmetic</th><td><code>contracts/TaskServer.Contracts/ModelSelection/SelectionQuotaMath.cs</code></td><td>Blocked at <code>used &gt;= cap</code>; projection <code>used / (elapsed / window)</code>; window left out with "Weekly projected/used ratio exceeds 4 near window start" when the ratio is above 4 in the first 25&nbsp;% of the window (lines 102-154, 194)</td></tr>
+          <tr><td class="id">C3</td><th scope="row">Model selection service</th><td><code>backend/Features/Cli/Selection/ModelSelectionService.cs:205-464</code></td><td>Step, project override, consumer policy, fallback list, account binding, host acceptance, provider preference, ledger receipt</td></tr>
+          <tr><td class="id">C4</td><th scope="row">Recorder and timeline event</th><td><code>backend/Features/Cli/Quota/QuotaAdmissionRecorder.cs:99-118</code></td><td><code>quota_admission_decision</code> with <code>source</code>, <code>outcome</code>, <code>cli</code>, <code>model</code>, <code>isFallback</code>, <code>projectionWarning</code>, <code>betterCandidates</code>, <code>selectionEventId</code></td></tr>
+          <tr><td class="id">C5</td><th scope="row">Card route</th><td><code>PUT /api/tasks/{id}/route</code>, <code>backend/Features/Tasks/TaskCrudEndpoints.cs:1351-1377</code>, <code>TaskMutationService.OperatorRouting.cs:28-75</code></td><td>Stored route and <code>pinMode</code> (<code>preference</code> or <code>hard</code>, default <code>hard</code>); writes <code>route_changed</code> with actor, from and to</td></tr>
+          <tr><td class="id">C6</td><th scope="row">Provider preference (AGT-4746)</th><td><code>backend/Features/Cli/Selection/ProviderPreference.cs</code></td><td>Fresh coding selections switch to one provider until a time or a used percent; run-scoped, stored route untouched; Claude and Codex only</td></tr>
+          <tr><td class="id">C7</td><th scope="row">Review step routes</th><td><code>backend/Features/Projects/Settings/StepRouteEndpoints.cs</code>, <code>ProjectSettings.PipelineStepsByType</code></td><td>Step CLI, model, thinking, <code>pinMode</code>; undo while no later write changed the step</td></tr>
+          <tr><td class="id">C8</td><th scope="row">Ready order</th><td><code>orchestration-decisions/DispatchPlanPolicy.cs:83-96</code></td><td>Priority class, Owner order pins, urgent, lane entry; holds with reason codes; no quota term</td></tr>
+          <tr><td class="id">C9</td><th scope="row">Quota readings</th><td><code>GET /api/cli/quota</code>, <code>backend/Features/Cli/CliEndpoints.cs:281-292</code>; <code>QuotaService.cs</code>; <code>HostQuotaCoordinator.cs</code></td><td>Per provider and account: windows with <code>UsedPct</code>, <code>ResetAt</code>, label; 600 s freshness; plausibility gate</td></tr>
+          <tr><td class="id">C10</td><th scope="row">Host model acceptance</th><td><code>GET /api/operator/hosts</code>, <code>backend/Features/Operator/Capacity/OperatorHostsEndpoints.cs</code></td><td>Capability keys <code>model-acceptance:&lt;cli&gt;:&lt;model&gt;</code>; hosts pull work, nothing picks a host for a provider</td></tr>
+        </tbody>
+      </table>
+    </figure>
+    <h3>How a claim is admitted</h3>
+    <ol>
+      <li>The claim builds a selection request from the card route, a pending fallback intent or a live temporary preference (<code>backend/Features/Runner/CodingSelectionCalls.cs:18-47</code>; remote <code>LeaseEndpoints.cs:1256-1298</code>).</li>
+      <li>The planner blocks any window at or above its cap (default 95&nbsp;%). Coding, concept and analysis work keep a 10-point reserve, so coding stops at 85&nbsp;%. Review, grade and summary work may use the reserve and skip the projection (<code>SelectionWorkClasses.cs:17-18</code>).</li>
+      <li>If the projection would cross the cap before the reset, the planner switches to a fallback. Without a fallback it throttles while a slot is busy, and launches with a warning when none is.</li>
+      <li>Fallback order: project override, then consumer policy (not for explicit pins), then per-model fallbacks, then the published Token Economy equivalent on the other family (Claude to Codex and back). Each candidate must pass host acceptance, its own quota, the correctness floor and the cost guard (at most 2.0 times the primary's price).</li>
+      <li>A hard pin never switches: the fallback becomes a <code>Wait</code> with rule <code>pin</code>. A held remote card keeps its place, and the scan moves on through up to 128 Ready cards (AGT-4692).</li>
+      <li><code>betterCandidates</code> are Token Economy benchmark alternatives attached after the decision. The code says they never change the outcome (<code>QuotaAdmissionPlanner.cs:36-41</code>).</li>
+    </ol>
+    <figure data-ref="T3 Admission call sites">
+      <table>
+        <caption>T3 · The 13 admission call sites. Every one decides at the moment of the claim or launch.</caption>
+        <thead><tr><th class="id">ID</th><th>Consumer</th><th>Path</th></tr></thead>
+        <tbody>
+          <tr><td class="id">A1</td><th scope="row">Local pickup gate</th><td><code>backend/Features/Runner/ProjectRunner.cs:1646</code></td></tr>
+          <tr><td class="id">A2</td><th scope="row">Local launch</th><td><code>ProjectRunner.cs:2820-2840</code>, <code>:3311</code></td></tr>
+          <tr><td class="id">A3</td><th scope="row">Merge resolver</th><td><code>ProjectRunner.cs:2364-2375</code></td></tr>
+          <tr><td class="id">A4</td><th scope="row">Remote coding claim</th><td><code>backend/Features/RunnerProtocol/LeaseEndpoints.cs:1300</code></td></tr>
+          <tr><td class="id">A5</td><th scope="row">Remote model-rejection hold</th><td><code>LeaseEndpoints.cs:3353</code></td></tr>
+          <tr><td class="id">A6</td><th scope="row">Local review aspects</th><td><code>backend/Features/Review/ReviewDecisionOrchestrator.cs:2819</code></td></tr>
+          <tr><td class="id">A7</td><th scope="row">Grade</th><td><code>ReviewDecisionOrchestrator.cs:5602</code></td></tr>
+          <tr><td class="id">A8</td><th scope="row">Remote review claim</th><td><code>V1ReviewPlaneEndpoints.cs:3060</code></td></tr>
+          <tr><td class="id">A9</td><th scope="row">Deep-review plan</th><td><code>RemoteReviewPlanBuilder.cs:1164</code></td></tr>
+          <tr><td class="id">A10</td><th scope="row">Chat</th><td><code>backend/Features/Runner/OrchestratorChat.cs:810</code></td></tr>
+          <tr><td class="id">A11</td><th scope="row">Remote project chat</th><td><code>OrchestratorChat.cs:1154</code></td></tr>
+          <tr><td class="id">A12</td><th scope="row">One-shots</th><td><code>backend/Features/Cli/Routing/OneShot/ICliOneShot.cs:286</code></td></tr>
+          <tr><td class="id">A13</td><th scope="row">Card creation without an explicit model</th><td><code>backend/Features/Tasks/TaskCrudEndpoints.cs:2156</code></td></tr>
+        </tbody>
+      </table>
+    </figure>
+    <h3>Earlier fixes in this area</h3>
+    <table>
+      <caption>T4 · Earlier quota cards and what they changed. "In develop" means a commit with the key is an ancestor of <code>647a46f1b8</code>.</caption>
+      <thead><tr><th class="id">ID</th><th>Change</th><th>In develop</th></tr></thead>
+      <tbody>
+        <tr><td class="id">AGT-4692</td><th scope="row">A remote claim scans past quota-held cards (up to 128) and records the provider and window cause</th><td>yes</td></tr>
+        <tr><td class="id">AGT-4932</td><th scope="row">15-minute grace for a bare reset time; refusal names the missing reading</th><td>yes</td></tr>
+        <tr><td class="id">AGT-4945</td><th scope="row">Host probe refreshes 150 s before the 600 s freshness ends</th><td>yes</td></tr>
+        <tr><td class="id">AGT-4746</td><th scope="row">Provider preference replaces the night-watch reroute script</th><td>yes</td></tr>
+        <tr><td class="id">AGT-4373</td><th scope="row">Usage-limit refusal counts as quota and keeps its reset time</th><td>commit not an ancestor; described in docs</td></tr>
+        <tr><td class="id">AGT-4402</td><th scope="row">Admission reads quota from the host's bound account only</th><td>commit not an ancestor; <code>AccountBindings</code> code present</td></tr>
+        <tr><td class="id">AGT-4295</td><th scope="row">Time-boxed, fenced quota policy change (cap, reserve, pace)</th><td>commit not an ancestor; <code>QuotaChangeAdapter</code> present</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="signals">
+    <h2>Signals</h2>
+    <p class="section-lede">Most signals a distribution decision needs already exist, and admission uses them. None of them reaches a decision about which waiting work goes where, and two do not exist at all: card fit and Gemini quota.</p>
+    <figure data-ref="T5 Signals">
+      <table class="matrix" style="--matrix-hue: var(--cat-7)">
+        <caption>T5 · Signals and where they are used. Violet intensity marks how fully a signal is available or used: full, partial or none.</caption>
+        <thead><tr><th class="id">ID</th><th>Signal</th><th>Source</th><th>Exists</th><th>Used by admission</th><th>Used to distribute waiting work</th></tr></thead>
+        <tbody>
+          <tr><td class="id">S1</td><th scope="row">Window used&nbsp;%</th><td><code>QuotaSnapshot.Windows[].UsedPct</code></td><td class="heat" style="--v:100%">yes</td><td class="heat" style="--v:100%">cap, reserve</td><td class="heat" style="--v:50%">provider preference end only</td></tr>
+          <tr><td class="id">S2</td><th scope="row">Reset time</th><td><code>ResetAt</code>, <code>ResetLabel</code></td><td class="heat" style="--v:100%">yes</td><td class="heat" style="--v:50%">projection; nearby-reset wait, off by default</td><td class="heat" style="--v:0%">no</td></tr>
+          <tr><td class="id">S3</td><th scope="row">Projection at reset, burn rate</th><td><code>SelectionQuotaMath.Project</code>; <code>QuotaForecastPolicy</code></td><td class="heat" style="--v:100%">yes</td><td class="heat" style="--v:100%">fallback, throttle</td><td class="heat" style="--v:0%">no; "resets before full" is report-only</td></tr>
+          <tr><td class="id">S4</td><th scope="row">Per-host bound account</th><td><code>provider_account_bindings</code>, <code>AccountBindings</code></td><td class="heat" style="--v:100%">yes</td><td class="heat" style="--v:100%">reads only the bound account</td><td class="heat" style="--v:0%">no</td></tr>
+          <tr><td class="id">S5</td><th scope="row">Model acceptance per host</th><td><code>model-acceptance:&lt;cli&gt;:&lt;model&gt;</code></td><td class="heat" style="--v:100%">yes</td><td class="heat" style="--v:100%"><code>HostAccepts</code></td><td class="heat" style="--v:0%">no</td></tr>
+          <tr><td class="id">S6</td><th scope="row">Card fit per provider</th><td>none</td><td class="heat" style="--v:0%">no</td><td class="heat" style="--v:0%">no</td><td class="heat" style="--v:0%">no</td></tr>
+          <tr><td class="id">S7</td><th scope="row">Price per model</th><td>Token Economy 0.3.9, <code>ITokenPriceProvider</code></td><td class="heat" style="--v:100%">yes</td><td class="heat" style="--v:100%">cost guard 2.0</td><td class="heat" style="--v:0%">no</td></tr>
+          <tr><td class="id">S8</td><th scope="row">Reading freshness and plausibility</th><td>600 s TTL, <code>QuotaPlausibilityGate</code>, <code>Suspicious</code></td><td class="heat" style="--v:100%">yes</td><td class="heat" style="--v:100%">suspicious counts as blocked</td><td class="heat" style="--v:0%">no</td></tr>
+          <tr><td class="id">S9</td><th scope="row">Points drawn per card</th><td><code>QuotaHistoryStore</code> plus run records</td><td class="heat" style="--v:50%">raw data only</td><td class="heat" style="--v:0%">no</td><td class="heat" style="--v:0%">no</td></tr>
+          <tr><td class="id">S10</td><th scope="row">Gemini (agy) windows</th><td><code>AntigravityQuotaProbe</code> returns no windows</td><td class="heat" style="--v:0%">no; AGT-5068</td><td class="heat" style="--v:0%">no</td><td class="heat" style="--v:0%">no</td></tr>
+        </tbody>
+      </table>
+      <p class="ramp"><span>none</span><i></i><span>full</span></p>
+    </figure>
+    <p>Operator events know <code>quota.exhausted</code> and <code>quota.fallback-active</code> (<code>backend/Features/Operator/Decisions/OperatorDecisionContracts.cs:26-27</code>). No event says that a window will reset with points left. The Cost controller lists a <code>quota.warning</code> trigger in its descriptor, but no constant of that name exists in the operator event catalogue.</p>
+  </section>
+
+  <section id="loop">
+    <h2>Decision loop</h2>
+    <p class="section-lede">Proposed loop. Grey boxes exist today, green boxes are new. The rules decide what is allowed and what the default is. The team member only chooses within that, and every applied move goes to audit, where it can be undone.</p>
+    <figure data-ref="F2 Decision loop">
+      <div class="diagram-wrap">
+        <svg class="diagram" viewBox="0 0 1160 400" role="img" aria-labelledby="loop-title loop-desc">
+          <title id="loop-title">Quota-aware distribution decision loop</title>
+          <desc id="loop-desc">Signals feed the quota outlook and card fit. The distribution rules compute window states, allowed moves and a default plan. The Quota steward chooses moves within the allowed set, through the team decision coordinator, and sends anything outside its grant to the Owner. Time-boxed actions apply the moves. Audit records each round as a decision record with undo, and outcomes per fit rule feed back into the fit table.</desc>
+          <defs>
+            <marker id="loop-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrowhead" d="M0,0 L10,5 L0,10 z"/></marker>
+          </defs>
+          <g class="edge" data-edge="readings outlook"><path d="M180,72 L238,72" marker-end="url(#loop-arrow)"/></g>
+          <g class="edge" data-edge="cards fit"><path d="M180,222 L238,222" marker-end="url(#loop-arrow)"/></g>
+          <g class="edge" data-edge="outlook rules"><path d="M410,72 C455,72 455,135 498,135" marker-end="url(#loop-arrow)"/><text x="440" y="96">states</text></g>
+          <g class="edge" data-edge="fit rules"><path d="M410,222 C455,222 455,160 498,160" marker-end="url(#loop-arrow)"/><text x="448" y="214">fit</text></g>
+          <g class="edge" data-edge="rules steward"><path d="M680,125 C720,125 720,62 758,62" marker-end="url(#loop-arrow)"/><text x="560" y="96">allowed moves</text></g>
+          <g class="edge" data-edge="rules appliers"><path d="M680,170 C720,170 720,222 758,222" marker-end="url(#loop-arrow)"/><text x="540" y="214">default plan if silent</text></g>
+          <g class="edge" data-edge="steward appliers"><path d="M850,94 L850,188" marker-end="url(#loop-arrow)"/><text x="860" y="146">chosen moves</text></g>
+          <g class="edge" data-edge="steward owner"><path d="M940,62 L998,62" marker-end="url(#loop-arrow)"/><text x="944" y="20">outside grant</text></g>
+          <g class="edge" data-edge="appliers audit"><path d="M850,254 L850,316" marker-end="url(#loop-arrow)"/><text x="860" y="290">every move</text></g>
+          <g class="edge" data-edge="owner audit"><path d="M1075,94 C1075,250 1000,350 942,350" marker-end="url(#loop-arrow)"/><text x="1062" y="230">undo</text></g>
+          <g class="edge" data-edge="audit fit"><path d="M758,350 C480,350 325,330 325,256" marker-end="url(#loop-arrow)"/><text x="470" y="378">outcomes per fit rule</text></g>
+          <g class="node" data-node="readings" tabindex="0"><rect x="10" y="40" width="170" height="64" rx="10"/><text x="24" y="68">Quota readings</text><text class="sub" x="24" y="88">C9, hosts C10, prices</text></g>
+          <g class="node" data-node="cards" tabindex="0"><rect x="10" y="190" width="170" height="64" rx="10"/><text x="24" y="218">Waiting cards</text><text class="sub" x="24" y="238">route, pin, claim, scope</text></g>
+          <g class="node c3" data-node="outlook" tabindex="0"><rect x="240" y="40" width="170" height="64" rx="10"/><text x="254" y="68">Quota outlook</text><text class="sub" x="254" y="88">QD-1</text></g>
+          <g class="node c3" data-node="fit" tabindex="0"><rect x="240" y="190" width="170" height="64" rx="10"/><text x="254" y="218">Provider fit</text><text class="sub" x="254" y="238">QD-2, fit table</text></g>
+          <g class="node c3" data-node="rules" tabindex="0"><rect x="500" y="115" width="180" height="64" rx="10"/><text x="514" y="143">Distribution rules</text><text class="sub" x="514" y="163">QD-3, guard rails</text></g>
+          <g class="node c3" data-node="steward" tabindex="0"><rect x="760" y="30" width="180" height="64" rx="10"/><text x="774" y="58">Quota steward</text><text class="sub" x="774" y="78">QD-8, LLM, A1</text></g>
+          <g class="node" data-node="owner" tabindex="0"><rect x="1000" y="30" width="150" height="64" rx="10"/><text x="1014" y="58">Owner</text><text class="sub" x="1014" y="78">decision records</text></g>
+          <g class="node c3" data-node="appliers" tabindex="0"><rect x="760" y="190" width="180" height="64" rx="10"/><text x="774" y="218">Time-boxed actions</text><text class="sub" x="774" y="238">QD-4, QD-5, QD-6</text></g>
+          <g class="node c3" data-node="audit" tabindex="0"><rect x="760" y="318" width="180" height="64" rx="10"/><text x="774" y="346">Audit and undo</text><text class="sub" x="774" y="366">QD-7, QD-9</text></g>
+        </svg>
+      </div>
+      <figcaption><b>F2 · Decision loop: signals, rules, team member judgment, actions, audit.</b> Green marks new parts; grey parts exist today. Hover or focus a box to light its connections. The loop runs every 15 minutes and on the new events <code>quota.reset-headroom</code> and <code>quota.near-limit</code>.</figcaption>
+    </figure>
+    <figure data-ref="T6 Actions and guard rails">
+      <table>
+        <caption>T6 · Proposed actions and the guard rails that hold for each. Every action ends at the window reset at the latest.</caption>
+        <thead><tr><th class="id">ID</th><th>Action</th><th>Writes through</th><th>Never touches</th><th>Undo</th></tr></thead>
+        <tbody>
+          <tr><td class="id">X1</td><th scope="row">Card move</th><td>Run-scoped move applied in model selection, like the provider preference (C6)</td><td>Claimed or running attempts, continuations, hard pins, cards last routed by the Owner, stored route</td><td>Delete the move; expires at reset</td></tr>
+          <tr><td class="id">X2</td><th scope="row">Review step move</th><td>Existing step-route writer (C7)</td><td>Steps with <code>pinMode</code> <code>hard</code></td><td>Existing undo, called automatically at reset</td></tr>
+          <tr><td class="id">X3</td><th scope="row">Ready order hint</th><td>Dispatch plan facts (C8)</td><td>Priority classes, Owner order pins, urgent cards</td><td>Next round without the hint</td></tr>
+          <tr><td class="id">X4</td><th scope="row">Hold</th><td>Dispatch plan hold, reason <code>quota-near-limit</code></td><td>More than 25&nbsp;% of Ready, more than 24 h, a second renewal</td><td>Release</td></tr>
+          <tr><td class="id">X5</td><th scope="row">Reset-tail allowance</th><td>Time-boxed cap change (<code>QuotaChangeAdapter</code>)</td><td>5-hour windows, any cap above 98&nbsp;%</td><td>Automatic restore at reset</td></tr>
+        </tbody>
+      </table>
+    </figure>
+  </section>
+
+  <section id="alternatives" data-document-section="alternatives" data-concept-section="alternatives">
+    <h2>Alternatives</h2>
+    <p>Three ways to give the Owner what was asked for. They differ in who chooses the cards and how much judgment the choice needs.</p>
+    <div class="variant-grid">
+      <article class="variant"><h3>A · Rules only</h3><p>A pure policy computes window states and moves cards by a fixed fit table. It is deterministic and cheap. It cannot read a card's prompt, so a card the table labels "either" never moves by fit.</p></article>
+      <article class="variant"><h3>B · Team member only</h3><p>An Operations team member reads quota and cards and calls the route APIs. It can make the most flexible choices, but its arithmetic and guard rails rest on prompt text, and a model fault could move pinned or claimed work.</p></article>
+      <article class="variant"><h3>C · Rules as guard rails, member chooses within <span class="badge accent">Recommended</span></h3><p>The rules compute states, limits and the allowed moves, and apply their own default plan. The member picks and orders moves from that set and writes the reason. A silent or faulty member falls back to the rules.</p></article>
+    </div>
+    <figure data-ref="T7 Alternatives compared">
+      <table>
+        <caption>T7 · Alternatives compared on the 15 December case and on risk.</caption>
+        <thead><tr><th class="id">ID</th><th>Option</th><th>Uses the last Claude points</th><th>Picks the nine cards by fit</th><th>Can move a pinned or claimed card</th><th class="num">Model calls per round</th></tr></thead>
+        <tbody>
+          <tr><td class="id">A</td><th scope="row">Rules only</th><td>yes, with tail allowance</td><td>only where the fit table matches</td><td>no</td><td class="num">0</td></tr>
+          <tr><td class="id">B</td><th scope="row">Team member only</th><td>yes</td><td>yes</td><td>possible, by prompt fault</td><td class="num">1</td></tr>
+          <tr><td class="id">C</td><th scope="row">Rules and member</th><td>yes, with tail allowance</td><td>yes, within allowed moves</td><td>no; the coordinator rejects ids outside the set</td><td class="num">1</td></tr>
+          <tr><td class="id">0</td><th scope="row">No change</th><td>only with a manual cap change</td><td>by hand</td><td>yes; the operator script writes hard pins</td><td class="num">0</td></tr>
+        </tbody>
+      </table>
+    </figure>
+    <p>The economy dial Dossier (<code>docs/economy-dial/</code>, AGT-3951) proposed a workspace-wide "follow headroom" provider preference (decision D6). The Codex-only decision of 6 December (AGT-4729) superseded it, and it switches whole providers, not chosen cards. This Dossier replaces that idea with per-card moves and keeps the Codex-only rule: with one signed-in provider a round only orders and holds.</p>
+  </section>
+
+  <section id="recommendation" data-document-section="recommendation" data-concept-section="recommendation">
+    <h2>Recommendation</h2>
+    <div class="callout" data-tone="accent">
+      <h3>Rules as guard rails, a Quota steward chooses within them, every move time-boxed and recorded</h3>
+      <p>Build the outlook and the rules first (QD-1 to QD-3), then the time-boxed actions (QD-4 to QD-6), then rounds with decision records and a mode switch that starts at <code>off</code> (QD-7). Run one full weekly window in <code>shadow</code>, then <code>rules</code>, then <code>team</code> once the Quota steward (QD-8) is in place and its shadow choices have been compared with the rule plan. The main reason is that every 15 December step becomes a recorded, reversible action, while a model fault cannot widen what is allowed.</p>
+    </div>
+    <figure data-ref="T8 Recommended working decisions">
+      <table>
+        <caption>T8 · Recommended working decision per open decision.</caption>
+        <thead><tr><th class="id">ID</th><th>Decision</th><th>Recommendation</th><th>Main reason</th></tr></thead>
+        <tbody>
+          <tr><td class="id">QD-D1</td><th scope="row">Who decides a distribution round</th><td>C · Both: rules as guard rails and default plan, a team member chooses within them</td><td>Rules compute what must be exact (headroom, reset times, margins, guard rails) and are testable in the decision library.</td></tr>
+          <tr><td class="id">QD-D2</td><th scope="row">Which actions the team may take</th><td>B · Card moves, review step moves, Ready order and holds, all time-boxed to the reset</td><td>B covers every manual step of 15 December (card moves, review steps) and adds the two levers the operator lacked (order before reset, hold near a limit).</td></tr>
+          <tr><td class="id">QD-D3</td><th scope="row">Which model tiers the team may switch to</th><td>A · Same tier and thinking level only, through published Token Economy equivalents</td><td>Same-tier equivalents are what admission fallback already uses (model-routing-policy.md, Quota and provider handling), so a move never spends correctness margin or money the Owner did not approve.</td></tr>
+          <tr><td class="id">QD-D4</td><th scope="row">Margins, reset tail and cost cap</th><td>B · Tail allowance: in the last 6 h of a weekly window, cap 98 % for that window only, restored at reset; stop moving work onto a window projected at 90 % or more; metered accounts need an Owner cost cap, default 0</td><td>With A the last 15 points of the 15 December Claude window were unreachable for coding, which is what the Owner asked to use.</td></tr>
+          <tr><td class="id">QD-D5</td><th scope="row">Card fit and where it lives</th><td>B · A versioned fit table in backend/Policies, seeded with today&#x27;s practice, changed through Owner decisions backed by measured outcomes</td><td>B makes the operator&#x27;s practice explicit and reviewable on day one, lets the member and the rules read the same table, and changes it only with evidence.</td></tr>
+          <tr><td class="id">QD-D6</td><th scope="row">Visibility, audit and undo</th><td>B · One decision record per round, a card timeline event per move, a Distribution view in Operations with undo per move and per round, and automatic expiry at the reset</td><td>B shows every move where the Owner already looks for decisions and cards, keeps the reason and the readings together, and needs no clean-up because moves expire.</td></tr>
+          <tr><td class="id">QD-D7</td><th scope="row">Which team member role carries it</th><td>A · A new Quota steward in the Operations aspect with scoped distribution grants</td><td>The Cost controller&#x27;s charter forbids changing routes and its role is to report cost, so extending it mixes the auditor with the actor.</td></tr>
+          <tr><td class="id">QD-D8</td><th scope="row">Rollout</th><td>B · Shadow for one full weekly window, then rules mode, then team mode after the Owner compares member and rule plans</td><td>Shadow rounds cost no quota and give a recorded comparison with what the operator did by hand in the same window.</td></tr>
+        </tbody>
+      </table>
+    </figure>
+    <figure data-ref="T9 Limits">
+      <table>
+        <caption>T9 · Limits under the recommendation, compared with today's defaults.</caption>
+        <thead><tr><th class="id">ID</th><th>Limit</th><th class="num">Today</th><th class="num">Proposed</th><th>Where</th></tr></thead>
+        <tbody>
+          <tr><td class="id">L1</td><th scope="row">Weekly cap</th><td class="num">95&nbsp;%</td><td class="num">95&nbsp;%; 98&nbsp;% in the last 6 h</td><td>QD-3, QD-5</td></tr>
+          <tr><td class="id">L2</td><th scope="row">Coding ceiling (cap minus reserve)</th><td class="num">85&nbsp;%</td><td class="num">85&nbsp;%; 98&nbsp;% in the last 6 h</td><td>QD-3</td></tr>
+          <tr><td class="id">L3</td><th scope="row">5-hour cap</th><td class="num">95&nbsp;%</td><td class="num">95&nbsp;%</td><td>unchanged</td></tr>
+          <tr><td class="id">L4</td><th scope="row">Stop moving work onto a window projected at reset</th><td class="num">none</td><td class="num">90&nbsp;%</td><td>QD-3</td></tr>
+          <tr><td class="id">L5</td><th scope="row">Minimum unused points to open a window for moves</th><td class="num">none</td><td class="num">3</td><td>QD-3</td></tr>
+          <tr><td class="id">L6</td><th scope="row">Tier change without Owner</th><td class="num">fallback same tier</td><td class="num">same tier only</td><td>QD-3</td></tr>
+          <tr><td class="id">L7</td><th scope="row">Price factor of a move target</th><td class="num">2.0</td><td class="num">2.0</td><td>cost guard, unchanged</td></tr>
+          <tr><td class="id">L8</td><th scope="row">Metered spend per window without Owner cap</th><td class="num">not modelled</td><td class="num">0 USD</td><td>QD-3</td></tr>
+          <tr><td class="id">L9</td><th scope="row">Hold length, share of Ready</th><td class="num">24 h, 25&nbsp;%</td><td class="num">24 h, 25&nbsp;%, ends at reset</td><td>QD-6</td></tr>
+          <tr><td class="id">L10</td><th scope="row">Member answer time before rule plan applies</th><td class="num">n/a</td><td class="num">10 min</td><td>QD-8</td></tr>
+        </tbody>
+      </table>
+    </figure>
+    <h3>Card fit seed</h3>
+    <table>
+      <caption>T10 · Seed rules of the proposed fit table <code>backend/Policies/provider-fit.v1.json</code>, from the operator's practice on 15 December.</caption>
+      <thead><tr><th class="id">ID</th><th>Match</th><th>Fit</th></tr></thead>
+      <tbody>
+        <tr><td class="id">F1</td><th scope="row"><code>frontend/**</code>, design and Dossier page work</th><td>Claude preferred</td></tr>
+        <tr><td class="id">F2</td><th scope="row">Chat features (Studio chat, team member chat)</th><td>Claude preferred</td></tr>
+        <tr><td class="id">F3</td><th scope="row"><code>backend/**</code>, <code>runner/**</code>, <code>task-server/**</code>, <code>contracts/**</code>, <code>orchestration-decisions/**</code></th><td>Codex preferred</td></tr>
+        <tr><td class="id">F4</td><th scope="row"><code>deploy/**</code>, <code>scripts/**</code>, build files</th><td>Codex preferred</td></tr>
+        <tr><td class="id">F5</td><th scope="row">Matches both or none</th><td>Either</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="evidence" data-document-section="evidence" data-concept-section="evidence">
+    <h2>Evidence</h2>
+    <p>Observations were read at develop <code>647a46f1b8</code>. Inferences are labelled as such. This Dossier makes no claim about how a product screen looks, so it contains no screenshots. The Distribution view of QD-9 delivers its own light and dark captures.</p>
+    <div class="evidence-list">
+      <div class="evidence"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>Default cap 95&nbsp;%, coding reserve 10 points</b><small><code>contracts/TaskServer.Contracts/ModelSelection/QuotaDecisionContracts.cs:32</code>; <code>backend/Features/Cli/Selection/ModelSelectionPolicyStore.cs:105-106</code>; <code>SelectionQuotaMath.cs:23, 80-93</code>.</small></span></div>
+      <div class="evidence"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>Card route defaults to a hard pin</b><small><code>backend/Shared/Models/TaskRequests.cs:834-840</code> (<code>PinMode = "hard"</code>); <code>tools/studio-op/src/routing.mjs</code> <code>pinMode(options, 'hard')</code>; hard pins turn fallback into <code>Wait</code> (<code>ModelSelectionPlanner.cs:711-730</code>).</small></span></div>
+      <div class="evidence"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>Route changes record their actor</b><small><code>TaskMutationService.OperatorRouting.cs:55-67</code> appends <code>route_changed</code> with actor and from/to CLI, model, thinking level and pin mode, so an Owner route can be told apart from a script route.</small></span></div>
+      <div class="evidence"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>Provider preference is run-scoped and coding-only</b><small><code>backend/Features/Cli/Selection/ProviderPreference.cs:31-66</code>; <code>docs/system/domains/model-routing-policy.md</code>, Provider preference (AGT-4746); runbook 8 in <code>.agents/skills/operator/SKILL.md</code>.</small></span></div>
+      <div class="evidence"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>No quota term in the Ready order</b><small><code>orchestration-decisions/DispatchPlanPolicy.cs:83-96</code>; holds exist with a 25&nbsp;% share cap and one renewal (<code>DispatchPlanPolicy.cs:275-320</code>).</small></span></div>
+      <div class="evidence"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>No team member may change routes</b><small>Cost controller charter "Never change a quota, a budget or a model route yourself", autonomy A0 (<code>backend/Policies/team-members/cost-controller.team-member.json</code>); proposal kinds in <code>ChatActionModels.cs:35-45</code> have no routing kind; no Operations or Release manager descriptor exists.</small></span></div>
+      <div class="evidence"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>No card fit exists</b><small>No <code>preferredCli</code> or provider-by-work rule in code, configuration, team descriptors or docs; routing policy sets tiers only (<code>backend/Policies/model-routing-policy.v1.json</code>, <code>ModelRoutingPolicyRegistry.cs:73-81</code>).</small></span></div>
+      <div class="evidence"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>Gemini quota is not read</b><small><code>backend/Features/Cli/Quota/AntigravityQuotaProbe.cs:16-29</code> returns no windows; <code>QuotaService</code> answers "Gemini subscription quota is not available from execution hosts." AGT-5068 is not referenced in the repository.</small></span></div>
+      <div class="evidence"><span class="evidence-class" data-evidence-class="inferred">Inferred</span><span><b>The last Claude points were unreachable under defaults</b><small>At 95&nbsp;% used the window is at the hard cap. Coding needs a cap change (M5) before it can use anything; the brief does not record whether the operator made one.</small></span></div>
+      <div class="evidence"><span class="evidence-class" data-evidence-class="inferred">Inferred</span><span><b>Hand moves leave hard pins after the reset</b><small>Following from the two hard-pin defaults above, unless the operator passed <code>--pin-mode preference</code>. The brief does not record the flag.</small></span></div>
+      <div class="evidence"><span class="evidence-class" data-evidence-class="proposed">Proposed</span><span><b>Time-boxed, run-scoped moves with one decision record per round</b><small>QD-4 to QD-7; reuses the provider preference path, the step-route undo, the dispatch hold and the time-boxed quota change.</small></span></div>
+      <a class="evidence" href="../economy-dial/index.html"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>Economy dial decision D6 superseded by Codex-only</b><small><code>docs/economy-dial/index.html</code>; <code>docs/codex-only-installation/</code> (AGT-4729): provider preference applies only where a second provider is signed in.</small></span></a>
+      <a class="evidence" href="../dispatcher-personas/index.html"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>Dispatcher grants as the model for scoped grants</b><small><code>backend/Policies/team-members/dispatcher.grants.v1.json</code>: T1 operations with conditions, T2 bypass.</small></span></a>
+    </div>
+  </section>
+
+  <section id="open-decisions" data-document-section="open-decisions" data-concept-section="open-decisions">
+    <h2>Open decisions</h2>
+    <p>Eight choices remain open. Each recommended option is the working decision until the Owner selects another. QD-1 depends on none of them.</p>
+    <div class="decision" data-decision-id="qd-who-decides" data-decision-kind="single" data-decision-label="QD-D1 Who decides a distribution round">
+      <h3>QD-D1 &middot; Who chooses which waiting cards and review steps move, and when?</h3>
+      <label data-option-id="A" data-option-label="A &middot; Fixed rules only"><input type="radio" name="qd-who-decides" value="A"><span><b>A &middot; Fixed rules only</b></span></label>
+      <label data-option-id="B" data-option-label="B &middot; A team member with LLM judgment only"><input type="radio" name="qd-who-decides" value="B"><span><b>B &middot; A team member with LLM judgment only</b></span></label>
+      <label data-option-id="C" data-option-label="C &middot; Both: rules as guard rails and default plan, a team member chooses within them (recommendation)"><input type="radio" name="qd-who-decides" value="C" checked><span><b>C &middot; Both: rules as guard rails and default plan, a team member chooses within them</b> <span class="badge accent">Recommended</span><span class="d">Rules compute what must be exact (headroom, reset times, margins, guard rails) and are testable in the decision library. Which of 30 waiting cards suits Claude needs reading the card, which a rule does poorly and an LLM does well. In C the member can only pick from rule-allowed moves, and the rule plan applies when the member is silent, so a model fault can never widen the action set.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="qd-actions" data-decision-kind="single" data-decision-label="QD-D2 Which actions the team may take">
+      <h3>QD-D2 &middot; Which actions may a distribution round apply on its own?</h3>
+      <label data-option-id="A" data-option-label="A &middot; Run-scoped card moves only"><input type="radio" name="qd-actions" value="A"><span><b>A &middot; Run-scoped card moves only</b></span></label>
+      <label data-option-id="B" data-option-label="B &middot; Card moves, review step moves, Ready order and holds, all time-boxed to the reset (recommendation)"><input type="radio" name="qd-actions" value="B" checked><span><b>B &middot; Card moves, review step moves, Ready order and holds, all time-boxed to the reset</b> <span class="badge accent">Recommended</span><span class="d">B covers every manual step of 15 December (card moves, review steps) and adds the two levers the operator lacked (order before reset, hold near a limit). Every action expires at the reset and has an undo. C lets the team change settings the Owner set and is not needed for the case.</span></span></label>
+      <label data-option-id="C" data-option-label="C &middot; B plus workspace settings (provider preference, consumer policies, caps beyond the tail allowance)"><input type="radio" name="qd-actions" value="C"><span><b>C &middot; B plus workspace settings (provider preference, consumer policies, caps beyond the tail allowance)</b></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="qd-tier-limits" data-decision-kind="single" data-decision-label="QD-D3 Which model tiers the team may switch to">
+      <h3>QD-D3 &middot; Which target routes may a move use without Owner approval?</h3>
+      <label data-option-id="A" data-option-label="A &middot; Same tier and thinking level only, through published Token Economy equivalents (recommendation)"><input type="radio" name="qd-tier-limits" value="A" checked><span><b>A &middot; Same tier and thinking level only, through published Token Economy equivalents</b> <span class="badge accent">Recommended</span><span class="d">Same-tier equivalents are what admission fallback already uses (model-routing-policy.md, Quota and provider handling), so a move never spends correctness margin or money the Owner did not approve. A tier increase goes to the Owner as a decision record.</span></span></label>
+      <label data-option-id="B" data-option-label="B &middot; A, plus one tier up for cards at high thinking"><input type="radio" name="qd-tier-limits" value="B"><span><b>B &middot; A, plus one tier up for cards at high thinking</b></span></label>
+      <label data-option-id="C" data-option-label="C &middot; Any route within the existing cost guard (2.0 times price)"><input type="radio" name="qd-tier-limits" value="C"><span><b>C &middot; Any route within the existing cost guard (2.0 times price)</b></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="qd-margins" data-decision-kind="single" data-decision-label="QD-D4 Margins, reset tail and cost cap">
+      <h3>QD-D4 &middot; How close to a limit does the team stop, and may it use the last points before a reset?</h3>
+      <label data-option-id="A" data-option-label="A &middot; Keep today&#x27;s caps (95 %, coding at 85 %); no tail use"><input type="radio" name="qd-margins" value="A"><span><b>A &middot; Keep today&#x27;s caps (95 %, coding at 85 %); no tail use</b></span></label>
+      <label data-option-id="B" data-option-label="B &middot; Tail allowance: in the last 6 h of a weekly window, cap 98 % for that window only, restored at reset; stop moving work onto a window projected at 90 % or more; metered accounts need an Owner cost cap, default 0 (recommendation)"><input type="radio" name="qd-margins" value="B" checked><span><b>B &middot; Tail allowance: in the last 6 h of a weekly window, cap 98 % for that window only, restored at reset; stop moving work onto a window projected at 90 % or more; metered accounts need an Owner cost cap, default 0</b> <span class="badge accent">Recommended</span><span class="d">With A the last 15 points of the 15 December Claude window were unreachable for coding, which is what the Owner asked to use. With 2 hours left, hitting the cap costs at most 2 hours of Claude stall, while the 5-hour window and the 98 % ceiling still guard the session. Metered accounts (agy under ADC) cost money per token, so they get no automatic spend.</span></span></label>
+      <label data-option-id="C" data-option-label="C &middot; Owner sets a points budget per window and the team spends it freely"><input type="radio" name="qd-margins" value="C"><span><b>C &middot; Owner sets a points budget per window and the team spends it freely</b></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="qd-card-fit" data-decision-kind="single" data-decision-label="QD-D5 Card fit and where it lives">
+      <h3>QD-D5 &middot; How does the team decide which card suits which provider, and where is that knowledge kept?</h3>
+      <label data-option-id="A" data-option-label="A &middot; Hard-coded rules in the policy code"><input type="radio" name="qd-card-fit" value="A"><span><b>A &middot; Hard-coded rules in the policy code</b></span></label>
+      <label data-option-id="B" data-option-label="B &middot; A versioned fit table in backend/Policies, seeded with today&#x27;s practice, changed through Owner decisions backed by measured outcomes (recommendation)"><input type="radio" name="qd-card-fit" value="B" checked><span><b>B &middot; A versioned fit table in backend/Policies, seeded with today&#x27;s practice, changed through Owner decisions backed by measured outcomes</b> <span class="badge accent">Recommended</span><span class="d">B makes the operator&#x27;s practice explicit and reviewable on day one, lets the member and the rules read the same table, and changes it only with evidence. C has no data yet (no card has been moved by fit), and D gives a different answer each round with nothing to audit.</span></span></label>
+      <label data-option-id="C" data-option-label="C &middot; Learned from outcomes only, no table"><input type="radio" name="qd-card-fit" value="C"><span><b>C &middot; Learned from outcomes only, no table</b></span></label>
+      <label data-option-id="D" data-option-label="D &middot; Left to the team member&#x27;s judgment each round"><input type="radio" name="qd-card-fit" value="D"><span><b>D &middot; Left to the team member&#x27;s judgment each round</b></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="qd-audit" data-decision-kind="single" data-decision-label="QD-D6 Visibility, audit and undo">
+      <h3>QD-D6 &middot; Where does the Owner see each switch and its reason, and how is it undone?</h3>
+      <label data-option-id="A" data-option-label="A &middot; Selection ledger only, as for today&#x27;s operator switch"><input type="radio" name="qd-audit" value="A"><span><b>A &middot; Selection ledger only, as for today&#x27;s operator switch</b></span></label>
+      <label data-option-id="B" data-option-label="B &middot; One decision record per round, a card timeline event per move, a Distribution view in Operations with undo per move and per round, and automatic expiry at the reset (recommendation)"><input type="radio" name="qd-audit" value="B" checked><span><b>B &middot; One decision record per round, a card timeline event per move, a Distribution view in Operations with undo per move and per round, and automatic expiry at the reset</b> <span class="badge accent">Recommended</span><span class="d">B shows every move where the Owner already looks for decisions and cards, keeps the reason and the readings together, and needs no clean-up because moves expire. C brings back the manual step the Owner wants removed; the mode switch still allows shadow mode for review.</span></span></label>
+      <label data-option-id="C" data-option-label="C &middot; B, and the Owner approves every move before it applies"><input type="radio" name="qd-audit" value="C"><span><b>C &middot; B, and the Owner approves every move before it applies</b></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="qd-role" data-decision-kind="single" data-decision-label="QD-D7 Which team member role carries it">
+      <h3>QD-D7 &middot; Which team member makes the judgment within the rules?</h3>
+      <label data-option-id="A" data-option-label="A &middot; A new Quota steward in the Operations aspect with scoped distribution grants (recommendation)"><input type="radio" name="qd-role" value="A" checked><span><b>A &middot; A new Quota steward in the Operations aspect with scoped distribution grants</b> <span class="badge accent">Recommended</span><span class="d">The Cost controller&#x27;s charter forbids changing routes and its role is to report cost, so extending it mixes the auditor with the actor. A Dispatcher strategy has no judgment on card text. A new role gets narrow grants that name only distribution operations.</span></span></label>
+      <label data-option-id="B" data-option-label="B &middot; Extend the Cost controller"><input type="radio" name="qd-role" value="B"><span><b>B &middot; Extend the Cost controller</b></span></label>
+      <label data-option-id="C" data-option-label="C &middot; Extend the Dispatcher with a pure strategy and no LLM"><input type="radio" name="qd-role" value="C"><span><b>C &middot; Extend the Dispatcher with a pure strategy and no LLM</b></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="qd-rollout" data-decision-kind="single" data-decision-label="QD-D8 Rollout">
+      <h3>QD-D8 &middot; How does distribution go live?</h3>
+      <label data-option-id="A" data-option-label="A &middot; Live in team mode at once, the Owner can switch it off"><input type="radio" name="qd-rollout" value="A"><span><b>A &middot; Live in team mode at once, the Owner can switch it off</b></span></label>
+      <label data-option-id="B" data-option-label="B &middot; Shadow for one full weekly window, then rules mode, then team mode after the Owner compares member and rule plans (recommendation)"><input type="radio" name="qd-rollout" value="B" checked><span><b>B &middot; Shadow for one full weekly window, then rules mode, then team mode after the Owner compares member and rule plans</b> <span class="badge accent">Recommended</span><span class="d">Shadow rounds cost no quota and give a recorded comparison with what the operator did by hand in the same window. Rules mode then removes the manual work with deterministic behaviour before the member&#x27;s choices take over. C leaves card fit to the seed table forever.</span></span></label>
+      <label data-option-id="C" data-option-label="C &middot; Rules mode only, no team member"><input type="radio" name="qd-rollout" value="C"><span><b>C &middot; Rules mode only, no team member</b></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+  </section>
+
+  <!-- agent-studio:implementation-section:start -->
+  <section id="implementation" data-document-section="implementation">
+    <h2>Implementation</h2>
+    <p>Ten slices, each estimated at 2 to 3 hours of agent work, in delivery order. Each slice is one <code>implementationTasks</code> entry in <code>workbench.json</code> with <code>dependsOn</code> edges and a bounded acceptance scope. The slices become cards after the Owner's decisions. The Decisions column names the decisions a slice needs first.</p>
+    <figure data-ref="T11 Slices">
+      <table>
+        <caption>T11 · Slices with dependencies, governing decisions and estimates.</caption>
+        <thead><tr><th class="id">ID</th><th>Slice</th><th>Depends on</th><th>Decisions</th><th class="num">Estimate</th></tr></thead>
+        <tbody>
+          <tr><td class="id">QD-1</td><th scope="row">Quota outlook per provider window</th><td>none</td><td>none</td><td class="num">2 h</td></tr>
+          <tr><td class="id">QD-2</td><th scope="row">Provider fit classifier and seed fit table</th><td>none</td><td>QD-D5</td><td class="num">2 h</td></tr>
+          <tr><td class="id">QD-3</td><th scope="row">Distribution rules in the decision library</th><td>QD-1, QD-2</td><td>QD-D2, QD-D3, QD-D4</td><td class="num">3 h</td></tr>
+          <tr><td class="id">QD-4</td><th scope="row">Run-scoped card moves with expiry and undo</th><td>QD-3</td><td>QD-D2, QD-D6</td><td class="num">3 h</td></tr>
+          <tr><td class="id">QD-5</td><th scope="row">Review step moves and reset-tail allowance with automatic restore</th><td>QD-4</td><td>QD-D2, QD-D4</td><td class="num">3 h</td></tr>
+          <tr><td class="id">QD-6</td><th scope="row">Quota terms in the dispatch plan: order and holds</th><td>QD-3</td><td>QD-D2, QD-D4</td><td class="num">2 h</td></tr>
+          <tr><td class="id">QD-7</td><th scope="row">Distribution rounds, decision records and the mode switch</th><td>QD-4, QD-5, QD-6</td><td>QD-D1, QD-D6, QD-D8</td><td class="num">3 h</td></tr>
+          <tr><td class="id">QD-8</td><th scope="row">Quota steward team member chooses within the allowed moves</th><td>QD-7</td><td>QD-D1, QD-D7</td><td class="num">3 h</td></tr>
+          <tr><td class="id">QD-9</td><th scope="row">Distribution view in Operations with undo</th><td>QD-7</td><td>QD-D6</td><td class="num">3 h</td></tr>
+          <tr><td class="id">QD-10</td><th scope="row">Fit outcomes and table change proposals</th><td>QD-2, QD-7</td><td>QD-D5</td><td class="num">2 h</td></tr>
+        </tbody>
+        <tfoot><tr><td class="id"></td><th scope="row">Total</th><td></td><td></td><td class="num">26 h</td></tr></tfoot>
+      </table>
+    </figure>
+    <div class="box" data-ref="QD-1 Quota outlook per provider window"><h3>QD-1 &middot; Quota outlook per provider window</h3><p>Adds a pure quota outlook that turns each provider window reading into headroom before reset, projected use at reset, unused points at reset and a measured points-per-card draw, and serves it read-only at GET /api/cli/quota/outlook. Every later distribution slice reads it, and it changes no admission outcome, setting or route, so it needs no open decision. The distribution rules that act on it follow in QD-3.</p><p class="dim"><b>Acceptance</b></p><ul><li><code>scripts/agent-check.sh test QuotaOutlook</code> passes, including the 15 December fixture: Claude weekly reports <code>headroomPoints</code> 0 and <code>hoursToReset</code> 2; Codex weekly reports <code>headroomPoints</code> 83.</li><li>A stale and a suspicious fixture report <code>evidence</code> <code>stale</code> and <code>suspicious</code> and no <code>projectedAtResetPct</code>.</li><li>An endpoint test shows <code>GET /api/cli/quota/outlook</code> returns the outlook and starts no quota probe.</li><li>Existing <code>ModelSelectionPlanner</code> and <code>SelectionQuotaMath</code> tests pass unchanged; <code>git diff --stat</code> shows no change to admission code paths.</li></ul></div>
+    <div class="box" data-ref="QD-2 Provider fit classifier and seed fit table"><h3>QD-2 &middot; Provider fit classifier and seed fit table</h3><p>Adds a versioned provider fit table and a pure classifier that labels each waiting card as Claude-preferred, Codex-preferred or either, with the rule that decided it. It writes down the operator&#x27;s 15 December practice (UI, design and chat on Claude; backend, runner and infrastructure on Codex) so the team can apply it. It changes no route and only adds a read-only view. Outcome learning on top of the table follows in QD-10.</p><p class="dim"><b>Acceptance</b></p><ul><li><code>scripts/agent-check.sh test ProviderFitPolicy</code> passes with cases for a frontend card, a backend card, a card touching both, a card without scope and an invalid table.</li><li><code>scripts/agent-check.sh guards</code> passes, including <code>TransitionDecisionBoundaryTests</code>.</li><li><code>GET /api/projects/{project}/distribution/fit</code> returns fit, rule ids and revision for every Ready card in an endpoint test.</li><li>No card route, step route or setting is written by any code path added in this slice (test asserts no <code>route_changed</code> event).</li></ul></div>
+    <div class="box" data-ref="QD-3 Distribution rules in the decision library"><h3>QD-3 &middot; Distribution rules in the decision library</h3><p>Adds the pure distribution policy that turns the quota outlook, card fit and card state into window states and the set of allowed moves, each with a reason code, plus a rule-only default plan. It encodes the guard rails (no claimed attempt, no hard pin, no Owner route, no tier increase) and the margins of decision QD-D4. It applies nothing; the appliers follow in QD-4 to QD-6.</p><p class="dim"><b>Acceptance</b></p><ul><li><code>scripts/agent-check.sh test QuotaDistributionPolicy</code> passes with the 15 December fixture: Claude weekly is <code>use-before-reset</code> with an <code>allowance</code> action to 98 % until 12:00Z; Codex weekly is <code>normal</code>; Claude-fit Ready cards of the fixture are allowed <code>card-move</code> targets up to the move limit, and a hard-pinned Claude-fit card is refused with <code>hard-pin</code>. With <code>hoursToReset</code> 7 the same readings give <code>blocked</code>.</li><li>Tests show each refusal code at least once, including a hard-pinned card, a card whose latest <code>route_changed</code> actor is the Owner, a claimed card and a move that would raise the tier.</li><li><code>scripts/agent-check.sh guards</code> passes, including <code>TransitionDecisionBoundaryTests</code> and <code>MonolithDecisionBoundaryTests</code>.</li><li>The library reads no file, clock or HTTP (boundary test).</li></ul></div>
+    <div class="box" data-ref="QD-4 Run-scoped card moves with expiry and undo"><h3>QD-4 &middot; Run-scoped card moves with expiry and undo</h3><p>Lets the Studio apply a card move as a run-scoped preference that expires at the window reset, the same way the operator&#x27;s provider preference works, instead of writing a hard pin into the card. Each move has a reason, a decision record reference and a one-step undo, and appears on the card timeline. Claimed attempts, hard pins and Owner routes stay untouched. Review step moves follow in QD-5.</p><p class="dim"><b>Acceptance</b></p><ul><li><code>scripts/agent-check.sh test CardMove</code> passes: a move switches a fresh coding selection, is ignored for a continuation, a hard pin and an Owner-routed card, and ends at <code>until</code>.</li><li>A test shows the card&#x27;s <code>task.json</code> route fields are unchanged after apply, expiry and undo.</li><li>A test shows apply refuses a move that <code>QuotaDistributionPolicy</code> refuses, with the reason code in the response.</li><li>The selection ledger contains a <code>team-distribution</code> event with the move id for every switched selection (test).</li></ul></div>
+    <div class="box" data-ref="QD-5 Review step moves and reset-tail allowance with automatic restore"><h3>QD-5 &middot; Review step moves and reset-tail allowance with automatic restore</h3><p>Lets the team move review steps to the other provider and use the last points of a weekly window in its final hours, both as time-boxed changes that restore themselves at the reset. It reuses the existing step-route writer with its undo and the existing time-boxed quota change instead of new settings paths. Without the allowance, default admission stops Claude coding at 85 % and the last 15 points of the 15 December window could not be used.</p><p class="dim"><b>Acceptance</b></p><ul><li><code>scripts/agent-check.sh test StepMove</code> passes: apply, automatic restore at <code>until</code>, restore after backend restart, and <code>409 target-changed</code> ending as <code>superseded</code>.</li><li><code>scripts/agent-check.sh test ResetTailAllowance</code> passes with the 15 December fixture: a 98 % weekly cap from 10:00Z that ends at 12:00Z, the 5-hour cap unchanged, a second allowance refused.</li><li>After restore, <code>GET /api/projects/{project}/step-routes</code> shows the original step route (test).</li><li>No step with <code>pinMode</code> <code>hard</code> is changed (test).</li></ul></div>
+    <div class="box" data-ref="QD-6 Quota terms in the dispatch plan: order and holds"><h3>QD-6 &middot; Quota terms in the dispatch plan: order and holds</h3><p>Adds quota terms to the existing dispatch plan, so Ready cards that fit a window about to reset start first within their priority class, and cards bound to a near-limit provider can be held until its reset. Holds keep the dispatcher&#x27;s existing limits: at most 24 hours, one renewal, at most 25 % of Ready. Owner order pins, urgent cards and priority classes keep their place. Rounds that use these terms follow in QD-7.</p><p class="dim"><b>Acceptance</b></p><ul><li><code>scripts/agent-check.sh test DispatchPlanPolicy</code> passes with new cases: a hinted unpinned card starts before an older unhinted card; an Owner order pin and an urgent card still start first; a <code>quota-near-limit</code> hold expires and is renewed once.</li><li><code>scripts/agent-check.sh guards</code> passes.</li><li>With no applied round, the dispatch order equals today&#x27;s order for the existing fixtures (test).</li></ul></div>
+    <div class="box" data-ref="QD-7 Distribution rounds, decision records and the mode switch"><h3>QD-7 &middot; Distribution rounds, decision records and the mode switch</h3><p>Runs distribution rounds every 15 minutes and on quota events, evaluates the rules, and records each round as one decision record with every move, its reason and the readings it used. A workspace switch with the values off, shadow, rules and team decides whether rounds only record or also apply; it starts at off. Every applied round can be undone as a whole or move by move. The team member that chooses within the rules follows in QD-8.</p><p class="dim"><b>Acceptance</b></p><ul><li><code>scripts/agent-check.sh test DistributionRound</code> passes: <code>off</code> records nothing, <code>shadow</code> records without applying, <code>rules</code> applies the default plan, <code>single-provider</code> skips.</li><li>A replay test with the 15 December fixture in <code>rules</code> mode yields one round with the tail allowance, moves for the fitting Ready cards up to the move limit and review step moves, all ending at 12:00Z.</li><li>Round undo restores every move and appends an <code>owner-override</code> step (test).</li><li>The setting defaults to <code>off</code> on an existing workspace (test).</li></ul></div>
+    <div class="box" data-ref="QD-8 Quota steward team member chooses within the allowed moves"><h3>QD-8 &middot; Quota steward team member chooses within the allowed moves</h3><p>Adds a Quota steward team member in the Operations aspect that, in team mode, picks which allowed moves a round applies and writes the reason in plain words. The member can only choose from the moves the rules allow; its typed proposal goes through the team decision coordinator, and anything outside its grant goes to the Owner. It starts in shadow next to the rule-only plan. The Operations view follows in QD-9.</p><p class="dim"><b>Acceptance</b></p><ul><li><code>scripts/agent-check.sh test QuotaSteward</code> passes: a proposal with an id outside the allowed set is rejected; a valid proposal is applied; a missing proposal applies the rule-only plan after 10 minutes with <code>member-timeout</code>.</li><li>The descriptor validates against <code>docs/app/schemas/team-member.schema.json</code> (test or validation command).</li><li>A round decision record in <code>team</code> mode contains both the rule-only plan and the member&#x27;s chosen moves with reasons (test).</li></ul></div>
+    <div class="box" data-ref="QD-9 Distribution view in Operations with undo"><h3>QD-9 &middot; Distribution view in Operations with undo</h3><p>Adds a Distribution view to Operations that shows each provider window with its state, the active moves with their reasons and expiry, the last rounds and the mode switch, with undo per move and per round. The card timeline names a move and links its decision record. The Owner can see and reverse every switch in one place without a script. Outcome learning follows in QD-10.</p><p class="dim"><b>Acceptance</b></p><ul><li><code>scripts/agent-check.sh frontend-specs</code> passes for the new view and the timeline event renderer.</li><li><code>scripts/agent-check.sh frontend-lint</code> passes.</li><li><code>scripts/agent-check.sh frontend-e2e</code> passes for a spec that undoes one move and sees it disappear from active moves.</li><li>Light and dark screenshots of the view at 1440 and 390 CSS pixels are in <code>results/</code>.</li></ul></div>
+    <div class="box" data-ref="QD-10 Fit outcomes and table change proposals"><h3>QD-10 &middot; Fit outcomes and table change proposals</h3><p>Measures, per fit rule and provider, how moved and unmoved cards fared: first-round acceptance, review rounds and points drawn per card. Once a month, or when a rule has at least 20 cards per provider, it proposes a fit table change as a decision record for the Owner, never as an automatic edit. This makes the fit table learn from outcomes without letting the team rewrite its own rules.</p><p class="dim"><b>Acceptance</b></p><ul><li><code>scripts/agent-check.sh test FitOutcomes</code> passes with fixtures above and below the 20-card and 15-point thresholds.</li><li>An endpoint test returns counts and rates per rule and provider.</li><li>A test shows a proposal creates a decision record and changes no file.</li></ul></div>
+    <ol class="implementation-log">
+<!-- agent-studio:implementation-log:start -->
+<!-- agent-studio:implementation-log:end -->
+    </ol>
+  </section>
+  <!-- agent-studio:implementation-section:end -->
+</main>
+
+<script data-article-template="v3">
+  // Dossier v3 behaviour. Inline only; it loads nothing and does nothing on a
+  // page without tables, diagrams, or data-ref blocks.
+  (function () {
+    var each = function (list, fn) { Array.prototype.forEach.call(list, fn); };
+
+    // Phone tables read their cell labels from the header row.
+    each(document.querySelectorAll('table'), function (table) {
+      var labels = [];
+      each(table.querySelectorAll('thead tr:last-child th'), function (th) {
+        for (var span = th.colSpan || 1; span > 0; span -= 1) labels.push(th.textContent.trim());
+      });
+      if (!labels.length) return;
+      each(table.querySelectorAll('tbody tr, tfoot tr'), function (row) {
+        var column = 0;
+        each(row.children, function (cell) {
+          if (!cell.hasAttribute('data-label') && labels[column]) cell.setAttribute('data-label', labels[column]);
+          column += cell.colSpan || 1;
+        });
+      });
+    });
+
+    // Diagrams light a hovered or focused node, its edges, and its neighbours.
+    each(document.querySelectorAll('svg.diagram'), function (svg) {
+      var nodes = svg.querySelectorAll('[data-node]');
+      var edges = svg.querySelectorAll('[data-edge]');
+      var clear = function () {
+        svg.removeAttribute('data-focus');
+        each(svg.querySelectorAll('.is-lit'), function (el) { el.classList.remove('is-lit'); });
+      };
+      var light = function (id) {
+        clear();
+        var lit = [id];
+        each(edges, function (edge) {
+          var ends = (edge.getAttribute('data-edge') || '').split(/\s+/);
+          if (ends.indexOf(id) < 0) return;
+          edge.classList.add('is-lit');
+          lit = lit.concat(ends);
+        });
+        each(nodes, function (node) {
+          if (lit.indexOf(node.getAttribute('data-node')) >= 0) node.classList.add('is-lit');
+        });
+        svg.setAttribute('data-focus', id);
+      };
+      each(nodes, function (node) {
+        var id = node.getAttribute('data-node');
+        node.addEventListener('pointerenter', function () { light(id); });
+        node.addEventListener('pointerleave', clear);
+        node.addEventListener('focus', function () { light(id); });
+        node.addEventListener('blur', clear);
+      });
+    });
+
+    // Optional references: select data-ref blocks, copy one reference line.
+    var refs = document.querySelectorAll('[data-ref]');
+    if (!refs.length) return;
+    var prefix = document.body.getAttribute('data-ref-prefix') || 'Regarding';
+    var documentName = document.title.split(' | ')[0];
+    var bar = document.createElement('div');
+    bar.className = 'ref-bar';
+    bar.setAttribute('role', 'region');
+    bar.setAttribute('aria-label', 'Selected references');
+    bar.hidden = true;
+    var text = document.createElement('output');
+    var copy = document.createElement('button');
+    var reset = document.createElement('button');
+    copy.type = reset.type = 'button';
+    copy.textContent = 'Copy';
+    reset.textContent = 'Clear';
+    bar.append(text, copy, reset);
+    document.body.append(bar);
+    var selected = [];
+    var render = function () {
+      bar.hidden = selected.length === 0;
+      text.value = prefix + ' ' + documentName + ': ' + selected.join('; ');
+      copy.textContent = 'Copy';
+    };
+    each(refs, function (block) {
+      var label = block.getAttribute('data-ref');
+      var toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'ref-toggle';
+      toggle.textContent = label.split(' ')[0];
+      toggle.setAttribute('aria-pressed', 'false');
+      toggle.setAttribute('aria-label', 'Select reference ' + label);
+      toggle.addEventListener('click', function () {
+        var on = selected.indexOf(label) < 0;
+        selected = on ? selected.concat([label]) : selected.filter(function (item) { return item !== label; });
+        toggle.setAttribute('aria-pressed', String(on));
+        block.classList.toggle('is-ref-selected', on);
+        render();
+      });
+      block.append(toggle);
+    });
+    var copied = function () { copy.textContent = 'Copied'; };
+    var fallback = function () {
+      var area = document.createElement('textarea');
+      area.value = text.value;
+      document.body.append(area);
+      area.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+      area.remove();
+      if (ok) copied(); else copy.textContent = 'Select the text to copy';
+    };
+    copy.addEventListener('click', function () {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text.value).then(copied, fallback);
+      else fallback();
+    });
+    reset.addEventListener('click', function () {
+      selected = [];
+      each(document.querySelectorAll('.ref-toggle'), function (toggle) { toggle.setAttribute('aria-pressed', 'false'); });
+      each(refs, function (block) { block.classList.remove('is-ref-selected'); });
+      render();
+    });
+  })();
+</script>
+</body>
+</html>

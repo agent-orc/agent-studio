@@ -4,12 +4,14 @@ import {
   contextFreshnessTone,
   resolveAttachmentUrl,
   sameOrchestratorChatTurns,
+  settleLocalTurns,
   suppressLocalDuplicates,
 } from './orchestrator-side-sheet.util';
 import { buildDemoEvents } from './orchestrator-side-sheet.demo-events';
 import { parseBugHashtags } from './orchestrator-side-sheet.bug-directive';
 import type { OrchestratorChatTurn } from '../../../../features/orchestrator';
 import type { ChatEvent } from 'coding-agent-chat/core';
+import type { LiveChatTurn } from '../../state/orchestrator-chat-turn-stream.store';
 
 /**
  * Direct coverage for the pure helpers extracted out of the side-sheet
@@ -109,6 +111,21 @@ describe('orchestrator-side-sheet.util', () => {
     it('treats a freshly deserialized but unchanged poll as equal', () => {
       const copy = JSON.parse(JSON.stringify([turn])) as OrchestratorChatTurn[];
       expect(sameOrchestratorChatTurns([turn], copy)).toBe(true);
+    });
+
+    it('propagates a settled owner decision on an existing reply', () => {
+      const open = { id: 'DEC-AGT-1', mode: 'owner-only' as const, options: [{ id: 'reject', label: 'Reject' }] };
+      expect(sameOrchestratorChatTurns(
+        [{ ...turn, decisions: [open] }],
+        [{ ...turn, decisions: [{ ...open, options: null, choice: 'reject' }] }],
+      )).toBe(false);
+    });
+
+    it('refreshes a reply when its notes receipt arrives and retains equal snapshots', () => {
+      const noted = { workspaceId: 'ws-one', instanceId: 'member-1', noteIds: ['N-17', 'N-20'] };
+      const withReceipt = { ...turn, noted };
+      expect(sameOrchestratorChatTurns([turn], [withReceipt])).toBe(false);
+      expect(sameOrchestratorChatTurns([withReceipt], [{ ...turn, noted: { ...noted, noteIds: [...noted.noteIds] } }])).toBe(true);
     });
 
     it('propagates real turn and nested metadata changes', () => {
@@ -299,6 +316,65 @@ describe('orchestrator-side-sheet.util', () => {
       expect(events[0].timestamp).toBe(new Date(base).toISOString());
       const ordered = events.map((e) => Date.parse(e.timestamp));
       expect(ordered).toEqual([...ordered].sort((a, b) => a - b));
+    });
+  });
+
+  describe('streamed turns (CH-3)', () => {
+    const user: OrchestratorChatTurn = { id: 'u1', ts: '2026-12-14T08:00:00Z', role: 'user', text: 'Which cards are escalated?' };
+    const reply: OrchestratorChatTurn = { id: 'reply-1', ts: '2026-12-14T08:00:09Z', role: 'orchestrator', text: 'Five cards.' };
+    const live = (overrides: Partial<LiveChatTurn> = {}): LiveChatTurn => ({
+      contextKey: 'project:demo', turnId: 'turn-1', status: 'running', lastSeq: 3,
+      // A browser clock ahead of the server must not move the rows above the question.
+      acceptedAt: '2026-12-14T09:00:00Z',
+      steps: [
+        { stepId: 'item_1', label: 'Read board digest', kind: 'read', status: 'done',
+          startedAt: '2026-12-14T07:59:00Z', finishedAt: '2026-12-14T07:59:00.400Z', seq: 1 },
+        { stepId: 'item_2', label: 'rg escalation', kind: 'search', status: 'running',
+          startedAt: '2026-12-14T07:59:01Z', finishedAt: null, seq: 2 },
+      ],
+      messages: ['Five cards moved'], draft: '', textAt: '2026-12-14T07:59:02Z',
+      replyTurnId: null, error: null, endedAt: null, stopRequested: false,
+      ...overrides,
+    });
+    const build = (serverTurns: OrchestratorChatTurn[], turns: LiveChatTurn[]) =>
+      buildOrchestratorConversationEvents(serverTurns, [], [], 'demo', 'project:demo', true, turns);
+
+    it('shows the running turn\'s steps and streamed text after the question', () => {
+      const events = build([user], [live()]);
+
+      expect(events.map(event => event.id)).toEqual(['u1', 'live:turn-1:step:item_1', 'live:turn-1:step:item_2', 'live:turn-1:reply']);
+      const step = events[1];
+      expect(step).toEqual(expect.objectContaining({
+        kind: 'toolBurst', status: 'done', families: { read: 1 }, samples: { read: 'Read board digest' }, durationMs: 400,
+      }));
+      expect(events[2]).toEqual(expect.objectContaining({ status: 'running', families: { search: 1 } }));
+      expect(events[3]).toEqual(expect.objectContaining({ kind: 'message.orchestrator', body: 'Five cards moved', pending: true }));
+    });
+
+    it('puts the steps before the stored reply and the Stopped marker after it', () => {
+      const stopped = live({ status: 'stopped', replyTurnId: 'reply-1', endedAt: '2026-12-14T08:00:09Z' });
+      const events = build([user, reply], [stopped]);
+
+      expect(events.map(event => event.id)).toEqual([
+        'u1', 'live:turn-1:step:item_1', 'live:turn-1:step:item_2', 'reply-1', 'live:turn-1:stopped',
+      ]);
+      expect(events.at(-1)).toEqual(expect.objectContaining({ kind: 'system.status', label: 'Stopped' }));
+    });
+
+    it('drops local turns after the turn, but keeps a question whose turn failed without a reply', () => {
+      const local = [{ ...user, id: 'local:1', pending: true }];
+
+      expect(settleLocalTurns(live({ status: 'completed', replyTurnId: 'reply-1' }), local)).toEqual([]);
+      expect(settleLocalTurns(live({ status: 'failed', error: 'Quota refused' }), local)).toEqual([
+        expect.objectContaining({ id: 'local:1', pending: false, errorMessage: 'Quota refused' }),
+      ]);
+    });
+
+    it('keeps the streamed text until the stored reply has been read back', () => {
+      const finished = live({ status: 'completed', replyTurnId: 'reply-1' });
+
+      expect(build([user], [finished]).map(event => event.id)).toContain('live:turn-1:reply');
+      expect(build([user, reply], [finished]).map(event => event.id)).not.toContain('live:turn-1:reply');
     });
   });
 });

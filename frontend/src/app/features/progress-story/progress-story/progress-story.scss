@@ -1,0 +1,79 @@
+@use '../../../../styles/work-panel' as work;
+
+:host { display: block; min-width: 0; }
+
+.progress { @include work.view; }
+
+.progress__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--studio-spacing-3);
+}
+
+.progress__title { margin: 0; color: var(--studio-fg-strong); font-size: var(--studio-font-size-2xl); font-weight: 700; }
+.progress__meta { @include work.panel-sub; margin-top: var(--studio-spacing-1); }
+.progress__meta strong { color: var(--studio-fg-strong); }
+
+.progress__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-3);
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.progress__hint,
+.progress__empty { margin: 0; color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); }
+
+.progress__empty { @include work.panel; align-items: center; }
+.progress__error { margin: 0; color: var(--studio-state-danger); font-size: var(--studio-font-size-sm); }
+.progress__retry { @include work.button; align-self: flex-start; }
+
+.chapter { display: flex; flex-direction: column; gap: var(--studio-spacing-3); min-width: 0; }
+
+.chapter__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--studio-spacing-2) var(--studio-spacing-4);
+  padding-bottom: var(--studio-spacing-2);
+  border-bottom: 1px solid var(--studio-border);
+}
+
+.chapter__title { margin: 0; color: var(--studio-fg-strong); font-size: var(--studio-font-size-lg); font-weight: 650; }
+
+.chapter__facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-1) var(--studio-spacing-3);
+  margin: 0;
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.chapter__usage {
+  margin-left: auto;
+  padding: 0 var(--studio-spacing-2);
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-radius-pill);
+  color: var(--studio-fg);
+  font-family: var(--font-mono);
+  font-size: var(--studio-font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.chapter__rail { display: flex; flex-direction: column; gap: var(--studio-spacing-3); }
+
+.walks { display: flex; flex-direction: column; gap: var(--studio-spacing-3); min-width: 0; }
+
+.walks__head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-spacing-1);
+  padding-bottom: var(--studio-spacing-2);
+  border-bottom: 1px solid var(--studio-border);
+}

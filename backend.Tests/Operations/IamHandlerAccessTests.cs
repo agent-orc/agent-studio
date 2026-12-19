@@ -1154,7 +1154,11 @@ public sealed class IamHandlerAccessTests : IClassFixture<IamHandlerAccessTests.
         factory.Services.GetRequiredService<AgentStudio.Deploy.DeployStore>().AppendRelease("alpha",
             new AgentStudio.Deploy.ReleaseRecord(new AgentStudio.Deploy.Release("stage-release", "alpha", "1.0.0",
                 new string('a', 40), ["registry.test/app@sha256:" + new string('b', 64)], "process", "variables", [],
-                now, AgentStudio.Deploy.ReleaseSnapshot.DefaultChannel), declarations));
+                now, AgentStudio.Deploy.ReleaseSnapshot.DefaultChannel)
+            {
+                PreDeliveryVerdict = new AgentStudio.TaskServer.Contracts.ReleaseSuiteVerdict("alpha", new string('a', 40),
+                    new string('c', 64), "green", new DateTimeOffset(now, TimeSpan.Zero)),
+            }, declarations));
         using var client = Client(factory, Invite(factory, "stage.deployer",
             new IamGrantRequest(IamRoles.Developer, IamScope.ForEnvironment("alpha", IamEnvironments.Stage))));
 

@@ -4,6 +4,7 @@ import { api, BACKEND } from '../helpers/api';
 import { createJob, listJobs } from '../helpers/jobs';
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { openPane, openPipeline } from '../helpers/task-panes';
 
 interface WatchPathEntry { path: string; name: string }
 
@@ -395,6 +396,8 @@ test.describe('Protocol pane - verdict chip + interim status', () => {
     await expect(page.getByTestId('pane-protocol').getByText('Pipeline failure', { exact: true })).toHaveCount(1);
     await expect(page.getByTestId('overview-failure-reason')).toHaveCount(0);
     await expect(page.getByTestId('protocol-outcome-issue-chip')).toHaveCount(0);
+    // AGT-5021: the Pipeline is in the Runs pane, beside Activity.
+    await openPipeline(page);
     const decisionPhase = page.locator('[data-testid="overview-pipeline-phase"][data-phase="decision"]');
     if (await decisionPhase.getAttribute('aria-expanded') === 'false') {
       await decisionPhase.evaluate((element: HTMLButtonElement) => element.click());
@@ -405,6 +408,7 @@ test.describe('Protocol pane - verdict chip + interim status', () => {
 
     const evidenceDir = resolve(process.env.JOB_RESULTS_DIR ?? join('..', 'results', 'AGT-2425'));
     mkdirSync(evidenceDir, { recursive: true });
+    await openPane(page, 'result');
     await page.getByTestId('pane-protocol').screenshot({
       path: join(evidenceDir, 'card-detail-after-single-pipeline-failure.png'),
     });
@@ -467,6 +471,7 @@ test.describe('Protocol pane - verdict chip + interim status', () => {
       `/?job=${encodeURIComponent(target.id)}&watchPath=${encodeURIComponent(target.watchPath)}`,
     );
 
+    await openPane(page, 'result');
     const resultTab = page.getByTestId('inspector-tab-protocol');
     await expect(resultTab).toBeVisible({ timeout: 15_000 });
     await expect(resultTab).toBeEnabled();

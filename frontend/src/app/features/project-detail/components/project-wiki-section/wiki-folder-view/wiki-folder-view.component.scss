@@ -210,6 +210,15 @@ button.wfolder__crumb-copy:hover { color: var(--wfolder-fg); text-decoration: no
   outline: 2px solid var(--studio-accent-4-strong);
   outline-offset: 1px;
 }
+.wfolder__stewardship {
+  margin-top: var(--studio-spacing-1);
+}
+
+// A page without kind, owner or known product state renders nothing.
+.wfolder__stewardship:has(> app-wiki-page-stewardship:empty) {
+  display: none;
+}
+
 .wfolder__summary {
   display: block;
   margin-top: var(--studio-spacing-1);

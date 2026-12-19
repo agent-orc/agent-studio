@@ -3,15 +3,11 @@ import { Subject } from 'rxjs';
 import { JobsHubClient } from '../../../services/jobs-hub-client.service';
 import { TaskService } from '../../../services/task.service';
 import { clearVisibleInterval, setVisibleInterval, type VisibleIntervalHandle } from '../../../utils/visible-interval';
+import { OrchestratorPanelStateService } from './orchestrator-panel-state.service';
 import type { OrchestratorContextSession } from '../models/orchestrator.model';
 
 const SEEN_STORAGE_KEY = 'atp.chatSwitcher.seen.v1';
 const POLL_MS = 2_000;
-
-/** Requests from the Chats sidebar panel to the orchestrator side sheet. */
-export type ChatSessionRequest =
-  | { readonly kind: 'open'; readonly contextKey: string }
-  | { readonly kind: 'navigate'; readonly contextKey: string };
 
 /**
  * One app-wide projection of the Task Server context list. The Chats sidebar
@@ -23,6 +19,7 @@ export type ChatSessionRequest =
 export class OrchestratorChatSessionsStore implements OnDestroy {
   private readonly tasks = inject(TaskService);
   private readonly hub = inject(JobsHubClient);
+  private readonly dock = inject(OrchestratorPanelStateService);
 
   /** Writable so the side sheet can seed a fresher response it already holds. */
   readonly sessions = signal<OrchestratorContextSession[]>([]);
@@ -35,8 +32,10 @@ export class OrchestratorChatSessionsStore implements OnDestroy {
   readonly archiveError = signal<string | null>(null);
 
   private readonly seen = signal<Record<string, string>>(readSeen());
-  private readonly requestSubject = new Subject<ChatSessionRequest>();
-  readonly requests = this.requestSubject.asObservable();
+  private readonly pendingOpen = signal<string | null>(null);
+  readonly openRequest = this.pendingOpen.asReadonly();
+  private readonly navigationRequests = new Subject<string>();
+  readonly navigateRequests = this.navigationRequests.asObservable();
 
   readonly unreadContextKeys = computed<ReadonlySet<string>>(() => {
     const seen = this.seen();
@@ -136,16 +135,23 @@ export class OrchestratorChatSessionsStore implements OnDestroy {
   }
 
   requestOpen(contextKey: string): void {
-    this.requestSubject.next({ kind: 'open', contextKey });
+    this.pendingOpen.set(contextKey);
+    this.dock.setOpen(true);
+  }
+
+  consumeOpenRequest(): string | null {
+    const key = this.pendingOpen();
+    this.pendingOpen.set(null);
+    return key;
   }
 
   requestNavigate(contextKey: string): void {
-    this.requestSubject.next({ kind: 'navigate', contextKey });
+    this.navigationRequests.next(contextKey);
   }
 
   ngOnDestroy(): void {
     this.stopPolling();
-    this.requestSubject.complete();
+    this.navigationRequests.complete();
   }
 
   /**

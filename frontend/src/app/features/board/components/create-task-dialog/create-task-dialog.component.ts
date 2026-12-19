@@ -21,6 +21,7 @@ import { ModelRoutingSuggestionComponent } from '../model-routing-suggestion/mod
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/pending-button.directive';
 import { RovingFocusDirective } from '@studio/ui/directives/roving-focus.directive';
 import { ModalFocusDirective } from '@studio/ui/directives/modal-focus.directive';
+import { CARD_WRITING_GUIDE_IMPORTS } from '../card-writing-guide-help/card-writing-guide-help.component';
 export interface PendingAttachment {
   id: string;
   file: File;
@@ -49,7 +50,7 @@ const PENDING_PREFIX = 'pending-attachment-';
   selector: 'app-create-job-dialog',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [SegmentedControlComponent, FormsModule, TooltipDirective, CliModelSelectorComponent, CreateModePickerComponent, RoutingPreviewComponent, ModelRoutingSuggestionComponent, StatusIndicatorComponent, PendingButtonDirective, RovingFocusDirective, ModalFocusDirective],
+  imports: [SegmentedControlComponent, FormsModule, TooltipDirective, CliModelSelectorComponent, CreateModePickerComponent, RoutingPreviewComponent, ModelRoutingSuggestionComponent, StatusIndicatorComponent, PendingButtonDirective, RovingFocusDirective, ModalFocusDirective, CARD_WRITING_GUIDE_IMPORTS],
   templateUrl: './create-task-dialog.component.html',
   styleUrl: './create-task-dialog.component.scss'
 })
@@ -69,6 +70,7 @@ export class CreateTaskDialogComponent implements AfterViewInit {
   readonly newThinkingLevel = model<string | null>(null);
   readonly newSummary = model('');
   readonly summaryMaxLength = TASK_SUMMARY_MAX_LENGTH;
+  readonly guideOpen = signal(false); readonly guideProject = computed(() => this.watchPaths().find(entry => entry.path === this.newWatchPath())?.name ?? null);
   readonly newPrompt = model<string>('');
   readonly attachments = model<PendingAttachment[]>([]);
   /** Backlog-lane spec: structural classification picker. */

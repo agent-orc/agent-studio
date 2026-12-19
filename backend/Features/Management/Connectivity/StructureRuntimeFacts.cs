@@ -52,4 +52,4 @@ public sealed class StructureHistoryBuffer
 
 public sealed record StructureInstallationFacts(StructureApiFacts Api, bool? PublicCdn, string? GateSshHost,
     bool SourceHosting, IReadOnlyList<StructureWeeklyWindow> Windows, StructureHistory History,
-    string? GateNetwork = null, IReadOnlyList<string>? Providers = null, AgentStudio.Pipeline.GateHostDiskReading? GateDisk = null);
+    string? GateNetwork = null, IReadOnlyList<string>? Providers = null, AgentStudio.Gates.GateHostDiskReading? GateDisk = null);

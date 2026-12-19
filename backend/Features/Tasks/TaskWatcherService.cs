@@ -32,9 +32,16 @@ public class TaskWatcherService : BackgroundService
 {
     private readonly TaskScannerService _scanner;
     private readonly ILogger<TaskWatcherService> _logger;
-    private readonly List<FileSystemWatcher> _watchers = [];
-    private readonly List<FileSystemWatcher> _wikiWatchers = [];
+    private readonly List<SelectiveDirectoryWatcher> _watchers = [];
+    private readonly List<SelectiveDirectoryWatcher> _wikiWatchers = [];
     private readonly TimeSpan _debounce;
+    private readonly TimeSpan _archiveReconcileInterval;
+    /// <summary>
+    /// Archived card folders left unwatched (AGT-4800), with the task.json
+    /// stamp seen when they were excluded. A changed stamp re-evaluates them.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, ArchivedCardStamp> _archivedCards = new(PathComparer);
+    private Timer? _archiveReconcileTimer;
     private readonly ConcurrentDictionary<string, string> _taskIndexSignatures = new(PathComparer);
     private DateTime? _startedAt;
     private int _configuredPathCount;
@@ -63,6 +70,8 @@ public class TaskWatcherService : BackgroundService
         _logger = logger;
         var debounceMs = int.TryParse(config["TaskWatcher:DebounceMs"], out var v) ? v : 250;
         _debounce = TimeSpan.FromMilliseconds(Math.Max(50, debounceMs));
+        var reconcileSeconds = int.TryParse(config["TaskWatcher:ArchiveReconcileSeconds"], out var r) ? r : 60;
+        _archiveReconcileInterval = TimeSpan.FromSeconds(Math.Max(5, reconcileSeconds));
     }
 
     protected override Task ExecuteAsync(CancellationToken stoppingToken)
@@ -78,9 +87,41 @@ public class TaskWatcherService : BackgroundService
         {
             EnsureWatching(entry);
         }
+        LogWatchedDirectories();
+        lock (_lock)
+        {
+            if (!_disposed)
+                _archiveReconcileTimer = new Timer(_ => ReconcileArchivedCards(), null,
+                    _archiveReconcileInterval, _archiveReconcileInterval);
+        }
         stoppingToken.Register(DisposeResources);
         return Task.CompletedTask;
     }
+
+    /// <summary>
+    /// Logs the directories every watcher of this service covers, once at
+    /// start (AGT-4800). The memory monitor serves the same counts live.
+    /// </summary>
+    private void LogWatchedDirectories()
+    {
+        SelectiveDirectoryWatcher[] watchers;
+        SelectiveDirectoryWatcher[] wikiWatchers;
+        lock (_lock)
+        {
+            watchers = _watchers.ToArray();
+            wikiWatchers = _wikiWatchers.ToArray();
+        }
+        _logger.LogInformation(
+            "file-watch-started owner={Owner} watchers={Watchers} directories={Directories} archivedCardsExcluded={Excluded} "
+                + "wikiWatchers={WikiWatchers} wikiDirectories={WikiDirectories} mode={Mode}",
+            TaskWatchOwner, watchers.Length, watchers.Sum(w => w.WatchedDirectoryCount),
+            watchers.Sum(w => w.ExcludedSubtreeCount), wikiWatchers.Length,
+            wikiWatchers.Sum(w => w.WatchedDirectoryCount),
+            watchers.FirstOrDefault()?.Mode ?? wikiWatchers.FirstOrDefault()?.Mode ?? "none");
+    }
+
+    internal const string TaskWatchOwner = "task-folders";
+    internal const string WikiWatchOwner = "wiki-docs";
 
     /// <summary>Add a live watcher for an API-created project.</summary>
     public bool EnsureWatching(WatchPathEntry entry)
@@ -94,36 +135,47 @@ public class TaskWatcherService : BackgroundService
 
         lock (_lock)
         {
-            if (_watchers.Any(w => string.Equals(w.Path, entry.Path, StringComparison.OrdinalIgnoreCase)))
+            if (_watchers.Any(w => string.Equals(w.Root, Path.TrimEndingDirectorySeparator(Path.GetFullPath(entry.Path)),
+                    StringComparison.OrdinalIgnoreCase)))
                 return true;
         }
 
         try
         {
             Directory.CreateDirectory(entry.Path);
-            var watcher = new FileSystemWatcher(entry.Path)
-            {
-                IncludeSubdirectories = true,
-                NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.DirectoryName | NotifyFilters.Size,
-                EnableRaisingEvents = true,
-                InternalBufferSize = 64 * 1024
-            };
-            watcher.Changed += (_, e) => HandleChange(entry.Path, e.FullPath, e.ChangeType);
-            watcher.Created += (_, e) => HandleChange(entry.Path, e.FullPath, e.ChangeType);
-            watcher.Deleted += (_, e) => HandleChange(entry.Path, e.FullPath, e.ChangeType);
-            watcher.Renamed += (_, e) => HandleChange(entry.Path, e.FullPath, e.ChangeType, e.OldFullPath);
-            watcher.Error += (_, e) =>
-            {
-                var error = e.GetException();
-                lock (_lock) _lastError = error?.Message ?? "FileSystemWatcher reported an unknown error.";
-                _logger.LogWarning(error, "FileSystemWatcher error for {Path}", entry.Path);
-            };
+            var watchPath = entry.Path;
+            // AGT-4800: archived card folders are not watched. Archived cards
+            // are read on demand; a restore makes the folder watched again
+            // (ReconcileArchivedCards, RefreshCardWatch).
+            var watcher = new SelectiveDirectoryWatcher(
+                TaskWatchOwner,
+                watchPath,
+                directory => IsArchivedCardFolder(watchPath, directory),
+                change => HandleChange(watchPath, change.FullPath, change.ChangeType, change.OldFullPath),
+                error =>
+                {
+                    lock (_lock) _lastError = error.Message;
+                    _logger.LogWarning(error, "Task folder watcher error for {Path}", watchPath);
+                },
+                _logger);
+            bool added;
             lock (_lock)
             {
-                _watchers.Add(watcher);
-                _configuredPathCount = Math.Max(_configuredPathCount, _watchers.Count);
+                added = !_disposed;
+                if (added)
+                {
+                    _watchers.Add(watcher);
+                    _configuredPathCount = Math.Max(_configuredPathCount, _watchers.Count);
+                }
             }
-            _logger.LogInformation("watch-path-activated project={Name} path={Path}", entry.Name, entry.Path);
+            if (!added)
+            {
+                watcher.Dispose();
+                return false;
+            }
+            _logger.LogInformation(
+                "watch-path-activated project={Name} path={Path} directories={Directories} archivedCardsExcluded={Excluded} mode={Mode}",
+                entry.Name, entry.Path, watcher.WatchedDirectoryCount, watcher.ExcludedSubtreeCount, watcher.Mode);
             return true;
         }
         catch (Exception ex)
@@ -146,32 +198,37 @@ public class TaskWatcherService : BackgroundService
 
         lock (_lock)
         {
-            if (_wikiWatchers.Any(w => string.Equals(w.Path, docsPath, StringComparison.OrdinalIgnoreCase)))
+            if (_wikiWatchers.Any(w => string.Equals(w.Root, Path.TrimEndingDirectorySeparator(Path.GetFullPath(docsPath)),
+                    StringComparison.OrdinalIgnoreCase)))
                 return;
         }
 
         try
         {
-            var watcher = new FileSystemWatcher(docsPath)
+            var watcher = new SelectiveDirectoryWatcher(
+                WikiWatchOwner,
+                docsPath,
+                _ => false,
+                change => HandleWikiChange(entry.Name, change.FullPath),
+                error =>
+                {
+                    lock (_lock) _lastError = error.Message;
+                    _logger.LogWarning(error, "Wiki watcher error for {Path}", docsPath);
+                },
+                _logger);
+            bool added;
+            lock (_lock)
             {
-                IncludeSubdirectories = true,
-                NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite
-                    | NotifyFilters.DirectoryName | NotifyFilters.Size,
-                EnableRaisingEvents = true,
-                InternalBufferSize = 64 * 1024,
-            };
-            watcher.Changed += (_, e) => HandleWikiChange(entry.Name, e.FullPath);
-            watcher.Created += (_, e) => HandleWikiChange(entry.Name, e.FullPath);
-            watcher.Deleted += (_, e) => HandleWikiChange(entry.Name, e.FullPath);
-            watcher.Renamed += (_, e) => HandleWikiChange(entry.Name, e.FullPath);
-            watcher.Error += (_, e) =>
+                added = !_disposed;
+                if (added) _wikiWatchers.Add(watcher);
+            }
+            if (!added)
             {
-                var error = e.GetException();
-                lock (_lock) _lastError = error?.Message ?? "Wiki FileSystemWatcher reported an unknown error.";
-                _logger.LogWarning(error, "Wiki FileSystemWatcher error for {Path}", docsPath);
-            };
-            lock (_lock) _wikiWatchers.Add(watcher);
-            _logger.LogInformation("wiki-watch-activated project={Name} path={Path}", entry.Name, docsPath);
+                watcher.Dispose();
+                return;
+            }
+            _logger.LogInformation("wiki-watch-activated project={Name} path={Path} directories={Directories}",
+                entry.Name, docsPath, watcher.WatchedDirectoryCount);
         }
         catch (Exception ex)
         {
@@ -232,8 +289,153 @@ public class TaskWatcherService : BackgroundService
         try { OnPathChanged?.Invoke(path); }
         catch (Exception ex) { _logger.LogWarning(ex, "OnPathChanged subscriber threw for {Path}", path); }
 
-        if (!ShouldNotifyIndexChange(watchPath, path, changeType, oldPath)) return;
-        Debounce(path);
+        var notify = ShouldNotifyIndexChange(watchPath, path, changeType, oldPath, out var state);
+        if (notify) Debounce(path);
+        // AGT-4800: a card archived in place (flat layout) stops being
+        // watched after this, its last event.
+        if (string.Equals(state, TaskStates.Archive, StringComparison.Ordinal)
+            && Path.GetDirectoryName(path) is { } cardFolder
+            && IsFlatCardFolder(watchPath, cardFolder))
+            RefreshCardWatch(watchPath, cardFolder);
+    }
+
+    /// <summary>
+    /// The exclusion rule of a project's task watcher (AGT-4800): an archived
+    /// card folder is not watched. Legacy layout: every card folder under the
+    /// <c>7-archive</c> lane. Flat layout: a card folder whose task.json
+    /// state is <c>7-archive</c>. Every other folder (lanes, buckets, active
+    /// cards, <c>id/</c>, <c>chat/</c>) stays watched with its subtree.
+    /// </summary>
+    internal bool IsArchivedCardFolder(string watchPath, string directory)
+    {
+        var parts = RelativeParts(watchPath, directory);
+        if (parts is null) return false;
+        if (parts.Length == 2 && string.Equals(parts[0], TaskStates.Archive, StringComparison.Ordinal))
+            return true;
+        if (parts.Length != 3
+            || !string.Equals(parts[0], TaskStorageLayout.JobsDirName, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var taskJson = Path.Combine(directory, "task.json");
+        var stamp = ArchivedCardStamp.Read(watchPath, taskJson);
+        if (stamp is null || !string.Equals(ReadTaskState(taskJson), TaskStates.Archive, StringComparison.Ordinal))
+        {
+            _archivedCards.TryRemove(directory, out _);
+            return false;
+        }
+        _archivedCards[directory] = stamp;
+        return true;
+    }
+
+    /// <summary>
+    /// Re-evaluates whether one card folder is watched: an archived card
+    /// loses its watches, a restored card gets them back.
+    /// </summary>
+    internal void RefreshCardWatch(string watchPath, string cardFolder)
+    {
+        var watcher = FindWatcher(watchPath);
+        if (watcher is null) return;
+        watcher.Refresh(cardFolder);
+        if (watcher.IsWatching(cardFolder)) _archivedCards.TryRemove(cardFolder, out _);
+    }
+
+    /// <summary>
+    /// Re-checks the archived card folders that are not watched. Only a
+    /// folder whose task.json changed since it was excluded is read again, so
+    /// a pass over thousands of archived cards costs one metadata read each.
+    /// Runs on a timer and when the API restores a card from the archive.
+    /// </summary>
+    public void ReconcileArchivedCards()
+    {
+        foreach (var (folder, stamp) in _archivedCards)
+        {
+            if (_disposed) return;
+            try
+            {
+                if (!Directory.Exists(folder))
+                {
+                    _archivedCards.TryRemove(folder, out _);
+                    continue;
+                }
+                var current = ArchivedCardStamp.Read(stamp.WatchPath, Path.Combine(folder, "task.json"));
+                if (current == stamp) continue;
+                RefreshCardWatch(stamp.WatchPath, folder);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogDebug(ex, "Archived card watch reconciliation failed for {Folder}", folder);
+            }
+        }
+    }
+
+    /// <summary>Whether <paramref name="folder"/> has its own watch in the project's task watcher.</summary>
+    internal bool IsWatchingFolder(string watchPath, string folder)
+        => FindWatcher(watchPath)?.IsWatching(folder) == true;
+
+    private SelectiveDirectoryWatcher? FindWatcher(string watchPath)
+    {
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(watchPath));
+        lock (_lock)
+            return _watchers.FirstOrDefault(w => string.Equals(w.Root, root, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>Reads the top-level <c>state</c> of a task.json, or null.</summary>
+    internal static string? ReadTaskState(string taskJsonPath)
+    {
+        try
+        {
+            var bytes = File.ReadAllBytes(taskJsonPath);
+            var reader = new Utf8JsonReader(bytes, new JsonReaderOptions { CommentHandling = JsonCommentHandling.Skip });
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject) return null;
+            while (reader.Read())
+            {
+                if (reader.TokenType == JsonTokenType.EndObject) return null;
+                if (reader.TokenType != JsonTokenType.PropertyName) continue;
+                if (reader.CurrentDepth == 1 && reader.ValueTextEquals("state"u8))
+                {
+                    reader.Read();
+                    return reader.TokenType == JsonTokenType.String ? reader.GetString() : null;
+                }
+                reader.Read();
+                reader.TrySkip();
+            }
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    private sealed record ArchivedCardStamp(string WatchPath, long WriteTicks, long Length)
+    {
+        public static ArchivedCardStamp? Read(string watchPath, string taskJson)
+        {
+            var info = new FileInfo(taskJson);
+            return info.Exists ? new ArchivedCardStamp(watchPath, info.LastWriteTimeUtc.Ticks, info.Length) : null;
+        }
+    }
+
+    private static bool IsFlatCardFolder(string watchPath, string folder)
+        => RelativeParts(watchPath, folder) is { Length: 3 } parts
+           && string.Equals(parts[0], TaskStorageLayout.JobsDirName, StringComparison.OrdinalIgnoreCase);
+
+    private static string[]? RelativeParts(string watchPath, string path)
+    {
+        try
+        {
+            var relative = Path.GetRelativePath(watchPath, path);
+            if (relative == "." || Path.IsPathRooted(relative)) return null;
+            var parts = relative.Split(
+                [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
+                StringSplitOptions.RemoveEmptyEntries);
+            return parts.Any(part => part == "..") ? null : parts;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
+        {
+            SilentCatch.Note(ex, "TaskWatcherService: relative path failed");
+            return null;
+        }
     }
 
     internal void HandleWikiChange(string projectName, string path)
@@ -328,8 +530,8 @@ public class TaskWatcherService : BackgroundService
 
     private void DisposeResources()
     {
-        FileSystemWatcher[] watchers;
-        FileSystemWatcher[] wikiWatchers;
+        SelectiveDirectoryWatcher[] watchers;
+        SelectiveDirectoryWatcher[] wikiWatchers;
         Timer[] timers;
         lock (_lock)
         {
@@ -339,7 +541,9 @@ public class TaskWatcherService : BackgroundService
             wikiWatchers = _wikiWatchers.ToArray();
             timers = _pendingDispatches.Values.Select(p => p.Timer)
                 .Concat(_pendingWikiDispatches.Values.Select(p => p.Timer))
+                .Concat(_archiveReconcileTimer is null ? [] : [_archiveReconcileTimer])
                 .ToArray();
+            _archiveReconcileTimer = null;
             _watchers.Clear();
             _wikiWatchers.Clear();
             _pendingDispatches.Clear();
@@ -382,7 +586,17 @@ public class TaskWatcherService : BackgroundService
         string path,
         WatcherChangeTypes changeType,
         string? oldPath = null)
+        => ShouldNotifyIndexChange(watchPath, path, changeType, oldPath, out _);
+
+    /// <param name="state">The task.json state when a changed task.json was read, else null.</param>
+    private bool ShouldNotifyIndexChange(
+        string watchPath,
+        string path,
+        WatcherChangeTypes changeType,
+        string? oldPath,
+        out string? state)
     {
+        state = null;
         if (string.IsNullOrWhiteSpace(watchPath) || string.IsNullOrWhiteSpace(path)) return false;
 
         if (string.Equals(Path.GetFileName(path), "task.json", StringComparison.OrdinalIgnoreCase))
@@ -401,7 +615,7 @@ public class TaskWatcherService : BackgroundService
                 _taskIndexSignatures.TryRemove(oldPath, out _);
             }
 
-            var signature = ComputeTaskIndexSignature(path);
+            var signature = ComputeTaskIndexSignature(path, out state);
             if (signature == null) return true; // partial/locked write: fail open
             if (_taskIndexSignatures.TryGetValue(path, out var previous)
                 && string.Equals(previous, signature, StringComparison.Ordinal))
@@ -418,7 +632,11 @@ public class TaskWatcherService : BackgroundService
     }
 
     internal static string? ComputeTaskIndexSignature(string taskJsonPath)
+        => ComputeTaskIndexSignature(taskJsonPath, out _);
+
+    private static string? ComputeTaskIndexSignature(string taskJsonPath, out string? state)
     {
+        state = null;
         try
         {
             using var document = JsonDocument.Parse(File.ReadAllText(taskJsonPath));
@@ -426,6 +644,9 @@ public class TaskWatcherService : BackgroundService
             var signature = new StringBuilder();
             foreach (var property in document.RootElement.EnumerateObject())
             {
+                if (string.Equals(property.Name, "state", StringComparison.Ordinal)
+                    && property.Value.ValueKind == JsonValueKind.String)
+                    state = property.Value.GetString();
                 if (string.Equals(property.Name, "lastProgressAt", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(property.Name, "contextUsage", StringComparison.OrdinalIgnoreCase))
                     continue;

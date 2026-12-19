@@ -6,7 +6,7 @@ import { TaskState, type TaskInfo } from '../../../../models/task.model';
 import type { TaskScreenshot } from '../../../screenshots';
 import { TaskService } from '../../../../services/task.service';
 import { OrchestratorPanelStateService } from '../../../orchestrator/state/orchestrator-panel-state.service';
-import { StudioPanelStateService } from '../../../studio-shell/services/studio-panel-state.service';
+import { StudioPanelStateService } from '../../../../core/navigation/studio-panel-state.service';
 import { ProductFeedbackComponent, productStatus } from './product-feedback.component';
 
 const card = {
@@ -28,7 +28,7 @@ function mount() {
     refresh: vi.fn(),
   };
   const chat = { setOpen: vi.fn() };
-  const panels = { visible: signal(true), setVisible: vi.fn() };
+  const panels = { mobileNavOpen: signal(true), setMobileNavOpen: vi.fn() };
   TestBed.configureTestingModule({
     providers: [
       provideZonelessChangeDetection(),

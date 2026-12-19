@@ -9,6 +9,7 @@ import {
 import { formatDuration, formatTokens } from '../overview-pane-formatters';
 import { runTriggerLabel, runTriggerReportHref } from '../../../protocol-pane/run-timeline/run-trigger-presentation.util';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { HoverInspectorDirective, type RunUsageTarget } from '../../../../../hover-inspector';
 
 const KNOWN_CLIS: readonly CliType[] = ['claude', 'codex', 'gemini'];
 
@@ -42,6 +43,8 @@ interface OverviewRunVm {
   duration: string;
   engine: string | null;
   tokens: string | null;
+  /** AGT-5028: the run's usage chip opens its token and cost breakdown. */
+  inspector: RunUsageTarget | null;
   reason: string | null;
   reportHref: string | null;
 }
@@ -49,7 +52,7 @@ interface OverviewRunVm {
 @Component({
   selector: 'app-overview-runs',
   standalone: true,
-  imports: [StatusIndicatorComponent],
+  imports: [StatusIndicatorComponent, HoverInspectorDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './overview-runs.component.html',
   styleUrl: './overview-runs.component.scss',
@@ -78,6 +81,9 @@ export class OverviewRunsComponent {
         duration: this.durationLabel(run),
         engine: this.engineLabel(run),
         tokens: this.tokenLabel(run),
+        inspector: run.tokenSummary
+          ? { kind: 'run', label: this.runLabel(run), role: runTriggerLabel(run), run }
+          : null,
         reason: this.reasonLabel(run),
         reportHref: runTriggerReportHref(run, this.job()),
       })),
@@ -129,6 +135,11 @@ export class OverviewRunsComponent {
 
   private isLegacyUnrecorded(run: RunRecord): boolean {
     return !run.result?.trim() && run.closeoutSource?.startsWith('legacy-') === true;
+  }
+
+  private runLabel(run: RunRecord): string {
+    const key = this.job()?.key;
+    return key ? `${key} · Run #${run.index}` : `Run #${run.index}`;
   }
 
   private tokenLabel(run: RunRecord): string | null {

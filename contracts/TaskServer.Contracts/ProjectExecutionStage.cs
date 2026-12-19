@@ -28,8 +28,13 @@ public static class ProjectExecutionStagePolicy
 
     public static IReadOnlyDictionary<string, string> MergeEnvironment(
         IReadOnlyDictionary<string, string> project, ProjectExecutionStage? stage)
+        => MergeEnvironment(project, stage?.Environment);
+
+    /// <summary>The project environment with a stage's declared variables layered over it.</summary>
+    public static IReadOnlyDictionary<string, string> MergeEnvironment(
+        IReadOnlyDictionary<string, string> project, IReadOnlyDictionary<string, string>? stage)
     {
-        if (stage?.Environment is not { Count: > 0 } overrides) return project;
+        if (stage is not { Count: > 0 } overrides) return project;
         var effective = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (key, value) in project) effective[key] = value;
         foreach (var (key, value) in overrides)

@@ -34,11 +34,12 @@ export class Output {
     else if (text) this.stdout.write(this.clean(`${text}\n`));
   }
 
-  /** A refusal or failure: JSON on stdout with --json, a line on stderr otherwise. */
+  /** A refusal or failure: one JSON document on stdout with --json, lines on stderr otherwise. */
   error(command, error, { detailText, ...extra } = {}) {
     if (this.json) {
       this.stdout.write(this.clean(`${JSON.stringify({
         ok: false, command, error: error.code ?? 'failure', message: error.message, exitCode: error.exitCode, ...extra,
+        ...(detailText ? { detailText } : {}),
       }, null, this.jsonLines ? undefined : 2)}\n`));
     } else {
       this.stderr.write(this.clean(`studio-op ${command ?? ''}: ${error.code ?? 'failure'}: ${error.message}\n`));

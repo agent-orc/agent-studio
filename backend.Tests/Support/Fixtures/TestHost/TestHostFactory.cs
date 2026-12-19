@@ -1,3 +1,4 @@
+using System.Reflection;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -36,6 +37,12 @@ namespace AgentStudio.Tests;
 /// Derived factories from <c>WithWebHostBuilder</c> inherit all three, because
 /// they call back into this instance's <see cref="ConfigureWebHost"/> and
 /// <see cref="CreateHost"/>.
+///
+/// <para>A disposed factory releases its host (AGT-4719). The framework's
+/// entry-point thread keeps the factory reachable until the finalizer has
+/// processed that thread, and the plain factory keeps its stopped host, server
+/// and clients. When the finalizer fell behind in the full run, thousands of
+/// stopped hosts stayed in memory and the kernel ended the test host.</para>
 /// </summary>
 public class TestHostFactory : WebApplicationFactory<Program>
 {
@@ -66,6 +73,41 @@ public class TestHostFactory : WebApplicationFactory<Program>
             // Registered last, so it is the first hosted service to stop.
             services.AddHostedService<InFlightRequestDrain>();
         });
+    }
+
+    private static readonly FieldInfo[] HostReferences = new[] { "_host", "_server", "_clients", "_derivedFactories" }
+        .Select(name => typeof(WebApplicationFactory<Program>).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new MissingFieldException(typeof(WebApplicationFactory<Program>).FullName, name))
+        .ToArray();
+
+    private volatile bool _released;
+
+    public override async ValueTask DisposeAsync()
+    {
+        await base.DisposeAsync();
+        if (_released) return;
+        _released = true;
+        Release(this);
+    }
+
+    // The factory and its derived factories are disposed at this point. Their
+    // Server and Services must not boot a new host, so CreateHostBuilder refuses.
+    private static void Release(WebApplicationFactory<Program> factory)
+    {
+        if (HostReferences[3].GetValue(factory) is List<WebApplicationFactory<Program>> derived)
+            foreach (var child in derived) Release(child);
+        foreach (var field in HostReferences)
+        {
+            if (field.GetValue(factory) is System.Collections.IList list) list.Clear();
+            else field.SetValue(factory, null);
+        }
+    }
+
+    // Derived factories call this too, before the entry point runs.
+    protected override IHostBuilder? CreateHostBuilder()
+    {
+        ObjectDisposedException.ThrowIf(_released, this);
+        return base.CreateHostBuilder();
     }
 
     protected override IHost CreateHost(IHostBuilder builder)

@@ -240,7 +240,8 @@ req.on('error', e => console.log('ERR', e.message));
 req.write(body); req.end();
 ```
 
-A 200 with `{"id":"..."}` means success. A 409 with `"Job already exists or
+A 200 with `{"id":"...","taskKey":"...","routing":...}` means success; `taskKey`
+is the card key to address it by. A 409 with `"Job already exists or
 invalid input"` is the most common failure; nine times out of ten the cause is
 the `watchPath` not matching `/api/watch-paths`.
 

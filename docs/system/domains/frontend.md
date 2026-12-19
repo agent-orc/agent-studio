@@ -25,9 +25,54 @@ integration status says pending. A pending review held by its host shows the
 current load or slot-capacity reason in the live status line instead of a queue
 position.
 
+A concept card with a Dossier has a Concept tab (AGT-5018) and opens on it
+while it waits for its concept review. Since UI-1 the tab spans the page width
+above the reading and operations columns and holds the shared Report and
+Decisions workspace from `features/dossier-reader`: the delivered report in a
+sandboxed reader beside a hideable decision rail (reading mode), one decision
+state per Dossier shared by the report's inline controls, the rail and
+Documents (`DossierDecisionStateStore`; recommended is not confirmed), section
+comments for one follow-up round, and the approval that creates the
+implementation cards. Decisions lists such a card in the Concept review group under Human review. The rules and routes are in
+[tasks.md](tasks.md); `e2e/task-detail/concept-review-on-card.spec.ts` covers
+them on the demo stack.
+
+The Concept tab also frames the HTML previews of the delivery (AGT-5027):
+every `.html` file below the Dossier folder except the entry the report shows,
+and every `https:` link of the document, in one frame or two side by side, with viewport width, reload,
+source view, open in a new tab, maximize (Esc returns) and adjustable height;
+a fixed viewport wider than the frame is scaled down, never scrolled sideways.
+An HTML file or URL added through its form lives in the browser session only.
+Every preview frame has `sandbox="allow-scripts"` and never
+`allow-same-origin`; a URL frame takes only `https:` URLs or Studio-relative
+paths. `e2e/task-detail/concept-previews-on-card.spec.ts` covers it on the
+demo stack.
+
 Use this when a change touches Angular code, visual design, task-detail,
 kanban, project pages, frontend polling, model selectors, menus, or Playwright
 coverage.
+
+## Decisions
+
+`#/decisions` opens Needs decision. The same page owns Decision log
+(`#/decisions/log`), Changes (`#/decisions/changes`), and Activity
+(`#/decisions/activity`). Existing `#/decision-desk` links open Needs decision.
+A link carrying both the decision project and receipt identifier opens the
+Decision log, including links that still use the old desk path. Decision record
+links under `#/decisions/<id>` still open their individual trail.
+
+Needs decision groups Escalated by the recorded blocker cause, then shows
+Human review and other open decisions. It joins lane cards and attention
+occurrences by project and card. Older parks with an unrecognised cause appear
+under Other escalations. The Needs decision count covers the visible queue.
+Log and Changes badges count records returned by their respective reads.
+
+Open card follows the task reference. Continue round and Retry open a
+confirmation. Continue round uses the existing steer follow-up of the same
+card. Retry uses the recorded recovery route where available. Host and agent
+blocker retries requeue the card with Escalated as the expected source lane.
+Decision choices and acceptance still use the decision evidence, preview, and
+receipt flow.
 
 ## Studio UI library and Components catalogue
 
@@ -44,7 +89,10 @@ The historical `src/styles` imports forward to that source. Theme semantics,
 the primitive palette and exact-value compatibility scales are owned together;
 compatibility scales preserve legacy values and do not imply a new design.
 
-`npm run ui:catalogue:build` builds the separate Components app. Each component
+`npm run ui:catalogue:build` builds the separate Components app. `npm run build`
+also builds it with base href `/catalogue/` into `dist/frontend/browser/catalogue`
+(the container image does the same), so the Studio serves it at
+`/catalogue/index.html`. The in-shell Style system page at `#/style-system` offers the catalogue in a new browser tab and previews both themes. Each component
 has a README and adjacent `*.catalogue.ts` state data. `npm run ui:test`,
 `npm run ui:lint` and `npm run ui:catalogue:check` run without a backend.
 Catalogue screenshots cover recorded states at 1440 and 390 px in both themes.
@@ -54,6 +102,77 @@ counts, control recipe implementations and pages ranked by one-off selectors.
 references, including literal inline style bindings. Existing debt lives in
 `scripts/style-token-baseline.json`; `--shrink` only removes debt, and the guard
 rejects growth against the checked-in baseline.
+
+## Studio shell (Increment 3)
+
+AGT-5019 replaced the VS Code-like layout and the legacy header layout (and
+their `vsCodeLayout` flag) with the shell of prototype Increment 3
+(`docs/design/prototype-inc3/`). `StudioShellComponent` renders:
+
+- a sidebar with the groups Work, Context, Run and Administration
+  (`components/studio-sidebar`, items and their views in `studio-nav.model.ts`).
+  It is 212 px wide or a 56 px icon rail; `UiPreferencesService.sidebarCollapsed`
+  stores the choice and the Appearance settings offer it too. Below 820 px the
+  sidebar is a drawer opened from the header menu button. Product and approver
+  sessions see only their Work and Context items. Taskboard counts open cards
+  in scope. Documents counts the workspace Dossier inventory, Goals counts
+  the destination project's goal inventory, and Instructions counts the
+  catalogue in scope. The footer links to the Handbook;
+- the header: project picker, elevation, global search (Ctrl K), deploy state
+  (Studio deploy identity and develop state), new-task defaults, theme, Needs
+  you and account;
+- a view bar that names the open view, shows the view tabs of the active area
+  and hosts the board and task toolbars (`studio-tab-actions`);
+- one view at a time, and the `<app-status-bar>` footer with compact weekly quota readings on desktop.
+
+`StudioTabStateService` keeps the 20 most recently used views for Back-on-close;
+there is no tab strip. The retired sidebar panels became pages or panels: the
+Explorer tree is the Projects page (`#/projects`). Chat opens the workspace at
+`#/chat`. Overview's Chat sessions page (`#/chats`) remains the destination
+for older `#/chat-history` links. The board's Filters toolbar button and
+the `/` shortcut open the Filters panel. The former Agents / CLI panel is
+CLI management in Workspace Settings. Per-project CLI permission modes
+are in the project hub's Settings section.
+The legacy header's Dev tools menu is the System tools menu in the Workspace
+settings view bar. `docs/design/README.md` ("Shell mapping") lists what each
+sidebar item opens.
+
+The Run items Development, Delivery and Operations open the Increment 3 Run
+pages of `features/run-area` (AGT-5023): one view per area with a tab per hash
+route, `#/development[/completed|/hosts|/usage|/security]`,
+`#/delivery[/flow|/history|/runbooks]` and
+`#/operations[/infrastructure|/monitoring|/security|/incidents|/recovery]`.
+`#/operations/backups` still opens Recovery and selects its tab. The
+views these items opened before (project Integration, Git and URLs, Releases,
+the Deployment dashboard, project Deploy and Operations, Structure as
+Topology, Remote hosts and Environment) follow as further view tabs and keep
+their routes. Both Security tabs open the installation posture under the
+existing security read permission. The Runbooks tab reads definitions for the
+selected project and links to the existing project Deploy Runbooks view.
+See [Run area data sources](../../design/README.md#run-area).
+
+The header's workspace select scopes the views (AGT-5115).
+`WorkspaceScopeService` (`services/workspace-scope.service.ts`) holds the
+choice, keeps it per browser and defaults to the workspace with the most
+running cards, then the most open cards, then the registry default. Overview,
+Taskboard (All projects), Projects, Decisions, Development, Delivery,
+Operations and the sidebar Taskboard and Decisions counts read cards and
+projects through it; All workspaces, or a workspace that holds every active
+project, applies no filter. Opening a project makes its workspace the scope.
+Facts without a project (installation, hosts, quota, change records) stay in
+every scope. A new view with workspace-wide data reads through the same service.
+
+With All projects, Progress & Story (`#/progress`), Wiki (`#/wiki`), Goals
+(`#/workspace/team/goals`) and Insights (`#/insights`) open their
+workspace-wide form instead of the first project (AGT-5116). They read the
+per-project endpoints (`.../milestones` and `.../design-walks`, `.../wiki/recent`, `.../goals`,
+`.../cycle-time?detail=transitions`) for every project in
+`WorkspaceScopeService.projects()` through `readEachProject`
+(`core/workspace/per-project-reads.ts`, four reads at a time; a project that
+fails is named and the others still show), and each carries a Project filter
+(`components/filter-select`). The header project picker keeps these views and
+switches between a project and the workspace form. The Goals sidebar badge
+counts the goals of what the view lists.
 
 ## Runtime token sets and foreground roles
 
@@ -197,8 +316,8 @@ row; Angular input reflection is verified separately by the unit tests.
 
 At 390 px the Studio board shows one lane at a time. The Board lane picker
 selects a workflow lane or delivery column; the chosen group supplies the
-single visible board track. Workspace settings replace their section rail with
-a picker below 760 px, keeping the checklist at the top of the content area.
+single visible board track. Workspace settings replace their section tabs with
+a picker below 760 px, keeping the section content at the top of the page.
 The root app initializes `ThemeService` before authentication so the auth gate
 uses the same saved or system-resolved light and dark tokens as Studio.
 
@@ -255,6 +374,7 @@ stylesheet. Angular counts 1 kB as 1,000 bytes.
 | 11 November 2026 (AGT-3745), before | `develop` at `3c3f72609` | 2,100,405 B | 2,050 kB | 2,102 kB |
 | 11 November 2026 (AGT-3745), after | AGT-3745 delivery | 1,922,039 B | 1,980 kB | 2,114 kB |
 | 28 November 2026 (AGT-4272) | Direction 4 synthesis | 1,998,675 B | 2,060 kB | 2,114 kB |
+| 15 December 2026 (AGT-5115) | Projects page Work area deferred | 2,041,394 B | 2,060 kB | 2,116 kB |
 
 The rule: `maximumWarning` sits about 3 % and `maximumError` about 10 %
 above the last measured initial total. Ordinary growth from several
@@ -618,7 +738,7 @@ does not open the generic error dialog. The limited status bar identifies the
 board without showing a fabricated local runner state. The server remains the
 authority for every request.
 
-For restricted sessions, the Explorer groups projects returned by the
+For restricted sessions, the project directory groups projects returned by the
 authorized `/api/projects` list under Projects headings. The public demo
 banner skips its environment flag read for restricted signed-in roles. The DEV
 favicon check waits for operator access before reading that endpoint.
@@ -726,8 +846,8 @@ schema, transient-state boundary,
 route map, and visual ownership diagram are in
 [Studio Route Restoration](../../concepts/studio-route-restoration.md).
 
-The status-bar Feed and left-rail Activity controls focus the same workspace
-feed tab at `#/feed`. Its active state follows the selected tab, and opening it
+The status-bar Feed control and the Overview area's Activity view tab focus the
+same workspace feed view at `#/feed`. Its active state follows the selected tab, and opening it
 marks workspace alerts seen. Project Hub feed entries and
 `#/project/<slug>/feed` retain their project-scoped overlay behavior.
 
@@ -778,16 +898,13 @@ the bounded stack with the current target; transient viewer modes remain local
 component state. On hydration, an explicit stable route still wins over the
 persisted active target and reconciles the matching document history entry.
 
-The tab strip keeps project or task identity in a compact prefix chip and the
+The view bar keeps project or task identity in a compact prefix chip and the
 title on the same line. Wiki targets carry the catalogue title derived from
 front matter or the first H1, with a humanized path only as a loading fallback.
-Long visible titles are shortened at a word boundary while the full title and
-path remain in the tooltip. Tabs have a legible minimum width and horizontal
-overflow instead of shrinking below that width; active styling and close-button
-alignment are stable in both themes.
+Long visible titles are shortened at a word boundary.
 
 The workspace Activity Feed is the embedded `#/feed` main view and is opened
-by the Activity icon. Its capped backend snapshots are rendered through a
+from the Activity view tab of the sidebar Overview area. Its capped backend snapshots are rendered through a
 bounded, variable-height history window based on the Activity scroll fix, so
 live prepends preserve the operator's reading position without FixedSize
 virtual-scroll assumptions. The entry default is all projects and all event
@@ -925,10 +1042,12 @@ occur. It is not a claim about tunnel transfer time.
 ## Key Code
 
 - `frontend/src/app/features/board/`: kanban lanes, task cards, project tabs,
-  filters, and task creation. Post Processing cards project the live
-  auto-review status snapshot into a compact current-step or elapsed-wait
-  indicator; the lane header reconciles those visible cards as active versus
-  waiting, with machine-lock gate queueing remaining a distinct waiting state.
+  filters, and task creation. The Taskboard view bar filters by card key,
+  title or model using the existing board query and opens the create dialog
+  through New card. Lane cards show the key, project, age, title, model and a
+  current reason when available. Auto review uses a current-step or
+  elapsed-wait indicator. The lane header reconciles active and waiting cards,
+  with machine-lock gate queueing remaining a distinct waiting state.
   The status bar counts only queued or stalled review attempts as review
   attention; passed reviews waiting for delivery integration have a separate
   count. The create dialog treats a model as pinned only after a user choice
@@ -979,8 +1098,8 @@ occur. It is not a claim about tunnel transfer time.
   Pipeline reuses the parsed diagram from `/pipeline-definition`, including
   validation issues when the file is invalid. Production approvals and running
   aborts require confirmation; the server remains the authority for refusals.
-  At phone widths the shell hides its Explorer sidebar so the Deploy cards use
-  the editor width while the activity bar stays available.
+  At phone widths the shell closes its sidebar drawer so the Deploy cards use
+  the full view width.
 - The Operations environment cards and the Deploy Runbooks tab show repository-defined
   runbooks for each environment. The tab stays deferred until opened and marks
   itself current for assistive technology. They read
@@ -1097,7 +1216,9 @@ occur. It is not a claim about tunnel transfer time.
   transition section (backward moves by cause with rework, from x to matrix,
   dwell per lane, tasks with the most backward moves), and a sortable per-task
   drill-down that opens the task and expands its lane change history from
-  `GET .../cycle-time/tasks/{taskKey}`. Its Run time section reads
+  `GET .../cycle-time/tasks/{taskKey}`. The task journeys filter by Project,
+  Model (each row's `model`, the card's model or null, AGT-5116), Metric, Path
+  and Change date. Its Run time section reads
   `GET .../cycle-time/run-time?window=` (share bars for coding runs and
   reviews, hours per day, the check table by host, check duration by host
   load, check time at a load of two per thread or more, groups by host, CLI
@@ -1206,9 +1327,8 @@ occur. It is not a claim about tunnel transfer time.
   operator kill switch does not revoke those capabilities; the destination
   policy and local process permission still apply to each asset request.
 - `frontend/src/app/features/project-detail/components/workbench-viewer/` is the
-  isolated Dossier host. The workspace-wide `#/workbenches` overview and
-  project-scoped `#/projects/<project>/workbenches` overview share one ordered
-  projection: decision-pending items sort by open gate count, active items sort
+  isolated Dossier host. The List view of the workspace `#/workbenches` and
+  project `#/projects/<project>/workbenches` routes uses one ordered projection: decision-pending items sort by open gate count, active items sort
   by latest movement, and discarded and completed history remain separate.
   The compact toolbar keeps search, Created, Review, Area, searchable Tag,
   sort, direction and Reset together. Search filters the visible key, title,
@@ -1249,8 +1369,21 @@ occur. It is not a claim about tunnel transfer time.
   clipping in the viewer, lists, and Wiki surfaces. Pulse reuses the same
   catalogue as a thinking inbox. The Explorer projects that catalogue into a first-class Dossiers
   branch rather than exposing the descriptor's physical `operations/` path.
-  Current entries are grouped as `Needs a decision` and `In implementation`;
-  `Documented` and `Discarded` stay under a History branch. Every
+  Current entries are grouped as `Needs a decision` and `Draft and in delivery`;
+  documents in the Current and Archived columns stay under a `Current and
+  archived` branch. Since AGT-4766 the branch, the list page, its filters and
+  the tab are named Documents, and every label of a stored state comes from the
+  backend's document lifecycle map (`stateLabel`, `column`): the list groups
+  Proposed, In delivery, Draft and Current and archived by `column`, shows the
+  kind label, the owner and a `check` badge with `derivedReason` as tooltip
+  where `stateCheck` is set, and filters by kind. The viewer header's
+  `app-document-state-menu` shows the kind, the state button whose dialog lists
+  the kind's `states`, asks for a reason, calls
+  `POST /api/projects/{projectName}/workbenches/{id}/state` and shows the last
+  three `lifecycleHistory` entries; it replaces the client-side
+  `In implementation` chip. `documentColumn()` in `dossier-presentation.ts`
+  places a payload without `column` (an older server or a recorded fixture) by
+  its system status, the way the server reads a record without a kind. Every
   lifecycle header and leaf uses one compact 32 px tree row: its pattern icon
   aligns with every sibling at that depth, its title receives the flexible
   width, and only a quiet status dot or compact open-decision count trails it.
@@ -1362,6 +1495,44 @@ occur. It is not a claim about tunnel transfer time.
   to `reviewHistory`, and commits `workbench.json`. Review age becomes due at
   the configurable `Workbenches:ReviewDueDays` threshold (90 by default), or
   when all related cards entered Completed after the recorded review.
+
+  Documents opens Board by default on both overview routes and reads the
+  workspace catalogue from `GET /api/workbenches` without `project`. The
+  Documents sidebar item opens the workspace route even from a selected project.
+  `?view=list` opens List, which passes `project` only on a project route.
+  Existing `?dossier=…` links still open List when no explicit view or
+  `board` parameter is set. Existing `?board=…` filters still open Board.
+  `?view=wiki` lists folders from the accessible projects' Wiki trees and
+  links to their existing project Wiki routes. View and filter query values
+  can coexist. This uses the existing catalogue and Wiki endpoints.
+
+  `GET /api/workbenches` returns ordered
+  `columns` entries with `id` and `label`, ordered `kinds` with `id`,
+  `label`, and `states`, and `unsetKindStates` for documents without a kind.
+  Both state lists use the detail route's `state`, `label`, `column`, and
+  `columnLabel` fields. Existing overview clients can ignore these fields.
+  Decision documents use both `decided` and `assumed` in Current, with
+  `decided` still the default for older descriptors. Board cards use the
+  catalogue's stored column and count existing card references
+  (`documentation.totalCount - documentation.missingCount`), with
+  `documentation.terminalCount` as completed. Archived opens expanded and can
+  be collapsed. Rows by kind mark unused cells, and a single kind filter uses
+  that kind's state labels on column headers. Type chip counts apply search,
+  Decisions, Only check and the other chip groups. Choices within a group are
+  alternatives. The board saves the Decisions filter as `decisions=1`
+  inside the packed `board` query.
+
+  Drops and the card's state button use the viewer's reason form and existing
+  `POST /api/projects/{projectName}/workbenches/{id}/state`. The form sends the
+  selected state id from the catalogue, a trimmed reason of 1 to 500 characters,
+  and `actor: "Operator"`. A group without a state for that kind shows a local
+  hint, and a group with several states requires a choice. The route validates
+  the descriptor and kind against the current source, rejects stale writes and
+  unsupported descriptors, and appends the reason to `lifecycleHistory` on
+  change. After a successful response, the board reloads the overview, and a
+  refusal keeps the reason available for retry. The shareable view is described
+  in [stable view URLs](../contracts/stable-view-urls.md#documents-board).
+
 - `frontend/src/app/features/project-detail/components/project-overview-dashboard/`:
   the operator-first Project Overview composition. It presents project outcomes,
   important runtime entry points, deployment readiness, and work requiring
@@ -1473,13 +1644,21 @@ occur. It is not a claim about tunnel transfer time.
   project a repo-relative path belongs to. Unresolved paths stay plain text.
 - `frontend/src/app/features/polling/`: bounded polling services for detail
   panes and runtime data.
-- `frontend/src/app/features/shell/components/workspace-overlays/`: the global
-  Workspace Settings home. Its rail is the single navigation surface for CLI
-  Management, system prompts, token usage, visual evidence, and the workspace
-  summary. It does not own project onboarding or a project-source catalogue.
-  Legacy CLI-admin and usage links resolve to the CLI Management section at
-  `#/workspace/settings/caps`.
-- The Access destination at `#/workspace/settings/access`
+- `frontend/src/app/features/shell/components/workspace-overlays/` owns
+  Workspace settings and the page routes for Users, Installation and
+  Instructions. `#/workspace/settings` opens Models and CLIs. The Quota and
+  Guardrails tab at `#/workspace/settings/guardrails` shows provider windows,
+  usage caps and pacing. `#/workspace/settings/notifications` links to the
+  Operator feed. The remaining groups are Review and Automation, Security and
+  T2, and Appearance and Shortcuts. Existing
+  section URLs, including `#/workspace/settings/caps` for the full CLI
+  Management panel, continue to open their original content.
+  `#/installation` opens the installation overview. Its First-run checklist
+  opens at `#/installation/setup`, where
+  `WorkspaceOverlaysService` forwards `#/workspace/settings/first-run`.
+  The former Access and Prompts routes still forward to `#/users` and
+  `#/instructions?project=<slug>` with their query state preserved.
+- The Access destination, the Users page at `#/users` (formerly `#/workspace/settings/access`, which forwards)
   (`frontend/src/app/features/access/`) is the one Access area. It shows users
   with their role bindings, groups, service accounts (API tokens included, as
   service accounts with one `api.` token), role bindings per scope, runner
@@ -1495,11 +1674,20 @@ occur. It is not a claim about tunnel transfer time.
   `GET /api/auth/iam/standing-grants`, and issues, renews, and revokes through
   `POST /api/auth/iam/standing-grants`, `.../{id}/renew`, and
   `.../{id}/revoke` (security model SM-4), stepping up before an issue or
-  renewal. Its Approval requests panel reads
+  renewal. Its Confirmation levels section (AGT-4748) reads
+  `GET /api/auth/iam/operator-confirmation-levels`, keeps changed switches as
+  a draft, and saves them with one second factor through one bulk
+  `PUT /api/auth/iam/operator-confirmation-levels`; `?section=confirmation-levels`
+  opens the page there. Its Waiting requests panel reads
   `GET /api/auth/iam/operator-approvals` and decides through
-  `.../{id}/approve` and `.../{id}/reject` (security model SM-5), stepping up
-  before each decision; a `?approval=<id>` query, the target of the push link,
-  puts that request in focus. The rights model is described in
+  `.../{id}/approve` and `.../{id}/reject` (security model SM-5), or several
+  selected requests through `.../decide`; a request at `second-factor` asks
+  for the factor when the Owner confirms or denies it, and one verification
+  covers the whole selection. A `?approval=<id>` query, the target of the push
+  link, puts that request in focus. The API tokens section creates a token
+  through `POST /api/auth/api-tokens`, explains each role in one line, and
+  shows the secret once with a studio-op setup line that reads the token from
+  standard input. The rights model is described in
   [docs/operations/security/overview.md](../../operations/security/overview.md).
   Since AGT-4029 the page is the pilot of the UI standard: an outline with
   counts, one section per kind of principal (People, Groups, Service accounts,
@@ -1723,15 +1911,18 @@ header chip, and Result header agree on word and resolved colour, both themes).
   upload, and no host-owned context picker row above `<cac-chat>`; context
   chips and the add affordance belong to the library (`contextAttachments`,
   coding-agent-chat 0.4.1) and the source picker is popover-only.
-- The left sidebar Chats panel (`<app-chat-sessions-panel>`, AGT-3032) is the
-  only list of orchestrator chat sessions; the side-sheet list and the Chat
-  History tab are retired and `#/chat-history` redirects to the panel. It
-  projects the central Task Server context store through
-  `OrchestratorChatSessionsStore` (shared with the side sheet), lists only
-  sessions with persisted turns, groups them into Active, Recent, and a
-  collapsed Archived group, and opens a row in Orchestrator Chat. It owns no
-  second transcript or summary state and refreshes from TaskHub hints plus a
-  bounded poll.
+- The sidebar Chat item opens `#/chat`. The workspace shows the active and
+  archived groups from `OrchestratorChatSessionsStore` and embeds the existing
+  orchestrator conversation for the selected context. It lists project, card,
+  and Dossier sessions and excludes unused onboarding seeds. The Drafts tab
+  has an empty state while saved chat drafts have no session API. Explicit
+  contextual chat controls can dock a conversation for the current view.
+  Navigating away or reloading closes the dock. Its preferred width is saved.
+- Overview's Chat sessions page (`#/chats`) retains the Active, Recent, and
+  collapsed Archived groups, archive and restore actions, and the ability
+  to open a session in the project chat dock. `#/chat-history` redirects to
+  `#/chats`. Both surfaces use the Task Server session inventory and refresh
+  from TaskHub hints and a bounded poll.
 - Project Overview remains operator-first. Do not add watch paths, repository
   paths, working directories, CLI health, clean-context controls, or session
   administration back to the Overview; those facts belong to Project Settings.
@@ -1809,7 +2000,7 @@ new owner mutation routes are introduced.
 
 ## Line guardian weekly review (RT-9)
 
-Team opens the project-scoped Line guardian persona section. It shows the six
+Team opens the project-scoped Line guardian team member section. It shows the six
 Dossier criteria in table order, applied and guardian values, normalized scores,
 editable Owner weights, targets, half-open UTC windows and provenance. The
 latest completed UTC week is the default; a Monday date selects another week.

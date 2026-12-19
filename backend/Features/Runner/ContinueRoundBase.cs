@@ -19,6 +19,8 @@ public static class ContinueRoundBaseSources
     public const string Explicit = "explicit";
     /// <summary>The reviewed delivery of an AGT-3056 fix round.</summary>
     public const string ReviewFixRound = "review-fix-round";
+    /// <summary>The linked conflict resolution recorded by this repair card.</summary>
+    public const string ConflictResolution = "conflict-resolution";
     /// <summary>A base another round already saved on the card (salvage, older-brief starting point).</summary>
     public const string Existing = "existing";
 }
@@ -193,9 +195,12 @@ public static class ContinueRoundBasePolicy
         DateTime atUtc)
     {
         if (timeline is null) return;
-        var origin = source == ContinueRoundBaseSources.Explicit
-            ? "the requested result"
-            : "the card's latest result";
+        var origin = source switch
+        {
+            ContinueRoundBaseSources.Explicit => "the requested result",
+            ContinueRoundBaseSources.ConflictResolution => "the recorded conflict resolution",
+            _ => "the card's latest result",
+        };
         timeline.Append(folderPath, new TimelineEvent
         {
             Ts = atUtc,

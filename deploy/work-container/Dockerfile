@@ -1,16 +1,17 @@
 # Build context is the repository root.
-ARG NODE_VERSION=22.23.1
-FROM node:${NODE_VERSION}-bookworm-slim AS node
-FROM mcr.microsoft.com/dotnet/sdk:10.0.301 AS build
+FROM node:22.23.1-bookworm-slim@sha256:6c74791e557ce11fc957704f6d4fe134a7bc8d6f5ca4403205b2966bd488f6b3 AS node
+FROM mcr.microsoft.com/dotnet/sdk:10.0.301@sha256:ea8bde36c11b6e7eec2656d0e59101d4462f6bd630730f2c8201ed0572b295d5 AS build
 WORKDIR /src
 COPY . ./
 RUN dotnet publish runner/AgentRunner.csproj -c Release -o /app /p:UseAppHost=false
 
-FROM mcr.microsoft.com/dotnet/sdk:10.0.301
+FROM mcr.microsoft.com/dotnet/sdk:10.0.301@sha256:ea8bde36c11b6e7eec2656d0e59101d4462f6bd630730f2c8201ed0572b295d5 AS work-base
 ARG VERSION=0.0.0-dev
 ARG SHA=unknown
-ARG CODEX_CLI_VERSION=0.172.0
+ARG CODEX_CLI_VERSION=0.177.4
 ARG CLAUDE_CLI_VERSION=2.1.332
+# An empty build argument uses the version in the checked-in release pin.
+ARG AGY_CLI_VERSION
 LABEL org.opencontainers.image.title="agent-work" \
       org.opencontainers.image.version="$VERSION" \
       org.opencontainers.image.revision="$SHA" \
@@ -37,6 +38,10 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
  && useradd --uid 10001 --gid runner --no-create-home --home-dir /work/home --shell /bin/sh runner \
  && mkdir -p /work /cache/npm /cache/nuget /cache/playwright /cache/repo \
  && chown -R 10001:10001 /work /cache
+ENV AGY_CLI_DISABLE_AUTO_UPDATE=true
+COPY deploy/agy/ /tmp/agy-install/
+RUN sh /tmp/agy-install/install-image-cli.sh /tmp/agy-install/agy-release.json /usr/local/bin \
+ && rm -rf /tmp/agy-install
 # The host may bind a read-only bare source repository owned by another uid.
 RUN git config --system --add safe.directory /mnt/source
 COPY --from=build /app /opt/agent-work
@@ -54,3 +59,21 @@ USER runner
 HEALTHCHECK NONE
 ENTRYPOINT []
 CMD ["/bin/sh", "-c", "echo 'agent-work runs only as a host-agent attempt' >&2; exit 64"]
+
+# Keep the preceding stage available for a same-build image size comparison.
+FROM work-base AS work-media
+USER root
+COPY deploy/work-container/install-media.sh /tmp/install-media.sh
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends xz-utils \
+ && rm -rf /var/lib/apt/lists/* \
+ && sh /tmp/install-media.sh /opt/agent-media \
+ && rm /tmp/install-media.sh
+COPY deploy/work-container/media-smoke.sh /opt/agent-media/media-smoke.sh
+ENV PATH="/opt/agent-media/bin:${PATH}" \
+    PIPER_VOICES_DIR=/opt/agent-media/voices
+USER runner
+# Fail the image build if the installed tools cannot render offline as the work user.
+RUN --network=none scratch="$(mktemp -d)" \
+ && sh /opt/agent-media/media-smoke.sh "$scratch" \
+ && rm -rf "$scratch"

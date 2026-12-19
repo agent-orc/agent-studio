@@ -5,6 +5,8 @@
   "summary": "A design proposal: stop running the full test suite per card and per retry. Batch validation on a test-integration branch fed by a staging lane, scope tests deterministically, and cache gate results per SHA. Rests on the pipeline-time-economy evidence.",
   "entrypoint": "index.html",
   "status": "archived",
+  "kind": "decision",
+  "state": "superseded",
   "phase": "decision-ready",
   "updatedAt": "2026-12-06T12:00:00Z",
   "editedBy": "Operator bookkeeping via AGT-2621",

@@ -54,7 +54,16 @@ export function filterWikiSearchByTags(
   roots: readonly WikiTreeNode[],
   ids: ReadonlySet<string>,
 ): WikiSearchResponse | null {
-  if (!response || !ids.size) return response;
+  return filterWikiSearchToTree(response, roots, ids.size > 0);
+}
+
+/** While a tree filter is active, search hits are limited to the pages the filtered tree still shows. */
+export function filterWikiSearchToTree(
+  response: WikiSearchResponse | null,
+  roots: readonly WikiTreeNode[],
+  filtered: boolean,
+): WikiSearchResponse | null {
+  if (!response || !filtered) return response;
   const paths = new Set(collectDocumentPaths(roots));
   return { ...response, results: response.results.filter(hit => paths.has(hit.relPath)) };
 }

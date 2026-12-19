@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 
 namespace AgentStudio.Setup;
 
@@ -13,12 +14,16 @@ internal sealed class ReleaseArtifacts(
 {
     private const string DefaultReleaseBase =
         "https://github.com/agent-orc/agent-studio/releases/download";
-    private readonly HttpClient _http = httpClient ?? CreateHttpClient();
-    private readonly bool _ownsHttp = httpClient is null;
+    private HttpClient? _http = httpClient;
+    private X509Certificate2? _identity;
     private readonly string _temporaryRoot = Path.Combine(
         Path.GetTempPath(),
         $"agent-orchestrator-setup-{Guid.NewGuid():N}");
     private string? _checksums;
+    private readonly bool _ownsHttp = httpClient is null;
+    private readonly string? _privateBase = Environment.GetEnvironmentVariable("AGENT_STUDIO_ARTIFACT_BASE_URL");
+    private readonly string _publicBase = Environment.GetEnvironmentVariable("AGENT_STUDIO_RELEASE_BASE_URL")
+                                          ?? DefaultReleaseBase;
 
     public string Version { get; } = SetupOptions.NormalizeVersion(version)
                                     ?? throw new ArgumentException("Release version is required.");
@@ -120,21 +125,31 @@ internal sealed class ReleaseArtifacts(
         var destination = Path.Combine(_temporaryRoot, name);
         if (File.Exists(destination))
             return destination;
-        var releaseBase = Environment.GetEnvironmentVariable("AGENT_STUDIO_RELEASE_BASE_URL")
-                          ?? DefaultReleaseBase;
+        var isPrivate = !string.IsNullOrEmpty(_privateBase);
+        var releaseBase = isPrivate ? PrivateArtifactBase(_privateBase!) : PublicArtifactBase(_publicBase);
         var url = $"{releaseBase.TrimEnd('/')}/v{Version}/{name}";
         Console.WriteLine($"  Downloading {name}");
+        _http ??= CreateHttpClient(isPrivate);
         using var response = await _http.GetAsync(
             url,
             HttpCompletionOption.ResponseHeadersRead,
             cancellationToken);
         if (response.StatusCode == HttpStatusCode.NotFound)
             throw new InvalidOperationException(
-                $"Release asset was not found: {url}");
+                $"Release asset was not found: {url}. Check release replication and availability.");
         response.EnsureSuccessStatusCode();
         await using var input = await response.Content.ReadAsStreamAsync(cancellationToken);
-        await using var output = File.Create(destination);
-        await input.CopyToAsync(output, cancellationToken);
+        var partial = destination + ".part";
+        try
+        {
+            await using (var output = File.Create(partial))
+                await input.CopyToAsync(output, cancellationToken);
+            File.Move(partial, destination);
+        }
+        finally
+        {
+            File.Delete(partial);
+        }
         return destination;
     }
 
@@ -180,15 +195,51 @@ internal sealed class ReleaseArtifacts(
     public ValueTask DisposeAsync()
     {
         if (_ownsHttp)
-            _http.Dispose();
+        {
+            _http?.Dispose();
+            _identity?.Dispose();
+        }
         if (Directory.Exists(_temporaryRoot))
             Directory.Delete(_temporaryRoot, recursive: true);
         return ValueTask.CompletedTask;
     }
 
-    private static HttpClient CreateHttpClient()
+    internal static string PrivateArtifactBase(string value)
     {
-        var client = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps
+            || uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0
+            || uri.IdnHost.TrimEnd('.') is "github.com" or "api.github.com" or "ghcr.io")
+            throw new InvalidOperationException("AGENT_STUDIO_ARTIFACT_BASE_URL must name an internal HTTPS artifact service.");
+        return uri.AbsoluteUri;
+    }
+
+    private static string PublicArtifactBase(string value)
+    {
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttps && !(uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback))
+            || uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0)
+            throw new InvalidOperationException("The public release base must be an anonymous HTTPS URL or a loopback test URL.");
+        return uri.AbsoluteUri;
+    }
+
+    private HttpClient CreateHttpClient(bool isPrivate)
+    {
+        if (isPrivate)
+        {
+            var certificate = Environment.GetEnvironmentVariable("AGENT_STUDIO_ARTIFACT_CLIENT_CERT");
+            var key = Environment.GetEnvironmentVariable("AGENT_STUDIO_ARTIFACT_CLIENT_KEY");
+            if (string.IsNullOrWhiteSpace(certificate) || string.IsNullOrWhiteSpace(key))
+                throw new InvalidOperationException("Configure the artifact service workload certificate and key.");
+            _identity = X509Certificate2.CreateFromPemFile(certificate, key);
+        }
+        var handler = new HttpClientHandler
+        {
+            AllowAutoRedirect = !isPrivate,
+            UseDefaultCredentials = false,
+        };
+        if (_identity is not null)
+            handler.ClientCertificates.Add(_identity);
+        var client = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(10) };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("agent-orchestrator-setup/1");
         return client;
     }

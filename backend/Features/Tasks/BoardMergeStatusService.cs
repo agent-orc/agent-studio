@@ -50,6 +50,8 @@ public sealed class BoardMergeStatusService
     internal static readonly TimeSpan FailureCacheTtl = TimeSpan.FromSeconds(1);
 
     private readonly GenerationSingleFlightCache<RepoReachability> _cache;
+    // A published TaskInfo is the immutable core input. Older publications can be collected.
+    private readonly DeliveryCardCache<MergeCardMemo> _cards = new(static card => new MergeCardMemo(card));
     private int _computationCount;
 
     public BoardMergeStatusService(
@@ -89,97 +91,92 @@ public sealed class BoardMergeStatusService
 
         using var _t = GitProcessTelemetry.BeginRequest("board/merge-status", _logger);
 
-        // Group the anchored cards by resolved repo root so the batched ancestor
-        // sets are computed ONCE per repository, not per card.
-        var byRepo = new Dictionary<RepoBranchKey, List<TaskInfo>>();
+        var roots = new Dictionary<string, string?>(FileSystemPathComparer.Instance);
+        var branches = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var byRepo = new Dictionary<RepoBranchKey, List<(TaskInfo Job, MergeCardMemo Memo)>>();
+        var multiRepositoryJobs = new List<TaskInfo>();
         foreach (var job in jobs)
         {
-            if (TaskIntegrationStatusService.AttributedCommits(job).Count == 0) continue;
-            var root = _git.ResolveRepoRootForWatchPath(job.WatchPath);
+            var memo = _cards.Get(job);
+            if (_integrationStatus is not null && memo.MultiRepository)
+                multiRepositoryJobs.Add(job);
+            if (memo.Commits.Count == 0) continue;
+            if (!roots.TryGetValue(job.WatchPath, out var root))
+                roots[job.WatchPath] = root = _git.ResolveRepoRootForWatchPath(job.WatchPath);
             if (string.IsNullOrWhiteSpace(root)) continue;
-            var key = new RepoBranchKey(root!, ConfiguredIntegrationBranch(job));
+            if (!branches.TryGetValue(job.ProjectName, out var branch))
+                branches[job.ProjectName] = branch = ConfiguredIntegrationBranch(job);
+            var key = new RepoBranchKey(root, branch);
             if (!byRepo.TryGetValue(key, out var list))
-            {
-                list = new List<TaskInfo>();
-                byRepo[key] = list;
-            }
-            list.Add(job);
+                byRepo[key] = list = [];
+            list.Add((job, memo));
         }
 
         var reaches = new ConcurrentDictionary<RepoBranchKey, RepoReachability>();
         Parallel.ForEach(
-            byRepo,
+            byRepo.Keys,
             new ParallelOptions { MaxDegreeOfParallelism = ReadOnlyGitConcurrencyLimiter.MaxConcurrency },
-            pair =>
-            {
-                reaches[pair.Key] = GetReachability(pair.Key);
-            });
+            key => reaches[key] = GetReachability(key));
 
         foreach (var (repoBranch, repoJobs) in byRepo)
         {
             var reach = reaches[repoBranch];
-
-            foreach (var job in repoJobs)
+            foreach (var (job, memo) in repoJobs)
             {
-                var commits = TaskIntegrationStatusService.AttributedCommits(job);
-                var anchor = commits[^1];
-                var branch = !string.IsNullOrWhiteSpace(job.Provenance?.Branch)
-                    ? job.Provenance!.Branch
-                    : WorktreeTaskLifecycle.BranchFor(job.Id);
-
-                var inIntegration = commits.All(sha =>
-                    TaskIntegrationStatusService.AncestorSetContains(reach.Integration, sha));
-                var inRelease = commits.All(sha =>
-                    TaskIntegrationStatusService.AncestorSetContains(reach.Release, sha));
-
-                result[job.TaskKey] = new TaskMergeSignal
+                var cached = Volatile.Read(ref memo.ReachSignal);
+                if (cached is null || !ReferenceEquals(cached.Reach, reach))
                 {
-                    Branch = branch,
-                    InIntegration = inIntegration,
-                    InRelease = inRelease,
-                    IntegrationBranch = reach.IntegrationBranch,
-                    ReleaseBranch = ReleaseBranch,
-                    IntegrationSha = inIntegration ? Short(anchor) : null,
-                    ReleaseSha = inRelease ? Short(anchor) : null,
-                };
+                    var anchor = memo.Commits[^1];
+                    var branch = !string.IsNullOrWhiteSpace(job.Provenance?.Branch)
+                        ? job.Provenance!.Branch : WorktreeTaskLifecycle.BranchFor(job.Id);
+                    var inIntegration = memo.Commits.All(sha =>
+                        TaskIntegrationStatusService.AncestorSetContains(reach.Integration, sha));
+                    var inRelease = memo.Commits.All(sha =>
+                        TaskIntegrationStatusService.AncestorSetContains(reach.Release, sha));
+                    cached = new(reach, new TaskMergeSignal
+                    {
+                        Branch = branch,
+                        InIntegration = inIntegration,
+                        InRelease = inRelease,
+                        IntegrationBranch = reach.IntegrationBranch,
+                        ReleaseBranch = ReleaseBranch,
+                        IntegrationSha = inIntegration ? Short(anchor) : null,
+                        ReleaseSha = inRelease ? Short(anchor) : null,
+                    });
+                    Volatile.Write(ref memo.ReachSignal, cached);
+                }
+                result[job.TaskKey] = cached.Signal;
             }
         }
 
-        // Multi-repository and direct-to-branch deliveries have no single task
-        // branch graph. Reuse the canonical repository projection and collapse
-        // every repository entry into the compact card signal.
-        if (_integrationStatus is not null)
+        // Multi-repository deliveries use the canonical repository projection.
+        if (_integrationStatus is not null && multiRepositoryJobs.Count > 0)
         {
-            var multiRepositoryJobs = jobs.Where(job =>
-                    TaskIntegrationStatusService.AttributedCommitRecords(job)
-                        .Select(commit => commit.Repository ?? string.Empty)
-                        .Distinct(StringComparer.OrdinalIgnoreCase)
-                        .Skip(1)
-                        .Any())
-                .ToList();
             var repositoryStatuses = _integrationStatus.BuildLookup(multiRepositoryJobs);
             foreach (var job in multiRepositoryJobs)
             {
-                if (!repositoryStatuses.TryGetValue(job.TaskKey, out var status)
-                    || status.Repositories.Count == 0)
+                if (!repositoryStatuses.TryGetValue(job.TaskKey, out var status) || status.Repositories.Count == 0)
                     continue;
-                var commits = TaskIntegrationStatusService.AttributedCommitRecords(job);
-                if (commits.Count == 0) continue;
-                var anchor = status.Repositories.SelectMany(repository => repository.Commits).Last().Sha;
-                var inIntegration = status.Repositories.All(repository => repository.OnIntegrationBranch);
-                var inRelease = status.Repositories.All(repository => repository.OnReleaseBranch);
-                result[job.TaskKey] = new TaskMergeSignal
+                var memo = _cards.Get(job);
+                var cached = Volatile.Read(ref memo.RepositorySignal);
+                if (cached is null || !ReferenceEquals(cached.Status, status))
                 {
-                    Branch = TaskIntegrationStatusService.DeliveryRefFor(job)
-                        ?? commits.LastOrDefault(commit => !string.IsNullOrWhiteSpace(commit.Branch))?.Branch
-                        ?? string.Empty,
-                    InIntegration = inIntegration,
-                    InRelease = inRelease,
-                    IntegrationBranch = status.IntegrationBranch,
-                    ReleaseBranch = ReleaseBranch,
-                    IntegrationSha = inIntegration ? Short(anchor) : null,
-                    ReleaseSha = inRelease ? Short(anchor) : null,
-                };
+                    var anchor = status.Repositories.SelectMany(repository => repository.Commits).Last().Sha;
+                    var inIntegration = status.Repositories.All(repository => repository.OnIntegrationBranch);
+                    var inRelease = status.Repositories.All(repository => repository.OnReleaseBranch);
+                    cached = new(status, new TaskMergeSignal
+                    {
+                        Branch = TaskIntegrationStatusService.DeliveryRefFor(job) ?? memo.AttributedBranch ?? string.Empty,
+                        InIntegration = inIntegration,
+                        InRelease = inRelease,
+                        IntegrationBranch = status.IntegrationBranch,
+                        ReleaseBranch = ReleaseBranch,
+                        IntegrationSha = inIntegration ? Short(anchor) : null,
+                        ReleaseSha = inRelease ? Short(anchor) : null,
+                    });
+                    Volatile.Write(ref memo.RepositorySignal, cached);
+                }
+                result[job.TaskKey] = cached.Signal;
             }
         }
 
@@ -288,6 +285,27 @@ public sealed class BoardMergeStatusService
     internal int ComputationCount => Volatile.Read(ref _computationCount);
 
     private static string Short(string sha) => sha.Length > 7 ? sha[..7] : sha;
+
+    private sealed class MergeCardMemo
+    {
+        public readonly IReadOnlyList<string> Commits;
+        public readonly bool MultiRepository;
+        public readonly string? AttributedBranch;
+        public MergeReachSignal? ReachSignal;
+        public MergeRepositorySignal? RepositorySignal;
+
+        public MergeCardMemo(TaskInfo card)
+        {
+            Commits = TaskIntegrationStatusService.AttributedCommits(card);
+            var records = TaskIntegrationStatusService.AttributedCommitRecords(card);
+            MultiRepository = records.Select(commit => commit.Repository ?? string.Empty)
+                .Distinct(StringComparer.OrdinalIgnoreCase).Skip(1).Any();
+            AttributedBranch = records.LastOrDefault(commit => !string.IsNullOrWhiteSpace(commit.Branch))?.Branch;
+        }
+    }
+
+    private sealed record MergeReachSignal(RepoReachability Reach, TaskMergeSignal Signal);
+    private sealed record MergeRepositorySignal(TaskIntegrationStatus Status, TaskMergeSignal Signal);
 
     private sealed record RepoReachability(
         string IntegrationBranch,

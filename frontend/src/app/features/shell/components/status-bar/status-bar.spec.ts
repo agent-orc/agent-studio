@@ -217,7 +217,7 @@ describe('StatusBarComponent quota fallback entry', () => {
 // AGT-3589 (walkthrough F14): the footer read "review idle" while Post
 // Processing held ten cards, because it counted the auto-review queue.
 describe('StatusBarComponent review entry', () => {
-  it('counts the Post Processing cards that wait for review', async () => {
+  it('counts the Auto review cards that wait for review', async () => {
     await TestBed.configureTestingModule({
       imports: [StatusBarComponent],
       providers: [
@@ -243,7 +243,7 @@ describe('StatusBarComponent review entry', () => {
     expect(review.textContent).not.toContain('review idle');
     expect(fixture.componentInstance.reviewAttention()).toBe(true);
     expect(fixture.componentInstance.reviewTooltip()).toContain(
-      'Post Processing holds 10 cards: 10 waiting for review, 0 under review.');
+      'Auto review holds 10 cards: 10 waiting for review, 0 under review.');
   });
 
   it('keeps integration waits outside review attention', async () => {
@@ -267,7 +267,7 @@ describe('StatusBarComponent review entry', () => {
     expect(fixture.componentInstance.reviewTooltip()).toContain('3 waiting for integration');
   });
 
-  it('stays idle when Post Processing is empty', async () => {
+  it('stays idle when Auto review is empty', async () => {
     await TestBed.configureTestingModule({
       imports: [StatusBarComponent],
       providers: [
@@ -310,9 +310,10 @@ describe('StatusBarComponent usage chip name (AGT-3835)', () => {
     fixture.detectChanges();
 
     const chip = (fixture.nativeElement as HTMLElement).querySelector<HTMLAnchorElement>('[data-testid="footer-usage-claude"]')!;
-    const visible = chip.textContent!.replace(/\s+/g, ' ').trim();
-    expect(visible).toBe('Claude Weekly (Sonnet) 60% resets Friday 14:00 UTC WK 7% reset unknown Session 24% reset unknown');
-    expect(chip.getAttribute('aria-label')!.startsWith(`${visible}, Claude, weekly 7 percent used`)).toBe(true);
+    const detail = chip.querySelector('.statusbar__account-detail')!.textContent!.replace(/\s+/g, ' ').trim();
+    expect(chip.querySelector('.statusbar__weekly-value')!.textContent).toBe('7%');
+    expect(detail).toBe('Weekly (Sonnet) 60% resets Friday 14:00 UTC WK 7% reset unknown Session 24% reset unknown');
+    expect(chip.getAttribute('aria-label')!.startsWith(`Claude ${detail}, Claude, weekly 7 percent used`)).toBe(true);
     const [sonnet, weekly, session] = cli.windows;
     snapshot.set({ ...snapshot(), clis: [
       { ...cli, windows: [sonnet, { ...weekly, resetAtUtc: new Date(Date.now() + 23 * 3_600_000).toISOString() }, session] },
@@ -326,5 +327,52 @@ describe('StatusBarComponent usage chip name (AGT-3835)', () => {
     expect(entries[1].textContent).toContain('Weekly (Sonnet) 60% resets Friday 14:00 UTC');
     expect(entries[1].textContent).toContain('Probe failed');
     expect(entries[1].textContent).toContain('old');
+  });
+});
+
+describe('StatusBarComponent expired subscriptions', () => {
+  it('sets aside only subscriptions with readings older than seven days and elapsed resets', async () => {
+    const now = Date.now();
+    const day = 86_400_000;
+    const date = (days: number) => new Date(now + days * day).toISOString();
+    const subscription = (key: string, fetchedAt: string | null, resets: (string | null)[], usedPct: number): UsageCli => ({
+      cliId: 'claude', subscriptionKey: key, primary: false, plan: null, source: null,
+      fetchedAt, ttlSeconds: 600, suspicious: false, suspiciousReason: null, probeFailedAt: date(0),
+      limited: false, limitedReason: null, availability: { status: 'complete', observedAt: fetchedAt, ttlSeconds: 600 },
+      windows: resets.map((resetAtUtc, id) => ({
+        id: String(id), label: 'Weekly', usedPct, resetAtUtc, resetLabel: null, suspiciousReason: null,
+      })),
+    });
+    const snapshot = signal({ runs: [], cost: null, clis: [
+      subscription('expired', date(-8), [date(-3), date(-1)], 99),
+      subscription('recent', date(-6), [date(-1)], 90),
+      subscription('next-reset', date(-8), [date(-1), date(1)], 75),
+      subscription('unknown-reset', date(-8), [null], 30),
+      subscription('unknown-age', null, [date(-1)], 98),
+    ] });
+    await TestBed.configureTestingModule({
+      imports: [StatusBarComponent],
+      providers: [
+        provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
+        { provide: UsageCockpitService, useValue: { snapshot, readFailed: signal(false), connect: () => undefined } },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(StatusBarComponent);
+    fixture.detectChanges();
+
+    const component = fixture.componentInstance;
+    expect(component.staleUsageClis().map(cli => cli.subscriptionKey)).toEqual(['expired']);
+    expect(component.visibleUsageClis().map(cli => cli.subscriptionKey))
+      .toEqual(['recent', 'next-reset', 'unknown-reset', 'unknown-age']);
+    expect(component.lowestRemaining()).toBe(25);
+
+    // A provider can return again under the same subscription identity.
+    snapshot.update(value => ({ ...value, clis: [
+      subscription('expired', date(0), [date(7)], 80),
+      ...value.clis.slice(1),
+    ] }));
+    fixture.detectChanges();
+    expect(component.staleUsageClis()).toEqual([]);
+    expect(component.lowestRemaining()).toBe(20);
   });
 });

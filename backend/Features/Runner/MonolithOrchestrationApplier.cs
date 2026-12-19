@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Text.Json;
 using System.Collections.Concurrent;
 using AgentStudio.OrchestrationDecisions;
@@ -84,11 +85,12 @@ public sealed class MonolithOrchestrationApplier(
         var decision = plan.Deserialize<AgentStudio.TaskServer.Contracts.BatchGate.BatchPlanDecision>(Json)
             ?? throw new InvalidDataException("The engine batch plan is empty.");
         // An older engine names no considered cards; the occurrence carries the snapshot it planned on.
-        if (decision.Considered is null
-            && JsonSerializer.Deserialize<BatchPlanOccurrencePayload>(occurrence.Run.PayloadJson, Json)
-                is { Facts.Snapshot.Waiting: { } waiting })
+        var payload = JsonSerializer.Deserialize<BatchPlanOccurrencePayload>(occurrence.Run.PayloadJson, Json);
+        if (decision.Considered is null && payload is { Facts.Snapshot.Waiting: { } waiting })
             decision = decision with { Considered = waiting.Select(card => card.TaskKey).ToArray() };
         batches.AcceptEngineBatchPlan(occurrence.Run.RunId, occurrence.Run.TaskId, decision);
+        services.GetService<BatchGateAdvisorService>()?.RecordDecision(payload?.Advisor?.DecisionId, decision,
+            "orchestrator-engine");
     }
 
     private async Task ApplyTransitionAsync(MonolithOrchestrationOccurrence occurrence,
@@ -111,6 +113,14 @@ public sealed class MonolithOrchestrationApplier(
                 candidate.ProjectName == occurrence.Run.ProjectId
                 && (candidate.Id == occurrence.Run.TaskId || candidate.TaskKey == occurrence.Run.TaskId));
         if (task is null) throw new OrchestrationSourceStateMismatchException(null);
+        // An older occurrence can already name Backlog as its source lane.
+        // Re-check the actual lane before applying any coding decision effects.
+        if (occurrence.Profile == "CodingCompletion"
+            && MonolithTransitionAdapter.AbandonsCodingCompletion(task.State))
+        {
+            authority.AbandonSettledCodingCompletion(occurrence.AuthorityAttemptId);
+            throw new OrchestrationSourceStateMismatchException(task.State, "coding-completion-abandoned");
+        }
         var deliverySettlement = RemoteDeliverySettlementStore.Read(task.FolderPath);
         if (!RemoteDeliverySettlementStore.MatchesAttempt(deliverySettlement, occurrence.AuthorityAttemptId))
             deliverySettlement = null;
@@ -127,6 +137,8 @@ public sealed class MonolithOrchestrationApplier(
             decision = transition.Deserialize<TransitionDecision>(Json);
         var target = MonolithTransitionAdapter.TransitionDecisionPolicyTargetLane(decision?.Action,
             TargetFromPayload(occurrence.Run.PayloadJson), completion.Action);
+        if (target is not null)
+            target = RemoteDeliveryParkReason.ReviewLane(deliverySettlement?.IntegrationOutcome, target);
         var key = $"engine-decision:{occurrence.Run.RunId}:{completion.IdempotencyKey}";
         var priorEngineMove = target is not null && task.State == target
             && timeline.ReadAll(task.FolderPath).Any(entry => entry.Kind == TimelineEventKinds.LaneChanged
@@ -257,28 +269,32 @@ public sealed class MonolithOrchestrationApplier(
                 project.IntegrationStrategy, PipelineTypes.Resolve(task),
                 subject?.CompletedAtUtc ?? new DateTimeOffset(review.TerminalAt ?? occurrence.Run.CreatedAt),
                 review.AttemptId, review.Subject.ExpectedResultSha);
-            var journal = RemoteDeliverySettlementStore.Read(task.FolderPath);
-            if (journal?.ReviewAttemptId != review.AttemptId)
-            {
-                deliverySettlement = RemoteDeliverySettlementStore.TryWrite(task.FolderPath, journal,
-                    new RemoteDeliverySettlementRecord
-                    {
-                        TaskKey = review.TaskKey,
-                        ReviewAttemptId = review.AttemptId,
-                        JournalRequired = true,
-                        Outcome = review.Outcome?.ToString() ?? "Pass",
-                        ShouldIntegrate = true,
-                        BuildTestGate = "Passed",
-                        GateReason = decision.Reason,
-                        IntegrationBranch = request.IntegrationBranch,
-                        IntegrationStrategy = request.IntegrationStrategy,
-                        PipelineType = request.PipelineType,
-                        DeliveredAtUtc = request.DeliveredAtUtc,
-                        Stage = RemoteDeliverySettlementStage.IntegrationPending,
-                        RecordedAtUtc = DateTimeOffset.UtcNow,
-                    });
-            }
-            else deliverySettlement = journal;
+            var recorded = RemoteDeliverySettlementStore.Read(task.FolderPath);
+            var current = RemoteDeliverySettlementStore.MatchesAttempt(recorded, review.AttemptId) ? recorded : null;
+            var journal = RemoteReviewSettlementPolicy.ReadAcceptedEntry(task.FolderPath, review);
+            var measurement = journal is null ? null : MonolithTransitionAdapter.RemoteDeliveryIntegration(
+                V1ReviewPlaneEndpoints.HasSettledResultEnvelope(authority.GetRun(review.SourceRunAttemptId)),
+                review.Outcome?.ToString(), review.Subject.Plan, journal.Report.Verdicts);
+            var prepared = current
+                ?? RemoteReviewSettlementPolicy.AcceptedDelivery(journal, review)
+                ?? new RemoteDeliverySettlementRecord
+                {
+                    TaskKey = review.TaskKey,
+                    ReviewAttemptId = review.AttemptId,
+                    JournalRequired = true,
+                    Outcome = review.Outcome?.ToString() ?? "Pass",
+                    BuildTestGate = measurement?.BuildTestGate.ToString() ?? "Passed",
+                    GateReason = decision.Reason,
+                    IntegrationBranch = request.IntegrationBranch,
+                    IntegrationStrategy = request.IntegrationStrategy,
+                    PipelineType = request.PipelineType,
+                    DeliveredAtUtc = request.DeliveredAtUtc,
+                    Stage = RemoteDeliverySettlementStage.IntegrationPending,
+                    RecordedAtUtc = DateTimeOffset.UtcNow,
+                };
+            // A prepared journal entry is not the revisioned sidecar used by integration.
+            deliverySettlement = current is { ShouldIntegrate: true } ? current
+                : RemoteDeliverySettlementStore.TryWrite(task.FolderPath, recorded, prepared with { ShouldIntegrate = true });
             var settlement = deliverySettlement;
             if (!RemoteDeliverySettlementStore.MatchesAttempt(settlement, review.AttemptId))
                 throw new OrchestrationApplicationRefusedException("The delivery settlement changed during engine application.");
@@ -297,6 +313,9 @@ public sealed class MonolithOrchestrationApplier(
             }
             else if (settlement?.Stage < RemoteDeliverySettlementStage.IntegrationSettled)
             {
+                if (journal is not null && measurement is not null)
+                    V1ReviewPlaneEndpoints.WriteReviewVerification(task, review, journal.Report,
+                        measurement.BuildTestGate, journal.ReceivedAtUtc);
                 // A retry the stranding watchdog reopened must not get the
                 // failed result of the same delivery back from the replay cache.
                 request = AutoReviewDeliveryResumeService.BuildIntegrationRequest(task, settlement, review,
@@ -312,6 +331,7 @@ public sealed class MonolithOrchestrationApplier(
                     settlement, result.Outcome.ToString(), RemoteDeliveryParkReason.For(result));
                 if (deliverySettlement is null)
                     throw new OrchestrationApplicationRefusedException("The delivery settlement changed during integration.");
+                target = RemoteDeliveryParkReason.ReviewLane(deliverySettlement.IntegrationOutcome, target);
                 var reviewInputs = services.GetRequiredService<ReviewInputDecisionGateway>();
                 if (reviewInputs.EngineDecides
                     && result.AutomaticRecoveryBudgetUsed is { } used
@@ -364,6 +384,13 @@ public sealed class MonolithOrchestrationApplier(
             if (baseRecord is not null && !ContinuationBaseStore.Save(task.FolderPath, baseRecord))
                 throw new IOException("The reviewed continuation base could not be saved.");
         }
+        var diagnosisRound = decision?.Action == TransitionAction.FindingRound
+            && occurrence.Profile == "ReviewReport"
+            && JsonSerializer.Deserialize<StagePayload>(occurrence.Run.PayloadJson, Json)
+                ?.DiagnosisRepeat is { TaskState: TaskStates.Ready };
+        if (diagnosisRound && task.State == occurrence.ExpectedSourceState)
+            RemoteReviewContinuationProjection.WriteRoundPrompt(task.FolderPath, occurrence.AuthorityAttemptId,
+                decision!.Reason, isPlanMerge: false);
         var structuredFindingRound = decision?.Action == TransitionAction.FindingRound
             && decision.Findings.Any(finding => ReviewFindingIdentity.IsId(finding.FindingId));
         if (structuredFindingRound && task.State == occurrence.ExpectedSourceState)
@@ -402,13 +429,15 @@ public sealed class MonolithOrchestrationApplier(
                 : null;
             var move = await transitions.MoveAsync(task.Id, target, task.WatchPath, ct,
                 cause: "engine-decision",
-                reason: batchParkCategory is not null ? gateReason
+                reason: deliverySettlement?.IntegrationOutcome == nameof(MergeIntoIntegrationOutcome.RuntimeCatalogTimedOut)
+                    ? deliverySettlement.IntegrationDetail
+                    : batchParkCategory is not null ? gateReason
                     : decision?.Reason ?? "Engine stage completed.",
                 authorityWrite: new AttemptWriteReference(occurrence.AuthorityAttemptId,
                     occurrence.AuthorityFence, occurrence.AuthorityEpoch, key),
                 suppressProductExecution: true,
                 expectedSourceState: occurrence.ExpectedSourceState,
-                transitionCause: batchParkCategory is not null ? LaneChangeCauses.Escalated
+                transitionCause: target == TaskStates.Escalated ? LaneChangeCauses.Escalated
                     : decision?.Action is TransitionAction.FindingRound or TransitionAction.ConcernRound
                         ? LaneChangeCauses.QualityLoop : LaneChangeCauses.Delivered,
                 transitionDetail: batchParkCategory ?? decision?.Action.ToString() ?? completion.Action.ToString(),
@@ -496,7 +525,7 @@ public sealed class MonolithOrchestrationApplier(
             }
         }
 
-        if (!structuredFindingRound && decision?.Action is
+        if (!diagnosisRound && !structuredFindingRound && decision?.Action is
             (TransitionAction.FindingRound or TransitionAction.ConcernRound or TransitionAction.ReturnToReady))
         {
             var marker = $"<!-- engine-decision:{occurrence.Run.RunId} -->";
@@ -724,7 +753,7 @@ public sealed class MonolithOrchestrationApplier(
                 {
                     AttemptEpoch = OperatorReviewRequeueService.ReadEpoch(moved.FolderPath),
                     FailureKind = $"operator-sweep:{payload.Sweep}",
-                });
+                }, services.GetService<StudioDecisionStore>());
             if (!timeline.ReadAll(moved.FolderPath).Any(entry => entry.Kind == TimelineEventKinds.OperatorSweepRoundStarted
                 && entry.Details?.GetValueOrDefault(OperatorSweepTriggers.ReceiptSubjectKey) == trigger.SubjectKey
                 && entry.Details?.GetValueOrDefault(OperatorSweepTriggers.ReceiptSweepKey) == payload.Sweep))
@@ -865,6 +894,7 @@ public sealed class MonolithOrchestrationApplier(
                     Topic = topic,
                     JobId = task.Id,
                     Summary = receipt.Reasoning ?? "The engine observed the bounded review state.",
+                    DecisionId = receipt.DecisionId,
                     Reasoning = receipt.Uncertainty,
                 });
             EngineDecisionWaitMarker.Clear(task.FolderPath, occurrence.Run.RunId);
@@ -902,14 +932,19 @@ public sealed class MonolithOrchestrationApplier(
         if (task is null) return;
         var topic = "ai-operator:" + occurrence.Run.RunId;
         if (operatorLog.Read(task.WatchPath).Any(entry => entry.Topic == topic)) return;
+        var at = DateTime.UtcNow;
+        var facts = StudioDecisionSource.Capture("typed-fact", decision.SubjectKey, occurrence.Run.PayloadJson);
+        var decider = new StudioDecisionDecider("engine", decision.Decider, decision.Effect, at)
+            .WithSources([facts], [new(facts.Ref, DecisionCitationV1.Decisive, decision.ReasonCode)]);
         operatorLog.Append(task.WatchPath, new OrchestratorLogEntry
         {
             Kind = OrchestratorLogKinds.Decision,
             Topic = topic,
+            Ts = at,
             JobId = task.Id,
             Summary = $"{summary}: {decision.Decider} {decision.Effect} on {task.Key ?? task.Id} ({decision.Autonomy}).",
             Reasoning = decision.Detail,
-        });
+        }, null, decider);
     }
 
     private static string? TargetFromPayload(string payloadJson)

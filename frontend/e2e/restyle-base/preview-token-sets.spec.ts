@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { contrastRatio } from '../helpers/contrast';
 import { readinessItem } from '../../src/app/features/acceptance-readiness/testing/acceptance-readiness.fixtures';
 import { securityPostureFixture } from '../../src/app/features/project-detail/testing/security-posture-fixtures';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 // The production shell loads its settings and board chunks on demand.
 const expect = playwrightExpect.configure({ timeout: 45_000 });
@@ -37,6 +38,7 @@ async function installFixture(page: Page, synthesis = false) {
     v: 1, tabs: [{ kind: 'board', projectName: '__all__' }, { kind: 'workspace-settings' }], activeKey: 'board:__all__',
   })), synthesis);
   await page.route('**/api/**', route => json(route, []));
+  await stubMockedStudioSession(page);
   // The static prebuilt proxy does not forward the application's build-health probe.
   await page.route('**/healthz', route => route.fulfill({ contentType: 'text/plain', body: 'ok' }));
   await page.route('**/update/status', route => json(route, { phase: 'idle', isRunning: false, behindBy: 0 }));
@@ -63,6 +65,7 @@ async function installFixture(page: Page, synthesis = false) {
   await page.route('**/api/auth/iam/operator-catalogue', route => json(route, {
     operations: [], defaultGrantDays: 1, maxGrantDays: 7, defaultRatePerHour: 1, maxRatePerHour: 10,
   }));
+  await page.route('**/api/auth/iam/operator-confirmation-levels', route => json(route, []));
   await page.route('**/api/auth/iam/operator-kill-switch', route => json(route, {
     kills: [], drills: [], nextDrillAt: null, drillIntervalHours: 24, operationsServerConfigured: false, outOfBandRequestPending: false,
   }));
@@ -373,8 +376,8 @@ for (const width of [1440, 390]) {
       await expect(html).toHaveAttribute('data-studio-token-set', `preview-4.${theme}`);
       await page.goto('/?fixture=welcome', { waitUntil: 'domcontentloaded' });
       await expect(page.getByTestId('studio-welcome-content')).toBeVisible();
-      await expectLayout(page.locator('.studio').first(), ':scope > .studio-titlebar, :scope > .studio-body, :scope > .studio-statusbar');
-      await expectLayout(page.getByTestId('cockpit-header-nav-row'), ':scope > *');
+      await expectLayout(page.locator('.studio').first(), ':scope > .studio__nav, :scope > .studio-main, :scope > .studio-statusbar');
+      await expectLayout(page.getByTestId('studio-titlebar'), ':scope > *');
       await shot('shell');
 
       await page.goto('/#/board');
@@ -423,9 +426,10 @@ test('project board loads the synthesis filter and dossier views on demand', asy
     fleet: { ...capacity, project: null }, projects: [{ ...capacity, project: PROJECT }],
   }));
   await page.goto('/?tokenSet=preview-4#/projects/card-flow-fixture/board');
-  await page.getByTestId('studio-ab-filters').click({ timeout: 45_000 });
+  await page.getByTestId('studio-board-filters-toggle').click({ timeout: 45_000 });
   await expect(page.getByTestId('kanban-filter-sidesheet-search')).toBeVisible();
-  await page.getByTestId('studio-ab-explorer').click();
+  await page.getByTestId('studio-board-filters-toggle').click();
+  await expect(page.getByTestId('studio-board-filters')).toHaveCount(0);
   const toggle = page.getByTestId('studio-board-dossier-toggle');
   await toggle.click();
   await expect(page.getByTestId('dossier-group-board')).toBeVisible();

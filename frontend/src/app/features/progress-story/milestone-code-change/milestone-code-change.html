@@ -1,0 +1,31 @@
+<dl class="code-facts" data-testid="milestone-code-facts">
+  <div class="code-fact"><dt>Views changed</dt><dd data-testid="milestone-views-changed">{{ viewsChanged() }}</dd></div>
+  <div class="code-fact"><dt>Files</dt><dd data-testid="milestone-files">{{ count(code().filesChanged) }}</dd></div>
+  <div class="code-fact">
+    <dt>Lines</dt>
+    <dd data-testid="milestone-lines">
+      <span class="code-added">+{{ count(code().linesAdded) }}</span><span class="code-muted"> / </span><span class="code-removed">−{{ count(code().linesRemoved) }}</span>
+    </dd>
+  </div>
+  <div class="code-fact">
+    <dt>Test lines</dt>
+    <dd data-testid="milestone-test-lines">
+      <span class="code-added">+{{ count(code().testLinesAdded) }}</span><span class="code-muted"> / </span><span class="code-removed">−{{ count(code().testLinesRemoved) }}</span>
+      <span class="code-muted"> in {{ count(code().testFilesChanged) }} {{ code().testFilesChanged === 1 ? 'file' : 'files' }}</span>
+    </dd>
+  </div>
+</dl>
+@if (code().state !== 'compared') {
+  <p class="code-note" data-testid="milestone-code-note">{{ code().note || 'No code comparison.' }}</p>
+} @else if (code().topFiles.length > 0) {
+  <ol class="code-files" aria-label="Top files" data-testid="milestone-top-files">
+    @for (file of code().topFiles; track file.path) {
+      <li class="code-file" data-testid="milestone-top-file">
+        <span class="code-file__path" [title]="file.path">{{ file.path }}</span>
+        <span class="code-file__lines">
+          <span class="code-added">+{{ count(file.linesAdded) }}</span><span class="code-muted"> / </span><span class="code-removed">−{{ count(file.linesRemoved) }}</span>
+        </span>
+      </li>
+    }
+  </ol>
+}

@@ -1,4 +1,3 @@
-using AgentStudio.Docs;
 using AgentStudio.Pipeline;
 using AgentStudio.Runner;
 using AgentStudio.Shared;
@@ -30,7 +29,7 @@ public sealed class PromptRuleBlockTests : IDisposable
         Assert.Equal(IntakeRunner.MaxOptionalEnrichmentBlocks, result.Report.Policy.OptionalBlockLimit);
         Assert.Equal(IntakeRunner.MaxEnrichmentEstimatedTokens, result.Report.Policy.TokenBudget);
         Assert.Equal(PromptRuleCatalogue.CharacterLimit, result.Report.Policy.RuleCharacterLimit);
-        Assert.Equal(3, result.Report.RuleBlocks.Count);
+        Assert.Equal(4, result.Report.RuleBlocks.Count);
         Assert.All(result.Report.RuleBlocks, receipt =>
         {
             Assert.Equal("1.0.0", receipt.Version);

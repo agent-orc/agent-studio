@@ -1,3 +1,4 @@
+import { GraphPreviewDirective } from '../../features/focus-graph/references/graph-preview/graph-preview';
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
 import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
@@ -17,7 +18,7 @@ import type { DossierReference } from '../../services/dossier-reference.util';
 @Component({
   selector: 'app-dossier-reference-chip',
   standalone: true,
-  imports: [NgTemplateOutlet, AppTooltipDirective, StudioIconComponent, StatusIndicatorComponent],
+  imports: [NgTemplateOutlet, AppTooltipDirective, GraphPreviewDirective, StudioIconComponent, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './dossier-reference-chip.html',
   styleUrl: './dossier-reference-chip.scss',
@@ -42,13 +43,11 @@ export class DossierReferenceChipComponent {
   readonly ariaLabel = computed(() =>
     `Open Dossier ${this.label()}: ${this.reference().title}`);
   readonly sourceLabel = computed(() => `Open source ${this.reference().entryPath}`);
-  readonly tooltipLabel = computed(() => [
-    `Dossier: ${this.label()}`,
-    `Title: ${this.reference().title}`,
-    `Status: ${this.statusLabel()}`,
-    `Project: ${this.reference().projectName}`,
-    `Source: ${this.reference().entryPath}`,
-  ].join('\n'));
+  readonly preview = computed(() => ({
+    project: this.reference().projectName,
+    focus: `document:${this.reference().id}`,
+    title: this.reference().title,
+  }));
 
   open(event: MouseEvent): void {
     event.preventDefault();

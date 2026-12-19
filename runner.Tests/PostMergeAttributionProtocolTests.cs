@@ -254,6 +254,45 @@ public sealed class PostMergeAttributionProtocolTests : IDisposable
         return new(checkout, green, merges);
     }
 
+    /// <summary>
+    /// AGT-4234: a due window does not start beside a coding host whose slots
+    /// are busy beyond the post-merge share, and its waiting reason says so.
+    /// Before, 6 of 8 busy slots and a light load let the suite start.
+    /// </summary>
+    [Fact]
+    public async Task DueWindowWaitsWhileCodingSlotsAreBusyBeyondThePostMergeShare()
+    {
+        var fixture = await Fixture("fail");
+        var receipts = new List<PostMergeRunRecord>();
+        var observations = new List<PostMergeWindowObservation>();
+        using var http = new HttpClient(new Handler(async request =>
+        {
+            if (request.Method == HttpMethod.Get)
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(PostMergeProjectState.Empty("demo") with
+                        { LastGreenSha = fixture.Green, LastWindowTipSha = fixture.Green }),
+                };
+            if (request.RequestUri!.AbsolutePath.EndsWith("/runs", StringComparison.Ordinal))
+                receipts.Add((await request.Content!.ReadFromJsonAsync<PostMergeRunRecord>())!);
+            if (request.RequestUri!.AbsolutePath.EndsWith("/window", StringComparison.Ordinal))
+                observations.Add((await request.Content!.ReadFromJsonAsync<PostMergeWindowObservation>())!);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        })) { BaseAddress = new Uri("http://test/") };
+        var options = new PostMergeRunOptions("demo", fixture.Checkout, "http://test/", "develop", "origin", "unused",
+            "window", 1, TimeSpan.Zero, 8, [], false);
+        var output = new StringWriter();
+
+        var exit = await new PostMergeRunCommand(options, output, new FixedClock(), http, () => new(0.4, 6))
+            .ExecuteAsync(CancellationToken.None);
+
+        const string reason = "coding slots 6/8 in use, above the post-merge share of 50%";
+        Assert.Equal(0, exit);
+        Assert.Empty(receipts);
+        Assert.Contains("post-merge waiting: " + reason, output.ToString());
+        Assert.Equal(reason, Assert.Single(observations).AdmissionReason);
+    }
+
     private static async Task<(int Exit, PostMergeRunRecord Terminal, string Output)> Run(FixtureRepository fixture)
     {
         var receipts = new List<PostMergeRunRecord>();

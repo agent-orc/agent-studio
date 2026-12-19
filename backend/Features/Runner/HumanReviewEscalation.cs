@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using Microsoft.Extensions.Configuration;
 
 namespace AgentStudio.Runner;
@@ -23,6 +24,11 @@ public static class HumanReviewEscalationCategories
     /// execution environment after the durable per-task retry budget.</summary>
     public const string RemoteClaimEnvironment = "remote-claim-environment";
     public const string RunnerEnvironmentBroken = "runner-environment-broken";
+
+    /// <summary>The card's own branch carries an invalid project definition
+    /// and no valid integration target definition could stand in (AGT-4822).
+    /// A delivery defect of the card, not a runner environment fault.</summary>
+    public const string CardDefinitionInvalid = AgentStudio.TaskServer.Contracts.ProjectDefinitionIssueText.CardDefinitionInvalid;
 
     /// <summary>The agent explicitly reported that it could not proceed.</summary>
     public const string AgentBlocked = "agent-blocked";
@@ -209,8 +215,9 @@ public sealed class HumanReviewEscalation
     private readonly ILogger _logger;
     private readonly TaskScannerService? _scanner;
     private readonly WorkspaceArtifactCommitService? _workspaceArtifactCommits;
-    private readonly AgentStudio.Pipeline.PostMergeRunStore? _postMergeRuns;
+    private readonly AgentStudio.Integration.PostMergeRunStore? _postMergeRuns;
     private readonly AgentStudio.Registry.ProjectRegistry? _projects;
+    private readonly StudioDecisionStore? _decisions;
 
     /// <summary>DI ctor: the workspace root is the same <c>TaskRepository</c> the
     /// verdict-read side (<c>TaskEndpointHelpers.BuildOrchestratorVerdictLookup</c>)
@@ -222,10 +229,10 @@ public sealed class HumanReviewEscalation
         ILogger<HumanReviewEscalation> logger,
         TaskScannerService? scanner = null,
         WorkspaceArtifactCommitService? workspaceArtifactCommits = null,
-        AgentStudio.Pipeline.PostMergeRunStore? postMergeRuns = null,
-        AgentStudio.Registry.ProjectRegistry? projects = null)
+        AgentStudio.Integration.PostMergeRunStore? postMergeRuns = null,
+        AgentStudio.Registry.ProjectRegistry? projects = null, StudioDecisionStore? decisions = null)
         : this(states, transitions, configuration["TaskRepository"], logger, scanner,
-            workspaceArtifactCommits, postMergeRuns, projects)
+            workspaceArtifactCommits, postMergeRuns, projects, decisions)
     {
     }
 
@@ -238,8 +245,8 @@ public sealed class HumanReviewEscalation
         ILogger logger,
         TaskScannerService? scanner = null,
         WorkspaceArtifactCommitService? workspaceArtifactCommits = null,
-        AgentStudio.Pipeline.PostMergeRunStore? postMergeRuns = null,
-        AgentStudio.Registry.ProjectRegistry? projects = null)
+        AgentStudio.Integration.PostMergeRunStore? postMergeRuns = null,
+        AgentStudio.Registry.ProjectRegistry? projects = null, StudioDecisionStore? decisions = null)
     {
         _transitions = transitions;
         _workspaceRoot = workspaceRoot;
@@ -248,6 +255,7 @@ public sealed class HumanReviewEscalation
         _workspaceArtifactCommits = workspaceArtifactCommits;
         _postMergeRuns = postMergeRuns;
         _projects = projects;
+        _decisions = decisions;
     }
 
     /// <summary>
@@ -374,7 +382,7 @@ public sealed class HumanReviewEscalation
     /// <summary>
     /// Records that a repair card's own run path escalated it. Evidence only:
     /// since RT-1 (AGT-3988) the record no longer switches the project to
-    /// pre-merge, and <see cref="AgentStudio.Pipeline.PostMergeModeService"/> ignores it.
+    /// pre-merge, and <see cref="AgentStudio.Integration.PostMergeModeService"/> ignores it.
     /// </summary>
     private void RecordPostMergeAttributionEscalation(string project, string jobId, string category)
     {
@@ -455,7 +463,7 @@ public sealed class HumanReviewEscalation
             {
                 AttemptEpoch = OperatorReviewRequeueService.ReadEpoch(folderPath),
                 FailureKind = parkKey,
-            });
+            }, _decisions);
         }
         catch (Exception ex)
         {
@@ -492,7 +500,7 @@ public sealed class HumanReviewEscalation
                     FollowUp: string.Empty)
                 {
                     AttemptEpoch = OperatorReviewRequeueService.ReadEpoch(folderPath),
-                });
+                }, _decisions);
             }
             catch (Exception ex)
             {
@@ -682,7 +690,7 @@ public sealed class HumanReviewEscalation
     {
         try
         {
-            return AgentStudio.Tasks.TaskPaths.ResultArtifacts(folderPath).Any();
+            return AgentStudio.Shared.TaskPaths.ResultArtifacts(folderPath).Any();
         }
         catch (Exception __ex)
         {

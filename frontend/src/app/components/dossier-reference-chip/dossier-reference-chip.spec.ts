@@ -2,7 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { describe, expect, it, vi } from 'vitest';
 import { DossierReferenceNavigationService } from '../../services/dossier-reference-navigation.service';
 import type { DossierReference } from '../../services/dossier-reference.util';
-import { dossierStatusTone } from '../../models/dossier-presentation';
+import { documentColumn, dossierStatusTone } from '../../models/dossier-presentation';
 import { DossierReferenceChipComponent } from './dossier-reference-chip';
 
 const reference: DossierReference = {
@@ -10,6 +10,8 @@ const reference: DossierReference = {
   key: 'AGT-W54',
   title: 'Decision cards',
   status: 'decision-pending',
+  stateLabel: 'Proposed',
+  column: 'proposed',
   phase: 'decision-ready',
   pattern: 'concept',
   valid: true,
@@ -45,7 +47,7 @@ describe('DossierReferenceChipComponent', () => {
 
     expect(link.textContent).toContain('AGT-W54');
     expect(link.textContent).toContain('Decision cards');
-    expect(link.textContent).toContain('Decision pending');
+    expect(link.textContent).toContain('Proposed');
     const status = link.querySelector('[data-testid="dossier-reference-chip-status"]') as HTMLElement;
     expect(status.dataset['tone']).toBe('warning');
     expect(link.getAttribute('href')).toBe('#/projects/AGENT-STUDIO/workbenches/decision-cards');
@@ -81,7 +83,7 @@ describe('DossierReferenceChipComponent', () => {
   it('falls back to the folder id and names an unknown state plainly', async () => {
     const fixture = await render({});
     fixture.componentRef.setInput('reference',
-      { ...reference, key: null, status: 'active', phase: null });
+      { ...reference, key: null, status: 'active', stateLabel: null, column: null, phase: null });
     fixture.detectChanges();
 
     expect(fixture.componentInstance.label()).toBe('decision-cards');
@@ -90,13 +92,25 @@ describe('DossierReferenceChipComponent', () => {
 });
 
 describe('dossierStatusTone', () => {
-  it('maps every Dossier state to one tone and falls back to neutral', () => {
+  it('maps every board column to one tone and falls back to neutral', () => {
+    expect(dossierStatusTone({ column: 'draft', valid: true })).toBe('neutral');
+    expect(dossierStatusTone({ column: 'proposed', valid: true })).toBe('warning');
+    expect(dossierStatusTone({ column: 'in-delivery', valid: true })).toBe('info');
+    expect(dossierStatusTone({ column: 'current', valid: true })).toBe('success');
+    expect(dossierStatusTone({ column: 'archived', valid: true })).toBe('neutral');
+    expect(dossierStatusTone({ column: 'current', valid: false })).toBe('danger');
+    expect(dossierStatusTone({ column: null, status: 'later-state' })).toBe('neutral');
+  });
+
+  it('places a payload without a column by its system status', () => {
+    expect(documentColumn({ status: 'decision-pending' })).toBe('proposed');
+    expect(documentColumn({ status: 'active' })).toBe('in-delivery');
+    expect(documentColumn({ status: 'decided' })).toBe('in-delivery');
+    expect(documentColumn({ status: 'documented' })).toBe('current');
+    expect(documentColumn({ status: 'archived' })).toBe('archived');
+    expect(documentColumn({ status: 'draft' })).toBe('draft');
+    expect(documentColumn({ status: 'decided', column: 'current' })).toBe('current');
+    expect(documentColumn({ status: 'active', valid: false })).toBeNull();
     expect(dossierStatusTone({ status: 'decision-pending', valid: true })).toBe('warning');
-    expect(dossierStatusTone({ status: 'active', valid: true })).toBe('info');
-    expect(dossierStatusTone({ status: 'decided', valid: true })).toBe('success');
-    expect(dossierStatusTone({ status: 'documented', valid: true })).toBe('success');
-    expect(dossierStatusTone({ status: 'archived', valid: true })).toBe('neutral');
-    expect(dossierStatusTone({ status: 'documented', valid: false })).toBe('danger');
-    expect(dossierStatusTone({ status: 'later-state' })).toBe('neutral');
   });
 });

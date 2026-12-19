@@ -153,6 +153,12 @@ internal sealed class ReviewSlotReconciler
         foreach (var persisted in slots)
         {
             shutdown.ThrowIfCancellationRequested();
+            if (persisted.Phase == ReviewStateStore.AuthorityLostPhase)
+            {
+                continuations.Add(new(persisted, ReviewSlotContinuationKind.Reattach,
+                    "review authority loss cleanup pending"));
+                continue;
+            }
             var slot = await RecoverLaunchingIdentityAsync(persisted, shutdown);
             var process = _observeProcess(slot);
             var hasDurableResult = _hasDurableResult(slot);
@@ -172,6 +178,13 @@ internal sealed class ReviewSlotReconciler
                 try
                 {
                     var serverAttempt = await _getAttempt(slot.AttemptId, shutdown);
+                    if (!containerSpool.OwnsAttempt && serverAttempt is { Status: "superseded" })
+                    {
+                        slot = _state.Save(slot.WithLostAuthority());
+                        continuations.Add(new(slot, ReviewSlotContinuationKind.Reattach,
+                            "review attempt is server-side status 'superseded'"));
+                        continue;
+                    }
                     var acceptedContainerReport = serverAttempt?.Status == "reported" && containerSpool.OwnsAttempt;
                     if ((holdsGrant || acceptedContainerReport) && serverAttempt is not null
                         && ReviewSlotRecoveryPolicy.MatchesFence(slot.Claim.Attempt!, slot.Claim.Lease!, serverAttempt)

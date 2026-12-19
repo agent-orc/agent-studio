@@ -1,3 +1,4 @@
+using AgentStudio.Reports;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -14,7 +15,7 @@ namespace AgentStudio.Tests;
 /// <c>.agents/skills/runtime-log-analysis/</c>: the SKILL.md frontmatter,
 /// the stable section list in the per-report contract, the helper script's
 /// output shape against a fixture, and the round-trip of the sample report
-/// through <see cref="AnalysisReportStore"/>.
+/// through <see cref="ReportStore{AnalysisReport}"/>.
 ///
 /// These are file-structure tests, not behavioural tests of a service: the
 /// skill is a Markdown contract that an agent reads, plus one helper script.
@@ -244,7 +245,7 @@ public class RuntimeLogAnalysisSkillTests : IDisposable
     {
         // The sample-report.json fixture in the skill describes a typical
         // Structured runtime-log-analysis report. We deserialise it into the
-        // backend's AnalysisReport record, store it via AnalysisReportStore,
+        // backend's AnalysisReport record, store it via ReportStore<AnalysisReport>,
         // and read it back from a fresh store. This locks two things at once:
         //   1) The fixture stays valid against the analysis-report contract.
         //   2) The runtime-log-analysis report shape is not subtly diverging
@@ -257,9 +258,9 @@ public class RuntimeLogAnalysisSkillTests : IDisposable
 
         // Topic and trigger are pinned by the skill's report contract.
         Assert.Equal("runtime-observability", report!.Topic);
-        Assert.Equal(AnalysisReportTrigger.Manual, report.Trigger);
-        Assert.Equal(AnalysisReportProducerKind.Manual, report.Producer.Kind);
-        Assert.Equal(AnalysisReportParseStatus.Structured, report.ParseStatus);
+        Assert.Equal(ReportTrigger.Manual, report.Trigger);
+        Assert.Equal(ReportProducerKind.Manual, Assert.IsType<ReportProducer>(report.Producer).Kind);
+        Assert.Equal(ReportParseStatus.Structured, report.ParseStatus);
 
         // Required finding categories must all appear in a Structured sample report.
         var topics = report.Findings?.Select(f => f.Topic).ToHashSet() ?? new HashSet<string>();
@@ -270,18 +271,18 @@ public class RuntimeLogAnalysisSkillTests : IDisposable
         Assert.Contains("tests-passed-with-runtime-errors", topics);
 
         // Round-trip through the canonical analysis-report store.
-        var store = new AnalysisReportStore();
+        var store = new ReportStore<AnalysisReport>();
         var markdownPath = Path.Combine(SkillRoot(), "references", "fixtures", "sample-report.md");
         var markdown = await File.ReadAllTextAsync(markdownPath);
         var version = await store.AppendAsync(_workspace, "agent-taskboard", report, markdown);
         Assert.Equal(1, version);
 
-        var fresh = new AnalysisReportStore();
+        var fresh = new ReportStore<AnalysisReport>();
         var loaded = fresh.Snapshot(_workspace, "agent-taskboard");
         Assert.Single(loaded);
         Assert.Equal(report.ReportId, loaded[0].ReportId);
         Assert.Equal("runtime-observability", loaded[0].Topic);
-        Assert.Equal(AnalysisReportSeverity.Critical, loaded[0].Severity);
+        Assert.Equal(ReportSeverity.Critical, loaded[0].Severity);
     }
 
     private static bool NodeAvailable(out string? node)

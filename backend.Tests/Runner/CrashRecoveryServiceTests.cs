@@ -9,7 +9,7 @@ using Microsoft.Extensions.Time.Testing;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 
 using AgentStudio.TestSupport;
 using Xunit;

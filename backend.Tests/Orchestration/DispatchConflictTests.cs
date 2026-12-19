@@ -230,7 +230,7 @@ public sealed class DispatchConflictTests : IDisposable
         // An unrelated damaged record must not be read by recovery or delivery backfill.
         var folder = Directory.GetDirectories(Path.Combine(_root, "ledger")).Single();
         File.WriteAllText(Path.Combine(folder, "conflicts", "unrelated.json"), "invalid json");
-        var subject = new AgentStudio.Pipeline.ReviewSubjectRecord { ResultSha = delivery, BaseSha = baseSha };
+        var subject = new AgentStudio.Review.ReviewSubjectRecord { ResultSha = delivery, BaseSha = baseSha };
         var report = new IntegrationConflictReport { DeliverySha = delivery, IntegrationTipSha = tip,
             ConflictedFiles = files.Take(20).ToList(), ConflictedFilesTruncated = true };
         var card = new TaskInfo { Id = "AGT-1", Key = "AGT-1", ProjectName = "project" };
@@ -321,7 +321,7 @@ public sealed class DispatchConflictTests : IDisposable
             new DispatchStore(Config), NullLogger<DispatchForecastService>.Instance);
         var forecast = TouchForecast.Compute("shared.cs", TouchForecast.BuildIndex(baseSha, At, ["shared.cs"], []), []);
         var delivery = collector.CollectDelivery(Repo, "project", "AGT-1", baseSha,
-            new AgentStudio.Pipeline.ReviewSubjectRecord { BaseSha = baseSha, ResultSha = result },
+            new AgentStudio.Review.ReviewSubjectRecord { BaseSha = baseSha, ResultSha = result },
             forecast, At, CancellationToken.None);
         Assert.Equal(new[] { "shared.cs" }, delivery.RealFiles);
         Assert.Equal(result, delivery.ResultSha);

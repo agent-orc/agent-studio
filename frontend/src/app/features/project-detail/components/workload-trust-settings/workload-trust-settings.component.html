@@ -1,0 +1,64 @@
+@if (selected(); as target) {
+  <section class="trust" aria-labelledby="workload-trust-heading" data-testid="workload-trust-settings">
+    <h3 id="workload-trust-heading">Workload identity trust</h3>
+
+    <label class="trust__field">
+      <span>Federation target</span>
+      <select #targetSelect [value]="selectedIndex()" [disabled]="probing()" (change)="select(targetSelect.selectedIndex)">
+        @for (option of targets(); track option.id + ':' + option.audience; let index = $index) {
+          <option [value]="index">{{ label(option) }} · {{ option.environment }} · {{ option.id }} · {{ option.audience }}</option>
+        }
+      </select>
+    </label>
+
+    <dl class="trust__claims">
+      <dt>Issuer</dt><dd>{{ target.issuer }}</dd>
+      <dt>Subject</dt><dd>{{ target.subject }}</dd>
+      <dt>Audience</dt><dd>{{ target.audience }}</dd>
+      @if (target.credentialMode && target.credentialLifetime) {
+        <dt>Deploy credential</dt>
+        <dd>{{ target.credentialMode === 'federated' ? 'Federated' : 'Stored secret' }} ({{ target.credentialLifetime }})</dd>
+      }
+    </dl>
+
+    @for (block of target.setup; track block.label) {
+      <div class="trust__block">
+        <div class="trust__block-head">
+          <h4>{{ block.label }}</h4>
+          <button type="button" class="trust__secondary" [attr.aria-label]="'Copy ' + block.label" (click)="copy(block)">Copy</button>
+        </div>
+        <pre tabindex="0" [attr.aria-label]="block.label">{{ block.text }}</pre>
+      </div>
+    }
+    @if (copyStatus()) { <p role="status">{{ copyStatus() }}</p> }
+
+    @if (target.probeConfigured) {
+      <form class="trust__probe" autocomplete="off" (submit)="exchange($event, target, job, lease, runner)">
+        <h4>Probe exchange</h4>
+        <p>Use a live deploy lease for {{ target.environment }} and the credential of its enrolled runner.</p>
+        <div class="trust__fields">
+          <label class="trust__field">Deploy job ID <input #job type="text" required /></label>
+          <label class="trust__field">Deploy lease token <input #lease type="password" autocomplete="off" required /></label>
+          <label class="trust__field">Runner credential <input #runner type="password" autocomplete="off" required /></label>
+        </div>
+        <div class="trust__actions">
+          <button type="submit" class="trust__primary" [disabled]="probing()">{{ probing() ? 'Probing exchange…' : 'Probe exchange' }}</button>
+          @if (probe(); as result) {
+            <div class="trust__result" role="status">
+              <sui-status-indicator [tone]="result.accepted ? 'success' : 'warning'" [label]="result.accepted ? 'Accepted' : 'Refused'" />
+              @if (result.accepted) {
+                <span>HTTP {{ result.targetStatus }}</span>
+              } @else {
+                <span>{{ result.reason }}{{ result.targetStatus ? ' (HTTP ' + result.targetStatus + ')' : '' }}</span>
+              }
+            </div>
+          }
+        </div>
+      </form>
+    } @else {
+      <p>Set the provider’s exchange parameters to enable the probe.</p>
+    }
+  </section>
+} @else if (loadFailed()) {
+  <p role="status">Could not load workload identity trust setup.</p>
+}

@@ -1,14 +1,23 @@
 @if (manager.onboardProjectOpen()) {
   <app-dialog
     eyebrow="Project onboarding"
-    title="Create a project"
-    [subtitle]="standaloneRegistry() ? 'Register the repository and choose where coding tasks run.' : 'Set up the essentials now, or finish optional code-location details later in Project Settings.'"
+    [title]="pendingTeam() ? 'Place the starter team' : 'Create a project'"
+    [subtitle]="pendingTeam() ? '' : standaloneRegistry() ? 'Register the repository and choose where coding tasks run.' : 'Set up the essentials now, or finish optional code-location details later in Project Settings.'"
     kind="primary"
     widthTier="lg"
     testid="onboard-project-dialog"
     (closeRequest)="onCancel()"
     (backdropClick)="onCancel()">
     <div class="opd__content">
+      @if (pendingTeam(); as pending) {
+        <p class="opd__hint">{{ pending.project.displayName }} was created.</p>
+        @if (teamStepUp()) {
+          <p>Verify to place {{ pending.entry.name }}.</p>
+          <app-owner-step-up [disabled]="submitting()" (verified)="placeTeam()" />
+        } @else if (submitting()) {
+          <p role="status">Placing {{ pending.entry.name }}…</p>
+        }
+      } @else {
       @if (standaloneRegistry()) {
         @if (!registryWorkspaces().length) {
           <button type="button" class="opd__btn" (click)="createWorkspace()">Create workspace</button>
@@ -133,17 +142,48 @@
         </label>
       </section>
 
+      @if (canPlaceTeam() && workspaceId()) {
+        <label class="opd__field">
+          <span class="opd__label">Starter team</span>
+          <select class="opd__input" data-testid="onboard-project-starter-team"
+                  [disabled]="submitting() || !!templateLoad()" [ngModel]="templateKey()"
+                  (ngModelChange)="templateKey.set($event)">
+            <option value="">None</option>
+            @for (entry of teamTemplates(); track versionKey(entry)) {
+              <option [value]="versionKey(entry)">{{ templateLabel(entry) }}{{ entry.shipped ? ' · Shipped' : '' }}</option>
+            }
+          </select>
+          @if (templateLoad() === 'loading') {
+            <span class="opd__hint" role="status">Loading team templates…</span>
+          } @else if (selectedTemplate(); as team) {
+            @if (team.purpose) { <span class="opd__hint">{{ team.purpose }}</span> }
+            <span class="opd__hint">Team placement may require Owner verification.</span>
+          }
+        </label>
+        @if (templateLoad() === 'failed') {
+          <p class="opd__hint" role="status">Team templates could not be loaded.</p>
+          <button type="button" class="opd__btn" (click)="reloadTemplates()">Retry loading templates</button>
+        }
+      }
+
       <div class="opd__preview" data-testid="onboard-project-preview">
         <strong>{{ displayName().trim() || 'New project' }}</strong>
         will be created in workspace "{{ currentWorkspaceName() }}" with the next stable project ID.
         Task storage stays in the Agent Studio store, never in the product repository.
       </div>
-
+      }
       @if (errorMsg(); as message) {
         <p class="opd__error" role="alert" data-testid="onboard-project-error">{{ message }}</p>
       }
     </div>
     <div footer class="opd__actions">
+      @if (pendingTeam()) {
+        <button type="button" class="opd__btn" [disabled]="submitting()" (click)="onCancel()">Continue to project</button>
+        @if (!teamStepUp()) {
+          <button type="button" class="opd__btn opd__btn--primary" [appPendingButton]="submitting()"
+                  pendingLabel="Placing team…" [disabled]="submitting()" (click)="placeTeam()">Retry team placement</button>
+        }
+      } @else {
       <button type="button"
               class="opd__btn"
               data-testid="onboard-project-cancel"
@@ -158,6 +198,7 @@
               (click)="onSubmit()">
         Create project
       </button>
+      }
     </div>
   </app-dialog>
 }

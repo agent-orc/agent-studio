@@ -10,7 +10,9 @@ public sealed record BatchPlanFacts(
 
 /// <summary>Rendered advisor request. The authority renders the prompt; the decider only sends it.</summary>
 public sealed record BatchAdvisorRequest(
-    string Prompt, string CliType, string? Model, int TimeoutSeconds);
+    string Prompt, string CliType, string? Model, int TimeoutSeconds,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? DecisionId = null);
 
 /// <summary>Payload of a <c>BatchPlan</c> orchestration occurrence.</summary>
 public sealed record BatchPlanOccurrencePayload(

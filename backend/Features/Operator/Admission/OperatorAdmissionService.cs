@@ -44,7 +44,7 @@ internal sealed class OperatorAdmissionService(OperatorAdmissionJournal journal,
         {
             var host = normalized.GetProperty("host").GetString()!;
             if (actor.PrincipalId is not null && !authority.CanRequestHost(scope, host))
-                throw new OperatorAdmissionException(403, "host-outside-persona-scope");
+                throw new OperatorAdmissionException(403, "host-outside-team-member-scope");
             if ((family.Delegable || family.Id == OperatorFamilyCatalog.Capacity) && OperatorAdmissionCases.Host(view!) != host) args = null;
         }
         var evidence = args is CapacityTrialPlan plan && capacity is not null

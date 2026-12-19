@@ -14,6 +14,13 @@ public sealed class CredentialRedactorTests
     private const string Masked = "[REDACTED_CREDENTIAL]";
 
     [Fact]
+    public void Masks_a_collector_credential_that_was_not_registered_in_process()
+    {
+        var token = string.Join('.', "otc", "hosting-prod", Body(32));
+        Assert.Equal($"collector used {Masked}", CredentialRedactor.Redact($"collector used {token}"));
+    }
+
+    [Fact]
     public void Masks_github_installation_and_personal_tokens()
     {
         foreach (var prefix in new[] { "gh" + "s_", "gh" + "p_", "gh" + "o_", "gh" + "u_", "gh" + "r_", "github" + "_pat_" })

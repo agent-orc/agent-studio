@@ -1,6 +1,6 @@
 import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
-import { routeSegmentOf, withRouteSegment } from '../../../../services/url-hash.util';
+import { routeSegmentOf, withRouteSegment } from '../../../../core/navigation/url-hash.util';
 import { formatAccessTime } from '../../models/access.model';
 import { instructionSourceLabel, isUntrustedSource } from '../../models/operator-approval.model';
 import { DialogComponent } from '@studio/ui/components/dialog/dialog.component';

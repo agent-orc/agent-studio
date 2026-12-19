@@ -1,4 +1,6 @@
 import { test, expect, Page } from '@playwright/test';
+import { openProjectDirectory, openSidebarItem } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * Kanban lane grouping and per-lane collapse.
@@ -129,6 +131,7 @@ async function installBoardMocks(page: Page): Promise<void> {
     }
     await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
   });
+  await stubMockedStudioSession(page);
   // (catch-all is intentionally registered first so the specific routes
   // below take precedence — Playwright evaluates routes LIFO.)
 
@@ -195,8 +198,19 @@ async function installBoardMocks(page: Page): Promise<void> {
   });
 }
 
+/**
+ * The workspace refresh lives on the Projects page (the former Explorer
+ * header); refresh there and return to the board.
+ */
+async function refreshWorkspace(page: Page): Promise<void> {
+  const directory = await openProjectDirectory(page);
+  await directory.getByTestId('studio-projects-refresh').click();
+  await openSidebarItem(page, 'taskboard');
+  await expect(boardSurface(page)).toBeVisible();
+}
+
 function boardSurface(page: Page) {
-  return page.locator('[data-testid="studio-board"], [data-testid="kanban-dashboard"]');
+  return page.locator('[data-testid="studio-board"]');
 }
 
 test.describe('Kanban lane grouping and collapse', () => {
@@ -204,7 +218,7 @@ test.describe('Kanban lane grouping and collapse', () => {
     await installBoardMocks(page);
   });
 
-  test('renders three lane groups in the expected order', async ({ page }) => {
+  test('renders the Plan, Run, Decide and Done lane groups in order', async ({ page }) => {
     await page.goto('/');
     await expect(boardSurface(page)).toBeVisible({ timeout: 10_000 });
 
@@ -212,21 +226,24 @@ test.describe('Kanban lane grouping and collapse', () => {
     // (the focus-mode keyboard targets `1`/`2`/`3`). The chip strip
     // lives inside `lane-group-strip-*` when the container is
     // collapsed, so filter that nested testid out.
-    const groups = page.locator('[data-testid^="lane-group-"]:not([data-testid*="-strip-"]):not([data-testid*="-toggle-"]):not([data-testid*="-focus-"]):not([data-testid*="-chip-"])');
-    await expect(groups).toHaveCount(3);
+    const groups = page.locator('[data-testid^="lane-group-"]:not([data-testid*="-strip-"]):not([data-testid*="-toggle-"]):not([data-testid*="-focus-"]):not([data-testid*="-chip-"]):not([data-testid^="lane-group-lanes-"]):not([data-testid="lane-group-delivery"]):not([data-testid="lane-group-head"])');
+    await expect(groups).toHaveCount(4);
     await expect(page.getByTestId('lane-group-backlog')).toBeVisible();
     await expect(page.getByTestId('lane-group-active')).toBeVisible();
     await expect(page.getByTestId('lane-group-decide')).toBeVisible();
+    await expect(page.getByTestId('lane-group-done')).toBeVisible();
 
-    await expect(page.getByTestId('lane-group-backlog')).toContainText('Backlog');
-    await expect(page.getByTestId('lane-group-active')).toContainText('Active');
-    await expect(page.getByTestId('lane-group-decide')).toContainText('Done & Decide');
+    // AGT-5020: the Increment 3 group names, then finished work in Done.
+    await expect(page.getByTestId('lane-group-backlog')).toContainText('Plan');
+    await expect(page.getByTestId('lane-group-active')).toContainText('Run');
+    await expect(page.getByTestId('lane-group-decide')).toContainText('Decide');
+    await expect(page.getByTestId('lane-group-done')).toContainText('Done');
 
-    // Sanity-check ordering: Backlog left of Active, Active left of Decide.
+    // Sanity-check ordering: Plan, Run, Decide, Done from left to right.
     const ids = await groups.evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')));
-    expect(ids).toEqual(['lane-group-backlog', 'lane-group-active', 'lane-group-decide']);
+    expect(ids).toEqual(['lane-group-backlog', 'lane-group-active', 'lane-group-decide', 'lane-group-done']);
 
-    // 5-human-review is part of the Done & Decide container, not Active.
+    // 5-human-review is part of the Decide container, not Active.
     const decide = page.getByTestId('lane-group-decide');
     await expect(decide.locator('[data-testid="lane-5-human-review"], [data-testid="lane-rail-5-human-review"]')).toHaveCount(1);
     const active = page.getByTestId('lane-group-active');
@@ -295,19 +312,19 @@ test.describe('Kanban lane grouping and collapse', () => {
     await expect(page.getByTestId('lane-5e-escalated').locator('app-job-card')).toHaveCount(1);
 
     // Reconcile the optimistic drop with the still-empty server snapshot.
-    await page.getByTestId('studio-sidebar-refresh').click();
+    await refreshWorkspace(page);
     await expect(escalatedLane).toHaveCount(0);
 
     // The workspace refresh uses the same grouped signal updated by the
     // SignalR fallback path. Prove both 0 -> 1 and 1 -> 0 without reloading.
     grouped = fixtureGrouped();
-    await page.getByTestId('studio-sidebar-refresh').click();
+    await refreshWorkspace(page);
     await expect(escalatedLane).toBeVisible();
     await expect(page.getByTestId('lane-count-5e-escalated')).toHaveText('1');
     await page.screenshot({ path: 'test-results/kanban-escalated-intervention-lane.png', fullPage: true });
 
     grouped = { ...fixtureGrouped(), escalated: [] };
-    await page.getByTestId('studio-sidebar-refresh').click();
+    await refreshWorkspace(page);
     await expect(escalatedLane).toHaveCount(0);
   });
 

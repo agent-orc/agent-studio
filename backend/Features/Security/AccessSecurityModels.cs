@@ -178,6 +178,7 @@ public sealed record RunnerServiceIdentity
     public DateTime? LastReportAt { get; init; }
     public int ActiveSlots { get; init; }
     public int AvailableSlots { get; init; }
+    public string? AuthenticationMode { get; init; }
     public bool RenewalDisabled { get; init; }
     public List<RunnerCredential> Credentials { get; init; } = [];
 }
@@ -222,6 +223,10 @@ public sealed record SecurityState
     /// </summary>
     public List<StudioApiToken> ApiTokens { get; init; } = [];
     public List<TelemetryIngestToken> TelemetryIngestTokens { get; init; } = [];
+    [System.Text.Json.Serialization.JsonInclude]
+    internal List<TelemetryCollectorCredential> TelemetryCollectors { get; init; } = [];
+    [System.Text.Json.Serialization.JsonInclude]
+    internal List<TelemetryNamespaceMapping> TelemetryNamespaceMappings { get; init; } = [];
     /// <summary>Deploy reporter tokens of the instance deploy record API (AGT-3879).</summary>
     public List<DeployReporterToken> DeployReporterTokens { get; init; } = [];
     /// <summary>Operator agents' T1 authority (security model SM-4); only the Owner changes it.</summary>
@@ -288,7 +293,6 @@ public sealed record TelemetryIngestToken
     public DateTime? RevokedAt { get; init; }
 }
 
-public sealed record ApiTokenPrincipal(StudioApiToken Token, StudioUser User);
 /// <summary><see cref="ExpiresAt"/> is optional: without it a token lives 30 days, at most 365 (OP-1).</summary>
 public sealed record CreateApiTokenRequest(string Name, string Role, IReadOnlyList<string>? Projects, DateTime? ExpiresAt = null);
 public sealed record ApiTokenResponse(string Id, string Name, string Role, IReadOnlyList<string> Projects,
@@ -341,6 +345,7 @@ public sealed record RunnerPrincipal(string RunnerId, string RunnerName, string 
     /// <summary>Bound projects; <c>*</c> grants every project. The default keeps hand-built principals unbound.</summary>
     public IReadOnlyList<string> Projects { get; init; } = [];
     public DateTime? CredentialExpiresAt { get; init; }
+    internal string AuthenticationMode { get; init; } = HostCertificateProtocol.Bearer;
     public string? CredentialRenewalState { get; init; }
 }
 

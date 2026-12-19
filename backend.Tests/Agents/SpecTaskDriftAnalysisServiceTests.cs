@@ -1,3 +1,4 @@
+using AgentStudio.Reports;
 using System.Text;
 
 using Xunit;
@@ -329,7 +330,7 @@ public class SpecTaskDriftAnalysisServiceTests : IDisposable
         var svc = new SpecTaskDriftAnalysisService();
         var parse = svc.TryParseAgentResponse(raw);
 
-        Assert.Equal(SpecTaskJobDriftParseStatus.Structured, parse.Status);
+        Assert.Equal(ReportParseStatus.Structured, parse.Status);
         Assert.Equal(DriftScoreBand.Watch, parse.ScoreBand);
         Assert.Equal(68, parse.OverallScore);
         Assert.Null(parse.ParseError);
@@ -337,11 +338,11 @@ public class SpecTaskDriftAnalysisServiceTests : IDisposable
         Assert.Equal(2, parse.Dimensions!.Count);
 
         var taskJob = parse.Dimensions!.Single(d => d.Type == DriftDimensionType.TaskJob);
-        Assert.Equal(DriftSeverity.Warn, taskJob.Severity);
+        Assert.Equal(ReportSeverity.Warn, taskJob.Severity);
         Assert.Single(taskJob.RecommendedActions);
 
         Assert.Single(parse.FollowUps!);
-        Assert.Equal(DriftFollowUpPriority.Normal, parse.FollowUps![0].Priority);
+        Assert.Equal(ReportFollowUpPriority.Normal, parse.FollowUps![0].Priority);
         Assert.Equal(DriftDimensionType.TaskJob, parse.FollowUps![0].RelatedDimension);
     }
 
@@ -359,7 +360,7 @@ public class SpecTaskDriftAnalysisServiceTests : IDisposable
         var svc = new SpecTaskDriftAnalysisService();
         var parse = svc.TryParseAgentResponse(raw);
 
-        Assert.Equal(SpecTaskJobDriftParseStatus.Unstructured, parse.Status);
+        Assert.Equal(ReportParseStatus.Unstructured, parse.Status);
         Assert.Null(parse.ParseError);
         Assert.Equal("Spec / Task / Job Drift", parse.Summary);
         Assert.Equal(DriftScoreBand.Unknown, parse.ScoreBand);
@@ -381,7 +382,7 @@ public class SpecTaskDriftAnalysisServiceTests : IDisposable
         var svc = new SpecTaskDriftAnalysisService();
         var parse = svc.TryParseAgentResponse(raw);
 
-        Assert.Equal(SpecTaskJobDriftParseStatus.MalformedJson, parse.Status);
+        Assert.Equal(ReportParseStatus.MalformedJson, parse.Status);
         Assert.False(string.IsNullOrWhiteSpace(parse.ParseError));
         Assert.Contains("JSON sidecar failed", parse.ParseError, StringComparison.OrdinalIgnoreCase);
         Assert.Equal("Spec / Task / Job Drift", parse.Summary);
@@ -393,10 +394,10 @@ public class SpecTaskDriftAnalysisServiceTests : IDisposable
     {
         var svc = new SpecTaskDriftAnalysisService();
         var parse = svc.TryParseAgentResponse(null);
-        Assert.Equal(SpecTaskJobDriftParseStatus.Unstructured, parse.Status);
+        Assert.Equal(ReportParseStatus.Unstructured, parse.Status);
 
         parse = svc.TryParseAgentResponse("");
-        Assert.Equal(SpecTaskJobDriftParseStatus.Unstructured, parse.Status);
+        Assert.Equal(ReportParseStatus.Unstructured, parse.Status);
     }
 
     // ------------------------------------------------------------------
@@ -423,7 +424,7 @@ public class SpecTaskDriftAnalysisServiceTests : IDisposable
             ```
             """;
         var parse = svc.TryParseAgentResponse(raw);
-        Assert.Equal(SpecTaskJobDriftParseStatus.Structured, parse.Status);
+        Assert.Equal(ReportParseStatus.Structured, parse.Status);
 
         var report = svc.BuildReport(
             scope: scope,
@@ -431,7 +432,7 @@ public class SpecTaskDriftAnalysisServiceTests : IDisposable
             reportId: "01HX0000000000000000000ST1",
             createdAt: new DateTime(2026, 5, 5, 13, 0, 0, DateTimeKind.Utc));
 
-        Assert.True(DriftReportValidator.TryValidate(report, out var error), error);
+        Assert.True(ReportValidator.TryValidate(report, out var error), error);
         Assert.Equal(DriftScoreBand.Healthy, report.ScoreBand);
         Assert.Equal(92, report.OverallScore);
         // Synthetic dimension keeps the record schema-valid (dimensions: minItems=1).
@@ -456,7 +457,7 @@ public class SpecTaskDriftAnalysisServiceTests : IDisposable
             reportId: "01HX0000000000000000000ST2",
             createdAt: DateTime.UtcNow);
 
-        Assert.True(DriftReportValidator.TryValidate(report, out var error), error);
+        Assert.True(ReportValidator.TryValidate(report, out var error), error);
         Assert.Equal(DriftScoreBand.Unknown, report.ScoreBand);
         Assert.Equal(0, report.OverallScore);
         Assert.Single(report.Dimensions);

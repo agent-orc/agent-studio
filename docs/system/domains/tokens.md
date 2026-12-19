@@ -130,8 +130,8 @@ When an exact response alias links an export to a live row, the wait query can
 use the export's exact evidence for that response. Live responses classified
 as work stay outside the exact wait count.
 
-In a Studio that owns its local task and persona APIs, set
-`InstallationPersonas:ModelCallLedgerUrl` to the trusted Task Server URL
+In a Studio that owns its local task and team member APIs, set
+`InstallationTeamMembers:ModelCallLedgerUrl` to the trusted Task Server URL
 and use the existing `TaskServer:AuthToken` or `TaskServer:AuthTokenFile`
 settings for a credential with project read access. The ledger must use
 the same project IDs as Studio. This setting enables the model-call reads
@@ -293,7 +293,7 @@ durably quarantined conflict. If the runner stops during an invocation,
 the outbox replays the last usage checkpoint or the pre-launch gap marker.
 Existing ad hoc receipts continue to provide reconciliation evidence.
 
-### Chat, personas, decision jobs and CLI sessions
+### Chat, team members, decision jobs and CLI sessions
 
 Studio records the turn or occurrence at dispatch and captures the resulting
 usage on the execution host. Chat keeps its project, workspace or card scope
@@ -301,7 +301,7 @@ and carries the prompt context receipt ID when available. Resumed or fallback
 launches keep the parent correlation and have their own invocation IDs.
 Remote chat uses an assembly hash because the runner adds its checkout
 framing. Other Studio launches can carry the HMAC of the rendered prompt and
-inline images. Template and persona descriptor revisions are carried when
+inline images. Template and team member descriptor revisions are carried when
 available. Raw prompts, output, tool input and credential values stay outside
 the ledger.
 
@@ -334,7 +334,7 @@ last checkpoint can replay as interrupted.
 | Producer | Endpoint | Authorization and attribution |
 |---|---|---|
 | Studio host, Studio relay, and standalone engine batch advisor | Task Server `POST /api/v1/model-calls/invocations` | Accepts Studio or engine service principals with `model-calls:publish`. Browser requests are denied. Task Server resolves the supplied project, workspace and card. Engine credentials can submit only project-scoped live decision jobs. |
-| Runner-hosted chat, personas, live or shadow decision jobs, and combined-host one-shots | Studio `POST /api/runner/model-calls/invocations` | Requires runner completion scope and a usage-only grant bound to the claiming runner. Studio verifies the grant and forwards the usage through the Task Server producer route. The runner receives the Task Server acknowledgement through Studio. Combined-host one-shots can receive a grant even without ambient chat, persona or decision attribution. |
+| Runner-hosted chat, team members, live or shadow decision jobs, and combined-host one-shots | Studio `POST /api/runner/model-calls/invocations` | Requires runner completion scope and a usage-only grant bound to the claiming runner. Studio verifies the grant and forwards the usage through the Task Server producer route. The runner receives the Task Server acknowledgement through Studio. Combined-host one-shots can receive a grant even without ambient chat, team member or decision attribution. |
 | Managed remote Claude coding and research | Task Server `POST /api/v1/runners/{runnerId}/model-calls/invocations` | Requires a runner principal bound to the route's runner ID with `runs:write`. Task Server checks the recorded coding claim, including the project, host, instance, fence and observation time. Eligible late usage can replay after the claim closes. |
 
 Each route accepts one usage envelope. The host outbox clears an envelope
@@ -347,7 +347,7 @@ One-shots claimed directly on Task Server use the claim-token delivery route
 They continue to use that route when the job carries invocation attribution.
 
 In Studio, use the Task Server configured by `TaskServer:BaseUrl` or
-`InstallationPersonas:ModelCallLedgerUrl`. The service credential used for
+`InstallationTeamMembers:ModelCallLedgerUrl`. The service credential used for
 this server needs the explicit `model-calls:publish` scope to submit Studio
 captures and relay runner grants. Keep the Studio state root persistent for
 both the outbox and the grant key ring. Engine batch advisors on a standalone
@@ -360,6 +360,8 @@ usage and leaves the prompt reference empty when it has no workspace key.
 ## Source and precedence
 
 `ProjectTokenLedger.LoadSnapshot` merges project bus history, durable `task.json.tokenSummary` calls, and chat fallback receipts. `ProjectTokenReceiptReader` reads both legacy lane folders and bucketed task folders, including archived tasks. `TokenLedgerMerge` removes bus/receipt overlap; `TokenLedgerDuplicates` collapses duplicate calls within a source. Receipt calls are authoritative for a task's coding run. A task without a coding receipt keeps its historical `pipeline-execution.json` cost record. A failed source is represented in `ProjectTokenDataFreshness` as partial or unavailable instead of silently becoming a zero.
+
+`GET /api/projects/{projectName}/token-usage/summary` retains the last completed summary per registered project name and storage path. For the first load (including after a server restart), it waits up to five seconds, returning a retryable 503 if the load is still running or fails. After 30 seconds from completion, the next request starts a single background refresh and returns the previous summary immediately. `fetchedAt` remains the UTC timestamp of the served summary, so callers can determine its age. `freshness.asOf` remains the newest usage timestamp read, and `freshness.warning` reports an active refresh or the last failed refresh alongside any existing source warnings. A failed refresh retains the last summary and retries on demand after 30 seconds. The shared diagnostic reader applies the same retention to `/api/token-pricing/unpriced-models` within its permission-filtered scope, with its existing `checkedAt` timestamp. The reader retains up to 64 scopes and evicts the least recently requested idle scope only when admitting a new scope at capacity. In-flight reads are never evicted; a request for a new scope at capacity with all reads in flight receives a retryable 503.
 
 The usage cockpit cost projection sets `coverage.observedAt` to the time it read the ledgers, not the timestamp of the newest usage event. Its refresh TTL describes the read itself. `latestReceiptAt` separately identifies the latest durable receipt; an idle ledger can be current even if that receipt is hours old. Partial coverage retains the names and reasons of incomplete project sources and unpriced models in the workspace summary.
 
@@ -568,7 +570,7 @@ Model Calls has a separate, opt-in backfill store for legacy evidence. Use
 `python3 scripts/reconcile-model-calls.py prepare --help` to prepare a
 sanitized JSONL snapshot from copies of authorized sources. Pass `--source
 SOURCE=PATH` repeatedly for bus day files, card receipts from active and
-archived folders, persona receipts, one-shot logs, chat fallback, review
+archived folders, team member receipts, one-shot logs, chat fallback, review
 settlement exports, selection shards, registered retained sessions, pipeline
 controls, or legacy reports. Pass `--project-name` for each exact historical
 project alias. Keep the frozen input snapshot private. Source line positions

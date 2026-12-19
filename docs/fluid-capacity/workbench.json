@@ -5,6 +5,8 @@
   "summary": "One live host resource budget shared by coding, review, gates and post-processing, with demand-aware load bands and a bounded orchestrator capacity check. The first slice raises the next gate processor grant from live telemetry and makes under-use visible.",
   "entrypoint": "index.html",
   "status": "archived",
+  "kind": "plan",
+  "state": "archived",
   "phase": "decision-ready",
   "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [

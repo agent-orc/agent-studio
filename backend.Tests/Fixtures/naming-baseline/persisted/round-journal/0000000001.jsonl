@@ -1,0 +1,2 @@
+{"ts":"2026-12-09T09:00:00Z","kind":"decision","topic":"general","summary":"Answered AGT-5002 input request","reasoning":"The Dossier recommendation is the working decision.","jobId":"AGT-5002"}
+{"ts":"2026-12-09T09:01:00Z","kind":"action","topic":"general","summary":"Resumed AGT-5002"}

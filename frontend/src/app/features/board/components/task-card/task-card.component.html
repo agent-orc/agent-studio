@@ -6,32 +6,39 @@
      [style.--project-color]="identity().color" [style.--project-border]="identity().border"
      [style.--project-soft]="identity().soft" [style.--project-on]="identity().onColor"
      [attr.data-task-type]="taskTypeChip().kind"
-     data-token-popover-anchor-card data-testid="task-card"
+     data-testid="task-card"
      [attr.data-project]="job().projectName" [attr.data-running]="isRunning() ? 'true' : null"
      [attr.data-stalled]="stalledState()?.reason ?? null" [attr.data-compact]="compact() ? 'true' : null"
+     [appBoardDocumentCard]="job()"
      tabindex="-1" (contextmenu)="openCardContextMenu($event)"
      (keydown)="onCardKeyDown($event)">
   <div class="task-card__header">
     <app-copyable-task-key variant="card" [key]="job().key" [label]="issueLabel()" testId="task-card-key" />
     <span class="task-card__header-signals">
-      <span class="task-card__project" data-testid="task-card-project">
-        <span class="task-card__project-disk" aria-hidden="true">{{ identity().initial }}</span>
-        <span class="task-card__project-name" data-testid="task-card-project-name">{{ job().projectName }}</span>
-      </span>
-      @if ((job().state === '4-review' || job().state === '5-human-review') && job().qualityStudioVerdict === 'block') {
-        <span class="task-card__quality-block-dot" data-testid="task-card-quality-block"
-              role="img" aria-label="Quality review block" [cacTooltip]="'Quality Studio: Block'"></span>
+      @if (compact()) {
+        <span class="task-card__compact-project" data-testid="task-card-project-name"
+              [cacTooltip]="job().projectName">{{ job().projectName }}</span>
+      } @else {
+        <span class="task-card__project" data-testid="task-card-project">
+          <span class="task-card__project-disk" aria-hidden="true">{{ identity().initial }}</span>
+          <span class="task-card__project-name" data-testid="task-card-project-name">{{ job().projectName }}</span>
+        </span>
+        @if ((job().state === '4-review' || job().state === '5-human-review') && job().qualityStudioVerdict === 'block') {
+          <span class="task-card__quality-block-dot" data-testid="task-card-quality-block"
+                role="img" aria-label="Quality review block" [cacTooltip]="'Quality Studio: Block'"></span>
+        }
+        @if (codeReviewGradeBadge(); as grade) {
+          <app-status-indicator data-testid="task-card-grade"
+                                [attr.data-grade]="grade.grade"
+                                [tone]="gradeTone(grade.tone)" [label]="grade.grade" [cacTooltip]="grade.tooltip"
+                                [compact]="true" testId="task-card-grade-status" />
+        }
+        @if (ownerChip(); as oc) {
+          <app-identity-chip class="task-card__owner-chip" data-testid="task-card-owner"
+                             [attr.data-owner-id]="oc.id" [id]="oc.id" [name]="oc.name" [kind]="oc.kind" tooltipPrefix="Owner" />
+        }
       }
-      @if (codeReviewGradeBadge(); as grade) {
-        <app-status-indicator data-testid="task-card-grade"
-                              [attr.data-grade]="grade.grade"
-                              [tone]="gradeTone(grade.tone)" [label]="grade.grade" [cacTooltip]="grade.tooltip"
-                              [compact]="true" testId="task-card-grade-status" />
-      }
-      @if (ownerChip(); as oc) {
-        <app-identity-chip class="task-card__owner-chip" data-testid="task-card-owner"
-                           [attr.data-owner-id]="oc.id" [id]="oc.id" [name]="oc.name" [kind]="oc.kind" tooltipPrefix="Owner" />
-      }
+      <app-task-card-lane-facts [job]="job()" part="age" />
       @if (isPickupNext()) {
         <span class="task-card__pickup-next" data-testid="task-card-pickup-next"
               [cacTooltip]="'Runs next in this project when it has a free slot.'">Next</span>
@@ -53,10 +60,6 @@
   <h3 class="task-card__title"
       [appTaskStatusPopover]="job()"
       data-testid="task-card-title">
-    @if (compact()) {
-      <span class="task-card__compact-disk" [attr.aria-label]="job().projectName" aria-hidden="true">{{ identity().initial }}</span>
-      <span class="task-card__compact-cli" aria-hidden="true">{{ agentIcon() }}</span>
-    }
     @if (decisionBadge(); as db) {
       <app-status-indicator class="task-card__decision-badge" data-testid="task-card-decision-badge"
                             [attr.data-open]="db.open"
@@ -68,150 +71,168 @@
     }
     <button type="button" #openTask class="task-card__title-text" data-truncatable data-testid="task-card-open"
             [attr.aria-label]="'Open ' + (job().title ? issueLabel() + ' ' + job().title : job().id)">{{ job().title || job().id }}</button>
-    @if (compact()) {
-      <span class="task-card__compact-time" [cacTooltip]="'Last activity: ' + relativeActivity()">{{ relativeActivity() }}</span>
-    }
   </h3>
-  @if (job().summary; as summary) {
-    <p class="task-card__summary" data-testid="task-card-summary"
-       [attr.data-dossier-item-scope]="job().projectName" [textContent]="summary"></p>
-  }
-  @if (!showManualPickupStatus()) {
-    <app-card-waiting-line [task]="job()" />
-  }
-  @if (showManualPickupStatus() || job().state !== '2-ready'
-      || (!job().waitingReason && (job().waitsOn?.blocked || job().pickupHold || job().liveStatus?.queue?.reasonCode))) {
-    <app-task-live-status [task]="job()" [dense]="compact()" />
-  }
-  @if (job().betterCandidates; as note) {
-    <app-better-candidate-lines class="task-card__better-candidates" [note]="note" prefix="" />
-  }
-  <app-task-card-quota-notice [task]="job()" [running]="isRunning()" />
-  @defer (when !!job().preview) { <app-task-preview [preview]="job().preview" [taskKey]="job().taskKey" /> }
-  @if (job().state === '2-ready' && job().needsInput; as needsInput) {
-    <section class="task-card__needs-input" data-testid="ready-needs-input" aria-label="Queued agent question">
-      <app-status-indicator tone="warning" label="Waiting to steer" [compact]="true" testId="ready-needs-input-status" />
-      <pre>{{ needsInput.message }}</pre>
-      @if (job().pendingIntent?.mode === 'steer' && job().pendingIntent?.prompt) {
-        <div data-testid="ready-needs-input-answer"><span>Answer:</span> {{ job().pendingIntent?.prompt }}{{ job().pendingIntent?.promptTruncated ? '…' : '' }}</div>
-      }
-    </section>
-  }<div class="task-card__badges">
-    @defer (on immediate) { <app-card-environment-badges [task]="job()" /> }
-    @if (job().waitingForEngineDecision) {
-      <app-status-indicator role="status" tone="neutral" label="Waiting for engine decision"
-                            [compact]="true" testId="task-card-engine-wait" />
-    }
-    <app-batch-member [project]="job().projectName" [taskKey]="job().taskKey" [referenceKey]="job().key" [displayKey]="job().displayKey" [taskId]="job().id" />
-    <app-review-queue-pill [task]="job()" />
-    @if (stalledState(); as stalled) {
-      <app-status-indicator data-testid="task-card-stalled" [attr.data-reason]="stalled.reason" role="status"
-                            tone="warning" [label]="stalled.label" [cacTooltip]="stalled.tooltip"
-                            [compact]="true" testId="task-card-stalled-status" />
-    }
-    @if (modeBadge(); as mb) {
-      <span class="task-card__mode-pill"
-            [class]="'task-card__mode-pill--' + mb.mode"
-            data-testid="task-card-mode"
-            [attr.data-mode]="mb.mode"
-            [cacTooltip]="mb.tooltip">
-        <span class="task-card__mode-glyph" aria-hidden="true">{{ mb.icon }}</span> {{ mb.label }}
-      </span>
-    }
-    <app-task-card-decision-chips [job]="job()" />
-    @if (dependencyChip(); as dep) {
-      <button type="button"
-              class="task-card__status-link"
-              [cacTooltip]="dep.tooltip"
-              [attr.data-tone]="dep.tone"
-              data-testid="task-card-waiting-on"
-              (click)="navigateToDependency(dep, $event)">
-        <app-status-indicator [tone]="dependencyTone(dep.tone)" [label]="dep.label" [compact]="true"
-                              testId="task-card-waiting-on-status" />
-      </button>
-    }
-    <app-failure-intervention-chip [origin]="job()" />
-    @if (providerAuthWait(); as authWait) {
-      @if (authWait.signInTarget) {
-        <button type="button"
-                class="task-card__status-link"
-                data-testid="task-card-provider-auth-wait"
-                [cacTooltip]="authWait.tooltip"
-                (click)="$event.stopPropagation(); codexSignIn.open(authWait.signInTarget)">
-          <app-status-indicator tone="warning" [label]="authWait.label + ' · Sign in'" [compact]="true"
-                                testId="task-card-provider-auth-wait-status" />
-        </button>
-      } @else if (authWait.claudeSignInTarget) {
-        <button type="button"
-                class="task-card__status-link"
-                data-testid="task-card-provider-auth-wait"
-                [cacTooltip]="authWait.tooltip"
-                (click)="$event.stopPropagation(); claudeSignIn.open(authWait.claudeSignInTarget)">
-          <app-status-indicator tone="warning" [label]="authWait.label + ' · Sign in'" [compact]="true"
-                                testId="task-card-provider-auth-wait-status" />
-        </button>
-      } @else {
-        <app-status-indicator data-testid="task-card-provider-auth-wait" role="status"
-                              tone="warning" [label]="authWait.label" [cacTooltip]="authWait.tooltip"
-                              [compact]="true" testId="task-card-provider-auth-wait-status" />
-      }
-    }
-    <app-review-decision-badges [job]="job()" />
-    @if (phaseBadge(); as pb) {
-      <app-status-indicator data-testid="task-card-phase" [attr.data-phase]="pb.tone"
-                            [tone]="phaseTone(pb.tone)" [label]="pb.label" [cacTooltip]="pb.tooltip"
-                            [compact]="true" testId="task-card-phase-status" />
-    }
-    <app-task-card-quota-wait [wait]="currentQuotaWait()" />
-    @if (executionBadge(); as badge) {
-      @if (badge.tone !== 'running') {
-        <app-status-indicator data-testid="task-card-execution" [attr.data-execution]="badge.tone"
-                              [tone]="executionTone(badge.tone)" [label]="badge.label"
-                              [compact]="true" testId="task-card-execution-status" />
-      }
-    }
-    @if (currentPendingIntent(); as pi) {
-      <app-status-indicator tone="warning" [label]="pi.mode" [cacTooltip]="pendingTooltip(pi)"
-                            [compact]="true" testId="task-card-pending" />
-    }
-    @if (currentAutoLoop(); as al) {
-      <app-status-indicator data-testid="task-card-autoloop" [attr.data-hot]="loopHot() ? 'true' : null"
-                            [tone]="loopTone(loopHot())" [label]="'auto-loop ' + al.iteration + '/' + al.maxIterations"
-                            [cacTooltip]="loopTooltip(al)" [compact]="true" testId="task-card-autoloop-status" />
-    }
-    @if (reviewBadge(); as rb) {
-      <app-status-indicator data-testid="task-card-review" [attr.data-review]="rb.tone"
-                            [tone]="reviewTone(rb.tone)" [label]="rb.label" [cacTooltip]="rb.tooltip"
-                            [compact]="true" testId="task-card-review-status" />
-    }
-    @if (job().state === '4-auto-review') {
+  <app-task-card-lane-facts [job]="job()" part="reason" />
+  @if (compact()) {
+    @if (compactReason(); as reason) {
+      <app-status-indicator class="task-card__compact-reason" [tone]="reason.tone" [label]="reason.label"
+                            [detail]="reason.detail" [compact]="true" testId="task-card-compact-reason" />
+    } @else if (job().state === '4-auto-review') {
       <app-post-processing-activity [job]="job()" />
     }
-    @if (outcomeIssueBadge(); as oib) {
-      <app-status-indicator data-testid="task-card-outcome-issue" [attr.data-severity]="oib.tone"
-                            [tone]="issueTone(oib.tone)" [label]="oib.label" [cacTooltip]="oib.tooltip"
-                            [compact]="true" testId="task-card-outcome-issue-status" />
+  } @else {
+    @if (job().summary; as summary) {
+      <p class="task-card__summary" data-testid="task-card-summary"
+         [attr.data-dossier-item-scope]="job().projectName" [textContent]="summary"></p>
     }
-    @if (codeReviewRunning()) {
-      <app-status-indicator tone="running" label="code review…"
-                            cacTooltip="A user-triggered code review is running against this task's latest commit."
-                            [compact]="true" testId="task-card-code-review-running" />
+    @if (!showManualPickupStatus()) {
+      <app-card-waiting-line [task]="job()" />
     }
-  </div>
-  <!-- AGT-2818: one rendering of the durable refusal, shared with the detail
-       header, so the card also names the code and when it happened. -->
-  <app-remote-dispatch-rejection [execution]="displayedExecutionLocation()" [compact]="compact()" />
-  @if (cooldownBanner(); as cd) {
-    <div class="task-card__cooldown"
-         data-testid="task-card-cooldown-retry"
-         [attr.data-attempt]="cd.attempt"
-         [attr.data-seconds-left]="cd.secondsLeft"
-         role="status"
-         [cacTooltip]="cd.tooltip">
-      <app-status-indicator class="task-card__cooldown-label" tone="warning" [label]="cd.label"
-                            [compact]="true" testId="task-card-cooldown-retry-status" />
-      <span class="task-card__cooldown-countdown">{{ cd.countdown }}</span>
+    @if (showManualPickupStatus() || job().state !== '2-ready'
+        || (!job().waitingReason && (job().waitsOn?.blocked || job().pickupHold || job().liveStatus?.queue?.reasonCode))) {
+      <app-task-live-status [task]="job()" [dense]="compact()" />
+    }
+    @if (job().betterCandidates; as note) {
+      <app-better-candidate-lines class="task-card__better-candidates" [note]="note" prefix="" />
+    }
+    <app-task-card-quota-notice [task]="job()" [running]="isRunning()" />
+    @defer (when !!job().preview) { <app-task-preview [preview]="job().preview" [taskKey]="job().taskKey" /> }
+    @if (job().state === '2-ready' && job().needsInput; as needsInput) {
+      <section class="task-card__needs-input" data-testid="ready-needs-input" aria-label="Queued agent question">
+        <app-status-indicator tone="warning" label="Waiting to steer" [compact]="true" testId="ready-needs-input-status" />
+        <pre>{{ needsInput.message }}</pre>
+        @if (job().pendingIntent?.mode === 'steer' && job().pendingIntent?.prompt) {
+          <div data-testid="ready-needs-input-answer"><span>Answer:</span> {{ job().pendingIntent?.prompt }}{{ job().pendingIntent?.promptTruncated ? '…' : '' }}</div>
+        }
+      </section>
+    }
+    <div class="task-card__badges">
+      @defer (on immediate) { <app-card-environment-badges [task]="job()" /> }
+      @if (job().waitingForEngineDecision) {
+        <app-status-indicator role="status" tone="neutral" label="Waiting for engine decision"
+                              [compact]="true" testId="task-card-engine-wait" />
+      }
+      <app-batch-member [project]="job().projectName" [taskKey]="job().taskKey" [referenceKey]="job().key" [displayKey]="job().displayKey" [taskId]="job().id" />
+      <app-review-queue-pill [task]="job()" />
+      @if (job().exclusive; as exclusive) {
+        <!-- AGT-5029: an operator marked the card to run alone in its project. -->
+        <app-status-indicator data-testid="task-card-exclusive" role="status" tone="info" label="runs alone"
+                              [cacTooltip]="exclusive.reason"
+                              [compact]="true" testId="task-card-exclusive-status" />
+      }
+      @if (stalledState(); as stalled) {
+        <app-status-indicator data-testid="task-card-stalled" [attr.data-reason]="stalled.reason" role="status"
+                              tone="warning" [label]="stalled.label" [cacTooltip]="stalled.tooltip"
+                              [compact]="true" testId="task-card-stalled-status" />
+      }
+      @if (modeBadge(); as mb) {
+        <span class="task-card__mode-pill"
+              [class]="'task-card__mode-pill--' + mb.mode"
+              data-testid="task-card-mode"
+              [attr.data-mode]="mb.mode"
+              [cacTooltip]="mb.tooltip">
+          <span class="task-card__mode-glyph" aria-hidden="true">{{ mb.icon }}</span> {{ mb.label }}
+        </span>
+      }
+      <app-task-card-decision-chips [job]="job()" />
+      @if (dependencyChip(); as dep) {
+        <button type="button"
+                class="task-card__status-link"
+                [cacTooltip]="dep.tooltip"
+                [attr.data-tone]="dep.tone"
+                data-testid="task-card-waiting-on"
+                (click)="navigateToDependency(dep, $event)">
+          <app-status-indicator [tone]="dependencyTone(dep.tone)" [label]="dep.label" [compact]="true"
+                                testId="task-card-waiting-on-status" />
+        </button>
+      }
+      <app-failure-intervention-chip [origin]="job()" />
+      @if (providerAuthWait(); as authWait) {
+        @if (authWait.signInTarget) {
+          <button type="button"
+                  class="task-card__status-link"
+                  data-testid="task-card-provider-auth-wait"
+                  [cacTooltip]="authWait.tooltip"
+                  (click)="$event.stopPropagation(); codexSignIn.open(authWait.signInTarget)">
+            <app-status-indicator tone="warning" [label]="authWait.label + ' · Sign in'" [compact]="true"
+                                  testId="task-card-provider-auth-wait-status" />
+          </button>
+        } @else if (authWait.claudeSignInTarget) {
+          <button type="button"
+                  class="task-card__status-link"
+                  data-testid="task-card-provider-auth-wait"
+                  [cacTooltip]="authWait.tooltip"
+                  (click)="$event.stopPropagation(); claudeSignIn.open(authWait.claudeSignInTarget)">
+            <app-status-indicator tone="warning" [label]="authWait.label + ' · Sign in'" [compact]="true"
+                                  testId="task-card-provider-auth-wait-status" />
+          </button>
+        } @else {
+          <app-status-indicator data-testid="task-card-provider-auth-wait" role="status"
+                                tone="warning" [label]="authWait.label" [cacTooltip]="authWait.tooltip"
+                                [compact]="true" testId="task-card-provider-auth-wait-status" />
+        }
+      }
+      <app-review-decision-badges [job]="job()" />
+      @if (phaseBadge(); as pb) {
+        <app-status-indicator data-testid="task-card-phase" [attr.data-phase]="pb.tone"
+                              [tone]="phaseTone(pb.tone)" [label]="pb.label" [cacTooltip]="pb.tooltip"
+                              [compact]="true" testId="task-card-phase-status" />
+      }
+      @if (briefCheckBadge(); as briefCheck) {
+        <app-status-indicator data-testid="task-card-brief-check" [tone]="briefCheck.tone" [label]="briefCheck.label"
+                              [cacTooltip]="briefCheck.tooltip" [compact]="true" testId="task-card-brief-check-status" />
+      }
+      <app-task-card-quota-wait [wait]="currentQuotaWait()" />
+      @if (executionBadge(); as badge) {
+        @if (badge.tone !== 'running') {
+          <app-status-indicator data-testid="task-card-execution" [attr.data-execution]="badge.tone"
+                                [tone]="executionTone(badge.tone)" [label]="badge.label"
+                                [compact]="true" testId="task-card-execution-status" />
+        }
+      }
+      @if (currentPendingIntent(); as pi) {
+        <app-status-indicator tone="warning" [label]="pi.mode" [cacTooltip]="pendingTooltip(pi)"
+                              [compact]="true" testId="task-card-pending" />
+      }
+      @if (currentAutoLoop(); as al) {
+        <app-status-indicator data-testid="task-card-autoloop" [attr.data-hot]="loopHot() ? 'true' : null"
+                              [tone]="loopTone(loopHot())" [label]="'auto-loop ' + al.iteration + '/' + al.maxIterations"
+                              [cacTooltip]="loopTooltip(al)" [compact]="true" testId="task-card-autoloop-status" />
+      }
+      @if (reviewBadge(); as rb) {
+        <app-status-indicator data-testid="task-card-review" [attr.data-review]="rb.tone"
+                              [tone]="reviewTone(rb.tone)" [label]="rb.label" [cacTooltip]="rb.tooltip"
+                              [compact]="true" testId="task-card-review-status" />
+      }
+      @if (job().state === '4-auto-review') {
+        <app-post-processing-activity [job]="job()" />
+      }
+      @if (outcomeIssueBadge(); as oib) {
+        <app-status-indicator data-testid="task-card-outcome-issue" [attr.data-severity]="oib.tone"
+                              [tone]="issueTone(oib.tone)" [label]="oib.label" [cacTooltip]="oib.tooltip"
+                              [compact]="true" testId="task-card-outcome-issue-status" />
+      }
+      @if (codeReviewRunning()) {
+        <app-status-indicator tone="running" label="code review…"
+                              cacTooltip="A user-triggered code review is running against this task's latest commit."
+                              [compact]="true" testId="task-card-code-review-running" />
+      }
     </div>
+    <!-- AGT-2818: one rendering of the durable refusal, shared with the detail
+         header, so the card also names the code and when it happened. -->
+    <app-remote-dispatch-rejection [execution]="displayedExecutionLocation()" [compact]="compact()" />
+    @if (cooldownBanner(); as cd) {
+      <div class="task-card__cooldown"
+           data-testid="task-card-cooldown-retry"
+           [attr.data-attempt]="cd.attempt"
+           [attr.data-seconds-left]="cd.secondsLeft"
+           role="status"
+           [cacTooltip]="cd.tooltip">
+        <app-status-indicator class="task-card__cooldown-label" tone="warning" [label]="cd.label"
+                              [compact]="true" testId="task-card-cooldown-retry-status" />
+        <span class="task-card__cooldown-countdown">{{ cd.countdown }}</span>
+      </div>
+    }
   }
   <div class="task-card__meta">
     <span class="task-card__meta-main">
@@ -237,185 +258,188 @@
         [isDefault]="effectiveModelChip().isDefault"
         testId="task-card-effective-model"
         levelTestId="task-card-thinking-level" />
-      <app-model-migration-badge
-        [model]="job().model" [cliType]="job().cliType ?? null" [thinkingLevel]="job().thinkingLevel ?? null"
-        [explicit]="job().modelExplicit === true"
-        [jobId]="job().id" [project]="job().projectName"
-        [watchPath]="job().watchPath"
-        [pinMode]="job().pinMode"
-        testId="task-card-model-migration" />
-      <app-run-disposition-badges [execution]="displayedExecutionLocation()" [hostNamedElsewhere]="statusNamesHost()" [state]="job().state" [olderBriefPending]="job().olderBriefDelivery?.status === 'pending'" />
-      @if (integrationStatus(); as integ) {
-        <app-integration-status-badge
-          [integration]="integ"
-          [jobId]="job().id"
-          [watchPath]="job().watchPath" />
-      }
-      @if (externalDoneBadge(); as edb) {
-        <app-status-indicator tone="success" [label]="edb.label" [cacTooltip]="edb.tooltip"
-                              [compact]="true" testId="task-card-external-done" />
-      }
-      @if (tokenBubble(); as tb) {
-        <span class="task-card__token-wrap" appTokenPopover
-              (mouseenter)="tokenUsagePopover.ensureTypeBreakdownLoaded()"
-              (focusin)="tokenUsagePopover.ensureTypeBreakdownLoaded()">
-          <button type="button"
-                  class="task-card__token-bubble"
-                  [class.task-card__token-bubble--neutral]="tb.tier === 'neutral'"
-                  [class.task-card__token-bubble--blue]="tb.tier === 'blue'"
-                  [class.task-card__token-bubble--mauve]="tb.tier === 'mauve'"
-                  [class.task-card__token-bubble--peach]="tb.tier === 'peach'"
-                  data-testid="task-card-token-bubble"
-                  [attr.data-token-tier]="tb.tier"
-                  [attr.data-token-total]="tb.total"
-                  [attr.aria-label]="'Token usage: ' + tb.label + ' total tokens'"
-                  (click)="$event.stopPropagation()">
-            <span class="task-card__token-bars" aria-hidden="true">
-              <span></span><span></span><span></span>
-            </span>
-            <span class="task-card__token-label">{{ tb.label }}</span>
-          </button>
-          <app-task-token-usage-popover #tokenUsagePopover="tokenUsagePopover"
-            role="tooltip" data-token-popover hidden
-            data-testid="task-card-token-popover"
-            [attr.data-token-anchor]="job().taskKey"
-            [job]="job()"
-            [bubble]="tb" />
-        </span>
+      @if (!compact()) {
+        @defer (when job().modelExplicit || (job().model && job().cliType && job().thinkingLevel)) {
+          <app-model-migration-badge
+            [model]="job().model" [cliType]="job().cliType ?? null" [thinkingLevel]="job().thinkingLevel ?? null"
+            [explicit]="job().modelExplicit === true"
+            [jobId]="job().id" [project]="job().projectName"
+            [watchPath]="job().watchPath"
+            [pinMode]="job().pinMode"
+            testId="task-card-model-migration" />
+        }
+        <app-run-disposition-badges [execution]="displayedExecutionLocation()" [hostNamedElsewhere]="statusNamesHost()" [state]="job().state" [olderBriefPending]="job().olderBriefDelivery?.status === 'pending'" />
+        @if (integrationStatus(); as integ) {
+          @defer (on immediate) {
+            <app-integration-status-badge
+              [integration]="integ"
+              [jobId]="job().id"
+              [watchPath]="job().watchPath" />
+          }
+        }
+        @if (externalDoneBadge(); as edb) {
+          <app-status-indicator tone="success" [label]="edb.label" [cacTooltip]="edb.tooltip"
+                                [compact]="true" testId="task-card-external-done" />
+        }
+        @if (tokenBubble(); as tb) {
+          <span class="task-card__token-wrap">
+            <button type="button"
+                    class="task-card__token-bubble"
+                    [class.task-card__token-bubble--neutral]="tb.tier === 'neutral'"
+                    [class.task-card__token-bubble--blue]="tb.tier === 'blue'"
+                    [class.task-card__token-bubble--mauve]="tb.tier === 'mauve'"
+                    [class.task-card__token-bubble--peach]="tb.tier === 'peach'"
+                    data-testid="task-card-token-bubble"
+                    [attr.data-token-tier]="tb.tier"
+                    [attr.data-token-total]="tb.total"
+                    [attr.aria-label]="'Token usage: ' + tb.label + ' total tokens, ' + tb.costLine"
+                    [appHoverInspector]="usageInspector()"
+                    (click)="$event.stopPropagation()">
+              <span class="task-card__token-bars" aria-hidden="true">
+                <span></span><span></span><span></span>
+              </span>
+              <span class="task-card__token-label">{{ tb.label }}</span>
+            </button>
+          </span>
+        }
       }
     </span>
   </div>
-  @if (pipelineDots(); as pipe) {
-    <div class="task-card__pipeline"
-         data-testid="task-card-pipeline"
-         [cacTooltip]="pipe.tooltip">
-      <span class="task-card__pipeline-dots">
-        @for (dot of pipe.dots; track dot.id) {
-          <span class="task-card__pipeline-dot"
-                [class]="'task-card__pipeline-dot--' + dot.status"
-                [attr.data-step]="dot.id"
-                [attr.data-status]="dot.status"
-                [cacTooltip]="dot.label + ': ' + dot.status"></span>
-        }
-      </span>
-      @if (pipe.currentLabel) {
-        <span class="task-card__pipeline-current">{{ pipe.currentLabel }}</span>
-      }
-    </div>
-  }
-  @if (tagChips().length > 0 || job().taggingStatus === 'tagged') {
-    <div class="task-card__tags" data-testid="task-card-tags">
-      @if (job().taggingStatus === 'tagged') {
-        <span class="task-card__tag-chip" data-testid="task-card-tagging-status"
-              [style.--tag-color]="'var(--studio-fg-dim)'" cacTooltip="Tags assigned by auto-tag classification.">Auto-tagged</span>
-      }
-      @for (tg of tagChips(); track tg.id) {
-        <span class="task-card__tag-chip"
-              [class.task-card__tag-chip--ghost]="tg.ghost && !tg.concern && !tg.unparseable"
-              [class.task-card__tag-chip--concern]="tg.concern"
-              [class.task-card__tag-chip--unparseable]="tg.unparseable"
-              [attr.data-tag-id]="tg.id"
-              [attr.data-testid]="tg.concern ? 'task-card-concern-chip' : (tg.unparseable ? 'task-card-unparseable-chip' : null)"
-              [style.--tag-color]="tg.color"
-              [cacTooltip]="tg.tooltip">@if (tg.concern) { <span class="task-card__tag-chip-warn" aria-hidden="true">⚠</span> } @else if (tg.unparseable) { <span class="task-card__tag-chip-unparseable-glyph" aria-hidden="true">📝</span> }{{ tg.label }}</span>
-      }
-    </div>
-  }
-  <app-tag-proposals [projectName]="job().projectName" subjectKind="task" [subjectId]="job().taskKey" [taggingStatus]="job().taggingStatus ?? null" />
-  @if (publishableChip(); as pub) {
-    <div class="task-card__publishable" data-testid="task-card-publishable">
-      <span class="task-card__publishable-chip"
-            [cacTooltip]="'Accepted task work is publishable via: ' + pub.text + '.'">
-        <span class="task-card__publishable-label">publishable:</span> {{ pub.text }}
-      </span>
-    </div>
-  }
-  @if (changeContext(); as ch) {
-    <div class="task-card__change-context"
-         [attr.data-change-kind]="ch.kind"
-         [cacTooltip]="ch.tooltip"
-         data-testid="task-card-change-context">
-      <div class="task-card__change-head">
-        @if (mergeSignal(); as ms) {
-          <span class="task-card__merge-signal"
-                data-testid="task-card-merge-signal"
-                [attr.data-develop]="ms.develop.merged ? 'true' : 'false'"
-                [attr.data-main]="ms.main.merged ? 'true' : 'false'"
-                role="img"
-                [attr.aria-label]="ms.ariaLabel"
-                [cacTooltip]="ms.tooltip">
-            <app-status-indicator data-seg="develop" aria-hidden="true"
-                                  [tone]="mergeTone(ms.develop.merged)" [label]="ms.develop.short"
-                                  [compact]="true" testId="task-card-merge-develop" />
-            <app-status-indicator data-seg="main" aria-hidden="true"
-                                  [tone]="mergeTone(ms.main.merged)" [label]="ms.main.short"
-                                  [compact]="true" testId="task-card-merge-main" />
-          </span>
-        }
-        <span class="task-card__change-ref"
-              [attr.data-testid]="ch.kind === 'worktree' ? 'task-card-git' : 'task-card-git-state'"
-              [attr.data-git-state]="gitStateBadge()?.kind">
-          <span class="task-card__change-ref-icon"
-                [cacTooltip]="ch.refTooltip"
-                role="img"
-                [attr.aria-label]="ch.refTooltip">{{ ch.refIcon }}</span>
-          @if (ch.value) {
-            <span class="task-card__change-ref-value" data-truncatable>{{ ch.value }}</span>
+  @if (!compact()) {
+    @if (pipelineDots(); as pipe) {
+      <div class="task-card__pipeline"
+           data-testid="task-card-pipeline"
+           [cacTooltip]="pipe.tooltip">
+        <span class="task-card__pipeline-dots">
+          @for (dot of pipe.dots; track dot.id) {
+            <span class="task-card__pipeline-dot"
+                  [class]="'task-card__pipeline-dot--' + dot.status"
+                  [attr.data-step]="dot.id"
+                  [attr.data-status]="dot.status"
+                  [cacTooltip]="dot.label + ': ' + dot.status"></span>
           }
         </span>
-        @if (ch.summary) {
-          <span class="task-card__change-summary">{{ ch.summary }}</span>
-        }
-        @if (ch.stat) {
-          <span class="task-card__change-stat">{{ ch.stat }}</span>
+        @if (pipe.currentLabel) {
+          <span class="task-card__pipeline-current">{{ pipe.currentLabel }}</span>
         }
       </div>
-      @if (commitChainView(); as cc) {
-        <div class="task-card__commits"
-             [class.task-card__commits--review-only]="cc.variant === 'review'"
-             data-testid="task-card-commit"
-             [attr.data-variant]="cc.variant"
-             [attr.data-commit-count]="cc.totalCount"
-             [attr.data-has-files]="cc.anyFiles ? 'true' : null">
-          @for (row of cc.rows; track row.shortSha) {
-            <div class="task-card__commit-row"
-                 [cacTooltip]="row.tooltip"
-                 data-testid="task-card-commit-row"
-                 [attr.data-has-files]="row.hasFiles ? 'true' : null">
-              <span class="task-card__commit-sha">@if (cc.variant === 'full') {⏺ }{{ row.shortSha }}</span>
-              <span class="task-card__commit-subject" data-truncatable>{{ row.subject }}</span>
-              <span class="task-card__commit-files">{{ row.filesChanged }} {{ row.filesChanged === 1 ? 'file' : 'files' }}</span>
-            </div>
+    }
+    @if (tagChips().length > 0 || job().taggingStatus === 'tagged') {
+      <div class="task-card__tags" data-testid="task-card-tags">
+        @if (job().taggingStatus === 'tagged') {
+          <span class="task-card__tag-chip" data-testid="task-card-tagging-status"
+                [style.--tag-color]="'var(--studio-fg-dim)'" cacTooltip="Tags assigned by auto-tag classification.">Auto-tagged</span>
+        }
+        @for (tg of tagChips(); track tg.id) {
+          <span class="task-card__tag-chip"
+                [class.task-card__tag-chip--ghost]="tg.ghost && !tg.concern && !tg.unparseable"
+                [class.task-card__tag-chip--concern]="tg.concern"
+                [class.task-card__tag-chip--unparseable]="tg.unparseable"
+                [attr.data-tag-id]="tg.id"
+                [attr.data-testid]="tg.concern ? 'task-card-concern-chip' : (tg.unparseable ? 'task-card-unparseable-chip' : null)"
+                [style.--tag-color]="tg.color"
+                [cacTooltip]="tg.tooltip">@if (tg.concern) { <span class="task-card__tag-chip-warn" aria-hidden="true">⚠</span> } @else if (tg.unparseable) { <span class="task-card__tag-chip-unparseable-glyph" aria-hidden="true">📝</span> }{{ tg.label }}</span>
+        }
+      </div>
+    }
+    <app-tag-proposals [projectName]="job().projectName" subjectKind="task" [subjectId]="job().taskKey" [taggingStatus]="job().taggingStatus ?? null" />
+    @if (publishableChip(); as pub) {
+      <div class="task-card__publishable" data-testid="task-card-publishable">
+        <span class="task-card__publishable-chip"
+              [cacTooltip]="'Accepted task work is publishable via: ' + pub.text + '.'">
+          <span class="task-card__publishable-label">publishable:</span> {{ pub.text }}
+        </span>
+      </div>
+    }
+    @if (changeContext(); as ch) {
+      <div class="task-card__change-context"
+           [attr.data-change-kind]="ch.kind"
+           [cacTooltip]="ch.tooltip"
+           data-testid="task-card-change-context">
+        <div class="task-card__change-head">
+          @if (mergeSignal(); as ms) {
+            <span class="task-card__merge-signal"
+                  data-testid="task-card-merge-signal"
+                  [attr.data-develop]="ms.develop.merged ? 'true' : 'false'"
+                  [attr.data-main]="ms.main.merged ? 'true' : 'false'"
+                  role="img"
+                  [attr.aria-label]="ms.ariaLabel"
+                  [cacTooltip]="ms.tooltip">
+              <app-status-indicator data-seg="develop" aria-hidden="true"
+                                    [tone]="mergeTone(ms.develop.merged)" [label]="ms.develop.short"
+                                    [compact]="true" testId="task-card-merge-develop" />
+              <app-status-indicator data-seg="main" aria-hidden="true"
+                                    [tone]="mergeTone(ms.main.merged)" [label]="ms.main.short"
+                                    [compact]="true" testId="task-card-merge-main" />
+            </span>
           }
-          @if (cc.moreCount > 0) {
-            <div class="task-card__commit-more"
-                 [cacTooltip]="cc.moreTooltip"
-                 data-testid="task-card-commit-more">
-              +{{ cc.moreCount }} more {{ cc.moreCount === 1 ? 'commit' : 'commits' }}
-            </div>
+          <span class="task-card__change-ref"
+                [attr.data-testid]="ch.kind === 'worktree' ? 'task-card-git' : 'task-card-git-state'"
+                [attr.data-git-state]="gitStateBadge()?.kind">
+            <span class="task-card__change-ref-icon"
+                  [cacTooltip]="ch.refTooltip"
+                  role="img"
+                  [attr.aria-label]="ch.refTooltip">{{ ch.refIcon }}</span>
+            @if (ch.value) {
+              <span class="task-card__change-ref-value" data-truncatable>{{ ch.value }}</span>
+            }
+          </span>
+          @if (ch.summary) {
+            <span class="task-card__change-summary">{{ ch.summary }}</span>
+          }
+          @if (ch.stat) {
+            <span class="task-card__change-stat">{{ ch.stat }}</span>
           }
         </div>
-      } @else if (commitEmptyBadge(); as nb) {
-        <div class="task-card__no-commits"
-             [cacTooltip]="nb.tooltip"
-             data-testid="task-card-no-commits"
-             [attr.data-tone]="nb.tone">
-          <app-status-indicator [tone]="commitEmptyTone(nb.tone)" [label]="nb.label"
-                                [compact]="true" testId="task-card-no-commits-status" />
-        </div>
-      }
+        @if (commitChainView(); as cc) {
+          <div class="task-card__commits"
+               [class.task-card__commits--review-only]="cc.variant === 'review'"
+               data-testid="task-card-commit"
+               [attr.data-variant]="cc.variant"
+               [attr.data-commit-count]="cc.totalCount"
+               [attr.data-has-files]="cc.anyFiles ? 'true' : null">
+            @for (row of cc.rows; track row.shortSha) {
+              <div class="task-card__commit-row"
+                   [cacTooltip]="row.tooltip"
+                   data-testid="task-card-commit-row"
+                   [attr.data-has-files]="row.hasFiles ? 'true' : null">
+                <span class="task-card__commit-sha">@if (cc.variant === 'full') {⏺ }{{ row.shortSha }}</span>
+                <span class="task-card__commit-subject" data-truncatable>{{ row.subject }}</span>
+                <span class="task-card__commit-files">{{ row.filesChanged }} {{ row.filesChanged === 1 ? 'file' : 'files' }}</span>
+              </div>
+            }
+            @if (cc.moreCount > 0) {
+              <div class="task-card__commit-more"
+                   [cacTooltip]="cc.moreTooltip"
+                   data-testid="task-card-commit-more">
+                +{{ cc.moreCount }} more {{ cc.moreCount === 1 ? 'commit' : 'commits' }}
+              </div>
+            }
+          </div>
+        } @else if (commitEmptyBadge(); as nb) {
+          <div class="task-card__no-commits"
+               [cacTooltip]="nb.tooltip"
+               data-testid="task-card-no-commits"
+               [attr.data-tone]="nb.tone">
+            <app-status-indicator [tone]="commitEmptyTone(nb.tone)" [label]="nb.label"
+                                  [compact]="true" testId="task-card-no-commits-status" />
+          </div>
+        }
+      </div>
+    }
+    @if (job().state === '5-human-review') {
+      @defer (on immediate) { <app-acceptance-readiness-note [job]="job()" /> }
+    }
+    @if (job().state === '2-ready') {
+      <app-server-checkout-notice [projectName]="job().projectName" [compact]="true" />
+    }
+    @if (job().testEvidence) {
+      @defer (on immediate) { <app-test-evidence-status [task]="job()" /> }
+    }
+    <div class="task-card__activity">
+      Last activity: {{ relativeActivity() }}
     </div>
   }
-  @if (job().state === '5-human-review') {
-    @defer (on immediate) { <app-acceptance-readiness-note [job]="job()" /> }
-  }
-  @if (job().state === '2-ready') {
-    <app-server-checkout-notice [projectName]="job().projectName" [compact]="true" />
-  }
-  <app-test-evidence-status [task]="job()" />
-  <div class="task-card__activity">
-    Last activity: {{ relativeActivity() }}
-  </div>
 </div>
 @if (cardContextMenu()) {
 <app-menu

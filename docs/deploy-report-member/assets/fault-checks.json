@@ -1,0 +1,55 @@
+{
+ "checkedAt": "2026-12-19",
+ "faults": 8,
+ "rejected": 8,
+ "results": [
+  {
+   "id": "typed-number",
+   "what": "A note types a count with digits instead of a figure placeholder",
+   "rejected": true,
+   "firstError": "note summary.headline: \"9\" is a number the model typed; bind it as {f:...}"
+  },
+  {
+   "id": "approve-proposal",
+   "what": "A note proposes to answer the approval itself",
+   "rejected": true,
+   "firstError": "note question: proposal kind decision.answer is not allowed in a deploy report"
+  },
+  {
+   "id": "unknown-target",
+   "what": "A note targets a block the layout does not have",
+   "rejected": true,
+   "firstError": "note migration: target block \"rollback-plan\" is not in the layout"
+  },
+  {
+   "id": "unknown-fact",
+   "what": "A note relies on a fact the host does not read",
+   "rejected": true,
+   "firstError": "note review: fact \"incident.history\" is not read by this host"
+  },
+  {
+   "id": "unknown-identifier",
+   "what": "A note names a card that is not in the candidate",
+   "rejected": true,
+   "firstError": "note hostile-title.text: \"HRB-499\" is a number the model typed; bind it as {f:...}"
+  },
+  {
+   "id": "wrong-binding",
+   "what": "A card list block is bound to the release checks",
+   "rejected": true,
+   "firstError": "layout block card-list: a card-list block cannot show gate.checks"
+  },
+  {
+   "id": "missing-stage-section",
+   "what": "The layout drops the Stage section",
+   "rejected": true,
+   "firstError": "layout: report section stage is missing"
+  },
+  {
+   "id": "stale-assessment",
+   "what": "A fact changes after the assessment was written",
+   "rejected": true,
+   "firstError": "facts.figures.gate.open: 1, the host derives 0"
+  }
+ ]
+}

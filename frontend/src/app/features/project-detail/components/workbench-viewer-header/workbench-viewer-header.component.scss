@@ -47,29 +47,25 @@
   border-radius: var(--studio-compat-radius-4);
   background: var(--studio-accent-3);
 }
-.viewer-head__status[data-status='decision-pending'] {
+.viewer-head__status[data-column='proposed'] {
   background: color-mix(in srgb, var(--studio-warn) 14%, transparent);
 }
-.viewer-head__status[data-status='decision-pending'] i {
+.viewer-head__status[data-column='proposed'] i {
   background: var(--studio-warn);
 }
-.viewer-head__status[data-status='decided'] {
+.viewer-head__status[data-column='current'] {
   background: color-mix(in srgb, var(--studio-success) 8%, transparent);
 }
-.viewer-head__status[data-status='decided'] i {
+.viewer-head__status[data-column='current'] i {
   background: var(--studio-success);
 }
-.viewer-head__status[data-status='archived'] {
+.viewer-head__status[data-column='archived'],
+.viewer-head__status[data-column='draft'] {
   background: var(--studio-bg-hover);
 }
-.viewer-head__status[data-status='archived'] i {
+.viewer-head__status[data-column='archived'] i,
+.viewer-head__status[data-column='draft'] i {
   background: var(--studio-fg-dim);
-}
-
-.viewer-head__implementation-status {
-  display: inline-flex;
-  flex: 0 0 auto;
-  font-size: var(--studio-compat-type-15);
 }
 
 .viewer-head__tasks {

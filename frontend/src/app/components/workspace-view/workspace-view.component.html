@@ -1,0 +1,10 @@
+<section class="workspace-view" [attr.data-testid]="testid()" [attr.aria-label]="title()">
+  <header class="workspace-view__head">
+    <div class="workspace-view__intro">
+      <h1 class="workspace-view__title">{{ title() }}</h1>
+      <p class="workspace-view__meta" [attr.data-testid]="testid() + '-meta'"><ng-content select="[meta]" /></p>
+    </div>
+    <div class="workspace-view__controls"><ng-content select="[controls]" /></div>
+  </header>
+  <ng-content />
+</section>

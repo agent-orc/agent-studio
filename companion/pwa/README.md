@@ -12,4 +12,4 @@ When implemented it will be:
 
 The contract it must satisfy lives in [`docs/concepts/companion-app-design.md`](../../docs/concepts/companion-app-design.md). [ADR-0018](../../docs/system/architecture/decisions/adr-archive.md) holds the architecture decision.
 
-Until the PWA exists, the relay can be exercised with `curl` and the local processor's `CompanionSyncService` can be enabled to confirm the snapshot side of the wire.
+The relay remains available as reference code and can be exercised with `curl`. The backend sync service and its settings have been removed.

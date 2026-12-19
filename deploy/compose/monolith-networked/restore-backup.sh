@@ -69,16 +69,20 @@ fi
 
 restored_stack="$stack_dir/restored-stack"
 [ ! -e "$restored_stack" ] || fail "$restored_stack already exists"
+prefix="$(env_value STUDIO_IMAGE_PREFIX)"
+repository="$(env_value STUDIO_API_IMAGE_REPOSITORY)"
+image="${repository:-${prefix:-ghcr.io/agent-orc}/agent-studio-api}@sha256:$digest"
+operations_image="${prefix:-ghcr.io/agent-orc}/agent-operations-server@sha256:$operations_digest"
+docker image inspect "$image" "$operations_image" >/dev/null ||
+  fail 'Stage the pinned API and Operations Server images before restoring.'
 mkdir -p "$restored_stack"
-image="ghcr.io/agent-orc/agent-studio-api@sha256:$digest"
-operations_image="ghcr.io/agent-orc/agent-operations-server@sha256:$operations_digest"
 volume="studio-restore-$$"
 docker volume create "$volume" > /dev/null
 trap 'docker volume rm -f "$volume" > /dev/null; rmdir "$restored_stack" 2>/dev/null || true' EXIT
 
 # This marker outlives a failed restore and prevents Operations Server from
 # starting with restored, unfenced bearer credentials.
-docker run --rm --user 0 --network none -v "$data_dir/operations:/data/operations" \
+docker run --pull=never --rm --user 0 --network none -v "$data_dir/operations:/data/operations" \
   -v "$data_dir/operations-recovery:/recovery" --entrypoint /bin/sh "$image" -c '
     set -e
     touch /recovery/required
@@ -87,7 +91,7 @@ docker run --rm --user 0 --network none -v "$data_dir/operations:/data/operation
 
 # The API runs as UID 10001 and reads only owner-only key files: a root
 # one-shot hands the inputs and the empty targets to that account.
-docker run --rm --user 0 --network none \
+docker run --pull=never --rm --user 0 --network none \
   -v "$archive:/inputs/archive:ro" -v "$key:/inputs/backup.key:ro" -v "$secret_key:/inputs/secrets.kek:ro" \
   -v "$volume:/work" -v "$restored_stack:/restored-stack" -v "$data_dir/origin-pull:/origin-pull" \
   -v /srv/agent-studio:/studio-host \
@@ -107,7 +111,7 @@ agent=()
 if [ -n "${SSH_AUTH_SOCK:-}" ] && [ -S "$SSH_AUTH_SOCK" ]; then
   agent=(-v "$SSH_AUTH_SOCK:/run/ssh-agent" -e SSH_AUTH_SOCK=/run/ssh-agent)
 fi
-docker run --rm --user 10001:10001 "${agent[@]}" \
+docker run --pull=never --rm --user 10001:10001 "${agent[@]}" \
   -e GIT_SSH_COMMAND='ssh -o StrictHostKeyChecking=accept-new' \
   -v "$volume:/work" \
   -v "$data_dir/workspace:/data/workspace" -v "$data_dir/home:/data/home" -v "$data_dir/projects:/data/projects" \
@@ -126,14 +130,14 @@ docker run --rm --user 10001:10001 "${agent[@]}" \
   || { rmdir "$restored_stack" 2>/dev/null || true
        fail 'the restore did not complete; see the message above. The targets are empty again and the workspace repository from setup.sh is back; fix the cause and run restore-backup.sh again.'; }
 
-docker run --rm --user 0 --network none -v "$data_dir/operations:/data/operations" \
+docker run --pull=never --rm --user 0 --network none -v "$data_dir/operations:/data/operations" \
   --entrypoint /bin/sh "$operations_image" -c '
     set -e
     chown -R 1654:1654 /data/operations
     find /data/operations -type d -exec chmod 750 {} +
     find /data/operations -type f -exec chmod g+r {} +'
 backup_id="$(basename "$archive" .tar.gz.sbk)"
-docker run --rm --user 1654:1654 --network none -v "$data_dir/operations:/data/operations" \
+docker run --pull=never --rm --user 1654:1654 --network none -v "$data_dir/operations:/data/operations" \
   -v "$data_dir/operations-recovery:/recovery" \
   "$operations_image" recover /data/operations /recovery/required "$backup_id" \
   || fail 'Operations credentials could not be fenced; the recovery marker blocks Operations Server. Do not start the stack.'

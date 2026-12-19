@@ -1,6 +1,8 @@
 import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, output, signal } from '@angular/core';
-import type { TaskInfo } from '../../../../models/task.model';
+import { BOARD_PAGE_SIZE, type GroupedJobsResponse, type TaskInfo } from '../../../../models/task.model';
+import { forkJoin } from 'rxjs';
+import { TaskService } from '../../../../services/task.service';
 import {
   DELIVERY_COPY,
   deliveryHealthLabel,
@@ -12,7 +14,7 @@ import { deliveryStatusTone } from './delivery-status-tone';
 import { DeliveryColumnsService } from '../../../deployments/services/delivery-columns.service';
 import { LaneCollapseService } from '../../state/lane-collapse.service';
 import { TaskCardComponent } from '../task-card/task-card.component';
-import { buildDeliveryGroup, type BoardDeliveryColumn } from '../board-lane-layout.util';
+import { buildDeliveryGroup, deliveryRef, type BoardDeliveryColumn } from '../board-lane-layout.util';
 
 const FURTHEST_ONLY_KEY = 'deliveryFurthestOnly';
 const GROUP_COLLAPSE_KEY = 'delivery-group';
@@ -42,6 +44,7 @@ const GROUP_COLLAPSE_KEY = 'delivery-group';
   },
 })
 export class DeliverySectionComponent {
+  private readonly jobs = inject(TaskService);
   private readonly source = inject(DeliveryColumnsService);
   private readonly collapse = inject(LaneCollapseService);
 
@@ -49,6 +52,12 @@ export class DeliverySectionComponent {
   readonly projects = input<readonly string[]>([]);
   /** The filtered board feed; the section renders only cards it carries. */
   readonly tasks = input<readonly TaskInfo[]>([]);
+  readonly references = input<NonNullable<GroupedJobsResponse['laneReferences']>>({});
+  private readonly pages = signal<Record<string, number>>({});
+  private readonly hydrated = signal<ReadonlyMap<string, TaskInfo>>(new Map());
+  readonly loadingCards = signal(false);
+  readonly loadCardsFailed = signal(false);
+  private readonly retryCards = signal(0);
   readonly mobileColumnId = input<string | null>(null);
   readonly mutationsBlocked = input(false);
   readonly jobClick = output<TaskInfo>();
@@ -59,7 +68,11 @@ export class DeliverySectionComponent {
   readonly statusTone = deliveryStatusTone;
   readonly error = this.source.error;
   readonly furthestOnly = signal(readStoredFlag());
-  readonly group = computed(() => buildDeliveryGroup(this.source.responses(), this.tasks(), this.furthestOnly()));
+  readonly group = computed(() => buildDeliveryGroup(this.source.responses(), this.tasks(), this.furthestOnly(), {
+    references: Object.values(this.references()).flat(),
+    hydrated: this.hydrated(),
+    pages: this.pages(),
+  }));
   /** Count matches the header, including the active furthest-only display option. */
   readonly visible = computed(() => {
     const group = this.group();
@@ -71,6 +84,14 @@ export class DeliverySectionComponent {
   /** Grows the group like the lane groups: in proportion to its expanded columns. */
   readonly expandedColumns = computed(() => this.group().columns.filter((column) => !this.collapsed(column)).length);
 
+  showMore(column: BoardDeliveryColumn): void {
+    this.pages.update(pages => ({ ...pages, [column.id]: (pages[column.id] ?? 0) + 1 }));
+  }
+
+  retryCardLoad(): void {
+    this.retryCards.update(value => value + 1);
+  }
+
   toggleGroup(): void {
     this.collapse.toggleLaneCollapse(GROUP_COLLAPSE_KEY);
   }
@@ -81,6 +102,45 @@ export class DeliverySectionComponent {
 
   constructor() {
     effect(() => this.source.watch(this.projects()));
+    // A changed board publication may have moved or refreshed any of these cards.
+    effect(() => {
+      this.references();
+      this.hydrated.set(new Map());
+    });
+    effect(onCleanup => {
+      this.retryCards();
+      const columns = this.groupCollapsed() ? [] : this.group().columns.filter(column => !this.collapsed(column));
+      const missing = new Map(columns.flatMap(column => column.missing)
+        .map(reference => [deliveryRef(reference.projectName, reference.key), reference]));
+      this.loadCardsFailed.set(false);
+      this.loadingCards.set(missing.size > 0);
+      if (missing.size === 0) return;
+
+      const references = [...missing.values()];
+      const requests = [];
+      for (let offset = 0; offset < references.length; offset += BOARD_PAGE_SIZE) {
+        requests.push(this.jobs.getBoardCards(references.slice(offset, offset + BOARD_PAGE_SIZE)));
+      }
+      const subscription = forkJoin(requests).subscribe({
+        next: pages => {
+          const cards = pages.flat();
+          const resolved = new Map(cards.map(task => [deliveryRef(task.projectName, task.key || task.displayKey || task.id), task]));
+          // Missing references can vanish between the board snapshot and this read.
+          // Wait for a new snapshot or an explicit retry instead of chasing them.
+          if (resolved.size < missing.size) {
+            this.loadingCards.set(false);
+            this.loadCardsFailed.set(true);
+            return;
+          }
+          this.hydrated.update(previous => new Map([...previous, ...resolved]));
+        },
+        error: () => {
+          this.loadingCards.set(false);
+          this.loadCardsFailed.set(true);
+        },
+      });
+      onCleanup(() => subscription.unsubscribe());
+    });
     inject(DestroyRef).onDestroy(() => this.source.watch([]));
   }
 

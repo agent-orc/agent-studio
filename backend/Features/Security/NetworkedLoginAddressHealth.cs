@@ -28,8 +28,10 @@ public sealed class NetworkedLoginAddressHealth(TimeProvider clock)
         if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
         var trusted = (configuration["Security:TrustedProxyAddresses"] ?? "")
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (trusted.Any(raw => IPAddress.TryParse(raw, out var proxy)
-            && (proxy.IsIPv4MappedToIPv6 ? proxy.MapToIPv4() : proxy).Equals(address))) return true;
+        if (trusted.Any(raw => raw.Contains('/')
+                ? IPNetwork.TryParse(raw, out var network) && network.Contains(address)
+                : IPAddress.TryParse(raw, out var proxy)
+                    && (proxy.IsIPv4MappedToIPv6 ? proxy.MapToIPv4() : proxy).Equals(address))) return true;
         if (IPAddress.IsLoopback(address)) return true;
         var bytes = address.GetAddressBytes();
         if (bytes.Length == 4)

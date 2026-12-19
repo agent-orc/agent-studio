@@ -2,6 +2,7 @@ import { test, expect, Page } from '@playwright/test';
 import { startLongTaskRecorder } from '../helpers/timing';
 import { installFrontendOverride } from '../helpers/frontend-override';
 import { setTheme } from '../helpers/theme';
+import { installStreamedTurnBridge } from '../helpers/streamed-chat-turns';
 
 /**
  * Regression spec for project chat: visible failures,
@@ -96,6 +97,7 @@ async function installChatMocks(page: Page, project: string, initial?: Partial<M
     await route.continue();
   });
 
+  await installStreamedTurnBridge(page);
   return state;
 }
 

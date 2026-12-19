@@ -1,4 +1,3 @@
-using AgentStudio.Pipeline;
 using static AgentStudio.Tasks.TaskEndpointHelpers;
 
 namespace AgentStudio.Tasks;
@@ -22,7 +21,7 @@ public static class TaskIntegrationRetryEndpoints
             ProjectRegistry projects,
             GateEnvironmentRetryService retries,
             TaskTransitionService transitions,
-            CancellationToken ct) =>
+            IHostApplicationLifetime lifetime) =>
         {
             watchPath = ResolveWatchPath(projects, project, watchPath);
             var job = scanner.FindJob(jobId, watchPath);
@@ -33,33 +32,17 @@ public static class TaskIntegrationRetryEndpoints
             // GateEnvironmentRetryPolicy alone, so the button and the automatic
             // ladder can never disagree about the same card. The refusal carries
             // the policy's reason slug next to its operator-facing sentence.
-            var result = await retries.RetryNowAsync(job, ct);
-            // AGT-3964: a concept replay whose Dossier placement or concept
-            // review parked it did not integrate, whatever the merge said.
-            var integrated = result.Integrated;
-            // AGT-3810: an Escalated card was parked only because its passed
-            // delivery could not integrate. Once the replay landed it, the
-            // card returns to Human Review for the owner's acceptance instead
-            // of waiting on a decision the integration already answered.
-            string? movedTo = null;
-            if (integrated && job.State == TaskStates.Escalated)
-            {
-                var moved = await transitions.MoveAsync(job.Id, TaskStates.HumanReview, job.WatchPath, ct,
-                    cause: TaskCrudEndpoints.OperatorActor(context),
-                    reason: "Retry integration merged the reviewed delivery; the card returns to Human Review.",
-                    expectedSourceState: TaskStates.Escalated,
-                    transitionCause: LaneChangeCauses.OperatorMove,
-                    transitionDetail: "integration-retry");
-                if (moved.Status == MoveJobStatus.Success) movedTo = TaskStates.HumanReview;
-            }
+            var result = await retries.QueueOperatorRetryAsync(
+                job, TaskCrudEndpoints.OperatorActor(context), transitions, lifetime.ApplicationStopping);
             return result.Status switch
             {
-                GateEnvironmentRetryStatus.Replayed => Results.Ok(new
+                GateEnvironmentRetryStatus.Queued => Results.Accepted(value: new
                 {
-                    status = integrated ? "integrated" : "failed",
-                    movedTo,
+                    status = "queued",
+                    replayId = result.ReplayId,
+                    outcome = (string?)null,
+                    movedTo = (string?)null,
                     reason = result.Reason,
-                    outcome = result.Outcome?.ToString(),
                     rung = result.Rung,
                     deliverySha = result.DeliverySha,
                     integrationBranch = result.IntegrationBranch,

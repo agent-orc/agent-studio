@@ -3,6 +3,7 @@ import { Injectable, signal } from '@angular/core';
 export type DossierSectionId =
   | 'needs-decision'
   | 'current'
+  | 'draft'
   | 'needs-attention'
   | 'history'
   | 'documented'
@@ -57,10 +58,6 @@ export class DossierSectionStateService {
       /* Storage can be unavailable or full; the in-memory preference still works. */
     }
   }
-}
-
-export function dossierSectionStorageKey(projectId: string, section: DossierSectionId): string {
-  return storageKey(projectId, section);
 }
 
 function storageKey(projectId: string, section: DossierSectionId): string {

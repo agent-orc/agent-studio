@@ -34,8 +34,9 @@
 #   ATP_STABLE_API           stable API base URL (default: http://127.0.0.1:5031)
 #   ATP_RESTART_THRESHOLD    new-job count that triggers a restart (default: 3)
 #   ATP_RESTART_TRIGGER      review-batch (default) or main-advance
-#   ATP_DEPLOY_REMOTE        stable checkout remote watched by main-advance
-#                            (default: origin)
+#   ATP_STABLE_READ_URL      explicit read URL shared by the watcher and updater
+#   ATP_RELEASE_GIT_SCRIPT   path to the release Git helper (optional)
+#   ATP_DEPLOY_REMOTE        main-advance tracking ref namespace (default: origin)
 #   ATP_UPDATE_SCRIPT        update script path
 #                            (default: <dev-checkout>/scripts/update-stable.sh)
 #   ATP_GATE_DRAIN_TIMEOUT_SECONDS
@@ -67,7 +68,9 @@ STABLE="${ATP_STABLE_CHECKOUT:-$DEVSPACE_DIR/agent-taskboard-stable}"
 STABLE_API="${ATP_STABLE_API:-http://127.0.0.1:5031}"
 THRESHOLD="${ATP_RESTART_THRESHOLD:-3}"
 TRIGGER="${ATP_RESTART_TRIGGER:-review-batch}"
-DEPLOY_REMOTE="${ATP_DEPLOY_REMOTE:-origin}"
+DEPLOY_REMOTE="${ATP_DEPLOY_REMOTE:-${ATP_STABLE_REMOTE:-origin}}"
+READ_URL="${ATP_STABLE_READ_URL:-https://github.com/agent-orc/agent-studio.git}"
+RELEASE_GIT="${ATP_RELEASE_GIT_SCRIPT:-$THIS_CHECKOUT/scripts/release/release-git.sh}"
 UPDATE_SCRIPT="${ATP_UPDATE_SCRIPT:-$THIS_CHECKOUT/scripts/update-stable.sh}"
 GATE_DRAIN_TIMEOUT="${ATP_GATE_DRAIN_TIMEOUT_SECONDS:-120}"
 GATE_DRAIN_POLL="${ATP_GATE_DRAIN_POLL_SECONDS:-2}"
@@ -167,8 +170,8 @@ stable_full_head() {
 }
 
 remote_main_head() {
-  git -C "$STABLE" ls-remote --exit-code "$DEPLOY_REMOTE" refs/heads/main 2>/dev/null \
-    | awk 'NR == 1 { print $1 }'
+  refs=$("$RELEASE_GIT" ls-remote "$STABLE" "$READ_URL" --exit-code refs/heads/main) || return "$?"
+  printf '%s\n' "$refs" | awk '$2 == "refs/heads/main" { print $1 }'
 }
 
 # JSON string escaping for fields that can carry path-like values.
@@ -265,7 +268,13 @@ before="$(stable_head)"
 start_epoch="$(date -u +%s)"
 
 set +e
-"$UPDATE_SCRIPT" >&2
+if [ "$TRIGGER" = main-advance ]; then
+  ATP_STABLE_READ_URL="$READ_URL" ATP_RELEASE_GIT_SCRIPT="$RELEASE_GIT" \
+    ATP_STABLE_EXPECTED_SHA="$target_main" ATP_STABLE_REMOTE="$DEPLOY_REMOTE" ATP_STABLE_BRANCH=main \
+    "$UPDATE_SCRIPT" >&2
+else
+  "$UPDATE_SCRIPT" >&2
+fi
 update_rc=$?
 set -e
 

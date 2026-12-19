@@ -202,7 +202,8 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
     }
 
     internal static CapacityHost[] Hosts(DateTime now, IEnumerable<ClientIdentity> identities,
-        IReadOnlyList<RunnerCapabilitySnapshotDto> snapshots, Func<string, int>? activeLeases = null)
+        IReadOnlyList<RunnerCapabilitySnapshotDto> snapshots, Func<string, int>? activeLeases = null,
+        bool requireFallbackWriteAccess = true)
     {
         var clientsById = identities.DistinctBy(client => client.Id, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(client => client.Id, StringComparer.OrdinalIgnoreCase);
@@ -214,7 +215,7 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
             && host.HostAdmission.AdmissionState == "open" && Fresh(host.LastSeenAt, now)
             && host.Telemetry is { } telemetry && Fresh(telemetry.ObservedAt, now)
             && host.Capabilities.Any(capability => capability.Key == CapabilityProtocol.CodingExecutor && capability.IsFresh))
-            .Where(host => !clientsById.TryGetValue(host.RunnerId, out var client) || Usable(client))
+            .Where(host => !clientsById.TryGetValue(host.RunnerId, out var client) || Usable(client, requireFallbackWriteAccess))
             .Select(host =>
             {
                 clientsById.TryGetValue(host.RunnerId, out var client);
@@ -231,8 +232,18 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
                 var blocks = new List<CapacityBlock>();
                 if (adopted is null && configured is not null)
                     blocks.Add(new("admission", "Current capacity adoption is not reported"));
-                if (host.Telemetry.ClaimLoadGate is { State: "closed" } gate)
-                    blocks.Add(new("admission", $"Host load gate is closed ({gate.LoadPerCore:0.##} per core, threshold {gate.Threshold:0.##})"));
+                if (host.Telemetry.ClaimHold is { } hold && hold.IsFresh(now))
+                    blocks.Add(new("admission", $"{hold.Code}: {hold.Reason}"));
+                else if (host.Telemetry.ClaimLoadGate is { State: "closed" } gate)
+                    blocks.Add(new("admission", gate.Reason switch
+                    {
+                        // AGT-4234: memory closes claims next to load.
+                        ClaimGateReasons.MemoryAvailable when gate is { MemoryAvailableBytes: { } free, MinimumMemoryAvailableBytes: { } floor }
+                            => $"Host memory gate is closed ({free / 1073741824d:0.#} GiB available, below {floor / 1073741824d:0.#} GiB)",
+                        ClaimGateReasons.MemoryPressure when gate.MemoryPressureAvg10 is { } pressure
+                            => $"Host memory gate is closed (memory pressure {pressure:0.#}%, limit {gate.MaximumMemoryPressureAvg10:0.#}%)",
+                        _ => $"Host load gate is closed ({gate.LoadPerCore:0.##} per core, threshold {gate.Threshold:0.##})",
+                    }));
                 return new CapacityHost(host.RunnerId, host.Name, host.HostId, Math.Max(0, slots), used,
                     host.Capabilities.Where(capability => capability.IsFresh).Select(capability => capability.Key).ToHashSet(StringComparer.Ordinal), host.InstanceId)
                 {
@@ -243,7 +254,7 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
                     AdmissibleSlots = Math.Max(0, slots - used),
                 };
             }).ToArray();
-        var legacy = clientsById.Values.Where(host => !authoritative.Contains(host.Id) && Usable(host)
+        var legacy = clientsById.Values.Where(host => !authoritative.Contains(host.Id) && Usable(host, requireFallbackWriteAccess)
             && host.RunnerDaemonState == "running" && host.LastSeenAt is { } seen && Fresh(seen, now))
             .Select(host =>
             {
@@ -286,8 +297,9 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
     }
 
     private static bool Fresh(DateTime seen, DateTime now) => seen <= now && now - seen <= CodingCapacityProjection.HostFreshness;
-    private static bool Usable(ClientIdentity host) => host.Kind != ClientIdentityKind.Retired
-        && host.DrainRequestedAt is null && host.RetireRequestedAt is null && host.RunnerGitStatus != "read-only";
+    private static bool Usable(ClientIdentity host, bool requireFallbackWriteAccess)
+        => host.Kind != ClientIdentityKind.Retired && host.DrainRequestedAt is null && host.RetireRequestedAt is null
+            && (!requireFallbackWriteAccess || host.RunnerGitStatus != "read-only");
 
     internal static bool Assigned(ProjectSettings project, CapacityHost host)
         => ProjectExecutionPolicy.IsLocalExecution(project) ? host.IsLocal

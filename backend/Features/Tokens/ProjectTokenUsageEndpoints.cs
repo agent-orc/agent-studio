@@ -48,8 +48,8 @@ public static class ProjectTokenUsageEndpoints
                 string.Equals(e.Name, projectName, StringComparison.OrdinalIgnoreCase));
             if (entry is null)
                 return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
-            return await reads.ReadAsync("summary:" + projectName + "\n" + entry.Path,
-                () => Task.Run<object>(() => tokens.ProjectSummary(projectName, entry.Path)), ct);
+            return await reads.ReadAsync("summary:" + entry.Name + "\n" + entry.Path,
+                () => Task.FromResult<object>(tokens.ProjectSummary(entry.Name, entry.Path)), ct);
         });
 
         app.MapGet("/api/projects/{projectName}/token-usage/heatmap", (

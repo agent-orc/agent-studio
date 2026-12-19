@@ -47,7 +47,10 @@ routes, repair cards, and follow-ups without a parent route use
 `gpt-6.2-astra` is the strong tier, available only by explicit selection
 (pin-only since policy 2026-12-01).
 Older generations are superseded for automatic routing and remain selectable
-as pins where an execution host advertises them. Explicit installation
+as pins where an execution host advertises them.
+`gpt-6.3-astra` (released 11 December 2026) is in `explicitPinModels` only.
+No default, tier, floor, economy step, provider-rejection fallback or review
+step selects it. That needs a separate owner decision after the next deploy. Explicit installation
 settings for reviews, client and legacy profiles, and the orchestrator take
 precedence over the shipped defaults.
 
@@ -90,7 +93,7 @@ Both require host acceptance and must clear the card's correctness floor.
 | Model | Studio CLI floor | Claude Code default | Claude API default | Studio starting effort |
 |---|---|---|---|---|
 | Opus 5.5 | `2.1.281` | medium | medium | medium for merge resolution and migration offers, high for correctness-critical coding |
-| Sonnet 5.5 | `2.1.284` | medium | high | medium for routine feature and bug work, Watcher analysis and the balanced persona |
+| Sonnet 5.5 | `2.1.284` | medium | high | medium for routine feature and bug work and Watcher analysis |
 | Haiku 5.5 | `2.1.293` | medium | medium | low for bounded one-shot work and simple chores |
 | Fable 5.2 | Host acceptance | medium | high | Explicit selection for deeper work |
 
@@ -188,15 +191,15 @@ It holds consumer-class primary and ordered fallback routes, cap values, the
 cost-guard factor, and hysteresis parameters. `GET /api/model-selection/policy`
 returns the policy and the one-time migration count. The CLI Management editor
 updates one consumer row with `PUT /api/model-selection/policy/consumers/{consumer}`.
-On the first read of a stored policy, Studio adds the `persona` consumer if
+On the first read of a stored policy, Studio adds the `teamMember` consumer if
 missing. That write preserves saved consumers, compatibility profiles, migration
-counts and project routes. The balanced persona uses the configured consumer
-or project route for scheduling and launch. Frontier personas use the current
-Opus family and their descriptor effort. Before assigning a persona occurrence,
-Studio checks that the idle runner has fresh Claude Code and model acceptance
-evidence for that route. The claim endpoint checks again before recording the
-lease, so a provider refusal or CLI change between assignment and claim can
-hold the occurrence. New runners include their instance ID in the claim.
+counts and project routes. The `teamMember` consumer uses a Token Economy category.
+An activation override takes precedence over its descriptor category and the
+workspace default. Studio selects a model at the descriptor's thinking level,
+using fresh host acceptance and provider quota at assignment and again at claim.
+New runners include their instance ID in the claim. See the
+[team member category routing contract](../contracts/model-selection-api.md#team-member-category-routing)
+for the selection order, configuration and routing evidence.
 
 `ProjectSettings.ModelSelectionOverrides` can replace the route for a consumer,
 pipeline type, or step. `PUT /api/projects/{projectName}/pipeline-step` continues
@@ -222,17 +225,21 @@ instead. `fallbacks` in a consumer policy is either `"catalogue"` or an
 ordered array of policy routes. A consumer can use `route: "qualification"`
 instead of a fixed `primary`. Consumer keys include `coding`, `review-aspect`,
 `review-deep`, `review-grade`, `concept-fit`, `chat`, `one-shot`,
-`merge-resolver`, `persona`, and `card-creation`.
+`merge-resolver`, `teamMember`, and `card-creation`.
 
 | Method and route | Request | Successful response and effect |
 |---|---|---|
-| `GET /api/model-selection/policy` | None. | The full `ModelSelectionPolicy`: `version`, `consumers`, `caps`, `costGuardFactor`, `hysteresis`, `modelFallbacks`, `legacyProfiles`, and `migration`. The first read creates the file and performs the one-time migration. `migration` contains `inheritedSteps`, `explicitSteps`, `projects`, and `applied`. |
-| `PUT /api/model-selection/policy/consumers/{consumer}` | One complete `ConsumerModelPolicy` with optional `primary`, `route`, `fallbacks`, `sameClassOnly`, `stickyWithinCard`, and per-consumer `costGuardFactor`. | The full updated policy. The consumer must exist; route CLI ids must be valid and a supplied cost factor must be positive. |
+| `GET /api/model-selection/policy` | None. | The full `ModelSelectionPolicy`: `version`, `consumers`, `caps`, `costGuardFactor`, `hysteresis`, `modelFallbacks`, `legacyProfiles`, `migration`, and `providerPreference` when one is set. The first read creates the file and performs the one-time migration. `migration` contains `inheritedSteps`, `explicitSteps`, `projects`, and `applied`. |
+| `PUT /api/model-selection/policy/consumers/{consumer}` | One complete `ConsumerModelPolicy` with optional `primary`, `route`, `fallbacks`, `sameClassOnly`, `stickyWithinCard`, and per-consumer `costGuardFactor`. The `teamMember` consumer takes a [category](../contracts/model-selection-api.md#team-member-category-routing). | The full updated policy. The consumer must exist; route CLI ids must be valid and a supplied cost factor must be positive. |
 | `GET /api/model-selection/effective?project={projectName}&pipelineType={pipelineType}` | Both query parameters are optional; `pipelineType` must be valid when supplied. | `{ "project": ..., "pipelineType": ..., "routes": [...] }`. Each route has `consumer`, nullable `stepId`, `configured`, nullable `effective`, `rule`, and nullable `reason`. `configured` and `effective` use `cliType`, `model`, and `thinkingLevel`; a null `effective` means admission would wait. The preview does not launch a model. |
 | `GET /api/model-selection/active` | None. | `ModelSelectionEvent[]` lists open switch and unexpired health entries. A `returned` event with `closesId` removes the matching switch from this projection. |
 | `GET /api/model-selection/events` | Optional `provider`, `project`, `consumer`, `rule`, model `from` and `to`, `taskKey`, `eventId`, ISO timestamps `since` and `until`, and page `cursor`. | `{ "events": [...], "nextCursor": ... }`, newest first. The CLI Management view keeps its provider, project, consumer, rule, period, card, and event filters in the URL query. A card timeline receipt links to the view using `msCard` and `msEvent`; an event link ignores the default period so older receipts remain reachable. |
 | `PUT /api/projects/{projectName}/model-selection-overrides/{consumer}` | `{ "pipelineType": null, "override": { "primary": { "cliType": "codex", "model": "gpt-6.2-sol", "thinkingLevel": "medium" }, "fallbacks": [], "pinMode": "preference" } }`. `pipelineType` selects a type-specific override; omit or set it to null for the consumer-wide override. Set `override` to null to clear that scope. | `{ "projectName": ..., "modelSelectionOverrides": ... }`. Unknown projects or consumers are rejected; `pinMode` must be `preference` or `hard`. Overrides can also contain `byPipelineType` and `byStep` maps. |
 | `PUT /api/projects/{projectName}/pipeline-step` | The existing step body with `pipelineType`, `stepId`, optional `cliType`, `model`, `thinkingLevel`, and `pinMode` (default `preference`), alongside the other step settings. | The existing step response gains `modelSelectionOverrides`. A model or CLI selection writes the matching step override; clearing both removes it. The compatibility step fields remain readable. |
+| `GET /api/model-selection/policy/provider-preference` (`workspace.read`) | None. | `{ "preference": ..., "active": ..., "endReason": ..., "usedPercent": ... }`: the [provider preference](#provider-preference-agt-4746) or null, whether it applies now, why it ended, and the preferred provider's most used quota window. |
+| `PUT /api/model-selection/policy/provider-preference` (`workspace.operate`, operation `routing.provider-preference`) | `{ "provider": "claude", "until": "2026-12-08T12:00:00Z", "untilUsedPercent": 80, "keep": ["AGT-12"] }`. `provider` is `claude` or `codex`; at least one of `until` (in the future) and `untilUsedPercent` (1 to 100); at most 500 `keep` keys. | `{ "previous": ..., "state": ... }`; replaces any earlier preference and bumps the policy `revision`. `400 invalid-provider-preference` names the refused field. |
+| `DELETE /api/model-selection/policy/provider-preference` (same) | None. | `{ "ended": true\|false, "previous": ..., "state": ... }`. |
+| `PUT /api/tasks/{jobId}/route` (`project.cards.write`, operation `card.route`) | `{ "cliType": "claude", "model": "claude-opus-5-5", "thinkingLevel": "high", "pinMode": "hard" }`; `pinMode` defaults to `hard`. An operator API token holds the card's attention lease, as for a move. | `200 { "from": ..., "to": ... }` with `cliType`, `model`, `thinkingLevel` and `pinMode`: CLI, model, thinking level and pin in one fenced write, recorded as a `route_changed` timeline event with the previous and new values (AGT-4746). `409 card-running` for a running card, `409 card-route-refused` when the routing fence is busy, `404` for a missing card. |
 | `PUT /api/tasks/{jobId}/model`, `/thinking-level`, `/cli-type` | Respectively `{ "model": ..., "thinkingLevel": "medium", "pinMode": "preference" }`, `{ "thinkingLevel": ..., "pinMode": "preference" }`, and `{ "cliType": ..., "pinMode": "preference", "useOwnSession": ... }`. `pinMode` may be omitted and then defaults to `preference`. | `200 OK` for a saved card pin, `404` when the card is absent; invalid pin modes return `400`. The CLI route also validates `cliType`. The model update also accepts optional `thinkingLevel` for a joint write. These pins affect later attempts. |
 
 The project Pipeline page reads `GET /api/model-selection/effective` for its
@@ -360,7 +367,7 @@ Superseded generations stay visible under "Older models" when a newer
 generation is advertised. Each row shows the
 current input/output list price from the TokenEconomy cost API
 (`POST /api/token-pricing/calculate`). Rates come from the pinned TokenEconomy
-catalog. Studio holds only the dated Fable 5.2 and GPT-6.2 seeds in
+catalog. Studio holds only the dated Fable 5.2, GPT-6.2 and GPT-6.3 Astra seeds in
 `TokenEconomyPriceProvider` until a published release carries them; see
 [token pricing](token-pricing.md#gpt-62-reporting-coverage-agt-4388). Token cost for
 GPT-6 runs comes from the same dated TokenEconomy price snapshots. Cached
@@ -381,6 +388,11 @@ discovered ladder even though the API model page lists a different API ladder.
 The [Sol model page](https://developers.openai.com/api/docs/models/gpt-6-sol)
 and [Luna model page](https://developers.openai.com/api/docs/models/gpt-6-luna)
 each list a 1,050,000 token context window.
+GPT-6.3 Astra requires codex-cli `0.177.1`, the first release that ships it.
+Execution hosts below that floor advertise it as unavailable without a provider
+request. At or above the floor, the same discovery and host acceptance probe
+decide availability. Studio pins codex-cli `0.177.4`, the release the
+13 December 2026 runner-01 probe used.
 The picker disables a missing model with a version reason when an older CLI is
 installed. Pricing and aliases come from TokenEconomy `0.3.7`, using
 [Anthropic's pricing](https://platform.claude.com/docs/en/about-claude/pricing)
@@ -636,6 +648,7 @@ The model registry carries the provider ladders and Codex context windows:
 | `gpt-6.1-sol` | Execution-host advertisements | CLI reported `minimal, low, medium, high, xhigh`; default `xhigh` | 1,050,000 |
 | `gpt-6.2-sol` | Execution-host advertisements, verified from codex-cli `0.166.0` | `low, medium, high, xhigh, max, ultra`; default `low` | 500,000 |
 | `gpt-6.2-astra` | Execution-host advertisements, verified from codex-cli `0.166.0` | `low, medium, high, xhigh, max, ultra`; default `low` | 272,000 |
+| `gpt-6.3-astra` | Execution-host advertisements, from codex-cli `0.177.1` | `low, medium, high, xhigh, max, ultra`; default `medium` | 272,000 |
 
 Codex availability comes from execution-host advertisements. The ledger
 uses the pinned TokenEconomy catalogue and the dated GPT-6.2 listings
@@ -648,6 +661,17 @@ High = `high`, Extra High = `xhigh`, Max = `max`, Ultra = `ultra` (Ultra adds
 automatic subagent delegation). The API has no `none` effort for 6.2, so a
 stored `none` resolves to `low`. The context column is the Codex
 default window; both models support 1M through `model_context_window`.
+
+The GPT-6.3 Astra row comes from `codex debug models` on 0.177.4 with the
+host's ChatGPT login (runner-01, 13 December 2026). Its ladder comes from the
+registry, not from live discovery. The CLI also lists `persistent`. Codex
+describes it as a mode that uses a 24-hour time budget. Studio leaves it out
+because the CodingAgentRunner launch path maps any level outside its own
+ladder to the CLI default, so the level cannot reach the CLI. Studio
+normalizes `persistent`, `minimal` and `none` to the model default `medium`. The
+GPT-6.2 rule that maps unoffered levels to `low` does not apply to it. The
+picker lists GPT-6.3 Astra first. The available default, GPT-6.2 Sol, still
+caps the leading generation, so GPT-6.2 does not move to "Older models".
 
 Every former hardcoded `ModelIds.ClaudeHaiku45` / `ModelIds.Gpt54Mini` runtime
 default (`OrchestratorRunner.DefaultModel`, `SummaryGenerationService`,
@@ -1093,6 +1117,35 @@ upstream entries are explicit coverage gaps, even when the routing-rule drill
 passes. Focused tests exercise the same cases with a fixture equivalence source,
 and remote review tests cover all four aspects and grade with a sealed plan.
 
+## Provider preference (AGT-4746)
+
+The operator can make central model selection prefer one provider for new and
+waiting coding cards, for example to use up Claude's weekly window before it
+resets and keep Codex for later. The setting is `providerPreference` of the
+workspace policy: `provider`, `until`, `untilUsedPercent`, `keep`, `setAt`
+and `setBy`. It replaces the night-watch script that re-routed Codex cards in
+Ready to Claude.
+
+It applies to one selection when all of these hold:
+
+- the consumer is `coding` and the selection is not a same-session
+  continuation, so a running card is never re-routed;
+- the card is not hard-pinned and not in `keep`;
+- the card's route is on the other provider;
+- the time is before `until`, and the preferred provider's most used quota
+  window is below `untilUsedPercent` (a missing reading does not end it).
+
+Selection then plans the call with the per-CLI operator switch set for this
+call only and takes that plan when it is a `Fallback` onto the preferred
+provider: rule `operator-switch`, `modelFallback.reason`
+`operator-preference`, and the reason names the preference. The planner's
+rules stay in force: only a published equivalent, host model acceptance, the
+target's quota and the correctness floor. When the planner finds no usable
+route on the preferred provider, the card keeps the decision it gets without
+the preference. The card's stored route is never rewritten; the decision is
+run-scoped like every fallback. Unlike the per-CLI **prefer fallback now**
+switch, the preference moves no review, chat or one-shot work.
+
 ## Scoped operator route requests
 
 The confirmed route request freezes one unclaimed card or one remote review
@@ -1107,5 +1160,15 @@ until a canary report contains matching observed CLI and model usage and the
 Owner separately confirms extension. Undo compares the saved revision before
 restoring the original values and inheritance. Review request receipts are
 available through [studio-op routing](../../operations/setup/studio-op.md#routing).
+Since AGT-4746 `studio-op routing set-step` no longer opens a review canary:
+it applies a step route change directly through
+`POST /api/projects/{project}/step-routes` (`project.pipeline.write`,
+operation `project.step-route.set`). The body names `pipelineTypes`, either
+`steps` or a `pattern`, `cliType`, `model`, `thinkingLevel`, `pinMode`,
+`dryRun` and `reason`. It writes the same step setting and step selection as
+the pipeline step route for every matched step that runs a model and keeps
+the replaced values. `POST .../step-routes/{id}/undo` restores them while no
+later write changed a step (else `409 target-changed`), and
+`GET .../step-routes` lists the last 50 changes.
 The confirmed request writer is available on installations where Studio owns
 the card and review authorities.

@@ -1,0 +1,7 @@
+/* The badge is the shared status indicator; only the host participates in the caller's row. */
+:host {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  vertical-align: middle;
+}

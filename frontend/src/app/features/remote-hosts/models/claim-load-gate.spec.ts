@@ -9,6 +9,17 @@ describe('claimLoadGateLabel', () => {
       .toBe('Not claiming: load 5.5 per core above 4.0 for 12 min');
   });
 
+  it('names memory instead of load when memory closed the gate', () => {
+    const closed = { state: 'closed' as const, loadPerCore: 0.4, threshold: 1.5, sustainedSeconds: 60,
+      since: '2026-11-27T10:50:00Z', activeSlots: 10 };
+    expect(claimLoadGateLabel({ ...closed, reason: 'memory-available',
+      memoryAvailableBytes: 8 * 1024 ** 3, minimumMemoryAvailableBytes: 9.3 * 1024 ** 3 }))
+      .toBe('Not claiming: 8.0 GiB memory available, below 9.3 GiB');
+    expect(claimLoadGateLabel({ ...closed, reason: 'memory-pressure',
+      memoryPressureAvg10: 42.25, maximumMemoryPressureAvg10: 10 }))
+      .toBe('Not claiming: memory pressure 42.3% at or above 10%');
+  });
+
   it('keeps the open state accurate during a rising load window', () => {
     expect(claimLoadGateLabel({ state: 'open', loadPerCore: 4.4, threshold: 4,
       sustainedSeconds: 0, since: null, activeSlots: 7 }))

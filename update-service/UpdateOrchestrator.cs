@@ -119,9 +119,11 @@ public sealed class UpdateOrchestrator
             _logger.LogWarning("Forced update trigger from {Caller} (trigger={Trigger})", caller, trigger);
         if (PlacementRefusal() is { } refusal)
             return ("(none)", _store.Get().Phase, refusal);
-        var (_, behindBy) = RefreshGitStatus();
+        var (origin, behindBy) = RefreshGitStatus();
         // Release-mode updates are driven by an approved immutable tag, not by
         // whether this checkout happens to be behind the moving main branch.
+        if (!_options.RequireReleaseManifest && string.IsNullOrEmpty(origin))
+            return ("(none)", _store.Get().Phase, "Stable release source unavailable");
         if (!_options.RequireReleaseManifest && behindBy <= 0)
         {
             _logger.LogInformation("Update trigger ignored because stable is not behind origin (behindBy={BehindBy})", behindBy);
@@ -349,8 +351,7 @@ public sealed class UpdateOrchestrator
                 ? "git fetch + merge --ff-only"
                 : $"fetching immutable release {intendedRelease.Tag}", runId, startedAt);
             var (pullRc, pullOut) = intendedRelease is null
-                ? await RunBashAsync("-c", "git fetch origin main && git merge --ff-only FETCH_HEAD",
-                    _options.StableCheckoutDir, ct)
+                ? await FetchAndMergeMainAsync(ct)
                 : await RunProcessAsync("git", new[] { "checkout", "--detach", "--force", intendedRelease.Commit },
                     _options.StableCheckoutDir, ct);
             folder.WriteOutput("pull-output.txt", pullOut);
@@ -979,19 +980,25 @@ public sealed class UpdateOrchestrator
         }
     }
 
+    private async Task<(int Rc, string Output)> FetchAndMergeMainAsync(CancellationToken ct)
+    {
+        const string main = "+refs/heads/main:refs/remotes/origin/main";
+        var fetch = await ReleaseGitReader.FetchAsync(_options, main, ct);
+        if (fetch.ExitCode != 0) return (fetch.ExitCode, fetch.Error);
+        return await RunProcessAsync("git", new[] { "merge", "--ff-only", fetch.Ref }, _options.StableCheckoutDir, ct);
+    }
+
     private async Task<(int Rc, string Output, IReadOnlyList<string> Errors, ProjectReleaseDefinition? Definition)> FetchAndValidateCandidateAsync(
         ReleaseManifest release, CancellationToken ct)
     {
         var tagRef = $"refs/tags/{release.Tag}";
-        var dereferenced = $"{tagRef}^{{commit}}";
         var refSpec = $"{tagRef}:{tagRef}";
         var output = new StringBuilder();
-        var fetch = await RunProcessAsync("git", new[] { "fetch", "--no-tags", "origin", refSpec },
-            _options.StableCheckoutDir, ct);
-        output.AppendLine(fetch.Output);
-        if (fetch.Rc != 0) return (fetch.Rc, output.ToString(), Array.Empty<string>(), null);
+        var fetch = await ReleaseGitReader.FetchAsync(_options, refSpec, ct);
+        output.AppendLine(fetch.Error);
+        if (fetch.ExitCode != 0) return (fetch.ExitCode, output.ToString(), Array.Empty<string>(), null);
 
-        var resolved = await RunProcessAsync("git", new[] { "rev-parse", dereferenced },
+        var resolved = await RunProcessAsync("git", new[] { "rev-parse", $"{fetch.Ref}^{{commit}}" },
             _options.StableCheckoutDir, ct);
         output.AppendLine(resolved.Output);
         if (resolved.Rc != 0) return (resolved.Rc, output.ToString(), Array.Empty<string>(), null);

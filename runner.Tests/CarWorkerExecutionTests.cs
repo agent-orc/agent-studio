@@ -218,10 +218,10 @@ public sealed class CarWorkerExecutionTests : IDisposable
             root, nowUtc: start);
         var home = previous.HomePath;
         File.WriteAllText(Path.Combine(home, $"rollout-{session}.jsonl"), "{}");
-        var sweep = new RunnerCleanContexts(root, () => [], (_, _) => Task.FromResult(Array.Empty<string>()), _ => { });
-        async Task EvictAsync()
+        var sweep = new RunnerCleanContexts(root, () => [], _ => { });
+        void Evict()
         {
-            await sweep.SweepAsync(start.AddDays(RunnerCleanContexts.IdleRetentionDays + 1), default);
+            sweep.Sweep(start.AddDays(TaskCleanContextStore.DefaultRetentionDays + 1), default);
             Assert.False(Directory.Exists(home));
         }
 
@@ -246,12 +246,12 @@ public sealed class CarWorkerExecutionTests : IDisposable
                 workspace.RepoPath, workspace.WorkBranch, "HEAD", sha,
                 "host|" + home, null, session, "fresh-run", null, false, 0, 100, 20, 0, 120, 60, start.UtcDateTime),
         };
-        if (eviction == "before-decision") await EvictAsync();
+        if (eviction == "before-decision") Evict();
         var decision = await MechanicalSessionContinuation.DecideAsync(slot, workspace, "codex",
             "clean", "host", default, root);
         Assert.Equal(eviction == "before-decision" ? "clean-context-mismatch" : null, decision.Reason);
         Assert.Equal(eviction == "before-decision" ? null : session, decision.SessionId);
-        if (eviction == "before-launch") await EvictAsync();
+        if (eviction == "before-launch") Evict();
 
         var tokenCeiling = eviction == "before-launch" ? 1L : MechanicalSessionResumePolicy.TokenCeiling;
         var round = await RunFixtureAsync(fixture, prompt: fullPrompt, cleanContextKey: key,
@@ -359,6 +359,7 @@ public sealed class CarWorkerExecutionTests : IDisposable
         Assert.Equal("exec", run.SpawnedArgv![0]);
         Assert.DoesNotContain(run.SpawnedArgv!, arg => arg.StartsWith("developer_instructions=", StringComparison.Ordinal));
         Assert.DoesNotContain("background_terminal_max_timeout=300000", run.SpawnedArgv!);
+        Assert.DoesNotContain("approval_policy=\"never\"", run.SpawnedArgv!);
         Assert.DoesNotContain("features.image_generation=false", run.SpawnedArgv!);
         Assert.DoesNotContain("web_search=\"disabled\"", run.SpawnedArgv!);
     }
@@ -387,11 +388,13 @@ public sealed class CarWorkerExecutionTests : IDisposable
         Assert.Contains("Do not use separate sleep, wait, or empty write_stdin calls", argv[1]);
         Assert.Equal("-c", argv[2]);
         Assert.Equal("background_terminal_max_timeout=300000", argv[3]);
+        Assert.Equal("-c", argv[4]);
+        Assert.Equal("approval_policy=\"never\"", argv[5]);
         var expectedOverrides = new List<string>();
         if (!image) expectedOverrides.AddRange(["-c", "features.image_generation=false"]);
         if (!web) expectedOverrides.AddRange(["-c", "web_search=\"disabled\""]);
-        Assert.Equal(expectedOverrides, argv.Skip(4).TakeWhile(arg => arg != "exec"));
-        Assert.Equal("exec", argv[4 + expectedOverrides.Count]);
+        Assert.Equal(expectedOverrides, argv.Skip(6).TakeWhile(arg => arg != "exec"));
+        Assert.Equal("exec", argv[6 + expectedOverrides.Count]);
         Assert.DoesNotContain(argv, arg => arg.StartsWith("model_instructions_file=", StringComparison.Ordinal));
     }
 
@@ -451,7 +454,8 @@ public sealed class CarWorkerExecutionTests : IDisposable
                     {
                         ["FAKE_TERMINATION"] = mode,
                     },
-                });
+                },
+                cleanContextUserHome: Path.Combine(_root, "user"));
             Assert.False(timedOut);
             Assert.False(launchFailed);
             return result;

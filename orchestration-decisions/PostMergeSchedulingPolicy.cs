@@ -77,7 +77,7 @@ public readonly record struct PostMergeVerification(string TipSha, string Kind)
            && (Kind == candidate.Kind || candidate.Kind == "nightly");
 
     public bool IsMeasuredBy(PostMergeRunRecord run)
-        => run.Status is "green" or "red" && IsCoveredBy(new(run.TipSha, run.Kind));
+        => run.Status is "green" or "red" && !run.HasMissingEnvelopeEvidence() && IsCoveredBy(new(run.TipSha, run.Kind));
 }
 
 /// <summary>

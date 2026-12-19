@@ -1,0 +1,59 @@
+<app-workspace-view title="Goals" testid="workspace-goals">
+  <ng-container meta>
+    @if (reads()) {
+      {{ allRows().length }} {{ allRows().length === 1 ? 'goal' : 'goals' }} in {{ goalProjects() }} of {{ projectOptions().length }}
+      {{ projectOptions().length === 1 ? 'project' : 'projects' }} in {{ scopeLabel() }}.
+    }
+    Teams work toward goals; each goal links its decisions, cards and reports in its project.
+  </ng-container>
+  <ng-container controls>
+    <app-filter-select label="Project" allLabel="All projects" testid="workspace-goals-project-filter"
+                       [options]="projectOptions()" [value]="activeProject()" (valueChange)="project.set($event)" />
+  </ng-container>
+
+  @if (failed().length) {
+    <p class="workspace-goals__status" role="alert" data-testid="workspace-goals-failed">
+      Could not read the goals of {{ failed().join(', ') }}.
+      <button type="button" class="studio-button studio-button--secondary" (click)="reload()">Reload goals</button>
+    </p>
+  }
+
+  @if (!reads()) {
+    <app-loading-surface kind="list" label="Loading goals…" />
+  } @else {
+    <div class="workspace-goals__body">
+      <app-data-grid label="Goals of the workspace" testId="workspace-goals-table" [columns]="columns" [rows]="rows()"
+                     [rowId]="rowId" [rowLabel]="rowLabel" [rowTestId]="rowTestId" [selectable]="true"
+                     [selectedId]="selected()?.id ?? null" (rowSelect)="selectedId.set($event.id)">
+        <ng-template appGridCell="goal" [appGridCellOf]="rows()" let-row>
+          <span class="workspace-goals__key" [attr.data-key]="row.goal.key">{{ row.goal.key }} · {{ row.goal.type === 'guardrail' ? 'Guardrail' : 'Outcome' }}</span>
+          <span class="workspace-goals__title">{{ row.goal.title }}</span>
+        </ng-template>
+        <ng-template appGridCell="project" [appGridCellOf]="rows()" let-row>
+          <span data-testid="workspace-goal-project">{{ row.project }}</span>
+        </ng-template>
+        <ng-template appGridCell="owner" [appGridCellOf]="rows()" let-row>{{ row.goal.ownerName ?? teamMemberLabel(row.goal.owner) }}</ng-template>
+        <ng-template appGridCell="health" [appGridCellOf]="rows()" let-row>
+          @if (row.goal.health; as health) {
+            <app-status-indicator [tone]="healthTone(health)" [label]="healthLabel(health)" [compact]="true" />
+          } @else { <span class="workspace-goals__none">–</span> }
+        </ng-template>
+        <ng-template appGridCell="state" [appGridCellOf]="rows()" let-row>
+          <app-status-indicator [tone]="goalStateTone(row.goal)" [label]="goalStateLabel(row.goal.state)" />
+        </ng-template>
+        <p gridEmpty class="workspace-goals__status" data-testid="workspace-goals-empty">
+          @if (activeProject()) { This project has no goals yet. } @else { No project in this workspace has goals yet. }
+        </p>
+      </app-data-grid>
+
+      @if (selected(); as row) {
+        <aside class="workspace-goals__inspector" aria-label="Goal inspector" data-testid="workspace-goal-inspector">
+          <p class="workspace-goals__inspector-project">{{ row.project }}</p>
+          <app-goal-card [goal]="row.goal" [inspector]="true" />
+          <button type="button" class="studio-button studio-button--secondary" data-testid="workspace-goal-open"
+                  (click)="openInProject(row)">Open in {{ row.project }} goals</button>
+        </aside>
+      }
+    </div>
+  }
+</app-workspace-view>

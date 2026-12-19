@@ -1,3 +1,5 @@
+extern alias TaskServerAssembly;
+
 using System.Formats.Tar;
 using System.IO.Compression;
 using System.Security.Cryptography;
@@ -6,6 +8,7 @@ using System.Text.Json;
 using AgentStudio.Management;
 using AgentStudio.Secrets;
 using AgentStudio.Security;
+using AgentStudio.StudioData;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
@@ -29,6 +32,54 @@ public sealed class StudioBackupTests(ITestOutputHelper output) : IDisposable
     private readonly FakeTimeProvider _clock = new(Start);
 
     public void Dispose() => _fixture.Dispose();
+
+    [Fact]
+    public async Task Backup_manifest_reports_only_confirmed_fingerprints_and_dates()
+    {
+        var source = _fixture.CreateSecretKey();
+        var key = source.Load(createIfMissing: false);
+        var backup = BackupKey.Load(_fixture.KeyFile);
+        var configuration = _fixture.Configuration();
+        StudioRootKeyCommand.BackupMetadata(configuration).Confirm(backup.Id, null, Start);
+        var secretMetadata = ConfiguredKeyEncryptionKeySource.Metadata(configuration);
+        secretMetadata.Confirm(key.Id, secretMetadata.GenerationAt(key.Id), Start);
+        var service = _fixture.Service(_clock, target: null, secretKey: source);
+        var record = await service.CreateAsync("test", default);
+        await using var stream = File.OpenRead(_fixture.Catalog.ArchivePath(record.Id));
+        var archived = BackupArchive.Read(stream, backup, null, null, null).Manifest;
+        Assert.Equal(backup.Id, archived.KeyId);
+        Assert.Equal(key.Id, archived.SecretKeyId);
+        Assert.Equal(Start, archived.BackupKeyEscrowConfirmedAt);
+        Assert.Equal(Start, archived.SecretKeyEscrowConfirmedAt);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Backup_captures_the_Studio_data_repository_and_restore_checks_its_refs()
+    {
+        var root = StudioDataGit.Root(_fixture.Configuration());
+        Directory.CreateDirectory(root);
+        StudioDataGit.Run(root, ["init", "--bare", "--initial-branch=main", ".git"]);
+        var tree = StudioDataGit.Run(root, ["mktree"], "").Trim();
+        var commit = StudioDataGit.Run(root, ["commit-tree", tree], "Data\n", author: StudioDataAuthor.Studio).Trim();
+        var queue = StudioDataGit.Run(root, ["hash-object", "-w", "--stdin"], "pending notes").Trim();
+        const string pending = "refs/agent-studio/data-notes/PROJ-001";
+        StudioDataGit.Run(root, ["update-ref", "--stdin"], StudioDataGit.RefUpdate(StudioDataGit.Branch, commit, null)
+            + StudioDataGit.RefUpdate(pending, queue, null));
+
+        var service = _fixture.Service(_clock, target: null);
+        var record = await service.CreateAsync("test", default);
+        Assert.Contains($"workspace/{StudioDataGit.RelativeRoot}/.git/HEAD", _fixture.ReadArchive(record.Id).Keys);
+        Assert.Equal("verified", (await service.VerifyAsync(record.Id, "test", default)).Outcome);
+
+        var staging = Path.Combine(_fixture.Root, "restore");
+        BackupRestore.Restore(_fixture.Catalog.ArchivePath(record.Id), BackupKey.Load(_fixture.KeyFile),
+            new BackupRestorePlan(new Dictionary<string, string>(), CloneCheckouts: false, EverySourceUnder: staging));
+        var restored = Path.Combine(staging, "workspace", StudioDataGit.RelativeRoot);
+        Assert.Equal(commit, StudioDataGit.Ref(restored, StudioDataGit.Branch));
+        Assert.Equal(queue, StudioDataGit.Ref(restored, pending));
+        Assert.Equal("pending notes", StudioDataGit.Blob(restored, queue));
+    }
 
     [Fact]
     public void Cipher_round_trips_many_chunks_and_rejects_tampering_truncation_and_the_wrong_key()

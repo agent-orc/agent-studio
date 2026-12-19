@@ -2,7 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.Loader;
 using System.Text.Json;
-using AgentStudio.Pipeline;
+using AgentStudio.Gates;
 using AgentStudio.TaskServer.Contracts;
 
 var bin = args[0];
@@ -105,7 +105,7 @@ internal static class Benchmark
     private static async Task<int> WatchAsync(WatchRequest shard, string trx, string[] command)
     {
         // The pinned candidate can expose the gate watcher only to its own tests.
-        var type = typeof(GateShardHangPolicy).Assembly.GetType("AgentStudio.Pipeline.GateShardHangWatch", throwOnError: true)!;
+        var type = typeof(GateShardHangPolicy).Assembly.GetType("AgentStudio.Gates.GateShardHangWatch", throwOnError: true)!;
         var watch = Activator.CreateInstance(type, SuiteId, shard.Index, shard.Count, shard.Classes,
             GateShardHangPolicy.IdleBound(shard.EstimatedMs), GateShardHangPolicy.CompletedGrace)!;
         var observe = type.GetMethod("Observe")!.CreateDelegate<Action<string>>(watch);

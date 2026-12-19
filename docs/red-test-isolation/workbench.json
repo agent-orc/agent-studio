@@ -5,6 +5,8 @@
   "summary": "Owner direction of 23 November 2026: a failing test must be isolated and must not paralyse the whole system. In about 24 hours four repair cards (AGT-3975, AGT-3980, AGT-3981, AGT-3983) were opened and none was a regression of the blamed merge: two flaky, two environment. The single-run bisect without a control at the last green SHA explains why the newest merge was blamed. Proposal: build, prepare and a small base suite stop the line; any other test failing twice at the same SHA becomes a held quarantine (24 h, one renewal, cap 3 held and 8 total, server-side store) that keeps develop green with a count and holds only cards whose paths reach the test\u0027s covering folders (median 15 % of last week\u0027s integrations against 72 % for a test-project hold); flaky and environment failures get a 7-day report-only quarantine. The automatic project-wide pre-merge fallback after two hours is removed in favour of a per-incident ladder with owner items. A line guardian role classifies reds, chooses quarantine, revert or fix forward, puts the repair first with a model rung, and lifts on evidence, reviewed by six weighted criteria. One test envelope with a fingerprint and a canary gives review, gate and post-merge runs the same world. Thirteen decisions, nine slices.",
   "entrypoint": "index.html",
   "status": "documented",
+  "kind": "plan",
+  "state": "current",
   "phase": "decision-ready",
   "pattern": "concept",
   "updatedAt": "2026-12-06T12:00:00Z",
@@ -48,14 +50,28 @@
       "recommended": "B",
       "recommendation": "B. Build, prepare and the base suite confirmed twice",
       "rationale": "The base suite defines a usable develop; every other red is a fact about one area.",
-      "status": "decided",
+      "status": "assumed",
       "resolved": "Answered on 2026-11-26 by the delivered slices RT-1 to RT-9 (AGT-4002 to AGT-4010, audited in AGT-4060), built on the recommended option: option B",
-      "selectedOption": "B",
-      "decidedBy": [
-        "AGT-4002 to AGT-4010",
-        "AGT-4060"
-      ],
-      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
+      "assumedOption": "B",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "AGT-4777",
+          "editedAt": "2026-12-08T23:53:26Z",
+          "note": "Backfilled from AGT-4762 delivery evidence.",
+          "changes": {
+            "status": {
+              "from": "decided",
+              "to": "assumed"
+            },
+            "assumedOption": "B"
+          },
+          "cards": [
+            "AGT-4002 to AGT-4010",
+            "AGT-4060"
+          ]
+        }
+      ]
     },
     {
       "id": "RT-D2",
@@ -70,14 +86,28 @@
       "recommended": "B",
       "recommendation": "B. Held automatically on a routine test failing twice at the same SHA; report-only by the guardian on flaky or environment evidence",
       "rationale": "The double failure is already measured; isolation must take minutes.",
-      "status": "decided",
+      "status": "assumed",
       "resolved": "Answered on 2026-11-26 by the delivered slices RT-1 to RT-9 (AGT-4002 to AGT-4010, audited in AGT-4060), built on the recommended option: option B",
-      "selectedOption": "B",
-      "decidedBy": [
-        "AGT-4002 to AGT-4010",
-        "AGT-4060"
-      ],
-      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
+      "assumedOption": "B",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "AGT-4777",
+          "editedAt": "2026-12-08T23:53:26Z",
+          "note": "Backfilled from AGT-4762 delivery evidence.",
+          "changes": {
+            "status": {
+              "from": "decided",
+              "to": "assumed"
+            },
+            "assumedOption": "B"
+          },
+          "cards": [
+            "AGT-4002 to AGT-4010",
+            "AGT-4060"
+          ]
+        }
+      ]
     },
     {
       "id": "RT-D3",
@@ -92,14 +122,28 @@
       "recommended": "B",
       "recommendation": "B. Server-side store per project, read as a union with the file through one state route",
       "rationale": "A commit would need the integration it protects, and .agent-studio/ is a global build input.",
-      "status": "decided",
+      "status": "assumed",
       "resolved": "Answered on 2026-11-26 by the delivered slices RT-1 to RT-9 (AGT-4002 to AGT-4010, audited in AGT-4060), built on the recommended option: option B",
-      "selectedOption": "B",
-      "decidedBy": [
-        "AGT-4002 to AGT-4010",
-        "AGT-4060"
-      ],
-      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
+      "assumedOption": "B",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "AGT-4777",
+          "editedAt": "2026-12-08T23:53:26Z",
+          "note": "Backfilled from AGT-4762 delivery evidence.",
+          "changes": {
+            "status": {
+              "from": "decided",
+              "to": "assumed"
+            },
+            "assumedOption": "B"
+          },
+          "cards": [
+            "AGT-4002 to AGT-4010",
+            "AGT-4060"
+          ]
+        }
+      ]
     },
     {
       "id": "RT-D4",
@@ -114,14 +158,28 @@
       "recommended": "B",
       "recommendation": "B. Held 24 h plus one 24 h renewal while the repair is in progress; report-only 7 days; cap 3 held and 8 total",
       "rationale": "Long enough for one repair round, short enough to stay visible.",
-      "status": "decided",
+      "status": "assumed",
       "resolved": "Answered on 2026-11-26 by the delivered slices RT-1 to RT-9 (AGT-4002 to AGT-4010, audited in AGT-4060), built on the recommended option: option B",
-      "selectedOption": "B",
-      "decidedBy": [
-        "AGT-4002 to AGT-4010",
-        "AGT-4060"
-      ],
-      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
+      "assumedOption": "B",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "AGT-4777",
+          "editedAt": "2026-12-08T23:53:26Z",
+          "note": "Backfilled from AGT-4762 delivery evidence.",
+          "changes": {
+            "status": {
+              "from": "decided",
+              "to": "assumed"
+            },
+            "assumedOption": "B"
+          },
+          "cards": [
+            "AGT-4002 to AGT-4010",
+            "AGT-4060"
+          ]
+        }
+      ]
     },
     {
       "id": "RT-D5",
@@ -136,14 +194,28 @@
       "recommended": "B",
       "recommendation": "B. Guardian on two consecutive passes on tips that contain the repair; owner at any time",
       "rationale": "The evidence is mechanical; relapses within 7 days go to the owner.",
-      "status": "decided",
+      "status": "assumed",
       "resolved": "Answered on 2026-11-26 by the delivered slices RT-1 to RT-9 (AGT-4002 to AGT-4010, audited in AGT-4060), built on the recommended option: option B",
-      "selectedOption": "B",
-      "decidedBy": [
-        "AGT-4002 to AGT-4010",
-        "AGT-4060"
-      ],
-      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
+      "assumedOption": "B",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "AGT-4777",
+          "editedAt": "2026-12-08T23:53:26Z",
+          "note": "Backfilled from AGT-4762 delivery evidence.",
+          "changes": {
+            "status": {
+              "from": "decided",
+              "to": "assumed"
+            },
+            "assumedOption": "B"
+          },
+          "cards": [
+            "AGT-4002 to AGT-4010",
+            "AGT-4060"
+          ]
+        }
+      ]
     },
     {
       "id": "RT-D6",
@@ -158,14 +230,28 @@
       "recommended": "B",
       "recommendation": "B. Cards touching the test\u0027s covering folders or the confirmed suspect\u0027s paths; test project as fallback",
       "rationale": "A median of 15 % against 72 % of last week\u0027s integrations, and not wrong when the attribution is wrong.",
-      "status": "decided",
+      "status": "assumed",
       "resolved": "Answered on 2026-11-26 by the delivered slices RT-1 to RT-9 (AGT-4002 to AGT-4010, audited in AGT-4060), built on the recommended option: option B",
-      "selectedOption": "B",
-      "decidedBy": [
-        "AGT-4002 to AGT-4010",
-        "AGT-4060"
-      ],
-      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
+      "assumedOption": "B",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "AGT-4777",
+          "editedAt": "2026-12-08T23:53:26Z",
+          "note": "Backfilled from AGT-4762 delivery evidence.",
+          "changes": {
+            "status": {
+              "from": "decided",
+              "to": "assumed"
+            },
+            "assumedOption": "B"
+          },
+          "cards": [
+            "AGT-4002 to AGT-4010",
+            "AGT-4060"
+          ]
+        }
+      ]
     },
     {
       "id": "RT-D7",
@@ -180,36 +266,64 @@
       "recommended": "B",
       "recommendation": "B. Per-incident ladder with owner items at named points, no automatic project-wide step",
       "rationale": "The fallback stopped all integration overnight for four non-regressions.",
-      "status": "decided",
+      "status": "assumed",
       "resolved": "Answered on 2026-11-26 by the delivered slices RT-1 to RT-9 (AGT-4002 to AGT-4010, audited in AGT-4060), built on the recommended option: option B",
-      "selectedOption": "B",
-      "decidedBy": [
-        "AGT-4002 to AGT-4010",
-        "AGT-4060"
-      ],
-      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
+      "assumedOption": "B",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "AGT-4777",
+          "editedAt": "2026-12-08T23:53:26Z",
+          "note": "Backfilled from AGT-4762 delivery evidence.",
+          "changes": {
+            "status": {
+              "from": "decided",
+              "to": "assumed"
+            },
+            "assumedOption": "B"
+          },
+          "cards": [
+            "AGT-4002 to AGT-4010",
+            "AGT-4060"
+          ]
+        }
+      ]
     },
     {
       "id": "RT-D8",
       "decisionId": "triage-role",
       "title": "Form of the triage role",
-      "question": "Where does triage live in the persona team?",
+      "question": "Where does triage live in the team?",
       "options": {
-        "A": "A dispatcher persona strategy",
+        "A": "A dispatcher team member strategy",
         "B": "A separate line guardian role whose holds the dispatcher honours",
         "C": "Reliability engineer reports, owner triages"
       },
       "recommended": "B",
       "recommendation": "B. A separate line guardian role whose holds the dispatcher honours",
       "rationale": "Different facts, rights and criteria; one hand-over through typed holds.",
-      "status": "decided",
+      "status": "assumed",
       "resolved": "Answered on 2026-11-26 by the delivered slices RT-1 to RT-9 (AGT-4002 to AGT-4010, audited in AGT-4060), built on the recommended option: option B",
-      "selectedOption": "B",
-      "decidedBy": [
-        "AGT-4002 to AGT-4010",
-        "AGT-4060"
-      ],
-      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
+      "assumedOption": "B",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "AGT-4777",
+          "editedAt": "2026-12-08T23:53:26Z",
+          "note": "Backfilled from AGT-4762 delivery evidence.",
+          "changes": {
+            "status": {
+              "from": "decided",
+              "to": "assumed"
+            },
+            "assumedOption": "B"
+          },
+          "cards": [
+            "AGT-4002 to AGT-4010",
+            "AGT-4060"
+          ]
+        }
+      ]
     },
     {
       "id": "RT-D9",
@@ -224,14 +338,28 @@
       "recommended": "B",
       "recommendation": "B. Control at the last green SHA, two runs per point, stop on mixed, build only the failing test project",
       "rationale": "Removes the newest-merge bias at a bounded cost.",
-      "status": "decided",
+      "status": "assumed",
       "resolved": "Answered on 2026-11-26 by the delivered slices RT-1 to RT-9 (AGT-4002 to AGT-4010, audited in AGT-4060), built on the recommended option: option B",
-      "selectedOption": "B",
-      "decidedBy": [
-        "AGT-4002 to AGT-4010",
-        "AGT-4060"
-      ],
-      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
+      "assumedOption": "B",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "AGT-4777",
+          "editedAt": "2026-12-08T23:53:26Z",
+          "note": "Backfilled from AGT-4762 delivery evidence.",
+          "changes": {
+            "status": {
+              "from": "decided",
+              "to": "assumed"
+            },
+            "assumedOption": "B"
+          },
+          "cards": [
+            "AGT-4002 to AGT-4010",
+            "AGT-4060"
+          ]
+        }
+      ]
     },
     {
       "id": "RT-D10",
@@ -246,14 +374,28 @@
       "recommended": "B",
       "recommendation": "B. One test envelope with a fingerprint on every receipt and a canary",
       "rationale": "Removes this week\u0027s three differences; containers remain possible later.",
-      "status": "decided",
+      "status": "assumed",
       "resolved": "Answered on 2026-11-26 by the delivered slices RT-1 to RT-9 (AGT-4002 to AGT-4010, audited in AGT-4060), built on the recommended option: option B",
-      "selectedOption": "B",
-      "decidedBy": [
-        "AGT-4002 to AGT-4010",
-        "AGT-4060"
-      ],
-      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
+      "assumedOption": "B",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "AGT-4777",
+          "editedAt": "2026-12-08T23:53:26Z",
+          "note": "Backfilled from AGT-4762 delivery evidence.",
+          "changes": {
+            "status": {
+              "from": "decided",
+              "to": "assumed"
+            },
+            "assumedOption": "B"
+          },
+          "cards": [
+            "AGT-4002 to AGT-4010",
+            "AGT-4060"
+          ]
+        }
+      ]
     },
     {
       "id": "RT-D11",
@@ -268,14 +410,28 @@
       "recommended": "B",
       "recommendation": "B. Green with a quarantined count, red only on a line stop, isolated-tests panel",
       "rationale": "Says what is true with the existing status indicator.",
-      "status": "decided",
+      "status": "assumed",
       "resolved": "Answered on 2026-11-26 by the delivered slices RT-1 to RT-9 (AGT-4002 to AGT-4010, audited in AGT-4060), built on the recommended option: option B",
-      "selectedOption": "B",
-      "decidedBy": [
-        "AGT-4002 to AGT-4010",
-        "AGT-4060"
-      ],
-      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
+      "assumedOption": "B",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "AGT-4777",
+          "editedAt": "2026-12-08T23:53:26Z",
+          "note": "Backfilled from AGT-4762 delivery evidence.",
+          "changes": {
+            "status": {
+              "from": "decided",
+              "to": "assumed"
+            },
+            "assumedOption": "B"
+          },
+          "cards": [
+            "AGT-4002 to AGT-4010",
+            "AGT-4060"
+          ]
+        }
+      ]
     },
     {
       "id": "RT-D12",
@@ -290,14 +446,28 @@
       "recommended": "B",
       "recommendation": "B. After RT-1, RT-3 and RT-5 are delivered",
       "rationale": "Then a flaky or environment red no longer stops the project and attributions are checked.",
-      "status": "decided",
+      "status": "assumed",
       "resolved": "Answered on 2026-11-26: testing strategy fast is the default for all projects (Owner, 20./22.11.) and RT-1, RT-3 and RT-5 are on develop (AGT-4002, AGT-4004, AGT-4006): option B",
-      "selectedOption": "B",
-      "decidedBy": [
-        "AGT-4002 to AGT-4010",
-        "AGT-4060"
-      ],
-      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
+      "assumedOption": "B",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "AGT-4777",
+          "editedAt": "2026-12-08T23:53:26Z",
+          "note": "Backfilled from AGT-4762 delivery evidence.",
+          "changes": {
+            "status": {
+              "from": "decided",
+              "to": "assumed"
+            },
+            "assumedOption": "B"
+          },
+          "cards": [
+            "AGT-4002 to AGT-4010",
+            "AGT-4060"
+          ]
+        }
+      ]
     },
     {
       "id": "RT-D13",
@@ -312,14 +482,28 @@
       "recommended": "B",
       "recommendation": "B. Six criteria weighted 25, 20, 20, 15, 10, 10 with one week in shadow",
       "rationale": "Comparable with the dispatcher\u0027s DS-D7; the owner adjusts the weights afterwards.",
-      "status": "decided",
+      "status": "assumed",
       "resolved": "Answered on 2026-11-26 by the delivered slices RT-1 to RT-9 (AGT-4002 to AGT-4010, audited in AGT-4060), built on the recommended option: option B",
-      "selectedOption": "B",
-      "decidedBy": [
-        "AGT-4002 to AGT-4010",
-        "AGT-4060"
-      ],
-      "decisionNote": "decided by delivery, working assumption confirmed 2026-12-07"
+      "assumedOption": "B",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "AGT-4777",
+          "editedAt": "2026-12-08T23:53:26Z",
+          "note": "Backfilled from AGT-4762 delivery evidence.",
+          "changes": {
+            "status": {
+              "from": "decided",
+              "to": "assumed"
+            },
+            "assumedOption": "B"
+          },
+          "cards": [
+            "AGT-4002 to AGT-4010",
+            "AGT-4060"
+          ]
+        }
+      ]
     }
   ],
   "implementationTasks": [
@@ -388,7 +572,7 @@
           "Owner items are raised at the ladder points with a recommended option; every decision is logged."
         ]
       },
-      "promptMarkdown": "# RT-4 \u00B7 Quarantine store, develop state with counts and the incident ladder\n\nSource: \u0060docs/red-test-isolation/index.html\u0060 (AGT-3988), sections named below, and its \u0060workbench.json\u0060. Decisions: RT-D2 (B), RT-D3 (B), RT-D4 (B), RT-D5 (B), RT-D7 (B), RT-D11 (B, API part). Dependencies: RT-2, RT-3.\n\n**Area:** \u0060backend/Features/Pipeline/PostMerge/\u0060 (store, incident service, endpoints), \u0060backend/Features/Pipeline/TestQuarantine/\u0060, \u0060backend/Features/Deploy/DeployService.cs\u0060 (release hold call only), route permissions\n\n## Why\nDossier sections Quarantine (Where it lives, How it is shown) and After the first red. Today the only quarantine is the repository file with no writer, no cap and no UI; writing it automatically would need a commit and would select every routine suite (\u0060.agent-studio/\u0060 is a global input).\n\n## Deliver\n1. A server-side quarantine store per project beside \u0060PostMergeRunStore\u0060, with the AGT-W57 entry fields plus \u0060kind\u0060 (\u0060held\u0060, \u0060report-only\u0060), \u0060startedBy\u0060, \u0060startedAtUtc\u0060, \u0060incidentFingerprint\u0060, \u0060evidenceRunIds\u0060, \u0060coveringFolders\u0060, \u0060renewals\u0060, \u0060liftedBy\u0060, \u0060liftEvidence\u0060; resolved entries are kept, never deleted. Audit every change.\n2. API: \u0060GET /api/projects/{name}/test-quarantines\u0060, start, renew and lift routes for the system principal (until RT-8) and the owner; lift without evidence is owner-only. The runner state route (\u0060/api/runner/post-merge/projects/{project}\u0060) returns the union of active store entries and active repository-file entries (file entries count as owner report-only).\n3. \u0060PostMergeIncidentService\u0060 applies RT-2 decisions on every terminal receipt: start held or report-only quarantines, create or reuse the repair card (title \u0060Repair red test: \u003Ctest\u003E\u0060, first in Preparation, model rung from the decision), renew, lift, mark inconclusive, and raise owner items per the ladder with options and the recommended option. A line stop keeps today\u0027s behaviour of holding every non-repair delivery.\n4. Develop state: \u0060developState\u0060 is \u0060green\u0060 while only quarantined tests fail and \u0060red\u0060 only on a line stop; \u0060/api/develop-states\u0060 adds \u0060quarantinedCount\u0060, \u0060heldCount\u0060, \u0060lineStop\u0060 and \u0060quarantines[]\u0060. Release creation is refused while a held quarantine is active or the line is stopped; report-only entries do not block.\n5. Every decision writes one incident log entry with the fields of \u0060PersonaLogEntryV1\u0060 (decision id, rule and revision, facts digest, class, actions, held cards, lift condition, reason up to 280 characters).\n\n## Acceptance\n- A receipt with one routine test failing twice yields develop green with \u0060heldCount\u0060 1, one repair card first in Preparation and one log entry; a base test failing twice yields \u0060lineStop\u0060.\n- Two consecutive green covering receipts on tips that contain the repair integration lift the entry; a relapse within 7 days raises an owner item.\n- Renewal is refused the second time; the cap refuses a fourth held entry and raises an owner item; releases are refused while held.\n- The repository file still works for owner entries and its expiry semantics are unchanged.\n\n## Rules\nRead AGENTS.md, docs/start/contribution-and-style-guide.html, docs/system/contracts/orchestration-decisions.md, docs/system/domains/pipeline.md (Testing strategy, Post-merge develop checks, Flaky tests after integration, Red develop repair) and docs/concepts/orchestrator-drive-to-conclusion.html before changing outcome, retry or transition logic. Orchestration rules live only in orchestration-decisions/ as pure policies; hosts collect typed facts and apply returned decisions; keep TransitionDecisionBoundaryTests and MonolithDecisionBoundaryTests green. Use the Dossier recommendation as the working decision unless a recorded operator decision selects another option, and record in results/status.md which option you implemented. Workspace data only through the application API. Git stays platform-owned: do not commit, push or merge. Update the touched domain docs. No em dashes. Report changed files and exact verification commands."
+      "promptMarkdown": "# RT-4 \u00B7 Quarantine store, develop state with counts and the incident ladder\n\nSource: \u0060docs/red-test-isolation/index.html\u0060 (AGT-3988), sections named below, and its \u0060workbench.json\u0060. Decisions: RT-D2 (B), RT-D3 (B), RT-D4 (B), RT-D5 (B), RT-D7 (B), RT-D11 (B, API part). Dependencies: RT-2, RT-3.\n\n**Area:** \u0060backend/Features/Pipeline/PostMerge/\u0060 (store, incident service, endpoints), \u0060backend/Features/Pipeline/TestQuarantine/\u0060, \u0060backend/Features/Deploy/DeployService.cs\u0060 (release hold call only), route permissions\n\n## Why\nDossier sections Quarantine (Where it lives, How it is shown) and After the first red. Today the only quarantine is the repository file with no writer, no cap and no UI; writing it automatically would need a commit and would select every routine suite (\u0060.agent-studio/\u0060 is a global input).\n\n## Deliver\n1. A server-side quarantine store per project beside \u0060PostMergeRunStore\u0060, with the AGT-W57 entry fields plus \u0060kind\u0060 (\u0060held\u0060, \u0060report-only\u0060), \u0060startedBy\u0060, \u0060startedAtUtc\u0060, \u0060incidentFingerprint\u0060, \u0060evidenceRunIds\u0060, \u0060coveringFolders\u0060, \u0060renewals\u0060, \u0060liftedBy\u0060, \u0060liftEvidence\u0060; resolved entries are kept, never deleted. Audit every change.\n2. API: \u0060GET /api/projects/{name}/test-quarantines\u0060, start, renew and lift routes for the system principal (until RT-8) and the owner; lift without evidence is owner-only. The runner state route (\u0060/api/runner/post-merge/projects/{project}\u0060) returns the union of active store entries and active repository-file entries (file entries count as owner report-only).\n3. \u0060PostMergeIncidentService\u0060 applies RT-2 decisions on every terminal receipt: start held or report-only quarantines, create or reuse the repair card (title \u0060Repair red test: \u003Ctest\u003E\u0060, first in Preparation, model rung from the decision), renew, lift, mark inconclusive, and raise owner items per the ladder with options and the recommended option. A line stop keeps today\u0027s behaviour of holding every non-repair delivery.\n4. Develop state: \u0060developState\u0060 is \u0060green\u0060 while only quarantined tests fail and \u0060red\u0060 only on a line stop; \u0060/api/develop-states\u0060 adds \u0060quarantinedCount\u0060, \u0060heldCount\u0060, \u0060lineStop\u0060 and \u0060quarantines[]\u0060. Release creation is refused while a held quarantine is active or the line is stopped; report-only entries do not block.\n5. Every decision writes one incident log entry with the fields of \u0060TeamMemberLogEntryV1\u0060 (decision id, rule and revision, facts digest, class, actions, held cards, lift condition, reason up to 280 characters).\n\n## Acceptance\n- A receipt with one routine test failing twice yields develop green with \u0060heldCount\u0060 1, one repair card first in Preparation and one log entry; a base test failing twice yields \u0060lineStop\u0060.\n- Two consecutive green covering receipts on tips that contain the repair integration lift the entry; a relapse within 7 days raises an owner item.\n- Renewal is refused the second time; the cap refuses a fourth held entry and raises an owner item; releases are refused while held.\n- The repository file still works for owner entries and its expiry semantics are unchanged.\n\n## Rules\nRead AGENTS.md, docs/start/contribution-and-style-guide.html, docs/system/contracts/orchestration-decisions.md, docs/system/domains/pipeline.md (Testing strategy, Post-merge develop checks, Flaky tests after integration, Red develop repair) and docs/concepts/orchestrator-drive-to-conclusion.html before changing outcome, retry or transition logic. Orchestration rules live only in orchestration-decisions/ as pure policies; hosts collect typed facts and apply returned decisions; keep TransitionDecisionBoundaryTests and MonolithDecisionBoundaryTests green. Use the Dossier recommendation as the working decision unless a recorded operator decision selects another option, and record in results/status.md which option you implemented. Workspace data only through the application API. Git stays platform-owned: do not commit, push or merge. Update the touched domain docs. No em dashes. Report changed files and exact verification commands."
     },
     {
       "id": "RT-5",
@@ -444,7 +628,7 @@
     },
     {
       "id": "RT-8",
-      "title": "RT-8 \u00B7 Line guardian role in the persona team, in shadow",
+      "title": "RT-8 \u00B7 Line guardian role in the team, in shadow",
       "dependsOn": [
         "RT-5"
       ],
@@ -457,7 +641,7 @@
           "Ambiguous reds get one bounded model classification that cannot choose an action."
         ]
       },
-      "promptMarkdown": "# RT-8 \u00B7 Line guardian role in the persona team, in shadow\n\nSource: \u0060docs/red-test-isolation/index.html\u0060 (AGT-3988), sections named below, and its \u0060workbench.json\u0060. Decisions: RT-D8 (B), RT-D13 (B, shadow part). Dependencies: RT-5.\n\n**Area:** \u0060backend/Policies/personas/\u0060 (descriptor and revisions lock), \u0060backend/Features/Personas/\u0060 (role, principal, allow list, budget, log, shadow record), model classification call\n\n## Why\nDossier section Line guardian. Until this slice the RT-4 rules act as the system principal; the owner needs a named, reviewable role with rights, budget and a log, separate from the dispatcher.\n\n## Deliver\n1. A role \u0060line-guardian\u0060 (kind \u0060guardian\u0060, aspect \u0060delivery\u0060, project-scoped) with the Dossier\u0027s charter, following the dispatcher role pattern if DS-5 has landed, otherwise the persona descriptor schema with a new kind.\n2. Allow list of operations and tiers exactly as the Dossier\u0027s rights table; T2 operations become owner items with an expiry and use cap; non-grantable operations are refused by the policy step.\n3. Budget: model work at most one classification per incident and 60,000 tokens a week per project; compute for confirmation, control and bisect at most 90 core-minutes per incident and 600 a week per project, counted from receipts; exhaustion stops model work and raises an owner item, the rules keep running.\n4. Ambiguous classification: one schema-bound model call with the excerpt, envelope difference and suspect diff summary; it returns a class and evidence, never an action; the rules then decide.\n5. Shadow mode per project: the guardian computes and logs its decisions on every receipt next to the applied system decisions; a project setting switches it live (owner only), after which its principal applies RT-4\u0027s operations.\n6. Log entries with the \u0060PersonaLogEntryV1\u0060 fields; one feed item per closed incident.\n\n## Acceptance\n- In shadow, every receipt produces a guardian log entry and no applied change; after the owner switches a project live, quarantine and repair operations carry the guardian principal.\n- A T2 request (quarantine a base test) becomes an owner item and is not applied.\n- Budget exhaustion stops the model call and raises one owner item.\n\n## Rules\nRead AGENTS.md, docs/start/contribution-and-style-guide.html, docs/system/contracts/orchestration-decisions.md, docs/system/domains/pipeline.md (Testing strategy, Post-merge develop checks, Flaky tests after integration, Red develop repair) and docs/concepts/orchestrator-drive-to-conclusion.html before changing outcome, retry or transition logic. Orchestration rules live only in orchestration-decisions/ as pure policies; hosts collect typed facts and apply returned decisions; keep TransitionDecisionBoundaryTests and MonolithDecisionBoundaryTests green. Use the Dossier recommendation as the working decision unless a recorded operator decision selects another option, and record in results/status.md which option you implemented. Workspace data only through the application API. Git stays platform-owned: do not commit, push or merge. Update the touched domain docs. No em dashes. Report changed files and exact verification commands."
+      "promptMarkdown": "# RT-8 \u00B7 Line guardian role in the team, in shadow\n\nSource: \u0060docs/red-test-isolation/index.html\u0060 (AGT-3988), sections named below, and its \u0060workbench.json\u0060. Decisions: RT-D8 (B), RT-D13 (B, shadow part). Dependencies: RT-5.\n\n**Area:** \u0060backend/Policies/team-members/\u0060 (descriptor and revisions lock), \u0060backend/Features/TeamMembers/\u0060 (role, principal, allow list, budget, log, shadow record), model classification call\n\n## Why\nDossier section Line guardian. Until this slice the RT-4 rules act as the system principal; the owner needs a named, reviewable role with rights, budget and a log, separate from the dispatcher.\n\n## Deliver\n1. A role \u0060line-guardian\u0060 (kind \u0060guardian\u0060, aspect \u0060delivery\u0060, project-scoped) with the Dossier\u0027s charter, following the dispatcher role pattern if DS-5 has landed, otherwise the team member descriptor schema with a new kind.\n2. Allow list of operations and tiers exactly as the Dossier\u0027s rights table; T2 operations become owner items with an expiry and use cap; non-grantable operations are refused by the policy step.\n3. Budget: model work at most one classification per incident and 60,000 tokens a week per project; compute for confirmation, control and bisect at most 90 core-minutes per incident and 600 a week per project, counted from receipts; exhaustion stops model work and raises an owner item, the rules keep running.\n4. Ambiguous classification: one schema-bound model call with the excerpt, envelope difference and suspect diff summary; it returns a class and evidence, never an action; the rules then decide.\n5. Shadow mode per project: the guardian computes and logs its decisions on every receipt next to the applied system decisions; a project setting switches it live (owner only), after which its principal applies RT-4\u0027s operations.\n6. Log entries with the \u0060TeamMemberLogEntryV1\u0060 fields; one feed item per closed incident.\n\n## Acceptance\n- In shadow, every receipt produces a guardian log entry and no applied change; after the owner switches a project live, quarantine and repair operations carry the guardian principal.\n- A T2 request (quarantine a base test) becomes an owner item and is not applied.\n- Budget exhaustion stops the model call and raises one owner item.\n\n## Rules\nRead AGENTS.md, docs/start/contribution-and-style-guide.html, docs/system/contracts/orchestration-decisions.md, docs/system/domains/pipeline.md (Testing strategy, Post-merge develop checks, Flaky tests after integration, Red develop repair) and docs/concepts/orchestrator-drive-to-conclusion.html before changing outcome, retry or transition logic. Orchestration rules live only in orchestration-decisions/ as pure policies; hosts collect typed facts and apply returned decisions; keep TransitionDecisionBoundaryTests and MonolithDecisionBoundaryTests green. Use the Dossier recommendation as the working decision unless a recorded operator decision selects another option, and record in results/status.md which option you implemented. Workspace data only through the application API. Git stays platform-owned: do not commit, push or merge. Update the touched domain docs. No em dashes. Report changed files and exact verification commands."
     },
     {
       "id": "RT-9",
@@ -472,10 +656,10 @@
         "criteria": [
           "The six guardian criteria are projected weekly per project with provenance and a configurable weighted value.",
           "Shadow disagreements are listed with outcomes before the owner switches a project live.",
-          "The persona page shows the criteria in both themes with Playwright screenshots."
+          "The team member page shows the criteria in both themes with Playwright screenshots."
         ]
       },
-      "promptMarkdown": "# RT-9 \u00B7 Guardian criteria, weighted value and shadow comparison\n\nSource: \u0060docs/red-test-isolation/index.html\u0060 (AGT-3988), sections named below, and its \u0060workbench.json\u0060. Decisions: RT-D13 (B). Dependencies: RT-7, RT-8.\n\n**Area:** a persona projection for the guardian criteria, the persona page section, the weekly report template \u0060guardian-v1\u0060, Playwright coverage\n\n## Why\nDossier section Line guardian (How the owner reviews it). The owner reviews the guardian by time to isolate, false blames, time develop was really unusable, escapes, cost of repairs and held-card wait.\n\n## Deliver\n1. Weekly per-project projection from incident logs, receipts and integration refusals: the six criteria as defined in the Dossier, each with its window and provenance.\n2. Normalised scores and a weighted value with configurable weights, defaults 25, 20, 20, 15, 10, 10.\n3. Shadow comparison: guardian decisions against applied decisions, with every disagreement listed and its outcome once known.\n4. Persona page section and weekly report from the template; owner control to switch a project live, showing the shadow week\u0027s numbers next to it.\n5. Playwright coverage with screenshots in both themes at 1280 and 390 px.\n\n## Acceptance\n- A fixture week with one false blame, one escape and two incidents produces the expected criteria values and weighted value.\n- The persona page shows the criteria, the shadow disagreements and the switch-live control in both themes.\n\n## Rules\nRead AGENTS.md, docs/start/contribution-and-style-guide.html, docs/system/contracts/orchestration-decisions.md, docs/system/domains/pipeline.md (Testing strategy, Post-merge develop checks, Flaky tests after integration, Red develop repair) and docs/concepts/orchestrator-drive-to-conclusion.html before changing outcome, retry or transition logic. Orchestration rules live only in orchestration-decisions/ as pure policies; hosts collect typed facts and apply returned decisions; keep TransitionDecisionBoundaryTests and MonolithDecisionBoundaryTests green. Use the Dossier recommendation as the working decision unless a recorded operator decision selects another option, and record in results/status.md which option you implemented. Workspace data only through the application API. Git stays platform-owned: do not commit, push or merge. Update the touched domain docs. No em dashes. Report changed files and exact verification commands."
+      "promptMarkdown": "# RT-9 \u00B7 Guardian criteria, weighted value and shadow comparison\n\nSource: \u0060docs/red-test-isolation/index.html\u0060 (AGT-3988), sections named below, and its \u0060workbench.json\u0060. Decisions: RT-D13 (B). Dependencies: RT-7, RT-8.\n\n**Area:** a team member projection for the guardian criteria, the team member page section, the weekly report template \u0060guardian-v1\u0060, Playwright coverage\n\n## Why\nDossier section Line guardian (How the owner reviews it). The owner reviews the guardian by time to isolate, false blames, time develop was really unusable, escapes, cost of repairs and held-card wait.\n\n## Deliver\n1. Weekly per-project projection from incident logs, receipts and integration refusals: the six criteria as defined in the Dossier, each with its window and provenance.\n2. Normalised scores and a weighted value with configurable weights, defaults 25, 20, 20, 15, 10, 10.\n3. Shadow comparison: guardian decisions against applied decisions, with every disagreement listed and its outcome once known.\n4. Team member page section and weekly report from the template; owner control to switch a project live, showing the shadow week\u0027s numbers next to it.\n5. Playwright coverage with screenshots in both themes at 1280 and 390 px.\n\n## Acceptance\n- A fixture week with one false blame, one escape and two incidents produces the expected criteria values and weighted value.\n- The team member page shows the criteria, the shadow disagreements and the switch-live control in both themes.\n\n## Rules\nRead AGENTS.md, docs/start/contribution-and-style-guide.html, docs/system/contracts/orchestration-decisions.md, docs/system/domains/pipeline.md (Testing strategy, Post-merge develop checks, Flaky tests after integration, Red develop repair) and docs/concepts/orchestrator-drive-to-conclusion.html before changing outcome, retry or transition logic. Orchestration rules live only in orchestration-decisions/ as pure policies; hosts collect typed facts and apply returned decisions; keep TransitionDecisionBoundaryTests and MonolithDecisionBoundaryTests green. Use the Dossier recommendation as the working decision unless a recorded operator decision selects another option, and record in results/status.md which option you implemented. Workspace data only through the application API. Git stays platform-owned: do not commit, push or merge. Update the touched domain docs. No em dashes. Report changed files and exact verification commands."
     }
   ],
   "key": "AGT-W3465",

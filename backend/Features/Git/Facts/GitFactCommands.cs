@@ -230,16 +230,29 @@ internal static class GitFactCommands
     /// <summary>
     /// First-parent patches of <paramref name="shas"/> in one batched
     /// <c>git log -p</c>, split per commit. A commit whose patch did not fit in
-    /// <see cref="MaxPatchBytes"/> is absent from the result.
+    /// <see cref="MaxPatchBytes"/> is absent from the result. A missing Git
+    /// commit object is also absent and is reported in <paramref name="missing"/>.
     /// </summary>
-    internal static IReadOnlyDictionary<string, string> ReadPatches(string root, IReadOnlyCollection<string> shas)
+    internal static IReadOnlyDictionary<string, string> ReadPatches(string root, IReadOnlyCollection<string> shas,
+        out IReadOnlyList<string> missing)
     {
         var patches = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        missing = [];
         if (shas.Count == 0) return patches;
-        var result = RunBinary(root, ["-c", "core.quotepath=off", "log", "--no-walk=unsorted", "--stdin", "--root",
-            "-M", "--diff-merges=first-parent", "-p", "--no-color", "--no-ext-diff", "--format=%x1egit-facts-patch:%H"],
-            string.Join('\n', shas) + "\n", MaxPatchBytes);
-        if (!result.Success && !result.OutputTruncated) throw new GitFactReadException("log", result.StandardError);
+        var result = LogPatches(root, shas);
+        if (!result.Success && !result.OutputTruncated)
+        {
+            if (result.FailureKind != GitProcessFailureKind.None)
+                throw new GitFactReadException("log", result.StandardError);
+
+            // Commit facts can outlive a removed Git object. Isolate that case
+            // so one missing SHA does not discard the whole batch every pass.
+            var present = Existing(root, shas, out missing);
+            if (missing.Count == 0) throw new GitFactReadException("log", result.StandardError);
+            if (present.Count == 0) return patches;
+            result = LogPatches(root, present);
+            if (!result.Success && !result.OutputTruncated) throw new GitFactReadException("log", result.StandardError);
+        }
         var text = Encoding.UTF8.GetString(result.StandardOutput);
         var records = text.Split(CommitMarker, StringSplitOptions.RemoveEmptyEntries);
         // A truncated read cut the last record; it is read again on its own.
@@ -254,6 +267,11 @@ internal static class GitFactCommands
         }
         return patches;
     }
+
+    private static GitBinaryProcessResult LogPatches(string root, IReadOnlyCollection<string> shas)
+        => RunBinary(root, ["-c", "core.quotepath=off", "log", "--no-walk=unsorted", "--stdin", "--root",
+            "-M", "--diff-merges=first-parent", "-p", "--no-color", "--no-ext-diff", "--format=%x1egit-facts-patch:%H"],
+            string.Join('\n', shas) + "\n", MaxPatchBytes);
 
     /// <summary>The name-status and numstat of <c>base..head</c> as one tree diff.</summary>
     internal static IReadOnlyList<GitCommitFileFact> RangeFiles(string root, string baseSha, string headSha)

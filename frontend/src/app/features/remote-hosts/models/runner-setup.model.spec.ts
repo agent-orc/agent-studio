@@ -20,10 +20,9 @@ const HOST: RemoteHost = {
 const VALID: RunnerSetupConfig = {
   sshTarget: 'agent-runner',
   taskServerUrl: 'https://tasks.example.test',
-  connectionMode: 'central',
+  connectionMode: 'tunnel',
   clientId: 'runner-client-01',
   gitRemote: 'https://github.com/example/agent-studio.git',
-  requestedProjects: 'PROJ-001, PROJ-002',
   gitPushRemote: 'git@github.com:example/agent-studio.git',
 };
 
@@ -49,6 +48,16 @@ describe('runner setup model', () => {
     expect(runnerSetupIssues({ ...loopback, connectionMode: 'tunnel' })).toEqual([]);
   });
 
+  it.each(['central', 'lan'] as const)('builds the native %s handoff using the enrolled identity', connectionMode => {
+    const config = { ...VALID, connectionMode, attachment: { hostId: 'physical-a', observedRunnerId: 'review-a' } };
+    expect(runnerSetupIssues(config)).toEqual([]);
+    const request = buildRunnerSetupRequest(HOST, config);
+    expect(request.command).toBe("bash scripts/remote-runner-onboard.sh --coding-handoff --host 'agent-runner'"
+      + ` --server 'https://tasks.example.test' --topology '${connectionMode}' --runner-id 'physical-a-coding'`);
+    expect(request.prompt).toContain('GitHub App broker');
+    expect(request.prompt).not.toContain('provider-auth.env');
+  });
+
   it('builds the exact idempotent remote setup and protected provider-auth contract', () => {
     const request = buildRunnerSetupRequest(HOST, VALID);
 
@@ -56,7 +65,7 @@ describe('runner setup model', () => {
     expect(request.command).toContain('bash scripts/remote-runner-onboard.sh');
     expect(request.command).toContain("--host 'agent-runner'");
     expect(request.command).toContain("--server 'https://tasks.example.test'");
-    expect(request.command).toContain("--topology 'central'");
+    expect(request.command).toContain("--topology 'tunnel'");
     expect(request.command).toContain("--runner-name 'agent-runner-01'");
     expect(request.command).toContain("--git-remote 'https://github.com/example/agent-studio.git'");
     expect(request.command).toContain("--git-push-remote 'git@github.com:example/agent-studio.git'");
@@ -71,9 +80,6 @@ describe('runner setup model', () => {
     expect(request.prompt).toContain('[0.5.0,)');
     expect(request.prompt).toContain('systemd');
     expect(request.prompt).toContain('agent-host.service');
-    expect(request.command).toContain("--project 'PROJ-001' --project 'PROJ-002'");
-    expect(request.prompt).toContain('waits for the Owner to approve in Studio Access');
-    expect(buildRunnerSetupRequest(HOST, { ...VALID, connectionMode: 'tunnel' }).command).not.toContain('--project');
     expect(request.prompt).toContain('/etc/agent-runner/provider-auth.env');
     expect(request.prompt).toContain('root:agent');
     expect(request.prompt).toContain('Provider credentials were already delivered by Studio through SSH stdin');

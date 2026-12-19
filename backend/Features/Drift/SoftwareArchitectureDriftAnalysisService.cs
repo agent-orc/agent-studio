@@ -1,6 +1,6 @@
+using AgentStudio.Reports;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using AgentStudio.Prompts;
 
 namespace AgentStudio.Drift;
@@ -31,43 +31,21 @@ namespace AgentStudio.Drift;
 /// an empty marble surface.
 /// </para>
 /// </remarks>
-public sealed class SoftwareArchitectureDriftAnalysisService
+public sealed class SoftwareArchitectureDriftAnalysisService()
+    : DriftAnalysisService<SoftwareArchitectureDriftScope>(SoftwareArchitectureDriftAnalysisService.Topic, DriftDimensionType.Architecture,
+        "Agent reply was empty; no structured architecture-drift analysis available.")
 {
-    public const int CurrentSchemaVersion = 1;
-
     /// <summary>Topic slug used to label the report and tag follow-ups.</summary>
     public const string Topic = "software-architecture-drift";
 
-    /// <summary>
-    /// Hard ceiling on element count. Mirrors the schema's
-    /// <c>maxItems: 10</c> and the prose contract in
-    /// <c>docs/system/architecture/model.md</c>. Models that exceed this are
-    /// rejected and surface as Critical drift findings.
-    /// </summary>
-    public const int MaxArchitectureElements = 10;
-
     /// <summary>How many recent jobs to surface as evidence pointers.</summary>
     public const int RecentTaskLimit = 8;
-
-    /// <summary>How many recent reports to surface as evidence pointers.</summary>
-    public const int RecentReportLimit = 5;
 
     /// <summary>Lanes the action samples for "recent task evidence".</summary>
     public static readonly IReadOnlyList<string> RecentTaskLanes = new[]
     {
         TaskStates.HumanReview,
         TaskStates.Completed,
-    };
-
-    private static readonly Regex JsonFenceRegex = new(
-        @"```\s*json\s*\r?\n(?<body>[\s\S]*?)```",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase);
-
-    private static readonly JsonSerializerOptions ParseOptions = new(JsonSerializerDefaults.Web)
-    {
-        PropertyNameCaseInsensitive = true,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
     };
 
     /// <summary>
@@ -98,13 +76,11 @@ public sealed class SoftwareArchitectureDriftAnalysisService
         string repoRoot,
         string? watchedProjectRoot = null,
         string? workspaceRoot = null,
-        DriftReportStore? driftStore = null,
-        AnalysisReportStore? analysisStore = null,
+        ReportStore<DriftReport>? driftStore = null,
+        ReportStore<AnalysisReport>? analysisStore = null,
         DateTime? now = null)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(project);
-        ArgumentException.ThrowIfNullOrWhiteSpace(projectRoot);
-        ArgumentException.ThrowIfNullOrWhiteSpace(repoRoot);
+        ValidateScopeRoots(project, projectRoot, repoRoot);
 
         var (model, modelLookup) = LoadArchitectureModel(project, watchedProjectRoot, workspaceRoot);
         var docs = BuildDocList(repoRoot);
@@ -112,9 +88,9 @@ public sealed class SoftwareArchitectureDriftAnalysisService
         var moduleBoundaries = BuildModuleBoundaries(repoRoot);
         var schemas = BuildSchemaList(repoRoot);
         var testDirs = BuildTestDirs(repoRoot);
-        var recentTasks = BuildRecentTasks(projectRoot);
-        var recentDrift = LookupRecentDriftReports(driftStore, workspaceRoot, project);
-        var recentAnalysis = LookupRecentAnalysisReports(analysisStore, workspaceRoot, project);
+        var recentTasks = ReadRecentTasks(projectRoot, RecentTaskLanes, RecentTaskLimit);
+        var recentDrift = LookupRecentReports(driftStore, workspaceRoot, project, static _ => "drift");
+        var recentAnalysis = LookupRecentReports(analysisStore, workspaceRoot, project, static report => report.Topic);
 
         return new SoftwareArchitectureDriftScope
         {
@@ -135,263 +111,44 @@ public sealed class SoftwareArchitectureDriftAnalysisService
         };
     }
 
-    /// <summary>
-    /// Renders the prompt template with the assembled scope. Placeholders
-    /// follow the <c>{{name}}</c> convention used elsewhere in this folder.
-    /// </summary>
-    public string BuildPrompt(SoftwareArchitectureDriftScope scope, string template)
+    protected override void AddPromptValues(SoftwareArchitectureDriftScope scope, Dictionary<string, string?> values)
     {
-        ArgumentNullException.ThrowIfNull(scope);
-        ArgumentException.ThrowIfNullOrWhiteSpace(template);
-
-        var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
-        {
-            ["project"] = scope.Project,
-            ["captured_at"] = scope.CapturedAt.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ"),
-            ["repo_root"] = scope.RepoRoot,
-            ["project_root"] = scope.ProjectRoot,
-            ["architecture_model"] = RenderArchitectureModel(scope.ArchitectureModel, scope.ArchitectureModelLookup),
-            ["doc_list"] = RenderRefList(scope.Docs),
-            ["source_tree"] = RenderRefList(scope.SourceTree),
-            ["module_boundaries"] = RenderRefList(scope.ModuleBoundaries),
-            ["schema_list"] = RenderRefList(scope.Schemas),
-            ["test_dirs"] = RenderRefList(scope.TestDirs),
-            ["recent_tasks"] = RenderRecentTasks(scope.RecentTasks),
-            ["recent_drift_reports"] = RenderReportPointers(scope.RecentDriftReports),
-            ["recent_analysis_reports"] = RenderReportPointers(scope.RecentAnalysisReports),
-        };
-
-        return Regex.Replace(template, @"\{\{\s*(?<key>[A-Za-z0-9_]+)\s*\}\}", m =>
-        {
-            var key = m.Groups["key"].Value.Trim();
-            return values.TryGetValue(key, out var v) ? v ?? string.Empty : m.Value;
-        });
+        values["architecture_model"] = RenderArchitectureModel(scope.ArchitectureModel, scope.ArchitectureModelLookup);
+        values["doc_list"] = RenderRefList(scope.Docs);
+        values["source_tree"] = RenderRefList(scope.SourceTree);
+        values["module_boundaries"] = RenderRefList(scope.ModuleBoundaries);
+        values["schema_list"] = RenderRefList(scope.Schemas);
+        values["test_dirs"] = RenderRefList(scope.TestDirs);
+        values["recent_tasks"] = RenderTasks(scope.RecentTasks);
     }
 
-    /// <summary>
-    /// Extracts a JSON sidecar from a free-form agent reply. Returns the
-    /// parse state, the typed dimensions, the architecture-model element
-    /// projection (if any), the verdict, and any parser error. Failed JSON
-    /// parses never hide the Markdown body.
-    /// </summary>
-    public SoftwareArchitectureDriftParseResult TryParseAgentResponse(string? rawText)
+    public override DriftAnalysisParseResult TryParseAgentResponse(string? rawText)
+        => ParseAgentResponse<ArchitectureAgentResponse>(
+            rawText, static dto => ParseArchitectureElements(dto.ArchitectureModel?.Elements));
+
+    protected override string HealthyDimensionSummary =>
+        "No architecture drift findings reported; agent verdict is healthy.";
+
+    protected override string EvidenceOnlyDimensionSummary =>
+        "No agent narrative supplied; evidence-only scope assembled from architecture model.";
+
+    protected override IReadOnlyList<DriftDimension> BuildDimensions(
+        SoftwareArchitectureDriftScope scope, DriftAnalysisParseResult parse, bool structured)
+        => scope.ArchitectureModel is null
+            ? new[] { BuildMissingModelDimension(scope, scope.ArchitectureModelLookup) }
+            : base.BuildDimensions(scope, parse, structured);
+
+    protected override DriftReport CompleteReport(
+        SoftwareArchitectureDriftScope scope, DriftAnalysisParseResult parse, DriftReport report)
     {
-        if (string.IsNullOrWhiteSpace(rawText))
-        {
-            return new SoftwareArchitectureDriftParseResult(
-                Status: SoftwareArchitectureDriftParseStatus.Unstructured,
-                ScoreBand: DriftScoreBand.Unknown,
-                OverallScore: 0,
-                Summary: "Agent reply was empty; no structured architecture-drift analysis available.",
-                Dimensions: null,
-                ArchitectureElements: null,
-                FollowUps: null,
-                ParseError: null);
-        }
+        if (scope.ArchitectureModel is null)
+            return report.ScoreBand == DriftScoreBand.Healthy
+                ? report with { ScoreBand = DriftScoreBand.Warn }
+                : report;
 
-        var match = JsonFenceRegex.Match(rawText);
-        if (!match.Success)
-        {
-            return new SoftwareArchitectureDriftParseResult(
-                Status: SoftwareArchitectureDriftParseStatus.Unstructured,
-                ScoreBand: DriftScoreBand.Unknown,
-                OverallScore: 0,
-                Summary: ExtractFirstHeadingOrLine(rawText)
-                    ?? "Agent reply contained no structured JSON sidecar.",
-                Dimensions: null,
-                ArchitectureElements: null,
-                FollowUps: null,
-                ParseError: null);
-        }
-
-        var jsonBody = match.Groups["body"].Value;
-        try
-        {
-            var dto = JsonSerializer.Deserialize<SoftwareArchitectureDriftJsonDto>(jsonBody, ParseOptions);
-            if (dto is null)
-                return Malformed("JSON sidecar parsed to null.", rawText);
-            if (string.IsNullOrWhiteSpace(dto.Verdict))
-                return Malformed("JSON sidecar missing required field 'verdict'.", rawText);
-
-            var band = ParseScoreBand(dto.ScoreBand);
-            if (band is null)
-                return Malformed(
-                    $"scoreBand must be one of Healthy|Watch|Warn|Critical|Unknown (was '{dto.ScoreBand}').",
-                    rawText);
-
-            var overall = dto.OverallScore;
-            if (overall is < 0 or > 100)
-                return Malformed($"overallScore must be 0..100 (was {overall}).", rawText);
-
-            var dims = ParseDimensions(dto.Dimensions);
-            var elements = ParseArchitectureElements(dto.ArchitectureModel?.Elements);
-            if (elements is { Count: > MaxArchitectureElements })
-                return Malformed(
-                    $"architectureModel.elements must contain at most {MaxArchitectureElements} entries (was {elements.Count}).",
-                    rawText);
-
-            var followUps = (dto.FollowUpTaskSuggestions ?? Array.Empty<SoftwareArchitectureFollowUpDto>())
-                .Select(s => new DriftFollowUpSuggestion(
-                    Title: (s.Title ?? string.Empty).Trim(),
-                    Summary: (s.Summary ?? string.Empty).Trim(),
-                    Priority: ParseFollowUpPriority(s.Priority) ?? DriftFollowUpPriority.Normal,
-                    RelatedDimension: ParseDimensionType(s.RelatedDimension)))
-                .Where(s => !string.IsNullOrWhiteSpace(s.Title))
-                .ToArray();
-
-            return new SoftwareArchitectureDriftParseResult(
-                Status: SoftwareArchitectureDriftParseStatus.Structured,
-                ScoreBand: band.Value,
-                OverallScore: overall,
-                Summary: dto.Verdict.Trim(),
-                Dimensions: dims,
-                ArchitectureElements: elements,
-                FollowUps: followUps,
-                ParseError: null);
-        }
-        catch (JsonException ex)
-        {
-            return Malformed($"JSON sidecar failed to parse: {ex.Message}", rawText);
-        }
-        catch (Exception ex)
-        {
-            return Malformed($"JSON sidecar failed validation: {ex.Message}", rawText);
-        }
+        var elements = parse.Status == ReportParseStatus.Structured ? parse.ArchitectureElements : null;
+        return report with { ArchitectureModel = ProjectArchitectureModel(scope.ArchitectureModel, elements) };
     }
-
-    /// <summary>
-    /// Composes the typed <see cref="DriftReport"/> for one run. Synthesises
-    /// the architecture-model projection from the source model + the agent's
-    /// per-element scores. When the source model is missing, emits a single
-    /// High Architecture finding so the report is still schema-valid and the
-    /// "not yet defined" gap is visible.
-    /// </summary>
-    public DriftReport BuildReport(
-        SoftwareArchitectureDriftScope scope,
-        SoftwareArchitectureDriftParseResult parse,
-        string reportId,
-        DateTime createdAt,
-        DriftReportTrigger trigger = DriftReportTrigger.Manual)
-    {
-        ArgumentNullException.ThrowIfNull(scope);
-        ArgumentNullException.ThrowIfNull(parse);
-        ArgumentException.ThrowIfNullOrWhiteSpace(reportId);
-
-        var sourceRefs = BuildSourceRefs(scope);
-        var lookup = scope.ArchitectureModelLookup;
-        var model = scope.ArchitectureModel;
-
-        IReadOnlyList<DriftDimension> dimensions;
-        DriftArchitectureModel? archModel;
-        DriftScoreBand band;
-        int overall;
-
-        if (parse.Status == SoftwareArchitectureDriftParseStatus.Structured)
-        {
-            band = parse.ScoreBand;
-            overall = parse.OverallScore;
-
-            if (model is null)
-            {
-                // Agent gave a verdict but the source model is missing; this is
-                // itself High Architecture drift per the prompt contract.
-                dimensions = new[] { BuildMissingModelDimension(scope, lookup) };
-                archModel = null;
-                if (band == DriftScoreBand.Healthy) band = DriftScoreBand.Warn;
-            }
-            else
-            {
-                dimensions = parse.Dimensions is { Count: > 0 }
-                    ? parse.Dimensions
-                    : new[]
-                    {
-                        new DriftDimension(
-                            Type: DriftDimensionType.Architecture,
-                            Score: 100,
-                            Severity: DriftSeverity.Info,
-                            Confidence: 0.5,
-                            SourceCoverage: 0.5,
-                            Status: DriftFindingStatus.New,
-                            Summary: "No architecture drift findings reported; agent verdict is healthy.",
-                            EvidenceRefs: BuildEvidenceRefSnapshot(scope),
-                            RecommendedActions: Array.Empty<string>()),
-                    };
-                archModel = ProjectArchitectureModel(model, parse.ArchitectureElements);
-            }
-        }
-        else
-        {
-            // Unstructured / MalformedJson path: keep the model projection
-            // healthy but mark the per-element scores as Unknown so the
-            // marble surface still renders the source-of-truth elements.
-            band = DriftScoreBand.Unknown;
-            overall = 0;
-            if (model is null)
-            {
-                dimensions = new[] { BuildMissingModelDimension(scope, lookup) };
-                archModel = null;
-            }
-            else
-            {
-                dimensions = new[]
-                {
-                    new DriftDimension(
-                        Type: DriftDimensionType.Architecture,
-                        Score: 0,
-                        Severity: DriftSeverity.Info,
-                        Confidence: 0,
-                        SourceCoverage: 0,
-                        Status: DriftFindingStatus.New,
-                        Summary: parse.Status == SoftwareArchitectureDriftParseStatus.MalformedJson
-                            ? $"Agent JSON sidecar failed to parse; Markdown body remains the durable artifact. Reason: {parse.ParseError}"
-                            : "No agent narrative supplied; evidence-only scope assembled from architecture model.",
-                        EvidenceRefs: BuildEvidenceRefSnapshot(scope),
-                        RecommendedActions: new[]
-                        {
-                            "Run the embedded prompt against a CLI agent and POST the reply back.",
-                        }),
-                };
-                archModel = ProjectArchitectureModel(model, elements: null);
-            }
-        }
-
-        var followUps = parse.FollowUps ?? Array.Empty<DriftFollowUpSuggestion>();
-
-        var parseStatus = parse.Status switch
-        {
-            SoftwareArchitectureDriftParseStatus.Structured => DriftReportParseStatus.Structured,
-            SoftwareArchitectureDriftParseStatus.MalformedJson => DriftReportParseStatus.MalformedJson,
-            _ => DriftReportParseStatus.Unstructured,
-        };
-
-        return new DriftReport(
-            ReportId: reportId,
-            Project: scope.Project,
-            CreatedAt: createdAt,
-            Trigger: trigger,
-            Scope: new DriftReportScope(
-                Kind: DriftReportScopeKind.Project,
-                SourceRefs: sourceRefs),
-            OverallScore: overall,
-            ScoreBand: band,
-            Dimensions: dimensions,
-            Summary: parse.Summary,
-            FollowUpTaskSuggestions: followUps,
-            SchemaVersion: CurrentSchemaVersion,
-            ArchitectureModel: archModel,
-            Producer: new DriftReportProducer(MapProducerKind(trigger), Agent: Topic),
-            ParseStatus: parseStatus,
-            ParseError: parse.ParseError);
-    }
-
-    private static DriftReportProducerKind MapProducerKind(DriftReportTrigger trigger) => trigger switch
-    {
-        DriftReportTrigger.Scheduled => DriftReportProducerKind.Scheduled,
-        DriftReportTrigger.MetaCycle => DriftReportProducerKind.MetaCycle,
-        DriftReportTrigger.SupportingAgent => DriftReportProducerKind.SupportingAgent,
-        DriftReportTrigger.ExternalMonitor => DriftReportProducerKind.ExternalMonitor,
-        _ => DriftReportProducerKind.Manual,
-    };
 
     // ------------------------------------------------------------------
     // Architecture model lookup + parser
@@ -606,7 +363,7 @@ public sealed class SoftwareArchitectureDriftAnalysisService
                 Label: el.Label,
                 ExpectedRole: el.ExpectedRole,
                 Score: scored?.Score ?? 0,
-                Severity: scored?.Severity ?? DriftSeverity.Info,
+                Severity: scored?.Severity ?? ReportSeverity.Info,
                 SourceCoverage: scored?.SourceCoverage ?? 0,
                 Status: scored?.Status ?? DriftFindingStatus.New,
                 EvidenceRefs: evidenceRefs,
@@ -648,7 +405,7 @@ public sealed class SoftwareArchitectureDriftAnalysisService
         return new DriftDimension(
             Type: DriftDimensionType.Architecture,
             Score: 0,
-            Severity: DriftSeverity.High,
+            Severity: ReportSeverity.High,
             Confidence: 1.0,
             SourceCoverage: 0,
             Status: DriftFindingStatus.New,
@@ -743,76 +500,7 @@ public sealed class SoftwareArchitectureDriftAnalysisService
         if (Directory.Exists(full)) list.Add(new DriftRef(relativeDir, label));
     }
 
-    private static IReadOnlyList<RecentTaskRef> BuildRecentTasks(string projectRoot)
-    {
-        var entries = new List<RecentTaskRef>();
-        foreach (var lane in RecentTaskLanes)
-        {
-            var laneDir = Path.Combine(projectRoot, lane);
-            if (!Directory.Exists(laneDir)) continue;
-            foreach (var dir in Directory.EnumerateDirectories(laneDir))
-            {
-                var jobJson = Path.Combine(dir, "task.json");
-                if (!File.Exists(jobJson)) continue;
-                string id = Path.GetFileName(dir);
-                string title = id;
-                DateTime? touched = null;
-                try
-                {
-                    var text = File.ReadAllText(jobJson);
-                    using var doc = JsonDocument.Parse(text);
-                    var root = doc.RootElement;
-                    if (root.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String)
-                        id = idEl.GetString() ?? id;
-                    if (root.TryGetProperty("title", out var titleEl) && titleEl.ValueKind == JsonValueKind.String)
-                        title = titleEl.GetString() ?? id;
-                }
-                catch (JsonException __ex) { SilentCatch.Note(__ex, "SoftwareArchitectureDriftAnalysisService: still surface slug"); /* still surface slug */ }
-                try { touched = Directory.GetLastWriteTimeUtc(dir); } catch (Exception __ex) { SilentCatch.Note(__ex, "SoftwareArchitectureDriftAnalysisService: best-effort"); /* best-effort */ }
-                entries.Add(new RecentTaskRef(id, title, lane, touched));
-            }
-        }
-        return entries
-            .OrderByDescending(t => t.LastWriteUtc ?? DateTime.MinValue)
-            .Take(RecentTaskLimit)
-            .ToArray();
-    }
-
-    private static IReadOnlyList<ReportPointer> LookupRecentDriftReports(
-        DriftReportStore? store, string? workspaceRoot, string project)
-    {
-        if (store is null || string.IsNullOrWhiteSpace(workspaceRoot)) return Array.Empty<ReportPointer>();
-        return store.Snapshot(workspaceRoot, project)
-            .OrderByDescending(r => r.CreatedAt)
-            .Take(RecentReportLimit)
-            .Select(r => new ReportPointer(
-                ReportId: r.ReportId,
-                Topic: "drift",
-                CreatedAt: r.CreatedAt.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")))
-            .ToArray();
-    }
-
-    private static IReadOnlyList<ReportPointer> LookupRecentAnalysisReports(
-        AnalysisReportStore? store, string? workspaceRoot, string project)
-    {
-        if (store is null || string.IsNullOrWhiteSpace(workspaceRoot)) return Array.Empty<ReportPointer>();
-        return store.Snapshot(workspaceRoot, project)
-            .OrderByDescending(r => r.CreatedAt)
-            .Take(RecentReportLimit)
-            .Select(r => new ReportPointer(
-                ReportId: r.ReportId,
-                Topic: r.Topic,
-                CreatedAt: r.CreatedAt.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")))
-            .ToArray();
-    }
-
-    private static void AddIfExists(List<DriftRef> docs, string repoRoot, string relativePath, string label)
-    {
-        var full = Path.Combine(repoRoot, relativePath.Replace('/', Path.DirectorySeparatorChar));
-        if (File.Exists(full)) docs.Add(new DriftRef(relativePath, label));
-    }
-
-    private static IReadOnlyList<string> BuildSourceRefs(SoftwareArchitectureDriftScope scope)
+    protected override IReadOnlyList<string> BuildSourceRefs(SoftwareArchitectureDriftScope scope)
     {
         var refs = new List<string>(capacity: 64);
         if (scope.ArchitectureModel?.SourcePath is { Length: > 0 } modelPath)
@@ -828,7 +516,7 @@ public sealed class SoftwareArchitectureDriftAnalysisService
         return refs;
     }
 
-    private static IReadOnlyList<string> BuildEvidenceRefSnapshot(SoftwareArchitectureDriftScope scope)
+    protected override IReadOnlyList<string> BuildEvidenceRefSnapshot(SoftwareArchitectureDriftScope scope)
     {
         var refs = new List<string>(capacity: 8);
         if (scope.ArchitectureModel?.SourcePath is { Length: > 0 } modelPath)
@@ -842,33 +530,6 @@ public sealed class SoftwareArchitectureDriftAnalysisService
     // ------------------------------------------------------------------
     // Rendering
     // ------------------------------------------------------------------
-
-    private static string RenderRefList(IReadOnlyList<DriftRef> refs)
-    {
-        if (refs.Count == 0) return "(none found)";
-        var sb = new StringBuilder();
-        foreach (var r in refs)
-            sb.Append("- `").Append(r.Path).Append("` - ").AppendLf(r.Label);
-        return sb.ToString().TrimEnd();
-    }
-
-    private static string RenderRecentTasks(IReadOnlyList<RecentTaskRef> tasks)
-    {
-        if (tasks.Count == 0) return "(no recent task evidence)";
-        var sb = new StringBuilder();
-        foreach (var t in tasks)
-            sb.Append("- `").Append(t.Lane).Append('/').Append(t.JobId).Append("` - ").AppendLf(t.Title);
-        return sb.ToString().TrimEnd();
-    }
-
-    private static string RenderReportPointers(IReadOnlyList<ReportPointer> reports)
-    {
-        if (reports.Count == 0) return "(none)";
-        var sb = new StringBuilder();
-        foreach (var r in reports)
-            sb.Append("- `").Append(r.ReportId).Append("` _(").Append(r.Topic).Append(", ").Append(r.CreatedAt).AppendLf(")_");
-        return sb.ToString().TrimEnd();
-    }
 
     private static string RenderArchitectureModel(
         ArchitectureModelDocument? model, ArchitectureModelLookup lookup)
@@ -942,72 +603,6 @@ public sealed class SoftwareArchitectureDriftAnalysisService
         return body.ToString().TrimEnd();
     }
 
-    // ------------------------------------------------------------------
-    // Parsing helpers
-    // ------------------------------------------------------------------
-
-    private static SoftwareArchitectureDriftParseResult Malformed(string error, string rawText)
-        => new(
-            Status: SoftwareArchitectureDriftParseStatus.MalformedJson,
-            ScoreBand: DriftScoreBand.Unknown,
-            OverallScore: 0,
-            Summary: ExtractFirstHeadingOrLine(rawText)
-                ?? "Agent reply contained an unparseable JSON sidecar; Markdown body remains the durable artifact.",
-            Dimensions: null,
-            ArchitectureElements: null,
-            FollowUps: null,
-            ParseError: error);
-
-    private static string? ExtractFirstHeadingOrLine(string text)
-    {
-        if (string.IsNullOrWhiteSpace(text)) return null;
-        foreach (var raw in text.Split('\n'))
-        {
-            var line = raw.Trim();
-            if (line.Length == 0) continue;
-            if (line.StartsWith("```", StringComparison.Ordinal)) continue;
-            if (line.StartsWith("#", StringComparison.Ordinal))
-                return line.TrimStart('#').Trim();
-            return line.Length > 200 ? line[..200] + "..." : line;
-        }
-        return null;
-    }
-
-    private static IReadOnlyList<DriftDimension>? ParseDimensions(SoftwareArchitectureDimensionDto[]? raw)
-    {
-        if (raw is null || raw.Length == 0) return null;
-        var dims = new List<DriftDimension>(raw.Length);
-        foreach (var d in raw)
-        {
-            var type = ParseDimensionType(d.Type)
-                ?? throw new JsonException($"dimension.type must be one of the schema's drift dimensions (was '{d.Type}').");
-            var severity = ParseSeverity(d.Severity)
-                ?? throw new JsonException($"dimension.severity must be Info|Warn|High|Critical (was '{d.Severity}').");
-            var status = ParseFindingStatus(d.Status)
-                ?? throw new JsonException($"dimension.status must be New|Accepted|Ignored|Tracked|Resolved (was '{d.Status}').");
-            if (d.Score is < 0 or > 100) throw new JsonException($"dimension.score must be 0..100 (was {d.Score}).");
-            if (d.Confidence is < 0 or > 1) throw new JsonException($"dimension.confidence must be 0..1 (was {d.Confidence}).");
-            if (d.SourceCoverage is < 0 or > 1) throw new JsonException($"dimension.sourceCoverage must be 0..1 (was {d.SourceCoverage}).");
-            if (string.IsNullOrWhiteSpace(d.Summary)) throw new JsonException($"dimension.summary required for {type}.");
-
-            dims.Add(new DriftDimension(
-                Type: type,
-                Score: d.Score,
-                Severity: severity,
-                Confidence: d.Confidence,
-                SourceCoverage: d.SourceCoverage,
-                Status: status,
-                Summary: d.Summary.Trim(),
-                EvidenceRefs: (d.EvidenceRefs ?? Array.Empty<string>())
-                    .Where(r => !string.IsNullOrWhiteSpace(r))
-                    .Select(r => r.Trim()).ToArray(),
-                RecommendedActions: (d.RecommendedActions ?? Array.Empty<string>())
-                    .Where(a => !string.IsNullOrWhiteSpace(a))
-                    .Select(a => a.Trim()).ToArray()));
-        }
-        return dims;
-    }
-
     private static IReadOnlyList<SoftwareArchitectureElementParse>? ParseArchitectureElements(
         SoftwareArchitectureElementDto[]? raw)
     {
@@ -1045,65 +640,9 @@ public sealed class SoftwareArchitectureDriftAnalysisService
         return list;
     }
 
-    private static DriftSeverity? ParseSeverity(string? raw)
+    private sealed record ArchitectureAgentResponse : AgentResponse
     {
-        if (string.IsNullOrWhiteSpace(raw)) return DriftSeverity.Info;
-        return Enum.TryParse<DriftSeverity>(raw.Trim(), ignoreCase: true, out var v) ? v : null;
-    }
-
-    private static DriftFindingStatus? ParseFindingStatus(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return DriftFindingStatus.New;
-        return Enum.TryParse<DriftFindingStatus>(raw.Trim(), ignoreCase: true, out var v) ? v : null;
-    }
-
-    private static DriftDimensionType? ParseDimensionType(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return null;
-        return Enum.TryParse<DriftDimensionType>(raw.Trim(), ignoreCase: true, out var v) ? v : null;
-    }
-
-    private static DriftScoreBand? ParseScoreBand(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return DriftScoreBand.Unknown;
-        return Enum.TryParse<DriftScoreBand>(raw.Trim(), ignoreCase: true, out var v) ? v : null;
-    }
-
-    private static DriftFollowUpPriority? ParseFollowUpPriority(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return DriftFollowUpPriority.Normal;
-        return Enum.TryParse<DriftFollowUpPriority>(raw.Trim(), ignoreCase: true, out var v) ? v : null;
-    }
-
-    // ------------------------------------------------------------------
-    // Records used by SelectScope / BuildPrompt
-    // ------------------------------------------------------------------
-
-    public sealed record DriftRef(string Path, string Label);
-    public sealed record RecentTaskRef(string JobId, string Title, string Lane, DateTime? LastWriteUtc);
-    public sealed record ReportPointer(string ReportId, string Topic, string CreatedAt);
-
-    private sealed record SoftwareArchitectureDriftJsonDto
-    {
-        public string? Verdict { get; init; }
-        public string? ScoreBand { get; init; }
-        public int OverallScore { get; init; }
-        public SoftwareArchitectureDimensionDto[]? Dimensions { get; init; }
         public SoftwareArchitectureModelDto? ArchitectureModel { get; init; }
-        public SoftwareArchitectureFollowUpDto[]? FollowUpTaskSuggestions { get; init; }
-    }
-
-    private sealed record SoftwareArchitectureDimensionDto
-    {
-        public string? Type { get; init; }
-        public int Score { get; init; }
-        public string? Severity { get; init; }
-        public double Confidence { get; init; }
-        public double SourceCoverage { get; init; }
-        public string? Status { get; init; }
-        public string? Summary { get; init; }
-        public string[]? EvidenceRefs { get; init; }
-        public string[]? RecommendedActions { get; init; }
     }
 
     private sealed record SoftwareArchitectureModelDto
@@ -1122,14 +661,6 @@ public sealed class SoftwareArchitectureDriftAnalysisService
         public string[]? EvidenceRefs { get; init; }
         public string[]? FollowUpTaskSuggestions { get; init; }
     }
-
-    private sealed record SoftwareArchitectureFollowUpDto
-    {
-        public string? Title { get; init; }
-        public string? Summary { get; init; }
-        public string? Priority { get; init; }
-        public string? RelatedDimension { get; init; }
-    }
 }
 
 /// <summary>
@@ -1137,22 +668,16 @@ public sealed class SoftwareArchitectureDriftAnalysisService
 /// test-dirs + recent-task evidence the action gathered before talking to
 /// the agent.
 /// </summary>
-public sealed class SoftwareArchitectureDriftScope
+public sealed class SoftwareArchitectureDriftScope : DriftAnalysisScope
 {
-    public required string Project { get; init; }
-    public required string ProjectRoot { get; init; }
-    public required string RepoRoot { get; init; }
     public required ArchitectureModelDocument? ArchitectureModel { get; init; }
     public required ArchitectureModelLookup ArchitectureModelLookup { get; init; }
-    public required IReadOnlyList<SoftwareArchitectureDriftAnalysisService.DriftRef> Docs { get; init; }
-    public required IReadOnlyList<SoftwareArchitectureDriftAnalysisService.DriftRef> SourceTree { get; init; }
-    public required IReadOnlyList<SoftwareArchitectureDriftAnalysisService.DriftRef> ModuleBoundaries { get; init; }
-    public required IReadOnlyList<SoftwareArchitectureDriftAnalysisService.DriftRef> Schemas { get; init; }
-    public required IReadOnlyList<SoftwareArchitectureDriftAnalysisService.DriftRef> TestDirs { get; init; }
-    public required IReadOnlyList<SoftwareArchitectureDriftAnalysisService.RecentTaskRef> RecentTasks { get; init; }
-    public required IReadOnlyList<SoftwareArchitectureDriftAnalysisService.ReportPointer> RecentDriftReports { get; init; }
-    public required IReadOnlyList<SoftwareArchitectureDriftAnalysisService.ReportPointer> RecentAnalysisReports { get; init; }
-    public required DateTime CapturedAt { get; init; }
+    public required IReadOnlyList<DriftRef> Docs { get; init; }
+    public required IReadOnlyList<DriftRef> SourceTree { get; init; }
+    public required IReadOnlyList<DriftRef> ModuleBoundaries { get; init; }
+    public required IReadOnlyList<DriftRef> Schemas { get; init; }
+    public required IReadOnlyList<DriftRef> TestDirs { get; init; }
+    public required IReadOnlyList<DriftTaskRef> RecentTasks { get; init; }
 }
 
 /// <summary>
@@ -1195,39 +720,6 @@ public sealed record ArchitectureModelElement(
     IReadOnlyList<string> RelevantTests,
     IReadOnlyList<string> RelevantSchemas,
     IReadOnlyList<string> RuntimeSignals);
-
-/// <summary>Three explicit parse states. A failed JSON parse never hides
-/// the Markdown body; the caller renders the body and the parse error side
-/// by side.</summary>
-public enum SoftwareArchitectureDriftParseStatus
-{
-    Structured,
-    Unstructured,
-    MalformedJson,
-}
-
-/// <summary>One per-element score parsed out of the agent's
-/// <c>architectureModel.elements[]</c> sidecar entry.</summary>
-public sealed record SoftwareArchitectureElementParse(
-    string ElementId,
-    int Score,
-    DriftSeverity Severity,
-    double SourceCoverage,
-    DriftFindingStatus Status,
-    string? Summary,
-    IReadOnlyList<string> EvidenceRefs,
-    IReadOnlyList<string> FollowUpTaskSuggestions);
-
-/// <summary>Result of <see cref="SoftwareArchitectureDriftAnalysisService.TryParseAgentResponse"/>.</summary>
-public sealed record SoftwareArchitectureDriftParseResult(
-    SoftwareArchitectureDriftParseStatus Status,
-    DriftScoreBand ScoreBand,
-    int OverallScore,
-    string Summary,
-    IReadOnlyList<DriftDimension>? Dimensions,
-    IReadOnlyList<SoftwareArchitectureElementParse>? ArchitectureElements,
-    IReadOnlyList<DriftFollowUpSuggestion>? FollowUps,
-    string? ParseError);
 
 // ------------------------------------------------------------------
 // Mini-YAML reader scoped to the architecture-model frontmatter shape.

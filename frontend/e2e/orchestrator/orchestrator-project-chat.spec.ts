@@ -1,41 +1,19 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 
-test.describe('orchestrator project chat', () => {
-  async function expectProjectChatOpen(page: Page) {
-    const chat = page.getByTestId('orch-side-sheet');
-    await expect(chat).toBeVisible();
-    await expect.poll(
-      () => chat.evaluate((el) => (el as HTMLElement).offsetWidth),
-      { message: 'orchestrator side sheet width' }
-    ).toBeGreaterThan(300);
-    await expect(chat.getByRole('heading', { name: 'Orchestrator' })).toBeVisible();
-    await expect(chat.getByText('Runbook · canonical session')).toBeVisible();
-    await expect(chat.getByRole('button', { name: /Project/ })).toBeVisible();
-    await expect(chat.getByTestId('orch-side-sheet-project-combo')).toBeVisible();
-    await expect(chat.getByPlaceholder(/Ask about this project/i)).toBeVisible();
+test('opens the project chat dock from the Studio status bar', async ({ page }) => {
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
 
-    await expect(chat.getByRole('button', { name: /Search/i })).toHaveCount(0);
-    await expect(chat.getByTestId('pchat-search-input')).toHaveCount(0);
-    await expect(chat.getByText(/context drawer/i)).toHaveCount(0);
-  }
+  const panelToggle = page.getByTestId('orch-side-sheet-toggle');
+  await panelToggle.click();
+  await expect(panelToggle).toHaveAttribute('aria-pressed', 'true');
 
-  test('opens the redesigned project chat from the titlebar', async ({ page }) => {
-    await page.goto('/', { waitUntil: 'domcontentloaded' });
+  const dock = page.getByTestId('orch-side-sheet');
+  await expect(dock).toBeVisible();
+  await expect(dock.getByTestId('orch-panel-context-identity')).toBeVisible();
+  await expect(dock.getByTestId('orchestrator-conversation')).toBeVisible();
+  await expect(dock.getByPlaceholder(/Ask about this project/i)).toBeVisible();
 
-    const titlebarChat = page.getByTestId('studio-titlebar-chat');
-    await expect(titlebarChat).toBeVisible();
-    await titlebarChat.click();
-
-    await expectProjectChatOpen(page);
-  });
-
-  test('opens the redesigned project chat from the bottom status bar', async ({ page }) => {
-    await page.goto('/', { waitUntil: 'domcontentloaded' });
-
-    const statusbarChat = page.getByTestId('orch-side-sheet-toggle');
-    await expect(statusbarChat).toBeVisible();
-    await statusbarChat.click();
-
-    await expectProjectChatOpen(page);
-  });
+  await panelToggle.click();
+  await expect(panelToggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(dock).not.toBeVisible();
 });

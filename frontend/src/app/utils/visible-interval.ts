@@ -37,15 +37,3 @@ export function setVisibleInterval(
 export function clearVisibleInterval(handle: VisibleIntervalHandle | null): void {
   if (handle != null) clearInterval(handle);
 }
-
-/**
- * Like setVisibleInterval but the first tick is delayed by `ms` (matching
- * setInterval semantics). Provided for symmetry — callers that want
- * "fire now, then every ms" should call the callback themselves first.
- */
-export function setVisibleIntervalDelayed(
-  callback: () => void,
-  ms: number
-): VisibleIntervalHandle {
-  return setVisibleInterval(callback, ms);
-}

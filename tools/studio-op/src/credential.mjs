@@ -124,8 +124,10 @@ export function inspectCredential(home, config) {
       ownerFix: `${command} /setowner '*${user}'`,
       permissionsFix: [`${command} /inheritance:r /grant:r '*${user}:(F)'`,
         ...(untrusted.length ? [`${command} /remove:g ${untrusted.map(sid => `'*${sid}'`).join(' ')}`] : [])].join('\n') };
-  } catch {
-    return { ...info, permissionsFix: icacls(info.file) };
+  } catch (error) {
+    // Inspect only accesses ACL metadata. Use its stderr, without command or stack details.
+    const firstLine = error.stderr?.trim().split(/[\r\n]/, 1)[0];
+    return { ...info, permissionsFix: icacls(info.file), inspectionError: firstLine ? redact(firstLine) : null };
   }
 }
 
@@ -143,6 +145,16 @@ function credentialFileError(info, code, message) {
  * group or others may read, write, or execute.
  */
 export function readCredential({ home, config }) {
+  const contents = readPrivateCredentialFile({ home, config });
+  if (!contents) return null;
+  const { info, text: token } = contents;
+  if (!token) throw new CredentialError('token-file-empty', `${info.file} is empty.`);
+  if (/\s/.test(token)) throw new CredentialError('token-file-invalid', `${info.file} must hold exactly one token.`);
+  const origin = info.kind === 'operator-session' ? recordedOrigin(info.file) : null;
+  return { token, file: info.file, kind: info.kind, name: info.name, origin };
+}
+
+function readPrivateCredentialFile({ home, config }) {
   const info = inspectCredential(home, config);
   if (!info.exists && (config.credential !== undefined || config.tokenFile !== undefined))
     throw new CredentialError('token-file-missing', `The config selects ${info.file}, which does not exist.`);
@@ -154,15 +166,27 @@ export function readCredential({ home, config }) {
       `${info.file} must belong to the user who runs studio-op.${info.ownerFix ? ` Run ${info.ownerFix}` : ''}`);
   if (!info.ownerOnly) {
     const detail = info.mode !== null ? `is accessible to group or others (mode ${info.mode}). Run chmod 600 ${info.file}`
-      : info.ownerOnly === null ? `has an ACL that studio-op could not verify. Inspect it with ${info.permissionsFix}`
+      : info.ownerOnly === null ? `has an ACL that studio-op could not verify.${info.inspectionError ? ` ${info.inspectionError}` : ''} Inspect it with ${info.permissionsFix}`
       : `grants access to another principal. Run these commands in PowerShell:\n${info.permissionsFix}`;
     throw credentialFileError(info, 'token-file-permissions', `${info.file} ${detail}`);
   }
-  const token = fs.readFileSync(info.file, 'utf8').trim();
-  if (!token) throw new CredentialError('token-file-empty', `${info.file} is empty.`);
-  if (/\s/.test(token)) throw new CredentialError('token-file-invalid', `${info.file} must hold exactly one token.`);
-  const origin = info.kind === 'operator-session' ? recordedOrigin(info.file) : null;
-  return { token, file: info.file, kind: info.kind, name: info.name, origin };
+  return { info, text: fs.readFileSync(info.file, 'utf8').trim() };
+}
+
+export function readTeamMemberOwnerSession(home, file) {
+  const { info, text } = readPrivateCredentialFile({ home, config: { tokenFile: file } });
+  const invalid = () => new CredentialError('owner-session-file-invalid',
+    'The Owner session file must contain the Studio origin, session cookie value and CSRF token as JSON.');
+  let contents;
+  try { contents = JSON.parse(text); } catch { throw invalid(); }
+  const { origin, session, csrf } = contents ?? {};
+  if (typeof session !== 'string' || !/^ssn\.[0-9a-f]{32}\.[A-Za-z0-9_-]{16,}$/.test(session)
+      || typeof csrf !== 'string' || !/^[A-Za-z0-9_~-]+$/.test(csrf) || typeof origin !== 'string') throw invalid();
+  let url;
+  try { url = new URL(origin); } catch { throw invalid(); }
+  if (!['https:', 'http:'].includes(url.protocol) || url.origin !== origin || origin.includes(session) || origin.includes(csrf))
+    throw invalid();
+  return { kind: 'team-member-owner-session', token: session, csrf, origin, file: info.file };
 }
 
 /**

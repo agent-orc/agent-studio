@@ -15,6 +15,7 @@ public sealed class RemoteLeaseReleasePolicyTests
     [InlineData("runner-salvage-failed", RemoteLeaseReleaseRoute.PrelaunchInfrastructure)]
     [InlineData("runner-results-handling-failed", RemoteLeaseReleaseRoute.PrelaunchInfrastructure)]
     [InlineData("project-definition-incompatible", RemoteLeaseReleaseRoute.ProjectDefinitionIncompatible)]
+    [InlineData("card-definition-invalid", RemoteLeaseReleaseRoute.CardDefinitionInvalid)]
     [InlineData("continuation-base-missing", RemoteLeaseReleaseRoute.ContinuationBaseUnavailable)]
     [InlineData("continuation-base-moved", RemoteLeaseReleaseRoute.ContinuationBaseUnavailable)]
     [InlineData("continuation-base-incomplete", RemoteLeaseReleaseRoute.ContinuationBaseUnavailable)]

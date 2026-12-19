@@ -40,7 +40,7 @@ The encrypted archive ends with `studio-backup/contents.json`. Its `credentialFi
 | `totp-seeds-sealed` | Encrypted TOTP seeds in access state and IAM migration snapshots; existing plaintext seeds are sealed at startup after upgrade | Backup key plus secret store key |
 | `secret-store-values-sealed` | `workspace/.security/secrets/items/*/*.sealed.json` secret values | Backup key plus secret store key |
 | `stack-environment` | `stack/.env`, including deployment and backup target settings | Backup key |
-| `backup-target-credentials` | `stack/backup-target/*`: SFTP private key or S3 access key pair and pinned host keys | Backup key |
+| `backup-target-credentials` | `stack/backup-target/*`: rclone OAuth configuration, SFTP private key and pinned host keys, or S3 access key pair | Backup key |
 | `operations-authority` | Operations principals, local tokens, server database and revocations | Backup key |
 | `home-ssh-keys` | `home/.ssh/*`: private keys and SSH configuration | Backup key |
 | `provider-cli-and-git-logins` | Provider CLI login files, Git credentials and cloud or Kubernetes credentials under `home/` | Backup key |
@@ -83,6 +83,119 @@ Background writers inside the API (runner loops, CLI logs) are not stopped; thei
 A file or directory that exists but cannot be opened for reading, for example because another process holds an exclusive lock on it, is left out; the backup goes on. The archive's content list names it with the reason, the API logs `backup-files-unreadable`, and the Operations page shows a warning while the newest good backup has such files. A failure to write the archive itself (backup directory not writable, disk full) fails the run with `backup-io-failed` and the path; `Create backup` then answers `409` with that reason instead of `500`.
 
 ## Keys
+
+### Which keys a restore needs
+
+| Restore | Key copies to retrieve |
+|---|---|
+| Scheduled Studio archive | The backup key matching manifest `keyId` to open the archive. The secret store key matching `secretKeyId` to open sealed versions and authenticator seeds in the restored workspace. |
+| Optional host-level age archive | The age identity that opens the archive and the secret store key matching its manifest. |
+| [Task Server full backup](task-server.md#full-backup-sets) | The attempt wrapping key matching `attemptWrappingKeyFingerprint` in `inventory.json` when the set contains encrypted attempt roots. Task Server full sets use their own backup format. |
+| Task Server SQLite-only backup | No attempt roots travel in this backup. Keep the existing root store and its matching wrapping key if the restored authority still needs them. |
+
+Keep key copies apart from their archives. Retain the matching copies for older
+archives that are still in your recovery window. A replacement protects new
+archives and the current store. If an old key may have leaked, rotate the
+credentials protected by that key and review any copies made before rotation.
+
+### Confirm an off-host copy
+
+On the machine that holds the copy, run the matching command below against
+that copy. The output is a 16-character hexadecimal fingerprint. Enter it
+under **Workspace settings → Credentials → Off-host copy fingerprint**, then
+choose **Confirm copy**. Credentials lists the configured file path or
+environment variable name, the active key fingerprint, the recorded creation
+or replacement time, and the last Owner confirmation for that generation.
+Existing keys without a recorded creation or replacement time show **Unknown**.
+A missing key or unconfirmed copy appears in the Credentials attention count
+and the installation attention list.
+
+```sh
+dotnet OrchestratorApi.dll --root-key fingerprint secret-store "$OFF_HOST_KEY_COPY"
+dotnet task-server.dll root-key fingerprint "$OFF_HOST_KEY_COPY"
+dotnet OrchestratorApi.dll --root-key fingerprint backup "$OFF_HOST_KEY_COPY"
+```
+
+The Owner page reads
+`GET /api/v1/management/credential-inventory`. Its three
+`installation_root_key` items carry a `rootKey` object with `id`, `source`,
+`fingerprint`, `generationAt`, and `escrowConfirmedAt`. Times and the
+fingerprint can be null. The ids are `secret-store`, `attempt-wrapping`, and
+`backup`. State is `missing` if the configured key is unavailable,
+`unconfirmed` if the current fingerprint has no matching Owner receipt, and
+`ok` after confirmation. The Task Server inventory supplies its key metadata
+in the optional `attemptWrappingKey` field. Older servers leave that row
+unavailable until upgraded. Studio stores the Owner receipt in its security
+state and ties it to the active fingerprint and recorded generation time.
+
+The page sends `PUT /api/v1/management/credential-inventory/root-keys/{id}/escrow`
+with `{"fingerprint":"<fingerprint from the copy>"}`. Studio matches a
+case-insensitive 16-character hexadecimal fingerprint to the live key for
+that id and returns `204` after recording the UTC confirmation time. A
+malformed, unknown or mismatched fingerprint returns `400`. A failure to
+read the authority or save the confirmation returns `503`. The usual Owner
+role and request protection apply. Submit only the fingerprint. The
+confirmation records the Owner's attestation that the copy is off-host.
+The scheduled Studio backup manifest records the matching confirmation dates
+as `backupKeyEscrowConfirmedAt` and `secretKeyEscrowConfirmedAt` when available.
+
+### Rotate the secret store key
+
+1. Stop Studio and any tooling that writes its workspace. Use the same
+   installation configuration as Studio, including `TaskRepository`,
+   `Secrets:KeyFile`, and its key environment variable if applicable. Run the
+   commands from the same configuration directory and as the service account.
+   With containers, use an offline invocation of the same image and mounts.
+2. Generate a fresh, owner-only file outside the workspace and every backup
+   source. Set `NEXT_KEY_FILE` to its path. Keep the existing key configured.
+   Retain both protected files until the rotation completes.
+
+   ```sh
+   (umask 077 && set -C && openssl rand -base64 32 > "$NEXT_KEY_FILE")
+   NEXT_FINGERPRINT=$(dotnet OrchestratorApi.dll --root-key fingerprint secret-store "$NEXT_KEY_FILE")
+   dotnet OrchestratorApi.dll --root-key prepare "$NEXT_KEY_FILE" "$NEXT_FINGERPRINT"
+   ```
+
+3. After `prepare` confirms verification, configure Studio to read the
+   replacement. For a file, point `Secrets:KeyFile` or its container mount
+   at the replacement. For an environment source, update the configured
+   variable through your protected deployment configuration. Give the
+   offline command that same updated configuration.
+
+   ```sh
+   dotnet OrchestratorApi.dll --root-key finish "$NEXT_FINGERPRINT"
+   ```
+
+4. Start Studio and confirm an off-host copy of the replacement in Credentials.
+   Create and verify a new Studio backup.
+
+`prepare` rewraps the data keys for the stored sealed versions, re-authenticates
+their metadata, and includes saved authenticator seeds. It checks every staged
+file with the replacement before announcing that cutover is ready. The current
+key can still read the original store during preparation. If preparation is
+interrupted, rerun `prepare` with the same files. Studio refuses to start
+with a verified rotation pending. If finishing is interrupted, keep the
+replacement configured and rerun `finish` with the same fingerprint. A file
+whose fingerprint differs from the expected fingerprint is refused. When
+repairing a suspect staged file before any `finish` attempt, keep the original
+key and original files in place.
+
+### Rotate the backup key
+
+Stop Studio and generate a protected replacement file outside all backup
+sources and destinations. Configure it as `Backup:KeyFile` for the offline
+command and for Studio. Record that installed generation before restarting.
+
+```sh
+(umask 077 && set -C && openssl rand -base64 32 > "$NEXT_KEY_FILE")
+NEXT_FINGERPRINT=$(dotnet OrchestratorApi.dll --root-key fingerprint backup "$NEXT_KEY_FILE")
+Backup__KeyFile="$NEXT_KEY_FILE" dotnet OrchestratorApi.dll --root-key record-backup "$NEXT_FINGERPRINT"
+```
+
+Confirm the replacement's off-host copy, then create and verify a new backup.
+Use the earlier backup key to open archives created with it. Backup rotation
+does not rewrite retained archives. [Rotate the Task Server wrapping key on
+the Task Server host](task-server.md#rotate-the-attempt-wrapping-key).
 
 ### Backup key
 
@@ -140,7 +253,7 @@ Delete the copies from the host again afterwards. A different fingerprint means 
 
 ## Off-host target
 
-Set the target in `.env` and recreate the API container (`docker compose up -d api`). Credentials go into `backup-target/` in the stack directory, owned by UID 10001 with mode 600 (`bash backup-key.sh create` prepares the folder); the API mounts it read-only. Give the Studio host write access only: no read, list or delete, so a compromised host cannot remove the off-host copies.
+Set the target in `.env` and recreate the API container (`docker compose up -d api`). Credentials go into `backup-target/` in the stack directory, owned by UID 10001 with mode 600 (`bash backup-key.sh create` prepares the folder). The API mounts the directory read-only. Give SFTP and S3 credentials write access only.
 
 | `STUDIO_BACKUP_TARGET` | Settings | Notes |
 |---|---|---|
@@ -148,10 +261,32 @@ Set the target in `.env` and recreate the API container (`docker compose up -d a
 | `sftp` | `STUDIO_BACKUP_SFTP_HOST`, `STUDIO_BACKUP_SFTP_PORT` (22), `STUDIO_BACKUP_SFTP_USER`, `STUDIO_BACKUP_REMOTE_PATH`; `backup-target/ssh.key` and `backup-target/known_hosts` | OpenSSH `sftp` in batch mode with the pinned host key; there is no trust on first use. Uploads go to `<name>.partial` and are renamed. |
 | `s3` | `STUDIO_BACKUP_S3_ENDPOINT` (`https://...`), `STUDIO_BACKUP_S3_REGION`, `STUDIO_BACKUP_S3_BUCKET`, `STUDIO_BACKUP_S3_PREFIX`, `STUDIO_BACKUP_S3_PATH_STYLE` (`true`); `backup-target/s3-access-key-id` and `backup-target/s3-secret-access-key` | Any S3-compatible store through one signed PUT (Signature Version 4), up to 5 GiB per archive. Upload time is bounded by archive size and response headers have a 30-second deadline after the body is sent. |
 | `directory` | `STUDIO_BACKUP_MOUNT`, and start with `-f compose.yaml -f compose.backup-mount.yaml` | A mounted remote file system (NFS, SMB, sshfs) writable by UID 10001. A missing mount point fails the copy instead of writing locally. |
+| `rclone` | `STUDIO_BACKUP_RCLONE_REMOTES`, `STUDIO_BACKUP_RCLONE_KEEP_DAYS` (14), `STUDIO_BACKUP_RCLONE_KEEP_WEEKS` (8), and `backup-target/rclone.conf` | Copies the encrypted archive and checksum to each named remote. Studio lists and prunes the remote folders. |
 
 For SFTP, create the key with `ssh-keygen -t ed25519 -N '' -f backup-target/ssh.key`, verify the server's host key fingerprint out of band, pin it with `ssh-keyscan -p <port> <host> > backup-target/known_hosts`, and restrict the account on the server, for example with `ForceCommand internal-sftp -d /backups -P remove,rmdir,readdir` in a `Match User` block and a chroot. For S3, grant the access key `s3:PutObject` on the prefix only and enable bucket versioning or object lock, plus an expiry rule for retention. Alert at the target too when no new archive arrived for a day.
 
 Check a new target with the management command `backup-upload` (below); it copies every archive that is not off-host yet.
+
+### Google Drive and OneDrive through rclone
+
+The Studio API image includes rclone v1.73.3 with a pinned SHA-256 for each supported architecture. The backup process runs rclone inside the API container through the same bounded helper-process runner as SFTP.
+
+1. As the Owner, run `rclone config --config ./rclone.conf` from a private directory on a machine with rclone v1.73.3. Add a remote called `gdrive` with backend `drive` and scope `drive.file` before signing in. Google grants access to files created by the OAuth app. Let rclone create the backup folder so the app can access it. A Google OAuth app with publishing status **Testing** issues refresh tokens that expire after seven days for this scope. Publish a custom OAuth app to production for scheduled use. [Google OAuth refresh token expiration](https://developers.google.com/identity/protocols/oauth2#expiration)
+2. Add a remote called `onedrive` using a dedicated OneDrive account for backups. In the advanced configuration set `access_scopes` to `Files.ReadWrite offline_access` before signing in. Leave `disable_site_permission` unset so it does not override the scope list. Microsoft Graph offers `Files.ReadWrite.AppFolder` through the `special/approot` endpoint. The pinned rclone OneDrive backend configures and probes a drive root and has no built-in `approot` discovery. An app-folder-only token is unsupported by this setup. Setting a path in `STUDIO_BACKUP_RCLONE_REMOTES` selects a destination within the drive and the token still has drive-wide access. [Microsoft app folder permissions](https://learn.microsoft.com/en-us/graph/onedrive-sharepoint-appfolder) · [rclone OneDrive backend source](https://github.com/rclone/rclone/blob/v1.73.3/backend/onedrive/onedrive.go)
+3. If rclone asks whether to use the browser on the machine running `rclone config`, answer **No** to use the separate authorization flow. On a machine with a browser, run the exact `rclone authorize` command it prints. Keep any arguments it supplies so the authorization uses the selected OAuth settings. Sign in, then paste the result into the waiting rclone prompt. Rclone saves each OAuth token in its remote section in `rclone.conf`. [Rclone remote authorization](https://rclone.org/remote_setup/)
+4. Transfer the config securely to the host. From the stack directory, install it with `sudo install -o 10001 -g 10001 -m 0600 /private/path/rclone.conf ./backup-target/rclone.conf`. Compose mounts it at `/run/backup-target/rclone.conf` via the read-only backup credentials directory. Studio refuses copies when the file is accessible to group or other users. Rclone refreshes access tokens in memory. If the stored grant expires or is revoked, repeat authorization and replace the host config.
+5. Add these settings to the stack's `.env`, recreate the API container, and use **Copy off-host** or `backup-upload`. Remote names start with a letter or digit and may also contain dots, underscores and hyphens. Use a folder dedicated to this installation on each remote.
+
+   ```dotenv
+   STUDIO_BACKUP_TARGET=rclone
+   STUDIO_BACKUP_RCLONE_REMOTES=gdrive:Backups/agent-studio,onedrive:Backups/agent-studio
+   STUDIO_BACKUP_RCLONE_KEEP_DAYS=14
+   STUDIO_BACKUP_RCLONE_KEEP_WEEKS=8
+   ```
+
+Studio stages both files as `<name>.partial`, then renames the checksum before the archive. Every configured remote gets an attempt. The panel and backup log show the number of failed remotes and the failed command. **Copied** means the copy and retention completed on every remote. A retry tries the entire set again, and adding a remote makes locally retained copies eligible for upload to the new set. To recover, download the final archive and matching checksum from either provider and follow the fresh-host restore steps below.
+
+After each successful pair, Studio keeps every archive younger than the configured day window and the newest archive in each ISO week in the configured week window. The week window includes the current UTC ISO week and the preceding seven by default. Both settings take positive whole numbers. Studio uses the UTC creation date encoded in the archive name and deletes older archives with their checksums. The rclone credential can read and delete its accessible files. Recovery of discarded or maliciously deleted copies depends on the providers' recycle bins and their recovery limits.
 
 ## Watching backups
 
@@ -172,7 +307,7 @@ The **Fresh-host recovery handoff** in that panel lists the archive and checksum
 The panel also shows (AGT-3734):
 
 - **Restored from a backup**, after an offline restore: the archive, when it was made and on which host, when and by whom it was restored, the backup key and secret store key fingerprints, and that work done on the old host after the archive time is not in this installation. The receipt comes from `<workspace>/.audit/restore-receipts.jsonl`; the same restore is a `backup-restore` row in the management audit `<workspace>/.audit/management.jsonl`.
-- **Archives at the off-host target that this host does not know**, for example those of a lost host. A `directory` target is listed (complete `studio-backup-*.tar.gz.sbk` files only, bounded at 5 seconds). An `sftp` or `s3` target is write-only for the host by design, so the panel says that it cannot list the target; list it there with an account that may read it.
+- **Archives at the off-host target that this host does not know**, for example those of a lost host. The panel lists complete archive names from a `directory` or `rclone` target within five seconds. With rclone it counts each archive name once across the configured remotes. SFTP and S3 use write-only credentials. List those targets with an account that may read them.
 - **What the last verification shows**: what a verified run proved and what it did not (see [Schedule, retention and verification](#schedule-retention-and-verification)).
 
 Owners and operators read the same state from `GET /api/v1/management/backups` (`no-store`). Operator agents, whose credentials never reach `/api/v1`, read it from `GET /api/operator/backups` or `studio-op backups`; a caller without installation-wide operate permission does not see the target or the key fingerprints, and host paths in its error text read `<path>`. Off-host errors and warning text in that scoped view contain no target detail. In the UI, **Settings > Task Server** offers **Create backup**, **Verify restore**, **Apply retention**, and **Copy off-host**. Preview an action there, then confirm it to run. Settings > Retention covers task and artifact retention and points to these installation controls; it does not list full backup sets. The management commands of `POST /api/v1/management/commands` run the same engine: `backup-create`, `restore-verify` (optional `backupId`), `backup-retention` (optional `retentionCount`) and `backup-upload`. Each needs `dryRun: false` and `confirmation` equal to the kind for a real run; `backup-create` no longer needs maintenance mode. A `backup-retention` run that keeps fewer archives than `Backup__RetentionCount` needs the Owner role; operators may preview it and may apply the configured count.
@@ -191,7 +326,7 @@ Authenticated management reads also write `backup.inventory.read` for `GET /api/
 
 Restore needs the archive with its `.sha256` file, the backup key copy, the secret store key copy, the escrowed host CA private key and matching `.pub` file, and read access to the project remotes. It writes into a fresh stack from `setup.sh` that has not been started. Keep the host CA copy separate from data backups: certificates already enrolled on hosts trust this CA.
 
-1. <span id="fresh-host-step-1"></span>On the new host, extract the matching release's `deploy/compose/monolith-networked` directory and run `bash setup.sh [--cloudflare | --private] <version> <hostname> <data-directory>`. Do not start the stack. Use the version that made the backup or a newer one.
+1. <span id="fresh-host-step-1"></span>On the new host, extract the matching release's `deploy/compose/monolith-networked` directory and run `bash setup.sh [--cloudflare | --private] <version> <hostname> <data-directory>`. Do not start the stack. Use the version that made the backup or a newer one. Supply the internal OCI namespace and pinned release digests as described in [internal artifact delivery](./networked-deploy.md#internal-artifact-delivery).
 2. <span id="fresh-host-step-2"></span>Fetch the archive and its `.sha256` file from the off-host target with an account that may read it. Bring both key copies and the escrowed host CA private key with its `.pub` file to the host temporarily. Compare the archive against its checksum before restoring: `sha256sum --check <archive>.sha256` in the directory containing both files. If the target is SFTP, use an account with read access and fetch both files with `sftp`; if it is S3, use an account with `GetObject` access to fetch both objects; if it is a mounted directory, copy both files from that mount. The live Studio host has write-only target credentials and cannot fetch them for you.
 3. <span id="fresh-host-step-3"></span>Load an SSH agent with a key that can clone each project remote (`ssh-add`), or use HTTPS remotes that need no credentials.
 4. <span id="fresh-host-step-4"></span>Run `bash restore-backup.sh --key <backup-key-copy> --secret-key <secret-key-copy> --host-ca <escrowed-ca-private-key> <archive>` in the stack directory. Place the matching public key at `<escrowed-ca-private-key>.pub`. A one-shot container of the stack's API image checks the checksum and both key fingerprints, clones every checkout from its recorded origin and branch, and only then writes the workspace, home, task storage, Operations state, host certificates, Caddy data and origin-pull CA, fetches all local refs from the bundles, and checks every file against its hash. It refuses a running stack and any target that already holds a file; the only exception is the workspace repository that `setup.sh` initialized (its single installer commit of `.gitignore` and a clean working tree), which the archived workspace and its repository replace. It installs both key copies and the host CA, checks the CA fingerprint against restored certificate state when recorded, and writes the archived stack configuration into `restored-stack/`. Last, it writes a restore receipt into the workspace (archive id and checksum, archive time and host, restore time, the operator as `user@host`, the key fingerprints, files restored and checkouts cloned) and a `backup-restore` row into the management audit; the Operations page shows it after the start. Before it can start, the Operations image rotates both local tokens, revokes every restored remote agent and operator principal, and writes a recovery checklist. An external recovery marker prevents the Operations Server from starting if fencing fails.
@@ -318,7 +453,7 @@ The operator account needs Docker access, `age` and the stack's `.env`; the time
 
 Restore needs the archive, the backup identity, and the secret store key copy. It writes into a fresh stack from `setup.sh` that has not been started, on the same or a replacement host.
 
-1. On the target host, extract the matching release's `deploy/compose/monolith-networked` directory and run `bash setup.sh [--cloudflare | --private] <version> <hostname> <data-directory>` as for a new installation. Do not start the stack. Use the version that made the backup or a newer one.
+1. On the target host, extract the matching release's `deploy/compose/monolith-networked` directory and run `bash setup.sh [--cloudflare | --private] <version> <hostname> <data-directory>` as for a new installation. Do not start the stack. Use the version that made the backup or a newer one. Supply the internal OCI namespace and pinned release digests as described in [internal artifact delivery](./networked-deploy.md#internal-artifact-delivery).
 2. Fetch the archive and its `.sha256` file from the backup destination with an account that may read it. Bring the backup identity and the secret store key copy to the host temporarily.
 3. Make sure this account can clone each project remote: `restore.sh` clones the checkouts with this account's Git credentials (SSH agent, credential helper or `url.<base>.insteadOf` rules).
 4. Run `bash restore.sh --identity <identity-file> --secret-key <key-copy> <archive>` in the stack directory. It checks the archive against its `.sha256`, reads the manifest, checks the key fingerprint, clones every checkout, and only then writes. It restores the workspace and task storage, places each clone at its recorded path, checks out its recorded branch, fetches the Studio refs from the bundle, and installs the key. It refuses a running stack and a stack whose workspace holds more than the repository from `setup.sh` (its single installer commit of `.gitignore`) or whose projects directory is not empty.
@@ -344,7 +479,7 @@ The owner-facing drill entry is `bash scripts/fresh-host-recovery-drill.sh --liv
 ### Assurance evidence for the Operations warden
 
 The Owner enables the installation warden with a fresh step-up at
-`POST /api/personas/installation/duties/operations-warden/activate`.
+`POST /api/team-members/installation/duties/operations-warden/activate`.
 Its Owner-only security and backup receipt reports the most recent recorded
 upload, local archive verification, verified off-host copy and isolated drill
 separately. The host receipt uses the same activation. The warden publishes

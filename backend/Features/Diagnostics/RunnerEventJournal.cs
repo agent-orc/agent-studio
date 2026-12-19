@@ -1,4 +1,4 @@
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Projection;
 
 namespace AgentStudio.Diagnostics;

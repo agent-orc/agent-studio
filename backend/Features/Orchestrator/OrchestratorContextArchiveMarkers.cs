@@ -78,7 +78,7 @@ internal sealed class OrchestratorContextArchiveMarkers
         }
         catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(exception, "OrchestratorContextArchiveMarkers: unreadable sidecar reads as empty.");
+            AgentStudio.Shared.SilentCatch.Note(exception, "OrchestratorContextArchiveMarkers: unreadable sidecar reads as empty.");
             return new Dictionary<string, DateTime>(StringComparer.Ordinal);
         }
     }

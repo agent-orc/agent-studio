@@ -96,7 +96,9 @@ export class OrchestratorContextSourceService {
         .filter(item => `${item.key} ${item.title} ${item.summary} ${item.status}`.toLocaleLowerCase().includes(q))
         .slice(0, 8)
         .map(item => this.option(
-          'wiki', item.title, `Dossier · ${item.status}${item.phase ? ` · ${item.phase}` : ''}`,
+          // A chat-created Draft (CH-8) joins the explicit sources like every document.
+          'wiki', item.title, item.status === 'draft' ? 'Draft document'
+            : `Dossier · ${item.status}${item.phase ? ` · ${item.phase}` : ''}`,
           { kind: 'page', reference: `page:${project}/${item.entryPath}`, projectId: project }, 1_200,
           item.key ?? undefined));
       return {

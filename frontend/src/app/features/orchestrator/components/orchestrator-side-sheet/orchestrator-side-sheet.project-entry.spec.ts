@@ -4,7 +4,7 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { UiPreferencesService } from '../../../shell/state/ui-preferences.service';
+import { UiPreferencesService } from '../../../../core/workspace/ui-preferences.service';
 import { OrchestratorSideSheetComponent } from './orchestrator-side-sheet.component';
 
 describe('OrchestratorSideSheetComponent project entry', () => {
@@ -129,7 +129,7 @@ describe('OrchestratorSideSheetComponent project entry', () => {
     expect(fixture.componentInstance.contextKey()).toBe('project:Beta');
   });
 
-  it('restores a visible panel without treating later navigation as an open command', () => {
+  it('ignores stored visibility and keeps the closed dock ready for the current context', () => {
     sessionStorage.setItem('atp.studio.orchestratorOpen.v1', '1');
     const fixture = TestBed.createComponent(OrchestratorSideSheetComponent);
     fixture.componentRef.setInput('projects', ['Alpha', 'Beta']);
@@ -138,12 +138,12 @@ describe('OrchestratorSideSheetComponent project entry', () => {
     fixture.componentRef.setInput('composerContext', { project: 'Alpha', surface: 'Board' });
     fixture.detectChanges();
 
-    expect(fixture.componentInstance.open()).toBe(true);
+    expect(fixture.componentInstance.open()).toBe(false);
     fixture.componentRef.setInput('preferredProject', 'Beta');
     fixture.componentRef.setInput('composerContext', { project: 'Beta', surface: 'Dossier', detail: 'Runtime review' });
     fixture.detectChanges();
 
-    expect(fixture.componentInstance.open()).toBe(true);
+    expect(fixture.componentInstance.open()).toBe(false);
     expect(fixture.componentInstance.contextKey()).toBe('project:Beta');
   });
 });

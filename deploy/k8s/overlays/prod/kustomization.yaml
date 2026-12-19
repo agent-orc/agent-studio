@@ -1,0 +1,46 @@
+# PROD installation in the k3s cluster, applied by Flux as Kustomization
+# studio-prod after an approved promotion (../../flux/environment-repository/README.md). The move of
+# AGT-PROD follows in its own card; until then this overlay is rendered and
+# checked only.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: studio-prod
+resources:
+  - ../../base
+configMapGenerator:
+  - name: studio-api
+    behavior: merge
+    literals:
+      - AllowedHosts=studio-prod.kori.internal
+      - STUDIO_DOMAIN=studio-prod.kori.internal
+      - Security__TrustedProxyAddresses=10.42.0.0/16
+  - name: studio-frontend
+    behavior: merge
+    literals:
+      - STUDIO_DOMAIN=studio-prod.kori.internal
+      - STUDIO_TRUSTED_PROXIES=10.42.0.0/16
+patches:
+  - path: settings.yaml
+  - target:
+      kind: Ingress
+      name: studio
+    patch: |-
+      - op: replace
+        path: /spec/ingressClassName
+        value: traefik
+      - op: replace
+        path: /spec/rules/0/host
+        value: studio-prod.kori.internal
+      - op: replace
+        path: /spec/tls/0/hosts/0
+        value: studio-prod.kori.internal
+      - op: replace
+        path: /spec/tls/0/secretName
+        value: studio-prod-tls
+  - target:
+      kind: NetworkPolicy
+      name: (api|frontend)-ingress
+    patch: |-
+      - op: replace
+        path: /spec/ingress/0/from/0/namespaceSelector/matchLabels/kubernetes.io~1metadata.name
+        value: traefik

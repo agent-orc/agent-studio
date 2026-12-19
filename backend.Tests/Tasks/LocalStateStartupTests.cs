@@ -1,4 +1,4 @@
-using AgentStudio.State;
+using AgentStudio.Infrastructure.State;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TestSupport;
 using Microsoft.Extensions.Logging.Abstractions;

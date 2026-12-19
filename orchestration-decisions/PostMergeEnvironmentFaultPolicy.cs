@@ -14,6 +14,9 @@ public static class PostMergeEnvironmentFaultPolicy
     /// <summary>The detail prefix of the <c>coding:post-merge</c> capability that names the measured envelope.</summary>
     public const string CapabilityDetailPrefix = "test-envelope=";
 
+    /// <summary>AGT-4738: separates the measured envelope from the host's latest post-merge refusal reason.</summary>
+    public const string CapabilityDetailSeparator = "; ";
+
     public const string HostWithoutEnvelopeReason =
         "This host cannot provide the reference test envelope (no delegated cgroup subtree).";
 

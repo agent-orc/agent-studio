@@ -1,0 +1,43 @@
+@mixin actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--studio-spacing-2);
+}
+
+@mixin control {
+  min-height: 34px;
+  border: 1px solid var(--studio-card-muted-border, var(--studio-compat-border-21));
+  border-radius: var(--studio-compat-radius-13);
+  padding: var(--studio-compat-space-7) var(--studio-compat-space-5);
+  background: var(--studio-card-muted-bg, var(--studio-compat-surface-24));
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+@mixin action-label {
+  display: grid;
+  gap: var(--studio-compat-space-1);
+  font-size: var(--studio-compat-type-6);
+  color: var(--studio-text-muted, var(--studio-compat-ink-22));
+}
+
+@mixin section-heading {
+  margin: 0 0 var(--studio-compat-space-5);
+  font-size: var(--studio-compat-type-43);
+}
+
+@mixin panel {
+  border: 1px solid var(--studio-card-muted-border, var(--studio-compat-border-21));
+  border-radius: var(--studio-compat-radius-7);
+  background: var(--studio-card-muted-bg, var(--studio-compat-surface-24));
+}
+
+@mixin row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--studio-compat-space-5);
+  padding: var(--studio-compat-space-3) var(--studio-spacing-4);
+}
