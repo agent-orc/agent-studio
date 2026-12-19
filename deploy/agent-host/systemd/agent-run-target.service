@@ -1,0 +1,32 @@
+[Unit]
+Description=Agent Studio run target host
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+User=agent-run
+Group=agent-run
+SupplementaryGroups=docker
+Environment=HOME=/var/lib/agent-run-target
+Environment=RUNNER_ROLE=run-target
+EnvironmentFile=/etc/agent-run-target/run-target.env
+EnvironmentFile=/etc/agent-run-target/enrollment/installation.env
+WorkingDirectory=/var/lib/agent-run-target
+ExecStart=/opt/agent-host/current/agent-host --poll
+Restart=on-failure
+RestartSec=10
+RuntimeDirectory=agent-host
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+StateDirectory=agent-run-target
+StateDirectoryMode=0700
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/agent-run-target /run/agent-host
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

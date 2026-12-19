@@ -99,9 +99,20 @@ for name in ('Caddyfile.public', 'Caddyfile.cloudflare'):
     paths = (r'\{\$STUDIO_WORKLOAD_ISSUER_PATH:\}/\.well-known/openid-configuration '
              r'\{\$STUDIO_WORKLOAD_ISSUER_PATH:\}/jwks\.json')
     session_check = (r'@studio_session \{\s*not \{\s*method GET HEAD\s*path ' + paths
-                     + r'\s*\}\s*\}\s*forward_auth @studio_session \{\$STUDIO_ACCESS_AUTH_URL\} \{\s*uri /verify\s*\}')
+                     + r'\s*\}\s*not \{\s*method POST\s*path /api/runner/workload-identity/app /api/workload-identity/app/secrets/resolve\s*\}\s*\}\s*forward_auth @studio_session \{\$STUDIO_ACCESS_AUTH_URL\} \{\s*uri /verify\s*\}')
     if not re.search(session_check, caddy):
-        sys.exit(f'{name}: access layer must cover all routes except the two workload identity reads')
+        sys.exit(f'{name}: access layer must cover all routes except the workload identity reads and bearer routes')
+cloudflare = (stack / 'Caddyfile.cloudflare').read_text()
+apps = cloudflare.split('(studio-apps-true) {', 1)[-1]
+for marker in ('*.{$STUDIO_APPS_DOMAIN}', 'tls /etc/caddy/origin-pull/apps-origin.pem /etc/caddy/origin-pull/apps-origin.key',
+               'mode require_and_verify', 'trust_pool file /etc/caddy/origin-pull/ca.pem',
+               '@direct vars {http.vars.trusted_proxy} false', 'respond @direct',
+               'reverse_proxy {$STUDIO_APPS_UPSTREAM}', 'header_up Host {http.request.host}',
+               'agentstudio-(session|csrf)', 'import studio-apps-{$STUDIO_APPS_ENABLED:false}'):
+    if marker not in apps:
+        sys.exit(f'Cloudflare apps block: missing {marker}')
+if '(studio-apps-false) {\n}' not in cloudflare:
+    sys.exit('Cloudflare apps block: disabled form must be empty')
 if not re.search(r'^\s*skip_install_trust\s*$', (stack / 'Caddyfile.private').read_text(), re.M):
     sys.exit('Caddyfile.private: missing read-only trust-store setting')
 for name, marker, reason in (
@@ -201,6 +212,36 @@ if [ -f "$stack_dir/.env" ]; then
     echo 'Missing account-specific origin-pull CA certificate' >&2
     exit 1
   fi
+  apps_enabled="$(sed -n 's/^STUDIO_APPS_ENABLED=//p' "$stack_dir/.env" | tail -n 1)"
+  case "$apps_enabled" in
+    ''|false) ;;
+    true)
+      apps_domain="$(sed -n 's/^STUDIO_APPS_DOMAIN=//p' "$stack_dir/.env" | tail -n 1)"
+      apps_upstream="$(sed -n 's/^STUDIO_APPS_UPSTREAM=//p' "$stack_dir/.env" | tail -n 1)"
+      if ! [[ "$apps_domain" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] \
+        || [ "$apps_upstream" != unix//run/studio-apps/edge.sock ] \
+        || [ "$(sed -n 's/^STUDIO_APPS_SOCKET_DIR=//p' "$stack_dir/.env" | tail -n 1)" != /run/studio-apps ] \
+        || [ "$(sed -n 's/^STUDIO_CADDYFILE=//p' "$stack_dir/.env" | tail -n 1)" != ./Caddyfile.cloudflare ]; then
+        echo 'Cloudflare apps require a domain, the loopback proxy socket and Caddyfile.cloudflare' >&2
+        exit 1
+      fi
+      if [ ! -s "$data_dir/origin-pull/apps-origin.pem" ] || [ ! -s "$data_dir/origin-pull/apps-origin.key" ]; then
+        echo 'Missing wildcard apps origin certificate or key' >&2
+        exit 1
+      fi
+      apps_cert="$data_dir/origin-pull/apps-origin.pem"
+      apps_key="$data_dir/origin-pull/apps-origin.key"
+      if ! openssl x509 -in "$apps_cert" -noout -checkhost "*.$apps_domain" | grep -q 'does match certificate' \
+        || ! openssl x509 -in "$apps_cert" -noout -checkend 0 >/dev/null \
+        || ! cert_public="$(openssl x509 -in "$apps_cert" -noout -pubkey)" \
+        || ! key_public="$(openssl pkey -in "$apps_key" -pubout)" \
+        || [ "$cert_public" != "$key_public" ]; then
+        echo 'Invalid wildcard apps origin certificate or mismatched key' >&2
+        exit 1
+      fi
+      ;;
+    *) echo 'STUDIO_APPS_ENABLED must be true or false' >&2; exit 1 ;;
+  esac
   ca_file="$data_dir/origin-pull/ca.pem"
   if [ "$(grep -c -- '-----BEGIN CERTIFICATE-----' "$ca_file" || true)" -ne 1 ] \
     || [ "$(grep -c -- '-----END CERTIFICATE-----' "$ca_file" || true)" -ne 1 ]; then

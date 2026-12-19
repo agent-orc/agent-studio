@@ -44,6 +44,26 @@ render_setup cloudflare --cloudflare
 render_setup direct --cloudflare --allow-direct-origin
 render_setup private --private
 
+# Apps use the read-only Unix socket mount and the configured preview host.
+STUDIO_APPS_ENABLED=true STUDIO_APPS_DOMAIN=example.test STUDIO_APPS_SOCKET_DIR=/run/studio-apps \
+  STUDIO_APPS_UPSTREAM=unix//run/studio-apps/edge.sock Preview__BaseDomain=example.test Preview__HostId=runner_test \
+  docker compose --project-directory "$work/cloudflare/stack" -f "$work/cloudflare/stack/compose.yaml" \
+    --env-file "$work/cloudflare/stack/.env" config --format json > "$work/apps-compose.json"
+python3 - "$work" <<'APPS_COMPOSE'
+import json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+legacy = json.loads((root / 'cloudflare/compose.json').read_text())['services']
+apps = json.loads((root / 'apps-compose.json').read_text())['services']
+assert legacy['edge']['environment']['STUDIO_APPS_ENABLED'] == 'false'
+assert apps['edge']['environment']['STUDIO_APPS_ENABLED'] == 'true'
+assert apps['edge']['environment']['STUDIO_APPS_DOMAIN'] == 'example.test'
+assert apps['edge']['environment']['STUDIO_APPS_UPSTREAM'] == 'unix//run/studio-apps/edge.sock'
+mount = next(mount for mount in apps['edge']['volumes'] if mount['target'] == '/run/studio-apps')
+assert mount['source'] == '/run/studio-apps' and mount['read_only']
+assert apps['api']['environment']['Preview__BaseDomain'] == 'example.test'
+assert apps['api']['environment']['Preview__HostId'] == 'runner_test'
+APPS_COMPOSE
+
 mkdir -p "$work/invalid"
 cp -a "$stack/." "$work/invalid/stack"
 rm -f "$work/invalid/stack/.env"
@@ -249,7 +269,7 @@ fi
 # adapt <Caddyfile> [allow-direct] [output name]
 adapt() {
   local output="${3:-$1}"
-  docker run --rm -e STUDIO_DOMAIN=studio.example.test -e STUDIO_CLOUDFLARE_ALLOW_DIRECT="${2:-false}" \
+  docker run --rm -e STUDIO_DOMAIN=studio.example.test -e QUALITY_DOMAIN=quality.example.test -e STUDIO_ACCESS_AUTH_URL -e STUDIO_CLOUDFLARE_ALLOW_DIRECT="${2:-false}" \
     -v "$stack/$1:/etc/caddy/Caddyfile:ro" \
     -v "$stack/cloudflare-ips.caddy:/etc/caddy/cloudflare-ips.caddy:ro" \
     "$caddy_image" caddy adapt --config /etc/caddy/Caddyfile > "$work/$output.json" 2> "$work/$output.log" || {
@@ -261,7 +281,42 @@ for caddyfile in Caddyfile.public Caddyfile.private Caddyfile.cloudflare Caddyfi
   adapt "$caddyfile"
 done
 adapt Caddyfile.cloudflare true Caddyfile.cloudflare-direct
-if docker run --rm -e STUDIO_DOMAIN=studio.example.test -e STUDIO_CLOUDFLARE_ALLOW_DIRECT=yes \
+# The disabled snippet must adapt to exactly the prior Studio/Quality routes.
+sed '/^(studio-apps-false) {/,$d' "$stack/Caddyfile.cloudflare" > "$work/Caddyfile.cloudflare-legacy"
+docker run --rm -e STUDIO_DOMAIN=studio.example.test -e QUALITY_DOMAIN=quality.example.test -e STUDIO_ACCESS_AUTH_URL -e STUDIO_CLOUDFLARE_ALLOW_DIRECT=false \
+  -v "$work/Caddyfile.cloudflare-legacy:/etc/caddy/Caddyfile:ro" \
+  -v "$stack/cloudflare-ips.caddy:/etc/caddy/cloudflare-ips.caddy:ro" \
+  "$caddy_image" caddy adapt --config /etc/caddy/Caddyfile > "$work/Caddyfile.cloudflare-legacy.json"
+cmp "$work/Caddyfile.cloudflare.json" "$work/Caddyfile.cloudflare-legacy.json"
+docker run --rm -e STUDIO_DOMAIN=studio.example.test -e QUALITY_DOMAIN=quality.example.test -e STUDIO_ACCESS_AUTH_URL \
+  -e STUDIO_APPS_ENABLED=true -e STUDIO_APPS_DOMAIN=example.test \
+  -e STUDIO_APPS_UPSTREAM=unix//run/studio-apps/edge.sock \
+  -v "$stack/Caddyfile.cloudflare:/etc/caddy/Caddyfile:ro" \
+  -v "$stack/cloudflare-ips.caddy:/etc/caddy/cloudflare-ips.caddy:ro" \
+  "$caddy_image" caddy adapt --config /etc/caddy/Caddyfile > "$work/Caddyfile.cloudflare-apps.json"
+python3 - "$work" <<'APPS'
+import json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+legacy = json.loads((root / 'Caddyfile.cloudflare.json').read_text())
+enabled = json.loads((root / 'Caddyfile.cloudflare-apps.json').read_text())
+assert '*.example.test' not in json.dumps(legacy)
+servers = enabled['apps']['http']['servers'].values()
+site = next(route for server in servers for route in server['routes']
+            if any('*.example.test' in match.get('host', []) for match in route.get('match', [])))
+handlers = site['handle'][0]['routes']
+assert handlers[0]['match'][0]['vars']['{http.vars.trusted_proxy}'] == ['false']
+assert handlers[0]['handle'][0]['status_code'] == 403
+proxy = handlers[1]['handle'][0]
+assert proxy['upstreams'] == [{'dial': 'unix//run/studio-apps/edge.sock'}]
+assert proxy['headers']['request']['set']['Host'] == ['{http.request.host}']
+assert 'agentstudio-(session|csrf)' in proxy['headers']['request']['replace']['Cookie'][0]['search_regexp']
+policy = next(policy for server in servers for policy in server.get('tls_connection_policies', [])
+              if '*.example.test' in policy.get('match', {}).get('sni', []))
+assert policy['client_authentication']['mode'] == 'require_and_verify'
+assert policy['client_authentication']['ca']['pem_files'] == ['/etc/caddy/origin-pull/ca.pem']
+assert 'apps-origin.pem' in json.dumps(enabled)
+APPS
+if docker run --rm -e STUDIO_DOMAIN=studio.example.test -e QUALITY_DOMAIN=quality.example.test -e STUDIO_ACCESS_AUTH_URL -e STUDIO_CLOUDFLARE_ALLOW_DIRECT=yes \
   -v "$stack/Caddyfile.cloudflare:/etc/caddy/Caddyfile:ro" \
   -v "$stack/cloudflare-ips.caddy:/etc/caddy/cloudflare-ips.caddy:ro" \
   "$caddy_image" caddy adapt --config /etc/caddy/Caddyfile > /dev/null 2>&1; then
@@ -340,6 +395,7 @@ grep -q '^	203\.0\.113\.0/24 \\$' "$work/ranges-stack/cloudflare-ips.caddy"
 grep -q '@cloudflare remote_ip .*203\.0\.113\.0/24' "$work/ranges-stack/Caddyfile.public"
 docker run --rm -v "$work/ranges-stack/cloudflare-ips.caddy:/etc/caddy/cloudflare-ips.caddy:ro" \
   -v "$stack/Caddyfile.cloudflare:/etc/caddy/Caddyfile:ro" -e STUDIO_DOMAIN=studio.example.test \
+  -e QUALITY_DOMAIN=quality.example.test -e STUDIO_ACCESS_AUTH_URL \
   "$caddy_image" caddy adapt --config /etc/caddy/Caddyfile 2> /dev/null | grep -q '"203.0.113.0/24"'
 
 printf 'not-a-range\n' >> "$work/ranges-source/ips-v6"
