@@ -95,6 +95,9 @@ public static class RuntimeAssetContracts
     public static readonly RuntimeAssetContract PlatformPromptRule = new(PlatformPromptRulePattern, [1], [],
         [new("Prompt enrichment", RuntimeAssetSource.EmbeddedResource, "Installed Studio assembly", "Reject host startup")]);
 
+    public static readonly RuntimeAssetContract BenchKitManifest = new("kit/<version>/SHA256SUMS", [1], [],
+        [new("Benchmark creation", RuntimeAssetSource.GitBlob, "Manifest bytes at the resolved kit ref", "Requested benchmark run")]);
+
     public static IReadOnlyList<RuntimeAssetContract> All { get; } =
-        [Project, Quality, Review, MergeWindowChecks, TeamMember, RunbookSource, Runbook, ProjectPromptRule, PlatformPromptRule];
+        [Project, Quality, Review, MergeWindowChecks, TeamMember, RunbookSource, Runbook, ProjectPromptRule, PlatformPromptRule, BenchKitManifest];
 }
