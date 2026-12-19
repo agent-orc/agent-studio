@@ -7,6 +7,8 @@ using AgentStudio.Runtime;
 using AgentStudio.Shared;
 using AgentStudio.StudioData;
 using AgentStudio.TeamMembers;
+using AgentStudio.TaskServer.Contracts;
+using AgentStudio.Runner;
 using Microsoft.Data.Sqlite;
 
 namespace AgentStudio.DecisionRecords;
@@ -49,6 +51,83 @@ public sealed class StudioVersionCapture(IServiceProvider services)
             promptTemplate is null ? null : Prompt(promptTemplate, at) is { } prompt ? [prompt] : null,
             model is { Length: > 0 } ? [StudioVersionIdentity.Model(provider, model, thinking)] : null,
             Platform() is { } platform ? [platform] : null);
+
+    internal void StartCodingRun(string project, string job, string attempt, string? template, string? cli,
+        string? model, string? thinking, RunSkillSelection? selection, DateTime at)
+    {
+        if (Store is not { } store) return;
+        var materials = SkillMaterials(selection, watched: false);
+        store.StartRun(StudioRunIds.Coding(project, job, attempt),
+            StudioVersionIdentity.Union(Run(project, template, cli, model, thinking, at),
+                materials.Select(material => material.Entry)), at, materials);
+    }
+
+    internal IReadOnlyList<StudioDecisionVersion> DeliveredSkills(RunSkillSelection? selection, DateTime at,
+        bool watched = false)
+    {
+        var materials = SkillMaterials(selection, watched);
+        foreach (var material in materials)
+            if (material.Content is { } content)
+                Store?.KeepVersion(material.Entry.Kind, material.Entry.Id, material.Entry.Version, at, content,
+                    current: watched && material.Entry.Kind != StudioVersionKinds.Rule);
+        return StudioVersionIdentity.Union(materials.Select(material => material.Entry));
+    }
+
+    private static IReadOnlyList<StudioVersionMaterial> SkillMaterials(RunSkillSelection? selection, bool watched)
+    {
+        if (selection is null) return [];
+        var entries = new List<StudioVersionMaterial>();
+        var receipt = selection.Receipt;
+        var role = StudioVersionIdentity.AgentRole(receipt.RoleId, receipt.RoleRevision);
+        entries.Add(new(role, selection.RoleContent));
+        foreach (var candidate in receipt.Candidates)
+        {
+            if (!watched && candidate.Reason is not (RunSkillSelection.Included or RunSkillSelection.Extension)) continue;
+            var package = selection.Packages.Single(item => item.SkillId == candidate.SkillId);
+            if (package.Text is null || candidate.Version is null) continue;
+            var digest = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(package.Text)));
+            var entry = new StudioDecisionVersion(StudioVersionKinds.Skill, candidate.SkillId, digest)
+                { Number = candidate.Version };
+            entries.Add(new(entry, package.Text));
+            // Earlier selection pins did not carry provenance. Recover it only
+            // when the pinned design skill is identical to the shipped bundle.
+            var rulePackage = package;
+            if (package.SkillId == "studio/design" && package.RuleVersion is null)
+            {
+                var current = RunSkillSelector.Select("", "coding", null, []).Packages.Single(item => item.SkillId == package.SkillId);
+                if (current.Text == package.Text) rulePackage = current;
+            }
+            if (rulePackage.RuleVersion is { Length: > 0 } revision && rulePackage.RuleContent is { } content)
+            {
+                var rule = new StudioDecisionVersion(StudioVersionKinds.Rule, DesignReviewReferences.RulesPath, revision);
+                entries.Add(new(rule, content));
+            }
+        }
+        return entries;
+    }
+
+    internal StudioVersionMaterial? VisualReviewRule(string? repository, string revision)
+    {
+        if (repository is null) return null;
+        var path = DesignReviewReferences.RulesPath;
+        var local = revision == "HEAD";
+        if (local)
+        {
+            var head = services.GetService<AgentStudio.Git.GitService>()?.ReadHeadShaAt(repository);
+            if (head is null) return null;
+            revision = head;
+        }
+        var files = AgentStudio.Git.GitService.ReadTextFilesAtRevision(repository, revision, [path]);
+        if (files.Failure is not null || files.Files.GetValueOrDefault(path) is not { } content) return null;
+        if (local && (!File.Exists(Path.Combine(repository, path))
+            || File.ReadAllText(Path.Combine(repository, path)).Replace("\r\n", "\n") != content.Replace("\r\n", "\n")))
+            return null;
+        // The build's rule snapshot and a reviewed checkout with identical rule text
+        // refer to the same source revision.
+        var ruleRevision = content.Replace("\r\n", "\n") == RunSkillSelector.ReadResource("DesignRules")?.Replace("\r\n", "\n")
+            ? RunSkillSelector.DesignRulesRevision() ?? revision : revision;
+        return new(new(StudioVersionKinds.Rule, path, ruleRevision), content);
+    }
 
     internal StudioDecisionVersion? Platform()
     {
@@ -181,8 +260,10 @@ public sealed class StudioVersionCapture(IServiceProvider services)
         if (services.GetService<RuntimePromptService>() is { } prompts)
             foreach (var name in prompts.EnumerateTemplateNames())
                 Prompt(name, at);
+        DeliveredSkills(RunSkillSelector.Select("", "coding", null, []), at, watched: true);
         foreach (var path in history?.Paths.Keys ?? [])
             if (path.StartsWith(".agents/skills/", StringComparison.Ordinal) && path.EndsWith("/SKILL.md", StringComparison.Ordinal)
+                && path is not (".agents/skills/studio-angular/SKILL.md" or ".agents/skills/studio-dotnet/SKILL.md" or ".agents/skills/studio-design/SKILL.md")
                 || path.StartsWith("docs/system/cli/skills/", StringComparison.Ordinal))
                 Instruction(StudioVersionKinds.Skill, InstructionIds.File(InstructionTypes.Skill, path), path);
     }

@@ -11,7 +11,11 @@ public static class StudioDecisionStatuses
 }
 
 public sealed record StudioDecisionOption(string Id, string Label, string? Description = null);
-public sealed record StudioDecisionVersion(string Kind, string Id, string Version);
+public sealed record StudioDecisionVersion(string Kind, string Id, string Version)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Number { get; init; }
+}
 public sealed record StudioDecisionDecider(string Kind, string Identity, string Verdict, DateTime AtUtc, bool Shadow = false)
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]

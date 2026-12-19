@@ -38,6 +38,102 @@ public sealed class StudioVersionSetTests : IDisposable
     private static StudioDecisionVersion Team(string version) => new(StudioVersionKinds.Team, "ws:alpha", version);
 
     [Fact]
+    public void Delivered_skills_and_rule_enter_the_run_and_its_review_decision()
+    {
+        var store = Store(out var capture);
+        var selection = AgentStudio.Runner.RunSkillSelector.Select("T-1", "coding", null,
+            ["frontend/src/app/x.component.scss", "backend/Features/Tasks/Y.cs"]);
+        capture.StartCodingRun("alpha", "T-1", "attempt", null, null, null, null, selection, At);
+        var entries = store.RunVersions("coding:alpha:T-1:attempt");
+        var skills = entries.Where(entry => entry.Kind == StudioVersionKinds.Skill).ToArray();
+        Assert.Equal(3, skills.Length);
+        Assert.All(skills, entry =>
+        {
+            Assert.StartsWith("sha256:", entry.Version);
+            Assert.Equal("1.0.0", entry.Number);
+            Assert.Equal(selection.Packages.Single(package => package.SkillId == entry.Id).Text,
+                store.KeptVersion(entry.Kind, entry.Id, entry.Version)!.Content);
+        });
+        Assert.Equal(selection.Receipt.RoleRevision, Assert.Single(entries, entry => entry.Kind == StudioVersionKinds.AgentRole).Version);
+        Assert.Equal(AgentStudio.TaskServer.Contracts.DesignReviewReferences.RulesPath,
+            Assert.Single(entries, entry => entry.Kind == StudioVersionKinds.Rule).Id);
+        var id = store.Create("skill-review", "alpha", "Review?", [], new(),
+            new("review", At, StudioDecisionStatuses.Decided, "accept", null,
+                [new StudioDecisionDecider("engine", "review", "accept", At).WithRun("coding:alpha:T-1:attempt")]))!;
+        Assert.Equal(entries, store.Read(id)!.Versions);
+    }
+
+    [Fact]
+    public void Coding_capture_rolls_back_the_bundle_when_a_skill_write_fails_and_can_retry()
+    {
+        var store = Store(out var capture);
+        var selection = AgentStudio.Runner.RunSkillSelector.Select("T-1", "coding", null,
+            ["frontend/src/app/x.component.scss", "backend/Features/Tasks/Y.cs"]);
+        store.StartRun("initialize", [], At);
+        using var connection = new Microsoft.Data.Sqlite.SqliteConnection(
+            $"Data Source={Path.Combine(_root, ".metadata", "decision-versions.sqlite")}");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            CREATE TRIGGER reject_skill BEFORE INSERT ON object_versions
+            WHEN NEW.kind = 'skill' AND NEW.id = 'studio/dotnet'
+            BEGIN SELECT RAISE(ABORT, 'test write failure'); END
+            """;
+        command.ExecuteNonQuery();
+
+        Assert.Throws<Microsoft.Data.Sqlite.SqliteException>(() =>
+            capture.StartCodingRun("alpha", "T-1", "attempt", null, null, null, null, selection, At));
+        Assert.Empty(store.RunVersions("coding:alpha:T-1:attempt"));
+        Assert.Empty(store.KeptVersions(StudioVersionKinds.Skill, "studio/angular"));
+        Assert.Empty(store.KeptVersions(StudioVersionKinds.AgentRole, "developer"));
+
+        command.CommandText = "DROP TRIGGER reject_skill";
+        command.ExecuteNonQuery();
+        capture.StartCodingRun("alpha", "T-1", "attempt", null, null, null, null, selection, At.AddMinutes(1));
+        var entries = store.RunVersions("coding:alpha:T-1:attempt");
+        Assert.Equal(3, entries.Count(entry => entry.Kind == StudioVersionKinds.Skill));
+        Assert.All(entries.Where(entry => entry.Kind == StudioVersionKinds.Skill), entry =>
+            Assert.NotNull(store.KeptVersion(entry.Kind, entry.Id, entry.Version)?.Content));
+
+        var different = AgentStudio.Runner.RunSkillSelector.Select("T-1", "coding", null, ["backend/X.cs"]);
+        capture.StartCodingRun("alpha", "T-1", "attempt", null, null, null, null, different, At.AddMinutes(2));
+        Assert.Equal(entries, store.RunVersions("coding:alpha:T-1:attempt"));
+    }
+
+    [Fact]
+    public void Changed_delivered_digest_is_recorded_once()
+    {
+        var store = Store(out var capture);
+        var selection = AgentStudio.Runner.RunSkillSelector.Select("T-1", "coding", null, ["backend/X.cs"]);
+        capture.DeliveredSkills(selection, At);
+        var changed = selection with
+        {
+            Packages = selection.Packages.Select(package => package.SkillId == "studio/dotnet"
+                ? package with { Text = package.Text + "\nNew guidance." } : package).ToArray(),
+        };
+        capture.DeliveredSkills(changed, At.AddMinutes(1));
+        capture.DeliveredSkills(changed, At.AddMinutes(2));
+        Assert.Equal(2, store.KeptVersions(StudioVersionKinds.Skill, "studio/dotnet").Count);
+        Assert.Single(store.ChangeHistory(StudioVersionKinds.Skill, "studio/dotnet"));
+    }
+
+    [Fact]
+    public void A_reverted_skill_reports_the_watched_digest_and_missing_content_can_be_filled()
+    {
+        var store = Store(out _);
+        const string id = "studio/design";
+        store.KeepVersion(StudioVersionKinds.Skill, id, "sha256:a", At, null);
+        store.KeepVersion(StudioVersionKinds.Skill, id, "sha256:a", At.AddMinutes(1), "first");
+        store.KeepVersion(StudioVersionKinds.Skill, id, "sha256:b", At.AddMinutes(2), "second");
+        store.KeepVersion(StudioVersionKinds.Skill, id, "sha256:a", At.AddMinutes(3), "first", current: true);
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var reader = new StudioVersionReader(services, store);
+        Assert.Equal("sha256:a", reader.VersionHistory(StudioVersionKinds.Skill, id)!.Current);
+        Assert.Equal("first", reader.Content(StudioVersionKinds.Skill, id, "sha256:a")!.Content);
+        Assert.Equal(2, store.ChangeHistory(StudioVersionKinds.Skill, id).Count);
+    }
+
+    [Fact]
     public void A_restarted_run_keeps_its_first_capture_and_a_decision_takes_only_that_team_version()
     {
         var store = Store(out _);
