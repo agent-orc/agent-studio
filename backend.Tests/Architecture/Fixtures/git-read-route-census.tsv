@@ -666,6 +666,7 @@
 /api/workspaces/{workspaceId}/quota	free	-	-	-
 /api/workspaces/{workspaceId}/quota/admission	free	-	-	-
 /api/workspaces/{workspaceId}/quota/audit	free	-	-	-
+/git/{workspace}/{project}.git/info/refs	free	-	-	-
 /healthz	free	-	-	-
 /healthz/container	free	-	-	-
 /healthz/drain	free	-	-	-

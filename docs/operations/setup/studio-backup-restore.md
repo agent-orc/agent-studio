@@ -509,3 +509,22 @@ AGT-3365 implemented these options:
 - **Destinations:** SSH with `rrsync -wo`, or a mounted directory with write-only permissions. Both keep delete and read rights off the host. Object storage is reachable through a mounted gateway; a native S3 client is not part of the stack.
 - **Projects:** checkouts come back from their remotes; only `refs/agent-studio/*` and task storage travel in the archive.
 - **Secret store key:** a separate key file outside the workspace, mounted read-only, with a fingerprint check at restore.
+
+### Hosted project repositories
+
+The networked API stores its bare project repositories under
+`<data>/workspace/.security/hosted-repositories/<workspaceId>/<projectId>.git`.
+Set `STUDIO_HOSTED_GIT_BASE_URL` in the compose environment to override the
+default `https://<STUDIO_DOMAIN>`. The API creates its signing key at
+`workspace/.security/hosted-git.key` on first issuance with owner-only access.
+An installation using a separate Task Server shares that key and its adjacent
+revocation directory with the Task Server credential authority. For a direct
+API deployment set `HostedGit:BaseUrl` and `HostedGit:KeyFile`. The
+`HostedGit:MaxRequestBytes` setting defaults to 1 GiB per Git RPC.
+
+The installation backup captures each bare repository as a Git mirror
+including all refs, its configuration and executable receive hook. It also
+captures the workspace-hosted signing key and revocation markers in the
+encrypted archive. Restore verifies connectivity, the integration ref and
+the receive hook before accepting the archive. Keep the configured base URL
+consistent with the registered project URLs on installation restore.

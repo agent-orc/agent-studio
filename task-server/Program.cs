@@ -126,12 +126,14 @@ builder.Services.AddHttpClient("github-app", client => client.Timeout = TimeSpan
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddSingleton<AgentStudio.TaskServer.Contracts.GitHubApp.IGitHubAppVault, AttemptRootGitHubAppVault>();
 builder.Services.AddSingleton<AgentStudio.TaskServer.Contracts.GitHubApp.IRegisteredRepositoryCatalog, TaskServerRepositoryCatalog>();
+builder.Services.AddSingleton(new HostedRepositoryCredentials(
+    builder.Configuration["HostedGit:BaseUrl"], builder.Configuration["HostedGit:KeyFile"], TimeProvider.System));
 builder.Services.AddSingleton(services => new AgentStudio.TaskServer.Contracts.GitHubApp.GitHubAppBroker(
     new AgentStudio.TaskServer.Contracts.GitHubApp.GitHubAppClient(
         services.GetRequiredService<IHttpClientFactory>().CreateClient("github-app"), TimeProvider.System),
     services.GetRequiredService<AgentStudio.TaskServer.Contracts.GitHubApp.IGitHubAppVault>(),
     services.GetRequiredService<AgentStudio.TaskServer.Contracts.GitHubApp.IRegisteredRepositoryCatalog>(),
-    TimeProvider.System));
+    TimeProvider.System, services.GetRequiredService<HostedRepositoryCredentials>()));
 builder.Services.AddHostedService<GitHubAppVisibilityRefreshService>();
 builder.Services.AddSingleton<RuntimeCapacitySettingsService>();
 builder.Services.AddSingleton<HostProjectPolicyService>();

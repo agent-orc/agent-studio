@@ -1166,6 +1166,22 @@ public sealed class ProjectSettingsServiceTests : IDisposable
         Assert.Equal(updated, Build().Get("Demo").BranchSweep);
     }
 
+    [Fact]
+    public void Hosted_repository_settings_are_durable_together_and_retry_after_failed_write()
+    {
+        var writer = new ControllableAtomicJsonFileWriter();
+        var service = Build(writer);
+        writer.ShouldFail = (_, _) => true;
+        Assert.Throws<IOException>(() => service.ConfigureHostedRepository("Demo", "develop"));
+        Assert.True(string.IsNullOrEmpty(service.Get("Demo").IntegrationBranch));
+        Assert.Null(service.Get("Demo").RepositoryVisibility);
+        writer.ShouldFail = null;
+        service.ConfigureHostedRepository("Demo", "develop");
+        var reloaded = Build().Get("Demo");
+        Assert.Equal("develop", reloaded.IntegrationBranch);
+        Assert.Equal("private", reloaded.RepositoryVisibility);
+    }
+
     private ProjectSettingsService Build(IAtomicJsonFileWriter? fileWriter = null)
     {
         var config = new ConfigurationBuilder()
