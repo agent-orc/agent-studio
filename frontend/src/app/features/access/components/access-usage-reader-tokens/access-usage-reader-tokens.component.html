@@ -1,0 +1,46 @@
+@if (available()) {
+  <app-page-section anchor="access-usage-reader-tokens" title="Usage reader tokens" testId="access-usage-reader-tokens-section"
+                    [count]="rows().length" purpose="Allow a deployed application to read its own project's token usage by phase.">
+    @if (loaded() && !creating()) {
+      <button sectionAction type="button" class="btn btn--primary" data-testid="access-usage-reader-open" [disabled]="busy()" (click)="creating.set(true)">New usage reader token</button>
+    }
+    @if (error(); as message) { <p class="access-error" role="alert">{{ message }}</p> }
+    @if (!loaded()) {
+      <button type="button" class="btn btn--secondary" [appPendingButton]="pending() === 'load'" pendingLabel="Loading…" (click)="load()">Retry loading tokens</button>
+    } @else if (issued(); as result) {
+      <app-secret-reveal testId="access-usage-reader-issued" [title]="'New usage reader token ' + result.token.name" [value]="result.secret"
+                         note="This secret is shown only now." copyLabel="Copy secret" (dismissed)="done()">
+        <p class="access-hint">Store it as the environment secret STUDIO_USAGE_TOKEN. Send it as a bearer from the application server.</p>
+      </app-secret-reveal>
+    } @else if (creating()) {
+      <div class="access-form">
+        <label class="access-field">Project
+          <select data-testid="access-usage-reader-project" [disabled]="busy()" [value]="project()" (change)="project.set($any($event.target).value)">
+            <option value="">Choose a project</option>
+            @for (item of access.projects(); track item.id) {
+              <option [value]="item.displayName">{{ item.displayName }}</option>
+            }
+          </select>
+        </label>
+        <label class="access-field">Name
+          <input data-testid="access-usage-reader-name" [disabled]="busy()" autocomplete="off" maxlength="80" [value]="name()" (input)="name.set($any($event.target).value)" />
+        </label>
+        <label class="access-field">Expires on (optional)
+          <input data-testid="access-usage-reader-expiry" [disabled]="busy()" type="date" [value]="expiry()" (input)="expiry.set($any($event.target).value)" />
+        </label>
+        <div class="access-form__actions">
+          <button type="button" class="btn btn--primary" data-testid="access-usage-reader-issue" [appPendingButton]="pending() === 'issue'" pendingLabel="Issuing…" [disabled]="!canIssue()" (click)="issue()">Issue token</button>
+          <button type="button" class="btn btn--ghost" [disabled]="busy()" (click)="done()">Cancel</button>
+        </div>
+      </div>
+    }
+    @if (loaded()) {
+      <app-data-grid label="Usage reader tokens" [columns]="columns" [rows]="rows()" [rowId]="rowId">
+        <ng-template appGridCell="actions" [appGridCellOf]="rows()" let-row>
+          <button type="button" class="btn btn--ghost btn--danger" [attr.aria-label]="'Revoke ' + row.name" [attr.data-testid]="'access-usage-reader-revoke-' + row.id" [appPendingButton]="pending() === row.id" pendingLabel="Revoking…" [disabled]="busy()" (click)="revoke(row)">Revoke</button>
+        </ng-template>
+        <app-empty-state gridEmpty [compact]="true" title="No usage reader tokens" body="Issue a token for a deployed application." />
+      </app-data-grid>
+    }
+  </app-page-section>
+}

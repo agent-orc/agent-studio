@@ -665,3 +665,38 @@ the ledger backup. Quiesce publishers during project erasure, apply the
 matching card or account policy to the source systems, and retire backup
 copies containing erased material. For offline physical cleanup, checkpoint
 and compact on the encrypted volume under the deployment's storage policy.
+
+## Project usage reader
+
+The installation owner issues, lists and revokes usage reader credentials in
+Users > Usage reader tokens (the Access settings page). The management API uses
+`GET /api/usage-reader-tokens`, `POST /api/usage-reader-tokens` with
+`{ "projectName": "Example", "name": "production", "expiresAt": null }`,
+and `DELETE /api/usage-reader-tokens/{tokenId}`. Issue returns
+`{ token, secret }` once. List returns token metadata only. Expiry is optional.
+Revocation returns 204 and is idempotent for a known token. Tokens are hashed
+at rest and bound to the registry project identity.
+
+A deployed application server sends `Authorization: Bearer <secret>` to
+`GET /api/projects/{projectName}/token-usage/by-phase`. Ordinary authorized
+sessions can also read this route. A valid usage reader receives 403 on all
+other routes and projects, including writes. Invalid, expired and revoked
+credentials receive 401. Networked installations require HTTPS.
+
+The response contains `project` and `rows`. Each row has `phaseTag`,
+`teamMember`, `inputTokens`, `outputTokens`, `cacheReadTokens`,
+`cacheWriteTokens`, `costUsd` (priced subtotal) and `costComplete`.
+The lifetime merged ledger includes archived cards. A card's first
+lexically sorted `phase:` tag assigns its usage to one phase; missing tags
+use `untagged`. Team member occurrence receipts use their persona identity.
+Coding, supporting, orchestrator and unattributed usage retain distinct
+fallback buckets. Unknown tariffs are excluded from the priced subtotal and
+set `costComplete` to false.
+
+To bind a credential to an environment, use the existing environment Secrets
+settings to store the issued value under `STUDIO_USAGE_TOKEN` and bind
+`secret://<project>/<environment>/STUDIO_USAGE_TOKEN` to the environment.
+Declare the reference in the deployment configuration so the run target can
+resolve it through the existing secret provider. The application reads usage
+from its server and refreshes at most once per five minutes. Keep the bearer out of browser code.
+Revocation invalidates the credential even if a deployment still holds its value.

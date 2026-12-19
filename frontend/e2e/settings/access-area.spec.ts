@@ -2,6 +2,8 @@ import { test, expect, type Locator, type Page, type Route } from '@playwright/t
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTheme } from '../helpers/theme';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
+import { installOrchestratorChatBootstrap } from '../helpers/orchestrator-chat-bootstrap';
 
 const resultDir = process.env.JOB_RESULTS_DIR ?? 'test-results';
 const json = (route: Route, body: unknown, status = 200) =>
@@ -617,4 +619,82 @@ test('owner binds runners to projects and sees credential expiry and pre-binding
   expect(projectUpdates).toEqual([{ projects: ['PROJ-002'] }]);
   await expect(list.getByTestId('access-runner-projects-runner_old')).toContainText('Mobile App');
   await expect(list.getByTestId('access-runner-projects-runner_old')).not.toContainText('Before binding');
+});
+
+test('Owner issues and revokes a project usage reader token', async ({ page }) => {
+  const pageErrors: string[] = [];
+  const consoleErrors: string[] = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  page.on('console', message => {
+    if (message.type() !== 'error') return;
+    const url = message.location().url;
+    // The owner fixture deliberately disables optional operator and audit surfaces with 404.
+    if (message.text().includes('404 (Not Found)') && /\/api\/auth\/(?:iam\/(?:operator-|standing-grants)|audit\/)/.test(url)) return;
+    consoleErrors.push(message.text());
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installOrchestratorChatBootstrap(page, 'Website');
+  await stubMockedStudioSession(page, { auth: false, projects: false });
+  await page.route('**/api/deploy/run-hosts', route => json(route, []));
+  await page.route('**/api/projects/*/milestones*', route => json(route, {
+    summary: { unreadCount: 0, openCourseCorrections: [], autonomyShare: null, teamMemberDecisions: 0, ownerDecisions: 0, codeChangeByArea: [] },
+    milestones: [], days: [],
+  }));
+  await stubNetworkedOwner(page);
+  await page.route('**/api/auth/audit/factors', route => json(route, []));
+  await page.route('**/healthz', route => json(route, { status: 'ok' }));
+  await page.route('**/api/magazine/owner-notifications', route => json(route, { notices: [] }));
+  const secret = ['usr', 'test', 'one-time-secret'.repeat(4)].join('.');
+  const token = { id: 'usage-test', name: 'Benchmark app', projectName: 'Website', expiresAt: null, revokedAt: null };
+  await page.route('**/api/usage-reader-tokens', async route => {
+    if (route.request().method() === 'GET') return json(route, []);
+    expect(route.request().postDataJSON()).toEqual({ name: token.name, projectName: token.projectName, expiresAt: null });
+    return json(route, { token, secret });
+  });
+  await page.route('**/api/usage-reader-tokens/usage-test', route => route.fulfill({ status: 204 }));
+  const access = await openAccess(page);
+  const section = access.getByTestId('access-usage-reader-tokens-section');
+  await section.getByTestId('access-usage-reader-open').click();
+  await section.getByTestId('access-usage-reader-project').selectOption('Website');
+  await section.getByTestId('access-usage-reader-name').fill(token.name);
+  mkdirSync(resultDir, { recursive: true });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await section.scrollIntoViewIfNeeded();
+      expect(await section.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+      await page.screenshot({ path: join(resultDir, `usage-reader-form-${width}-${theme}.png`) });
+    }
+  }
+  await section.getByTestId('access-usage-reader-issue').click();
+  const issued = section.getByTestId('access-usage-reader-issued');
+  await expect(issued.getByTestId('access-usage-reader-issued-value')).toHaveText(secret);
+  mkdirSync(resultDir, { recursive: true });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await issued.scrollIntoViewIfNeeded();
+      expect(await section.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+      await page.screenshot({ path: join(resultDir, `usage-reader-issued-${width}-${theme}.png`) });
+    }
+  }
+  await issued.getByTestId('access-usage-reader-issued-done').click();
+  await expect(page.getByText(secret)).toHaveCount(0);
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await section.scrollIntoViewIfNeeded();
+      expect(await section.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+      await page.screenshot({ path: join(resultDir, `usage-reader-${width}-${theme}.png`) });
+    }
+  }
+  await section.getByTestId('access-usage-reader-revoke-usage-test').click();
+  await page.getByTestId('confirm-dialog').getByRole('button', { name: 'Revoke token' }).click();
+  await expect(section.getByText('Benchmark app')).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
+  expect(consoleErrors).toEqual([]);
+  await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
 });

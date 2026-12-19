@@ -756,6 +756,7 @@ internal sealed class StructuredTelemetryLoggerProvider : ILoggerProvider
 
 internal sealed class FakeTokenAggregator : ITokenAggregator
 {
+    public IReadOnlyList<ProjectPhaseUsageRow> ProjectByPhase(string projectName, string watchPath) => [];
     private readonly IReadOnlyDictionary<string, Dictionary<string, TaskTokenSummary>> _perProject;
     public List<(string ProjectName, string WatchPath)> Calls { get; } = [];
 

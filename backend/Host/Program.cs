@@ -642,6 +642,8 @@ if (TaskServerPlaneProxy.IsConfigured(app.Configuration))
         if (context.Request.Path.StartsWithSegments("/api")
             && !context.Request.Path.StartsWithSegments("/api/v1")
             && !studioDecisionPath
+            && AccessSecurityMiddleware.UsageReaderBearer(context) is null
+            && endpoint?.Metadata.GetMetadata<UsageReaderRoute>() is null
             && endpoint?.Metadata.GetMetadata<AgentStudio.Operator.OperatorCaseRoute>() is null
             && endpoint?.Metadata.GetMetadata<AgentStudio.Operator.OperatorJournalRoute>() is null
             && endpoint?.Metadata.GetMetadata<AgentStudio.Magazine.MagazineReadRoute>() is null

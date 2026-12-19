@@ -1,4 +1,5 @@
 using AgentStudio.Operator;
+using AgentStudio.Tokens;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Extensions.Primitives;
@@ -16,6 +17,7 @@ namespace AgentStudio.Security;
 /// </summary>
 public sealed class AccessSecurityMiddleware
 {
+    internal const string UsageReaderProjectItem = "AccessSecurity.UsageReaderProject";
     public const string HumanPrincipalItem = "AccessSecurity.HumanPrincipal";
     public const string RunnerPrincipalItem = "AccessSecurity.RunnerPrincipal";
     internal const string TaskServerModelRoutingItem = "AccessSecurity.TaskServerModelRouting";
@@ -89,6 +91,31 @@ public sealed class AccessSecurityMiddleware
     public async Task InvokeAsync(HttpContext context)
     {
         var path = NormalizePath(context.Request.Path.Value);
+        var usageBearer = UsageReaderBearer(context);
+        if (usageBearer is not null)
+        {
+            var token = _store.AuthenticateUsageReader(usageBearer);
+            if (token is null)
+                await Reject(context, 401, "usage-reader-invalid", "The usage reader credential is invalid.");
+            else if (context.Request.Headers.Authorization.Count != 1
+                || !HttpMethods.IsGet(context.Request.Method)
+                || context.GetEndpoint() is not RouteEndpoint endpoint
+                || endpoint.RoutePattern.RawText != UsageReaderTokenEndpoints.UsagePath
+                || !(_projects?.List().Any(project => !project.Archived && project.Id == token.ProjectId
+                    && string.Equals(project.DisplayName, context.Request.RouteValues["projectName"] as string,
+                        StringComparison.OrdinalIgnoreCase)) ?? false))
+                await Reject(context, 403, "usage-reader-scope-denied", "This credential can only read its project's usage by phase.");
+            else if (SecurityProfiles.IsNetworked(_configuration) && !context.Request.IsHttps)
+                await Reject(context, 426, "https-required", "HTTPS is required for the networked profile.");
+            else
+            {
+                context.Items[UsageReaderProjectItem] = token.ProjectId;
+                context.Response.Headers.CacheControl = "no-store";
+                await _next(context);
+            }
+            return;
+        }
+
         if (!IsTelemetryIntake(context.Request.Method, path)
             && context.Request.Headers.Authorization.Any(header => AccessSecurityStore.IsTelemetryCollectorBearer(ReadBearer(header))))
         {
@@ -1831,6 +1858,10 @@ public sealed class AccessSecurityMiddleware
     private static bool IsB64TokenChar(char ch)
         => ch is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z') or (>= '0' and <= '9')
             or '-' or '.' or '_' or '~' or '+' or '/';
+
+    internal static string? UsageReaderBearer(HttpContext context)
+        => context.Request.Headers.Authorization.Select(ReadBearer)
+            .FirstOrDefault(AccessSecurityStore.IsUsageReaderBearer);
 
     private static string? ReadBearer(string? authorization)
         => authorization?.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) == true ? authorization[7..].Trim() : null;

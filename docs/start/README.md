@@ -40,6 +40,7 @@ Use this page as the first stop when you need the right document quickly.
 | [backend-cross-cutting-concepts/](../backend-cross-cutting-concepts/index.html) | Dossier proposing backend ownership for hosts, credentials, quota, usage and tokens, watchers, and atomic file writes. |
 | [backend-cut-plan/](../backend-cut-plan/index.html) | Measured backend dependency cycles and the proposed project boundaries. |
 | [codex-only-installation/](../codex-only-installation/index.html) | Coding, review and integration with only a Codex sign-in across supported installations. |
+| [deploy-report-member/](../deploy-report-member/README.md) | Dossier for a team member to produce a low-cost deployment report, with the example and validation evidence. |
 | [deployment-dashboard-charts/](../deployment-dashboard-charts/index.html) | Deployment dashboard chart designs and interactive prototypes. |
 | [deployment-structure-view/](../deployment-structure-view/index.html) | Graphical deployment inventory and topology across hosts, workloads and stores. |
 | [design/](../design/README.md) | Studio design prototypes Increment 2 and Increment 3 ([Increment 3 files](../design/prototype-inc3/README.md)), the owner's prototype review, the owner decisions E1 to E9 of 13 December 2026, and the Increment 3 shell mapping and token mapping (AGT-5019). |

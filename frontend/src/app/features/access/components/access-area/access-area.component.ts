@@ -30,6 +30,7 @@ import { AccessBindingsComponent } from '../access-bindings/access-bindings.comp
 import { AccessBreakGlassComponent } from '../access-break-glass/access-break-glass';
 import { AccessConfirmationLevelsComponent } from '../access-confirmation-levels/access-confirmation-levels.component';
 import { AccessDeployReporterTokenFormComponent } from '../access-deploy-reporter-token-form/access-deploy-reporter-token-form.component';
+import { AccessUsageReaderTokensComponent } from '../access-usage-reader-tokens/access-usage-reader-tokens.component';
 import { AccessDeployReporterTokensComponent } from '../access-deploy-reporter-tokens/access-deploy-reporter-tokens.component';
 import { AccessEnrollmentFormComponent } from '../access-enrollment-form/access-enrollment-form.component';
 import { AccessGroupDetailComponent } from '../access-group-detail/access-group-detail.component';
@@ -79,7 +80,7 @@ const WIDE_PX = 1180;
   standalone: true,
   imports: [OperatorBatchSheetComponent,
     AccessElevatedSessionsComponent, AccessSessionLimitsComponent, AccessAccountDetailComponent, AccessAccountFormComponent, AccessApiTokenFormComponent,
-    AccessBackupActivityComponent, AccessBindingFormComponent, AccessBindingsComponent, AccessBreakGlassComponent, AccessConfirmationLevelsComponent, AccessDeployReporterTokenFormComponent, AccessDeployReporterTokensComponent, AccessEnrollmentFormComponent, AccessGroupDetailComponent, AccessGroupFormComponent, AccessGroupsComponent,
+    AccessBackupActivityComponent, AccessBindingFormComponent, AccessBindingsComponent, AccessBreakGlassComponent, AccessConfirmationLevelsComponent, AccessDeployReporterTokenFormComponent, AccessDeployReporterTokensComponent, AccessUsageReaderTokensComponent, AccessEnrollmentFormComponent, AccessGroupDetailComponent, AccessGroupFormComponent, AccessGroupsComponent,
     AccessInviteFormComponent, AccessOperatorActivityComponent, AccessOperatorAgentsComponent, AccessOperatorApprovalsComponent,
     AccessOperatorKillSwitchComponent, AccessPeopleComponent, AccessPersonDetailComponent, AccessRunnerDetailComponent, AccessRunnersComponent,
     AccessServiceAccountsComponent, AccessStandingGrantsComponent, DataGridComponent, DetailLayoutComponent, EmptyStateComponent,
@@ -108,6 +109,7 @@ export class AccessAreaComponent implements OnInit {
   readonly backupActivity = inject(BackupActivityService);
   /** Shown once the server answered as for the Owner; a refusal or a missing route keeps it hidden. */
   readonly showBackupActivity = computed(() => ['ready', 'error'].includes(this.backupActivity.state()));
+  readonly usageReaders = viewChild(AccessUsageReaderTokensComponent);
   readonly reporterTokens = inject(DeployReporterTokensService);
   /** Owner only, like the backup activity: shown once the server answered as for the Owner. */
   readonly showReporterTokens = computed(() => ['ready', 'error'].includes(this.reporterTokens.state()));
@@ -166,6 +168,7 @@ export class AccessAreaComponent implements OnInit {
       { id: 'access-accounts', label: 'Service accounts', count: counts.serviceAccounts, group: 'Machines' },
       { id: 'access-api-tokens', label: 'API tokens', count: counts.apiTokens },
       ...(this.showReporterTokens() ? [{ id: 'access-deploy-reporter-tokens', label: 'Deploy reporter tokens', count: this.reporterTokens.tokens().length }] : []),
+      ...(this.usageReaders()?.available() ? [{ id: 'access-usage-reader-tokens', label: 'Usage reader tokens', count: this.usageReaders()!.rows().length }] : []),
       { id: 'access-runners', label: 'Runners', count: counts.runners },
       { id: 'access-bindings', label: 'Role bindings', count: counts.bindings, group: 'By scope' },
       ...confirmations,

@@ -174,6 +174,7 @@ public static class EndpointMapping
         app.MapSecurityReviewEndpoints();
         app.MapDesignSurfaceEndpoints();
         app.MapProjectTokenUsageEndpoints();
+        app.MapUsageReaderTokenEndpoints();
         app.MapReviewStatisticsEndpoints();
         app.MapReviewObservationEndpoints();
         app.MapReviewPackageEndpoints();

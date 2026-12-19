@@ -138,6 +138,8 @@ public sealed class ProjectTokenLedger
                 ParticipantId = "persona:" + receipt.TeamMemberId,
                 TokenUsage = new OrchestratorTokenUsage
                 {
+                    Model = receipt.ActualModel ?? receipt.Model,
+                    CliType = receipt.CliType,
                     InputTokens = (int)Math.Min(int.MaxValue, receipt.InputTokens),
                     OutputTokens = (int)Math.Min(int.MaxValue, receipt.OutputTokens),
                     CacheReadTokens = (int)Math.Min(int.MaxValue, receipt.CacheReadTokens),

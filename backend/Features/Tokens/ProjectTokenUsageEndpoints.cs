@@ -1,5 +1,8 @@
 
 
+using AgentStudio.Registry;
+using AgentStudio.Security;
+
 namespace AgentStudio.Tokens;
 
 /// <summary>
@@ -36,6 +39,8 @@ public static class ProjectTokenUsageEndpoints
             return Results.Ok(IntegrationConflictRoundCounts.Read(utcDay,
                 cards.Select(card => timeline.ReadAll(card.FolderPath))));
         });
+
+        app.MapProjectPhaseUsageEndpoint();
 
         app.MapGet("/api/projects/{projectName}/token-usage/summary", async (
             string projectName,
@@ -125,5 +130,21 @@ public static class ProjectTokenUsageEndpoints
                 return Results.NotFound(new { error = $"No token activity recorded for job '{jobId}'." });
             return Results.Ok(detail);
         });
+    }
+    public static void MapProjectPhaseUsageEndpoint(this WebApplication app)
+    {
+        app.MapGet(UsageReaderTokenEndpoints.UsagePath, (
+            string projectName, HttpContext context, TaskScannerService scanner, ITokenAggregator tokens,
+            ProjectRegistry registry) =>
+        {
+            var matches = scanner.GetWatchPaths().Where(e =>
+                string.Equals(e.Name, projectName, StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (context.Items[AccessSecurityMiddleware.UsageReaderProjectItem] is string projectId
+                && (matches.Length != 1 || registry.FindByStorageLocation(matches[0].Path)?.Id != projectId))
+                return Results.StatusCode(403);
+            var entry = matches.FirstOrDefault();
+            return entry is null ? Results.NotFound(new { error = "Unknown project." })
+                : Results.Ok(new { project = entry.Name, rows = tokens.ProjectByPhase(entry.Name, entry.Path) });
+        }).WithMetadata(new UsageReaderRoute());
     }
 }

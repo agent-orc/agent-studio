@@ -229,6 +229,7 @@ public sealed record SecurityState
     internal List<TelemetryNamespaceMapping> TelemetryNamespaceMappings { get; init; } = [];
     /// <summary>Deploy reporter tokens of the instance deploy record API (AGT-3879).</summary>
     public List<DeployReporterToken> DeployReporterTokens { get; init; } = [];
+    public List<UsageReaderToken> UsageReaderTokens { get; init; } = [];
     /// <summary>Operator agents' T1 authority (security model SM-4); only the Owner changes it.</summary>
     public List<StandingGrant> StandingGrants { get; init; } = [];
     /// <summary>Owner approvals of T2 operator requests (security model SM-5).</summary>
@@ -395,3 +396,16 @@ public sealed record RunSecurityAuditEvent(
     string? CredentialId,
     long? FencingToken = null,
     string? Outcome = null);
+
+public sealed record UsageReaderToken
+{
+    public required string Id { get; init; }
+    public required string Name { get; init; }
+    public required string ProjectId { get; init; }
+    public required string ProjectName { get; init; }
+    public required string SecretHash { get; init; }
+    public DateTime CreatedAt { get; init; }
+    public DateTime? ExpiresAt { get; init; }
+    public DateTime? RevokedAt { get; init; }
+    public string? CreatedBy { get; init; }
+}

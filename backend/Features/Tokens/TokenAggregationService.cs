@@ -77,6 +77,16 @@ public sealed class TokenAggregationService : ITokenAggregator
         };
     }
 
+    public IReadOnlyList<ProjectPhaseUsageRow> ProjectByPhase(string projectName, string watchPath)
+    {
+        var snapshot = _ledger.LoadSnapshot(projectName, watchPath);
+        var project = _projects?.List().FirstOrDefault(p => string.Equals(p.DisplayName, projectName, StringComparison.OrdinalIgnoreCase));
+        var entries = project is null ? snapshot.Entries : ReadWorkspaceUsage(DateTime.MinValue)?.MergeInto(project.Id, snapshot.Entries) ?? snapshot.Entries;
+        var cards = (_scanner?.ScanAutomationJobsWithArchive(watchPath) ?? [])
+            .GroupBy(card => card.Id).ToDictionary(group => group.Key, group => group.First());
+        return ProjectPhaseUsageFold.Build(_pricing.Price(entries), cards);
+    }
+
     public ProjectTokenHeatmap ProjectHeatmap(string projectName, string watchPath, int days, DateTime? nowUtc = null)
     {
         var snapshot = _ledger.LoadSnapshot(projectName, watchPath);
