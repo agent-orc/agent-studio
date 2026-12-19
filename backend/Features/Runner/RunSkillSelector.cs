@@ -102,6 +102,10 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch)
         return bound;
     }
 
+    /// <summary>The skill packages this installation delivers, with each package's sidecar text (AGT-5076).</summary>
+    internal static IReadOnlyList<SkillPackageSource> InstalledPackages() =>
+        Sources.Select(source => new SkillPackageSource(source.Folder, ReadResource(source.Folder, "skill.json"))).ToArray();
+
     internal static RunSkillSelection? ReadPin(TaskInfo task) => RunSkillSelection.Read(PinPath(task.FolderPath, task.Mode));
 
     private static string? ReadBundle(string folder, SkillSidecarV1? sidecar)

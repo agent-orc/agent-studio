@@ -1,0 +1,113 @@
+<main class="library" data-testid="skill-library">
+  <header class="library-header">
+    <div class="breadcrumb">
+      <button type="button" class="btn btn--ghost" (click)="back.emit()">Team</button>
+      <span>{{ workspaceName() }}</span>
+    </div>
+    <h1>Skill library</h1>
+    <p class="lede">Skill packages this installation delivers to team members, and the cards whose runs used them.</p>
+  </header>
+
+  @if (loadingList()) {
+    <app-loading-surface kind="list" label="Loading skills…" />
+  }
+  @if (error()) {
+    <p class="request-error" role="alert">{{ error() }}
+      <button type="button" class="btn btn--ghost" (click)="reload()">Reload</button>
+    </p>
+  }
+
+  @if (skills(); as entries) {
+    @if (entries.length) {
+      <div class="library-body">
+        <section class="skills" aria-labelledby="skill-list-heading">
+          <h2 id="skill-list-heading" class="list-heading">
+            {{ entries.length }} {{ entries.length === 1 ? 'skill package' : 'skill packages' }}
+            @if (errorCount()) { <span class="list-heading__errors">· {{ errorCount() }} with an invalid sidecar</span> }
+          </h2>
+          <div class="skill-columns studio-label" aria-hidden="true">
+            <span>Skill</span><span>Kind</span><span>Owner role</span><span>Loaded by</span><span>Triggers</span>
+          </div>
+          <ul>
+            @for (entry of entries; track entry.package; let index = $index) {
+              <li class="skill-columns" [class.selected]="selectedPackage() === entry.package" [class.invalid]="!!entry.error"
+                [attr.data-testid]="'skill-row-' + (entry.id ?? entry.package)">
+                <button type="button" class="skill-choice" [attr.aria-current]="selectedPackage() === entry.package ? true : null"
+                  (click)="select(entry, true)" (keydown)="onListKey($event, index)">
+                  {{ entry.id ?? entry.package }}
+                  @if (entry.version) { <span class="skill-version">v{{ entry.version }}</span> }
+                </button>
+                @if (entry.error) {
+                  <span class="skill-error">
+                    <app-status-indicator tone="danger" label="Invalid sidecar" [compact]="true" />
+                    <span>{{ entry.error }}</span>
+                  </span>
+                } @else {
+                  <span><span class="mobile-label" aria-hidden="true">Kind</span>{{ kindLabel(entry.kind) }}</span>
+                  <span><span class="mobile-label" aria-hidden="true">Owner role</span>{{ entry.ownerRoleId }}</span>
+                  <span><span class="mobile-label" aria-hidden="true">Loaded by</span>{{ entry.roles.join(', ') }}</span>
+                  <span class="trigger-summary"><span class="mobile-label" aria-hidden="true">Triggers</span>{{ entry.modes.join(', ') }}
+                    <span class="muted">· {{ entry.paths.length }} {{ entry.paths.length === 1 ? 'path' : 'paths' }}</span></span>
+                }
+              </li>
+            }
+          </ul>
+        </section>
+
+        @if (selected(); as entry) {
+          <section class="skill-detail" aria-labelledby="skill-detail-heading" data-testid="skill-detail">
+            <h2 id="skill-detail-heading" tabindex="-1" #detailHeading>{{ entry.id ?? entry.package }}</h2>
+            @if (entry.error) {
+              <app-status-indicator tone="danger" label="Invalid sidecar" />
+              <p class="detail-error">{{ entry.error }}</p>
+              <p class="muted">Package <code>{{ entry.package }}</code> ships a <code>skill.json</code> the validator rejects, so no run can select it until the sidecar is fixed.</p>
+            } @else {
+              <dl class="facts">
+                <div><dt>Version</dt><dd>{{ entry.version }}</dd></div>
+                <div><dt>Kind</dt><dd>{{ kindLabel(entry.kind) }}</dd></div>
+                <div><dt>Owner role</dt><dd>{{ entry.ownerRoleId }}</dd></div>
+                <div><dt>Loaded by</dt><dd>{{ entry.roles.join(', ') }}</dd></div>
+                <div><dt>Modes</dt><dd>{{ entry.modes.join(', ') }}</dd></div>
+                <div><dt>Package</dt><dd><code>{{ entry.package }}</code></dd></div>
+              </dl>
+              <div class="detail-section">
+                <h3>Trigger paths</h3>
+                <ul class="paths">
+                  @for (path of entry.paths; track path) { <li><code>{{ path }}</code></li> }
+                </ul>
+              </div>
+              <div class="detail-section" aria-live="polite">
+                <h3>Used by cards</h3>
+                @if (loadingDetail()) {
+                  <app-loading-surface kind="list" label="Loading cards…" />
+                } @else if (detailError()) {
+                  <p class="request-error" role="alert">{{ detailError() }}</p>
+                } @else if (detail(); as data) {
+                  @if (data.usage.length) {
+                    <ul class="usage" data-testid="skill-usage">
+                      @for (card of data.usage; track card.projectId + card.cardKey) {
+                        <li>
+                          <div class="usage-card"><strong>{{ card.cardKey }}</strong><span>{{ card.title ?? 'Card no longer on the board' }}</span></div>
+                          <div class="usage-meta muted">
+                            <span>{{ card.projectName }}</span>
+                            @if (card.state) { <span>{{ laneName(card.state) }}</span> }
+                            <span>{{ card.runs }} {{ card.runs === 1 ? 'run' : 'runs' }}@if (card.versions.length) { · v{{ card.versions.join(', v') }} }</span>
+                            <time [attr.datetime]="card.lastUsedUtc">{{ card.lastUsedUtc | date: 'dd.MM. HH:mm' }}</time>
+                          </div>
+                        </li>
+                      }
+                    </ul>
+                  } @else {
+                    <p class="muted" data-testid="skill-unused">Not used yet. Cards appear here once a run delivers this skill.</p>
+                  }
+                }
+              </div>
+            }
+          </section>
+        }
+      </div>
+    } @else {
+      <p class="muted">This installation delivers no skill packages.</p>
+    }
+  }
+</main>
