@@ -1,0 +1,1021 @@
+<!doctype html>
+<html lang="en" data-document-pattern="concept">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tool use inspection by the Operations warden | Dossier</title>
+  <style data-article-template="v3">
+    /* Dossier document style v3 (AGT-4770, decision E9). Copy this block
+       verbatim; add page-specific CSS in a second <style> block after it.
+       Every component is shown in article-document-v3-example.html. */
+    :root {
+      color-scheme: light dark;
+      --article-paper: light-dark(#ffffff, #0b1430);
+      --article-band-soft: light-dark(#e8edfb, #16214a);
+      --article-surface: light-dark(#f4f6fd, #111b3d);
+      --article-surface-strong: light-dark(#dce3f7, #22305f);
+      --article-ink: light-dark(#14161c, #eef1fa);
+      --article-muted: light-dark(#4a5068, #b8c1dd);
+      --article-faint: light-dark(#555b73, #a3acca);
+      --article-line: light-dark(#c9d1ea, #2c3a6b);
+      --article-link: light-dark(#2546b8, #a9bcff);
+      --article-link-soft: light-dark(#dfe6fb, #1c2a5e);
+      --article-good: light-dark(#18753a, #6fcf8a);
+      --article-good-soft: light-dark(#e3f3e8, #12301f);
+      --article-warn: light-dark(#8b5a00, #f0c060);
+      --article-warn-soft: light-dark(#fbf0d9, #33290f);
+      --article-bad: light-dark(#b72f2f, #ff8f8f);
+      --article-bad-soft: light-dark(#fbe7e7, #3a1a22);
+      /* Header band: solid royal blue in both themes, white text only. */
+      --article-band: #2c50d0;
+      --article-on-band: #ffffff;
+      --article-on-band-muted: #dfe6fb;
+      /* Categorical colours. One meaning per colour per page; the caption
+         or legend names it. --cat-N-ink is the text colour inside a fill. */
+      --cat-1: #257de0; --cat-1-ink: #000000;
+      --cat-2: #f47230; --cat-2-ink: #14161c;
+      --cat-3: #00b894; --cat-3-ink: #14161c;
+      --cat-4: #f2a600; --cat-4-ink: #14161c;
+      --cat-5: #ee7fac; --cat-5-ink: #14161c;
+      --cat-6: #008a17; --cat-6-ink: #ffffff;
+      --cat-7: #7b5cd6; --cat-7-ink: #ffffff;
+      --cat-8: #8a93a5; --cat-8-ink: #14161c;
+      --article-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+      --article-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+      --article-wide: 1120px;
+      --article-measure: 72ch;
+      --article-gutter: max(20px, calc((100% - var(--article-wide)) / 2));
+    }
+
+    * { box-sizing: border-box; }
+    html { background: var(--article-paper); scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 16.5px/1.65 var(--article-sans);
+      text-rendering: optimizeLegibility;
+    }
+    a { color: var(--article-link); text-underline-offset: 0.16em; }
+    :focus-visible { outline: 2px solid var(--article-link); outline-offset: 3px; border-radius: 3px; }
+    code {
+      padding: 0.08em 0.34em;
+      border-radius: 4px;
+      background: var(--article-surface-strong);
+      font: 0.86em/1.5 var(--article-mono);
+      overflow-wrap: anywhere;
+    }
+    pre {
+      overflow-x: auto;
+      margin: 20px 0;
+      padding: 14px 16px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    pre code { padding: 0; background: transparent; }
+
+    /* Header band: finding, proposal, date and sources, key figures, jump bar. */
+    .doc-band {
+      padding: 52px var(--article-gutter) 22px;
+      background: var(--article-band);
+      color: var(--article-on-band);
+      print-color-adjust: exact;
+    }
+    .doc-band :focus-visible { outline-color: var(--article-on-band); }
+    .doc-band a { color: var(--article-on-band); }
+    .doc-band h1 {
+      max-width: 34ch;
+      margin: 0 0 16px;
+      font-size: clamp(1.75rem, 4vw, 2.75rem);
+      font-weight: 750;
+      line-height: 1.14;
+      letter-spacing: -0.02em;
+      text-wrap: balance;
+    }
+    .doc-band .lede { max-width: 74ch; margin: 0 0 14px; font-size: 1.1rem; line-height: 1.6; }
+    .doc-band .meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 20px;
+      margin: 0;
+      color: var(--article-on-band-muted);
+      font-size: 0.85rem;
+    }
+    .doc-band .meta b { color: var(--article-on-band); font-weight: 650; }
+    .figures {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+      gap: 18px 28px;
+      margin: 34px 0 30px;
+      padding: 0;
+      list-style: none;
+    }
+    .figure { margin: 0; padding-top: 10px; border-top: 1px solid var(--article-on-band); }
+    .figure b {
+      display: block;
+      font-size: clamp(1.9rem, 3.4vw, 2.6rem);
+      font-weight: 750;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
+    }
+    .figure span { display: block; margin-top: 6px; color: var(--article-on-band-muted); font-size: 0.85rem; line-height: 1.4; }
+    .jump {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 16px;
+      border-top: 1px solid color-mix(in srgb, var(--article-on-band) 30%, var(--article-band));
+    }
+    .jump a {
+      padding: 5px 13px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--article-on-band) 10%, var(--article-band));
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .jump a:hover { background: color-mix(in srgb, var(--article-on-band) 16%, var(--article-band)); text-decoration: underline; }
+
+    /* Sections run full width and alternate white and light blue. Prose keeps
+       a bounded measure; tables, charts, and figures use the wide column. */
+    main > section { padding: 52px var(--article-gutter) 56px; scroll-margin-top: 8px; }
+    main > section:nth-of-type(even) { background: var(--article-band-soft); }
+    main > section > :is(p, ul, ol, h2, h3, h4, blockquote, dl, .callout, .box) { max-width: var(--article-measure); }
+    h2, h3, h4 { text-wrap: balance; }
+    h2 { margin: 0 0 12px; font-size: 1.6rem; line-height: 1.25; letter-spacing: -0.01em; }
+    h3 { margin: 30px 0 8px; font-size: 1.12rem; line-height: 1.35; }
+    h4 { margin: 0 0 6px; font-size: 0.96rem; }
+    p { margin: 0 0 16px; }
+    p:last-child { margin-bottom: 0; }
+    ul, ol { margin: 0 0 16px; padding-left: 22px; }
+    li + li { margin-top: 5px; }
+    .section-lede { color: var(--article-muted); font-size: 1.06rem; }
+    .dim { color: var(--article-muted); }
+    figure { margin: 26px 0; }
+    figcaption { margin-top: 10px; color: var(--article-muted); font-size: 0.84rem; line-height: 1.5; max-width: var(--article-measure); }
+    figcaption b { color: var(--article-ink); }
+
+    /* Tables: right-aligned tabular numbers, an ID column, stacked on phones. */
+    table {
+      width: 100%;
+      margin: 20px 0 8px;
+      border-collapse: collapse;
+      background: var(--article-paper);
+      font-size: 0.9rem;
+      line-height: 1.45;
+    }
+    th, td { padding: 9px 12px; border-bottom: 1px solid var(--article-line); text-align: left; vertical-align: top; }
+    thead th { background: var(--article-surface-strong); font-size: 0.8rem; font-weight: 700; white-space: nowrap; }
+    tbody th { font-weight: 650; }
+    tbody tr:hover > :not(.heat) { background: var(--article-surface); }
+    caption { padding: 0 0 8px; color: var(--article-muted); font-size: 0.84rem; text-align: left; caption-side: top; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .id { width: 1%; color: var(--article-faint); font: 0.8rem/1.6 var(--article-mono); white-space: nowrap; }
+    tfoot td, tfoot th { border-bottom: 0; border-top: 2px solid var(--article-line); font-weight: 700; }
+
+    /* Categorical colour classes, shared by bars, legends, diagram nodes. */
+    .c1 { --c: var(--cat-1); --c-ink: var(--cat-1-ink); }
+    .c2 { --c: var(--cat-2); --c-ink: var(--cat-2-ink); }
+    .c3 { --c: var(--cat-3); --c-ink: var(--cat-3-ink); }
+    .c4 { --c: var(--cat-4); --c-ink: var(--cat-4-ink); }
+    .c5 { --c: var(--cat-5); --c-ink: var(--cat-5-ink); }
+    .c6 { --c: var(--cat-6); --c-ink: var(--cat-6-ink); }
+    .c7 { --c: var(--cat-7); --c-ink: var(--cat-7-ink); }
+    .c8 { --c: var(--cat-8); --c-ink: var(--cat-8-ink); }
+    .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 14px; padding: 0; list-style: none; font-size: 0.86rem; }
+    .legend li { margin: 0; transition: opacity 0.15s; }
+    .legend li::before {
+      content: "";
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      margin-right: 7px;
+      border-radius: 3px;
+      background: var(--c);
+      vertical-align: -1px;
+    }
+
+    /* Stacked bars: one row per subject, one flex segment per category. */
+    .chart { margin: 26px 0; }
+    .stack-rows { display: grid; gap: 8px; }
+    .stack-row {
+      display: grid;
+      grid-template-columns: minmax(5.5rem, 10rem) minmax(0, 1fr) 3.5rem;
+      gap: 12px;
+      align-items: center;
+    }
+    .stack-label { color: var(--article-muted); font-size: 0.86rem; line-height: 1.3; }
+    .stack-total { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+    .stack { display: flex; gap: 2px; height: 30px; overflow: hidden; border-radius: 5px; }
+    .seg {
+      display: flex;
+      flex: var(--n, 1) 1 0;
+      align-items: center;
+      justify-content: center;
+      min-width: 3px;
+      overflow: hidden;
+      background: var(--c);
+      color: var(--c-ink);
+      font-size: 0.8rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      transition: opacity 0.15s;
+    }
+    .chart:has(.c1:hover) :is(.seg, .legend li):not(.c1),
+    .chart:has(.c2:hover) :is(.seg, .legend li):not(.c2),
+    .chart:has(.c3:hover) :is(.seg, .legend li):not(.c3),
+    .chart:has(.c4:hover) :is(.seg, .legend li):not(.c4),
+    .chart:has(.c5:hover) :is(.seg, .legend li):not(.c5),
+    .chart:has(.c6:hover) :is(.seg, .legend li):not(.c6),
+    .chart:has(.c7:hover) :is(.seg, .legend li):not(.c7),
+    .chart:has(.c8:hover) :is(.seg, .legend li):not(.c8) { opacity: 0.28; }
+
+    /* Matrix tables: cell background is a colour-mix by value (--v: 0% to 100%). */
+    .matrix { --matrix-hue: var(--cat-1); }
+    .matrix td.heat { background: color-mix(in srgb, var(--matrix-hue) calc(var(--v, 0%) * 0.5), var(--article-paper)); font-weight: 600; }
+    .matrix tbody tr:hover > * { box-shadow: inset 0 -2px 0 var(--article-link); }
+    .ramp { display: flex; align-items: center; gap: 8px; color: var(--article-muted); font-size: 0.8rem; }
+    .ramp i {
+      display: block;
+      width: 120px;
+      height: 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 3px;
+      background: linear-gradient(to right, var(--article-paper), color-mix(in srgb, var(--matrix-hue, var(--cat-1)) 50%, var(--article-paper)));
+    }
+
+    /* Inline SVG diagrams: boxes, labelled arrows, hover highlighting. */
+    .diagram-wrap {
+      margin: 26px 0 0;
+      padding: 14px;
+      overflow-x: auto;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    svg.diagram { display: block; width: 100%; min-width: 600px; height: auto; font-family: var(--article-sans); }
+    /* An uncoloured node is neutral; a .cN class gives it a categorical meaning. */
+    .diagram .node rect { fill: color-mix(in srgb, var(--c, var(--article-faint)) 14%, var(--article-paper)); stroke: var(--c, var(--article-faint)); stroke-width: 1.5; }
+    .diagram .node text { fill: var(--article-ink); font-size: 14px; font-weight: 650; }
+    .diagram .node text.sub { fill: var(--article-muted); font-size: 12px; font-weight: 400; }
+    .diagram .edge path { fill: none; stroke: var(--article-faint); stroke-width: 1.6; }
+    .diagram .edge text { fill: var(--article-muted); font-size: 12px; paint-order: stroke; stroke: var(--article-paper); stroke-width: 4px; stroke-linejoin: round; }
+    .diagram .arrowhead { fill: var(--article-faint); }
+    .diagram :is(.node, .edge) { transition: opacity 0.15s; }
+    .diagram .node { cursor: default; outline: none; }
+    .diagram .node:is(:hover, :focus-visible) rect { stroke-width: 3; }
+    .diagram[data-focus] :is(.node, .edge):not(.is-lit) { opacity: 0.22; }
+    .diagram .edge.is-lit path { stroke: var(--article-ink); }
+
+    /* Callouts and boxes: tinted surfaces, never a coloured left edge. */
+    .box,
+    .callout {
+      margin: 22px 0;
+      padding: 18px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-surface);
+    }
+    .callout > h3:first-child, .box > h3:first-child { margin-top: 0; }
+    .box.accent,
+    .callout[data-tone="accent"] { border-color: color-mix(in srgb, var(--article-link) 35%, var(--article-line)); background: var(--article-link-soft); }
+    .box.good,
+    .callout[data-tone="good"] { border-color: color-mix(in srgb, var(--article-good) 35%, var(--article-line)); background: var(--article-good-soft); }
+    .box.warn,
+    .callout[data-tone="warn"] { border-color: color-mix(in srgb, var(--article-warn) 35%, var(--article-line)); background: var(--article-warn-soft); }
+    .box.bad,
+    .callout[data-tone="bad"] { border-color: color-mix(in srgb, var(--article-bad) 35%, var(--article-line)); background: var(--article-bad-soft); }
+    .badge {
+      display: inline-block;
+      padding: 1px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.74rem;
+      font-weight: 700;
+      line-height: 1.6;
+      vertical-align: 0.1em;
+      white-space: nowrap;
+    }
+    .badge.good { background: var(--article-good-soft); color: var(--article-good); }
+    .badge.warn { background: var(--article-warn-soft); color: var(--article-warn); }
+    .badge.bad { background: var(--article-bad-soft); color: var(--article-bad); }
+    .badge.accent { background: var(--article-link-soft); color: var(--article-link); }
+
+    /* Alternatives and evidence, shared with the v2 contracts. */
+    .variant-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; margin: 22px 0; }
+    .variant {
+      min-width: 0;
+      padding: 18px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .variant h3 { margin: 0 0 8px; }
+    .variant img,
+    .variant svg { display: block; width: 100%; height: auto; margin-top: 12px; }
+    [data-document-pattern="ui"] .variant-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .evidence-list { display: grid; gap: 10px; margin: 22px 0; max-width: 860px; }
+    .evidence {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 10px 14px;
+      align-items: start;
+      padding: 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      text-decoration: none;
+    }
+    a.evidence:hover { border-color: var(--article-link); background: var(--article-link-soft); }
+    .evidence-class {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.72rem;
+      font-weight: 750;
+      white-space: nowrap;
+    }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="observed"] { background: var(--article-good-soft); color: var(--article-good); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="inferred"] { background: var(--article-warn-soft); color: var(--article-warn); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="proposed"] { background: var(--article-link-soft); color: var(--article-link); }
+    .evidence b { display: block; margin-bottom: 2px; font-size: 0.92rem; }
+    .evidence small { display: block; color: var(--article-muted); font-size: 0.82rem; line-height: 1.45; }
+
+    /* Screenshot evidence figures (contract: article-document-authoring.md). */
+    .breakout,
+    .media-breakout { width: 100%; }
+    .evidence-figure { margin: 32px 0; }
+    .evidence-captures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 12px; }
+    .evidence-capture {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    .evidence-capture > img { display: block; width: 100%; height: auto; }
+    .capture-theme,
+    .figure-annotation {
+      position: absolute;
+      z-index: 1;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-surface);
+      color: var(--article-muted);
+      font-size: 0.7rem;
+      font-weight: 750;
+      line-height: 1.35;
+    }
+    .capture-theme { top: 10px; left: 10px; padding: 3px 8px; }
+    .figure-annotation {
+      right: 12px;
+      bottom: 12px;
+      max-width: min(28ch, calc(100% - 24px));
+      padding: 5px 10px;
+      border-color: color-mix(in srgb, var(--article-link) 45%, var(--article-line));
+      background: var(--article-link-soft);
+      color: var(--article-link);
+    }
+    .figure-claim { display: block; color: var(--article-ink); font-size: 0.86rem; }
+    .figure-as-of { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; color: var(--article-faint); font-size: 0.76rem; }
+
+    /* Decision points: the Studio viewer enhances data-decision-* markup. */
+    .decision {
+      max-width: 880px;
+      margin: 22px 0;
+      padding: 20px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .decision > h3 { margin: 0 0 6px; }
+    .decision label[data-option-id] {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      margin-top: 10px;
+      padding: 12px 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    .decision label[data-option-id]:has(input:checked) {
+      border-color: color-mix(in srgb, var(--article-link) 55%, var(--article-line));
+      background: var(--article-link-soft);
+    }
+    .decision label[data-option-id] input { margin-top: 0.3em; accent-color: var(--article-band); }
+    .decision .d { display: block; color: var(--article-muted); font-size: 0.9rem; }
+    .decision [data-comment] { margin-top: 12px; }
+    .decision textarea {
+      width: 100%;
+      min-height: 3.2em;
+      padding: 8px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 8px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: inherit;
+      font-size: 0.9rem;
+    }
+    .decision .decision-record { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--article-line); font-size: 0.92rem; }
+
+    .implementation-log { max-width: var(--article-measure); }
+    .implementation-log li span { display: block; color: var(--article-muted); font-size: 0.92rem; }
+
+    /* Optional clickable references: blocks with data-ref and a selection bar. */
+    [data-ref] { position: relative; border-radius: 10px; }
+    [data-ref].is-ref-selected { outline: 2px solid var(--article-link); outline-offset: 8px; }
+    .ref-toggle {
+      position: absolute;
+      top: 0;
+      right: 0;
+      z-index: 2;
+      padding: 2px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-muted);
+      font: 650 0.74rem/1.6 var(--article-sans);
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    [data-ref]:is(:hover, :focus-within) > .ref-toggle,
+    .ref-toggle[aria-pressed="true"] { opacity: 1; }
+    .ref-toggle[aria-pressed="true"] { border-color: var(--article-link); background: var(--article-link-soft); color: var(--article-link); }
+    .ref-bar {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      z-index: 10;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      align-items: center;
+      width: max-content;
+      max-width: calc(100% - 24px);
+      padding: 8px 10px 8px 16px;
+      border-radius: 16px;
+      background: var(--article-ink);
+      color: var(--article-paper);
+      box-shadow: 0 8px 28px rgb(0 0 0 / 0.28);
+      font-size: 0.86rem;
+      transform: translateX(-50%);
+    }
+    .ref-bar[hidden] { display: none; }
+    .ref-bar output { min-width: 0; max-width: 60ch; overflow-wrap: anywhere; user-select: all; }
+    .ref-bar button {
+      padding: 4px 12px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 650 0.8rem/1.5 var(--article-sans);
+      cursor: pointer;
+    }
+
+    @media (hover: none) {
+      .ref-toggle { opacity: 1; }
+    }
+
+    @media (max-width: 640px) {
+      body { font-size: 16px; }
+      .doc-band { padding-top: 34px; }
+      main > section { padding-top: 38px; padding-bottom: 42px; }
+      h2 { font-size: 1.4rem; }
+      .stack-row { grid-template-columns: minmax(0, 1fr) 3rem; }
+      .stack-label { grid-column: 1 / -1; }
+      .evidence { grid-template-columns: 1fr; }
+      .evidence-captures,
+      [data-document-pattern="ui"] .variant-grid { grid-template-columns: 1fr; }
+      /* Phone tables: each row becomes a block, labels come from the header. */
+      table:not(.keep-grid),
+      table:not(.keep-grid) :is(caption, thead, tbody, tfoot, tr, th, td) { display: block; }
+      table:not(.keep-grid) { background: transparent; }
+      table:not(.keep-grid) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      table:not(.keep-grid) tr { margin: 0 0 10px; padding: 6px 0; border: 1px solid var(--article-line); border-radius: 10px; background: var(--article-paper); }
+      table:not(.keep-grid) :is(td, th) { border: 0; padding: 4px 14px; text-align: left; white-space: normal; width: auto; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id) { display: grid; grid-template-columns: minmax(7em, 42%) minmax(0, 1fr); gap: 12px; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id)::before { content: attr(data-label); color: var(--article-faint); font: 600 0.8rem/1.6 var(--article-sans); }
+      table:not(.keep-grid) th[scope="row"] { padding-top: 6px; font-size: 0.98rem; }
+      table:not(.keep-grid) .num { text-align: right; }
+      table:not(.keep-grid) td.id { display: block; padding-bottom: 0; }
+      table:not(.keep-grid) td.id::before { content: none; }
+      table:not(.keep-grid) td.id:empty { display: none; }
+      table:not(.keep-grid) .num::before { text-align: left; }
+      table.keep-grid { display: block; overflow-x: auto; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *,
+      *::before,
+      *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; }
+    }
+
+    @media print {
+      .jump, .ref-toggle, .ref-bar { display: none !important; }
+      main > section { break-inside: avoid-page; }
+    }
+  </style>
+  <style>
+    .facts td.state { white-space: nowrap; }
+    .slice-deps { font-variant-numeric: tabular-nums; }
+    pre.draft { white-space: pre-wrap; font-size: 0.85em; }
+  </style>
+</head>
+<body>
+<header class="doc-band" id="top">
+  <h1>Wasted tool calls stay invisible because no team member can see a tool call, and a code-built weekly digest read by a required Operations warden skill would make them visible at about 30,000 tokens a week</h1>
+  <p class="lede">Proposal: Studio computes a per-run tool-use digest from each run's CLI log in the existing run-time pass. The Operations warden receives the inspection skill as a required skill that team edits, forks and hiring cannot remove. Once a week it reads the digest, traces recurring waste to the instruction or script behind it, proposes the fix within its draft-card limit, and reports before and after figures for each fix. It changes nothing itself.</p>
+  <p class="meta"><span><b>Updated</b> <time datetime="2026-12-19">19 December 2026</time></span><span><b>Sources</b> develop fef7b2aac; AGT-4740 run time study of 6 December; analysis of 18 November; local CLI homes on this runner host, last 48 hours, counts only</span><span><b>Status</b> decision-pending</span><span><b>Phase</b> decision-ready</span><span><b>Card</b> AGT-5153</span></p>
+  <ul class="figures" aria-label="Key figures">
+    <li class="figure"><b>654 of 1,522</b><span>builds killed by a copied “timeout 1500” before agent-check's own timeout (AGT-4740)</span></li>
+    <li class="figure"><b>3</b><span>instruction sources on develop that still show “timeout 1500”, below agent-check's 1,800 s build base</span></li>
+    <li class="figure"><b>0</b><span>team member sessions that load a declared skill today; 3 descriptors declare skills</span></li>
+    <li class="figure"><b>18,000 bytes</b><span>evidence limit of a team member session; one CLI log may hold up to 10 MB</span></li>
+    <li class="figure"><b>2</b><span>reads a team member session can request today, through history.read; it has no other tool</span></li>
+  </ul>
+  <nav class="jump" aria-label="Sections">
+    <a href="#context">Context</a>
+    <a href="#design">Design</a>
+    <a href="#alternatives">Alternatives</a>
+    <a href="#recommendation">Recommendation</a>
+    <a href="#evidence">Evidence</a>
+    <a href="#open-decisions">Open decisions</a>
+    <a href="#slices">Slices</a>
+    <a href="#implementation">Implementation</a>
+  </nav>
+</header>
+<main>
+  <section id="context">
+    <h2>Context</h2>
+    <p class="section-lede">On 19 December 2026 the Owner asked that the Operations warden inspect how agents use their tools, as a skill it cannot deselect. The pattern is Tool Use Inspection: read the recorded tool calls for failures, repeats and waste that the CLI harness absorbed, and turn each recurring finding into a fix in instructions, skills, tools or settings. AI Patterns card AIP-25 writes it up for the public catalogue as entry <code>tool-use-inspection</code>.</p>
+    <p>The largest known case is the build timeout of AGT-4740. Coding runs spent 83 to 88 % of their wall time in check commands. Agents copied <code>timeout 1500</code> from an instruction example, and that shell timeout killed builds before <code>agent-check</code>'s load-scaled timeout could act. All runs finished, so the board showed nothing.</p>
+    <figure class="chart" data-ref="F1 Builds in the AGT-4740 study by outcome">
+      <ul class="legend" aria-label="Build outcome">
+        <li class="c8">Ended without a timeout</li>
+        <li class="c2">Killed by the shell timeout, then run again</li>
+        <li class="c4">Killed by the shell timeout, not run again</li>
+      </ul>
+      <div class="stack-rows">
+        <div class="stack-row">
+          <span class="stack-label">All builds</span>
+          <div class="stack" role="img" aria-label="1,522 builds: 868 ended without a timeout, 562 killed and run again, 92 killed and not run again">
+            <span class="seg c8" style="--n:868" title="Ended without a timeout: 868">868</span><span class="seg c2" style="--n:562" title="Killed, run again: 562">562</span><span class="seg c4" style="--n:92" title="Killed, not run again: 92">92</span>
+          </div>
+          <span class="stack-total">1,522</span>
+        </div>
+        <div class="stack-row">
+          <span class="stack-label">Reruns</span>
+          <div class="stack" role="img" aria-label="562 reruns: 266 ended without a timeout, 296 killed again">
+            <span class="seg c8" style="--n:266" title="Ended without a timeout: 266">266</span><span class="seg c2" style="--n:296" title="Killed again: 296">296</span>
+          </div>
+          <span class="stack-total">562</span>
+        </div>
+      </div>
+      <figcaption><b>F1 · Builds in the AGT-4740 study by outcome.</b> Study of 6 December 2026 over 393 cards. 654 builds were killed by the shell timeout; 562 of them ran again and 296 of those were killed again. Orange marks a kill followed by a rerun, yellow a kill without one, grey a normal end. The split of 868 and 92 follows from the three reported totals.</figcaption>
+    </figure>
+    <p>Other cases that no alert reported: about 40 % of one provider's consumption in the analysis of 18 November was rework, mainly 48 automatic integration-recovery rounds on 21 cards. Review aspects did not share the prompt cache, so about 95 % of review cost was cache writes (AGT-3952). Under Git Bash, <code>studio-op</code> paths such as <code>/api/...</code> were rewritten into Windows paths, and agents retried with <code>MSYS_NO_PATHCONV=1</code> (AGT-4783). A Codex session waited for a build inside one tool call (AGT-4382).</p>
+    <div class="callout" data-tone="warn">
+      <h3>The AGT-4740 cause is still in three instruction sources</h3>
+      <p>On develop fef7b2aac, <code>AGENTS.md:163</code>, the Codex prompt rule <code>backend/Policies/prompt-rules/codex-wait-loop.md:10</code> and <code>docs/start/contribution-and-style-guide.html:178</code> still show <code>timeout 1500</code>. <code>scripts/agent-check.py</code> gives a build 1,800 seconds as its base and scales that by host load up to four times (<code>host_timeout</code>, lines 187 to 191). A shell timeout of 1,500 seconds therefore still ends a slow build before the wrapper's own limit applies. Whether kills fell after 6 December cannot be read anywhere today. That is the gap this concept closes.</p>
+    </div>
+  </section>
+
+  <section id="design">
+    <h2>Design</h2>
+    <p class="section-lede">Code counts, the model judges. A deterministic digest turns each run's CLI log into counts without output text. The warden reads a bounded weekly view of those counts, finds the source and proposes the fix. The ledger re-measures every fix in code.</p>
+    <figure data-ref="F2 Evidence flow from run to re-measured fix">
+      <div class="diagram-wrap">
+        <svg class="diagram" viewBox="0 0 1000 400" role="img" aria-labelledby="flow-title flow-desc">
+          <title id="flow-title">Evidence flow from run to re-measured fix</title>
+          <desc id="flow-desc">A card run writes its CLI log. The run-time pass builds a per-run digest. A weekly fold produces the window view and the finding ledger. The Operations warden's weekly investigation reads the view with the required skill and publishes findings, proposals and draft cards. A fix card lands, and the ledger compares the metric before and after the fix commit.</desc>
+          <defs>
+            <marker id="flow-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrowhead" d="M0,0 L10,5 L0,10 z"/></marker>
+          </defs>
+          <g class="edge" data-edge="run log"><path d="M170,72 L208,72" marker-end="url(#flow-arrow)"/></g>
+          <g class="edge" data-edge="log digest"><path d="M370,72 L408,72" marker-end="url(#flow-arrow)"/><text x="389" y="60" text-anchor="middle">once</text></g>
+          <g class="edge" data-edge="digest fold"><path d="M580,72 L618,72" marker-end="url(#flow-arrow)"/></g>
+          <g class="edge" data-edge="fold warden"><path d="M705,104 L705,198" marker-end="url(#flow-arrow)"/><text x="695" y="150" text-anchor="end">window view, at most 10 KB</text></g>
+          <g class="edge" data-edge="fold alarm"><path d="M840,104 L840,198" marker-end="url(#flow-arrow)"/><text x="850" y="150">outlier</text></g>
+          <g class="edge" data-edge="warden output"><path d="M620,232 L542,232" marker-end="url(#flow-arrow)"/></g>
+          <g class="edge" data-edge="output fix"><path d="M380,232 L322,232" marker-end="url(#flow-arrow)"/><text x="351" y="220" text-anchor="middle">Owner</text></g>
+          <g class="edge" data-edge="fix run"><path d="M90,200 L90,106" marker-end="url(#flow-arrow)"/><text x="100" y="156">next runs</text></g>
+          <g class="edge" data-edge="fix fold"><path d="M240,264 L240,330 L975,330 L975,72 L904,72" fill="none" marker-end="url(#flow-arrow)"/><text x="600" y="352" text-anchor="middle">fix commit: ledger compares before and after</text></g>
+          <g class="node" data-node="run" tabindex="0"><rect x="10" y="40" width="160" height="64" rx="10"/><text x="24" y="68">Card run</text><text class="sub" x="24" y="88">Claude, Codex</text></g>
+          <g class="node" data-node="log" tabindex="0"><rect x="210" y="40" width="160" height="64" rx="10"/><text x="224" y="68">cli-output.log</text><text class="sub" x="224" y="88">raw CLI frames</text></g>
+          <g class="node c3" data-node="digest" tabindex="0"><rect x="410" y="40" width="170" height="64" rx="10"/><text x="424" y="68">Run digest</text><text class="sub" x="424" y="88">run-time pass, no text</text></g>
+          <g class="node c3" data-node="fold" tabindex="0"><rect x="620" y="40" width="280" height="64" rx="10"/><text x="634" y="68">Weekly fold and finding ledger</text><text class="sub" x="634" y="88">counts, fingerprints, before and after</text></g>
+          <g class="node c3" data-node="warden" tabindex="0"><rect x="620" y="200" width="170" height="64" rx="10"/><text x="634" y="228">Operations warden</text><text class="sub" x="634" y="248">required skill, A1</text></g>
+          <g class="node c3" data-node="alarm" tabindex="0"><rect x="800" y="200" width="150" height="64" rx="10"/><text x="814" y="228">Alarm session</text><text class="sub" x="814" y="248">at most 2 a week</text></g>
+          <g class="node" data-node="output" tabindex="0"><rect x="380" y="200" width="160" height="64" rx="10"/><text x="394" y="228">Items, report</text><text class="sub" x="394" y="248">proposals, draft cards</text></g>
+          <g class="node" data-node="fix" tabindex="0"><rect x="10" y="200" width="310" height="64" rx="10"/><text x="24" y="228">Fix card</text><text class="sub" x="24" y="248">AGENTS.md, skill, tool script, setting</text></g>
+        </svg>
+      </div>
+      <figcaption><b>F2 · Evidence flow from run to re-measured fix.</b> Green marks the parts this concept adds; grey boxes exist today. The Owner turns a draft card into a fix card; the warden changes nothing itself. Hover or focus a box to highlight its connections.</figcaption>
+    </figure>
+
+    <h3>What a team member session can do today</h3>
+    <p>A team member session is one prompt and one JSON reply. Claude runs with <code>--tools ""</code> and an empty MCP configuration, or with <code>Read,Glob,Grep</code> over the workspace repositories in a weekly investigation. Codex runs with the shell disabled (<code>runner/OneShotJobAdmission.cs:203-231</code>). The only operation the model can call is <code>history.read</code>. It answers with that operation, and the runner fetches the result and asks again, at most twice (<code>runner/TeamMemberLeaseRunner.cs:19</code>). The evidence in the prompt is capped at 18,000 bytes (<code>TeamMemberOccurrence.cs:1538</code>), and the input cap is 12,000 plus the size of the card-writing guide (<code>:712-715</code>). The design keeps this model: the digest enters as evidence, and one more bounded read operation follows the <code>history.read</code> precedent.</p>
+    <p>In AGT-5145, "built-in tool" means a server-side record behind a grant (<code>deploy.record</code>), written by Studio after a deploy run. The model never calls it. This concept needs a read the model asks for, so its precedent is <code>history.read</code>. The grant side copies <code>deploy.record</code>.</p>
+
+    <h3>Digest contents</h3>
+    <table>
+      <caption>Per-run digest, one JSON file per attempt. Every field is a count, a duration, a byte size or a fingerprint; no output text.</caption>
+      <thead><tr><th class="id">ID</th><th>Field</th><th>Content</th><th>Class it feeds</th></tr></thead>
+      <tbody>
+        <tr><td class="id">G1</td><td><code>calls</code></td><td>Calls per tool class (shell, read, search, edit, web, other), failed calls by fingerprint</td><td>failed-call, environment-mismatch</td></tr>
+        <tr><td class="id">G2</td><td><code>retries</code></td><td>Same fingerprint again within 10 calls after a failure</td><td>same-command-retry</td></tr>
+        <tr><td class="id">G3</td><td><code>reads.repeated</code></td><td>Same path read three or more times without a write between</td><td>repeated-read</td></tr>
+        <tr><td class="id">G4</td><td><code>polling</code></td><td>Status, tail, sleep and empty <code>write_stdin</code> calls per waited process; the existing <code>statusCommands</code> figures when present</td><td>polling</td></tr>
+        <tr><td class="id">G5</td><td><code>timeouts</code></td><td>Exit 124, 137, 143 or 144 or "TIMEOUT after", followed by a rerun of the same check family</td><td>timeout-rerun</td></tr>
+        <tr><td class="id">G6</td><td><code>outputs.large</code></td><td>Tool results above 40,000 bytes, with byte size only</td><td>large-output</td></tr>
+        <tr><td class="id">G7</td><td><code>wallTime.byClass</code></td><td>Seconds per tool class and model time, from the AGT-4740 builder</td><td>check-time-share</td></tr>
+        <tr><td class="id">G8</td><td><code>coverage</code></td><td>CLI type, parser version, frames skipped, redactions applied</td><td>coverage line</td></tr>
+      </tbody>
+    </table>
+    <p>A fingerprint keeps the command's shape: the executable, the subcommand and a script path inside the repository. Numbers become <code>&lt;n&gt;</code>, quoted strings <code>&lt;str&gt;</code>, paths outside the repository <code>&lt;path&gt;</code> and environment values <code>&lt;set&gt;</code>. Example: <code>timeout &lt;n&gt; scripts/agent-check.sh test &lt;str&gt; --project &lt;str&gt;</code>. A check family drops the leading wrapper and the arguments (<code>scripts/agent-check.sh test</code>), so a fix that changes the wrapper is still measured on the same family.</p>
+  </section>
+
+  <section id="alternatives" data-document-section="alternatives" data-concept-section="alternatives">
+    <h2>Alternatives</h2>
+    <p>Seven decisions, each with two or three options. The recommended option is marked; costs are per week unless stated.</p>
+    <figure data-ref="T1 Options per decision">
+      <table>
+        <caption>Options per decision. A is recommended in each row.</caption>
+        <thead><tr><th class="id">ID</th><th>Decision</th><th>A (recommended)</th><th>B</th><th>C</th></tr></thead>
+        <tbody>
+          <tr><td class="id">D1</td><th scope="row">Owner of the check</th><td>Operations warden, charter sentence, focus weight 20, own report section; only the warden lists the skill</td><td>A new Tool use inspector team member with its own budget and report</td><td>Reliability engineer, whose scope already covers runs</td></tr>
+          <tr><td class="id">D2</td><th scope="row">Cannot be deselected</th><td><code>required: true</code> on a declaration in a shipped role policy; team edits, forks, hiring and Owner templates cannot add, remove or relax it; only a new role revision can</td><td>A separate platform manifest that maps role ids to required skills, outside every descriptor</td><td>A charter sentence and a prompt rule, no mechanism</td></tr>
+          <tr><td class="id">D3</td><th scope="row">Skill loading in team member sessions</th><td>Select by session kind (<code>sessions</code> in <code>skill.json</code>), required skills always in their kinds, 3,000-token budget, input cap raised by the skill size, receipt in the session's run versions</td><td>Load every declared skill into every session</td><td>The model asks for a skill by id during the session</td></tr>
+          <tr><td class="id">D4</td><th scope="row">Evidence path</th><td>Code-built digest in the run-time pass, weekly view in the session evidence, bounded <code>tool-use.read</code> for call sequences without text</td><td>The model reads raw CLI logs in an investigation session</td><td>Digest view only, no read operation</td></tr>
+          <tr><td class="id">D5</td><th scope="row">Cadence and triggers</th><td>Weekly investigation plus an outlier alarm (at most 2 a week), thresholds observed for two weeks before they wake the warden</td><td>Inspection in every daily report</td><td>Weekly only, no trigger</td></tr>
+          <tr><td class="id">D6</td><th scope="row">Outputs and limits</th><td>Findings with evidence, proposals naming the source file and fix kind, draft cards within a raised limit of 3 a week; nothing changed (A1)</td><td>Findings only, no proposals or draft cards</td><td>Commit proposals to <code>AGENTS.md</code> and skills, applied after approval (needs A2)</td></tr>
+          <tr><td class="id">D7</td><th scope="row">Did the fix work</th><td>Ledger in code: a finding links its fix card; the fold compares the check-family metric before and after the fix commit</td><td>The warden compares its own reports week over week</td><td>The Owner checks by hand</td></tr>
+        </tbody>
+      </table>
+    </figure>
+
+    <h3>D4 evidence path: cost and coverage</h3>
+    <figure data-ref="T2 Evidence path options">
+      <table>
+        <caption>Estimated tokens for the warden per week and share of runs covered. Run volume: 160 to 266 integrated cards per ISO week from week 48 to week 51 (git history of develop); each card has one or more attempts.</caption>
+        <thead><tr><th class="id">ID</th><th>Option</th><th class="num">Tokens per week</th><th class="num">Runs covered</th><th>Output text exposed to the model</th><th>Fits the 18,000-byte evidence limit</th></tr></thead>
+        <tbody>
+          <tr><td class="id">A</td><th scope="row">Digest view plus <code>tool-use.read</code></th><td class="num">about 30,000</td><td class="num">all Claude and Codex runs</td><td>none</td><td>yes, view capped at 10 KB</td></tr>
+          <tr><td class="id">B</td><th scope="row">Raw CLI logs</th><td class="num">250,000 or more</td><td class="num">about 2 %</td><td>yes; local-run logs are written unredacted</td><td>no; one log may hold up to 10 MB</td></tr>
+          <tr><td class="id">C</td><th scope="row">Digest view only</th><td class="num">about 20,000</td><td class="num">all Claude and Codex runs</td><td>none</td><td>yes</td></tr>
+        </tbody>
+      </table>
+    </figure>
+    <p class="dim">Derivation (inferred): option A is one weekly investigation of about 10,000 input tokens (prompt, skill text of about 1,600 tokens, two window views, ledger), two follow-up reads that each resend it, and 2,500 output tokens per turn: about 37,000 at most and about 25,000 with one read. Two alarm sessions add up to 20,000 in a bad week. Option B assumes five logs a week, each cut to 200 KB (about 50,000 tokens at four bytes per token). The CLI log rotates at 10 MB (<code>CliOutputLogFile.cs:13</code>).</p>
+
+    <h3>D2 required skill: role today, position later</h3>
+    <figure data-ref="T3 Required skill under the Position model">
+      <table>
+        <caption>How each D2 option behaves if skills stay on the role or later move to the position (Owner's page of 16 December, not in the repository).</caption>
+        <thead><tr><th class="id">ID</th><th>Option</th><th>Skills on the role</th><th>Skills on the position</th><th>Team member change (new version)</th></tr></thead>
+        <tbody>
+          <tr><td class="id">A</td><th scope="row">Required flag on the role declaration</th><td>Effective set is the role's required entries plus its optional ones</td><td>Required entries stay on the role and merge into every position of that role; a position adds optional entries only</td><td>Unaffected: the requirement follows the role, not the holder</td></tr>
+          <tr><td class="id">B</td><th scope="row">Platform manifest</th><td>Works; a second file to read beside the descriptor</td><td>Works; the manifest is keyed by role id</td><td>Unaffected</td></tr>
+          <tr><td class="id">C</td><th scope="row">Charter sentence</th><td>Removable by a charter edit in a fork</td><td>Lost when the position's knowledge is rewritten</td><td>Depends on the handover text</td></tr>
+        </tbody>
+      </table>
+    </figure>
+    <p>In the Owner's four knowledge layers (built-in, platform, project, experience), a required skill is platform knowledge: it says what every holder of a role must do. Position knowledge is project and experience knowledge: what this place has learned. Option A keeps required entries on the role in either outcome of the Position decision, so this concept does not have to wait for it.</p>
+  </section>
+
+  <section id="recommendation" data-document-section="recommendation" data-concept-section="recommendation">
+    <h2>Recommendation</h2>
+    <div class="callout" data-tone="accent" data-ref="R1 Recommendation">
+      <h3>Adopt option A in D1 to D7</h3>
+      <p>The Operations warden receives <code>studio/tool-use-inspection</code> as a required <code>task-procedure</code> skill. It reads a code-built digest once a week and on outliers, and proposes fixes within a draft-card limit of three. Code measures each fix before and after. This is the cheapest option that covers every Claude and Codex run, keeps output text out of the model, and stays valid whichever way the Position decision goes.</p>
+    </div>
+    <figure data-ref="T4 Recommendation per decision">
+      <table>
+        <caption>Recommended option per decision, with its cost and its main risk.</caption>
+        <thead><tr><th class="id">ID</th><th>Recommendation</th><th>Cost</th><th>Risk and mitigation</th></tr></thead>
+        <tbody>
+          <tr><td class="id">D1</td><td>Operations warden. Charter gains one sentence (draft below), focus <code>tool-use: 20</code>, scope area <code>runs.tool-use</code>, report section <code>tool-use</code>. <code>skill.json</code> <code>roles</code> lists only <code>operations-warden</code>. The Cost controller (A0, no proposals), the Reliability engineer (failed runs, not waste inside green runs) and the Improvement scout (themed Dossiers) read the warden's items and do not list the skill, so a finding has one owner.</td><td>Descriptor revision; budget in D5</td><td>The charter widens beyond backups and security. The focus weight caps the share; the report section keeps it separate.</td></tr>
+          <tr><td class="id">D2</td><td><code>required: true</code> on the role's declaration entry in a shipped policy under <code>backend/Policies/team-members/</code>. The validator rejects <code>required</code> in Owner templates and team data. Forks (<code>ForkDescriptor</code>) and hiring (<code>TeamMemberHiring.Apply</code>) already cannot touch <code>skills</code>; a test keeps it so. Only a new role revision in <code>revisions.lock.json</code> changes it.</td><td>One optional boolean, validator and tests</td><td>An older Studio reading a newer descriptor: descriptors ship inside the backend, so reader and data always match.</td></tr>
+          <tr><td class="id">D3</td><td>A pure <code>TeamMemberSkillPolicy</code> in <code>orchestration-decisions/</code> selects by session kind: <code>report</code>, <code>investigation</code>, <code>alarm</code>, <code>trigger</code>, <code>manual</code>. <code>skill.json</code> schema 2 adds <code>triggers.sessions</code>; card selection ignores it. Budget 3,000 tokens per session; the input cap grows by the delivered skill size, as it already does for the card-writing guide. The receipt joins the session's run versions (AGT-5052). A required skill that is missing or too large does not stop the session: the backups watch still runs, and a floor item <code>skill.required-missing:80</code> reports the gap. Descriptors without <code>skills</code> keep their digest and behaviour.</td><td>About 1,600 tokens per inspection session</td><td>The skill grows past its budget. A catalogue test fails when a required skill exceeds 3,000 tokens.</td></tr>
+          <tr><td class="id">D4</td><td>Digest built in the <code>RunTimeRecorder</code> pass that already reads each attempt's <code>cli-output.log</code>, extending <code>CodingRunTimeBuilder</code> (Claude <code>Bash</code> calls and Codex <code>command_execution</code>) with Claude read, search and edit calls. The weekly view enters the session evidence as source <code>tool-use-digest</code>, at most 10 KB. <code>tool-use.read</code> returns a call sequence (fingerprints, exit codes, durations, byte sizes) or a finding's metric history, at most twice per session. Secrets: no output text is stored; fingerprints replace literals and then pass <code>CredentialRedactor</code> and <code>SecretValueScrubber</code>, because local-run logs are written unredacted.</td><td>About 30,000 tokens per week</td><td>Gemini, agy and Copilot runs are not parsed. The coverage line names them; no extrapolation.</td></tr>
+          <tr><td class="id">D5</td><td>Weekly investigation (<code>cadence.investigation: P7D</code>, <code>investigationsPerWeek: 1</code>). Trigger <code>tool-use.outlier</code> when, over at least 20 attempts in 24 hours in one project, one of these holds: timeout-rerun share of checks above 10 %, repeated status share above 30 %, failed-call share above 15 %, or check wall-time share above 85 %. For the first two weeks thresholds are only recorded. Budget: 140,000 to 200,000 tokens, 10 to 13 sessions a week.</td><td>+60,000 tokens and +3 sessions a week</td><td>Noisy alarms. The two-week calibration and the cap of two alarm sessions bound them.</td></tr>
+          <tr><td class="id">D6</td><td>Findings as items with evidence; proposals naming the source path and line and the fix kind (<code>instructions</code>, <code>skill</code>, <code>tool-script</code>, <code>cli-setting</code>, <code>platform</code>); draft cards by the card-writing guide with a re-measurement acceptance item. <code>draftCardsPerWeek</code> 2 to 3, <code>proposalsPerWeek</code> 4 to 6. Findings over the limit are listed as "not proposed this week". Autonomy stays A1.</td><td>One more draft card a week</td><td>Backup work competes for draft cards. A backup floor at 80 or more still ranks first.</td></tr>
+          <tr><td class="id">D7</td><td>The finding ledger lives in code. A finding id is <code>tuf-&lt;class&gt;-&lt;hash&gt;</code> over class and check family. A proposal or draft card links the finding. When the fix card integrates, the ledger stores the commit and measures the first full window with at least 20 attempts using that family. The result is <code>improved</code> (metric halved or below threshold) or <code>not-improved</code>. The run-time backfill rebuilds the "before" window from card logs that still exist.</td><td>One small store and a fold</td><td>A fix changes the command so the fingerprint no longer matches. Measuring by check family keeps the comparison.</td></tr>
+        </tbody>
+      </table>
+    </figure>
+    <h3>What the Owner decides</h3>
+    <ul>
+      <li>D1 to D7 below. Each recommended option is the working decision until the Owner selects another.</li>
+      <li>The warden's budget rise in D5 (to 200,000 tokens and 13 sessions a week) and draft-card limit in D6 (to 3).</li>
+      <li>Not decided here: whether skills attach to the role or to the position, the tool catalogue per position, and the approval level per tool (Owner's page of 16 December). D2 works under either answer to the first question.</li>
+    </ul>
+    <h3>Drafts</h3>
+    <ul>
+      <li>Skill text: <a href="drafts/studio-tool-use-inspection/SKILL.md">drafts/studio-tool-use-inspection/SKILL.md</a>, about 1,600 estimated tokens.</li>
+      <li>Sidecar: <a href="drafts/studio-tool-use-inspection/skill.json">drafts/studio-tool-use-inspection/skill.json</a>, schema 2 with <code>triggers.sessions</code>; needs the contract change of slice <code>skill-contract</code>.</li>
+      <li>Warden changes: <a href="drafts/operations-warden.proposed-changes.json">drafts/operations-warden.proposed-changes.json</a>: charter sentence, required declaration, focus, cadence, trigger, budget, section and floors.</li>
+    </ul>
+    <p>Contract change named by the drafts, for <code>docs/system/contracts/role-skills.md</code>:</p>
+    <ul>
+      <li>A declaration entry accepts an optional boolean <code>required</code>, valid only in shipped role policies.</li>
+      <li><code>skill.json</code> <code>schemaVersion</code> 2 adds <code>triggers.sessions</code>, a distinct array of team member session kinds.</li>
+      <li>In schema 2, <code>anyOf</code> and <code>modes</code> may be empty when <code>sessions</code> is not. Schema 1 files keep their rules.</li>
+    </ul>
+  </section>
+
+  <section id="evidence" data-document-section="evidence" data-concept-section="evidence">
+    <h2>Evidence</h2>
+    <p>Observations were read on develop fef7b2aac on 19 December 2026. Cost figures are inferences from code limits and the stated assumptions.</p>
+    <div class="evidence-list">
+      <a class="evidence" href="#e1"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e1">E1 · Instruction sources with <code>timeout 1500</code></b><small><code>AGENTS.md:163</code>, <code>backend/Policies/prompt-rules/codex-wait-loop.md:10</code>, <code>docs/start/contribution-and-style-guide.html:178</code>; agent-check build base 1,800 s, scaled by load up to four times.</small></span></a>
+      <a class="evidence" href="#e2"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e2">E2 · Team member sessions load no skills</b><small>No <code>.Skills</code> read in the TeamMembers feature; <code>RunSkillSelector</code> always evaluates the built-in developer role and runs only for card launches.</small></span></a>
+      <a class="evidence" href="#e3"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e3">E3 · Tool calls live only in CLI logs</b><small><code>session-events.jsonl</code> and <code>timeline.jsonl</code> hold no tool calls; <code>CodingRunTimeBuilder</code> already parses Claude <code>Bash</code> and Codex <code>command_execution</code> from <code>cli-output.log</code>.</small></span></a>
+      <a class="evidence" href="#e4"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e4">E4 · Local sample on this runner host</b><small>48 hours of CLI homes: 328 Claude sessions, all one-shot with no tool call; 109 Codex sessions with 65 calls in total. Too thin to size the digest.</small></span></a>
+      <a class="evidence" href="#e5"><span class="evidence-class" data-evidence-class="inferred">Inferred</span><span><b id="e5">E5 · Weekly cost of option A</b><small>About 30,000 tokens, derived under T2 from the session limits in <code>TeamMemberOccurrence.cs</code> and <code>TeamMemberLeaseRunner.cs</code>.</small></span></a>
+      <a class="evidence" href="#e6"><span class="evidence-class" data-evidence-class="proposed">Proposed</span><span><b id="e6">E6 · Skill and descriptor drafts</b><small>Linked under Drafts; no file outside this Dossier is changed.</small></span></a>
+    </div>
+
+    <h3>Facts of the brief, checked</h3>
+    <figure data-ref="T5 Facts checked on develop fef7b2aac">
+      <table class="facts">
+        <caption>Each fact the brief observed, with its state on the develop this Dossier read.</caption>
+        <thead><tr><th class="id">ID</th><th>Fact in the brief</th><th>State</th><th>What the code shows</th></tr></thead>
+        <tbody>
+          <tr><td class="id">B1</td><td>Only <code>developer</code> and <code>design-lead</code> declare skills</td><td class="state"><span class="badge good">Confirmed</span></td><td>Developer in <code>developer.role.v1.json:7</code> and <code>developer.team-member.json:13</code>; design lead at <code>design-lead.team-member.json:10</code>, which no selector reads.</td></tr>
+          <tr><td class="id">B2</td><td><code>operations-warden</code> declares none</td><td class="state"><span class="badge good">Confirmed</span></td><td>Revision 2026.12.5 has no <code>skills</code> block.</td></tr>
+          <tr><td class="id">B3</td><td>No field marks a declaration as required</td><td class="state"><span class="badge good">Confirmed</span></td><td><code>RoleSkillDeclaration</code> holds <code>kind</code>, <code>id</code>, <code>version</code>. Card runs call selected skills "required" only when they exceed 6,000 tokens (<code>LeaseEndpoints.cs:1751-1761</code>).</td></tr>
+          <tr><td class="id">B4</td><td>A fork inherits its base's declarations</td><td class="state"><span class="badge good">Confirmed</span></td><td><code>ForkDescriptor</code> overrides title, charter, attributes, budget, scope and model class only (<code>TeamMemberActivationStore.cs:872-886</code>); hiring changes cadence and thinking only.</td></tr>
+          <tr><td class="id">B5</td><td>Selection runs only in card runs</td><td class="state"><span class="badge good">Confirmed</span></td><td>Callers are <code>ProjectRunner.cs:3026-3031</code> and <code>LeaseEndpoints.cs:1733</code>. Selection also always reads the developer role, whatever the card's role.</td></tr>
+          <tr><td class="id">B6</td><td>Triggers are paths plus card modes</td><td class="state"><span class="badge good">Confirmed</span></td><td><code>SkillSidecarValidator.cs</code>; empty <code>anyOf</code> or <code>modes</code> is rejected.</td></tr>
+          <tr><td class="id">B7</td><td>Warden charter, autonomy, operations, budget and report <code>operations-v1</code></td><td class="state"><span class="badge warn">Changed in detail</span></td><td>All values match. <code>operations-v1</code> is not in <code>TeamMemberReportTemplates.cs</code>, so its sections are checked for syntax only and have no anchors.</td></tr>
+          <tr><td class="id">B8</td><td>Durable evidence: <code>cli-output.log</code>, <code>session-events.jsonl</code>, <code>timeline.jsonl</code>, review settlement with per-command tokens</td><td class="state"><span class="badge warn">Changed</span></td><td>Only <code>cli-output.log</code> carries tool calls; it is redacted for remote runs only (<code>LogIngestionEndpoints.cs:75-79</code>). Local runs also write <code>tool-calls.jsonl</code>. <code>session-events.jsonl</code> holds one event per session start, continuation or recovery. <code>timeline.jsonl</code> holds no tool events. No per-command token field was found in <code>RemoteReviewSettlementJournal.cs</code>.</td></tr>
+          <tr><td class="id">B9</td><td>CLI session homes are pruned and no source</td><td class="state"><span class="badge good">Confirmed</span></td><td>This runner host holds no card folders; the 48-hour Claude homes hold one-shot sessions only (E4).</td></tr>
+          <tr><td class="id">B10</td><td><code>statusCommands</code> is the one tool-use metric</td><td class="state"><span class="badge warn">Changed in detail</span></td><td>It exists for remote Claude and Codex runs only: a PreToolUse hook (<code>runner/StatusGuard/status_guard.py</code>) counts, and <code>RemoteTokenReceiptService</code> parses its summary line from <code>cli-output.log</code>. AGT-4740's run-time records add command durations and timeouts.</td></tr>
+          <tr><td class="id">B11</td><td>AGT-5145's "record deploy" is the precedent for a team member tool</td><td class="state"><span class="badge warn">Changed in detail</span></td><td>It is a grant plus a server-side write after deploy runs; the model does not call it. The call-side precedent is <code>history.read</code>.</td></tr>
+        </tbody>
+      </table>
+    </figure>
+
+    <h3>Evidence sources for tool calls</h3>
+    <figure data-ref="F3 What each source records">
+      <table class="matrix" style="--matrix-hue: var(--cat-1)">
+        <caption>What each card-folder or host source records about a tool call. Cell colour: full (100), partial (50), none (0).</caption>
+        <thead><tr><th class="id">ID</th><th>Source</th><th class="num">Tool name</th><th class="num">Command</th><th class="num">Exit code</th><th class="num">Duration</th><th class="num">Output size</th><th class="num">Redacted</th></tr></thead>
+        <tbody>
+          <tr><td class="id">S1</td><th scope="row"><code>cli-output.log</code></th><td class="num heat" style="--v:100%">100</td><td class="num heat" style="--v:100%">100</td><td class="num heat" style="--v:100%">100</td><td class="num heat" style="--v:100%">100</td><td class="num heat" style="--v:100%">100</td><td class="num heat" style="--v:50%">50</td></tr>
+          <tr><td class="id">S2</td><th scope="row"><code>tool-calls.jsonl</code> (local runs)</th><td class="num heat" style="--v:100%">100</td><td class="num heat" style="--v:100%">100</td><td class="num heat" style="--v:50%">50</td><td class="num heat" style="--v:0%">0</td><td class="num heat" style="--v:0%">0</td><td class="num heat" style="--v:0%">0</td></tr>
+          <tr><td class="id">S3</td><th scope="row">Run-time records (AGT-4740)</th><td class="num heat" style="--v:50%">50</td><td class="num heat" style="--v:100%">100</td><td class="num heat" style="--v:100%">100</td><td class="num heat" style="--v:100%">100</td><td class="num heat" style="--v:0%">0</td><td class="num heat" style="--v:0%">0</td></tr>
+          <tr><td class="id">S4</td><th scope="row"><code>statusCommands</code> summary</th><td class="num heat" style="--v:50%">50</td><td class="num heat" style="--v:0%">0</td><td class="num heat" style="--v:0%">0</td><td class="num heat" style="--v:50%">50</td><td class="num heat" style="--v:0%">0</td><td class="num heat" style="--v:100%">100</td></tr>
+          <tr><td class="id">S5</td><th scope="row"><code>session-events.jsonl</code></th><td class="num heat" style="--v:0%">0</td><td class="num heat" style="--v:0%">0</td><td class="num heat" style="--v:0%">0</td><td class="num heat" style="--v:0%">0</td><td class="num heat" style="--v:0%">0</td><td class="num heat" style="--v:0%">0</td></tr>
+          <tr><td class="id">S6</td><th scope="row"><code>timeline.jsonl</code></th><td class="num heat" style="--v:0%">0</td><td class="num heat" style="--v:0%">0</td><td class="num heat" style="--v:0%">0</td><td class="num heat" style="--v:0%">0</td><td class="num heat" style="--v:0%">0</td><td class="num heat" style="--v:0%">0</td></tr>
+        </tbody>
+      </table>
+      <figcaption><span class="ramp" style="--matrix-hue: var(--cat-1)"><span>none</span><i></i><span>full</span></span><b>F3 · What each source records.</b> Blue intensity encodes how completely a source records each property. S1 is partly redacted because only remote-run logs pass the redactors. S4 holds counts only, so it has nothing to redact.</figcaption>
+    </figure>
+
+    <h3>Local sample</h3>
+    <table>
+      <caption>Counts from CLI homes on this runner host, sessions modified in the 48 hours before 19 December 2026; no content read into this page. Heuristics: a failure is <code>is_error</code> or a non-zero exit code.</caption>
+      <thead><tr><th class="id">ID</th><th>CLI</th><th class="num">Sessions</th><th class="num">Median bytes</th><th class="num">Tool calls</th><th class="num">Sessions with a failed call</th><th class="num">Results over 40,000 bytes</th></tr></thead>
+      <tbody>
+        <tr><td class="id">L1</td><td>Claude</td><td class="num">328</td><td class="num">169,405</td><td class="num">0</td><td class="num">0</td><td class="num">0</td></tr>
+        <tr><td class="id">L2</td><td>Codex</td><td class="num">109</td><td class="num">111,446</td><td class="num">65</td><td class="num">1</td><td class="num">2</td></tr>
+      </tbody>
+    </table>
+    <p>The sample shows what this host keeps: one-shot sessions and a few Codex sessions, not coding runs. The coding runs' logs are in the card folders on the Studio server. Slice <code>tool-use-digest</code> therefore sizes the digest with a backfill over one week of card logs and reports counts in its result.</p>
+
+    <h3>Related cards</h3>
+    <table>
+      <caption>Cards this concept builds on.</caption>
+      <thead><tr><th class="id">Key</th><th>Card</th><th>Relation</th></tr></thead>
+      <tbody>
+        <tr><td class="id">AGT-5042</td><td>Concept: roles load skills by task (<a href="../role-skills/index.html">Dossier</a>)</td><td>Declarations, sidecar, selection and receipts this concept extends to team member sessions</td></tr>
+        <tr><td class="id">AGT-5049</td><td>Role skill declaration and skill sidecar contract</td><td>Gets the <code>required</code> flag and <code>triggers.sessions</code></td></tr>
+        <tr><td class="id">AGT-5051</td><td>Skill selection by card paths and mode, with a delivery check</td><td>Card selection stays as it is; its receipt shape is reused</td></tr>
+        <tr><td class="id">AGT-5145</td><td>Built-in tool "record deploy" for the Release manager</td><td>Grant-side precedent for <code>tool-use.read</code></td></tr>
+        <tr><td class="id">AGT-5076</td><td>Named by the brief</td><td>No commit or document on develop fef7b2aac names it; linked as given</td></tr>
+        <tr><td class="id">AGT-4740</td><td>Run time report</td><td>Parser and recorder the digest extends; source of F1</td></tr>
+        <tr><td class="id">AGT-5052</td><td>Delivered skills in the run's version set</td><td>Receipt target for session skills</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="open-decisions" data-document-section="open-decisions" data-concept-section="open-decisions">
+    <h2>Open decisions</h2>
+    <p>Seven choices. Each recommended option is the working decision until the Owner selects another.</p>
+    <div class="decision" data-decision-id="d1-owner" data-decision-kind="single" data-decision-label="Owner of the check">
+      <h3>D1 &middot; Who owns the tool use inspection?</h3>
+      <label data-option-id="operations-warden" data-option-label="A &middot; Operations warden (recommendation)"><input type="radio" name="d1-owner" value="operations-warden" checked><span><b>A &middot; Operations warden</b> <span class="badge accent">Recommended</span><span class="d">Charter sentence, focus 20, section <code>tool-use</code>; only the warden lists the skill.</span></span></label>
+      <label data-option-id="new-member" data-option-label="B &middot; New Tool use inspector team member"><input type="radio" name="d1-owner" value="new-member"><span><b>B &middot; New Tool use inspector</b><span class="d">Clean charter; one more role to staff, budget and report to read.</span></span></label>
+      <label data-option-id="reliability-engineer" data-option-label="C &middot; Reliability engineer"><input type="radio" name="d1-owner" value="reliability-engineer"><span><b>C &middot; Reliability engineer</b><span class="d">Scope already covers runs; not what the Owner asked, and 5-minute sessions.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="d2-required" data-decision-kind="single" data-decision-label="Cannot be deselected">
+      <h3>D2 &middot; How is the skill made impossible to deselect?</h3>
+      <label data-option-id="required-flag" data-option-label="A &middot; Required flag on the shipped role declaration (recommendation)"><input type="radio" name="d2-required" value="required-flag" checked><span><b>A &middot; Required flag on the role declaration</b> <span class="badge accent">Recommended</span><span class="d">Only a new role revision changes it; holds whether skills later attach to the role or the position.</span></span></label>
+      <label data-option-id="platform-manifest" data-option-label="B &middot; Platform manifest of required skills per role"><input type="radio" name="d2-required" value="platform-manifest"><span><b>B &middot; Platform manifest</b><span class="d">Outside every descriptor; a second file whose digest the version set must also record.</span></span></label>
+      <label data-option-id="charter-only" data-option-label="C &middot; Charter sentence and prompt rule"><input type="radio" name="d2-required" value="charter-only"><span><b>C &middot; Charter sentence only</b><span class="d">No mechanism; a fork's charter edit removes it.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="d3-loading" data-decision-kind="single" data-decision-label="Skill loading in team member sessions">
+      <h3>D3 &middot; How does a declared skill reach a team member session?</h3>
+      <label data-option-id="session-kind" data-option-label="A &middot; Selection by session kind with budget and receipt (recommendation)"><input type="radio" name="d3-loading" value="session-kind" checked><span><b>A &middot; By session kind</b> <span class="badge accent">Recommended</span><span class="d"><code>triggers.sessions</code>, 3,000-token budget, cap raised by skill size, receipt in run versions, floor item when a required skill is missing.</span></span></label>
+      <label data-option-id="all-declared" data-option-label="B &middot; Every declared skill in every session"><input type="radio" name="d3-loading" value="all-declared"><span><b>B &middot; Every declared skill always</b><span class="d">Simplest; adds about 1,600 tokens to each of the 7 daily reports.</span></span></label>
+      <label data-option-id="model-requests" data-option-label="C &middot; The model requests a skill by id"><input type="radio" name="d3-loading" value="model-requests"><span><b>C &middot; Model requests a skill</b><span class="d">Cheap when unused; a required skill can be skipped, which defeats D2.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="d4-evidence" data-decision-kind="single" data-decision-label="Evidence path">
+      <h3>D4 &middot; What does the warden read?</h3>
+      <label data-option-id="digest-and-read" data-option-label="A &middot; Code-built digest plus bounded tool-use.read (recommendation)"><input type="radio" name="d4-evidence" value="digest-and-read" checked><span><b>A &middot; Digest plus <code>tool-use.read</code></b> <span class="badge accent">Recommended</span><span class="d">About 30,000 tokens a week, all Claude and Codex runs, no output text.</span></span></label>
+      <label data-option-id="raw-logs" data-option-label="B &middot; Raw CLI logs"><input type="radio" name="d4-evidence" value="raw-logs"><span><b>B &middot; Raw CLI logs</b><span class="d">250,000 tokens or more for about 2 % of runs; local logs are unredacted.</span></span></label>
+      <label data-option-id="digest-only" data-option-label="C &middot; Digest view only"><input type="radio" name="d4-evidence" value="digest-only"><span><b>C &middot; Digest view only</b><span class="d">About 20,000 tokens; no call sequence to confirm a cause.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="d5-cadence" data-decision-kind="single" data-decision-label="Cadence and triggers">
+      <h3>D5 &middot; When does the warden inspect?</h3>
+      <label data-option-id="weekly-and-outlier" data-option-label="A &middot; Weekly investigation plus outlier alarm, budget 200,000 tokens and 13 sessions (recommendation)"><input type="radio" name="d5-cadence" value="weekly-and-outlier" checked><span><b>A &middot; Weekly plus outlier alarm</b> <span class="badge accent">Recommended</span><span class="d">Two weeks of recorded thresholds first; at most two alarm sessions a week; +60,000 tokens.</span></span></label>
+      <label data-option-id="daily" data-option-label="B &middot; In every daily report"><input type="radio" name="d5-cadence" value="daily"><span><b>B &middot; Daily</b><span class="d">About seven times the cost; daily windows are too small for recurring findings.</span></span></label>
+      <label data-option-id="weekly-only" data-option-label="C &middot; Weekly only"><input type="radio" name="d5-cadence" value="weekly-only"><span><b>C &middot; Weekly only</b><span class="d">+40,000 tokens; a timeout wave like AGT-4740 waits up to a week.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="d6-outputs" data-decision-kind="single" data-decision-label="Outputs and limits">
+      <h3>D6 &middot; What may the warden produce?</h3>
+      <label data-option-id="findings-proposals-drafts" data-option-label="A &middot; Findings, proposals and up to 3 draft cards a week, A1 (recommendation)"><input type="radio" name="d6-outputs" value="findings-proposals-drafts" checked><span><b>A &middot; Findings, proposals, draft cards</b> <span class="badge accent">Recommended</span><span class="d">Each proposal names the source line and fix kind; each draft card carries a re-measurement item.</span></span></label>
+      <label data-option-id="findings-only" data-option-label="B &middot; Findings only"><input type="radio" name="d6-outputs" value="findings-only"><span><b>B &middot; Findings only</b><span class="d">The Owner writes every fix card.</span></span></label>
+      <label data-option-id="commit-proposals" data-option-label="C &middot; Commit proposals to instructions and skills (A2)"><input type="radio" name="d6-outputs" value="commit-proposals"><span><b>C &middot; Commit proposals (A2)</b><span class="d">Faster fixes; raises autonomy and touches files other roles own.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="d7-remeasure" data-decision-kind="single" data-decision-label="Did the fix work">
+      <h3>D7 &middot; How is a fix re-measured?</h3>
+      <label data-option-id="ledger" data-option-label="A &middot; Finding ledger in code, before and after the fix commit by check family (recommendation)"><input type="radio" name="d7-remeasure" value="ledger" checked><span><b>A &middot; Ledger in code</b> <span class="badge accent">Recommended</span><span class="d">Deterministic, survives fingerprint changes, backfills the "before" window.</span></span></label>
+      <label data-option-id="report-compare" data-option-label="B &middot; The warden compares its reports"><input type="radio" name="d7-remeasure" value="report-compare"><span><b>B &middot; Report comparison</b><span class="d">No new store; depends on the model and on two history reads.</span></span></label>
+      <label data-option-id="manual" data-option-label="C &middot; The Owner checks by hand"><input type="radio" name="d7-remeasure" value="manual"><span><b>C &middot; By hand</b><span class="d">No cost in code; the case of 6 December shows it does not happen.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+  </section>
+
+  <section id="slices">
+    <h2>Slices</h2>
+    <p class="section-lede">Seven implementation cards in delivery order. The digest line (S3, S4) and the skill line (S1, S2) can run in parallel; S5 joins them.</p>
+    <figure data-ref="T6 Implementation slices">
+      <table>
+        <caption>Slices as listed in <code>workbench.json</code> <code>implementationTasks</code>.</caption>
+        <thead><tr><th class="id">ID</th><th>Slice</th><th>Main files</th><th>Depends on</th></tr></thead>
+        <tbody>
+          <tr><td class="id">S1</td><td><code>skill-contract</code>: required flag and session triggers in the skill contract</td><td><code>RoleSkillDeclaration.cs</code>, <code>SkillSidecarValidator.cs</code>, <code>team-member.schema.json</code>, <code>role-skills.md</code></td><td class="slice-deps">none</td></tr>
+          <tr><td class="id">S2</td><td><code>team-member-skill-loading</code>: skills in team member sessions</td><td><code>orchestration-decisions/</code>, <code>TeamMemberOccurrence.cs</code>, embedded skill catalogue</td><td class="slice-deps">S1</td></tr>
+          <tr><td class="id">S3</td><td><code>tool-use-digest</code>: per-run digest and weekly fold</td><td><code>CodingRunTimeBuilder.cs</code>, <code>RunTimeRecorder.cs</code>, new digest store</td><td class="slice-deps">none</td></tr>
+          <tr><td class="id">S4</td><td><code>tool-use-read</code>: digest evidence source and read operation</td><td><code>TeamMemberOccurrence.cs</code>, <code>TeamMemberLeaseRunner.cs</code>, operation catalog</td><td class="slice-deps">S3</td></tr>
+          <tr><td class="id">S5</td><td><code>inspection-skill-warden</code>: skill package, warden declaration, report section</td><td><code>.agents/skills/</code>, <code>operations-warden.team-member.json</code>, <code>revisions.lock.json</code></td><td class="slice-deps">S2, S4</td></tr>
+          <tr><td class="id">S6</td><td><code>finding-remeasure</code>: finding ledger and before and after</td><td>digest store, <code>TeamMemberItems</code> links</td><td class="slice-deps">S5</td></tr>
+          <tr><td class="id">S7</td><td><code>tool-use-outlier</code>: outlier trigger with calibration</td><td><code>TeamMemberSweepCoordinator.cs</code>, warden descriptor</td><td class="slice-deps">S5</td></tr>
+        </tbody>
+      </table>
+    </figure>
+    <p>The brief's follow-up cards map as follows. "Required flag and team-member skill loading" becomes S1 and S2. "Per-run tool-use digest and its built-in tool" becomes S3 and S4. "Inspection skill package, Operations warden declaration and report section" is S5. "Re-measurement of findings" is S6. S7 adds the outlier trigger of D5. A row for this Dossier in <code>docs/start/README.md</code> is part of S5: this concept run may change files only inside this Dossier, and <code>workbench.json</code> already registers it for the Dossier catalogue and the doc-index check.</p>
+  </section>
+  <!-- agent-studio:implementation-section:start -->
+  <section id="implementation" data-document-section="implementation">
+    <h2>Implementation</h2>
+    <p>Delivery slices append their current implementation status here. Decision content above remains unchanged.</p>
+    <ol class="implementation-log">
+<!-- agent-studio:implementation-log:start -->
+<!-- agent-studio:implementation-log:end -->
+    </ol>
+  </section>
+  <!-- agent-studio:implementation-section:end -->
+</main>
+<script data-article-template="v3">
+  // Dossier v3 behaviour. Inline only; it loads nothing and does nothing on a
+  // page without tables, diagrams, or data-ref blocks.
+  (function () {
+    var each = function (list, fn) { Array.prototype.forEach.call(list, fn); };
+
+    // Phone tables read their cell labels from the header row.
+    each(document.querySelectorAll('table'), function (table) {
+      var labels = [];
+      each(table.querySelectorAll('thead tr:last-child th'), function (th) {
+        for (var span = th.colSpan || 1; span > 0; span -= 1) labels.push(th.textContent.trim());
+      });
+      if (!labels.length) return;
+      each(table.querySelectorAll('tbody tr, tfoot tr'), function (row) {
+        var column = 0;
+        each(row.children, function (cell) {
+          if (!cell.hasAttribute('data-label') && labels[column]) cell.setAttribute('data-label', labels[column]);
+          column += cell.colSpan || 1;
+        });
+      });
+    });
+
+    // Diagrams light a hovered or focused node, its edges, and its neighbours.
+    each(document.querySelectorAll('svg.diagram'), function (svg) {
+      var nodes = svg.querySelectorAll('[data-node]');
+      var edges = svg.querySelectorAll('[data-edge]');
+      var clear = function () {
+        svg.removeAttribute('data-focus');
+        each(svg.querySelectorAll('.is-lit'), function (el) { el.classList.remove('is-lit'); });
+      };
+      var light = function (id) {
+        clear();
+        var lit = [id];
+        each(edges, function (edge) {
+          var ends = (edge.getAttribute('data-edge') || '').split(/\s+/);
+          if (ends.indexOf(id) < 0) return;
+          edge.classList.add('is-lit');
+          lit = lit.concat(ends);
+        });
+        each(nodes, function (node) {
+          if (lit.indexOf(node.getAttribute('data-node')) >= 0) node.classList.add('is-lit');
+        });
+        svg.setAttribute('data-focus', id);
+      };
+      each(nodes, function (node) {
+        var id = node.getAttribute('data-node');
+        node.addEventListener('pointerenter', function () { light(id); });
+        node.addEventListener('pointerleave', clear);
+        node.addEventListener('focus', function () { light(id); });
+        node.addEventListener('blur', clear);
+      });
+    });
+
+    // Optional references: select data-ref blocks, copy one reference line.
+    var refs = document.querySelectorAll('[data-ref]');
+    if (!refs.length) return;
+    var prefix = document.body.getAttribute('data-ref-prefix') || 'Regarding';
+    var documentName = document.title.split(' | ')[0];
+    var bar = document.createElement('div');
+    bar.className = 'ref-bar';
+    bar.setAttribute('role', 'region');
+    bar.setAttribute('aria-label', 'Selected references');
+    bar.hidden = true;
+    var text = document.createElement('output');
+    var copy = document.createElement('button');
+    var reset = document.createElement('button');
+    copy.type = reset.type = 'button';
+    copy.textContent = 'Copy';
+    reset.textContent = 'Clear';
+    bar.append(text, copy, reset);
+    document.body.append(bar);
+    var selected = [];
+    var render = function () {
+      bar.hidden = selected.length === 0;
+      text.value = prefix + ' ' + documentName + ': ' + selected.join('; ');
+      copy.textContent = 'Copy';
+    };
+    each(refs, function (block) {
+      var label = block.getAttribute('data-ref');
+      var toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'ref-toggle';
+      toggle.textContent = label.split(' ')[0];
+      toggle.setAttribute('aria-pressed', 'false');
+      toggle.setAttribute('aria-label', 'Select reference ' + label);
+      toggle.addEventListener('click', function () {
+        var on = selected.indexOf(label) < 0;
+        selected = on ? selected.concat([label]) : selected.filter(function (item) { return item !== label; });
+        toggle.setAttribute('aria-pressed', String(on));
+        block.classList.toggle('is-ref-selected', on);
+        render();
+      });
+      block.append(toggle);
+    });
+    var copied = function () { copy.textContent = 'Copied'; };
+    var fallback = function () {
+      var area = document.createElement('textarea');
+      area.value = text.value;
+      document.body.append(area);
+      area.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+      area.remove();
+      if (ok) copied(); else copy.textContent = 'Select the text to copy';
+    };
+    copy.addEventListener('click', function () {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text.value).then(copied, fallback);
+      else fallback();
+    });
+    reset.addEventListener('click', function () {
+      selected = [];
+      each(document.querySelectorAll('.ref-toggle'), function (toggle) { toggle.setAttribute('aria-pressed', 'false'); });
+      each(refs, function (block) { block.classList.remove('is-ref-selected'); });
+      render();
+    });
+  })();
+</script>
+</body>
+</html>
