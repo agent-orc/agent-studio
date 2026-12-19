@@ -664,6 +664,126 @@ public static class RunnerEndpoints
                 StopContextTurn($"task:{projectId}/{taskKey}", turnId, turns))
             .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
 
+        // CH-6 (decision CH-D6 option A): messages sent while a turn runs
+        // wait in a server-side queue per context. Add, edit, list and remove
+        // queued messages; when the running turn ends with `turn.finished`
+        // or `turn.stopped` the queue goes out as one next turn. Send now
+        // stops the running turn and starts one turn with its partial answer,
+        // its finished steps, the other queued messages and the chosen one.
+        foreach (var contextRoute in new[]
+                 { "/project:{projectId}", "/workbench:{projectId}/{workbenchKey}", "/task:{projectId}/{taskKey}" })
+        {
+            var followUps = contextRoute + "/orchestrator-chat/follow-ups";
+            runnerGroup.MapGet(followUps,
+                (HttpContext ctx, TaskScannerService scanner, OrchestratorChatTurnService turns) =>
+                    ListFollowUps(ctx, scanner, turns));
+            runnerGroup.MapPost(followUps,
+                (SendOrchestratorChatRequest req, HttpContext ctx, TaskScannerService scanner, OrchestratorChatTurnService turns) =>
+                    QueueFollowUp(req, ctx, scanner, turns))
+                .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
+            runnerGroup.MapPut(followUps + "/{followUpId}",
+                (string followUpId, EditOrchestratorChatFollowUpRequest req, HttpContext ctx, TaskScannerService scanner, OrchestratorChatTurnService turns) =>
+                    EditFollowUp(followUpId, req, ctx, scanner, turns))
+                .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
+            runnerGroup.MapDelete(followUps + "/{followUpId}",
+                (string followUpId, HttpContext ctx, TaskScannerService scanner, OrchestratorChatTurnService turns) =>
+                    RemoveFollowUp(followUpId, ctx, scanner, turns))
+                .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
+            runnerGroup.MapPost(followUps + "/{followUpId}/send-now",
+                (string followUpId, HttpContext ctx, TaskScannerService scanner, OrchestratorChatTurnService turns) =>
+                    SendFollowUpNow(followUpId, ctx, scanner, turns))
+                .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
+        }
+
+        // Rebuild the context key from the route values of the three context
+        // route shapes above.
+        static string FollowUpContextKey(HttpContext ctx)
+        {
+            var values = ctx.Request.RouteValues;
+            var projectId = values["projectId"] as string;
+            if (values["taskKey"] is string taskKey) return $"task:{projectId}/{taskKey}";
+            if (values["workbenchKey"] is string workbenchKey) return $"workbench:{projectId}/{workbenchKey}";
+            return $"project:{projectId}";
+        }
+
+        static IResult? ResolveFollowUpContext(
+            HttpContext ctx, TaskScannerService scanner, out OrchestratorContextKey key, out string watchPath)
+        {
+            key = null!;
+            watchPath = "";
+            if (!OrchestratorContextKey.TryParse(FollowUpContextKey(ctx), out var parsed) || parsed is null)
+                return Results.BadRequest(new { error = "Invalid orchestrator context key." });
+            key = parsed;
+            var projectId = key.ProjectId;
+            var entry = scanner.GetWatchPaths().FirstOrDefault(e => e.Name == projectId);
+            if (entry == null) return Results.NotFound(new { error = $"Unknown project '{projectId}'" });
+            watchPath = entry.Path;
+            return null;
+        }
+
+        static IResult ListFollowUps(HttpContext ctx, TaskScannerService scanner, OrchestratorChatTurnService turns)
+        {
+            if (ResolveFollowUpContext(ctx, scanner, out var key, out var watchPath) is { } refused) return refused;
+            return Results.Ok(new OrchestratorChatFollowUpList(key.Value, turns.FollowUps(watchPath, key)));
+        }
+
+        static IResult QueueFollowUp(
+            SendOrchestratorChatRequest req, HttpContext ctx, TaskScannerService scanner, OrchestratorChatTurnService turns)
+        {
+            if (req == null || string.IsNullOrWhiteSpace(req.Text))
+                return Results.BadRequest(new { error = "text is required" });
+            if (ResolveFollowUpContext(ctx, scanner, out var key, out var watchPath) is { } refused) return refused;
+            try
+            {
+                return Results.Ok(turns.QueueFollowUp(key.ProjectId!, watchPath, req, ctx.Items["ClientId"] as string, key));
+            }
+            catch (OrchestratorContextEnvelopeException exception)
+            {
+                return Results.BadRequest(new { code = exception.Code, error = exception.Message });
+            }
+            catch (OrchestratorChatFollowUpQueueFullException exception)
+            {
+                return Results.Conflict(new { error = exception.Message });
+            }
+        }
+
+        static IResult EditFollowUp(
+            string followUpId, EditOrchestratorChatFollowUpRequest req, HttpContext ctx,
+            TaskScannerService scanner, OrchestratorChatTurnService turns)
+        {
+            if (req == null || string.IsNullOrWhiteSpace(req.Text))
+                return Results.BadRequest(new { error = "text is required" });
+            if (ResolveFollowUpContext(ctx, scanner, out var key, out var watchPath) is { } refused) return refused;
+            var edited = turns.EditFollowUp(watchPath, key, followUpId, req.Text);
+            return edited is null ? FollowUpGone() : Results.Ok(edited);
+        }
+
+        static IResult RemoveFollowUp(
+            string followUpId, HttpContext ctx, TaskScannerService scanner, OrchestratorChatTurnService turns)
+        {
+            if (ResolveFollowUpContext(ctx, scanner, out var key, out var watchPath) is { } refused) return refused;
+            return turns.RemoveFollowUp(watchPath, key, followUpId) ? Results.NoContent() : FollowUpGone();
+        }
+
+        static async Task<IResult> SendFollowUpNow(
+            string followUpId, HttpContext ctx, TaskScannerService scanner, OrchestratorChatTurnService turns)
+        {
+            if (ResolveFollowUpContext(ctx, scanner, out var key, out var watchPath) is { } refused) return refused;
+            try
+            {
+                var accepted = await turns.SendFollowUpNowAsync(key.ProjectId!, watchPath,
+                    ctx.Items["ClientId"] as string, key, followUpId, TimeSpan.FromSeconds(5));
+                return accepted is null ? FollowUpGone() : Results.Accepted(value: accepted);
+            }
+            catch (OrchestratorContextEnvelopeException exception)
+            {
+                return Results.BadRequest(new { code = exception.Code, error = exception.Message });
+            }
+        }
+
+        static IResult FollowUpGone() =>
+            Results.NotFound(new { error = "The queued message was already sent or removed." });
+
         // Chat actions (CH-7, decisions CH-D2 and CH-D3 option A): approve,
         // reject and undo one proposal, and the composer's /bug directive.
         runnerGroup.MapOrchestratorChatActionEndpoints();

@@ -114,6 +114,14 @@ public sealed class OrchestratorChatTurnStream
     /// <summary>True once the chat service stored the partial answer of a stopped turn.</summary>
     internal bool StoppedReplyStored { get; private set; }
 
+    /// <summary>
+    /// True once Send now took over the context's queued messages: the end of
+    /// this turn then starts no follow-up turn of its own (CH-6).
+    /// </summary>
+    internal bool FollowUpsClaimed { get; private set; }
+
+    internal void ClaimFollowUps() => FollowUpsClaimed = true;
+
     /// <summary>Agent messages seen so far, joined the way the one-shot result joins them.</summary>
     internal string PartialText
     {
@@ -268,6 +276,13 @@ public sealed class OrchestratorChatTurnStream
         _finished.TrySetResult();
     }
 
+    /// <summary>Completed or failed steps seen so far, in order.</summary>
+    internal IReadOnlyList<OrchestratorChatTurnEvent> FinishedSteps()
+    {
+        lock (_gate)
+            return _events.Where(item => item.Type == OrchestratorChatTurnEventTypes.StepCompleted).ToArray();
+    }
+
     internal OrchestratorChatTurnEventPage Page(long after)
     {
         lock (_gate)
@@ -311,6 +326,16 @@ public sealed class OrchestratorChatTurnStream
 /// bounded in-memory event log for replay, and a stop control. Turn state
 /// lives in memory only: after a restart no earlier turn is known, so none
 /// can be reported as running.
+/// <para>
+/// CH-6 (decision CH-D6 option A): a message sent while a turn of the same
+/// context runs waits in <see cref="OrchestratorChatFollowUpStore"/>. When the
+/// turn ends with <c>turn.finished</c> or <c>turn.stopped</c>, every queued
+/// message of the context goes out as one next turn. Send now stops the
+/// running turn and starts one turn with its partial answer, its finished
+/// steps, the other queued messages and the chosen message; that stopped
+/// turn starts no follow-up turn of its own. A failed turn leaves the queue
+/// as it is, so the user can remove the messages or send one now.
+/// </para>
 /// </summary>
 public sealed class OrchestratorChatTurnService : IDisposable
 {
@@ -320,7 +345,12 @@ public sealed class OrchestratorChatTurnService : IDisposable
     private readonly OrchestratorChatService _chat;
     private readonly ILogger<OrchestratorChatTurnService> _logger;
     private readonly OrchestratorContextHubBroadcaster? _hub;
+    private readonly OrchestratorChatFollowUpStore? _followUps;
     private readonly object _gate = new();
+    // Serialises "is a turn running, take the queue, start the turn" so a
+    // queued message is sent exactly once.
+    private readonly object _followUpGate = new();
+    private volatile bool _disposed;
     private readonly Dictionary<string, OrchestratorChatTurnStream> _turns = new(StringComparer.Ordinal);
     private readonly Queue<string> _order = new();
     private readonly Channel<(string Project, OrchestratorChatTurnEvent Event)> _outbox =
@@ -330,11 +360,13 @@ public sealed class OrchestratorChatTurnService : IDisposable
     public OrchestratorChatTurnService(
         OrchestratorChatService chat,
         ILogger<OrchestratorChatTurnService> logger,
-        OrchestratorContextHubBroadcaster? hub = null)
+        OrchestratorContextHubBroadcaster? hub = null,
+        OrchestratorChatFollowUpStore? followUps = null)
     {
         _chat = chat;
         _logger = logger;
         _hub = hub;
+        _followUps = followUps;
         _publisher = Task.Run(PublishAsync);
     }
 
@@ -364,6 +396,106 @@ public sealed class OrchestratorChatTurnService : IDisposable
         return new OrchestratorChatTurnAccepted(context.Value, stream.TurnId, stream.Status);
     }
 
+    /// <summary>Queued follow-up messages of a context, oldest first.</summary>
+    public IReadOnlyList<OrchestratorChatFollowUp> FollowUps(string watchPath, OrchestratorContextKey context)
+        => RequireFollowUps().List(watchPath, context);
+
+    /// <summary>
+    /// Queue a message for the context. The send is validated like a turn
+    /// first. When no turn of the context runs, the queue goes out at once,
+    /// so a message is never left waiting for a turn that already ended.
+    /// </summary>
+    public OrchestratorChatFollowUpQueued QueueFollowUp(
+        string projectName,
+        string watchPath,
+        SendOrchestratorChatRequest request,
+        string? clientId,
+        OrchestratorContextKey context)
+    {
+        var store = RequireFollowUps();
+        _chat.ValidateSend(projectName, request, context, DateTime.UtcNow);
+        lock (_followUpGate)
+        {
+            var item = store.Add(watchPath, context, request);
+            var started = RunningTurn(context.Value) is null
+                ? StartQueuedLocked(store, projectName, watchPath, clientId, context)
+                : null;
+            return new OrchestratorChatFollowUpQueued(context.Value, item, started?.TurnId);
+        }
+    }
+
+    /// <summary>Replace the text of a queued message. Null when it was sent or removed.</summary>
+    public OrchestratorChatFollowUp? EditFollowUp(string watchPath, OrchestratorContextKey context, string id, string text)
+    {
+        var store = RequireFollowUps();
+        lock (_followUpGate) return store.Edit(watchPath, context, id, text);
+    }
+
+    /// <summary>Remove a queued message before it is sent. False when it was sent or removed.</summary>
+    public bool RemoveFollowUp(string watchPath, OrchestratorContextKey context, string id)
+    {
+        var store = RequireFollowUps();
+        lock (_followUpGate) return store.Remove(watchPath, context, id);
+    }
+
+    /// <summary>
+    /// Send now: stop the running turn of the context (waiting up to
+    /// <paramref name="wait"/>) and start one turn with the stopped turn's
+    /// partial answer and finished steps, the other queued messages and the
+    /// chosen message. Without a running turn the queue goes out with the
+    /// chosen message last. Null when the message is no longer queued.
+    /// </summary>
+    public async Task<OrchestratorChatSendNowAccepted?> SendFollowUpNowAsync(
+        string projectName,
+        string watchPath,
+        string? clientId,
+        OrchestratorContextKey context,
+        string id,
+        TimeSpan wait)
+    {
+        var store = RequireFollowUps();
+        OrchestratorChatTurnStream? running;
+        lock (_followUpGate)
+        {
+            if (store.List(watchPath, context).All(item => item.Id != id)) return null;
+            running = RunningTurn(context.Value);
+            running?.ClaimFollowUps();
+        }
+        if (running is not null)
+            await StopAsync(running.ContextKey, running.TurnId, wait).ConfigureAwait(false);
+
+        lock (_followUpGate)
+        {
+            var taken = store.TakeAll(watchPath, context);
+            var chosen = taken.FirstOrDefault(item => item.Id == id);
+            if (chosen is null)
+            {
+                // Removed while the turn stopped. The stopped turn skipped its
+                // own follow-up start, so the rest of the queue goes out as
+                // it would have after a plain stop.
+                store.Restore(watchPath, context, taken);
+                if (RunningTurn(context.Value) is null)
+                    StartQueuedLocked(store, projectName, watchPath, clientId, context);
+                return null;
+            }
+            var others = taken.Where(item => item.Id != id).ToList();
+            var request = running is null
+                ? OrchestratorChatFollowUpPrompt.Combine(others.Append(chosen).ToList())
+                : OrchestratorChatFollowUpPrompt.SendNow(chosen, others, running.PartialText, running.FinishedSteps());
+            try
+            {
+                var accepted = Start(projectName, watchPath, request, clientId, context);
+                return new OrchestratorChatSendNowAccepted(accepted.ContextKey, accepted.TurnId, accepted.Status,
+                    running?.TurnId);
+            }
+            catch
+            {
+                store.Restore(watchPath, context, taken);
+                throw;
+            }
+        }
+    }
+
     /// <summary>Events after <paramref name="after"/>, or null for an unknown turn.</summary>
     public OrchestratorChatTurnEventPage? Events(string contextKey, string turnId, long after)
         => Find(contextKey, turnId)?.Page(Math.Max(0, after));
@@ -380,6 +512,70 @@ public sealed class OrchestratorChatTurnService : IDisposable
         if (stream.RequestStop())
             await Task.WhenAny(stream.Finished, Task.Delay(wait)).ConfigureAwait(false);
         return new OrchestratorChatTurnAccepted(stream.ContextKey, stream.TurnId, stream.Status);
+    }
+
+    private OrchestratorChatFollowUpStore RequireFollowUps() =>
+        _followUps ?? throw new InvalidOperationException("The chat follow-up queue is not configured.");
+
+    private OrchestratorChatTurnStream? RunningTurn(string contextKey)
+    {
+        lock (_gate)
+        {
+            return _turns.Values.FirstOrDefault(stream =>
+                stream.Status == OrchestratorChatTurnStatus.Running
+                && string.Equals(stream.ContextKey, contextKey, StringComparison.Ordinal));
+        }
+    }
+
+    /// <summary>
+    /// Take the context's queue and start it as one turn. Caller holds
+    /// <see cref="_followUpGate"/>. A refused start puts the messages back.
+    /// </summary>
+    private OrchestratorChatTurnAccepted? StartQueuedLocked(
+        OrchestratorChatFollowUpStore store,
+        string projectName,
+        string watchPath,
+        string? clientId,
+        OrchestratorContextKey context)
+    {
+        var taken = store.TakeAll(watchPath, context);
+        if (taken.Count == 0) return null;
+        try
+        {
+            return Start(projectName, watchPath, OrchestratorChatFollowUpPrompt.Combine(taken), clientId, context);
+        }
+        catch
+        {
+            store.Restore(watchPath, context, taken);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// After <c>turn.finished</c> or <c>turn.stopped</c>, send the context's
+    /// queued messages as the next turn unless Send now claimed them.
+    /// </summary>
+    private void StartFollowUpsAfter(
+        OrchestratorChatTurnStream stream, string projectName, string watchPath, string? clientId,
+        OrchestratorContextKey context)
+    {
+        // Host shutdown stops every turn; the queue waits for the next start.
+        if (_followUps is null || _disposed || stream.FollowUpsClaimed) return;
+        if (stream.Status is not (OrchestratorChatTurnStatus.Completed or OrchestratorChatTurnStatus.Stopped)) return;
+        try
+        {
+            lock (_followUpGate)
+            {
+                if (stream.FollowUpsClaimed || RunningTurn(context.Value) is not null) return;
+                StartQueuedLocked(_followUps, projectName, watchPath, clientId, context);
+            }
+        }
+        catch (Exception exception)
+        {
+            // The messages stay queued; the next turn end or Send now retries.
+            _logger.LogWarning(exception,
+                "orchestrator-chat follow-up turn could not start contextKey={ContextKey}", stream.ContextKey);
+        }
     }
 
     private OrchestratorChatTurnStream? Find(string contextKey, string turnId)
@@ -427,6 +623,7 @@ public sealed class OrchestratorChatTurnService : IDisposable
             stream.Finish(OrchestratorChatTurnStatus.Failed, null,
                 exception is OrchestratorContextEnvelopeException ? exception.Message : "The chat turn failed.");
         }
+        StartFollowUpsAfter(stream, projectName, watchPath, clientId, context);
     }
 
     private void EvictFinishedLocked()
@@ -459,6 +656,7 @@ public sealed class OrchestratorChatTurnService : IDisposable
     /// </summary>
     public void Dispose()
     {
+        _disposed = true;
         OrchestratorChatTurnStream[] running;
         lock (_gate)
             running = _turns.Values.Where(stream => stream.Status == OrchestratorChatTurnStatus.Running).ToArray();
