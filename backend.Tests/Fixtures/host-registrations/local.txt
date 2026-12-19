@@ -69,6 +69,7 @@ AgentStudio.Deploy.DeploySecretReadiness | Singleton | AgentStudio.Deploy.Deploy
 AgentStudio.Deploy.DeployService | Singleton | AgentStudio.Deploy.DeployService
 AgentStudio.Deploy.DeployStore | Singleton | AgentStudio.Deploy.DeployStore
 AgentStudio.Deploy.IDeployResponsibleMembers | Singleton | AgentStudio.TeamMembers.ReleaseManagerResponsibility
+AgentStudio.Deploy.IReleaseCheckRunner | Singleton | AgentStudio.Deploy.GateReleaseCheckRunner
 AgentStudio.Deploy.InstanceDeployService | Singleton | AgentStudio.Deploy.InstanceDeployService
 AgentStudio.Deploy.InstanceDeployStore | Singleton | AgentStudio.Deploy.InstanceDeployStore
 AgentStudio.Deploy.IntegrationReleaseService | Singleton | AgentStudio.Deploy.IntegrationReleaseService
@@ -79,6 +80,7 @@ AgentStudio.Deploy.ReleaseCandidateEvidence | Singleton | AgentStudio.Deploy.Rel
 AgentStudio.Deploy.ReleaseCandidateGate | Singleton | AgentStudio.Deploy.ReleaseCandidateGate
 AgentStudio.Deploy.ReleaseCardAttributionSource | Singleton | AgentStudio.Deploy.ReleaseCardAttributionSource
 AgentStudio.Deploy.ReleaseChangeIndex | Singleton | AgentStudio.Deploy.ReleaseChangeIndex
+AgentStudio.Deploy.ReleaseCheckService | Singleton | AgentStudio.Deploy.ReleaseCheckService
 AgentStudio.Deploy.ReleaseKnowledgeService | Singleton | AgentStudio.Deploy.ReleaseKnowledgeService
 AgentStudio.Deploy.ReleasePageService | Singleton | AgentStudio.Deploy.ReleasePageService
 AgentStudio.Deploy.RunHostDirectory | Singleton | AgentStudio.Deploy.RunHostDirectory

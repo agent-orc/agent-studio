@@ -15,6 +15,16 @@
 .run-drawer__muted { @include deploy.muted; }
 .run-drawer__numeric { @include deploy.numeric; }
 
+// Keep the evidence rows flat and their value column aligned across checks.
+.run-drawer__release-check {
+  display: grid;
+  gap: var(--studio-spacing-2);
+}
+
+.run-drawer__check-facts {
+  grid-template-columns: minmax(0, 36%) minmax(0, 1fr);
+}
+
 .run-drawer__steps {
   display: flex;
   flex-direction: column;
