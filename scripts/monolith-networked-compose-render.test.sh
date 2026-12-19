@@ -259,6 +259,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
   -out "$work/cloudflare/data/origin-pull/ca.pem" \
   -subj '/CN=studio-test-ca' > /dev/null 2>&1
 bash "$work/cloudflare/stack/check-edge-config.sh" "$stack" > /dev/null
+python3 "$repo_root/scripts/monolith-networked-apps.test.py"
 sed -i 's|STUDIO_PUBLIC_CLOUDFLARE_EDGE=true|STUDIO_PUBLIC_CLOUDFLARE_EDGE=false|' "$work/cloudflare/stack/.env"
 if bash "$work/cloudflare/stack/check-edge-config.sh" "$stack" > /dev/null 2>&1; then
   echo 'Public edge check accepted a disabled Cloudflare login boundary' >&2
