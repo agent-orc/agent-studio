@@ -201,6 +201,28 @@ public sealed class AiOperatorDecisionTests : IDisposable
             DeliveryChain: new DeliveryChainOperatorFacts(state, state == TaskStates.AutoReview, false, true,
                 stale, limit, RecoverableConflict: true))).Effect);
 
+    [Theory]
+    [InlineData(true, true, true, true, false, true, 9, true)]
+    [InlineData(false, true, true, true, false, true, 0, false)]
+    [InlineData(true, false, true, true, false, true, 0, false)]
+    [InlineData(true, true, false, true, false, true, 0, false)]
+    [InlineData(true, true, true, false, false, true, 0, false)]
+    [InlineData(true, true, true, true, true, true, 0, false)]
+    [InlineData(true, true, true, true, false, false, 0, false)]
+    [InlineData(true, true, true, true, false, true, 10, false)]
+    public void Guarded_acceptance_requires_current_evidence_and_daily_allowance(bool enabled, bool coding, bool pass,
+        bool integrated, bool held, bool admission, int used, bool accepts)
+    {
+        var facts = new AcceptanceRailOperatorFacts(TaskStates.HumanReview, false, false, true, true, true,
+            false, null, 0, 2, 0, 3, false,
+            GuardedAcceptance: new(enabled, coding, pass, integrated, held, admission, "review", "sha", 10, used));
+        var decision = AiOperatorDecisionPolicy.Decide(new AiOperatorDecisionPayload(
+            AiOperatorDeciders.AcceptanceRail, "acceptance-rail:card", AcceptanceRail: facts));
+        Assert.Equal(accepts ? AiOperatorEffects.AcceptDelivery : AiOperatorEffects.None, decision.Effect);
+        if (accepts) Assert.Equal(AcceptanceRailReasons.GuardedIntegrated, decision.ReasonCode);
+        else Assert.StartsWith(AcceptanceRailReasons.GuardedHoldPrefix, decision.ReasonCode);
+    }
+
     [Fact]
     public void Acceptance_rail_records_a_held_recoverable_conflict_as_A0_and_escalates_an_exhausted_budget()
     {

@@ -204,7 +204,7 @@ public sealed record DeployStepLogRequest(string LeaseToken, string Step, string
 public sealed record DeployLeaseRequest(string LeaseToken);
 public sealed record DeployClaimRequest(string HostId, string? JobId = null,
     string? RunbookCapability = null, HostBinaryIdentity? HostBinary = null, string? SshCredentialCapability = null,
-    string? FederatedDeployCapability = null);
+    string? FederatedDeployCapability = null, bool PreviewOnly = false);
 public sealed record ReleaseArtifactRequest(string Artifact, string Commit, string? VersionTag = null,
     string? Branch = null, string? Channel = null);
 public sealed record PromotionDecisionRequest(string Artifact, bool ConfirmMissingSecrets = false);
@@ -1250,7 +1250,7 @@ public sealed partial class ProjectEnvironmentService
     /// <param name="jobId">When supplied, only this job can receive a lease.</param>
     public DeployJob? Claim(string hostId, bool requireVerifiedRelease = false, Func<string, bool>? projectAllowed = null,
         string? jobId = null, string? runbookCapability = null, HostBinaryIdentity? hostBinary = null,
-        string? sshCredentialCapability = null, string? federatedDeployCapability = null)
+        string? sshCredentialCapability = null, string? federatedDeployCapability = null, bool previewOnly = false)
     {
         lock (_gate)
         {
@@ -1280,6 +1280,7 @@ public sealed partial class ProjectEnvironmentService
                     (jobId is null || item.Id == jobId) &&
                     item.Destination != RunTargetVocabulary.EdgeDestination &&
                     (!productionHost || item.Kind is not ("preview" or "preview-remove")) &&
+                    (!previewOnly || item.Kind is "preview" or "preview-remove") &&
                     (item.Status == "queued" || item.Status == "claimed" && item.ClaimedAt <= now - LeaseFor(item))).ToArray())
                 {
                     if (job.RunbookName is not null)
@@ -1663,7 +1664,9 @@ public sealed partial class ProjectEnvironmentService
             string? screenshotUrl = null;
             if (success && job.Kind == "preview")
             {
-                if (!TrySavePreviewScreenshot(project, job.CardKey!, job.SourceCommit!, report.ScreenshotBase64, out screenshotUrl))
+                if (report.Evidence == "screenshot-unavailable" && report.ScreenshotBase64 is null)
+                    DeletePreviewScreenshot(project, job.CardKey!);
+                else if (!TrySavePreviewScreenshot(project, job.CardKey!, job.SourceCommit!, report.ScreenshotBase64, out screenshotUrl))
                     return false;
             }
             if (success && job.Kind == "preview-remove")
@@ -1672,6 +1675,7 @@ public sealed partial class ProjectEnvironmentService
             var evidence = (job.RunbookScriptPlan is null ? null : results.FirstOrDefault()?.ScriptError)
                 ?? (!success && report.Healthy ? "deploy-step-failed"
                 : report.Evidence is "health-http-failed" or "deploy-step-failed" or "health-ok"
+                    || success && job.Kind == "preview" && report.Evidence == "screenshot-unavailable" && screenshotUrl is null
                     || !success && job.FederationTarget is not null && FederatedDeployCredentials.IsFailure(report.Evidence)
                 ? report.Evidence : success ? "health-ok" : "deploy-step-failed");
             // The report settles the reservation: a healthy deploy keeps its slot as a running

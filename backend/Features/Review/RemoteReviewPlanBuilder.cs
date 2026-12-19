@@ -153,6 +153,9 @@ public sealed partial class RemoteReviewPlanBuilder
                 changedFiles, immutableResultRef, changedFilesAtTarget, review, ct);
         if (review.PlanReaderHold is not null && plan.PublishedPlanWaitReason is not null)
             throw new ReviewPlanInputUnconfirmedException();
+        if (task is not null && plan.Commands.FirstOrDefault(command => command.Aspect == "visual-review") is { } visual)
+            _aspects.CaptureVisualReviewVersions(task.ProjectName, task.Id, review.AttemptId, repositoryPath,
+                review.Subject.ExpectedResultSha, visual.CliType, visual.Model, visual.ThinkingLevel);
         return plan;
     }
 

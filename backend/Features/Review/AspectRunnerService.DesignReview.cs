@@ -9,6 +9,24 @@ public sealed partial class AspectRunnerService
 {
     internal DesignReviewDecisions? DesignDecisions { get; }
 
+    internal void CaptureVisualReviewVersions(string project, string job, string attempt, string? repository,
+        string revision, string? cli, string? model, string? thinking)
+    {
+        if (_versions?.Capture is not { } capture) return;
+        try
+        {
+            var at = DateTime.UtcNow;
+            var rule = capture.VisualReviewRule(repository, revision);
+            if (rule is null) return;
+            _versions.StartRun(StudioRunIds.Review(project, job, attempt + ":visual-review"),
+                StudioVersionIdentity.Union(capture.Run(project, "review-aspect-visual-review.md", cli, model, thinking, at), [rule.Entry]), at, [rule]);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            _logger.LogWarning(ex, "Visual review versions could not be stored for {Project}/{JobId}", project, job);
+        }
+    }
+
     internal static bool CitesDesignConcern(string aspect, string status, string summary) =>
         string.Equals(aspect, "visual-review", StringComparison.OrdinalIgnoreCase)
         && ReviewGradingPolicy.IsConcernToken(status) && RuleIdPattern().IsMatch(summary);

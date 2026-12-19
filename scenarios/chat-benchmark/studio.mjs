@@ -1,12 +1,19 @@
 import { chromium } from '../../frontend/node_modules/playwright/index.mjs';
-import { join } from 'node:path';
-import { createRun, scripts, clockTurn, sleep, unsupported } from './common.mjs';
-import { checkAnswer } from './checks.mjs';
+import { resolve, join } from 'node:path';
+import { createRun, scripts, clockTurn, sleep, unsupported, treeChecksum, x2Checksum } from './common.mjs';
+import { checkAnswer, checkProjectAnswer } from './checks.mjs';
 
 const baseURL = process.env.CHAT_BENCH_BASE_URL;
 const project = process.env.CHAT_BENCH_PROJECT;
 if (!baseURL || !project) throw new Error('Set CHAT_BENCH_BASE_URL and CHAT_BENCH_PROJECT');
-const { dir, run, save } = createRun(process.env.CHAT_BENCH_VARIANT ?? 'studio', { project, baseURL, timingSource: 'browser DOM and turn event replay (100 ms polling)' });
+const x2Path = process.env.CHAT_BENCH_X2_PATH && resolve(process.env.CHAT_BENCH_X2_PATH);
+if (!x2Path || treeChecksum(x2Path) !== x2Checksum) throw new Error('Set CHAT_BENCH_X2_PATH to an unchanged X2 project copy');
+const targets = {
+  X1: { project, workspace: process.env.CHAT_BENCH_WORKSPACE ?? 'All workspaces' },
+  X2: { project: process.env.CHAT_BENCH_X2_PROJECT ?? 'Chat Benchmark X2', workspace: process.env.CHAT_BENCH_WORKSPACE ?? 'All workspaces' },
+  X3: { project: process.env.CHAT_BENCH_X3_PROJECT ?? 'Demo App', workspace: process.env.CHAT_BENCH_X3_WORKSPACE ?? 'Workspace' },
+};
+const { dir, run, save } = createRun(process.env.CHAT_BENCH_VARIANT ?? 'studio', { project, targets, baseURL, timingSource: 'browser DOM and turn event replay (100 ms polling)' });
 const browser = await chromium.launch();
 const context = await browser.newContext({ baseURL, viewport: { width: 1440, height: 900 }, storageState: process.env.CHAT_BENCH_STORAGE_STATE || undefined });
 const page = await context.newPage();
@@ -26,17 +33,17 @@ async function json(url) {
 async function dismissDialog() {
   if (await page.getByTestId('error-dialog-overlay').isVisible()) await page.keyboard.press('Escape');
 }
-async function openChat() {
+async function openChat(target) {
   await page.goto('/');
   const workspace = page.getByTestId('studio-workspace-picker-trigger');
   await workspace.waitFor();
   await workspace.click();
-  await page.getByRole('menu', { name: 'Workspace picker' }).getByRole('menuitem', { name: process.env.CHAT_BENCH_WORKSPACE ?? 'All workspaces', exact: true }).click();
+  await page.getByRole('menu', { name: 'Workspace picker' }).getByRole('menuitem', { name: target.workspace, exact: true }).click();
   const picker = page.getByTestId('studio-project-picker-trigger');
   await picker.waitFor();
   await dismissDialog();
   await picker.click();
-  await page.getByTestId('studio-project-picker-panel').getByText(project, { exact: true }).click();
+  await page.getByTestId('studio-project-picker-panel').getByText(target.project, { exact: true }).click();
   await dismissDialog();
   const sheet = page.getByTestId('orch-side-sheet');
   if (!(await sheet.isVisible())) await page.getByTestId('orch-side-sheet-toggle').click();
@@ -90,7 +97,14 @@ async function observe(active, scenario, script) {
       if (await stop.isVisible()) {
         stopAt = elapsed();
         turn.stopRequestedSeconds = stopAt;
-        await stop.click();
+        try {
+          await stop.click({ timeout: 1000 });
+        } catch (error) {
+          const latest = await json(`${eventsUrl}?after=${seq}`);
+          if (latest.status === 'running') throw error;
+          stopAt = null;
+          turn.stopSupport = { status: 'not measured', reason: 'Turn ended while Stop was being clicked' };
+        }
       } else {
         turn.stopSupport = unsupported('Composer has no Stop control');
       }
@@ -114,6 +128,11 @@ async function observe(active, scenario, script) {
           turn.metadata = reply.metadata ?? {};
           turn.configuredModel = reply.configuredModel;
           turn.cliType = reply.cliType;
+          turn.proposals = reply.proposals ?? [];
+          turn.memberInstanceId = reply.memberInstanceId;
+          turn.memberHandle = reply.memberHandle;
+          turn.memberName = reply.memberName;
+          turn.memberRole = reply.memberRole;
           turn.error ??= reply.errorMessage;
         }
       }
@@ -132,40 +151,80 @@ await context.tracing.start({ screenshots: true, snapshots: true });
 await context.tracing.startChunk({ title: 'Setup' });
 let traceName = 'setup';
 try {
-  await openChat();
+  await openChat(targets.X1);
+  let currentFixture = 'X1';
   await context.tracing.stopChunk({ path: join(dir, 'trace-setup.zip') });
   traceName = null;
   for (const script of scripts) {
-    const scenario = { id: script.id, turns: [] };
+    const scenario = { id: script.id, fixture: script.fixture, turns: [] };
     run.scenarios.push(scenario);
     if (script.action === 'clickComment') {
       Object.assign(scenario, unsupported('Current Orchestrator chat has no artifact click-comment UI'));
       save();
       continue;
     }
-    let text;
+    if (script.id === 'CB9') {
+      Object.assign(scenario, unsupported('Current chat action allow-list has no record-decision draft action'));
+      scenario.checks = { decisionDraft: unsupported(scenario.reason) };
+      save();
+      continue;
+    }
+    let text, before;
     await context.tracing.startChunk({ title: script.id });
     traceName = script.id;
     try {
-      const active = await startTurn(script.message, scenario);
-      text = await observe(active, scenario, script);
-      if (script.followUp) {
-        const remaining = script.followUp.delaySeconds - active.elapsed();
-        if (remaining > 0) await sleep(remaining * 1000);
-        scenario.followUp ??= { requestedAtSeconds: active.elapsed(), delivery: 'after the end', reason: 'Initial turn ended before follow-up deadline' };
-        const follow = await startTurn(script.followUp.message, scenario);
-        scenario.followUp.sentAtSeconds = (Date.parse(follow.turn.sentAt) - Date.parse(active.turn.sentAt)) / 1000;
-        text = await observe(follow, scenario, {});
-        scenario.totalSeconds = (Date.parse(follow.turn.sentAt) - Date.parse(active.turn.sentAt)) / 1000 + follow.turn.endSeconds;
+      if (script.fixture !== currentFixture) {
+        await openChat(targets[script.fixture]);
+        currentFixture = script.fixture;
       }
-      scenario.checks = script.stopAfterSeconds
-        ? { stopped: scenario.turns[0].status === 'stopped', quiet: scenario.turns[0].quiet ?? false }
-        : await checkAnswer(browser, script, text);
-      scenario.status = scenario.turns.some(t => t.status === 'failed') ? 'failed' : Object.values(scenario.checks).every(Boolean) ? 'passed' : 'failed';
-      if (script.stopAfterSeconds && scenario.turns[0].stopSupport?.status === 'not supported') scenario.status = 'not supported';
+      let message = script.message;
+      if (script.id === 'CB10') {
+        const members = await json(new URL('/api/workspaces/' + (process.env.CHAT_BENCH_X3_WORKSPACE_ID ?? 'ws-default') + '/team-members/instances', baseURL).href);
+        const member = members.filter(item => item.state === 'active' && item.handle
+          && (item.place?.kind !== 'project' || item.place.id === (process.env.CHAT_BENCH_X3_PROJECT_ID ?? 'PROJ-001')))
+          .sort((a, b) => a.handle.localeCompare(b.handle))[0];
+        if (!member) {
+          Object.assign(scenario, unsupported('Pinned demo workspace has no active member with a handle'));
+          scenario.checks = { memberReply: unsupported(scenario.reason) };
+        } else {
+          scenario.memberHandle = member.handle;
+          scenario.memberInstanceId = member.instanceId ?? member.teamMemberId;
+          message = message.replace('@{handle}', member.handle.startsWith('@') ? member.handle : '@' + member.handle);
+        }
+      }
+      if (scenario.status !== 'not supported') {
+        before = script.fixture === 'X2' ? treeChecksum(x2Path) : null;
+        const active = await startTurn(message, scenario);
+        text = await observe(active, scenario, script);
+        if (script.followUp) {
+          const remaining = script.followUp.delaySeconds - active.elapsed();
+          if (remaining > 0) await sleep(remaining * 1000);
+          scenario.followUp ??= { requestedAtSeconds: active.elapsed(), delivery: 'after the end', reason: 'Initial turn ended before follow-up deadline' };
+          const follow = await startTurn(script.followUp.message, scenario);
+          scenario.followUp.sentAtSeconds = (Date.parse(follow.turn.sentAt) - Date.parse(active.turn.sentAt)) / 1000;
+          text = await observe(follow, scenario, {});
+          scenario.totalSeconds = (Date.parse(follow.turn.sentAt) - Date.parse(active.turn.sentAt)) / 1000 + follow.turn.endSeconds;
+        }
+        const after = script.fixture === 'X2' ? treeChecksum(x2Path) : null;
+        if (script.fixture === 'X2') scenario.fixtureChecksum = { before, after };
+        scenario.checks = script.fixture !== 'X1'
+          ? checkProjectAnswer(script, scenario, text, before, after)
+          : script.stopAfterSeconds
+          ? { stopped: scenario.turns[0].status === 'stopped', quiet: scenario.turns[0].quiet ?? false }
+          : await checkAnswer(browser, script, text);
+        scenario.status = scenario.turns.some(t => t.status === 'failed') ? 'failed' : Object.values(scenario.checks).every(Boolean) ? 'passed' : 'failed';
+        if (script.stopAfterSeconds && scenario.turns[0].stopSupport?.status === 'not supported') scenario.status = 'not supported';
+      }
     } catch (error) {
       scenario.status = 'error';
       scenario.error = String(error);
+      if (script.fixture === 'X2' && before) {
+        let after = null;
+        try { after = treeChecksum(x2Path); } catch (checksumError) { scenario.checksumError = String(checksumError); }
+        scenario.fixtureChecksum = { before, after };
+        scenario.checks = { fixtureUnchanged: before === x2Checksum && after === x2Checksum };
+        if (script.id === 'CB6') scenario.fixOutcome = scenario.checks.fixtureUnchanged ? 'something else' : 'file changed';
+      }
       if (scenario.turns.at(-1)?.status === 'running') scenario.turns.at(-1).status = 'error';
       await page.screenshot({ path: join(dir, `${script.id}-error.png`) }).catch(() => {});
     }
@@ -173,7 +232,7 @@ try {
     traceName = null;
     console.log(script.id, scenario.status);
     save();
-    if (scenario.status === 'error') { process.exitCode = 1; break; }
+    if (scenario.status === 'error') process.exitCode = 1;
   }
 } catch (error) {
   run.error = String(error);

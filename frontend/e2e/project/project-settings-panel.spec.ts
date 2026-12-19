@@ -185,3 +185,70 @@ test('Owner changes the deploy class and automatic hold', async ({ page }) => {
     }
   }
 });
+
+test('Owner changes the automatic acceptance setting and daily cap', async ({ page }) => {
+  const pageErrors: string[] = [];
+  const consoleErrors: string[] = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  page.on('console', message => {
+    if (message.type() === 'error') consoleErrors.push(`${message.location().url} ${message.text()}`);
+  });
+  // The isolated fixture has no Quality Studio binding. Render the normal
+  // unavailable state without an unrelated missing-binding HTTP error.
+  await page.route('**/api/integrations/quality-studio/status**', route => route.fulfill({ json: {
+    state: 'unreachable', configured: false, owner: false, repositoryId: null,
+  } }));
+  let settings = { enabled: false, dailyCap: 10, canEdit: true };
+  let releaseSave: () => void = () => {};
+  const waitForSave = new Promise<void>(resolve => { releaseSave = resolve; });
+  await page.route(/\/api\/projects\/[^/]+\/acceptance-rail$/, async route => {
+    if (route.request().method() === 'PUT') {
+      await waitForSave;
+      settings = { ...route.request().postDataJSON(), canEdit: true };
+    }
+    await route.fulfill({ json: settings });
+  });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(`/#/projects/${slugFor(projectName)}/settings`);
+  const section = page.getByTestId('acceptance-rail-settings');
+  const save = section.getByTestId('acceptance-rail-save');
+  await expect(section.getByRole('switch')).not.toBeChecked();
+  await expect(section.getByLabel('Daily cap (UTC)')).toHaveValue('10');
+  await section.getByRole('switch').check();
+  await section.getByLabel('Daily cap (UTC)').fill('5');
+  const dir = process.env.JOB_RESULTS_DIR ?? SCREENSHOT_DIR;
+  fs.mkdirSync(dir, { recursive: true });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await setTheme(page, 'light');
+  await save.click();
+  try {
+    await expect(save).toHaveAttribute('aria-busy', 'true');
+    await expect(save).toBeDisabled();
+    await expect(section.getByRole('switch')).toBeDisabled();
+    expect(await save.evaluate(element => getComputedStyle(element, '::before').animationDuration)).toBe('0s');
+    await section.screenshot({ path: path.join(dir, 'acceptance-rail-settings-pending.png'), animations: 'disabled' });
+  } finally {
+    releaseSave();
+  }
+  await expect(section.getByRole('status')).toHaveText('Acceptance rail settings saved.');
+  await expect(save).toBeEnabled();
+  expect(settings).toEqual({ enabled: true, dailyCap: 5, canEdit: true });
+  for (const [width, height] of [[1280, 900], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      expect(await section.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+      const box = await section.boundingBox();
+      expect(box!.x + box!.width).toBeLessThanOrEqual(width + 1);
+      await section.screenshot({ path: path.join(dir, `acceptance-rail-settings-${width}-${theme}.png`), animations: 'disabled' });
+    }
+  }
+  settings = { ...settings, canEdit: false };
+  const loaded = page.waitForResponse(response => response.url().endsWith('/acceptance-rail')
+    && response.request().method() === 'GET');
+  await page.reload();
+  await loaded;
+  await expect(section).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
+  expect(consoleErrors).toEqual([]);
+});

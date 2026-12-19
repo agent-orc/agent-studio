@@ -28,6 +28,8 @@ public sealed class RunTargetClient(HttpClient http, string hostId) : IRunTarget
         "GET api/deploy/run-targets/{hostId}/desired-state",
         "POST api/deploy/run-targets/{hostId}/observed-state",
         "POST api/deploy/jobs/{project}/{jobId}/report",
+        "POST api/deploy/jobs/claim",
+        "POST api/deploy/jobs/{project}/{jobId}/renew",
         "POST api/runner/secrets/resolve",
         "POST " + HostedAppIdentityProtocol.IssuePath.TrimStart('/'),
     ];

@@ -5208,17 +5208,25 @@ The preview environment kind is per card, outside the ordered Staging and
 Production release lifecycle. A matching passed Remote Review build for the
 card's current immutable delivery SHA queues a preview job. The job carries
 that commit, the project build commands, a static or container template, and
-an address under `Preview:BaseDomain` (default `preview.internal`).
+an address under `Preview:BaseDomain` (default `preview.internal`). New
+addresses use a single DNS label derived from the card and project slugs and
+a hash of the pair, so one wildcard certificate covers the base domain.
+Existing queued addresses remain part of their stored job specification.
 `Preview:HostId` defaults to `preview-host`. The same deploy host claim, lease,
-and report queue handles preview creation, updates, and removal. The run zone
-implements `IPreviewRunZone` to build, route, check health, and capture a PNG;
-the ordinary stage and production executor does not process preview source
-commits. A preview is ready only after a healthy host report with a PNG.
+and report queue handles preview creation, updates, and removal. A run-target
+host with an explicitly configured preview base domain sends `previewOnly: true`
+in the claim request to select preview jobs and removals. The optional flag
+defaults to false for existing deploy hosts. The run zone implements
+`IPreviewRunZone` to build, route, check health, and capture a PNG. A preview is
+ready after a healthy host report with a valid PNG or a healthy report with
+`evidence: "screenshot-unavailable"` and an absent screenshot. The latter
+clears the previous screenshot if present.
 
 A project may declare a `preview` environment under
 `docs/deployments/environments/` for its host, template, and preview-only
 secret references. Preview references must be disjoint from Staging and
 Production references. Preview jobs never inherit their secret references.
+The run-target preview zone refuses every job carrying secret references.
 The deploy queue rejects a preview host used by any project's current
 Production declaration. Host claims also refuse queued preview and removal
 jobs if that host later becomes a Production host.

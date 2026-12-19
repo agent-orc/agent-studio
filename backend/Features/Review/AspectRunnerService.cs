@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using AgentStudio.Infrastructure.Persistence;
+using AgentStudio.DecisionRecords;
 using AgentStudio.Prompts;
 using AgentStudio.TaskServer.Contracts;
 
@@ -37,6 +38,7 @@ public sealed partial class AspectRunnerService
     private readonly RuntimePromptService _prompts;
     private readonly ILogger<AspectRunnerService> _logger;
     private readonly IConfiguration? _configuration;
+    private readonly StudioDecisionStore? _versions;
 
     /// <summary>
     /// CLI runner injection point. Tests substitute a deterministic stub
@@ -70,7 +72,8 @@ public sealed partial class AspectRunnerService
         PipelineExecutionLog? pipelineLog = null,
         FileGenerationIndex? fileGenerationIndex = null,
         IConfiguration? configuration = null,
-        DesignReviewDecisions? designDecisions = null)
+        DesignReviewDecisions? designDecisions = null,
+        StudioDecisionStore? versions = null)
     {
         _prompts = prompts;
         _logger = logger;
@@ -80,6 +83,7 @@ public sealed partial class AspectRunnerService
         _fileGenerationIndex = fileGenerationIndex;
         _configuration = configuration;
         DesignDecisions = designDecisions;
+        _versions = versions;
         CliRunner = DefaultRunCliAsync;
 
         // Wire production CLI invocation to the OneShot service so prompts
@@ -461,6 +465,8 @@ public sealed partial class AspectRunnerService
                 pipelineStepId);
             if (def.Id == "visual-review")
             {
+                CaptureVisualReviewVersions(inputs.Project, inputs.JobId, inputs.ReviewAttemptId ?? Guid.NewGuid().ToString("N"),
+                    inputs.RepositoryPath, "HEAD", cliBinary, model, thinkingLevel);
                 prompt += LocalVisualScreenshotEvidence.PromptSection(inputs.JobFolderPath, inputs.RepositoryPath);
                 if (inputs.ChangedPaths is not null)
                     prompt += "\n## Changed files at the reviewed result\n"

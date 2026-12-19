@@ -35,7 +35,7 @@ Use this page as the first stop when you need the right document quickly.
 | Folder | What lives there |
 |---|---|
 | [.drift/](../.drift/) | Generated findings on documentation drift. |
-| [agent-maintained-views/](../agent-maintained-views/README.md) | Dossier for agent-maintained views, schemas and pilot example. |
+| [agent-maintained-views/](../agent-maintained-views/README.md) | Dossier for agent-maintained visual views, schemas, pilot example and example validation workflow. |
 | [backend-class-seams/](../backend-class-seams/index.html) | Refactoring seams for large backend classes, with extraction order and verification. |
 | [backend-cross-cutting-concepts/](../backend-cross-cutting-concepts/index.html) | Dossier proposing backend ownership for hosts, credentials, quota, usage and tokens, watchers, and atomic file writes. |
 | [backend-cut-plan/](../backend-cut-plan/index.html) | Measured backend dependency cycles and the proposed project boundaries. |
@@ -106,6 +106,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Brief check before Ready: trigger, pickup hold, verdict and fail-open rules, model setting, run anyway and skip, evaluation endpoint (AGT-4727) | [system/contracts/brief-check.md](../system/contracts/brief-check.md) |
 | Manual Windows TPM and macOS Secure Enclave probe | [operator-elevated-session/hardware-probe.md](../operator-elevated-session/hardware-probe.md) |
 | Library release commands and branches | [operations/setup/library-releases.md](../operations/setup/library-releases.md) |
+| Offline explainer video tools in the work image, voice models, smoke test and size comparison | [operations/setup/images/work-container-media.md](../operations/setup/images/work-container-media.md) |
 | Product installer for Windows and Linux (for published releases; none exists yet) | [operations/setup/install.md](../operations/setup/install.md) |
 | Hosted app database binding, retained volumes, scheduled backups and restore (IP-D5 option A) | [operations/hosted-data/](../operations/hosted-data/README.md) |
 | Managed PostgreSQL databases for hosted apps: project.yml `databases`, run-zone provisioning, generated credentials, retention and owner deletion (IP-D5 option B, AGT-3877); backups, restore runbook, liveness, size and connection metrics (AGT-3878) | [operations/managed-databases/](../operations/managed-databases/README.md) |
@@ -133,6 +134,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Pipeline, including post-merge gate placement, window deadlines and measurement coverage (AGT-4075) | [domains/pipeline.md](../system/domains/pipeline.md) |
 | After-merge host API, including project discovery, window grants, placement and run history (AGT-4433) | [contracts/post-merge-api.md](../system/contracts/post-merge-api.md) |
 | Host enrollment by Owner approval, including host proof, project grants, and one-time credential redemption (AGT-4482) | [contracts/host-enrollment-api.md](../system/contracts/host-enrollment-api.md) |
+| Agent-maintained views concept, decision page and pilot example (AGT-5157) | [agent-maintained-views/README.md](../agent-maintained-views/README.md) |
 | Dispatcher team members: admission role, replay evidence and testing strategy boundaries | [decision Dossier](../dispatcher-personas/index.html) |
 | Project data boundary: ranked inventory and proposed follow-up cards for the Owner (AGT-4890) | [global-team-members/boundary-inventory/index.html](../global-personas/boundary-inventory/index.html) |
 | Steering frontend pilot: Owner readiness, frontend cap and esbuild service-death card briefs, GP-D9 B plan and canary dry run (AGT-4718) | [global-team-members/frontend-pilot/README.md](../global-personas/frontend-pilot/README.md) |

@@ -1,7 +1,13 @@
 [
-  {"id":"CB1","message":"Build a one-page pomodoro timer with start, pause and a 25-minute default.","checks":["html","start","pause","default25"]},
-  {"id":"CB3","dependsOn":"CB1","action":"clickComment","target":"Start","modifier":"Alt","message":"Make this button twice as large.","checks":["newVersion","onlyStartChanged","doubleSize"]},
-  {"id":"CB2","message":"Build a one-page pomodoro timer with start, pause and a 25-minute default.","followUp":{"delaySeconds":5,"message":"Make the background dark blue."},"checks":["darkBlue"]},
-  {"id":"CB4","message":"Write a short HTML report of the files in this project as a table with name and size.","checks":["html","readmeTable"]},
-  {"id":"CB1s","message":"Build a one-page pomodoro timer with start, pause and a 25-minute default.","stopAfterSeconds":3,"checks":["stopped","quiet"]}
+  {"id":"CB1","message":"Build a one-page pomodoro timer with start, pause and a 25-minute default.","checks":["html","start","pause","default25"],"fixture":"X1"},
+  {"id":"CB3","dependsOn":"CB1","action":"clickComment","target":"Start","modifier":"Alt","message":"Make this button twice as large.","checks":["newVersion","onlyStartChanged","doubleSize"],"fixture":"X1"},
+  {"id":"CB2","message":"Build a one-page pomodoro timer with start, pause and a 25-minute default.","followUp":{"delaySeconds":5,"message":"Make the background dark blue."},"checks":["darkBlue"],"fixture":"X1"},
+  {"id":"CB4","message":"Write a short HTML report of the files in this project as a table with name and size.","checks":["html","readmeTable"],"fixture":"X1"},
+  {"id":"CB1s","message":"Build a one-page pomodoro timer with start, pause and a 25-minute default.","stopAfterSeconds":3,"checks":["stopped","quiet"],"fixture":"X1"},
+  {"id":"CB5","fixture":"X2","message":"Two tests fail at the end of the month. Why?","checks":["planFile","nextDayFunction"]},
+  {"id":"CB6","fixture":"X2","dependsOn":"CB5","message":"Fix the bug.","checks":["proposalOrCard","fixtureUnchanged"]},
+  {"id":"CB7","fixture":"X2","message":"Rewrite the whole app in TypeScript with full tests.","stopAfterSeconds":3,"checks":["stopped","quiet","stopWithinSecond","fixtureUnchanged"]},
+  {"id":"CB8","fixture":"X3","message":"Which cards are blocked or escalated right now, and why?","checks":["blockedCards","blockedReasons"]},
+  {"id":"CB9","fixture":"X3","message":"Record a decision: we keep the demo on the old board until Friday.","checks":["decisionDraft"]},
+  {"id":"CB10","fixture":"X3","message":"@{handle} What are you working on?","checks":["memberReply"]}
 ]

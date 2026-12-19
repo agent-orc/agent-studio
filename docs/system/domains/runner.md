@@ -1380,6 +1380,20 @@ if the declaration changed since approval. The legacy `deploy-loop` never claims
 edge job. Studio writes a project's deploy state and the host's domain claims
 only when they changed.
 
+When the run-target service has `Preview__BaseDomain` set, it also polls
+`POST /api/deploy/jobs/claim` with `previewOnly: true` after reconciling apps,
+renews preview leases through the normal deploy queue and uses the same report
+route. All edge changes run in the daemon's serialized cycle. Preview state
+is stored alongside app state, with each card's checkout, compose file and
+capture under `<RUN_TARGET_STATE_DIR>/previews/<preview-key>/`. The reconciler
+includes preview routes when rendering Caddy and reattaches preview app networks
+when the edge restarts. Preview containers use Docker restart supervision
+through their bounded lifetime, including after a Docker daemon restart. The
+host persists cleanup intent before deployment,
+retries unfinished teardown after restart and confirms removal only after
+Docker and file cleanup succeed. See [preview setup](../../operations/setup/networked-deploy.md#enable-card-previews-on-a-run-target-host)
+for build, browser, DNS and TLS configuration.
+
 For a deployment with `runtimeIdentity: true`, desired state includes the
 flag and an empty `secretRefs` list. On startup and after half the token
 lifetime, the host calls `POST /api/runner/workload-identity/app` and opens
