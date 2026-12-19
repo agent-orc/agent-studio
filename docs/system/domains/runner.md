@@ -1378,7 +1378,11 @@ and secret references. Desired state uses the open job's snapshot, then the
 last healthy job's snapshot. A rollback restores that earlier snapshot even
 if the declaration changed since approval. The legacy `deploy-loop` never claims an
 edge job. Studio writes a project's deploy state and the host's domain claims
-only when they changed.
+only when they changed. A healthy deploy report can include `deployedHostnames`,
+the domains the run host confirmed it routed to this revision after publishing
+the edge configuration. Studio keeps only the intersection with the domains
+offered under that job lease. Hosts that omit the field authorize no hostnames.
+The deploy run retains the confirmed list for [external release checks](../../operations/deploy-records.md#run-external-release-checks).
 
 For a deployment with `runtimeIdentity: true`, desired state includes the
 flag and an empty `secretRefs` list. On startup and after half the token

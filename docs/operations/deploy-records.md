@@ -100,3 +100,47 @@ Studio records finished deploy runs and assigns their responsible member or
 reporting principal. A later snapshot with the same ID updates that record.
 The history page also returns missingRecordVersion when the running Studio
 version has no closed record after 30 minutes.
+
+## Run external release checks
+
+For an edge-hosted project deployment, the run-target host reports the DNS
+hostnames it published after a successful deployment. Studio intersects the
+report with the domains it offered under the job's lease, after suffix and
+ownership checks. `GET /api/projects/{projectName}/deploy/deployments/{deploymentId}`
+returns `deployedHostnames` and `releaseChecks`. Older deploy runs without
+confirmed hostnames have empty lists and cannot authorize external checks.
+
+A project run operator can POST to
+`/api/projects/{projectName}/deploy/deployments/{deploymentId}/checks/load-test`
+with `{"hostname":"version.agent-orchestrator.dev"}`. The project-scoped
+`deploy.check` operation is routine T1 with free confirmation. Operator sessions
+need a standing grant for that operation. The hostname must be a
+bare DNS name in that successful run's `deployedHostnames` (case-insensitive).
+An unknown deployment returns 404, a foreign hostname returns 403, and malformed
+input returns 400. Optional integer `virtualUsers`, `requestsPerSecond` and
+`durationSeconds` default to 25, 50 and 180. Each must be positive and no greater
+than its default. Any larger value is refused before contacting the gate host.
+
+The configured remote gate host runs the digest-pinned k6 image in a container.
+It sends ordinary HTTPS GET requests to `/` with redirects disabled, a fixed
+arrival rate, a request rate limit, at most the selected number of virtual
+users and zero graceful-stop time. The check passes when p95 is below 800 ms
+and failed requests are below 1%. The result records the actual limits, p95 in
+milliseconds, error rate as a fraction, request count and dropped iterations.
+
+POST the same hostname body to
+`/api/projects/{projectName}/deploy/deployments/{deploymentId}/checks/security-scan`
+for the digest-pinned OWASP ZAP passive baseline. It observes one ordinary HTTPS
+request to `/` and waits for passive scanning to finish. Redirects, spiders,
+active scans and browser execution are disabled. The result records finding
+names and counts by high, medium, low and informational severity. Any high
+finding fails the check. Load limits are accepted only on `load-test`.
+
+Allow up to eight minutes for the synchronous request. Both POSTs wait for the
+bounded gate-host operation and return the stored result with `kind`, `hostname`, `status` (`passed`, `failed` or `error`), start and finish
+times, pinned `image` digest and either `loadTest` or `securityScan` evidence. A
+tool or transport failure stores `error` with a diagnostic message. A concurrent
+check returns 409. Repeating a check replaces the last result for that kind and
+hostname on the run. The deploy outcome remains the recorded deploy outcome.
+The deploy run details display the check results and evidence. Benchmark gates
+can call each check independently and use its returned status.

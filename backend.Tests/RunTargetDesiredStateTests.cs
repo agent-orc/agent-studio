@@ -90,7 +90,9 @@ public sealed class RunTargetDesiredStateTests : IDisposable
         Assert.Equal(["DATABASE_URL"], first.SecretRefs);
         Assert.Equal(["stage.example.com"], first.Domains);
         Assert.Null(service.Claim("run-host"));
-        Assert.True(service.Report("demo", first.JobId!, new(first.LeaseToken!, true, "health-ok")));
+        Assert.True(service.Report("demo", first.JobId!, new(first.LeaseToken!, true, "health-ok",
+            DeployedHostnames: ["stage.example.com", "foreign.example.com"])));
+        Assert.Equal(["stage.example.com"], service.Read("demo")!.Jobs.Single(job => job.Id == first.JobId).DeployedHostnames);
 
         var settled = Assert.Single(service.DesiredState("run-host").Environments);
         Assert.Equal((_first, (string?)null), (settled.Artifact, settled.JobId));

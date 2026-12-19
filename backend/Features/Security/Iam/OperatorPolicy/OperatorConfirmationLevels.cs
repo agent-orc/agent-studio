@@ -82,6 +82,7 @@ public static class OperatorConfirmationLevels
         [OperatorOperationIds.GateRerun] = Free,
         [OperatorOperationIds.StageDeploy] = Free,
         [OperatorOperationIds.DeployRecord] = Free,
+        [OperatorOperationIds.DeployCheck] = Free,
 
         [OperatorOperationIds.CardAcceptOverride] = Click,
         [OperatorOperationIds.CardArchiveOverride] = Click,

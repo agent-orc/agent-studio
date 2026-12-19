@@ -55,6 +55,8 @@ public sealed record DeploymentRecord
     public List<DeploymentStepRecord> Steps { get; init; } = [];
     public IReadOnlyList<string> SshStepNames { get; init; } = [];
     public IReadOnlyList<DeployStepResult> StepResults { get; init; } = [];
+    public IReadOnlyList<string> DeployedHostnames { get; init; } = [];
+    public IReadOnlyList<ReleaseCheckResult> ReleaseChecks { get; init; } = [];
 }
 
 public sealed record DeployJobAdmission(string RunId, string Trigger, string DeployClass, bool AutomaticApproval,

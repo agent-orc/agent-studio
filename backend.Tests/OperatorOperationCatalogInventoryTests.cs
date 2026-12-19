@@ -70,6 +70,7 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
         { OperatorOperationIds.GateRerun, OperatorTier.T1 },
         { OperatorOperationIds.StageDeploy, OperatorTier.T1 },
         { OperatorOperationIds.DeployRecord, OperatorTier.T1 },
+        { OperatorOperationIds.DeployCheck, OperatorTier.T1 },
         { OperatorOperationIds.ProductionPromote, OperatorTier.T1 },
         { "project.testing.set", OperatorTier.T2 },
         { OperatorOperationIds.RunnerCapacityTrial, OperatorTier.T2 },

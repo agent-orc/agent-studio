@@ -124,6 +124,10 @@ public static class DeployEndpoints
             deploy.DeploymentById(projectName, deploymentId) is { } value
                 ? Results.Ok(value) : Results.NotFound(new { error = $"Unknown deployment '{deploymentId}'." }));
 
+        project.MapPost("/deployments/{deploymentId}/checks/{kind}", async (string projectName, string deploymentId,
+            string kind, ReleaseCheckRequest request, ReleaseCheckService checks, CancellationToken ct) =>
+            Respond(await checks.RunAsync(projectName, deploymentId, kind, request, ct)));
+
         project.MapGet("/deployments/{deploymentId}/log", (string projectName, string deploymentId, string? step,
             DeployService deploy) =>
             deploy.Log(projectName, deploymentId, step) is { } value

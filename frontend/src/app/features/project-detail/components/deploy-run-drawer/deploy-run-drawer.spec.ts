@@ -52,6 +52,65 @@ describe('DeployRunDrawerComponent', () => {
     expect(host().textContent).toContain('1 min 0 s');
   });
 
+  it('renders both release check results with their evidence', async () => {
+    const hostname = 'version.example.com';
+    const common = { hostname, image: 'pinned-image@sha256:' + 'a'.repeat(64),
+      startedAtUtc: '2026-10-19T10:00:00Z', finishedAtUtc: '2026-10-19T10:03:00Z' };
+    await render({ ...run('run-a-production'), deployedHostnames: [hostname], releaseChecks: [
+      { ...common, kind: 'load-test', status: 'passed', loadTest: {
+        limits: { virtualUsers: 25, requestsPerSecond: 50, durationSeconds: 180 },
+        p95Milliseconds: 320, errorRate: 0.002, requests: 9000, droppedIterations: 0,
+      } },
+      { ...common, kind: 'security-scan', status: 'failed', securityScan: {
+        high: 1, medium: 0, low: 0, informational: 0, findings: [{ severity: 'high', name: 'High finding' }],
+      } },
+    ] });
+    expect(text('deploy-check-load-test')).toContain('320 ms');
+    expect(text('deploy-check-load-test')).toContain('0.2%');
+    expect(text('deploy-check-security-scan')).toContain('Failed');
+    expect(text('deploy-check-security-scan')).toContain('High finding');
+  });
+
+  it('groups repeated scan findings and preserves rows and image disclosure across refreshed evidence', async () => {
+    const hostname = 'version.example.com';
+    const image = 'zaproxy/zap-stable@sha256:' + 'b'.repeat(64);
+    const findings = [
+      { severity: 'high', name: 'High finding' },
+      { severity: 'medium', name: 'Medium finding' },
+      { severity: 'high', name: 'High finding' },
+    ];
+    const value: DeployRun = { ...run('run-a-production'), deployedHostnames: [hostname], releaseChecks: [{
+      hostname, image, startedAtUtc: '2026-10-19T10:00:00Z', finishedAtUtc: '2026-10-19T10:03:00Z',
+      kind: 'security-scan', status: 'failed', securityScan: { high: 2, medium: 1, low: 0, informational: 0, findings },
+    }] };
+    await render(value);
+    const rows = () => Array.from(byTestId('deploy-check-findings')!.querySelectorAll('li'));
+    const [high, medium] = rows();
+    expect(rows()).toHaveLength(2);
+    expect(high.textContent).toContain('(2)');
+    expect(byTestId('deploy-check-image')).toBeNull();
+    const toggle = byTestId('deploy-check-image-toggle')!;
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    toggle.click();
+    await fixture.whenStable();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(text('deploy-check-image')).toBe(image);
+
+    const check = value.releaseChecks![0];
+    await render({ ...value, releaseChecks: [{ ...check, securityScan: {
+      ...check.securityScan!, findings: [findings[1], findings[0], findings[2]].map(finding => ({ ...finding })),
+    } }] });
+    expect(rows()).toEqual([medium, high]);
+    expect(rows()[0]).toBe(medium);
+    expect(rows()[1]).toBe(high);
+    expect(byTestId('deploy-check-image-toggle')).toBe(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(text('deploy-check-image')).toBe(image);
+    toggle.click();
+    await fixture.whenStable();
+    expect(byTestId('deploy-check-image')).toBeNull();
+  });
+
   it('renders each step with its state and its log lines underneath', async () => {
     await render(run('run-b-stage'));
 

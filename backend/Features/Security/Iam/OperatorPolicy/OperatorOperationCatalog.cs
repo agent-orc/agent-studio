@@ -92,6 +92,7 @@ public static class OperatorOperationIds
     public const string HostCertificateRevoke = "host.certificate.revoke";
     public const string GateRerun = "gate.rerun";
     public const string DeployRecord = "deploy.record";
+    public const string DeployCheck = "deploy.check";
     public const string StageDeploy = "stage.deploy";
     public const string ProductionPromote = "production.promote";
     public const string RunnerCapacityTrial = "runner-capacity-trial";
@@ -286,6 +287,7 @@ public static class OperatorOperationCatalog
             "Revoke a host certificate"),
         new(OperatorOperationIds.GateRerun, OperatorTier.T1, OperatorScopeKinds.Project, "Re-run a gate"),
         new(OperatorOperationIds.DeployRecord, OperatorTier.T1, OperatorScopeKinds.Project, "Record deploy"),
+        new(OperatorOperationIds.DeployCheck, OperatorTier.T1, OperatorScopeKinds.Project, "Run a bounded release check"),
         new(OperatorOperationIds.StageDeploy, OperatorTier.T1, OperatorScopeKinds.Environment,
             "Deploy a gate-verified commit to stage"),
         new(OperatorOperationIds.ProductionPromote, OperatorTier.T1, OperatorScopeKinds.Environment,
@@ -409,6 +411,7 @@ public static class OperatorOperationCatalog
         new("POST", "/api/tasks/{}/pipeline/steps/{}/run", OperatorOperationIds.GateRerun),
         new("POST", "/api/projects/{}/develop-check/fresh-run", OperatorOperationIds.GateRerun),
         new("POST", "/api/projects/{}/deploy/records", OperatorOperationIds.DeployRecord),
+        new("POST", "/api/projects/{}/deploy/deployments/{}/checks/{}", OperatorOperationIds.DeployCheck),
         new("POST", "/api/projects/{}/environments/releases", OperatorOperationIds.StageDeploy,
             OperatorRouteRefinement.GateEvidence),
         new("POST", "/api/projects/{}/environments/promotions/approve", OperatorOperationIds.ProductionPromote,

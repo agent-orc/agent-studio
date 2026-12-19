@@ -1,7 +1,8 @@
-import { DatePipe } from '@angular/common';
+import { DatePipe, DecimalPipe, PercentPipe, TitleCasePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterNextRender, computed, effect, inject, input, output, signal } from '@angular/core';
 import { ModalStackService } from '@studio/ui/services/modal-stack.service';
 import { SidesheetComponent } from '@studio/ui/components/sidesheet/sidesheet.component';
+import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 import {
   RUN_STATE_LABEL,
   STEP_STATE_LABEL,
@@ -37,7 +38,8 @@ const ACTION_LABEL: Record<DeployRunAction, string> = {
 @Component({
   selector: 'app-deploy-run-drawer',
   standalone: true,
-  imports: [PrincipalNamePipe, DatePipe, SidesheetComponent, StatusIndicatorComponent, RollbackOfferComponent, DeploySecretGapsComponent],
+  imports: [PrincipalNamePipe, DatePipe, DecimalPipe, PercentPipe, TitleCasePipe, SidesheetComponent, StatusIndicatorComponent,
+    DisclosureMarkerComponent, RollbackOfferComponent, DeploySecretGapsComponent],
   templateUrl: './deploy-run-drawer.html',
   styleUrl: './deploy-run-drawer.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -83,6 +85,32 @@ export class DeployRunDrawerComponent {
     return groupStepLog(this.run().steps, log.status === 'ready' ? log.value : []);
   });
 
+  protected readonly releaseChecks = computed(() => (this.run().releaseChecks ?? []).map(check => {
+    const findings = new Map<string, { id: string; severity: string; name: string; count: number }>();
+    for (const finding of check.securityScan?.findings ?? []) {
+      const id = JSON.stringify([finding.severity, finding.name]);
+      const existing = findings.get(id);
+      if (existing) existing.count++;
+      else findings.set(id, { ...finding, id, count: 1 });
+    }
+    return {
+      ...check,
+      id: `${check.kind}:${check.hostname}`,
+      imageName: check.image.split('@')[0],
+      findings: [...findings.values()],
+    };
+  }));
+  protected readonly expandedImages = signal<ReadonlySet<string>>(new Set());
+
+  protected toggleImage(id: string): void {
+    this.expandedImages.update(current => {
+      const expanded = new Set(current);
+      if (expanded.has(id)) expanded.delete(id);
+      else expanded.add(id);
+      return expanded;
+    });
+  }
+
   protected readonly stateLabel = RUN_STATE_LABEL;
   protected readonly runTone = runStateTone;
   protected readonly stepLabel = STEP_STATE_LABEL;
@@ -91,7 +119,11 @@ export class DeployRunDrawerComponent {
   constructor() {
     effect(() => {
       const id = this.run().id;
-      if (id !== this.lastRunId) { this.lastRunId = id; this.skipReason.set(''); }
+      if (id !== this.lastRunId) {
+        this.lastRunId = id;
+        this.skipReason.set('');
+        this.expandedImages.set(new Set());
+      }
     });
     // Escape goes through the shared modal stack, so the drawer closes before any surface below it.
     inject(ModalStackService).pushUntilDestroyed('deploy-run-drawer', () => this.closeRequest.emit(), inject(DestroyRef));

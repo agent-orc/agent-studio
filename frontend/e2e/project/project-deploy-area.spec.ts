@@ -57,6 +57,7 @@ interface DeployMocks {
   deployments: Answer;
   pipelineDefinition: Answer;
   health?: Answer;
+  shellUsageAvailable?: boolean;
   /** POST approve, reject, or cancel; records each call. */
   act?: (action: string, deploymentId: string, body?: unknown, csrf?: string) => Answer;
   /** POST the lifecycle rollback route of an environment (F13). */
@@ -106,7 +107,11 @@ async function mockApp(page: Page, deploy: DeployMocks, missingCheckout = false)
   await page.route('**/api/environment', route => route.fulfill(json({ isDev: false, devTools: {} })));
   await page.route('**/api/v1/studio/runner/status**', route => route.fulfill(json({ projects: {} })));
   await page.route(/\/workbenches(\?|$)/, route => route.fulfill(json({ items: [] })));
-  await page.route('**/api/usage/cockpit**', route => route.fulfill(json({}, 503)));
+  await page.route('**/api/usage/cockpit**', route => route.fulfill(deploy.shellUsageAvailable ? json({
+    snapshotVersion: 1, workspaceId: 'ws', timeZone: 'UTC', weekStart: 1,
+    generatedAt: new Date(DEPLOY_FIXTURE_NOW).toISOString(), calendar: {}, clis: [], cost: null,
+    runs: [], slots: [], sources: {},
+  }) : json({}, 503)));
   await page.route('**/api/cli/quota**', route => route.fulfill(json({ ttlSeconds: 600, snapshots: [] })));
   await page.route('**/api/cli/usage**', route => route.fulfill(json({ sessions: [] })));
   await page.route(url => url.pathname === '/api/v1/operations/structure', route => route.fulfill(json({ nodes: [], links: [] })));
@@ -127,7 +132,9 @@ async function mockApp(page: Page, deploy: DeployMocks, missingCheckout = false)
     status: 'ok', intervalMs: 1000, maxDelayMs: 0, alarmThresholdMs: 1000, alarmWindowMinutes: 5, recent: [],
   })));
   await page.route('**/api/security/posture', route => route.fulfill(json({ error: 'permission-denied' }, 403)));
-  await page.route('**/api/workspaces/*/quota/admission', route => route.fulfill(json({ error: 'unavailable' }, 503)));
+  if (!deploy.shellUsageAvailable) {
+    await page.route('**/api/workspaces/*/quota/admission', route => route.fulfill(json({ error: 'unavailable' }, 503)));
+  }
   const project = {
     sourceType: 'local-folder', id: 'PROJ-WEB', displayName: PROJECT, shortCode: 'WEB', workspaceId: 'ws',
     color: null, cliDefault: null, modelDefault: null, sortOrder: 0, storageLocation: STORAGE,
@@ -1286,6 +1293,65 @@ test.describe('Project Deploy area (mocked)', () => {
     await expect(drawer).toContainText('Deploy to Production');
     await expect(drawer.getByTestId('deploy-run-approve')).toBeVisible();
     await capture(page, 'deploy-status-run-outside-page-1280-light');
+  });
+
+  test('release checks show the load evidence and passive scan findings on a deploy run', async ({ page }) => {
+    const pageErrors: string[] = [];
+    const consoleErrors: string[] = [];
+    page.on('pageerror', error => pageErrors.push(error.message));
+    page.on('console', message => { if (message.type() === 'error') consoleErrors.push(`${message.location().url}: ${message.text()}`); });
+    const hostname = 'version.agent-orchestrator.dev';
+    const common = { hostname, startedAtUtc: '2026-10-19T10:00:00Z', finishedAtUtc: '2026-10-19T10:03:00Z' };
+    const deployments = deployDeploymentsFixture().map(item => item.id === 'run-a-production' ? {
+      ...item, deployedHostnames: [hostname], releaseChecks: [
+        { ...common, kind: 'load-test', status: 'passed', image: 'grafana/k6@sha256:' + 'a'.repeat(64),
+          loadTest: { limits: { virtualUsers: 25, requestsPerSecond: 50, durationSeconds: 180 },
+            p95Milliseconds: 320, errorRate: 0.002, requests: 9000, droppedIterations: 0 } },
+        { ...common, kind: 'security-scan', status: 'failed', image: 'zaproxy/zap-stable@sha256:' + 'b'.repeat(64),
+          securityScan: { high: 2, medium: 1, low: 0, informational: 0,
+            findings: [{ severity: 'high', name: 'Example high finding' },
+              { severity: 'medium', name: 'Missing security header' }, { severity: 'high', name: 'Example high finding' }] } },
+      ],
+    } : item);
+    await openDeploy(page, fullMocks({ deployments, shellUsageAvailable: true }));
+    await page.getByTestId('deploy-tab-history').click();
+    await page.getByTestId('deploy-run-open-run-a-production').click();
+    const drawer = page.getByTestId('deploy-run-drawer');
+    const load = drawer.getByTestId('deploy-check-load-test');
+    const scan = drawer.getByTestId('deploy-check-security-scan');
+    await expect(load).toContainText('Passed');
+    await expect(load).toContainText('320 ms');
+    await expect(load).toContainText('0.2%');
+    await expect(scan).toContainText('Failed');
+    await expect(scan.getByTestId('deploy-check-findings')).toContainText('Example high finding (2)');
+    await expect(scan.getByTestId('deploy-check-findings').getByRole('listitem')).toHaveCount(2);
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        await load.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: path.join(results, `release-reviewed-load-${width}-${theme}--mocked.png`) });
+        await scan.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: path.join(results, `release-reviewed-security-${width}-${theme}--mocked.png`) });
+        for (const check of [load, scan]) {
+          const toggle = check.getByTestId('deploy-check-image-toggle');
+          await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+          await expect(check.getByTestId('deploy-check-image')).toHaveCount(0);
+          await toggle.click();
+          await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+          await expect(check.getByTestId('deploy-check-image')).toContainText('@sha256:');
+          expect(await check.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+          if (check === scan) {
+            await check.scrollIntoViewIfNeeded();
+            await page.screenshot({ path: path.join(results, `release-reviewed-evidence-${width}-${theme}--mocked.png`) });
+          }
+          await toggle.click();
+          await expect(check.getByTestId('deploy-check-image')).toHaveCount(0);
+        }
+      }
+    }
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
   });
 
   test('history filters AGT-3201 runs; the drawer shows steps with their log and acts on a waiting approval', async ({ page }) => {

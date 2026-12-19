@@ -42,6 +42,7 @@ public sealed class RunTargetProtocolContractTests : IDisposable
         Assert.Equal("lease-7", report.GetProperty("leaseToken").GetString());
         Assert.True(report.GetProperty("healthy").GetBoolean());
         Assert.Equal("health-ok", report.GetProperty("evidence").GetString());
+        Assert.NotEmpty(report.GetProperty("deployedHostnames").EnumerateArray());
         var observed = JsonDocument.Parse(handler.Requests[2].Body).RootElement.GetProperty("environments")[0];
         Assert.Equal("running", observed.GetProperty("state").GetString());
         Assert.Equal(Artifact, observed.GetProperty("runningArtifact").GetString());

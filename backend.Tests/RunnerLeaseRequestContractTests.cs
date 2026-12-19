@@ -118,12 +118,13 @@ public sealed class RunnerLeaseRequestContractTests
         using var http = new HttpClient(transport) { BaseAddress = new Uri("https://studio.example.test/") };
         var client = new Runner::AgentRunner.RunTargets.RunTargetClient(http, "host-1");
 
-        Assert.True(await client.ReportJobAsync(new("example", "job-1", "lease-1", true, "health-ok"), default));
+        Assert.True(await client.ReportJobAsync(new("example", "job-1", "lease-1", true, "health-ok", ["version.example.com"]), default));
         var report = transport.Body.Deserialize<AgentStudio.Projects.DeployReportRequest>(StrictWireJson);
         Assert.Equal("lease-1", report?.LeaseToken);
         Assert.Equal("health-ok", report?.Evidence);
         Assert.True(report?.Healthy);
-        AssertPropertyNames(transport.Body, "leaseToken healthy evidence");
+        Assert.Equal(["version.example.com"], report?.DeployedHostnames);
+        AssertPropertyNames(transport.Body, "leaseToken healthy evidence deployedHostnames");
 
         Assert.Null(await client.ReadAsync("example", "prod", "secret://example/db", default));
         var credential = transport.Body.Deserialize<AgentStudio.Secrets.ResolveSecretRequest>(StrictWireJson);

@@ -65,6 +65,60 @@
         }
       </div>
     }
+    @if (run().deployedHostnames?.length) {
+      <h3>Release checks</h3>
+      <dl class="run-drawer__facts">
+        <dt>Deployed hosts</dt><dd>{{ run().deployedHostnames?.join(', ') }}</dd>
+      </dl>
+      @if (!run().releaseChecks?.length) {
+        <p class="run-drawer__muted">Run a load test or security scan through the release-check API to record evidence.</p>
+      }
+    }
+    @for (check of releaseChecks(); track check.id) {
+      <section class="run-drawer__check" [attr.data-testid]="'deploy-check-' + check.kind">
+        <div class="run-drawer__check-heading">
+          <h3>{{ check.kind === 'load-test' ? 'Load test' : 'Security scan' }}</h3>
+          <app-status-indicator [tone]="check.status === 'passed' ? 'success' : 'danger'"
+                                [label]="check.status === 'passed' ? 'Passed' : check.status === 'failed' ? 'Failed' : 'Check error'" />
+        </div>
+        <dl class="run-drawer__facts">
+          <dt>Hostname</dt><dd>{{ check.hostname }}</dd>
+          <dt>Finished</dt><dd>{{ check.finishedAtUtc | date:'medium' }}</dd>
+          @if (check.loadTest; as load) {
+            <dt>Limits</dt><dd class="run-drawer__numeric">{{ load.limits.virtualUsers }} users · {{ load.limits.requestsPerSecond }} req/s · {{ load.limits.durationSeconds }} s</dd>
+            <dt>p95 latency</dt><dd class="run-drawer__numeric">{{ load.p95Milliseconds | number:'1.0-2' }} ms</dd>
+            <dt>Error rate</dt><dd class="run-drawer__numeric">{{ load.errorRate | percent:'1.0-2' }}</dd>
+            <dt>Requests</dt><dd class="run-drawer__numeric">{{ load.requests | number }}</dd>
+            <dt>Dropped iterations</dt><dd class="run-drawer__numeric">{{ load.droppedIterations | number }}</dd>
+          }
+          @if (check.securityScan; as scan) {
+            <dt>High</dt><dd class="run-drawer__numeric">{{ scan.high }}</dd>
+            <dt>Medium</dt><dd class="run-drawer__numeric">{{ scan.medium }}</dd>
+            <dt>Low</dt><dd class="run-drawer__numeric">{{ scan.low }}</dd>
+            <dt>Informational</dt><dd class="run-drawer__numeric">{{ scan.informational }}</dd>
+          }
+        </dl>
+        @if (check.error) { <p class="run-drawer__muted">{{ check.error }}</p> }
+        @if (check.findings.length) {
+          <ul class="run-drawer__log" data-testid="deploy-check-findings">
+            @for (finding of check.findings; track finding.id) {
+              <li>{{ finding.severity | titlecase }} · {{ finding.name }}
+                @if (finding.count > 1) { <span class="run-drawer__numeric">({{ finding.count | number }})</span> }
+              </li>
+            }
+          </ul>
+        }
+        <button type="button" class="run-drawer__image-toggle" data-testid="deploy-check-image-toggle"
+                [attr.aria-expanded]="expandedImages().has(check.id)"
+                [attr.aria-controls]="'deploy-check-image-' + check.id" (click)="toggleImage(check.id)">
+          <app-disclosure-marker [open]="expandedImages().has(check.id)" />
+          <span>Image · {{ check.imageName }}</span>
+        </button>
+        @if (expandedImages().has(check.id)) {
+          <code class="run-drawer__image" [id]="'deploy-check-image-' + check.id" data-testid="deploy-check-image">{{ check.image }}</code>
+        }
+      </section>
+    }
     <h3 id="deploy-run-steps-title">Steps and log</h3>
     @switch (log().status) {
       @case ('loading') { <p class="run-drawer__muted" data-testid="deploy-run-log-loading">Loading the step log…</p> }

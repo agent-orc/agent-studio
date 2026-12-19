@@ -122,6 +122,8 @@ public sealed record Deployment(
     public bool AutomaticApproval { get; init; }
     public DateTime? ApprovedAtUtc { get; init; }
     public DeployApprovalDetails? ApprovalRequest { get; init; }
+    public IReadOnlyList<string> DeployedHostnames { get; init; } = [];
+    public IReadOnlyList<ReleaseCheckResult> ReleaseChecks { get; init; } = [];
 }
 
 public sealed record EnvironmentStatus(

@@ -720,6 +720,23 @@ public sealed class DeployService
         }
     }
 
+    internal DeployOutcome<ReleaseCheckResult> StoreReleaseCheck(string project, string deploymentId, ReleaseCheckResult result)
+    {
+        lock (_gate)
+        {
+            var runs = _store.ReadDeployments(project).ToArray();
+            var index = Array.FindIndex(runs, run => run.Id == deploymentId);
+            if (index < 0) return DeployOutcome<ReleaseCheckResult>.NotFound("Unknown deployment.");
+            var run = runs[index];
+            if (!ReleaseCheckPolicy.OwnsHostname(run.State, run.DeployedHostnames, result.Hostname))
+                return DeployOutcome<ReleaseCheckResult>.Conflict("The deployment no longer authorizes this hostname.");
+            runs[index] = run with { ReleaseChecks = [.. run.ReleaseChecks.Where(check =>
+                check.Kind != result.Kind || check.Hostname != result.Hostname), result] };
+            _store.SaveDeployments(project, runs);
+            return DeployOutcome<ReleaseCheckResult>.Ok(result);
+        }
+    }
+
     public DeploymentLogResponse? Log(string project, string deploymentId, string? step)
     {
         lock (_gate)
@@ -2326,5 +2343,6 @@ public sealed class DeployService
             Tenant = run.Tenant, ResponsibleMemberId = run.ResponsibleMemberId, ResponsibleMemberName = run.ResponsibleMemberName,
             DeployClass = run.DeployClass, ApprovedAtUtc = run.ApprovedAtUtc,
             AutomaticApproval = run.AutomaticApproval, ApprovalRequest = run.ApprovalRequest,
+            DeployedHostnames = run.DeployedHostnames, ReleaseChecks = run.ReleaseChecks,
         };
 }

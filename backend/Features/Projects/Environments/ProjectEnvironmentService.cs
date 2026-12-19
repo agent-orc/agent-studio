@@ -80,6 +80,8 @@ public sealed record DeployJob(string Id, string Project, string EnvironmentId, 
     IReadOnlyList<MissingSecretReference>? MissingSecretRefs = null,
     string? EnvironmentKind = null)
 {
+    public IReadOnlyList<string> OfferedHostnames { get; init; } = [];
+    public IReadOnlyList<string> DeployedHostnames { get; init; } = [];
     public DeployJobAdmission? Admission { get; init; }
     public string? RunbookName { get; init; }
     public string? RunbookRunId { get; init; }
@@ -199,7 +201,7 @@ public sealed record ProjectEnvironmentsResponse(string Project, IReadOnlyList<P
 
 public sealed record DeployReportRequest(string LeaseToken, bool Healthy, string? Evidence,
     IReadOnlyList<DeployStepResult>? Steps = null, string? ScreenshotBase64 = null,
-    IReadOnlyList<RunbookStepResult>? RunbookResults = null);
+    IReadOnlyList<RunbookStepResult>? RunbookResults = null, IReadOnlyList<string>? DeployedHostnames = null);
 public sealed record DeployStepLogRequest(string LeaseToken, string Step, string Message);
 public sealed record DeployLeaseRequest(string LeaseToken);
 public sealed record DeployClaimRequest(string HostId, string? JobId = null,
@@ -1680,6 +1682,8 @@ public sealed partial class ProjectEnvironmentService
             {
                 Status = success ? "healthy" : "failed", LeaseToken = null, FinishedAt = now, Evidence = evidence,
                 ReservedSlot = false, StepResults = reportedSteps, ScreenshotUrl = screenshotUrl, RunbookResults = results,
+                DeployedHostnames = success
+                    ? job.OfferedHostnames.Intersect(report.DeployedHostnames ?? [], StringComparer.Ordinal).ToArray() : [],
             };
             if (job.RunbookName is not null)
             {

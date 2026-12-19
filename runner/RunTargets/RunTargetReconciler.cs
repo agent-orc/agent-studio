@@ -160,7 +160,19 @@ public sealed class RunTargetReconciler(
                 }
                 if (edgeReady && app.Current is not null) await SuperviseAsync(key, app, state, ct);
             }
-            if (edgeReady) await PublishRoutesAsync(state, ct);
+            if (edgeReady && await PublishRoutesAsync(state, ct))
+            {
+                for (var index = 0; index < reports.Count; index++)
+                {
+                    var report = reports[index];
+                    if (!report.Healthy) continue;
+                    var spec = specs.Single(item => item.Value.Project == report.Project && item.Value.JobId == report.JobId);
+                    var app = state.Apps[spec.Key];
+                    if (app.Current?.Artifact != spec.Value.Artifact || app.Status != "running") continue;
+                    reports[index] = report with { DeployedHostnames = spec.Value.Domains
+                        .Where(domain => state.DomainOwners.GetValueOrDefault(domain) == spec.Key).ToArray() };
+                }
+            }
             store.Save(state);
         }
 

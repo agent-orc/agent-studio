@@ -183,6 +183,12 @@ public sealed partial class ProjectEnvironmentService
                 var claimed = RunTargetDesiredStatePolicy.ApplyClaims(restricted, claims);
                 environments.Add(claimed with { RefusedDomains = restricted.RefusedDomains!
                     .Concat(claimed.RefusedDomains ?? []).ToArray() });
+                if (claimed.JobId is { } jobId)
+                {
+                    var index = item.Read.State.Jobs.FindIndex(job => job.Id == jobId);
+                    if (index >= 0)
+                        item.Read.State.Jobs[index] = item.Read.State.Jobs[index] with { OfferedHostnames = claimed.Domains };
+                }
             }
             foreach (var read in projects)
             {

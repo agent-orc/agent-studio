@@ -77,11 +77,13 @@ public sealed class DeploymentReconcilerTests
         Assert.Equal(DeploymentStates.Running, run.Steps[0].State);
         Assert.Contains(second.Log, line => line.Message.Contains("stage-host claimed"));
 
-        var healthy = claimed with { Status = "healthy", FinishedAt = T0.AddMinutes(3), Evidence = DeployEvidence.HealthOk };
+        var healthy = claimed with { Status = "healthy", FinishedAt = T0.AddMinutes(3), Evidence = DeployEvidence.HealthOk,
+            DeployedHostnames = ["stage.example.com"] };
         var third = Reconcile(second.Deployments, [healthy]);
         run = Assert.Single(third.Deployments);
         Assert.Equal(DeploymentStates.Succeeded, run.State);
         Assert.Equal(T0.AddMinutes(3), run.FinishedAtUtc);
+        Assert.Equal(["stage.example.com"], run.DeployedHostnames);
         Assert.Equal(
             [
                 new DeploymentStepRecord(DeployStepNames.StartContainer, DeploymentStates.Succeeded, T0.AddMinutes(1), T0.AddMinutes(3)),
