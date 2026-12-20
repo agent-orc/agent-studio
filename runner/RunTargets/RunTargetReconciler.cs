@@ -8,7 +8,8 @@ public sealed record RunTargetReconcilerSettings(
     int HttpsPort = 443,
     int HealthAttempts = 20,
     double HealthIntervalSeconds = 3,
-    string? BackupDirectory = null);
+    string? BackupDirectory = null,
+    string? EdgeBind = null);
 
 public sealed record RunTargetCycleResult(
     IReadOnlyList<RunTargetObservation> Observations,
@@ -160,7 +161,18 @@ public sealed class RunTargetReconciler(
                 }
                 if (edgeReady && app.Current is not null) await SuperviseAsync(key, app, state, ct);
             }
-            if (edgeReady) await PublishRoutesAsync(state, ct);
+            if (edgeReady && await PublishRoutesAsync(state, ct))
+            {
+                for (var index = 0; index < reports.Count; index++)
+                {
+                    var report = reports[index];
+                    if (!report.Healthy) continue;
+                    var spec = specs.Values.Single(item => item.Project == report.Project && item.JobId == report.JobId);
+                    var key = RunTargetNames.AppKey(spec.Project, spec.EnvironmentId);
+                    reports[index] = report with { DeployedHostnames = spec.Domains.Where(domain =>
+                        state.DomainOwners.GetValueOrDefault(domain) == key).ToArray() };
+                }
+            }
             store.Save(state);
         }
 
@@ -556,14 +568,21 @@ public sealed class RunTargetReconciler(
             log($"run-target: edge unavailable: image {settings.EdgeImage} is not pinned by sha256 digest");
             return false;
         }
-        // Caddy must find a Caddyfile when it first starts.
-        if (store.Read(store.CaddyfilePath) is null)
-            store.WriteIfChanged(store.CaddyfilePath, RenderRoutes(state).Text);
-        var composeChanged = store.WriteIfChanged(store.EdgeComposePath, RunTargetComposeFile.Edge(
-            settings.EdgeImage, store.CaddyDirectory, settings.CertificateDirectory, settings.HttpPort, settings.HttpsPort));
+        var compose = RunTargetComposeFile.Edge(settings.EdgeImage, store.CaddyDirectory,
+            settings.CertificateDirectory, settings.HttpPort, settings.HttpsPort,
+            settings.EdgeBind, settings.Edge.UpstreamTls);
+        store.WriteIfChanged(store.EdgeComposePath, compose);
+        // A written Compose file is not proof the running edge uses it. Keep
+        // the applied configuration separately so a failed start or restart
+        // between the write and Compose up retries the requested binding.
+        var appliedPath = store.EdgeComposePath + ".applied";
         var status = await docker.InspectAsync(RunTargetNames.EdgeContainer, ct);
-        if (composeChanged || status.State != RunTargetContainerState.Running)
+        var applied = store.Read(appliedPath);
+        if (applied != compose || status.State != RunTargetContainerState.Running || store.Read(store.CaddyfilePath) is null)
         {
+            if (applied == compose) File.Delete(appliedPath);
+            // Prepare the matching HTTP/TLS routes before a recreated edge starts.
+            store.WriteIfChanged(store.CaddyfilePath, RenderRoutes(state).Text);
             var started = await docker.ComposeUpAsync(RunTargetNames.EdgeContainer, store.EdgeComposePath, ct);
             if (!started.Ok)
             {
@@ -573,7 +592,18 @@ public sealed class RunTargetReconciler(
             // A recreated edge has lost the app networks attached at run time,
             // including those of apps Studio sends no spec for.
             foreach (var (key, app) in state.Apps.Where(item => item.Value.Current is not null))
-                await AttachAsync(key, $"{app.Project}/{app.EnvironmentId}", ct);
+                if (!await AttachAsync(key, $"{app.Project}/{app.EnvironmentId}", ct)) return false;
+            // Compose may have kept a running container, so reload the prepared routes.
+            if (status.State == RunTargetContainerState.Running)
+            {
+                var reload = await docker.ReloadEdgeAsync(ct);
+                if (!reload.Ok)
+                {
+                    log($"run-target: edge unavailable: {reload.Detail}");
+                    return false;
+                }
+            }
+            store.WriteIfChanged(appliedPath, compose);
         }
         // Retry attachments for previews even if the edge was already running.
         foreach (var (key, preview) in state.Previews.Where(item => item.Value.Routed))

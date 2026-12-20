@@ -294,7 +294,8 @@ public static class DeploymentReconciler
             if (DeploymentStates.IsFinished(state))
             {
                 var at = job.FinishedAt ?? job.ClaimedAt ?? job.CreatedAt;
-                updated = updated with { FinishedAtUtc = at, Evidence = job.Evidence };
+                updated = updated with { FinishedAtUtc = at, Evidence = job.Evidence,
+                    DeployedHostnames = state == DeploymentStates.Succeeded ? job.DeployedHostnames : [] };
                 if (job.RetryStep == DeployStepNames.Health
                     && state is (DeploymentStates.Succeeded or DeploymentStates.Failed))
                     log.Add(new(run.Id, DeployStepNames.Health, at,

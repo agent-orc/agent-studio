@@ -89,6 +89,27 @@ public sealed class AccessSecurityMiddleware
     public async Task InvokeAsync(HttpContext context)
     {
         var path = NormalizePath(context.Request.Path.Value);
+        // Handle the exclusive credential before local, anonymous, cookie and proxy paths.
+        if (context.Request.Headers.Authorization.Any(header => AccessSecurityStore.IsUsageReaderBearer(ReadBearer(header))))
+        {
+            var usageBearer = ReadBearer(context.Request.Headers.Authorization.FirstOrDefault());
+            var token = IsWellFormedBearer(context.Request.Headers.Authorization) ? _store.AuthenticateUsageReader(usageBearer) : null;
+            if (token is null)
+                await Reject(context, 401, "usage-reader-invalid", "A valid usage reader token is required.");
+            else if (!HttpMethods.IsGet(context.Request.Method)
+                || context.GetEndpoint()?.Metadata.GetMetadata<AgentStudio.Tokens.UsageReaderRoute>() is null
+                || !string.Equals(_projects?.FindByIdOrDisplayName(context.Request.RouteValues["projectName"] as string)?.Id,
+                    token.Project, StringComparison.OrdinalIgnoreCase))
+                await Reject(context, 403, "usage-reader-scope-denied", "This token can only read its project's usage by phase.");
+            else if (SecurityProfiles.IsNetworked(_configuration) && !context.Request.IsHttps)
+                await Reject(context, 426, "https-required", "HTTPS is required for the networked profile.");
+            else
+            {
+                context.Items[typeof(UsageReaderToken)] = token;
+                await _next(context);
+            }
+            return;
+        }
         if (!IsTelemetryIntake(context.Request.Method, path)
             && context.Request.Headers.Authorization.Any(header => AccessSecurityStore.IsTelemetryCollectorBearer(ReadBearer(header))))
         {

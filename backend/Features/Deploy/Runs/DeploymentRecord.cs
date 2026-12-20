@@ -28,6 +28,8 @@ public sealed record DeploymentRecord
     public string? ResponsibleMemberId { get; init; }
     public string? ResponsibleMemberName { get; init; }
     public string? DeployClass { get; init; }
+    public IReadOnlyList<string> DeployedHostnames { get; init; } = [];
+    public IReadOnlyList<ReleaseCheckResult> ReleaseChecks { get; init; } = [];
     public bool AutomaticApproval { get; init; }
     public DeployApprovalDetails? ApprovalRequest { get; init; }
     public string? ApprovedBy { get; init; }

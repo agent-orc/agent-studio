@@ -424,6 +424,7 @@ public static class OperatorOperationCatalog
         new("POST", "/api/projects/{}/deploy/releases/{}/deployments", OperatorOperationIds.StageDeploy,
             OperatorRouteRefinement.ReleaseDeployment),
         new("POST", "/api/workspaces/{}/team-members/{}/change-requests", OperatorOperationIds.TeamMemberChangeRequest),
+        new("POST", "/api/bench/runs", OperatorOperationIds.TeamMemberChangeRequest),
         new("POST", "/api/workspaces/{}/team-members/{}/operations/{}", OperatorOperationIds.TeamMemberItemPublish,
             OperatorRouteRefinement.TeamMemberOperation),
 

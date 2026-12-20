@@ -12,7 +12,7 @@ import { editorPath, type TeamEditorState } from '../team-editor.model';
 import type { TeamMemberCard } from '../team-member-team-view/team-member-team.model';
 import { TeamRosterComponent } from '../team-roster/team-roster';
 
-type OverviewTab = 'chart' | 'members' | 'departments' | 'roles' | 'catalog';
+type OverviewTab = 'chart' | 'members' | 'departments' | 'roles' | 'catalog' | 'skills';
 interface TeamChange { decisionId: string; question: string; atUtc: string; actor: string; reason: string }
 
 @Component({
@@ -73,6 +73,7 @@ export class TeamOverviewComponent {
     { value: 'departments', label: 'Departments' + this.countLabel(this.departmentIds().size) },
     { value: 'roles', label: 'Agent roles' + this.countLabel(this.ready() ? this.roleCount() : 0), testid: 'team-activate' },
     { value: 'catalog', label: 'Team catalog', disabled: !this.workspaceId() },
+    { value: 'skills', label: 'Skill library', disabled: !this.workspaceId() },
   ] as const);
   protected readonly publishedVersion = computed(() => {
     const history = this.history();
@@ -157,8 +158,8 @@ export class TeamOverviewComponent {
   private countLabel(count: number): string { return count ? ' ' + count : ''; }
 
   selectTab(tab: OverviewTab): void {
-    if (tab === 'catalog') {
-      this.openView.emit('catalog');
+    if (tab === 'catalog' || tab === 'skills') {
+      this.openView.emit(tab);
       return;
     }
     this.hiring.set(false);

@@ -220,6 +220,8 @@ describe('AccessAreaComponent', () => {
     await settle();
     expect(element.querySelectorAll('[data-testid="access-deploy-reporter-tokens-section"]')).toHaveLength(1);
     expect(outline(element)).toContain('Deploy reporter tokens 3');
+    http.expectOne('/api/usage-reader-tokens').flush([]);
+    await settle();
     (element.querySelector('[data-testid="access-deploy-reporter-token-open"]') as HTMLButtonElement).click();
     await settle();
     expect(element.querySelector('[data-testid="access-deploy-reporter-token-form"]')).toBeTruthy();
