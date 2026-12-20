@@ -68,6 +68,9 @@
     "project-token-usage": [
       "features/project-token-usage/index.ts"
     ],
+    "bench-board": [
+      "features/bench-board/index.ts"
+    ],
     "progress-story": [
       "features/progress-story/index.ts"
     ],

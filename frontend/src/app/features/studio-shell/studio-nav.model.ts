@@ -8,7 +8,8 @@ import { WORKSPACE_SETTINGS_PAGE_TITLES, workspaceSettingsPage, type WorkspaceSe
  * area card replaces it (AGT-5020 to AGT-5023). AGT-5020 replaced the Work
  * group: Overview across all projects, the Taskboard in Plan / Run / Decide,
  * the Projects list and one Decisions area with a tab per hash route.
- * AGT-5026 added Progress & Story after Decisions (owner decision E7).
+ * AGT-5026 added Progress & Story after Decisions (owner decision E7),
+ * AGT-5182 the Benchmark board after it.
  * AGT-5023 replaced the first views of Development, Delivery and Operations
  * with the Increment 3 Run pages; the views they opened before follow as
  * further tabs. An area with more than one
@@ -17,7 +18,7 @@ import { WORKSPACE_SETTINGS_PAGE_TITLES, workspaceSettingsPage, type WorkspaceSe
  * reachable from the sidebar.
  */
 export type StudioNavItemId =
-  | 'overview' | 'taskboard' | 'projects' | 'decisions' | 'progress' | 'chat'
+  | 'overview' | 'taskboard' | 'projects' | 'decisions' | 'progress' | 'benchmark' | 'chat'
   | 'documents' | 'wiki' | 'goals' | 'team' | 'instructions'
   | 'development' | 'delivery' | 'operations' | 'insights'
   | 'users' | 'installation' | 'settings' | 'style-system';
@@ -32,6 +33,7 @@ export type StudioNavTarget =
   | { kind: 'projects' }
   | { kind: 'decisions'; view: DecisionsView }
   | { kind: 'progress' }
+  | { kind: 'benchmark' }
   | { kind: 'run'; tab: RunPageTab }
   | { kind: 'chat' }
   | { kind: 'style-system' }
@@ -96,6 +98,7 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
         view('changes', 'Changes', { kind: 'decisions', view: 'changes' }),
         view('activity', 'Activity', { kind: 'decisions', view: 'activity' })),
       operatorItem('progress', 'Progress & Story', view('progress', 'Progress & Story', { kind: 'progress' })),
+      operatorItem('benchmark', 'Benchmark', view('benchmark', 'Benchmark', { kind: 'benchmark' })),
       item('chat', 'Chat', view('chat', 'Chat', { kind: 'chat' })),
     ],
   },
@@ -217,6 +220,7 @@ export function resolveStudioNav(tab: StudioTab | null, settingsSection: string,
       if (tab.page === 'chat') return { item: 'chat', view: 'chat' };
       if (tab.page === 'projects') return { item: 'projects', view: 'projects' };
       if (tab.page === 'progress') return { item: 'progress', view: 'progress' };
+      if (tab.page === 'benchmark') return { item: 'benchmark', view: 'benchmark' };
       if (tab.page === 'insights') return { item: 'insights', view: 'cycle-time' };
       if (tab.page === 'wiki') return { item: 'wiki', view: 'wiki' };
       if (tab.page === 'development' || tab.page === 'delivery' || tab.page === 'operations')

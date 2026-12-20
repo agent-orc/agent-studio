@@ -1,0 +1,9 @@
+<ul class="lights" data-testid="bench-lights" aria-label="Check lights">
+  @for (light of lights(); track light.id) {
+    <li class="lights__item" data-testid="bench-light" [attr.data-light]="light.id" [attr.data-tone]="light.tone">
+      <app-status-indicator [tone]="light.tone" [label]="light.label" [detail]="light.detail" [compact]="true"
+                            [testId]="'bench-light-' + light.id" />
+      @if (light.total) { <span class="lights__count">{{ light.passed }}/{{ light.total }}</span> }
+    </li>
+  }
+</ul>

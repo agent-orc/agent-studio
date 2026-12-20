@@ -13,7 +13,7 @@ receive a harness planning card containing the kit brief and content specificati
 
 ## API
 
-All three routes require workspace operation permission and the Owner or
+All four routes require workspace operation permission and the Owner or
 Operator role. The existing session Origin and CSRF checks apply to mutations.
 An Owner starting a run uses a fresh team activation step-up. A human Operator
 may start a run when the installation has configured an active Owner sponsor
@@ -26,6 +26,7 @@ operation. The Owner sponsors grants for the new project's team.
 | `POST /api/bench/runs` | 201 with the run record and a Location header identifying its detail route. A checksum mismatch creates a failed run record. |
 | `GET /api/bench/runs` | 200 with an array of runs, newest first. |
 | `GET /api/bench/runs/{id}` | 200 with the run, or 404 `bench-run-not-found`. |
+| `GET /api/bench/runs/{id}/screenshots/{phase}/{file}` | 200 `image/png` with a gate screenshot whose `{phase}/{file}` equals a `screenshots[].path` of the run record. 404 `bench-run-not-found` for an unknown run, 404 `bench-screenshot-not-found` for any other path. |
 
 Example creation request for the shipped software product team. Replace the
 example checksum with the actual SHA-256 of the kit manifest.
@@ -260,3 +261,14 @@ checksum record has no phases, a null `startedAt`, and an intervention with
 The verified kit input used by the harness is kept in `kit.json` next to
 `run.json`. Screenshot paths are relative to that directory. The detail and list
 routes continue to return the run record with all phase data.
+
+## Benchmark board
+
+Studio's Benchmark board (Work group, `#/benchmark`, owner and operator
+sessions) reads the list route and the screenshot route. Each tile sums
+`tokens[]` input, output and cache, `costUsd`, `workSeconds` plus
+`waitSeconds` across phases and counts `interventions[]`. Its six check lights
+take the checks of one gate by id prefix: function (G1, `F*`), change (G2,
+`A*`), incident (G3, `Z*`), security (G4, `S*`), operations (G5, `O*`) and
+quality (G1, `Q*`). A light is green when all pass, orange when one fails, red
+when more fail and grey when the phase has not run or recorded no such check.

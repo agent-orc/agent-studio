@@ -64,7 +64,7 @@ test('shows the Increment 3 sidebar, header and footer and none of the retired c
     items: Array.from(group.querySelectorAll('.studio-nav__label')).map(label => label.textContent?.trim()),
   })));
   expect(layout).toEqual([
-    { label: 'Work', items: ['Overview', 'Taskboard', 'Projects', 'Decisions', 'Progress & Story', 'Chat'] },
+    { label: 'Work', items: ['Overview', 'Taskboard', 'Projects', 'Decisions', 'Progress & Story', 'Benchmark', 'Chat'] },
     { label: 'Context', items: ['Documents', 'Wiki', 'Goals', 'Team', 'Instructions'] },
     { label: 'Run', items: ['Development', 'Delivery', 'Operations', 'Insights'] },
     { label: 'Administration', items: ['Users', 'Installation', 'Workspace settings', 'Style system'] },
