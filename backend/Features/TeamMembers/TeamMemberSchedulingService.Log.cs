@@ -20,6 +20,8 @@ public sealed record TeamMemberLogEventV1(string Kind, DateTime AtUtc, string Oc
     public IReadOnlyList<string>? OmittedSources { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public double? CostUsd { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Reason { get; init; }
 }
 
 public sealed record TeamMemberLogEntryV1(int SchemaVersion, string InstanceId, long Sequence,
@@ -214,10 +216,15 @@ public sealed partial class TeamMemberSchedulingService
             entry with { Digest = "" }, LogDigestJson)));
 
     // The receipt and its appended entries are committed by the same atomic store replacement.
+    private static State AppendCardPlanEvent(State state, TeamMemberOccurrenceReceipt receipt, DateTime at,
+        TeamMemberCardPlanResult plan) => AppendRunEvent(state,
+            receipt with { InputTokens = 0, OutputTokens = 0, CacheReadTokens = 0, CacheWriteTokens = 0 },
+            TeamMemberCardPlanning.Operation, at, outputs: plan.Cards, reason: plan.Reason);
+
     private static State AppendRunEvent(State state, TeamMemberOccurrenceReceipt row, string kind, DateTime at,
         IReadOnlyList<string>? sources = null, IReadOnlyList<string>? outputs = null,
         IReadOnlyList<string>? memoryWrites = null,
-        IReadOnlyList<StudioDecisionSource>? readSources = null, IReadOnlyList<string>? omittedSources = null)
+        IReadOnlyList<StudioDecisionSource>? readSources = null, IReadOnlyList<string>? omittedSources = null, string? reason = null)
     {
         var chain = state.Logs.GetValueOrDefault(row.InstanceId);
         var evt = new TeamMemberLogEventV1(kind, at, row.Key, row.TriggerKinds, row.TriggerRefs,
@@ -229,6 +236,7 @@ public sealed partial class TeamMemberSchedulingService
             ReadSources = readSources,
             OmittedSources = omittedSources,
             CostUsd = kind == "run-end" ? row.CostUsd : null,
+            Reason = reason,
         };
         if (IsModelRun(evt))
         {

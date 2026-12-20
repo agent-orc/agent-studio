@@ -39,7 +39,10 @@ primary or fallback routes return HTTP 400. Existing policies with a fixed
 team member route migrate to the Balanced default on first read. The category
 applies to activations that inherit the central default. The
 [team member attributes contract](../domains/tasks.md#team-member-catalogue-and-workspace-activation-pt-1)
-covers descriptor categories and activation overrides.
+covers descriptor categories and activation overrides. An occurrence with an explicit
+benchmark or hiring hard pin uses the pinned CLI, model and thinking level
+through the shared quota and host admission policy. Category ranking applies
+to occurrences that have no hard pin.
 
 The selector checks the configured thinking level, host acceptance and
 current quota, then ranks by Token Economy release date (newest first) and

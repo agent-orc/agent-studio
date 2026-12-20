@@ -5,8 +5,8 @@ fresh project. The run is installation event data. Studio stores one atomic
 JSON record per run in `<TaskRepository>/.metadata/bench/<id-without-hyphens>.json`.
 Project and team definitions use the normal registry and team publication
 contracts. A run does not seed a hello-world card or a project definition
-proposal. The team's own planning and the benchmark phases have separate
-contracts to follow.
+proposal. The team plans its initial cards through [card.plan](team-definition.md#project-card-planning-cardplan).
+Benchmark phases have a separate contract to follow.
 
 ## API
 
@@ -39,12 +39,13 @@ example checksum with the actual SHA-256 of the kit manifest.
   "variant": {
     "id": "pilot",
     "teamTemplateId": "shipped-software-product",
-    "teamTemplateVersion": 1,
+    "teamTemplateVersion": 3,
     "members": {
       "product-manager": { "cli": "codex", "model": "gpt-6.3-astra", "level": "high", "skills": [] },
       "design-lead": { "cli": "codex", "model": "gpt-6.3-astra", "level": "high", "skills": [] },
       "review-lead": { "cli": "codex", "model": "gpt-6.3-astra", "level": "high", "skills": [] },
       "quality-lead": { "cli": "codex", "model": "gpt-6.3-astra", "level": "high", "skills": [] },
+      "release-manager": { "cli": "codex", "model": "gpt-6.3-astra", "level": "high", "skills": [] },
       "deployment-hosting": { "cli": "codex", "model": "gpt-6.3-astra", "level": "high", "skills": [] },
       "card-steward": { "cli": "codex", "model": "gpt-6.3-astra", "level": "high", "skills": [] },
       "developer": {
@@ -62,7 +63,8 @@ example checksum with the actual SHA-256 of the kit manifest.
 
 Member keys are team template slot IDs. Each entry supplies the CLI, model,
 thinking level and role skill declarations (see [Role skills](role-skills.md)).
-The team template version defaults to 1. The published activation records the
+The team template version defaults to 1. Select software product version 3
+or solo developer version 1 for autonomous initial planning. The published activation records the
 slot configuration as `benchmarkSettings`, applies the requested level and
 skills to the descriptor snapshot, and pins scheduled team member model calls
 to the requested CLI, model and level. Existing activations omit this optional
@@ -107,6 +109,7 @@ to the phase and deployment work.
 | --- | --- |
 | `id` | Unique run UUID. A later POST always creates a fresh run and project. |
 | `kit`, `kitCommit` | Supplied kit repository, ref, version, verified checksum, and resolved commit ID. |
+| `brief` | Optional brief text read at the resolved kit commit for the planning member. Existing runs may omit it. |
 | `templateRepository`, `variant` | Project template and complete team variant, including template version and settings per slot. |
 | `budgetTokens`, `timeLimitHours` | Positive token and elapsed-time limits. |
 | `projectName`, `projectId` | Unique generated project name and the registry ID when available. |

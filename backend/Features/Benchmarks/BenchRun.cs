@@ -12,7 +12,10 @@ public sealed record CreateBenchRunRequest(BenchKit Kit, string TemplateReposito
 public sealed record BenchRun(Guid Id, BenchKit Kit, string KitCommit, string TemplateRepository, BenchVariant Variant,
     long BudgetTokens, double TimeLimitHours, string ProjectName, string State, DateTimeOffset CreatedAt,
     DateTimeOffset? StartedAt = null, DateTimeOffset? EndedAt = null, string? ProjectId = null, string? Failure = null,
-    string? RequestedBy = null, string? PendingLimit = null, DateTimeOffset? LimitReachedAt = null);
+    string? RequestedBy = null, string? PendingLimit = null, DateTimeOffset? LimitReachedAt = null)
+{
+    public string? Brief { get; init; }
+}
 
 internal static class BenchRunStates
 {

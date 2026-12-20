@@ -83,7 +83,7 @@
       "uniqueItems": true,
       "items": {
         "enum": [
-          "observe", "team-member.item.publish", "team-member.report.publish", "team-member.proposal.draft", "goal.draft",
+          "observe", "team-member.item.publish", "team-member.report.publish", "team-member.proposal.draft", "goal.draft", "card.plan",
           "team-member.decision.request", "team-member.proposal.accept", "team-member.importance.adjust",
           "team-member.budget.rebalance", "team-member.pause", "card.requeue", "card.object",
           "design.rule.change", "design.review.ui",

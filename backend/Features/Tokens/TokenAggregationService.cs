@@ -66,8 +66,14 @@ public sealed class TokenAggregationService : ITokenAggregator
     }
 
     public ProjectTokenUsageSummary ProjectSummary(string projectName, string watchPath, DateTime? nowUtc = null)
+        => SummarizeProject(projectName, watchPath, _ledger.LoadSnapshot(projectName, watchPath), nowUtc);
+
+    public ProjectTokenUsageSummary FreshProjectSummary(string projectName, string watchPath, DateTime? nowUtc = null)
+        => SummarizeProject(projectName, watchPath, _ledger.LoadFreshSnapshot(projectName, watchPath), nowUtc);
+
+    private ProjectTokenUsageSummary SummarizeProject(string projectName, string watchPath,
+        ProjectTokenLedgerSnapshot snapshot, DateTime? nowUtc)
     {
-        var snapshot = _ledger.LoadSnapshot(projectName, watchPath);
         var workspaceRows = ReadWorkspaceUsage(DateTime.MinValue);
         var project = _projects?.List().FirstOrDefault(p => string.Equals(p.DisplayName, projectName, StringComparison.OrdinalIgnoreCase));
         var entries = project is null ? snapshot.Entries : workspaceRows?.MergeInto(project.Id, snapshot.Entries) ?? snapshot.Entries;
