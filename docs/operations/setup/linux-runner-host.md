@@ -1634,15 +1634,17 @@ that attempt's workspace was deleted, later attempts connected to the same socke
 and blocked - a `dotnet test` tree at a fraction of a percent of CPU holding its
 review slot until the command budget expired (AGT-2831, 2026-09-15).
 
-Since AGT-2831 every review command - candidate, baseline and dependency
-preparation - runs with its own server-free build namespace, applied by
-`runner/ReviewBuildServerIsolation.cs` and always overriding the immutable plan:
+Since AGT-2831 review commands fence host-shared build servers via
+`runner/ReviewBuildServerIsolation.cs`. AGT-5217 gives every Linux test-envelope
+command (review, gate and post-merge) its own Roslyn server. The envelope
+overrides project and plan declarations:
 
 | Variable | Value | Why |
 |---|---|---|
 | `MSBUILDDISABLENODEREUSE` | `1` | Worker nodes exit with the build instead of lingering on a host-global socket for a later attempt to adopt. |
 | `DOTNET_CLI_USE_MSBUILD_SERVER` | `0` | No long-lived `dotnet` MSBuild server outlives the attempt. |
-| `UseSharedCompilation` | `false` | Read by MSBuild as a global property: `CoreCompile` invokes `csc` in-process instead of dispatching to the shared VBCSCompiler socket. |
+| `UseSharedCompilation` | `true` with an owned ID, otherwise `false` | Enables compilation reuse within the Linux command. |
+| `SharedCompilationId` | Random per-command ID | Selects a unique Roslyn pipe. Envelope disposal reaps only the compiler with that pipe name and the current user, even without a delegated cgroup. |
 | `MSBUILDDEBUGPATH` | attempt `tmp` | MSBuild debug and crash files stay attempt-local. |
 
 A second guard covers anything that blocks on a host-shared handle anyway.

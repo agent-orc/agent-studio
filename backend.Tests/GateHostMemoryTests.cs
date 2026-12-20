@@ -41,7 +41,7 @@ public sealed class GateHostMemoryTests : IDisposable
     }
 
     [Fact]
-    public async Task Declared_Studio_stages_match_pre_migration_admission()
+    public async Task Declared_Studio_stages_match_expected_admission()
     {
         if (!OperatingSystem.IsLinux()) return;
         const long gib = GateHostMemory.GiB;
@@ -50,7 +50,7 @@ public sealed class GateHostMemoryTests : IDisposable
         Assert.True(plan.HasStageDeclarations);
         Assert.All(plan.Commands, command => Assert.NotNull(command.Stage?.Resources));
 
-        // Baseline from the AGT-4698 central admission rules, updated for the AGT-4844 lint declarations.
+        // Baseline from AGT-4698, updated for AGT-4844 lint and AGT-5217 solution build reservations.
         // Entries follow commands.prepare, build, test and lint in project.yml.
         // Every backend test project (one, or one per area after the split of
         // AGT-4750) is admitted like the former backend test command.
@@ -60,8 +60,12 @@ public sealed class GateHostMemoryTests : IDisposable
         [
             (gib, null, 30),
             .. plan.Commands.Where(command => command.Kind == VerifyCommandKind.Build).Select(command =>
-                command.Command == "bash scripts/npm-frontend.sh run build"
-                    ? (16 * gib, "8GiB", 1) : (gib, (string?)null, 30)),
+                command.Command switch
+                {
+                    "bash scripts/npm-frontend.sh run build" => (16 * gib, "8GiB", 1),
+                    "dotnet build agent-taskboard.sln --no-restore" => (6 * gib, (string?)null, 5),
+                    _ => (gib, (string?)null, 30),
+                }),
             (gib, null, 30), .. Enumerable.Repeat((16 * gib, (string?)null, 1), backendTests),
             (16 * gib, null, 1), // backend-isolated-tests
             (16 * gib, null, 1), // runner-tests

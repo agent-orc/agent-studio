@@ -24,7 +24,7 @@ public static class ProjectExecutionStagePolicy
     private static readonly Regex EnvironmentName = new(@"\A[A-Za-z_][A-Za-z0-9_]{0,63}\z", RegexOptions.CultureInvariant);
     private static readonly HashSet<string> Reserved = new(
         TestEnvelope.BuildEnvironment(TestEnvelope.EmptyEnvironment, "home", "temp", _ => null).Keys
-            .Concat(["PATH", "DOTNET_ROOT", "DOTNET_ROOT_X64", "DOTNET_ROOT_ARM64", "NPM_CONFIG_CACHE",
+            .Concat([TestEnvelope.CompilationId, "PATH", "DOTNET_ROOT", "DOTNET_ROOT_X64", "DOTNET_ROOT_ARM64", "NPM_CONFIG_CACHE",
                 "NUGET_PACKAGES", "NUGET_HTTP_CACHE_PATH", "BASH_ENV", "ENV", "SystemRoot", "windir"]),
         StringComparer.OrdinalIgnoreCase);
 
