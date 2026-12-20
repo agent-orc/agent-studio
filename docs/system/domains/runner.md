@@ -4003,7 +4003,7 @@ Proposals and escalations are recorded in every mode except `off`.
 | `deploy-drift` with a start error and no known missing variable | Start the service again through the Operations Server, which validates the compose configuration first | A1 | The attempt reports `restarted` |
 | `deploy-drift` with known missing variables, or without a retry path | Proposal `propose-deploy-fix`: set the variables, then deploy again | A2 | None |
 | Admission at its floor, no Operations Agent, missing toolchain, credential refusal | Proposal: move work for longer, add the toolchain to the review image, renew the login | A2 | None |
-| `lane-stall` | Never submitted; the card deciders own it | - | None |
+| `lane-stall` | Never submitted for intervention; the card deciders own it. Human Review stalls remain findings only while waiting for the Owner's decision, with no repair proposal card or proposal budget usage. Progress and Auto Review stalls remain eligible for Watcher proposal cards | - | None |
 
 Every intervention writes a receipt (`.watcher/interventions/<id>.json`): what
 was observed with numbers, what was done, why, before and after, and how to
