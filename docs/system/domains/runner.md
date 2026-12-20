@@ -3766,13 +3766,13 @@ When a saved base disagrees with a recorded resolution, the
 `linked-integration-conflict` reason includes both nine-character SHAs and
 the resolution ref. `studio-op why <card>` shows the reason through the
 coding-capacity dispatch block. On the next continue, steer or extend round
-that starts from a runner claim, a repair card still pinned to the original
-delivery uses its own recorded resolution by default, provided it owns the
-current conflict and there is no publication or approved candidate. Existing
-cards pick up this behavior when the next round is sent. An explicit
+that starts from a runner claim, the original card or its linked repair card
+still pinned to the pre-resolution delivery uses its own recorded resolution
+by default, provided it owns the current conflict and there is no publication
+or approved candidate. Existing cards pick up this behavior when the next round is sent. An explicit
 `baseRef`, a review fix-round base, and a base that already matches the
 resolution keep their existing behavior. The timeline and the continue
-response identify the replacement base as `conflict-resolution` (AGT-4819).
+response identify the replacement base as `conflict-resolution` (AGT-4819, AGT-5214).
 
 When the integration lane publishes a repair card's gated delivery that
 descends from the recorded resolution, it records the publication SHA and
