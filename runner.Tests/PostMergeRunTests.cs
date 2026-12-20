@@ -108,7 +108,7 @@ public sealed class PostMergeRunTests
         var definition = read.Definition!;
         var suite = Assert.Single(definition.TestSuites, suite => suite.Id == "task-server-route-baseline");
         Assert.Equal("merge-window", suite.Category);
-        Assert.Equal("dotnet test task-server.Tests/TaskServer.Tests.csproj --no-build --filter FullyQualifiedName~NamingContractRouteBaselineTests",
+        Assert.Equal("dotnet test task-server.Tests/TaskServer.Tests.csproj --no-build --filter \"FullyQualifiedName~NamingContractRouteBaselineTests|FullyQualifiedName~RequestDelegateGeneratorCoverageTests\"",
             suite.Command);
         var checks = PostMergeRunPlan.ReadChecks(root, definition, [path]);
         var plan = PostMergeRunPlan.Plan(definition, "window", [path], null, checks);

@@ -83,9 +83,12 @@ internal static partial class ModelCallEndpoints
             {
                 var (scope, _) = await RequireProjectAccessAsync(http, tasks, project, ct);
                 ModelCallStore.ValidateWindow(request.FromMs, request.UntilMs, request.Card, request.Run, null);
-                var filters = new ExplorerScope(Host: request.Host, Model: request.Model, Level: request.Level,
-                    Step: request.Step, Cause: request.Cause, Kind: request.Kind, CardClass: request.CardClass,
-                    Snapshot: request.Snapshot, Bucket: request.Bucket);
+                var filters = new ExplorerScope
+                {
+                    Host = request.Host, Model = request.Model, Level = request.Level,
+                    Step = request.Step, Cause = request.Cause, Kind = request.Kind, CardClass = request.CardClass,
+                    Snapshot = request.Snapshot, Bucket = request.Bucket,
+                };
                 ModelCallStore.ValidateExplorer(filters, request.FromMs, request.UntilMs, request.Run);
                 return await ledger.RunScenarioAsync(scope, request, filters, ct);
             }))

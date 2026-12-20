@@ -63,7 +63,7 @@ testSuites:
     command: dotnet test runner.Tests/AgentRunner.Tests.csproj --no-build --filter Category!=MachineBound
   - id: task-server-routine
     category: routine
-    expectedDurationSeconds: 300
+    expectedDurationSeconds: 150
     command: dotnet test task-server.Tests/TaskServer.Tests.csproj --no-build --filter Category!=MachineBound
   - id: orchestrator-engine-routine
     category: routine
@@ -99,7 +99,7 @@ testSuites:
   - id: task-server-route-baseline
     category: merge-window
     expectedDurationSeconds: 30
-    command: dotnet test task-server.Tests/TaskServer.Tests.csproj --no-build --filter FullyQualifiedName~NamingContractRouteBaselineTests
+    command: dotnet test task-server.Tests/TaskServer.Tests.csproj --no-build --filter "FullyQualifiedName~NamingContractRouteBaselineTests|FullyQualifiedName~RequestDelegateGeneratorCoverageTests"
   # Writes coverage/frontend/lcov.info for the scheduled coverage run (AGT-3074).
   - id: frontend-coverage
     category: release

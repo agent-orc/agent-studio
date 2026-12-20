@@ -148,7 +148,7 @@ public abstract partial class ModelCallEndpointTestBase
             new(at, at, 0, null, null, state)), default);
         var runs = await ledger.QueryAsync(project, at, at + 1, claim.Task.TaskKey, null, null, default);
         var run = int.Parse(Assert.Single(runs.Groups).Key, System.Globalization.CultureInfo.InvariantCulture);
-        var rows = await ledger.QueryAsync(project, at, at + 1, claim.Task.TaskKey, run, null, default, explorer: new(Kind: "wait"));
+        var rows = await ledger.QueryAsync(project, at, at + 1, claim.Task.TaskKey, run, null, default, explorer: new() { Kind = "wait" });
         return Assert.Single(rows.Responses);
     }
 }
