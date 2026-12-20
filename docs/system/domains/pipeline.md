@@ -214,11 +214,17 @@ available. The state refreshes with the project state feed every 15 seconds
 while visible and watched. The handoff writes one operator-feed event per paused
 batch with its members.
 
-A per-task gate with a completed parsed test report is a card code failure when
-the integration baseline passes and a clean repeat reproduces the failed tests.
-This holds when fingerprint history is unavailable. The card finding names the
-failed tests. A red baseline, an incomplete run, or a missing parsed report does
-not establish that card finding.
+A per-task gate whose targeted repeat confirms named test failures compares
+only those tests on the integration merge base, with the necessary preparation
+and builds. Each test that passes or is absent on the base counts against the
+card. If every confirmed test also fails on the base, the gate records
+`baseline=red` and triage assigns the integration branch as the cause. Mixed
+results record `baseline=green` and only the card's failures in the diagnosis.
+An unavailable base records `baseline=unavailable` with the cause and charges
+the card. The narrow comparison bypasses the whole-baseline verdict cache
+and does not start a clean repeat. For other parsed failures, a green baseline
+and a clean repeat of the failed tests establish the card finding even when
+fingerprint history is unavailable.
 
 ### Shared affected-suite selection (AGT-4031)
 
