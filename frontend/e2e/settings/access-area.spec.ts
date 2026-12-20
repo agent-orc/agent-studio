@@ -112,6 +112,18 @@ async function stubNetworkedOwner(page: Page): Promise<ReturnType<typeof accessS
     state.serviceAccounts[0].tokens = [{ id: 'tok_e2e', name: 'deploy-bot token', createdAt: created, expiresAt: '2027-01-18T09:00:00Z', lastUsedAt: null, revokedAt: null }] as never;
     return json(route, { serviceAccountId: 'sa_deploy', tokenId: 'tok_e2e', token: oneTimeToken, expiresAt: '2027-01-18T09:00:00Z' });
   });
+  const usageTokens: Array<Record<string, unknown>> = [];
+  await page.route('**/api/usage-reader-tokens', route => {
+    if (route.request().method() !== 'POST') return json(route, usageTokens);
+    const body = route.request().postDataJSON() as { project: string; name: string };
+    const token = { id: 'usage-e2e', ...body, revokedAt: null };
+    usageTokens.push(token);
+    return json(route, { token, secret: ['usr', 'usage-e2e', 'one-time'].join('.') });
+  });
+  await page.route('**/api/usage-reader-tokens/*', route => {
+    usageTokens.splice(0, usageTokens.length);
+    return route.fulfill({ status: 204 });
+  });
   // Deploy reporter tokens (AGT-5137): the Owner lists, issues and revokes them.
   await page.route('**/api/instance/deploy/reporter-tokens', route => {
     if (route.request().method() !== 'POST') return json(route, state.reporterTokens);
@@ -617,4 +629,53 @@ test('owner binds runners to projects and sees credential expiry and pre-binding
   expect(projectUpdates).toEqual([{ projects: ['PROJ-002'] }]);
   await expect(list.getByTestId('access-runner-projects-runner_old')).toContainText('Mobile App');
   await expect(list.getByTestId('access-runner-projects-runner_old')).not.toContainText('Before binding');
+});
+
+test('Owner issues and revokes a project usage reader token', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await stubNetworkedOwner(page);
+  const access = await openAccess(page);
+  const section = access.getByTestId('access-usage-reader-tokens-section');
+  const pageErrors: string[] = [];
+  const consoleErrors: string[] = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  page.on('console', message => {
+    if (message.type() !== 'error') return;
+    // The owner stub deliberately refuses the optional operator-agent poll.
+    const expectedOptionalPoll = message.location().url.endsWith('/api/auth/iam/operator-agents')
+      && message.text().includes('404 (Not Found)');
+    if (!expectedOptionalPoll) consoleErrors.push(message.text());
+  });
+  const project = access.getByTestId('usage-reader-project');
+  await project.selectOption('PROJ-001');
+  await access.getByTestId('usage-reader-name').fill('Website usage');
+  await access.getByTestId('usage-reader-issue').click();
+  const issued = access.getByTestId('access-usage-reader-issued');
+  await expect(issued).toContainText('This secret is shown only now.');
+  mkdirSync(resultDir, { recursive: true });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await issued.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: join(resultDir, `usage-reader-${width}-${theme}.png`) });
+      expect(await section.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+    }
+  }
+  await issued.getByTestId('access-usage-reader-issued-done').click();
+  await expect(issued).toHaveCount(0);
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await section.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: join(resultDir, `usage-reader-list-${width}-${theme}.png`) });
+      expect(await section.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+    }
+  }
+  await access.getByTestId('usage-reader-revoke-usage-e2e').click();
+  await page.getByTestId('confirm-dialog').getByRole('button', { name: 'Revoke token' }).click();
+  await expect(access.getByTestId('usage-reader-revoke-usage-e2e')).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
+  expect(consoleErrors).toEqual([]);
 });

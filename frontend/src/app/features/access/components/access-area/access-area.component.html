@@ -51,6 +51,10 @@
               <button sectionAction type="button" class="btn btn--primary" data-testid="access-deploy-reporter-token-open" (click)="selection.create('deploy-reporter-token')">New deploy reporter token</button>
               <app-access-deploy-reporter-tokens />
             </app-page-section>
+            <app-page-section anchor="access-usage-reader-tokens" testId="access-usage-reader-tokens-section" title="Usage reader tokens"
+                              purpose="Allow a deployed application server to read token usage for its project.">
+              <app-access-usage-reader-tokens />
+            </app-page-section>
           }
 
           <app-page-section anchor="access-runners" title="Runners"

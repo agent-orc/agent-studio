@@ -316,7 +316,8 @@ public static class RoutePermissionCatalog
         Add("POST", IamPermissions.Anonymous, "/api/instance/deploy/runs", "/api/instance/deploy/runs/{}/finish");
         Add("PUT", IamPermissions.Anonymous, "/api/instance/deploy/runs/{}/steps/{}");
         Add("*", IamPermissions.WorkspaceAdminister, "/api/instance/deploy/reporter-tokens",
-            "/api/instance/deploy/reporter-tokens/{}");
+            "/api/instance/deploy/reporter-tokens/{}", "/api/usage-reader-tokens", "/api/usage-reader-tokens/{}");
+        Add("GET", IamPermissions.ProjectRead, "/api/projects/{}/token-usage/by-phase");
         // F4: run host reachability across projects, for the Hosts view.
         Add("GET", IamPermissions.WorkspaceOperate, "/api/deploy/run-hosts");
         Environment("POST", IamPermissions.EnvironmentProductionDeploy,
