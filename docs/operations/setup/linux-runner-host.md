@@ -1634,15 +1634,17 @@ that attempt's workspace was deleted, later attempts connected to the same socke
 and blocked - a `dotnet test` tree at a fraction of a percent of CPU holding its
 review slot until the command budget expired (AGT-2831, 2026-09-15).
 
-Since AGT-2831 every review command - candidate, baseline and dependency
-preparation - runs with its own server-free build namespace, applied by
-`runner/ReviewBuildServerIsolation.cs` and always overriding the immutable plan:
+Since AGT-2831 review commands fence host-shared build servers via
+`runner/ReviewBuildServerIsolation.cs`. AGT-5217 gives every Linux test-envelope
+command (review, gate and post-merge) its own Roslyn server. The envelope
+overrides project and plan declarations:
 
 | Variable | Value | Why |
 |---|---|---|
 | `MSBUILDDISABLENODEREUSE` | `1` | Worker nodes exit with the build instead of lingering on a host-global socket for a later attempt to adopt. |
 | `DOTNET_CLI_USE_MSBUILD_SERVER` | `0` | No long-lived `dotnet` MSBuild server outlives the attempt. |
-| `UseSharedCompilation` | `false` | Read by MSBuild as a global property: `CoreCompile` invokes `csc` in-process instead of dispatching to the shared VBCSCompiler socket. |
+| `UseSharedCompilation` | `true` with an owned ID, otherwise `false` | Enables compilation reuse within the Linux command. |
+| `SharedCompilationId` | Random per-command ID | Selects a unique Roslyn pipe. Envelope disposal reaps only the compiler with that pipe name and the current user, even without a delegated cgroup. |
 | `MSBUILDDEBUGPATH` | attempt `tmp` | MSBuild debug and crash files stay attempt-local. |
 
 A second guard covers anything that blocks on a host-shared handle anyway.
@@ -1956,9 +1958,10 @@ a leftover would have to get past them:
    review worker is launched with `MSBUILDDISABLENODEREUSE=1` and
    `DOTNET_CLI_USE_MSBUILD_SERVER=0`, which every build the agent starts
    inherits. This is the only place the runner can fence it: the agent writes
-   its own `dotnet` command lines. Coding workers also set
-   `UseSharedCompilation=false` (AGT-4745), so compiler processes run in the
-   build's own cgroup. They use a private temp directory and run
+   its own `dotnet` command lines. Coding workers on Linux also receive a random attempt-owned
+   `SharedCompilationId` (AGT-5219) and enable shared compilation, so the
+   compiler remains in the worker's own cgroup. Before writing the result
+   they reap that exact compiler by ID and user. They use a private temp directory and run
    `dotnet build-server shutdown --msbuild --razor` before writing their result.
    See [coding worker temp and compiler accounting](../temp-and-cache-hygiene.md#2a-coding-workers-private-temp-and-compiler-cpu-accounting-agt-4745).
    Review workers keep their existing shutdown and plan isolation (see

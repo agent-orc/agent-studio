@@ -1,3 +1,5 @@
+using AgentStudio.Deploy;
+
 namespace AgentStudio.Benchmarks;
 
 internal sealed record BenchDeployment(string Id, string ReleaseId, string Commit, string Hostname, DateTimeOffset DeployedAt);
@@ -8,7 +10,9 @@ internal interface IBenchPhaseEffects
     Task<bool> TriggerAsync(BenchRun run, BenchPhase phase, VerifiedBenchKit kit, CancellationToken ct);
     BenchDeployment? Observe(BenchRun run, BenchPhase phase);
     Task<BenchGateResult> GateAsync(BenchRun run, BenchPhase phase, VerifiedBenchKit kit, CancellationToken ct);
-    Task<bool> PromoteAsync(BenchRun run, BenchPhase phase, CancellationToken ct);
+    Task<string?> PromoteAsync(BenchRun run, BenchPhase phase, CancellationToken ct);
+    Task<IReadOnlyList<BenchCheck>> CheckStageAsync(BenchRun run, BenchPhase phase, VerifiedBenchKit kit,
+        string deploymentId, CancellationToken ct);
     IReadOnlyList<BenchTokens> Usage(BenchRun run, BenchPhase phase, DateTimeOffset now);
 }
 
@@ -54,17 +58,40 @@ internal sealed class BenchPhaseService(BenchRunStore store, IBenchPhaseEffects 
         }
         if (phase.State == "checking")
         {
-            var gate = await effects.GateAsync(run, phase, store.ReadKit(run.Id), ct);
+            if (phase.CheckRetryAt > now) return;
+            BenchGateResult gate;
+            try
+            {
+                gate = await effects.GateAsync(run, phase, store.ReadKit(run.Id), ct);
+            }
+            catch (ReleaseCheckHostException error) when (!ct.IsCancellationRequested)
+            {
+                Save(run, BenchPhasePolicy.RetryCheckHost(phase, error.Message, clock.GetUtcNow()));
+                return;
+            }
             now = clock.GetUtcNow();
             phase = BenchPhasePolicy.CompleteGate(phase, gate.Checks, gate.Screenshots, effects.Usage(run, phase, now), now);
             Save(run, phase);
             return;
         }
-        if (phase.State == "promoting" && await effects.PromoteAsync(run, phase, ct))
+        if (phase.State == "promoting" && !(phase.CheckRetryAt > now)
+            && await effects.PromoteAsync(run, phase, ct) is { } deploymentId)
         {
+            // The promotion receipt is durable. Until the checks are recorded, a restart
+            // observes that receipt again and resumes the checks for the same release.
+            IReadOnlyList<BenchCheck> checks;
+            try
+            {
+                checks = await effects.CheckStageAsync(run, phase, store.ReadKit(run.Id), deploymentId, ct);
+            }
+            catch (ReleaseCheckHostException error) when (!ct.IsCancellationRequested)
+            {
+                Save(run, BenchPhasePolicy.RetryCheckHost(phase, error.Message, clock.GetUtcNow()));
+                return;
+            }
+            ct.ThrowIfCancellationRequested();
             now = clock.GetUtcNow();
-            Save(run, phase with { State = "passed", FinishedAt = now, Tokens = effects.Usage(run, phase, now),
-                WaitSeconds = phase.WaitSeconds + Math.Max(0, (now - phase.GateFinishedAt!.Value).TotalSeconds) });
+            Save(run, BenchPhasePolicy.CompletePromotion(phase, checks, effects.Usage(run, phase, now), now));
         }
     }
 

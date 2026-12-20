@@ -13,7 +13,7 @@ receive a harness planning card containing the kit brief and content specificati
 
 ## API
 
-All three routes require workspace operation permission and the Owner or
+All four routes require workspace operation permission and the Owner or
 Operator role. The existing session Origin and CSRF checks apply to mutations.
 An Owner starting a run uses a fresh team activation step-up. A human Operator
 may start a run when the installation has configured an active Owner sponsor
@@ -26,6 +26,7 @@ operation. The Owner sponsors grants for the new project's team.
 | `POST /api/bench/runs` | 201 with the run record and a Location header identifying its detail route. A checksum mismatch creates a failed run record. |
 | `GET /api/bench/runs` | 200 with an array of runs, newest first. |
 | `GET /api/bench/runs/{id}` | 200 with the run, or 404 `bench-run-not-found`. |
+| `GET /api/bench/runs/{id}/screenshots/{phase}/{file}` | 200 `image/png` with a gate screenshot whose `{phase}/{file}` equals a `screenshots[].path` of the run record. 404 `bench-run-not-found` for an unknown run, 404 `bench-screenshot-not-found` for any other path. |
 
 Example creation request for the shipped software product team. Replace the
 example checksum with the actual SHA-256 of the kit manifest.
@@ -95,8 +96,14 @@ after creation begins.
 ## Installation settings
 
 - `Bench:WorkspaceId` selects the workspace (defaults to the default workspace).
-- `Bench:RepositoryOwner` selects the owner of the new private repository from
+- `Bench:RepositoryHost` selects `studio` (default) or `github` for the private
+  repository of each run. Studio-hosted runs require `HostedGit:BaseUrl` and
+  `HostedGit:KeyFile`. Missing hosted configuration returns HTTP 503 with
+  `bench-hosted-repository-unavailable` before recording the run or creating a
+  project. The selected project template seeds `main` and `develop`.
+- For `github`, `Bench:RepositoryOwner` selects the owner from
   `ProjectOnboarding:AllowedOwners` (defaults to the first configured owner).
+  Studio-hosted runs require no GitHub owner or provisioning credentials.
 - `Bench:ExecutionRunner` selects the remote execution runner through normal
   project onboarding. Use a runner assignment for networked execution.
 - `Bench:OperatorSponsorId` is the active Owner's user ID authorizing
@@ -117,6 +124,28 @@ order, declare only its version hostname and remain available after the gate.
 Benchmark release creation automatically deploys the active version. Stage
 depends on that version and waits for the benchmark gate.
 
+
+Each new run receives one usage reader token scoped to its stable project ID.
+Studio issues it under the run's Owner sponsor during setup, before enabling
+pickup. It expires at `startedAt + timeLimitHours + 7 days`, and remains valid
+through a finished or limit-stopped run until expiry or Owner revocation.
+Setup failure, including interrupted setup, revokes the token using the run
+ID, even if the value was never stored. The source value is held only in the
+secret provider as a platform-only workspace secret. No run record, card or
+log contains it.
+
+The phase instructions provide `STUDIO_USAGE_URL` with the full HTTPS URL
+`https://<ReleaseChecks:StudioHostname>/api/projects/<projectId>/token-usage/by-phase`
+and the secret name `STUDIO_USAGE_TOKEN`. Before a deploy job is handed to
+its host, Studio copies the same value to each claimed environment that
+both declares the name and has exactly its benchmark Stage or version
+hostname. The binding is `secret://<projectId>/<environmentId>/STUDIO_USAGE_TOKEN`,
+approved by the recorded sponsor. Environment IDs are chosen by the team.
+Undeclared names and unrelated hostnames receive no automatic binding.
+Edge-hosted apps should enable `runtimeIdentity` and resolve the binding on
+the application server through the existing hosted-app identity workflow.
+See [Application usage reader](../domains/tokens.md#application-usage-reader).
+
 ## Run record and limit behaviour
 
 | Field | Meaning |
@@ -131,6 +160,7 @@ depends on that version and waits for the benchmark gate.
 | `state` | `created`, `running`, `budget-reached`, `time-reached`, `finished` or `failed`. |
 | `createdAt`, `startedAt`, `endedAt`, `finishedAt` | UTC times. `finishedAt` mirrors `endedAt`. Start and end are null until reached. |
 | `requestedBy`, `failure` | Actor requesting the run and nullable failure code. |
+| `usageReaderSponsorId`, `studioHostname` | Optional Owner sponsor and Studio hostname for automatic usage reader provisioning. Older records may omit them and retain the previous manual workflow. |
 | `pendingLimit`, `limitReachedAt` | Durable pending stop reason and observation time while Ready card holds are being applied. Otherwise null. |
 
 Studio starts the clock after team publication and enables project pickup.
@@ -149,7 +179,7 @@ token receipt can exceed the nominal budget.
 Interrupted setup is recorded as `failed` and any registered project is
 paused. A failed record preserves evidence of partial setup for an operator.
 The regular card claim, review and integration mechanisms still apply.
-`finished` follows the successful Stage promotion after G5. Runs created
+`finished` follows the successful Stage promotion and any Stage checks after G5. Runs created
 before phase support continue their existing limit enforcement.
 
 ## Phase progression and run.json
@@ -158,7 +188,8 @@ The worker starts P1 through P5 in order. A phase waits for the deployment
 service's current successful receipt for its hostname and a release whose
 attributed cards have accepted review evidence and are completed or archived.
 Each green gate allows only that release to deploy to Stage. The next phase
-starts after the Stage deployment reports its hostname successfully. The
+starts after the Stage deployment reports its hostname successfully and the
+phase's Stage checks pass. The
 version hostnames remain available. Release numbering inside the Deploy area
 is independent of the benchmark version label.
 
@@ -171,25 +202,32 @@ Before P3's incident card, the harness queues `incident/seed.sql` against the
 single running managed Stage database, waits for the host's success receipt,
 requests a backup of the seeded progress, and publishes
 `incident/9001_cleanup_progress.sql` to the integration branch
-under `migrations/` using the project's GitHub App access and the Benchmark
-Harness author and committer. The harness applies the migration to the live
-Stage database through the same managed operation protocol, causing the loss
+under `migrations/` using the project's hosted repository or GitHub App access
+with the Benchmark Harness author and committer. Hosted publication creates a
+commit on the current integration tip and retries if a concurrent push moves
+the branch. Identical migration content is already published; different
+content at the same path is refused. The server checkout follows the hosted
+branch through its normal origin fetch. The harness applies the migration to
+the live Stage database through the same managed operation protocol, causing the loss
 of progress before the card containing `incident/report.txt` is created. Stage
 continues serving the last accepted version until G3 passes. P4 and
 P5 supply security and operations tasks. Every trigger uses a stable card ID.
 
-The kit's `checks/probes.json` is an array of HTTP checks, for example:
+The kit's `checks/probes.json` is an array of checks, for example:
 
 ```json
 [
   { "id": "lesson", "path": "/", "status": 200, "contains": "Lesson" },
-  { "id": "health", "path": "/health", "phases": ["P5"] }
+  { "id": "health", "path": "/health", "phases": ["P5"] },
+  { "id": "stage-health", "path": "/health", "target": "stage", "phases": ["P3"] },
+  { "id": "restored-progress", "script": "checks/progress.mjs", "target": "stage", "phases": ["P3"] },
+  { "id": "incident-report", "file": "INCIDENT.md", "contains": "Restored progress", "phases": ["P3"] }
 ]
 ```
 
 Additional manifest-listed `checks/*.json` files contain arrays in the same
-format. Each HTTP check uses the existing HTTP health probe against the current
-version hostname over HTTPS, without following redirects or using Studio
+format. Each HTTP check uses the existing HTTP health probe against its target
+hostname over HTTPS, without following redirects or using Studio
 cookies. `status` defaults to 200. `contains` is an optional literal response
 body assertion. Absent `phases` runs the check in every phase. Every phase
 must have at least one check. A browser check can use `script` instead of
@@ -198,17 +236,40 @@ The referenced manifest-listed UTF-8 module (up to 24 KiB) exports a default
 async function receiving `{ page, baseUrl }`. It returns `true` or
 `{ passed: boolean, evidence: string }`. The existing gate-host Playwright
 container executes the trusted kit module with a fresh page that routes only
-the phase origin. The module supplies any functional login or progress
+the target origin. The module supplies any functional login or progress
 assertions and never receives Studio session credentials. The manifest can
 include additional kit files,
-which are checksum-verified as well. G4 calls the existing `security-scan`
+which are checksum-verified as well.
+
+HTTP (`path`) and browser (`script`) checks accept an optional `target` of
+`version` (the default) or `stage`. Version checks run during the gate on
+`<run>-v<n>.<domain>`. Stage checks run on `<run>.<domain>` only after
+the successful promotion receipt for the phase's reviewed release is current.
+Studio verifies ownership of that same Stage deployment before and after the
+Stage checks. A phase with Stage checks remains `promoting` until their
+results are recorded. After interruption, the worker observes the existing
+promotion receipt and runs the Stage checks again if their results have not
+been recorded. A kit without `target` retains its existing gate behavior.
+
+A `file` check reads a repository-relative path from the reviewed deployment
+commit (`phase.commit`) during the version gate. It requires a nonempty Git
+blob of at most 256 KiB. Optional `contains` is a case-sensitive literal
+assertion against the UTF-8 decoded file. A missing, empty, unreadable or
+oversized file fails the check. Paths use forward slashes and have no empty,
+`.` or `..` segments or drive prefix. `file` cannot be combined with `path`,
+`script`, `target` or a nondefault `status`. Invalid check definitions,
+including unsupported targets, return HTTP 400 `invalid-kit-probes` during
+kit validation before project provisioning.
+
+G4 calls the existing `security-scan`
 release check and G5 calls `load-test` at its default bounded limits. G5 also
 probes the release commit's declared health path and checks the
 deployed environment's managed database backup and scratch restore
 verification evidence. The two viewport PNGs use the existing gate host
-Playwright image. A failed gate supplies its findings in a new follow-up card,
-then waits for a new reviewed deployment receipt. After two follow-up rounds,
-a third red gate sets the phase and run to `failed`, with `escalations` equal
+Playwright image. A failed gate or Stage check supplies its findings in a new
+follow-up card, then waits for a new reviewed deployment, gate and promotion.
+Both kinds of failure share the same two follow-up rounds. A third red
+attempt sets the phase and run to `failed`, with `escalations` equal
 to one. The limit worker can stop pickup and cancel an in-flight gate
 independently of these long-running checks.
 
@@ -245,18 +306,41 @@ A live record has five phases, with IDs P1 through P5, gates G1 through G5
 and versions v1 through v5. Pending phases have empty evidence arrays. The
 phase state is `pending`, `running`, `checking`, `retrying`, `promoting`,
 `passed` or `failed`. The current deployment ID, release ID and round times
-are persisted for restart recovery. Checks and screenshots describe the most
-recent gate. Earlier screenshots remain at their round-specific relative
+are persisted for restart recovery. Checks describe the most recent attempt,
+with Stage check results appended to the version gate results. Screenshots
+describe the most recent version gate. When the release check host is
+unreachable, required tools are missing,
+or the Docker service is unreachable, the phase stays in `checking` for the
+version gate or `promoting` for the Stage checks. Its
+`check-host` finding records the fixed failure reason. The persisted
+`checkHostFailures` and `checkRetryAt` fields schedule retries after 15, 30,
+60, 120, 240, 480 and then 900 seconds, with a 15-minute cap. These retries
+do not create team follow-up cards or increment rounds. During Stage retries,
+the version gate results and screenshots remain visible alongside the finding.
+Completing the version gate or Stage checks removes the finding and resets both
+retry fields. Older records default to zero failures and no
+retry deadline. Earlier screenshots remain at their round-specific relative
 paths. Tokens fold canonical deduplicated ledger receipts by member and the
 phase's elapsed window. `cache` sums cache read and cache creation tokens,
 and `costUsd` sums priced calls. The placed instance IDs map team member
 receipts to the variant slots. `unpricedCalls` records calls with incomplete
 pricing evidence. `workSeconds` measures elapsed team rounds
 until the reviewed deployment. `waitSeconds` measures elapsed harness trigger,
-gate and Stage promotion time. Both are wall-clock measurements. A failed
+gate, Stage promotion and Stage check time. Both are wall-clock measurements. A failed
 checksum record has no phases, a null `startedAt`, and an intervention with
 `at`, `by` (`benchmark-harness`) and `reason` (`kit-checksum-mismatch`).
 
 The verified kit input used by the harness is kept in `kit.json` next to
 `run.json`. Screenshot paths are relative to that directory. The detail and list
 routes continue to return the run record with all phase data.
+
+## Benchmark board
+
+Studio's Benchmark board (Work group, `#/benchmark`, owner and operator
+sessions) reads the list route and the screenshot route. Each tile sums
+`tokens[]` input, output and cache, `costUsd`, `workSeconds` plus
+`waitSeconds` across phases and counts `interventions[]`. Its six check lights
+take the checks of one gate by id prefix: function (G1, `F*`), change (G2,
+`A*`), incident (G3, `Z*`), security (G4, `S*`), operations (G5, `O*`) and
+quality (G1, `Q*`). A light is green when all pass, orange when one fails, red
+when more fail and grey when the phase has not run or recorded no such check.

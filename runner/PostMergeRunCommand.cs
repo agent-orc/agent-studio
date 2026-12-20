@@ -112,10 +112,20 @@ public sealed class PostMergeRunCommand
     }
 
     internal Action? OnWindowNeedsCodingCapacity { get; init; }
+    internal Action? OnCodingCapacityAcquired { get; init; }
+    internal PostMergeRunProgress? Progress { get; init; }
+    internal Func<string?>? MemoryRefusal { get; init; }
+    internal string? ObservedTip { get; init; }
+    private PostMergeWindowObservation? _lastObservation;
+    private bool _observing;
+    private void Step(string step) { if (!_observing) Progress?.Step(step); }
+    private Task<T> Request<T>(Func<CancellationToken, Task<T>> request, CancellationToken ct)
+        => PostMergeDeadline.RequestAsync(request, _clock, ct);
 
     public async Task<int> ExecuteAsync(CancellationToken ct, bool observeOnly = false, bool placementOnly = false,
         bool deferNightlyRecovery = false, bool recoveryOnly = false)
     {
+        _observing = observeOnly;
         if (_options.DryRun)
         {
             _output.WriteLine($"post-merge dry-run project={_options.Project} mode={_options.Mode} checkout={_options.Checkout}");
@@ -137,13 +147,61 @@ public sealed class PostMergeRunCommand
         var readOnlyObservation = claim is null && observeOnly && _options.RepositoryUrl is not null;
         if (claim is null && !readOnlyObservation)
         { _output.WriteLine("post-merge checkout already claimed"); return 0; }
-        if (claim is not null && File.Exists(JournalPath))
+        using var limit = new CancellationTokenSource(TimeSpan.FromHours(_options.Mode == "nightly" ? 12 : 3), _clock);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct, limit.Token);
+        try
+        {
+            return await ExecuteClaimedAsync(deadline.Token, observeOnly, placementOnly, deferNightlyRecovery, recoveryOnly, readOnlyObservation);
+        }
+        catch (Exception exception) when (Progress?.InterruptionReason is not null || !ct.IsCancellationRequested &&
+            (limit.IsCancellationRequested || exception is TimeoutException))
+        {
+            var failure = Progress?.InterruptionReason ?? $"exceeded its time limit: {exception.Message}";
+            if (!observeOnly) Progress?.Interrupt(failure);
+            var reason = $"{Progress?.Describe() ?? "post-merge run"} {failure}";
+            _output.WriteLine(reason);
+            if (!observeOnly && claim is not null)
+            {
+                using var settlement = new CancellationTokenSource(TimeSpan.FromMinutes(2), _clock);
+                try
+                {
+                    if (_journal is not null)
+                    {
+                        if (_journal.Terminal is null) PrepareInterruption(reason);
+                        if (OperatingSystem.IsLinux()) await ReapInterruptedAsync(settlement.Token);
+                        if (_journal.Fence == 0) { await Post(_journal.Started, settlement.Token); SaveJournal(); }
+                        await DeliverTerminalAsync(settlement.Token);
+                    }
+                    else if ((_lastObservation?.TipSha ?? ObservedTip) is { } tip)
+                    {
+                        await ObserveWindow(tip, _lastObservation?.OpenedAtUtc ?? _clock.GetUtcNow(),
+                            _clock.GetUtcNow(), _lastObservation?.WindowMinutes ?? (int)_options.Window.TotalMinutes, reason, settlement.Token);
+                    }
+                }
+                catch (Exception deliveryError) when (deliveryError is IOException or HttpRequestException or OperationCanceledException or TimeoutException or WorktreeProcessException)
+                { _output.WriteLine($"post-merge interruption delivery failed: {deliveryError.Message}"); }
+            }
+            return 1;
+        }
+    }
+
+    private string? CodingRefusal(CoverageHostLoad host) => MemoryRefusal?.Invoke()
+        ?? PostMergeCodingShare.Refusal(host.ActiveSlots, _options.MaxSlots)
+        ?? (host.ActiveSlots >= _options.MaxSlots ? "coding host has no execution capacity" : null);
+
+    private async Task<int> ExecuteClaimedAsync(CancellationToken ct, bool observeOnly, bool placementOnly,
+        bool deferNightlyRecovery, bool recoveryOnly, bool readOnlyObservation)
+    {
+        if (!readOnlyObservation && File.Exists(JournalPath))
         {
             // Observers must leave the interrupted workspace and its evidence untouched.
-            if (observeOnly || claim is null) return 0;
+            if (observeOnly) return 0;
             _journal = ReadJournal();
+            Progress?.SetRun(_journal.Started.Id, _journal.Started.StartedAtUtc);
+            Step("journal recovery");
             if (_options.StateProjectId is not null && await WasSupersededAsync(ct))
             {
+                CleanupWorkspace(CommandWorkspace);
                 ArchiveJournal();
                 _journal = null;
             }
@@ -152,6 +210,8 @@ public sealed class PostMergeRunCommand
                 if (placementOnly || deferNightlyRecovery && _journal.Started.Kind == "nightly") return 0;
                 if (_journal.Terminal is not null)
                 {
+                    if (OperatingSystem.IsLinux()) await ReapInterruptedAsync(ct);
+                    if (_journal.Fence == 0) { await Post(_journal.Started, ct); SaveJournal(); }
                     await DeliverTerminalAsync(ct);
                     return 0;
                 }
@@ -162,11 +222,18 @@ public sealed class PostMergeRunCommand
                     await InterruptAsync("host interrupted with an incomplete command or changed workspace", ct);
                     return 1;
                 }
+                if (!_options.GateExecution && CodingRefusal(_probeHost()) is { } recoveryRefusal)
+                {
+                    _output.WriteLine($"post-merge recovery waiting: {recoveryRefusal}");
+                    if (_journal.Started.Kind == "window") OnWindowNeedsCodingCapacity?.Invoke();
+                    return 0;
+                }
                 return await ExecuteOwnedAsync(ct);
             }
         }
         if (recoveryOnly) return 0;
-        using (var escalation = await _http.PostAsync(StateUrl() + "/escalation-check", null, ct))
+        Step("escalation check");
+        using (var escalation = await Request(token => _http.PostAsync(StateUrl() + "/escalation-check", null, token), ct))
             PostMergeHostScheduler.EnsureAccepted(escalation, "escalation check");
         var host = _probeHost();
         var admissionReason = host.ActiveSlots >= _options.MaxSlots
@@ -177,9 +244,10 @@ public sealed class PostMergeRunCommand
         // host is what pushed the host into swap on 27.11.2026.
         var codingShareReason = _options.GateExecution
             ? null : PostMergeCodingShare.Refusal(host.ActiveSlots, _options.MaxSlots);
-        admissionReason = codingShareReason ?? admissionReason;
+        var memoryReason = _options.GateExecution ? null : MemoryRefusal?.Invoke();
+        admissionReason = memoryReason ?? codingShareReason ?? admissionReason;
         if (placementOnly) admissionReason ??= "coding host has no execution capacity";
-        if (readOnlyObservation) admissionReason = "post-merge checkout occupied";
+        if (readOnlyObservation) admissionReason = Progress?.Describe() ?? "post-merge checkout occupied";
         var freeSlots = Math.Max(0, _options.MaxSlots - host.ActiveSlots);
         if (!readOnlyObservation)
         {
@@ -214,10 +282,12 @@ public sealed class PostMergeRunCommand
                 if (!reset.Success) throw new IOException(reset.StdErr);
             }
         }
-        var state = await PostMergeHostScheduler.ReadStateAsync(_http, StateUrl(), ct)
+        Step("state read");
+        var state = await Request(token => PostMergeHostScheduler.ReadStateAsync(_http, StateUrl(), token), ct)
             ?? throw new IOException("Post-merge state was unavailable.");
         // An active suite owns the checkout and FETCH_HEAD. Observers only
         // update this separate ref and Git's object database.
+        Step("repository fetch");
         var fetchedRef = readOnlyObservation ? ObservationRef : "FETCH_HEAD";
         // The gate transport already authenticated and materialized the pinned commit.
         var fetch = readOnlyObservation
@@ -226,8 +296,7 @@ public sealed class PostMergeRunCommand
                 $"+{_options.Branch}:{ObservationRef}")
             : _options.GateExecution && _options.PinnedTipSha is { } pinned
                 ? await Git(ct, "update-ref", "FETCH_HEAD", pinned)
-                : await RepositoryCredentialRouting.FetchScheduledAsync(_options.Checkout, _options.Remote,
-                    _options.PinnedTipSha ?? _options.Branch, ct);
+                : await FetchAsync(ct);
         if (!fetch.Success) throw new IOException(fetch.StdErr);
         var resolved = await Git(ct, "rev-parse", "--verify", fetchedRef + "^{commit}");
         if (!resolved.Success) throw new IOException(resolved.StdErr);
@@ -238,14 +307,15 @@ public sealed class PostMergeRunCommand
             return 0;
         }
         var now = _clock.GetUtcNow();
-        var id = _options.RunId ?? Guid.NewGuid().ToString("N");
+        var id = _options.RunId ?? Progress?.RunId ?? Guid.NewGuid().ToString("N");
+        if (!observeOnly) Progress?.SetRun(id);
         var nightlyChecked = _options.Mode == "nightly" && state.Runs.Any(run => run.Kind == "nightly"
             && run.Status == "green" && run.TipSha == tip
             && run.StartedAtUtc.UtcDateTime.Date == now.UtcDateTime.Date);
         // AGT-4760: an owner lift or a run-again request measures the current tip again, even when
         // it is the last green tip or already has a red receipt.
         var fresh = _options.Mode == "window" && state.FreshRun is not null;
-        if (!fresh && string.Equals(tip, state.LastGreenSha, StringComparison.OrdinalIgnoreCase)
+        if ((!readOnlyObservation || Progress is null) && !fresh && string.Equals(tip, state.LastGreenSha, StringComparison.OrdinalIgnoreCase)
             && (_options.Mode == "window" || nightlyChecked))
         {
             await ObserveWindow(tip, null, now, state.WindowMinutes ?? (int)_options.Window.TotalMinutes, null, ct);
@@ -286,15 +356,18 @@ public sealed class PostMergeRunCommand
                 state.WindowMaxMerges ?? _options.MaxMerges,
                 state.WindowMinutes is { } minutes
                     ? TimeSpan.FromMinutes(minutes) : _options.Window);
-            await ObserveWindow(tip, merges.Count == 0 ? null : merges.Min(merge => merge.At), now,
+            if (readOnlyObservation && windowOpened is null && state.ActiveRun is { } active)
+                windowOpened = active.WindowOpenedAtUtc ?? active.StartedAtUtc;
+            await ObserveWindow(tip, windowOpened, now,
                 state.WindowMinutes ?? (int)_options.Window.TotalMinutes, admissionReason, ct);
             if (!close.Close && !fresh) { _output.WriteLine($"post-merge pending tip={tip}: {close.Reason}"); return 0; }
         }
 
         if (!observeOnly && _options.UseGateCapacity)
         {
-            using var placement = await _http.PostAsJsonAsync(StateUrl() + "/placement?kind=" + _options.Mode,
-                new PostMergeWindowObservation(tip, windowOpened, now, windowMinutes, admissionReason), Json, ct);
+            Step("gate placement");
+            using var placement = await Request(token => _http.PostAsJsonAsync(StateUrl() + "/placement?kind=" + _options.Mode,
+                new PostMergeWindowObservation(tip, windowOpened, now, windowMinutes, admissionReason), Json, token), ct);
             PostMergeHostScheduler.EnsureAccepted(placement, "placement");
             var destination = await placement.Content.ReadFromJsonAsync<PostMergePlacement>(Json, ct);
             if (destination?.Executor == "gate")
@@ -304,12 +377,12 @@ public sealed class PostMergeRunCommand
                 return 0;
             }
             if (destination?.Executor == "closed") return 0;
-            if (placementOnly && _options.Mode == "window" && destination?.Executor == "run")
+            if ((placementOnly || codingShareReason is not null || memoryReason is not null) && _options.Mode == "window" && destination?.Executor == "run")
                 OnWindowNeedsCodingCapacity?.Invoke();
         }
         var promoted = _options.Mode == "window"
             && (fresh || PostMergeSchedulingPolicy.DeadlineReached(windowOpened, windowMinutes, now));
-        if (observeOnly || placementOnly || codingShareReason is not null
+        if (observeOnly || placementOnly || memoryReason is not null || codingShareReason is not null
             || !_options.GateExecution && !promoted && admissionReason is not null)
         {
             if (admissionReason is not null) _output.WriteLine($"post-merge waiting: {admissionReason}");
@@ -320,8 +393,8 @@ public sealed class PostMergeRunCommand
         var definition = ProjectDefinitionReader.ReadWorkspace(_options.Checkout).Definition;
         if (definition is null || definition.TestSuites.Count == 0 && definition.Commands.Test.Count == 0)
         {
-            using var closed = await _http.PostAsJsonAsync(StateUrl() + "/close-window",
-                new PostMergeWindowClosure(tip, now, NoTestDefinition), Json, ct);
+            using var closed = await Request(token => _http.PostAsJsonAsync(StateUrl() + "/close-window",
+                new PostMergeWindowClosure(tip, now, NoTestDefinition), Json, token), ct);
             PostMergeHostScheduler.EnsureAccepted(closed, "window closure");
             return 0;
         }
@@ -346,6 +419,17 @@ public sealed class PostMergeRunCommand
                 Suite: definition.TestSuites.FirstOrDefault(item => item.Command == command)))
             .Where(item => item.Suite is not null)
             .Select(item => (item.Suite!.Id, MayShard(item.Suite, item.Command) ? "auto" : "1")).ToArray();
+        // Placement and planning can take time. Recheck the protected coding admission before starting.
+        if (!_options.GateExecution && CodingRefusal(_probeHost()) is { } refusal)
+        {
+            _output.WriteLine($"post-merge waiting: {refusal}");
+            if (_options.Mode == "window")
+            {
+                await ObserveWindow(tip, windowOpened, _clock.GetUtcNow(), windowMinutes, refusal, ct);
+                OnWindowNeedsCodingCapacity?.Invoke();
+            }
+            return 0;
+        }
         var started = new PostMergeRunRecord(id, _options.Project, _options.Mode, tip,
             from, opened, now, merges.Count, commands, [], "running", now, null,
             StartLoadPerCore: host.LoadPerCore, StartOccupiedSlots: host.ActiveSlots)
@@ -356,9 +440,12 @@ public sealed class PostMergeRunCommand
             Envelope = await EnvelopeAsync(definition, commands, PostMergeEnvelopeProbe.ShardPlan(planned),
                 host.LoadPerCore, null, ct),
         };
+        Step("workspace checkpoint");
+        CleanupOrphanWorkspaces();
         _journal = new(started, state, definition, freeSlots, Guid.NewGuid().ToString("N"))
         { WorkspaceDigest = CheckpointDigest(ct) };
         SaveJournal();
+        Step("start receipt");
         await Post(started, ct);
         SaveJournal();
         return await ExecuteOwnedAsync(ct);
@@ -366,6 +453,7 @@ public sealed class PostMergeRunCommand
 
     internal async Task<int> ExecuteOwnedAsync(CancellationToken ct)
     {
+        OnCodingCapacityAcquired?.Invoke();
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var renewal = RenewLoopAsync(lifetime);
         try { return await ExecutePlanAsync(lifetime.Token); }
@@ -394,6 +482,10 @@ public sealed class PostMergeRunCommand
 
     private async Task<int> ExecutePlanAsync(CancellationToken ct)
     {
+        Step("execution preparation");
+        RequireUnlinkedWorkRoot();
+        if (Directory.Exists(CommandWorkspace) && (File.GetAttributes(CommandWorkspace) & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("Post-merge workspace must not be a link.");
         var started = _journal!.Started;
         var state = _journal.State;
         var definition = _journal.Definition;
@@ -450,7 +542,7 @@ public sealed class PostMergeRunCommand
             if (!testsStarted && (definition.TestSuites.Any(suite => suite.Command == command)
                 || definition.Commands.Test.Contains(command)))
             {
-                if (BeforeTests is not null) await BeforeTests(ct);
+                if (BeforeTests is not null) { Step("test admission"); await Request(async token => { await BeforeTests(token); return true; }, ct); }
                 testsStarted = true;
             }
             var verdictStart = verdicts.Count;
@@ -513,9 +605,10 @@ public sealed class PostMergeRunCommand
             }
             _journal!.Checkpoint = started with { Verdicts = verdicts.ToArray(),
                 TestVerdicts = ledger.HasTests ? ledger.Verdicts() : null, FocusedRuns = ledger.FocusedRuns() };
+            Step("workspace checkpoint");
             _journal.WorkspaceDigest = CheckpointDigest(ct);
             SaveJournal();
-            if (AfterCheckpoint is not null) await AfterCheckpoint(ct);
+            if (AfterCheckpoint is not null) await AfterCheckpoint(ct).WaitAsync(ct);
             if (verdicts.Any(verdict => verdict.ExitCode != 0)) break;
         }
         var status = verdicts.All(v => v.ExitCode == 0) && verdicts.Count >= commands.Count
@@ -529,7 +622,7 @@ public sealed class PostMergeRunCommand
         {
             try { failure = await AttributeFailureAsync(state, definition, tip, verdicts, ledger, ct); }
             catch (Exception exception) when (exception is not (OperationCanceledException
-                or PostMergeCheckpointException or PhysicalLaunchException))
+                or PostMergeCheckpointException or PhysicalLaunchException or TimeoutException))
             {
                 _output.WriteLine($"post-merge attribution unavailable: {exception.GetType().Name}: {exception.Message}");
                 var failed = verdicts.First(verdict => verdict.ExitCode != 0);
@@ -568,7 +661,8 @@ public sealed class PostMergeRunCommand
                 && TestEnvelope.MatchesReference(actual, _referenceEnvelope),
             EnvelopeCanaryPassed = _canaryFailed ? false : _canaryObserved ? true : null };
         SaveJournal();
-        if (AfterTerminalPrepared is not null) await AfterTerminalPrepared(ct);
+        if (AfterTerminalPrepared is not null) await AfterTerminalPrepared(ct).WaitAsync(ct);
+        Step("terminal receipt");
         await DeliverTerminalAsync(ct);
         _output.WriteLine($"post-merge {status} tip={tip} commands={verdicts.Count}");
         return status == "green" ? 0 : 1;
@@ -584,7 +678,13 @@ public sealed class PostMergeRunCommand
     private bool _terminalDelivered;
     private string JournalPath => Path.Combine(_options.Checkout, ".post-merge-journal.json");
 
-    private string CommandWorkspace => Path.Combine(_options.Checkout, ".post-merge-work", _journal!.Owner);
+    private string WorkRoot => Path.Combine(_options.Checkout, ".post-merge-work");
+    private string CommandWorkspace => WorkspaceFor(_journal!.Owner);
+    private string WorkspaceFor(string owner)
+    {
+        if (!Guid.TryParseExact(owner, "N", out _)) throw new IOException("Invalid post-merge workspace owner.");
+        return Path.Combine(WorkRoot, owner);
+    }
     private string ShortTempRoot => ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(), CommandWorkspace, "pm-");
 
     internal PostMergeHostJournal? RecoveryJournal() => File.Exists(JournalPath) ? ReadJournal() : null;
@@ -610,15 +710,20 @@ public sealed class PostMergeRunCommand
 
     // Include ignored build outputs: a clean Git status cannot validate a completed build.
     // Record symlinks without traversing outside the checkpointed roots.
-    internal string WorkspaceDigest(CancellationToken ct = default)
+    internal string WorkspaceDigest(CancellationToken ct = default) => WorkspaceDigest(_journal, new(), ct);
+
+    private string WorkspaceDigest(PostMergeHostJournal? journal, DigestProgress progress, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var buffer = new byte[64 * 1024];
         using var fileDigest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         void Add(string value) => digest.AppendData(Encoding.UTF8.GetBytes(value + "\0"));
-        var shortTemp = _journal is not null && Directory.Exists(ShortTempRoot) ? ShortTempRoot : null;
-        if (shortTemp is not null && !ReviewAttemptTemp.OwnedBy(shortTemp, CommandWorkspace))
+        var workspace = journal is null ? null : WorkspaceFor(journal.Owner);
+        var tempRoot = workspace is null ? null : ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(), workspace, "pm-");
+        var shortTemp = Directory.Exists(tempRoot) ? tempRoot : null;
+        if (shortTemp is not null) progress.Entry = Path.Combine(shortTemp, ReviewAttemptTemp.OwnerFileName);
+        if (shortTemp is not null && !OwnsShortTemp(shortTemp, workspace!))
             throw new IOException("The post-merge temp directory has a different owner.");
         var checkout = Path.TrimEndingDirectorySeparator(Path.GetFullPath(_options.Checkout));
         var checkoutPrefix = checkout + Path.DirectorySeparatorChar;
@@ -682,13 +787,19 @@ public sealed class PostMergeRunCommand
             catch (FileNotFoundException) { return; }
             if (checkoutGitDir || (attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
                 throw new IOException("Git common directory cannot be validated for post-merge checkpoint reuse.");
-            RequireRealDirectory(CoveredPath(gitDir, File.ReadAllText(common).TrimEnd('\r', '\n')));
+            RequireRealDirectory(CoveredPath(gitDir, PostMergeCheckpointFile.ReadText(common).TrimEnd('\r', '\n')));
         }
 
         void Walk(string root, string directory)
         {
+            ct.ThrowIfCancellationRequested();
+            progress.Entry = directory;
             foreach (var path in Directory.EnumerateFileSystemEntries(directory).Order(StringComparer.Ordinal))
             {
+                ct.ThrowIfCancellationRequested();
+                progress.Entry = path;
+                Interlocked.Increment(ref progress.Count);
+                BeforeDigestEntry?.Invoke(path, ct);
                 ct.ThrowIfCancellationRequested();
                 var name = Path.GetFileName(path);
                 var isGitEntry = name.Equals(".git", pathComparison);
@@ -721,7 +832,7 @@ public sealed class PostMergeRunCommand
                     else
                     {
                         const string prefix = "gitdir: ";
-                        var gitFile = File.ReadAllText(path).TrimEnd('\r', '\n');
+                        var gitFile = PostMergeCheckpointFile.ReadText(path).TrimEnd('\r', '\n');
                         if (!gitFile.StartsWith(prefix, StringComparison.Ordinal))
                             throw new IOException("Invalid .git file prevents post-merge checkpoint reuse.");
                         var gitDir = CoveredPath(directory, gitFile[prefix.Length..]);
@@ -745,7 +856,14 @@ public sealed class PostMergeRunCommand
                 }
                 if (!OperatingSystem.IsWindows()) Add(File.GetUnixFileMode(path).ToString());
                 if (isDirectory) { Walk(root, path); continue; }
-                using var file = File.OpenRead(path);
+                var kind = PostMergeCheckpointFile.Kind(path);
+                if (kind != PostMergeCheckpointFile.Regular)
+                {
+                    Add($"special:{kind:x4}");
+                    continue;
+                }
+                using var file = PostMergeCheckpointFile.OpenRead(path);
+                ct.ThrowIfCancellationRequested();
                 int read;
                 while ((read = file.Read(buffer)) > 0)
                 {
@@ -761,14 +879,16 @@ public sealed class PostMergeRunCommand
             Add(shortTemp);
             Walk(shortTemp, shortTemp);
         }
-        var home = _journal is null ? checkout : Path.Combine(CommandWorkspace, "home");
+        var home = workspace is null ? checkout : Path.Combine(workspace, "home");
         var temp = shortTemp is not null ? Path.Combine(shortTemp, "t")
-            : _journal is null ? checkout : Path.Combine(CommandWorkspace, "temp");
-        var environment = TestEnvelope.BuildEnvironment(_journal?.Definition.Environment ?? TestEnvelope.EmptyEnvironment,
+            : workspace is null ? checkout : Path.Combine(workspace, "temp");
+        var environment = TestEnvelope.BuildEnvironment(journal?.Definition.Environment ?? TestEnvelope.EmptyEnvironment,
             home, temp);
 
         ProcessResult ReadGit(string directory, string[] arguments, Action<string>? onLine = null, Stream? stdout = null)
         {
+            progress.Entry = Path.Combine(directory, ".git") + " (" + string.Join(" ", arguments) + ")";
+            ct.ThrowIfCancellationRequested();
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(30));
             try
@@ -819,13 +939,41 @@ public sealed class PostMergeRunCommand
         return Convert.ToHexString(digest.GetHashAndReset());
     }
 
+    private sealed class DigestProgress
+    {
+        public volatile string Entry = "workspace root";
+        public int Count;
+    }
+
+    internal Action<string, CancellationToken>? BeforeDigestEntry { get; init; }
+
     private string? CheckpointDigest(CancellationToken ct)
     {
-        try { return WorkspaceDigest(ct); }
+        var progress = new DigestProgress();
+        var started = _clock.GetTimestamp();
+        var journal = _journal;
+        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(2), _clock);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct, limit.Token);
+        var token = stop.Token;
+        var pending = Task.Run(() => WorkspaceDigest(journal, progress, token));
+        try { return pending.WaitAsync(token).GetAwaiter().GetResult(); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // A late filesystem read owns only local hash state and cannot publish a checkpoint.
+            _ = pending.ContinueWith(task => _ = task.Exception, CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            ct.ThrowIfCancellationRequested();
+            _output.WriteLine($"post-merge checkpoint timed out at {progress.Entry}");
+            return null;
+        }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             _output.WriteLine($"post-merge checkpoint cannot be reused: {exception.Message}");
             return null;
+        }
+        finally
+        {
+            _output.WriteLine($"post-merge checkpoint entries={Volatile.Read(ref progress.Count)} durationMs={_clock.GetElapsedTime(started).TotalMilliseconds:0}");
         }
     }
 
@@ -864,15 +1012,13 @@ public sealed class PostMergeRunCommand
     private async Task<DateTimeOffset> RenewAsync(bool recover, CancellationToken ct)
     {
         var journal = _journal!;
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromSeconds(20));
         using var request = new HttpRequestMessage(HttpMethod.Post, StateUrl() + "/runs")
         { Content = JsonContent.Create(journal.Started, options: Json) };
         request.Headers.Add("X-Post-Merge-Owner", journal.Owner);
         request.Headers.Add("X-Post-Merge-Fence", journal.Fence.ToString(System.Globalization.CultureInfo.InvariantCulture));
         request.Headers.Add("X-Post-Merge-Operation", recover ? "recover" : "renew");
         if (journal.RecoveryId is not null) request.Headers.Add("X-Post-Merge-Recovery-Id", journal.RecoveryId);
-        using var response = await _http.SendAsync(request, deadline.Token);
+        using var response = await PostMergeDeadline.RequestAsync(token => _http.SendAsync(request, token), _clock, ct, TimeSpan.FromSeconds(20));
         PostMergeHostScheduler.EnsureAccepted(response, recover ? "run custody recovery" : "run custody renewal");
         var custody = await response.Content.ReadFromJsonAsync<HostCustody>(Json, ct)
             ?? throw new IOException("Post-merge custody response was empty.");
@@ -901,7 +1047,7 @@ public sealed class PostMergeRunCommand
 
     private async Task<bool> WasSupersededAsync(CancellationToken ct)
     {
-        var state = await PostMergeHostScheduler.ReadStateAsync(_http, StateUrl(), ct)
+        var state = await Request(token => PostMergeHostScheduler.ReadStateAsync(_http, StateUrl(), token), ct)
             ?? throw new IOException("Post-merge state was unavailable during recovery.");
         var journal = _journal!;
         if (state.ActiveRun?.Id == journal.Started.Id) return false;
@@ -909,6 +1055,48 @@ public sealed class PostMergeRunCommand
         return recorded is not null
             ? journal.Terminal is null || recorded.Status != journal.Terminal.Status || recorded.Reason != journal.Terminal.Reason
             : journal.Fence != 0;
+    }
+
+    private static bool OwnsShortTemp(string root, string workspace)
+    {
+        if (!Directory.Exists(root) || (File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0) return false;
+        try
+        {
+            return PostMergeCheckpointFile.ReadText(Path.Combine(root, ReviewAttemptTemp.OwnerFileName)).Trim()
+                == Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspace));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    private void CleanupOrphanWorkspaces()
+    {
+        if (!Directory.Exists(WorkRoot)) return;
+        RequireUnlinkedWorkRoot();
+        foreach (var workspace in Directory.EnumerateDirectories(WorkRoot))
+            CleanupWorkspace(workspace);
+    }
+
+    private void RequireUnlinkedWorkRoot()
+    {
+        if (Directory.Exists(WorkRoot) && (File.GetAttributes(WorkRoot) & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("Post-merge work root must not be a link.");
+    }
+
+    private void CleanupWorkspace(string workspace)
+    {
+        try
+        {
+            RequireUnlinkedWorkRoot();
+            var shortTemp = ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(), workspace, "pm-");
+            if (OwnsShortTemp(shortTemp, workspace) && !ReviewAttemptTemp.Remove(shortTemp))
+            {
+                _output.WriteLine($"post-merge envelope cleanup unavailable: {shortTemp}");
+                return; // Keep the work folder so a later orphan sweep can retry.
+            }
+            if (Directory.Exists(workspace)) Directory.Delete(workspace, recursive: true);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        { _output.WriteLine($"post-merge envelope cleanup unavailable: {exception.Message}"); }
     }
 
     private void ArchiveJournal()
@@ -921,14 +1109,7 @@ public sealed class PostMergeRunCommand
     private async Task DeliverTerminalAsync(CancellationToken ct)
     {
         await Post(_journal!.Terminal!, ct);
-        try
-        {
-            if (ReviewAttemptTemp.OwnedBy(ShortTempRoot, CommandWorkspace) && !ReviewAttemptTemp.Remove(ShortTempRoot))
-                _output.WriteLine($"post-merge envelope cleanup unavailable: {ShortTempRoot}");
-            if (Directory.Exists(CommandWorkspace)) Directory.Delete(CommandWorkspace, recursive: true);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        { _output.WriteLine($"post-merge envelope cleanup unavailable: {exception.Message}"); }
+        CleanupWorkspace(CommandWorkspace);
         lock (_journalGate)
         {
             if (_journal.Terminal!.Status == "inconclusive")
@@ -940,6 +1121,12 @@ public sealed class PostMergeRunCommand
 
     private async Task InterruptAsync(string reason, CancellationToken ct)
     {
+        PrepareInterruption(reason);
+        await DeliverTerminalAsync(ct);
+    }
+
+    private void PrepareInterruption(string reason)
+    {
         var checkpoint = _journal!.Checkpoint ?? _journal.Started;
         var retained = checkpoint.Verdicts.ToList();
         foreach (var command in _journal.Commands.OfType<PostMergeHostCommand>())
@@ -949,7 +1136,6 @@ public sealed class PostMergeRunCommand
         { Status = "inconclusive", FinishedAtUtc = _clock.GetUtcNow(), Reason = reason,
             Verdicts = retained.Take(64).ToArray() };
         SaveJournal();
-        await DeliverTerminalAsync(ct);
     }
 
     // Reconstructed-service tests enter at the durable execution boundary.
@@ -1119,7 +1305,7 @@ public sealed class PostMergeRunCommand
             try { clean = (await Git(ct, args)).Success; }
             finally
             {
-                using var restoreDeadline = new CancellationTokenSource();
+                using var restoreDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
                 using var stopRestore = ct.Register(() => restoreDeadline.CancelAfter(TimeSpan.FromSeconds(10)));
                 if (!clean)
                 {
@@ -1217,7 +1403,7 @@ public sealed class PostMergeRunCommand
         }
         finally
         {
-            using var restoreDeadline = new CancellationTokenSource();
+            using var restoreDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             using var stopRestore = ct.Register(() => restoreDeadline.CancelAfter(TimeSpan.FromSeconds(10)));
             var restored = await Git(restoreDeadline.Token, "checkout", "--quiet", "--detach", "--force", tip);
             if (!restored.Success) throw new IOException(restored.StdErr);
@@ -1290,7 +1476,9 @@ public sealed class PostMergeRunCommand
     private async Task<(int ExitCode, bool TimedOut, string Output)> RunReferenceCommand(string command,
         IReadOnlyDictionary<string, string> environment, CancellationToken ct)
     {
-        await ReferenceToken.WaitAsync(ct);
+        Step("reference capacity");
+        if (!await ReferenceToken.WaitAsync(TimeSpan.FromMinutes(5), ct))
+            throw new TimeoutException("Post-merge reference capacity unavailable.");
         try
         {
             var result = await RunCommand(command, environment, ct, TestEnvelope.Reference);
@@ -1313,16 +1501,22 @@ public sealed class PostMergeRunCommand
         ct.ThrowIfCancellationRequested();
         var begun = System.Diagnostics.Stopwatch.GetTimestamp();
         var ordinal = Interlocked.Increment(ref _commandOrdinal) - 1;
+        Step("test command " + (ordinal + 1) + " setup");
         _output.WriteLine($"post-merge {command}");
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromHours(2));
+        using var limit = new CancellationTokenSource(PostMergeDeadline.CommandLimit, _clock);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct, limit.Token);
         // AGT-4234: on the coding host the run gets one worker's memory ceiling;
         // a gate run's reserved cgroup already carries the grant's ceiling.
         using var envelope = WorkerCgroup.PrepareTestCommand(environment, line => _output.WriteLine(line),
             _testHome, _testTemp, shape, PhysicalCgroup?.CgroupDirectory,
             memory: !_options.GateExecution && PhysicalCgroup is null && _hostOptions is { WorkerEnvelopeEnabled: true } host
                 ? WorkerCgroup.TestCommandMemory(WorkerResourceEnvelope.FromOptions(host)) : null);
-        if (CommandExecutor is null) await envelope.ProbeSdkAsync(_options.Checkout, ct);
+        if (CommandExecutor is null)
+        {
+            try { await envelope.ProbeSdkAsync(_options.Checkout, timeout.Token); }
+            catch (OperationCanceledException) when (limit.IsCancellationRequested && !ct.IsCancellationRequested)
+            { throw new TimeoutException("Post-merge SDK probe exceeded its time limit."); }
+        }
         _lastEnvelope = envelope.Fingerprint(environment, "command=1");
         _sdkVersion ??= _lastEnvelope.SdkVersion;
         var sourceSha = _journal?.Started.TipSha;
@@ -1332,6 +1526,7 @@ public sealed class PostMergeRunCommand
             if (!source.Success) throw new IOException(source.StdErr);
             sourceSha = source.StdOut.Trim();
         }
+        Step("test command " + (ordinal + 1));
         string CommandInput(PostMergeEnvelopeFingerprint fingerprint)
         {
             var bytes = JsonSerializer.SerializeToUtf8Bytes(new { command, sourceSha, environment, shape, Envelope = fingerprint }, Json);
@@ -1379,7 +1574,10 @@ public sealed class PostMergeRunCommand
         }
         if (CommandExecutor is not null)
         {
-            var simulated = await CommandExecutor(command, ct);
+            (int ExitCode, bool TimedOut, string Output) simulated;
+            try { simulated = await CommandExecutor(command, timeout.Token).WaitAsync(timeout.Token); }
+            catch (OperationCanceledException) when (limit.IsCancellationRequested && !ct.IsCancellationRequested)
+            { throw new TimeoutException("Post-merge test command exceeded its time limit."); }
             Checkpoint(simulated.ExitCode, simulated.TimedOut, simulated.Output);
             return simulated;
         }
@@ -1408,16 +1606,19 @@ public sealed class PostMergeRunCommand
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            Checkpoint(124, true, "");
-            return (124, true, "");
+            throw new TimeoutException("Post-merge test command exceeded its time limit.");
         }
     }
 
     private async Task ObserveWindow(string tip, DateTimeOffset? opened, DateTimeOffset now,
         int minutes, string? admissionReason, CancellationToken ct)
     {
-        using var response = await _http.PostAsJsonAsync(StateUrl() + "/window",
-            new PostMergeWindowObservation(tip, opened, now, minutes, admissionReason), Json, ct);
+        if (_observing && Progress?.InterruptionReason is not null) return;
+        if (opened is { } at && admissionReason is not null && now - at >= TimeSpan.FromHours(6))
+            admissionReason = $"Waiting {now - at:dd\\.hh\\:mm\\:ss}: {admissionReason}";
+        _lastObservation = new(tip, opened, now, minutes, admissionReason is { Length: > 256 } ? admissionReason[..256] : admissionReason)
+        { OwnerRunId = _observing ? Progress?.RunId : null };
+        using var response = await Request(token => _http.PostAsJsonAsync(StateUrl() + "/window", _lastObservation, Json, token), ct);
         PostMergeHostScheduler.EnsureAccepted(response, "window observation");
     }
 
@@ -1437,7 +1638,7 @@ public sealed class PostMergeRunCommand
                     request.Headers.Add("X-Post-Merge-Owner", _journal.Owner);
                     request.Headers.Add("X-Post-Merge-Fence", _journal.Fence.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 }
-                using var response = await _http.SendAsync(request, ct);
+                using var response = await Request(token => _http.SendAsync(request, token), ct);
                 if (response.IsSuccessStatusCode)
                 {
                     if (_journal is not null && response.Headers.TryGetValues("X-Post-Merge-Fence", out var values)
@@ -1452,14 +1653,31 @@ public sealed class PostMergeRunCommand
             {
                 _output.WriteLine($"post-merge receipt retry {attempt + 1}/3");
             }
-            await ReceiptDelay(TimeSpan.FromSeconds(attempt + 1), ct);
+            await ReceiptDelay(TimeSpan.FromSeconds(attempt + 1), ct).WaitAsync(ct);
         }
         throw new HttpRequestException("Post-merge receipt was not accepted after three attempts.");
     }
 
     private Task<ProcessResult> Git(CancellationToken ct, params string[] arguments)
-        => ProcessRunner.RunAsync("git", ["-C", _options.Checkout, .. arguments],
-            environment: _options.StateProjectId is null ? null : PostMergeHostScheduler.GitEnvironment, ct: ct);
+    {
+        Step("git " + arguments[0]);
+        return RunGitBoundedAsync(token => ProcessRunner.RunAsync("git", ["-C", _options.Checkout, .. arguments],
+            environment: _options.StateProjectId is null ? null : PostMergeHostScheduler.GitEnvironment,
+            isolateProcessGroup: OperatingSystem.IsLinux(), ct: token), ct);
+    }
+
+    private Task<ProcessResult> FetchAsync(CancellationToken ct)
+        => RunGitBoundedAsync(token => RepositoryCredentialRouting.FetchScheduledAsync(_options.Checkout, _options.Remote,
+            _options.PinnedTipSha ?? _options.Branch, token, isolateProcessGroup: true), ct);
+
+    private async Task<ProcessResult> RunGitBoundedAsync(Func<CancellationToken, Task<ProcessResult>> run, CancellationToken ct)
+    {
+        using var limit = new CancellationTokenSource(PostMergeDeadline.GitLimit, _clock);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct, limit.Token);
+        try { return await run(stop.Token); }
+        catch (OperationCanceledException) when (limit.IsCancellationRequested && !ct.IsCancellationRequested)
+        { throw new TimeoutException("Post-merge Git operation exceeded its time limit."); }
+    }
 }
 
 internal sealed record PostMergeHostJournal(PostMergeRunRecord Started, PostMergeProjectState State,

@@ -7,6 +7,7 @@ using System.Text.Json.Nodes;
 using AgentStudio.Diagnostics;
 using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Pipeline;
+using AgentStudio.Shared;
 using AgentStudio.Tasks;
 using Contract = AgentStudio.TaskServer.Contracts;
 
@@ -259,6 +260,20 @@ public static class RemoteReviewSettlementJournal
             if (problem is not null)
                 return new(RemoteReviewSettlementReadStatus.Repair,
                     Reason: $"corrupt-review-settlement-journal:{problem}");
+            // Verify the stored representation before expanding the shared path list.
+            var workspace = entry!.Report.Workspace;
+            if (workspace?.ChangedPathsSameAsDelivery == true)
+                entry = entry with
+                {
+                    Report = entry.Report with
+                    {
+                        Workspace = workspace with
+                        {
+                            ChangedPaths = workspace.DeliveryChangedPaths,
+                            ChangedPathsSameAsDelivery = false,
+                        },
+                    },
+                };
             return new(RemoteReviewSettlementReadStatus.Ready, entry);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
@@ -396,13 +411,16 @@ public static class RemoteReviewSettlementJournal
             ? entry.AcceptedReportSha256 ?? entry.ReportSha256
             : ReportHash(entry);
         string? serialized = null;
-        foreach (var (streamBytes, compactText) in new[]
+        foreach (var (streamBytes, compactText, pathLimit) in new[]
                  {
-                     (MaximumStepTailBytes / 2, false), (8 * 1024, false), (0, false),
-                     (8 * 1024, true), (0, true),
+                     (MaximumStepTailBytes / 2, false, int.MaxValue), (8 * 1024, false, int.MaxValue),
+                     (0, false, int.MaxValue), (8 * 1024, true, int.MaxValue), (0, true, int.MaxValue),
+                     (0, true, 128), (0, true, 0),
                  })
         {
             var boundedReport = BoundReport(entry.Report, streamBytes, compactText);
+            if (boundedReport.Workspace is { } workspace)
+                boundedReport = boundedReport with { Workspace = BoundPaths(workspace, pathLimit) };
             var boundedEntry = entry with
             {
                 Version = CurrentVersion,
@@ -425,6 +443,29 @@ public static class RemoteReviewSettlementJournal
         if (serialized is null)
             throw new RemoteReviewSettlementSizeException();
         (writer ?? new AtomicJsonFileWriter()).Write(path, serialized);
+    }
+
+    private static Contract.ReviewWorkspaceProofDto BoundPaths(
+        Contract.ReviewWorkspaceProofDto workspace, int pathLimit)
+    {
+        var changed = workspace.ChangedPaths;
+        var delivery = workspace.DeliveryChangedPaths;
+        // Compare the full lists before shortening, since different lists may
+        // share a prefix. Preserve the count of each scope across rewrites.
+        var shared = changed is not null && delivery is not null && changed.SequenceEqual(delivery, StringComparer.Ordinal);
+        return workspace with
+        {
+            ChangedPathsSameAsDelivery = shared,
+            ChangedPaths = shared ? null : Shorten(changed),
+            DeliveryChangedPaths = Shorten(delivery),
+            OriginalChangedPathCount = workspace.OriginalChangedPathCount
+                ?? (changed?.Count > pathLimit ? changed.Count : null),
+            OriginalDeliveryChangedPathCount = workspace.OriginalDeliveryChangedPathCount
+                ?? (delivery?.Count > pathLimit ? delivery.Count : null),
+        };
+
+        IReadOnlyList<string>? Shorten(IReadOnlyList<string>? paths)
+            => paths is not null && paths.Count > pathLimit ? paths.Take(pathLimit).ToArray() : paths;
     }
 
     private static Contract.ReviewReportRequest BoundReport(
@@ -495,7 +536,7 @@ public static class RemoteReviewSettlementJournal
     private static Contract.DeliveryFailureDiagnosisResult? BoundDiagnosis(Contract.DeliveryFailureDiagnosisResult? diagnosis)
         => diagnosis is null ? null : diagnosis with { Evidence = BoundTextList(diagnosis.Evidence) };
 
-    private static string BoundText(string value)
+    internal static string BoundText(string value)
     {
         if (value.Length <= MaximumEvidenceCharacters) return value;
         var marker = TruncationMarker(value.Length);
@@ -649,6 +690,15 @@ public static class RemoteReviewSettlementPolicy
                review.Subject.ExpectedResultSha, StringComparison.OrdinalIgnoreCase)
            && string.Equals(entry.Report.Workspace.ActualHead,
                review.TestedResultSha, StringComparison.OrdinalIgnoreCase);
+
+    internal static bool CurrentReviewPathsShortened(TaskInfo task, AttemptAuthorityService? authority)
+    {
+        var projection = authority?.GetTaskProjection(TaskIdentity.AuthorityKey(task));
+        var review = AutoReviewStrandingWatchdog.ReviewForCurrentDelivery(
+            projection?.CurrentReviewAttempt, projection?.CurrentRunAttempt);
+        return review is not null
+            && ReadAcceptedEntry(task.FolderPath, review)?.Report.Workspace.PathsShortened == true;
+    }
 
     internal static RemoteReviewSettlementEntry? ReadAcceptedEntry(string folder, ReviewAttemptDto review)
         => RemoteReviewSettlementJournal.Read(folder, review.AttemptId) is

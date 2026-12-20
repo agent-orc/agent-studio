@@ -78,6 +78,12 @@ describe('Studio route contract', () => {
     expect(parseStudioRoute('#/projects/demo-app/progress')).toMatchObject({ kind: 'hub', section: 'progress' });
   });
 
+  it('opens the Benchmark board at #/benchmark (AGT-5182)', () => {
+    expect(parseStudioRoute('#/benchmark')).toEqual({ kind: 'welcome', page: 'benchmark' });
+    expect(parseStudioRoute('#/benchmark/extra')).toBeNull();
+    expect(studioRouteForTab({ kind: 'welcome', page: 'benchmark' })).toBe('/benchmark');
+  });
+
   it('gives every Decisions tab its own hash route and keeps the old routes (AGT-5020)', () => {
     const tabs = [
       [{ kind: 'decision-desk', view: 'needs' }, '/decisions'],

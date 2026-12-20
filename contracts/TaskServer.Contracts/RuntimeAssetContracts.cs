@@ -98,6 +98,9 @@ public static class RuntimeAssetContracts
     public static readonly RuntimeAssetContract BenchKitManifest = new("kit/<version>/**", [1], [],
         [new("Benchmark creation", RuntimeAssetSource.GitBlob, "Manifest and listed file bytes at the resolved kit ref", "Requested benchmark run")]);
 
+    public static readonly RuntimeAssetContract BenchReviewedFile = new("<benchmark-project>/<file>", [1], [],
+        [new("Benchmark file check", RuntimeAssetSource.GitBlob, "Bounded file bytes at the reviewed deployment commit", "Phase check result")]);
+
     public static IReadOnlyList<RuntimeAssetContract> All { get; } =
-        [Project, Quality, Review, MergeWindowChecks, TeamMember, RunbookSource, Runbook, ProjectPromptRule, PlatformPromptRule, BenchKitManifest];
+        [Project, Quality, Review, MergeWindowChecks, TeamMember, RunbookSource, Runbook, ProjectPromptRule, PlatformPromptRule, BenchKitManifest, BenchReviewedFile];
 }

@@ -2,6 +2,7 @@
 """Deploy the Docker installation from its Studio host."""
 
 import argparse
+from collections import Counter
 from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 import fcntl
@@ -133,6 +134,157 @@ def build_result(status):
             raise Refusal(reason)
 
 
+STACK_PATH = "deploy/compose/monolith-networked"
+
+
+def release_stack(commit):
+    paths = run(["git", "-C", ROOT, "ls-tree", "--name-only", f"{commit}:{STACK_PATH}"]).splitlines()
+    return {name: run(["git", "-C", ROOT, "show", f"{commit}:{STACK_PATH}/{name}"])
+            for name in paths if name == "compose.yaml" or name.startswith("Caddyfile.")}
+
+
+def caddy_lines(content):
+    # Caddy comments start at a token boundary outside quoted strings.
+    pattern = r'"(?:[^"\\]|\\.)*"|`[^`]*`|(?<!\S)#.*$'
+    return [line for raw in content.splitlines()
+            if (line := re.sub(pattern, lambda match: "" if match[0].startswith("#") else match[0], raw).strip())]
+
+
+def volume_target(volume):
+    if isinstance(volume, dict):
+        return volume["target"]
+    # Split short syntax outside interpolation expressions, including nested defaults.
+    parts, depth, start = [], 0, 0
+    for index, char in enumerate(volume):
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+        elif char == ":" and depth == 0:
+            parts.append(volume[start:index])
+            start = index + 1
+    parts.append(volume[start:])
+    return parts[1] if len(parts) > 1 else parts[0]
+
+
+def compose_fields(document, *, release=False):
+    """Keep only service names, environment names and container mount destinations."""
+    fields = set()
+    for name, service in document["services"].items():
+        fields.add((name, "service", ""))
+        environment = service.get("environment", {})
+        if isinstance(environment, list):
+            environment = {entry.split("=", 1)[0]: True for entry in environment}
+        fields.update((name, "setting", key) for key, value in environment.items() if release or value is not None)
+        fields.update((name, "volume", volume_target(volume)) for volume in service.get("volumes", []))
+    fields.update(("", "volume", name) for name in document.get("volumes", {}))
+    return fields
+
+
+def release_compose_fields(commit, document):
+    import yaml
+
+    def service_fields(name, service, owner):
+        fields = compose_fields({"services": {name: service}}, release=True)
+        extends = service.get("extends")
+        if extends:
+            if isinstance(extends, str):
+                extends = {"service": extends}
+            inherited = owner
+            if "file" in extends:
+                path = Path(STACK_PATH) / extends["file"]
+                inherited = yaml.safe_load(run(["git", "-C", ROOT, "show", f"{commit}:{path}"]))
+            fields.update(service_fields(name, inherited["services"][extends["service"]], inherited))
+        return fields
+
+    fields = compose_fields(document, release=True)
+    for name, service in document["services"].items():
+        fields.update(service_fields(name, service, document))
+    return fields
+
+
+def changed_parts(live, target, installed):
+    """Classify outstanding differences at individual YAML keys or Caddy lines."""
+    if target == installed:
+        return False, False
+    if isinstance(live, dict) and isinstance(target, dict) and isinstance(installed, dict):
+        parts = [changed_parts(live.get(key), target.get(key), installed.get(key))
+                 for key in live.keys() | target.keys() | installed.keys()]
+        return any(new for new, _ in parts), any(old for _, old in parts)
+    return target != live, installed != live
+
+
+def stack_comparison(stack, live, target, effective):
+    import yaml
+
+    before, after = release_stack(live), release_stack(target)
+    introduced, older = [], []
+    for name in sorted(before.keys() | after.keys() | {p.name for p in stack.glob("Caddyfile.*")}):
+        installed = (stack / name).read_text() if (stack / name).exists() else None
+        old, new = before.get(name), after.get(name)
+        if name == "compose.yaml":
+            old, new, installed = [yaml.safe_load(value) if value is not None else None
+                                   for value in (old, new, installed)]
+            fresh, stale = changed_parts(old, new, installed)
+        else:
+            presence = changed_parts(old is not None, new is not None, installed is not None)
+            old, new, installed = [caddy_lines(value) if value is not None else []
+                                   for value in (old, new, installed)]
+            missing = Counter(new) - Counter(installed)
+            extra = Counter(installed) - Counter(new)
+            added = Counter(new) - Counter(old)
+            removed = Counter(old) - Counter(new)
+            fresh = bool(missing & added or extra & removed)
+            stale = bool(missing - added or extra - removed)
+            if not fresh and not stale and new != installed:
+                fresh, stale = changed_parts(old, new, installed)
+            # Only release route lines are eligible for reporting.
+            for line in missing:
+                if re.match(r"(?:@\S+\s+|not\s+)?path\s+", line):
+                    (introduced if line in added else older).append(f"{name} route {line}")
+            fresh, stale = fresh or presence[0], stale or presence[1]
+        if fresh:
+            introduced.append(name)
+        if stale:
+            older.append(name)
+
+    old_fields = release_compose_fields(live, yaml.safe_load(before["compose.yaml"]))
+    new_fields = release_compose_fields(target, yaml.safe_load(after["compose.yaml"]))
+    actual = compose_fields(effective)
+    for service, kind, name in sorted(new_fields - actual):
+        # Release mount destinations and list-form setting names may interpolate.
+        pattern = re.sub(r"\\\$\\\{.*?\\\}", ".+", re.escape(name))
+        if pattern != re.escape(name) and any(
+                service == actual_service and kind == actual_kind and re.fullmatch(pattern, actual_name)
+                for actual_service, actual_kind, actual_name in actual):
+            continue
+        entry = " ".join(part for part in ("compose.yaml", service, kind, name) if part)
+        (introduced if (service, kind, name) not in old_fields else older).insert(0, entry)
+    return ("Stack comparison\nIntroduced by this release: " + ("; ".join(introduced) or "none")
+            + "\nOlder differences: " + ("; ".join(older) or "none"))
+
+
+def compose_command(stack, env_file, *args):
+    # Keep caller environment from overriding version and path settings in Compose.
+    environment = {key: value for key, value in os.environ.items()
+                   if not key.startswith(("COMPOSE_", "STUDIO_", "ENGINE_", "ORCHESTRATOR_ENGINE_"))}
+    return ["docker", "compose", "--env-file", env_file, *args], {"cwd": stack, "env": environment}
+
+
+def check_stack(stack, live, target, compose_call):
+    try:
+        argv, options = compose_call(stack, "--profile", "*", "config", "--format", "json")
+        # Compose resolves secrets. Never include command diagnostics or configuration values in the report.
+        result = subprocess.run(argv, capture_output=True, text=True, timeout=30, check=True, **options)
+        return stack_comparison(stack, live, target, json.loads(result.stdout))
+    except Refusal as error:
+        if str(error).startswith("deploy interrupted by signal"):
+            raise
+        return "Stack comparison: not checked"
+    except Exception:
+        return "Stack comparison: not checked"
+
+
 class DryRun:
     def __init__(self, fixture, commit):
         self.fixture = fixture
@@ -231,6 +383,16 @@ class RunReporter:
             return note
         # The API limits messages to 512 UTF-16 code units.
         clean = note.replace(self.token, "[redacted]")
+        if clean.startswith("Stack comparison\n") and len(clean.encode("utf-16-le")) > 1024:
+            # Keep both categories visible in the bounded run report. The history
+            # record and local journal retain the full comparison.
+            heading, introduced, older, *_ = clean.splitlines()
+            sections = []
+            for section in (introduced, older):
+                if len(section.encode("utf-16-le")) > 458:
+                    section = section.encode("utf-16-le")[:418].decode("utf-16-le", errors="ignore") + "... (see record)"
+                sections.append(section)
+            clean = "\n".join((heading, *sections))
         return clean.encode("utf-16-le", errors="replace")[:1024].decode("utf-16-le", errors="ignore")
 
     def hook_start(self, record, driver, skip_review):
@@ -346,13 +508,7 @@ class Installation:
                 time.sleep(2 ** attempt)
 
     def compose_call(self, stack, *args):
-        # Keep caller environment from overriding version and path settings in Compose.
-        environment = {key: value for key, value in os.environ.items()
-                       if not key.startswith(("COMPOSE_", "STUDIO_", "ENGINE_", "ORCHESTRATOR_ENGINE_"))}
-        env_file = self.engine_env if stack == self.engine else self.env
-        return ["docker", "compose", "--env-file", env_file, *args], {
-            "cwd": stack, "env": environment,
-        }
+        return compose_command(stack, self.engine_env if stack == self.engine else self.env, *args)
 
     def compose(self, stack, *args, seconds=30):
         argv, options = self.compose_call(stack, *args)
@@ -363,6 +519,9 @@ class Installation:
         if len(ids) != 1:
             raise Refusal(f"expected one Compose container for {service}")
         return ids[0]
+
+    def stack_check(self):
+        return check_stack(self.stack, self.previous, self.commit, self.compose_call)
 
     def perform(self, action, reason):
         if action == "verification":
@@ -1058,6 +1217,11 @@ def execute(driver, record, args, reporter):
             if args.skip_kori and index in (3, 12):
                 step.update(outcome="skipped", note="--skip-kori")
             else:
+                if action == "preflight" and isinstance(driver, Installation):
+                    comparison = driver.stack_check()
+                    print(comparison, flush=True)
+                    notes.append(comparison)
+                    step["note"] = comparison
                 note = driver.perform(action, args.accept_red_verification)
                 step["outcome"] = "succeeded"
                 if note:
@@ -1067,12 +1231,13 @@ def execute(driver, record, args, reporter):
                         notes.append(note)
         except ERRORS as caught:
             error = str(caught)
-            step.update(outcome="failed", note=error)
+            step.update(outcome="failed", note="\n".join(filter(None, (error, step.get("note")))))
             print(f"{name}: {error}", file=sys.stderr, flush=True)
             notes.append(error)
         step["endedAtUtc"] = timestamp()
         record["steps"].append(step)
         record["fromCommit"] = driver.previous
+        record["note"] = "\n".join(notes) or None
         driver.save(record)
         reporter.hook_step(record, step, action, kind)
         if error is not None:
@@ -1099,6 +1264,8 @@ def interrupted(signum, _frame):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--commit", required=True, help="full target Git commit")
+    parser.add_argument("--check-stack", action="store_true", help="compare installed stack without deploying")
+    parser.add_argument("--live-commit", help="full live Git commit for --check-stack")
     parser.add_argument("--dry-run", action="store_true", help="print the plan without effects")
     parser.add_argument("--skip-kori", action="store_true", help="keep the review host on its current image")
     parser.add_argument("--accept-red-verification", metavar="REASON")
@@ -1107,11 +1274,18 @@ def main():
     args = parser.parse_args()
     if args.accept_red_verification is not None and not args.accept_red_verification.strip():
         parser.error("--accept-red-verification requires a nonempty reason")
+    if args.check_stack != bool(args.live_commit) or (args.check_stack and args.dry_run):
+        parser.error("--check-stack requires --live-commit and cannot be combined with --dry-run")
     try:
         commit = revision(args.commit)
         started = timestamp()
         record_id = f"deploy-{utc():%Y%m%dT%H%M%SZ}-{commit[:9]}-{uuid.uuid4().hex[:8]}"
         config = json.loads(args.config.read_text())
+        if args.check_stack:
+            stack = Installation.absolute(config["studio"]["stack"])
+            print(check_stack(stack, revision(args.live_commit), commit,
+                              lambda path, *options: compose_command(path, path / ".env", *options)))
+            return 0
         record = {"id": record_id, "startedAtUtc": started, "toCommit": commit, "steps": []}
         if args.dry_run:
             driver = DryRun(config.get("fixture"), commit)

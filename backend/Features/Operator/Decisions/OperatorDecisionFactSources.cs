@@ -366,8 +366,8 @@ public sealed class OperatorProviderLimitFactSource(ProviderLimitRegistry limits
 /// <summary>
 /// AGT-3965: one fact per fast or balanced project whose develop moved
 /// without a post-merge run reported within six hours. The occurrence is the
-/// last reported tip, so a new report that leaves develop uncovered again is
-/// a new occurrence, and a report that covers develop clears it.
+/// last measured time, so further unmeasured tips share one occurrence until
+/// a new measurement. A report that covers develop clears it.
 /// </summary>
 public sealed class OperatorPostMergeCoverageFactSource(Func<IReadOnlyList<PostMergeCoverage>> missing)
     : IOperatorDecisionFactSource
@@ -377,7 +377,7 @@ public sealed class OperatorPostMergeCoverageFactSource(Func<IReadOnlyList<PostM
     public IReadOnlyList<OperatorDecisionFact> Collect(DateTime nowUtc)
         => missing().Select(coverage => new OperatorDecisionFact(
             OperatorDecisionTypes.PostMergeRunsMissing,
-            $"{OperatorDecisionTypes.PostMergeRunsMissing}|{coverage.Project}|{coverage.PendingWindow?.OpenedAtUtc?.ToString("O") ?? coverage.LastMeasuredTipSha ?? "never"}|{coverage.DevelopTipSha}",
+            $"{OperatorDecisionTypes.PostMergeRunsMissing}|{coverage.Project}|{coverage.LastMeasuredAtUtc?.ToString("O") ?? "never"}",
             coverage.Project, null, coverage.Message,
             coverage.PendingWindow?.OpenedAtUtc is { } opened
                 ? opened.AddMinutes(Math.Max(1, coverage.PendingWindow.WindowMinutes) * 3).UtcDateTime

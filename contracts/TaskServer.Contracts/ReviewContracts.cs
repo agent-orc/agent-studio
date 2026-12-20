@@ -833,8 +833,26 @@ public sealed record ReviewWorkspaceProofDto(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? DeliveryChangedPaths { get; init; }
 
+    // Settlement journal compaction metadata. Defaults preserve older report hashes.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ChangedPathsSameAsDelivery { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? OriginalChangedPathCount { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? OriginalDeliveryChangedPathCount { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool PathsShortened => OriginalChangedPathCount.HasValue || OriginalDeliveryChangedPathCount.HasValue;
+
     [System.Text.Json.Serialization.JsonIgnore]
     public IReadOnlyList<string>? ReviewedPaths => DeliveryChangedPaths ?? ChangedPaths;
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int? ReviewedPathCount => DeliveryChangedPaths is not null
+        ? OriginalDeliveryChangedPathCount ?? DeliveryChangedPaths.Count
+        : OriginalChangedPathCount ?? ChangedPaths?.Count;
 }
 
 public sealed record ReviewEnvironmentDto(

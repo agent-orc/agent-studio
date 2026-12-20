@@ -38,3 +38,4 @@ backend/Policies/team-members/*.team-member.json	EmbeddedResource	backend/Featur
 .agent-studio/project.yml	Checkout	cli-hosting/RuntimeAssets/RuntimeAssetProbe.cs:ReadProjectIssues	File.ReadAllText
 kit/<version>/**	GitBlob	backend/Features/Benchmarks/BenchKitReader.cs:ReadAsync	ReadFileBytesAtRevision
 kit/<version>/**	GitBlob	backend/Features/Benchmarks/BenchKitReader.cs:ReadAsync	ReadFileBytesAtRevision
+<benchmark-project>/<file>	GitBlob	backend/Features/Benchmarks/BenchProbe.cs:CheckFile	ReadFileBytesAtRevision

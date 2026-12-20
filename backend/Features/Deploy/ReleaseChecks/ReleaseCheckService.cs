@@ -55,7 +55,7 @@ internal sealed class ReleaseCheckService(DeployService deploy, IReleaseCheckRun
             {
                 // Tool output can contain credentials or attacker-controlled content. Keep the receipt bounded.
                 logger.LogWarning("Release check {Kind} for {DeploymentId} failed ({FailureType})", kind, deploymentId, ex.GetType().Name);
-                error = "The gate host could not complete the check or return valid evidence.";
+                error = ex is ReleaseCheckHostException ? ex.Message : "The check host could not complete the check or return valid evidence.";
             }
             if (!deploy.IsCurrentReleaseCheckTarget(project, deploymentId, request.Hostname))
                 error = "The hostname changed deployment ownership during the check.";

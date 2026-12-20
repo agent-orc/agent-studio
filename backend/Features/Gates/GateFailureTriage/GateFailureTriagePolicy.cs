@@ -186,6 +186,15 @@ public static partial class GateFailureTriagePolicy
 
         // AGT-2916: an experiment beats a text match.
         var diagnosis = Diagnosis(log.Reason);
+        // A targeted comparison records the tests assigned to its verdict.
+        // Old receipts continue to get their failing items from the output tail.
+        var diagnosedTests = DiagnosedFailedTests().Match(log.Reason);
+        if (diagnosedTests.Success)
+        {
+            var names = diagnosedTests.Groups["value"].Value.Split(',', StringSplitOptions.RemoveEmptyEntries);
+            if (names.Length > 0 && names.All(GateFlakyRerunPolicy.IsFilterable))
+                items = names.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        }
         if (diagnosis.Baseline == "red")
         {
             var markers = new[] { "baseline=red" };
@@ -457,6 +466,9 @@ public static partial class GateFailureTriagePolicy
 
     [GeneratedRegex(@"(?:^|[;\s])baseline=(?<value>red|green|unavailable)")]
     private static partial Regex DiagnosisBaseline();
+
+    [GeneratedRegex(@"(?:^|[;\s])diagnosed-failed-tests=(?<value>[^;\s]+)")]
+    private static partial Regex DiagnosedFailedTests();
 
     [GeneratedRegex(@"clean-repeat=(?<value>red|green|unavailable)")]
     private static partial Regex DiagnosisCleanRepeat();

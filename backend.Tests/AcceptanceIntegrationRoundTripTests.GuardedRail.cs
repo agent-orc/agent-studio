@@ -70,6 +70,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
     [InlineData("unintegrated")]
     [InlineData("unverified")]
     [InlineData("owner-decision")]
+    [InlineData("shortened-paths")]
     public async Task GuardedRail_IneligibleDeliveryStaysInHumanReview(string scenario)
     {
         var path = scenario == "docs" ? "README.md" : "feature.cs";
@@ -79,7 +80,10 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
             RunGit(_repo, "push", "-q", "origin", $"{sha}:refs/heads/develop");
             RunGit(_repo, "fetch", "-q", "origin", "develop");
         }
-        var deps = Build(sha, guarded: true, reviewedPaths: [path],
+        var reviewedPaths = scenario == "shortened-paths"
+            ? Enumerable.Range(0, 3673).Select(index => $"src/{index:D4}/" + new string('x', 160)).ToArray()
+            : new[] { path };
+        var deps = Build(sha, guarded: true, reviewedPaths: reviewedPaths,
             mode: scenario is "concept" or "research" ? scenario : TaskModes.Coding);
         var card = deps.Scanner.FindJob(Slug, _watchPath)!;
         if (scenario != "unverified") WriteVerifiedTree(card.FolderPath, sha, sha);

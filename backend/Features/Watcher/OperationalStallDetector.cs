@@ -201,7 +201,7 @@ public static class OperationalStallDetector
                     : lane.Lane == TaskStates.AutoReview
                         ? "Open the card and resolve its pending review gate."
                         : "Open the card and resolve the blocked lane action.", lane.Evidence,
-                project: lane.Project, cards: [lane.Card]);
+                project: lane.Project, cards: [lane.Card], waitingForHumanDecision: lane.Lane == TaskStates.HumanReview);
         foreach (var deploy in facts.Deployments.Where(x => x.StartError is not null
             || x.ExpectedVersion is not null && x.RunningVersion != x.ExpectedVersion))
             Add("deploy-drift", $"container:{deploy.Host}:{deploy.Service}", "critical", deploy.SinceUtc,
@@ -218,7 +218,7 @@ public static class OperationalStallDetector
         void AddScoped(string kind, string subject, string severity, DateTime sinceUtc, string summary,
             int blocked, string action, string? excerpt, (string Key, object? Value)[]? numbers = null,
             string project = QuotaProbeSignalProbe.WorkspaceProject, IReadOnlyList<string>? cards = null,
-            bool repairOwned = false)
+            bool repairOwned = false, bool waitingForHumanDecision = false)
         {
             var details = (numbers ?? []).Where(x => x.Value is not null)
                 .ToDictionary(x => x.Key, x => Convert.ToString(x.Value, System.Globalization.CultureInfo.InvariantCulture)!, StringComparer.Ordinal);
@@ -242,6 +242,7 @@ public static class OperationalStallDetector
                 BlockedCount = blocked,
                 SuggestedAction = action,
                 RepairOwned = repairOwned,
+                WaitingForHumanDecision = waitingForHumanDecision,
             });
         }
     }

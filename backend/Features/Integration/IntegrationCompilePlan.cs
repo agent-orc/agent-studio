@@ -49,11 +49,19 @@ internal static class IntegrationCompilePlan
             "bash scripts/check-release-build.sh", "bash scripts/npm-frontend.sh run build"];
         string[] files = ["agent-taskboard.sln", "backend/OrchestratorApi.csproj", "frontend/package.json",
             ".nvmrc", "scripts/check-release-build.sh", "scripts/npm-frontend.sh", ".agent-studio/prepare-integration.sh"];
-        if (!definition.Commands.Build.SequenceEqual(commands, StringComparer.Ordinal)
+        var declared = definition.Commands.Build.ToArray();
+        // Full gates may place the frontend build alongside solution
+        // compilation. Resolve the same three known commands by identity so
+        // the compile-only selection survives either repository ordering.
+        if (declared.Length != commands.Length
+            || !declared.ToHashSet(StringComparer.Ordinal).SetEquals(commands)
             || files.Any(file => !File.Exists(Path.Combine(repository, file)))) return [];
+        var solutionIndex = Array.IndexOf(declared, commands[0]);
+        var releaseIndex = Array.IndexOf(declared, commands[1]);
+        var frontendIndex = Array.IndexOf(declared, commands[2]);
         return
         [
-            new(["frontend/", ".nvmrc", "scripts/npm-frontend.sh"], [], [2], [])
+            new(["frontend/", ".nvmrc", "scripts/npm-frontend.sh"], [], [frontendIndex], [])
             { Prepare = ["bash .agent-studio/prepare-integration.sh frontend"] },
             new(["global.json", "NuGet.config", "Directory.Build.props", "Directory.Build.targets",
                 "Directory.Packages.props", "agent-taskboard.sln", "backend/", "backend.Tests/", "runner/",
@@ -61,7 +69,7 @@ internal static class IntegrationCompilePlan
                 "orchestrator-engine/", "orchestrator-engine.Tests/", "studio-bff/", "update-service/",
                 "cli-hosting/", "gate-slots/", "testsupport/", "retention/", "retention.Tests/", "setup/", "setup.Tests/",
                 "demo-replay-runner/", "demo-replay-runner.Tests/", "operations-server/", "operations-server.Tests/",
-                "operations-agent/", "tools/SilentCatchAnalyzer/"], [], [0, 1], [])
+                "operations-agent/", "tools/SilentCatchAnalyzer/"], [], [solutionIndex, releaseIndex], [])
             { Prepare = ["bash .agent-studio/prepare-integration.sh backend"] },
         ];
     }

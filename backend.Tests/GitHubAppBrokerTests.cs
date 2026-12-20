@@ -1,9 +1,15 @@
+using System.Diagnostics;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Web;
 using AgentStudio.TaskServer.Contracts.GitHubApp;
+using AgentStudio.Benchmarks;
+using AgentStudio.Git;
+using AgentStudio.Projects.HostedGit;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
@@ -795,6 +801,125 @@ public sealed class GitHubAppBrokerTests
         Assert.Null(_broker.ReportedPrivate("https://github.com/owner/site"));
     }
 
+    [Theory]
+    [Trait("Category", "MachineBound")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Hosted_benchmark_incident_preserves_team_files_and_is_idempotent(bool concurrentPush)
+    {
+        await ConnectAsync();
+        using var fixture = new IncidentFixture(_broker, _github, _clock);
+        var project = fixture.Project with { Urls = [new() { Id = "repo", Url = fixture.Hosted.Url(fixture.Project) }] };
+        await fixture.Hosted.EnsureCreatedAsync(project, "develop", default);
+        var bare = fixture.Hosted.PathFor(project);
+        var checkout = Path.Combine(fixture.Root, "checkout");
+        await HostedGitRepository.GitAsync(fixture.Root, ["clone", "--branch", "develop", bare, checkout], default);
+        Task<string> Git(params string[] args) => HostedGitRepository.GitAsync(checkout, args, default);
+        async Task<string> PushTeamFile(string content)
+        {
+            File.WriteAllText(Path.Combine(checkout, "team.txt"), content);
+            await Git("add", "team.txt");
+            await Git("-c", "user.name=Team", "-c", "user.email=team@example.invalid", "commit", "-m", "Team change");
+            var push = new ProcessStartInfo("git")
+            {
+                WorkingDirectory = checkout, UseShellExecute = false,
+                RedirectStandardOutput = true, RedirectStandardError = true,
+            };
+            push.Environment["STUDIO_GIT_ROLE"] = HostedRepositoryCredentials.Integration;
+            push.Environment["STUDIO_GIT_INTEGRATION_BRANCH"] = "develop";
+            foreach (var argument in new[] { "push", "origin", "develop" }) push.ArgumentList.Add(argument);
+            var result = await GitProcessBoundary.RunAsync(push, null, TimeSpan.FromSeconds(30), default);
+            Assert.True(result.Success, result.StandardError);
+            return await Git("rev-parse", "HEAD");
+        }
+        var teamTip = await PushTeamFile("first team change");
+        var publishAttempts = 0;
+        const string sql = "-- Migrate café\nDELETE FROM progress;\n";
+        await fixture.Incident.ApplyAsync(project, sql, default, async () =>
+        {
+            if (++publishAttempts == 1 && concurrentPush)
+                teamTip = await PushTeamFile("concurrent team change");
+        });
+        Assert.Equal(concurrentPush ? 2 : 1, publishAttempts);
+        await Git("fetch", "origin");
+        var incidentTip = await Git("rev-parse", "origin/develop");
+        Assert.Equal(teamTip, await Git("rev-parse", "origin/develop^"));
+        Assert.Equal("migrations/9001_cleanup_progress.sql", await Git("diff", "--name-only", teamTip, incidentTip));
+        Assert.Equal("Inject benchmark incident migration|Benchmark Harness|benchmark-harness@users.noreply.github.com|Benchmark Harness|benchmark-harness@users.noreply.github.com",
+            await Git("show", "-s", "--format=%s|%an|%ae|%cn|%ce", incidentTip));
+        await Git("merge", "--ff-only", "origin/develop");
+        Assert.Equal(sql, File.ReadAllText(Path.Combine(checkout, "migrations", "9001_cleanup_progress.sql")));
+        Assert.Equal(concurrentPush ? "concurrent team change" : "first team change", File.ReadAllText(Path.Combine(checkout, "team.txt")));
+        await fixture.Incident.ApplyAsync(project, sql, default);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Incident.ApplyAsync(project, sql + " ", default));
+        Assert.Equal(incidentTip, await HostedGitRepository.GitAsync(bare, ["rev-parse", "refs/heads/develop"], default));
+        Assert.Empty(_github.Paths);
+    }
+
+    [Fact]
+    public async Task GitHub_benchmark_incident_uses_the_existing_contents_request()
+    {
+        await ConnectAsync();
+        using var fixture = new IncidentFixture(_broker, _github, _clock);
+        var project = fixture.Project with { Urls = [new() { Id = "repo", Url = "https://github.com/owner/core.git" }] };
+        fixture.Settings.SetIntegrationBranch(project.DisplayName, "team/integration");
+        const string sql = "DELETE FROM progress;\n";
+        _github.IncidentRequest = (request, body) =>
+        {
+            Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
+            if (request.Method == HttpMethod.Get)
+            {
+                Assert.Equal("?ref=team%2Fintegration", request.RequestUri!.Query);
+                return new(HttpStatusCode.NotFound);
+            }
+            Assert.Equal(HttpMethod.Put, request.Method);
+            using var json = JsonDocument.Parse(body);
+            var value = json.RootElement;
+            Assert.Equal("Inject benchmark incident migration", value.GetProperty("message").GetString());
+            Assert.Equal("team/integration", value.GetProperty("branch").GetString());
+            Assert.Equal(Convert.ToBase64String(Encoding.UTF8.GetBytes(sql)), value.GetProperty("content").GetString());
+            foreach (var role in new[] { "author", "committer" })
+            {
+                Assert.Equal("Benchmark Harness", value.GetProperty(role).GetProperty("name").GetString());
+                Assert.Equal("benchmark-harness@users.noreply.github.com", value.GetProperty(role).GetProperty("email").GetString());
+            }
+            return new(HttpStatusCode.Created);
+        };
+        await fixture.Incident.ApplyAsync(project, sql, default);
+        Assert.Equal(2, _github.Paths.Count(path => path == "/repos/owner/core/contents/migrations/9001_cleanup_progress.sql"));
+        Assert.Equal(["contents=write", "metadata=read"], Assert.Single(_github.TokenRequests).Permissions);
+        Assert.Single(_github.RevokedTokens);
+    }
+
+    private sealed class IncidentFixture : IDisposable
+    {
+        public string Root { get; } = Path.Combine(Path.GetTempPath(), "bench-incident-" + Guid.NewGuid().ToString("N"));
+        public ProjectRecord Project { get; } = new() { Id = "PROJ-001", WorkspaceId = "WS-001", DisplayName = "Incident" };
+        public ProjectSettingsService Settings { get; }
+        public HostedGitRepository Hosted { get; }
+        public BenchIncidentCommit Incident { get; }
+
+        public IncidentFixture(GitHubAppBroker broker, FakeGitHub github, TimeProvider clock)
+        {
+            Directory.CreateDirectory(Root);
+            var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["TaskRepository"] = Root }).Build();
+            Settings = new(NullLogger<ProjectSettingsService>.Instance, config);
+            Hosted = new(config, new HostedRepositoryCredentials("https://studio.test", Path.Combine(Root, "key"), clock));
+            Incident = new(broker, new IncidentClientFactory(github), Settings, Hosted);
+        }
+
+        public void Dispose() => Directory.Delete(Root, recursive: true);
+    }
+
+    private sealed class IncidentClientFactory(FakeGitHub github) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name)
+        {
+            Assert.Equal("github-app", name);
+            return new(github, disposeHandler: false);
+        }
+    }
+
     private async Task ConnectAsync()
     {
         await RegisterAsync();
@@ -851,6 +976,7 @@ public sealed class GitHubAppBrokerTests
         public string PrivateKey { get; }
         public string ClientSecret { get; }
         public List<string> Paths { get; } = [];
+        public Func<HttpRequestMessage, string, HttpResponseMessage>? IncidentRequest { get; set; }
         public string? UserTokenBody { get; private set; }
         public bool UserTokenRevoked { get; private set; }
         public List<string> RevokedTokens { get; } = [];
@@ -883,6 +1009,8 @@ public sealed class GitHubAppBrokerTests
             var host = request.RequestUri.Host;
             var body = request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken);
             lock (Paths) Paths.Add(path);
+            if (path == "/repos/owner/core/contents/migrations/9001_cleanup_progress.sql" && IncidentRequest is { } incident)
+                return incident(request, body);
             if (host == "github.com" && path == "/login/oauth/access_token")
             {
                 UserTokenBody = body;

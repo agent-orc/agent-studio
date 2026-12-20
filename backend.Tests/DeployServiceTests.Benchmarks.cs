@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using AgentStudio.Benchmarks;
 using AgentStudio.Deploy;
 using AgentStudio.Infrastructure.Persistence;
+using AgentStudio.Projects;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -10,7 +11,7 @@ public sealed partial class DeployServiceTests
 {
     [Fact]
     [Trait("Category", "MachineBound")]
-    public void Benchmark_release_queues_version_before_stage_and_promotes_only_green_release()
+    public async Task Benchmark_release_queues_version_before_stage_and_promotes_only_green_release()
     {
         var id = Guid.NewGuid();
         var project = $"bench-{id:N}";
@@ -61,14 +62,38 @@ public sealed partial class DeployServiceTests
         Assert.True(environments.Report(project, spec.JobId!, new(spec.LeaseToken!, true, "health-ok", DeployedHostnames: spec.Domains)));
         deploy.SyncAfterHostCall(project);
         Assert.Empty(deploy.Deployments(project, "stage")!);
-        phases[0] = phases[0] with { State = "promoting", ReleaseId = release.Id };
+        phases[0] = phases[0] with { State = "promoting", ReleaseId = release.Id, Commit = commit,
+            DeploymentId = Assert.Single(deploy.Deployments(project, "version-1")!).Id, Hostname = versionHost,
+            GateStartedAt = _clock.GetUtcNow() };
         store.Write(run with { Phases = phases });
-        Assert.Equal(DeployOutcomeKind.Ok, deploy.RequestDeployment(project, release.Id, new("stage"), Owner).Kind);
+        var probe = new ScriptedProbe(new HealthSample(_clock.GetUtcNow(), true, 10, 200, null));
+        var effects = new BenchPhaseEffects(null!, null!, null!, deploy, environments, null!, null!, probe,
+            store, null!, null!, null!, null!, _git!);
+        var phase = phases[0];
+        Assert.Null(await effects.PromoteAsync(run, phase, default));
         var promoted = Assert.Single(environments.DesiredState("stage-host").Environments.Where(item => item.JobId is not null));
         Assert.Equal([stageHost], promoted.Domains);
+        Assert.Null(await effects.PromoteAsync(run, phase, default));
+        Assert.Empty(probe.Probed);
         Assert.True(environments.Report(project, promoted.JobId!, new(promoted.LeaseToken!, true, "health-ok", DeployedHostnames: promoted.Domains)));
         deploy.SyncAfterHostCall(project);
-        Assert.Equal(DeploymentStates.Succeeded, Assert.Single(deploy.Deployments(project, "stage")!).State);
+        var deployment = Assert.Single(deploy.Deployments(project, "stage")!);
+        Assert.Equal(DeploymentStates.Succeeded, deployment.State);
         Assert.Equal(DeploymentStates.Succeeded, Assert.Single(deploy.Deployments(project, "version-1")!).State);
+        Assert.Equal(deployment.Id, await effects.PromoteAsync(run, phase, default));
+        var kit = new VerifiedBenchKit("commit", "checksum", new Dictionary<string, string>
+        {
+            ["checks/probes.json"] = """
+                [{"id":"home","path":"/"}, {"id":"progress","path":"/health","target":"stage","contains":"lesson"}]
+                """,
+        });
+        var wrongOwner = Assert.Single(await effects.CheckStageAsync(run, phase, kit, phase.DeploymentId!, default));
+        Assert.Equal("deployment-ownership", wrongOwner.Id);
+        Assert.False(wrongOwner.Passed);
+        Assert.Empty(probe.Probed);
+        var resultCheck = Assert.Single(await effects.CheckStageAsync(run, phase, kit, deployment.Id, default));
+        Assert.Equal("progress", resultCheck.Id);
+        Assert.True(resultCheck.Passed);
+        Assert.Equal($"https://{stageHost}/health", Assert.Single(probe.Probed).Url);
     }
 }

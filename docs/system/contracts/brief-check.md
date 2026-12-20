@@ -34,10 +34,11 @@ It writes a `pending` record in two cases.
 2. The current summary or brief differs from the stored verdict hash, and a
    person or operator agent moves the card from `0-backlog` or
    `1-preparation` to Ready. This includes an authorized
-   `POST /api/tasks/{key}/move` with an operator API token, as used by
-   `studio-op move`. The promotion keeps the token's service-account actor
-   and records the lane-change cause `promoted`. The hook uses the hash change
-   and move attribution to identify an edited brief.
+   `POST /api/tasks/{key}/move` with an operator API token or a service account
+   holding operator authority, including accounts created in the Access area.
+   Both credential kinds can be used by `studio-op move`. The promotion keeps
+   the service-account actor and records the lane-change cause `promoted`. The
+   hook uses the hash change and move attribution to identify an edited brief.
 
 The following lane-change causes bypass both cases.
 

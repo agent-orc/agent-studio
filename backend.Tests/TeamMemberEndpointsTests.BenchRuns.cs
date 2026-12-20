@@ -1,3 +1,6 @@
+using AgentStudio.Projects.HostedGit;
+using Microsoft.AspNetCore.Mvc.Testing;
+using AgentStudio.TaskServer.Contracts.GitHubApp;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -8,6 +11,7 @@ using AgentStudio.Cli;
 using AgentStudio.Quota;
 using AgentStudio.Registry;
 using AgentStudio.Security;
+using AgentStudio.Secrets;
 using AgentStudio.Runner;
 using AgentStudio.Shared;
 using AgentStudio.Tasks;
@@ -24,6 +28,7 @@ namespace AgentStudio.Tests;
 public sealed partial class TeamMemberEndpointsTests
 {
     [Fact]
+    [Trait("Category", "MachineBound")]
     public async Task Benchmark_runs_verify_kit_place_variant_and_hold_ready_cards_at_limits()
     {
         var kit = Path.Combine(_workspace, "fake-kit");
@@ -50,22 +55,31 @@ public sealed partial class TeamMemberEndpointsTests
         GitServiceTestBuilder.RunFixtureGit(kit, "add", ".");
         GitServiceTestBuilder.RunFixtureGit(kit, "commit", "-qm", "kit");
         var checksum = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(manifest)));
-        var provisioner = new BenchFakeProvisioner(Path.Combine(_workspace, "fake-templates"));
+        var github = new BenchGitHubTrap();
+        HttpClient? gitApi = null;
+        await using var proxy = HostedGitTestClient.Proxy(() => gitApi!);
         using var factory = BuildFactory(configureServices: services =>
         {
-            services.RemoveAll<IProjectRepositoryProvisioner>();
-            services.AddSingleton<IProjectRepositoryProvisioner>(provisioner);
+            services.RemoveAll<HostedRepositoryCredentials>();
+            services.AddSingleton(new HostedRepositoryCredentials(proxy.BaseUrl,
+                Path.Combine(_workspace, ".security", "hosted-git.key"), _clock, createKey: true));
+            services.AddHttpClient("github-project-provisioning").ConfigurePrimaryHttpMessageHandler(() => new BenchGitHubTrap(github));
+            services.AddHttpClient("github-app").ConfigurePrimaryHttpMessageHandler(() => new BenchGitHubTrap(github));
             services.RemoveAll<IBuildCommandRunner>();
             services.AddSingleton<IBuildCommandRunner, BenchGreenBuild>();
             services.RemoveAll<AgentMessageBusStore>();
             services.AddSingleton(new AgentMessageBusStore(AgentMessageBusStore.DefaultWindowDays,
                 AgentMessageBusStore.DefaultWindowMessages, AgentMessageBusStore.DefaultHistoryCacheBytes, _clock));
         });
+        using var gitClient = factory.CreateClient(new WebApplicationFactoryClientOptions
+        { BaseAddress = new Uri("https://studio.test"), HandleCookies = false });
+        gitApi = gitClient;
         var services = factory.Services;
         var configuration = services.GetRequiredService<IConfiguration>();
         configuration["Bench:KitRepository"] = "https://github.com/test/fake-kit";
         configuration["Bench:KitCheckout"] = kit;
-        configuration["Bench:RepositoryOwner"] = "test";
+        Assert.Null(configuration["Bench:RepositoryHost"]);
+        Assert.Null(configuration["Bench:RepositoryOwner"]);
         configuration["ReleaseChecks:BaseDomain"] = "omgai.dev";
         configuration["ReleaseChecks:StudioHostname"] = "robert.omgai.dev";
         var workspace = services.GetRequiredService<WorkspaceRegistry>().EnsureDefaultWorkspace(_clock);
@@ -94,7 +108,7 @@ public sealed partial class TeamMemberEndpointsTests
         Assert.Equal(mismatch.Id, Assert.Single(store.List()).Id);
         Assert.Equal(initialProjects, registry.List().Count);
         Assert.Equal(initialMembers, activationStore.Instances(workspace.Id).Count);
-        Assert.Equal(0, provisioner.Created);
+        Assert.Equal(0, github.Requests);
 
         File.AppendAllText(Path.Combine(kit, "kit", "v1", "brief.md"), "tampered");
         GitServiceTestBuilder.RunFixtureGit(kit, "commit", "-qam", "tamper listed file");
@@ -104,7 +118,25 @@ public sealed partial class TeamMemberEndpointsTests
         Assert.Equal(BenchRunStates.Failed, tamperedRun.State);
         Assert.Empty(tamperedRun.Phases!);
         Assert.Equal("kit-checksum-mismatch", Assert.Single(tamperedRun.Interventions!).Reason);
-        Assert.Equal(0, provisioner.Created);
+        Assert.Equal(0, github.Requests);
+        GitServiceTestBuilder.RunFixtureGit(kit, "revert", "--no-edit", "HEAD");
+
+        // A checksum-valid kit with incompatible check fields must be refused
+        // before any project or team is provisioned.
+        var probesPath = Path.Combine(kit, "kit", "v1", "checks", "probes.json");
+        File.WriteAllText(probesPath, """[{"id":"report","file":"INCIDENT.md","target":"stage"}]""");
+        File.WriteAllLines(manifest, kitFiles.Keys.Select(path => Convert.ToHexStringLower(
+            SHA256.HashData(File.ReadAllBytes(Path.Combine(kit, "kit", "v1", path)))) + "  " + path));
+        GitServiceTestBuilder.RunFixtureGit(kit, "commit", "-qam", "invalid probe combination");
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        using var invalidProbes = await owner.PostAsJsonAsync("/api/bench/runs", request with
+        { Kit = request.Kit with { Checksum = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(manifest))) } });
+        Assert.Equal(HttpStatusCode.BadRequest, invalidProbes.StatusCode);
+        using (var body = System.Text.Json.JsonDocument.Parse(await invalidProbes.Content.ReadAsStringAsync()))
+            Assert.Equal("invalid-kit-probes", body.RootElement.GetProperty("error").GetString());
+        Assert.Equal(initialProjects, registry.List().Count);
+        Assert.Equal(initialMembers, activationStore.Instances(workspace.Id).Count);
+        Assert.Equal(0, github.Requests);
         GitServiceTestBuilder.RunFixtureGit(kit, "revert", "--no-edit", "HEAD");
 
         async Task<BenchRun> Start()
@@ -117,11 +149,55 @@ public sealed partial class TeamMemberEndpointsTests
 
         var first = await Start();
         Assert.Equal(BenchRunStates.Running, first.State);
+        var usageSecurity = services.GetRequiredService<AccessSecurityStore>();
+        var reader = Assert.Single(usageSecurity.ListUsageReaderTokens());
+        Assert.Equal(first.ProjectId, reader.Project);
+        Assert.Equal(first.UsageReaderSponsorId, reader.CreatedBy);
+        Assert.Equal(first.StartedAt!.Value.AddHours(first.TimeLimitHours).AddDays(7).UtcDateTime, reader.ExpiresAt);
         Assert.Equal(checksum, first.Kit.Checksum);
         Assert.Equal(kitFiles["brief.md"], first.Brief);
         Assert.Null(first.InitialPlanner);
         Assert.Equal("pilot", first.Variant.Id);
         var project = registry.FindById(first.ProjectId!)!;
+        var hosted = services.GetRequiredService<HostedGitRepository>();
+        Assert.True(hosted.Exists(project));
+        var bare = hosted.PathFor(project);
+        var expectedFiles = ProjectRepositoryTemplates.ReadFiles(request.TemplateRepository,
+            Path.Combine(AgentStudio.TestSupport.RepositoryRoot.Find(), "project-templates"));
+        foreach (var branch in new[] { "main", "develop" })
+        {
+            var names = await HostedGitRepository.GitAsync(bare, ["ls-tree", "-r", "--name-only", branch], default);
+            Assert.Equal(expectedFiles.Keys.Order(StringComparer.Ordinal), names.Split('\n').Order(StringComparer.Ordinal));
+            foreach (var (path, content) in expectedFiles)
+                Assert.Equal(content.Trim(), await HostedGitRepository.GitAsync(bare, ["show", $"{branch}:{path}"], default));
+        }
+        Assert.Equal(project.RepositoryPath, project.RootPath);
+        Assert.Equal(hosted.Url(project), await HostedGitRepository.GitAsync(project.RepositoryPath!, ["remote", "get-url", "origin"], default));
+        var projectSettings = services.GetRequiredService<ProjectSettingsService>().Get(project.DisplayName);
+        Assert.Equal("develop", projectSettings.IntegrationBranch);
+        Assert.Equal("private", projectSettings.RepositoryVisibility);
+        var broker = services.GetRequiredService<GitHubAppBroker>();
+        var coding = Assert.Single(await broker.IssueAllAsync(RepositoryAccess.Write, null, default,
+            admits: repository => repository.RepositoryUrl == hosted.Url(project)));
+        var cloneRoot = Path.Combine(_workspace, "benchmark-clone");
+        Directory.CreateDirectory(cloneRoot);
+        var credentialFile = Path.Combine(cloneRoot, "credentials");
+        var configFile = Path.Combine(cloneRoot, "gitconfig");
+        RepositoryGitCredentialFiles.WriteProtected(credentialFile, RepositoryGitCredentialFiles.RenderGitStore([coding]));
+        RepositoryGitCredentialFiles.WriteProtected(configFile, RepositoryGitCredentialFiles.RenderGitConfig(credentialFile, [coding]));
+        try
+        {
+            await HostedGitRepository.GitAsync(cloneRoot, ["-c", "include.path=" + configFile,
+                "clone", "--branch", "develop", hosted.Url(project), "source"], default);
+            foreach (var (path, content) in expectedFiles)
+                Assert.Equal(content, File.ReadAllText(Path.Combine(cloneRoot, "source", path)));
+        }
+        finally
+        {
+            File.Delete(credentialFile);
+            File.Delete(configFile);
+        }
+        Assert.Equal(0, github.Requests);
         var members = activationStore.Instances(workspace.Id).Where(member => member.Place?.Id == project.Id).ToArray();
         Assert.Equal(team.Shape.Members.Count, members.Length);
         foreach (var member in members)
@@ -140,7 +216,32 @@ public sealed partial class TeamMemberEndpointsTests
         Assert.NotEqual(first.ProjectId, second.ProjectId);
         Assert.NotEqual(first.ProjectName, second.ProjectName);
         var listing = await owner.GetFromJsonAsync<BenchRun[]>("/api/bench/runs");
-        Assert.Equal(4, listing!.Length);
+        Assert.Equal(5, listing!.Length);
+
+        // Exercise the real follow-up card writer with the findings persisted by
+        // a failed Stage check in P3.
+        var p3 = first.Phases!.Select(phase => phase.Id switch
+        {
+            "P1" or "P2" => phase with { State = "passed" },
+            "P3" => phase with { State = "retrying", GateFinishedAt = _clock.GetUtcNow(),
+                Checks = [new("home", true, "HTTP 200"), new("progress", false, "Learning progress is missing on Stage.")] },
+            _ => phase,
+        }).ToArray();
+        store.Update(first.Id, current => current with { Phases = p3 });
+        var phaseService = services.GetRequiredService<BenchPhaseService>();
+        await phaseService.AdvanceAsync(store.Read(first.Id)!, default);
+        await phaseService.AdvanceAsync(store.Read(first.Id)!, default);
+        var followup = services.GetRequiredService<TaskScannerService>().FindJob($"bench-{first.Id:N}-p3-round-1", project.StorageLocation);
+        Assert.NotNull(followup);
+        Assert.Equal(TaskStates.Ready, followup.State);
+        var followupPrompt = File.ReadAllText(Path.Combine(followup.FolderPath, "prompt.md"));
+        Assert.Contains("progress: Learning progress is missing on Stage.", followupPrompt);
+        Assert.Contains("STUDIO_USAGE_TOKEN", followupPrompt);
+        Assert.Contains($"STUDIO_USAGE_URL to https://robert.omgai.dev/api/projects/{project.Id}/token-usage/by-phase", followupPrompt);
+        var usageSource = new SecretReference(SecretScope.Workspace, SecretAccessPolicy.BenchUsageReaderPrefix + first.Id.ToString("N"));
+        var runSecret = await services.GetRequiredService<ISecretProvider>().GetForPlatformAsync(usageSource, "bench:test");
+        Assert.DoesNotContain(runSecret.Value, followupPrompt);
+        Assert.Equal("running", store.Read(first.Id)!.Phases![2].State);
 
         string Card(ProjectRecord target, string state)
         {
@@ -182,6 +283,7 @@ public sealed partial class TeamMemberEndpointsTests
         _clock.Advance(TimeSpan.FromHours(1));
         await runs.SweepAsync(default);
         Assert.Equal(BenchRunStates.TimeReached, store.Read(second.Id)!.State);
+        Assert.Equal(2, usageSecurity.ListUsageReaderTokens().Count(token => token.RevokedAt is null));
         Assert.Equal("bench-time-reached", scanner.FindJob(secondCard, secondProject.StorageLocation)!.OperatorPark!.Reason);
         await runs.DrainAsync();
     }
@@ -230,6 +332,7 @@ public sealed partial class TeamMemberEndpointsTests
         var configuration = services.GetRequiredService<IConfiguration>();
         configuration["Bench:KitRepository"] = "https://github.com/test/planning-kit";
         configuration["Bench:KitCheckout"] = kit;
+        configuration["Bench:RepositoryHost"] = "github";
         configuration["Bench:RepositoryOwner"] = "test";
         configuration["ReleaseChecks:BaseDomain"] = "omgai.dev";
         configuration["ReleaseChecks:StudioHostname"] = "robert.omgai.dev";
@@ -357,13 +460,21 @@ public sealed partial class TeamMemberEndpointsTests
         }));
     }
 
+    private sealed class BenchGitHubTrap(BenchGitHubTrap? counter = null) : HttpMessageHandler
+    {
+        private int _requests;
+        public int Requests => Volatile.Read(ref _requests);
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref (counter ?? this)._requests);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden));
+        }
+    }
+
     private sealed class BenchFakeProvisioner(string root) : IProjectRepositoryProvisioner
     {
-        public int Created { get; private set; }
-
         public Task<ProvisionedRepository> CreateAsync(CreateRepositoryRequest request, CancellationToken cancellationToken)
         {
-            Created++;
             var checkout = Path.Combine(root, request.Name);
             Directory.CreateDirectory(checkout);
             File.WriteAllText(Path.Combine(checkout, "package.json"), """{"scripts":{"build":"node build.mjs","test":"node --test"}}""");

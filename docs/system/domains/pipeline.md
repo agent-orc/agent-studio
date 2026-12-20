@@ -214,11 +214,17 @@ available. The state refreshes with the project state feed every 15 seconds
 while visible and watched. The handoff writes one operator-feed event per paused
 batch with its members.
 
-A per-task gate with a completed parsed test report is a card code failure when
-the integration baseline passes and a clean repeat reproduces the failed tests.
-This holds when fingerprint history is unavailable. The card finding names the
-failed tests. A red baseline, an incomplete run, or a missing parsed report does
-not establish that card finding.
+A per-task gate whose targeted repeat confirms named test failures compares
+only those tests on the integration merge base, with the necessary preparation
+and builds. Each test that passes or is absent on the base counts against the
+card. If every confirmed test also fails on the base, the gate records
+`baseline=red` and triage assigns the integration branch as the cause. Mixed
+results record `baseline=green` and only the card's failures in the diagnosis.
+An unavailable base records `baseline=unavailable` with the cause and charges
+the card. The narrow comparison bypasses the whole-baseline verdict cache
+and does not start a clean repeat. For other parsed failures, a green baseline
+and a clean repeat of the failed tests establish the card finding even when
+fingerprint history is unavailable.
 
 ### Shared affected-suite selection (AGT-4031)
 
@@ -711,7 +717,10 @@ posts a run. Recovered runs keep the command list recorded at admission.
 
 Studio prioritizes the full frontend unit suite for changes under `frontend/`,
 the `k8s-package` check for changes under `deploy/k8s/` (AGT-5030)
-and focused project-definition readers for changes to `.agent-studio/project.yml`.
+focused project-definition readers for changes to `.agent-studio/project.yml`,
+and the `task-server-route-baseline` suite for changes to
+`task-server/TaskServerEndpoints.cs` or
+`task-server.Tests/Fixtures/naming-baseline/task-server-routes.json`.
 The post-merge receipt records their suite IDs and failing test names. A typed
 incident records the original card key when the attribution decision confirms
 the merge identified in the receipt.
@@ -922,8 +931,13 @@ On Linux each command receives a fresh sibling `worker-test-*` leaf under an
 already delegated service subtree. `cpu.max` is `300000 100000` by default and
 `DOTNET_PROCESSOR_COUNT` is 3. Set `TEST_ENVELOPE_CORES` consistently on all
 three execution services to configure the shared token size. Existing daemon
-processor settings do not leak into the test process. The build-server fence
-keeps compilation inside the command. Teardown kills remaining cgroup residents.
+processor settings do not leak into the test process. Linux command envelopes
+enable `UseSharedCompilation=true` with a random `SharedCompilationId`.
+Project and review declarations cannot supply either value. Environments
+without an owned compiler ID keep shared compilation disabled. MSBuild node
+reuse and the MSBuild server remain disabled. Teardown kills remaining owned
+cgroup residents and reaps the compiler by its exact pipe name and current user,
+including after cancellation or failure on a host without delegation.
 A host without delegation records `cgroupKind: unavailable` and a null `cpuMax`
 and continues; it does not claim to have applied a worker limit.
 
@@ -2644,6 +2658,23 @@ after gate and source-repository cleanup; otherwise the directory is retained
 with a cancellation marker for diagnosis. The remote machine lock continues
 to serialize gates, including a worker still completing bounded cleanup.
 
+## Full gate parallel phases (AGT-5192)
+
+An explicitly declared `parallelGroup` allows adjacent independent commands
+of the same kind to execute together in a single-host full gate. The gate
+leases free eligible slots for each phase, shares the host processor
+partition with other admitted gates and retains the stage-memory admission
+and the configured run deadline. It allocates a baseline slot share to each
+active lane, gives extra processors to longer lanes and starts the next
+independent command as soon as its lane finishes. See [stage declarations](../../operations/setup/onboard-a-project.md#declare-gate-stage-resources).
+Projects that declare parallel groups can run independent full suites beside
+each other. Grouped full test commands include their architecture and guard
+tests under the original test filters. Projects without `parallelGroup`
+retain their existing command order, guard-first steps and shard plans.
+Studio's declaration groups the solution and frontend builds, the lint commands,
+and the full test suites. The release build check follows both builds as a
+barrier, and the backend routine suite runs as a single process.
+
 ## Sharded test suites in the gate (AGT-3232)
 
 The gate splits a declared `.NET` suite into class partitions and runs them in
@@ -2668,8 +2699,9 @@ as before.
   tests, took 20 minutes in four parallel processes with 6 processors each and a
   hash partition, next to a running batch gate, without a failure. One process
   with 12 processors took 33 minutes. Most of the time is spent waiting, so the
-  host load stayed between 10 and 21. `backend-routine` declares `shards: 4` since
-  then, with `RemoteGate:ProcessorCount` 6 so that four lanes fit on the host.
+  host load stayed between 10 and 21. At that time, `backend-routine` declared
+  `shards: 4`, with `RemoteGate:ProcessorCount` 6 so that four lanes fit on the
+  host. AGT-5213 removed this opt-in when Studio enabled parallel full suites.
 - **Count.** `shards: N` (1 to 16; 1 keeps the suite in one process) sets the
   count. `shards: auto` derives it from the measured serial duration of the
   last complete sharded run, or else `expectedDurationSeconds`, at 360 seconds
@@ -2699,7 +2731,7 @@ as before.
   names the stall and recent tests; the gate treats it as infrastructure red.
   The [batch gate operations page](../../operations/gates/batch-gate.md#test-shard-hang-bound-and-operator-evidence-agt-3751)
   describes what the operator sees.
-- **Parallel lanes on one host.** The gate's own machine slot is one lane. It
+- **Parallel lanes on one host.** Outside a full gate with parallel groups, the gate's own machine slot is one lane. It
   takes additional slots that are free at that moment for more lanes, so
   `RemoteGate:GateSlots` times `RemoteGate:ProcessorCount` still bounds the
   cores in use. Lanes are also capped at online cores divided by

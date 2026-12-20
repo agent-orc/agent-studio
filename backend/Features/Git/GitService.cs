@@ -2289,8 +2289,9 @@ public partial class GitService : IApiBudgetedCache
     internal static RevisionFiles ReadTextFilesAtRevision(string repoRoot, string revision, IReadOnlyList<string> paths)
         => ReadFilesAtRevision(repoRoot, revision, paths, DecodeRevisionText);
 
-    internal RevisionFiles ReadFileBytesAtRevision(string repoRoot, string revision, IReadOnlyList<string> paths)
-        => ReadFilesAtRevision(repoRoot, revision, paths, bytes => Convert.ToBase64String(bytes));
+    internal RevisionFiles ReadFileBytesAtRevision(string repoRoot, string revision, IReadOnlyList<string> paths,
+        long maxOutputBytes = MaxRevisionFileReadBytes)
+        => ReadFilesAtRevision(repoRoot, revision, paths, bytes => Convert.ToBase64String(bytes), maxOutputBytes);
 
     internal RevisionFiles ReadFileDigestsAtRevision(string repoRoot, string revision, IReadOnlyList<string> paths)
         => ReadFilesAtRevision(repoRoot, revision, paths,
@@ -2299,7 +2300,7 @@ public partial class GitService : IApiBudgetedCache
     private delegate string RevisionBlobProjection(ReadOnlySpan<byte> bytes);
 
     private static RevisionFiles ReadFilesAtRevision(string repoRoot, string revision, IReadOnlyList<string> paths,
-        RevisionBlobProjection project)
+        RevisionBlobProjection project, long maxOutputBytes = MaxRevisionFileReadBytes)
     {
         if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot))
             return RevisionFiles.Failed("repository path is missing");
@@ -2328,14 +2329,14 @@ public partial class GitService : IApiBudgetedCache
         var stdin = string.Concat(paths.Select(path => $"{revision}:{path}\n"));
 
         var result = GitProcessBoundary.RunBinary(
-            psi, stdin, MaxRevisionFileReadBytes, GitNetworkProcessRunner.DefaultTimeout);
+            psi, stdin, maxOutputBytes, GitNetworkProcessRunner.DefaultTimeout);
 
         if (!result.Success)
             return RevisionFiles.Failed(string.IsNullOrWhiteSpace(result.StandardError)
                 ? $"git cat-file exited with {result.ExitCode}"
                 : result.StandardError.Trim());
         if (result.OutputTruncated)
-            return RevisionFiles.Failed($"output exceeds the cap of {MaxRevisionFileReadBytes} bytes");
+            return RevisionFiles.Failed($"output exceeds the cap of {maxOutputBytes} bytes");
         return ParseCatFileBatch(result.StandardOutput, paths, project);
     }
 

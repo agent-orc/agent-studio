@@ -47,6 +47,8 @@ post "$records" "$closed"
 
 Use one stable `id` per attempt, its actual `startedAtUtc`, and the full target commit SHA. Send timestamps with an explicit UTC offset. Supply the full `fromCommit`, version, steps, machines, components, note and outage duration when observed. Omit an unknown value or send `null`. Derive outage seconds from the observed loss and recovery of service. If either boundary is missing, leave the duration null. Send an empty array or zero only when the chain measured that result. Each step needs a name and can carry its start, end, outcome (`running`, `succeeded`, `failed` or `skipped`) and note.
 
+The Docker deploy records the advisory stack comparison in its preflight step note and overall attempt note. The full comparison includes outstanding release changes, older differences and missing setting, service and volume names. See the [stack comparison procedure](setup/studio-deploy.md#check-installed-stack-differences).
+
 Keep client impact apart from host work (AGT-4548). `externalAvailability` lists what the public path answered during each server window: `window`, `startedAtUtc`, `endedAtUtc`, `samples`, `failures` and `longestFailureSeconds`. `hostConvergence` lists how long the hosts took to switch and confirm each window: `window`, `startedAtUtc`, `endedAtUtc` and `seconds`. The networked deploy journal writes both arrays in this shape, so the chain can copy them unchanged, for example `jq -c '{externalAvailability, hostConvergence}' journal.json`. A long convergence with zero failures means the edge held clients through the switch.
 
 Close with `endedAtUtc` and one of `succeeded`, `rolled-back`, `stopped-before-switch`, `failed` or `partial`. An open record reads as `running` until two hours from its reported start, then as `unknown-outcome`. Its end stays null until the chain reports one. A late close works. Reposting an open snapshot after a close returns HTTP 409.
@@ -74,7 +76,7 @@ printf 'Authorization: Bearer %s\n' "$(cat "$OPERATOR_TOKEN_FILE")" |
 
 The response contains `items`, `total`, `offset` and `limit`. Results sort by start time descending, then by ID ascending. Paging defaults to offset 0 and limit 25. The maximum page size is 100.
 
-On a write, the API reads the source repository identified by the existing instance deployment service (`InstanceDeploy:SourceProject` can select it explicitly). `cardsInRange` lists distinct card keys from integration subjects in `fromCommit..toCommit`, including the target and excluding the base. A successful deploy's `cardsShipped` contains those keys. A rollback or stop ships no lasting change. While the outcome is open or unknown, `cardsShipped` is null. When the source project, base or full Git history is unavailable, `cardsInRange` is null and `cardRangeDetail` describes what to supply. Repost the snapshot once that evidence is available.
+On a write, the API reads the source repository identified by the existing instance deployment service (`InstanceDeploy:SourceProject` can select it explicitly). `cardsInRange` lists distinct card keys in commit order in `fromCommit..toCommit`, including the target and excluding the base. Normal integrations use their subjects. Net-change publications use the task trailer on the source delivery or an earlier commit on its own first-parent line before it reaches the publication parent’s history. Both the source trailer and the older abbreviated SHA subject are supported. If any source delivery is missing or has no card key, the available keys are retained and `cardRangeDetail` reports the number and short SHAs of unresolved net-change publications. Reposting a record on the same range refreshes older or incomplete observations. The server-managed `cardRangeVersion` identifies the attribution method used to compute a stored list (zero or absent for older records). A successful deploy's `cardsShipped` contains those keys. A rollback or stop ships no lasting change. While the outcome is open or unknown, `cardsShipped` is null. When the source project, base or full Git history is unavailable, `cardsInRange` is null and `cardRangeDetail` describes what to supply. Repost the snapshot once that evidence is available.
 
 
 Networked deploy journals include a `deployRecord` object ready for the single-row
@@ -138,20 +140,27 @@ new host and Studio versions to record a successful deploy.
   A missing or unsuccessful probe fails the check. The isolated session is
   logged out after the attempt.
 
-Studio runs the tools in containers over the configured primary gate host SSH
-connection (`RemoteGate:SshHost` and the existing remote gate settings). The
+Studio runs release checks and benchmark browser checks in containers over SSH
+on `ReleaseChecks:SshHost`, defaulting to `RemoteGate:SshHost` when unset.
+The check host can be configured independently of the remote gate worker. The
 images are pinned by digest in `GateReleaseCheckRunner`. Configure
 `ReleaseChecks:BaseDomain` as `omgai.dev` and `ReleaseChecks:StudioHostname` as
-`robert.omgai.dev`. Both hostname settings are required. On the gate host, provision a
+`robert.omgai.dev`. Both hostname settings are required. On the check host, provision a
 read-only credential file at `ReleaseChecks:ProbeCredentialsFile` (default
 `/etc/agentstudio/release-check-probe.json`) with `username`, `password` and
 `totpSecret` (base32) for a dedicated low-privilege Studio user with TOTP
 enrolled. The SSH user and the probe container must be able to read it. The
 probe installs the exact Playwright package version matching its pinned browser
 image inside the container. No credentials are sent to the deployed app or
-stored on the run. The gate host needs Docker, SSH, `flock`, `timeout` and
-registry access. Checks are serialized, and the gate host bounds the tool
-process and removes its container and temporary files on exit.
+stored on the run. The approved check host needs SSH, a Docker client and a
+reachable Docker service usable by the SSH user without root privileges,
+`flock`, `timeout` and access to the pinned images' registries. Before each
+container starts, Studio checks SSH connectivity and tool availability within
+20 seconds, then acquires the existing check lock and gives Docker service
+availability its own 20-second budget. The check host bounds the tool process
+and removes its container and temporary files on exit. An unavailable host,
+missing tool or unreachable Docker service produces a distinct failed result
+with a fixed error sentence, without the host address or remote output.
 
 The POST waits for the check and returns the persisted `ReleaseCheckResult`
 with `kind`, `hostname`, `outcome` (`passed` or `failed`), timestamps and the
@@ -169,5 +178,4 @@ completed check replaces the
 previous result for the same kind and hostname on that run. GET
 `/api/projects/{projectName}/deploy/deployments/{deploymentId}` and the Deploy
 run drawer show the saved evidence. Existing deployments without checks remain
-readable. These checks are callable independently; benchmark gate sequencing
-will call them in a subsequent card.
+readable. These checks are callable independently and by benchmark gates.

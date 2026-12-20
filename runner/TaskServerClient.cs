@@ -478,6 +478,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         => _hostAcceptedWork.ContainsKey(taskKey);
     internal string? PostMergeEnvelopeRefusal { get; set; }
     internal string? PostMergeAdmissionRefusal { get; set; }
+    internal volatile bool PostMergeCapacityReserved;
 
     internal string RunnerInstanceId => _runnerInstanceIdOverride
                                         ?? $"{_options?.Hostname ?? Environment.MachineName}:{Environment.ProcessId}";

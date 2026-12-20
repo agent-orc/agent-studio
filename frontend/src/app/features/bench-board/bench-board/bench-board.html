@@ -1,0 +1,48 @@
+<section class="bench" data-testid="bench-board" aria-labelledby="bench-title">
+  <header class="bench__head">
+    <div>
+      <h1 class="bench__title" id="bench-title">Benchmark</h1>
+      <p class="bench__meta" data-testid="bench-meta">
+        @if (store.runs(); as runs) { {{ runs.length }} {{ runs.length === 1 ? 'run' : 'runs' }} · }
+        Tokens, cost, time and checks come from each run's run.json, not from the team's own statements.
+      </p>
+    </div>
+    @if (allowed()) {
+      <button type="button" class="bench__refresh" data-testid="bench-refresh" [disabled]="store.loading()" (click)="store.reload()">
+        {{ store.loading() ? 'Refreshing…' : 'Refresh' }}
+      </button>
+    }
+  </header>
+
+  @if (!allowed()) {
+    <p class="bench__empty" data-testid="bench-not-allowed">The Benchmark board is for owner and operator sessions.</p>
+  } @else if (store.runs(); as runs) {
+    @if (store.error(); as error) { <p class="bench__error" role="alert" data-testid="bench-error">{{ error }}</p> }
+    @if (runs.length) {
+      @if (store.comparison(); as pair) {
+        <app-bench-compare [pair]="pair" (closed)="store.clearSelection()" />
+      } @else {
+        <p class="bench__hint" data-testid="bench-compare-hint">
+          @if (store.selection().length === 1) { Pick one more run to compare it side by side. }
+          @else { Pick two runs with Compare or in the scatter to see them side by side. }
+        </p>
+      }
+      <app-bench-scatter [runs]="runs" [selected]="store.selection()" (pick)="store.toggle($event)" />
+      <div class="bench__tiles" data-testid="bench-tiles">
+        @for (run of runs; track run.id) {
+          <app-bench-run-tile [run]="run" [compared]="store.selection().includes(run.id)" (compareToggle)="store.toggle($event)" />
+        }
+      </div>
+    } @else {
+      <div class="bench__empty" data-testid="bench-empty">
+        <h2 class="bench__empty-title">No benchmark runs yet</h2>
+        <p class="bench__hint">Start a run with <code>POST /api/bench/runs</code> and a kit, a team variant and a budget. Its tile appears here with screenshots, check lights and tokens once the first phase has run.</p>
+      </div>
+    }
+  } @else if (store.error(); as error) {
+    <p class="bench__error" role="alert" data-testid="bench-error">{{ error }}</p>
+    <button type="button" class="bench__refresh" (click)="store.reload()">Try again</button>
+  } @else {
+    <p class="bench__hint" role="status">Loading benchmark runs…</p>
+  }
+</section>

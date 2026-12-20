@@ -1209,7 +1209,7 @@ public sealed partial class ProjectRegistry
             .ToArray();
 
     /// <summary>F45b hook: append a fully-formed record (used by the CRUD endpoints).</summary>
-    internal ProjectRecord Append(ProjectRecord record, StudioUser? actor = null)
+    internal ProjectRecord Append(ProjectRecord record, StudioUser? actor = null, Action? configureSettings = null)
     {
         ArgumentNullException.ThrowIfNull(record);
         if (!ProjIdFormat.IsMatch(record.Id))
@@ -1234,6 +1234,8 @@ public sealed partial class ProjectRegistry
                 {
                     CandidatesAfter = RepositoryCandidates(record)
                 });
+            // Publish only after configuration succeeds, and after checking name and id ownership.
+            configureSettings?.Invoke();
             ReplaceStateAndPersistLocked(_state with { Projects = [.. _state.Projects, record], RepositoryAudit = audit });
             return record;
         }

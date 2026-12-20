@@ -2316,7 +2316,11 @@ unreported claim expires with its lease and is queued again.
   `DOTNET_CLI_USE_MSBUILD_SERVER=0`, which every build the agent starts inherits;
   this is the only fence point, because the agent writes its own `dotnet`
   command lines. `ReviewBuildServerIsolation` remains the stricter per-attempt
-  fence on top of it. (2) Worker teardown kills the worker cgroup
+  fence on top of it. Linux coding attempts have a random persisted
+  compiler ID (AGT-5219), reused across builds in the worker. The worker reaps
+  that exact compiler before writing its result, and cancellation and slot
+  cleanup also reap it on hosts without delegation. Old specs without an ID
+  disable shared compilation. (2) Worker teardown kills the worker cgroup
   (`cgroup.kill`), so a fixture cannot survive the run, and the count lands on
   the `worker-envelope` line. (3) Daemon start moves everything that is not
   itself out of the unit cgroup into a `strays/` leaf before asking for
@@ -3766,13 +3770,13 @@ When a saved base disagrees with a recorded resolution, the
 `linked-integration-conflict` reason includes both nine-character SHAs and
 the resolution ref. `studio-op why <card>` shows the reason through the
 coding-capacity dispatch block. On the next continue, steer or extend round
-that starts from a runner claim, a repair card still pinned to the original
-delivery uses its own recorded resolution by default, provided it owns the
-current conflict and there is no publication or approved candidate. Existing
-cards pick up this behavior when the next round is sent. An explicit
+that starts from a runner claim, the original card or its linked repair card
+still pinned to the pre-resolution delivery uses its own recorded resolution
+by default, provided it owns the current conflict and there is no publication
+or approved candidate. Existing cards pick up this behavior when the next round is sent. An explicit
 `baseRef`, a review fix-round base, and a base that already matches the
 resolution keep their existing behavior. The timeline and the continue
-response identify the replacement base as `conflict-resolution` (AGT-4819).
+response identify the replacement base as `conflict-resolution` (AGT-4819, AGT-5214).
 
 When the integration lane publishes a repair card's gated delivery that
 descends from the recorded resolution, it records the publication SHA and
@@ -4003,7 +4007,7 @@ Proposals and escalations are recorded in every mode except `off`.
 | `deploy-drift` with a start error and no known missing variable | Start the service again through the Operations Server, which validates the compose configuration first | A1 | The attempt reports `restarted` |
 | `deploy-drift` with known missing variables, or without a retry path | Proposal `propose-deploy-fix`: set the variables, then deploy again | A2 | None |
 | Admission at its floor, no Operations Agent, missing toolchain, credential refusal | Proposal: move work for longer, add the toolchain to the review image, renew the login | A2 | None |
-| `lane-stall` | Never submitted; the card deciders own it | - | None |
+| `lane-stall` | Never submitted for intervention; the card deciders own it. Human Review stalls remain findings only while waiting for the Owner's decision, with no repair proposal card or proposal budget usage. Progress and Auto Review stalls remain eligible for Watcher proposal cards | - | None |
 
 Every intervention writes a receipt (`.watcher/interventions/<id>.json`): what
 was observed with numbers, what was done, why, before and after, and how to
@@ -4264,7 +4268,7 @@ and reuses the existing Runner credential. Window observations are durable
 facts in `PostMergeRunStore`, independent of green/red receipts, and flow to
 `/api/develop-states` and the project Operations alert. Nightly routine checks
 are retried between 02:15 and 06:15 UTC and deduplicated by terminal receipts
-for the UTC day. Review and post-merge project commands use the shared RT-6 test envelope in
+for the UTC day. [Bounded coding execution and checkout progress](../contracts/post-merge-api.md#bounded-coding-execution) apply to the scheduled post-merge path. Review and post-merge project commands use the shared RT-6 test envelope in
 TaskServer.Contracts, also used by the build-test gate. Each command has a fresh
 Linux worker leaf with one token of CPU (3 cores by default), and the same
 `DOTNET_PROCESSOR_COUNT`. Configure `TEST_ENVELOPE_CORES` consistently on the

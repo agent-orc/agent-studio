@@ -19,6 +19,10 @@ public sealed partial class RemoteReviewWorkspace
     private IReadOnlyList<ReviewVerifyReceiptDto>? _offeredReceipts;
     private ReceiptContext? _receiptContext;
 
+    // Receipt reuse tests exercise real trees and commands with a stable SDK
+    // identity, independently of host SDK startup and process-output timing.
+    internal Func<string, CancellationToken, Task<string>>? ReceiptToolVersionReader { get; set; }
+
     /// <summary>What every receipt key of this attempt shares.</summary>
     private sealed record ReceiptContext(string Tree, string DotNetSdk, string Node, string HostClass);
 
@@ -193,8 +197,9 @@ public sealed partial class RemoteReviewWorkspace
     {
         if (_receiptContext is not null) return;
         var tree = (await GitValueAsync("rev-parse", "HEAD^{tree}", ct)).ToLowerInvariant();
-        var dotnet = await ToolVersionAsync("dotnet", ct);
-        var node = await ToolVersionAsync("node", ct);
+        var readVersion = ReceiptToolVersionReader ?? ToolVersionAsync;
+        var dotnet = await readVersion("dotnet", ct);
+        var node = await readVersion("node", ct);
         var os = OperatingSystem.IsLinux() ? "linux"
             : OperatingSystem.IsMacOS() ? "macos"
             : OperatingSystem.IsWindows() ? "windows"

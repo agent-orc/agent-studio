@@ -63,10 +63,21 @@ or commit attribution.
 
 Studio's project dialog offers an existing repository and a generated GitHub
 repository. The generated mode sends owner, repository name, visibility and
-template to `POST /api/projects`. Set `ProjectOnboarding:AllowedOwners` to the
+template to `POST /api/projects` in `createRepository`. An omitted `host` or
+`host: "github"` selects GitHub. Set `ProjectOnboarding:AllowedOwners` to the
 list of GitHub account logins Studio may provision for. An empty list disables
-generated repository creation. In the networked profile this operation requires
+GitHub repository creation. In the networked profile this operation requires
 the Studio Owner role.
+
+The API also accepts `createRepository.host: "studio"` with the repository
+name and a template from `ProjectRepositoryTemplates.Ids`. The owner is
+optional and Studio always creates a private repository. Configure
+`HostedGit:BaseUrl` and `HostedGit:KeyFile` first. Missing hosted Git
+configuration returns HTTP 503 before reserving a project ID or creating
+storage. Studio seeds `main` and `develop` in the hosted bare repository,
+clones `develop` into the managed server checkout, and records the checkout,
+repository URL and integration branch. Failed setup compensates the new
+project, checkout and bare repository.
 
 The provisioner resolves the platform-only workspace secret
 `secret://workspace/AGENT_STUDIO_GITHUB_PROVISIONING_TOKEN` with an audited

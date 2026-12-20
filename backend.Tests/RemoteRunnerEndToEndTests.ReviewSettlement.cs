@@ -315,7 +315,10 @@ public sealed partial class RemoteRunnerEndToEndTests
             Assert.Contains("[truncated, original length", Assert.Single(read.Entry.Report.Verdicts).Summary,
                 StringComparison.Ordinal);
         else
+        {
             Assert.Empty(read.Entry.Report.Verdicts);
+            Assert.Contains($"Original outcome: {request.Outcome}", read.Entry.Report.Summary);
+        }
         Assert.InRange(new FileInfo(RemoteReviewSettlementJournal.PathFor(task.FolderPath, attemptId)).Length,
             1, RemoteReviewSettlementJournal.MaximumFileBytes);
 

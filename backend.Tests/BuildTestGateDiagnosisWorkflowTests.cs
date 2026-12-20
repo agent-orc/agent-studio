@@ -127,6 +127,128 @@ public sealed class BuildTestGateDiagnosisWorkflowTests : IDisposable
             entry => Assert.False(Directory.Exists(entry.EntryPath)));
     }
 
+    [Theory]
+    [InlineData("passes", "green", "product")]
+    [InlineData("fails", "red", "integration-branch")]
+    [InlineData("absent", "green", "product")]
+    [InlineData("mixed", "green", "product")]
+    [InlineData("unavailable", "unavailable", "product")]
+    [InlineData("build-fails", "unavailable", "product")]
+    [InlineData("run-aborts", "unavailable", "product")]
+    [InlineData("no-result", "unavailable", "product")]
+    [Trait("Category", "MachineBound")]
+    public async Task Confirmed_targeted_failure_charges_the_card_without_a_clean_repeat(
+        string baselineOutcome, string baselineMarker, string expectedClass)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        const string persistent = "Product.Tests.PersistentFailure";
+        const string shared = "Product.Tests.SharedFailure";
+        Write(".agent-studio/project.yml", """
+            schemaVersion: 1
+            stack: [dotnet]
+            commands:
+              prepare: .agent-studio/prepare
+              build:
+                - sh build
+              test:
+                - ./dotnet test Product.Tests.csproj --no-build
+                - ./dotnet test Unrelated.Tests.csproj --no-build
+              lint: []
+            """);
+        Write(".agent-studio/prepare", "#!/bin/sh\ntrue\n");
+        Write("build", "#!/bin/sh\n" +
+            (baselineOutcome == "build-fails" ? "test -f delivery.txt\n" : "true\n"));
+        var baseResult = baselineOutcome switch
+        {
+            "fails" => $"echo '  Failed {persistent} [12 ms]'\nexit 1\n",
+            "mixed" => $"echo '  Failed {shared} [12 ms]'\nexit 1\n",
+            "absent" => "echo 'No test matches the given testcase filter'\nexit 0\n",
+            "run-aborts" => "echo 'Test Run Aborted'\nexit 1\n",
+            "no-result" => "exit 0\n",
+            _ => "echo 'Passed! - Failed: 0, Passed: 1, Skipped: 0, Total: 1'\nexit 0\n",
+        };
+        Write("dotnet", "#!/bin/sh\n" +
+            $"printf 'base %s\n' \"$*\" >> '{VerifyLog}'\n" +
+            "case \"$*\" in *Architecture*) exit 0;; esac\n" + baseResult);
+        File.SetUnixFileMode(Path.Combine(Repository, "dotnet"),
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        SeedBaseline();
+        Write("delivery.txt", "delivery\n");
+        Write("dotnet", "#!/bin/sh\n" +
+            "case \"$*\" in *Architecture*) exit 0;; esac\n" +
+            $"printf 'delivery %s\n' \"$*\" >> '{VerifyLog}'\n" +
+            $"echo '  Failed {persistent} [12 ms]'\n" +
+            (baselineOutcome == "mixed" ? $"echo '  Failed {shared} [12 ms]'\n" : "") +
+            "exit 1\n");
+        Git("add", ".");
+        Git("commit", "-m", "candidate");
+        var reporter = new FingerprintReporter();
+        var runner = new BuildTestGateRunner(NullLogger<BuildTestGateRunner>.Instance,
+            BuildTestMachineGateMode.BypassForHermeticTest, CacheRoot, reporter);
+        var result = await runner.RunAsync(new BuildTestGateRequest(
+            Repository, Git("rev-parse", "HEAD").Trim(), "test-executor")
+        {
+            JobId = "AGT-confirmed-red",
+            IntegrationRef = baselineOutcome == "unavailable" ? "missing-ref" : "integration-baseline",
+            RequiredTestLevel = TestExecutionLevels.Full,
+        }, null, null, PostStepMode.Fail, TimeSpan.FromMinutes(1), CancellationToken.None);
+
+        Assert.Equal(BuildTestGateVerdict.Fail, result.Verdict);
+        Assert.Equal(expectedClass == "product", result.Diagnosis!.ChargesCard);
+        Assert.Equal(expectedClass == "product" ? BuildTestGateFailureKind.Code : BuildTestGateFailureKind.Environment,
+            result.FailureKind);
+        Assert.Contains("clean-repeat=unnecessary", result.Diagnosis.Evidence);
+        Assert.Contains(result.Diagnosis.Evidence, evidence => evidence.StartsWith("baseline=" + baselineMarker, StringComparison.Ordinal));
+        if (baselineMarker == "unavailable")
+            Assert.Contains("cause=", result.Reason);
+        if (baselineOutcome == "mixed")
+            Assert.DoesNotContain(shared, string.Join(" ", result.Diagnosis.Evidence));
+
+        var log = File.ReadAllLines(VerifyLog);
+        Assert.Equal(baselineOutcome is "unavailable" or "build-fails" ? 2 : 3, log.Length);
+        Assert.StartsWith("delivery test Product.Tests.csproj", log[0]);
+        Assert.StartsWith("delivery test Product.Tests.csproj", log[1]);
+        var filter = "FullyQualifiedName=" + persistent +
+            (baselineOutcome == "mixed" ? "|FullyQualifiedName=" + shared : "");
+        Assert.Contains(filter, log[1]);
+        if (log.Length == 3)
+        {
+            Assert.StartsWith("base test Product.Tests.csproj", log[2]);
+            Assert.Contains("--filter " + filter, log[2]);
+        }
+        Assert.False(Directory.Exists(Path.Combine(CacheRoot, "baseline-results")));
+        Assert.Equal(1, reporter.Writes);
+
+        var job = Path.Combine(_root, "job");
+        IntegrationGateReceipts.Record(job, "pre-main-test-gate", result);
+        var triage = GateFailureTriagePolicy.Classify(
+            File.ReadAllText(Directory.GetFiles(Path.Combine(job, "post-steps"), "pre-main-test-gate-*.log").Single()));
+        Assert.Equal(expectedClass, triage.Class);
+        Assert.Equal([persistent], triage.FailingItems);
+    }
+
+    [Theory]
+    [InlineData("Product.Tests.PersistentFailure", false, true)]
+    [InlineData("Product.Tests.DifferentFailure", false, false)]
+    [InlineData("Product.Tests.PersistentFailure", true, false)]
+    public void Targeted_repeat_requires_the_same_completed_test_failure(string repeatName, bool aborted, bool confirmed)
+    {
+        var original = new BuildTestGateProcessEvidence
+        {
+            Command = "dotnet test Product.Tests.csproj",
+            ExitCode = 1,
+            StandardOutput = "  Failed Product.Tests.PersistentFailure [12 ms]",
+        };
+        var repeat = original with
+        {
+            Phase = BuildTestGateRunner.FlakyRerunPhase,
+            Command = "dotnet test Product.Tests.csproj --filter FullyQualifiedName=Product.Tests.PersistentFailure",
+            StandardOutput = $"  Failed {repeatName} [12 ms]" + (aborted ? "\nTest Run Aborted" : ""),
+        };
+        var result = ParsedRed() with { RetryPerformed = true, Processes = [original, repeat] };
+        Assert.Equal(confirmed, BuildTestGateRunner.ConfirmedTargetedFailure(result));
+    }
+
     [Fact]
     public async Task Aow15_PreMainGate_InvalidDefinitionInDelivery_IsACodeFailureListingTheIssues()
     {

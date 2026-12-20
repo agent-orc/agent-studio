@@ -1,0 +1,45 @@
+{
+  "version": 3,
+  "attemptId": "review_old_format_3",
+  "taskKey": "AGT-1",
+  "idempotencyKey": "report-1",
+  "reportSha256": "32273f5cb07ef797af1563d2cf2f5d3a6229b57c596dd6bf3852fd7c03060875",
+  "acceptedReportSha256": "74f3f690e7bf4e3b04b2df2d77bc47155e0fc64be34b93c3a97677180acbe3e5",
+  "report": {
+    "executorId": "reviewer",
+    "instanceId": "instance",
+    "leaseId": "lease",
+    "fence": 1,
+    "idempotencyKey": "report-1",
+    "outcome": "Pass",
+    "workspace": {
+      "repositoryId": "repo",
+      "expectedResultSha": "sha",
+      "actualHead": "sha",
+      "treeHash": "tree",
+      "dirtyBefore": false,
+      "dirtyAfter": false,
+      "workspaceIdentity": "workspace",
+      "resourceNamespace": "namespace",
+      "changedPaths": [
+        "a.cs"
+      ],
+      "deliveryChangedPaths": [
+        "a.cs"
+      ]
+    },
+    "environment": {
+      "hostId": "host",
+      "executorId": "reviewer",
+      "instanceId": "instance",
+      "osDescription": "linux",
+      "architecture": "x64",
+      "runtimeVersion": "10",
+      "toolchain": {},
+      "isolation": {}
+    },
+    "commands": [],
+    "artifacts": [],
+    "verdicts": []
+  }
+}

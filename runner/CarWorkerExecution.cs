@@ -203,7 +203,7 @@ internal static class CarWorkerExecution
                 optionsCustomizer is null ? null : options.EnvironmentOverrides, unattendedCoding,
                 spec.CodexImageEnabled, spec.CodexWebEnabled, statusGuard,
                 capture is null ? null : start => capture.Register(
-                    start.FileName, start.WorkingDirectory, start.Environment, captureResume), spec.ProviderFederation),
+                    start.FileName, start.WorkingDirectory, start.Environment, captureResume), spec.ProviderFederation, spec.CompilationId),
         };
         var runner = new CliRunner(options, logger, new WorkerRunLogPathProvider(workerDirectory));
         var driver = runner.Get(cliType == CliSelection.GeminiCli ? "agy" : cliType);
@@ -567,7 +567,7 @@ internal static class CarWorkerExecution
         bool codexWebEnabled = false,
         StatusCommandGuard? statusGuard = null,
         Action<ProcessStartInfo>? beforeSpawn = null,
-        FederatedProviderLaunch? providerFederation = null) : ICliProcessSpawner
+        FederatedProviderLaunch? providerFederation = null, string? compilationId = null) : ICliProcessSpawner
     {
         public CliSpawn Spawn(ProcessStartInfo startInfo)
         {
@@ -596,7 +596,7 @@ internal static class CarWorkerExecution
                 }
             }
             WorkerEdgeCredentialBoundary.ApplyCodingEnvironment(startInfo.Environment, cliType, unattendedCoding,
-                federated: providerFederation is not null);
+                federated: providerFederation is not null, compilationId: compilationId);
             statusGuard?.AddHookArguments(startInfo.ArgumentList, cliType);
             if (testEnvironmentOverrides is not null)
                 foreach (var pair in testEnvironmentOverrides) startInfo.Environment[pair.Key] = pair.Value;

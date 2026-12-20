@@ -7,6 +7,7 @@ namespace AgentStudio.Deploy;
 public sealed class DeployRecordStore(IConfiguration configuration, IAtomicJsonFileWriter writer,
     ControlPlaneAuditLog audit, InstanceDeployService instance, GitService git, TimeProvider clock, AgentStudio.Runtime.BuildIdentity? identity = null)
 {
+    private const int CurrentCardRangeVersion = 1;
     internal const string FileName = "deploy-records.json";
     private readonly object _gate = new();
     private readonly DateTimeOffset _observedAt = clock.GetUtcNow();
@@ -136,12 +137,13 @@ public sealed class DeployRecordStore(IConfiguration configuration, IAtomicJsonF
             StartedAtUtc = report.StartedAtUtc.ToUniversalTime(), EndedAtUtc = report.EndedAtUtc?.ToUniversalTime(),
         };
         if (row.FromCommit is null) return row with { CardRangeDetail = "Report fromCommit to identify the card range." };
-        if (previous?.CardsInRange is { } known && previous.FromCommit == row.FromCommit && previous.ToCommit == row.ToCommit)
-            return row with { CardsInRange = known };
+        if (previous is { CardsInRange: { } known, CardRangeVersion: CurrentCardRangeVersion, CardRangeDetail: null }
+            && previous.FromCommit == row.FromCommit && previous.ToCommit == row.ToCommit)
+            return row with { CardsInRange = known, CardRangeVersion = CurrentCardRangeVersion };
         if ((row.Project ?? instance.SourceProject) is not { } project || git.ResolveRepoRootForProject(project) is not { } repo)
             return row with { CardRangeDetail = "Configure the Studio source project and its repository, then repost this record." };
-        return Directory.Exists(repo) && git.DeployRangeCardKeys(repo, row.FromCommit, row.ToCommit) is { } keys
-            ? row with { CardsInRange = keys }
+        return Directory.Exists(repo) && git.DeployRangeCardKeys(repo, row.FromCommit, row.ToCommit) is { } range
+            ? row with { CardsInRange = range.Keys, CardRangeDetail = range.Detail, CardRangeVersion = CurrentCardRangeVersion }
             : row with { CardRangeDetail = "Make both commits and their full history available in the Studio source repository, then repost this record." };
     }
 }

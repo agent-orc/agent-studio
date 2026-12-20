@@ -1770,7 +1770,12 @@ time inside the attempt's slot.
   attempt temp root (`c`, `c1`, `c2`, ...), its own part of the attempt's
   eight leased ports (`AGENT_REVIEW_PORT_BASE`, `AGENT_REVIEW_PORT_COUNT`), and
   a share of the envelope's cores that never adds up to more than the
-  envelope. The share sets the step's cgroup `cpu.max`,
+  envelope. The first step starting with the full envelope receives at least two
+  cores when available, and more after reserving one for each other ready
+  step that can take a lane. With three cores and three ready steps, the first
+  two take two and one cores respectively, and the third waits for a release.
+  Each share stays fixed until its step finishes. The share sets the step's
+  cgroup `cpu.max`,
   `DOTNET_PROCESSOR_COUNT` and the `-maxcpucount` of its MSBuild commands, so a
   build alone uses the whole envelope instead of the frozen cap of 2. The plan,
   its digest and the evidence keep the frozen arguments.
@@ -1779,13 +1784,14 @@ time inside the attempt's slot.
   repeats, report retries, evidence and checkpoints run while the step holds
   the attempt's single turn, as in the serial loop.
 - **Combined test runs.** Marked focused runs of one test project that differ
-  only in `--filter "..."` and wait for the same other steps run once with
-  `(filter A)|(filter B)` and a VSTest report. A step takes that result only
+  only in `--filter "..."`, each use a single provable `FullyQualifiedName~X`
+  or `FullyQualifiedName=X` predicate, and wait for the same other steps run
+  once with `(filter A)|(filter B)` and a VSTest report. A step takes that result only
   when the run passed cleanly and a passing case in the report proves the
   step's full filter. A simple `FullyQualifiedName` predicate can be verified
   from the TRX test definition and receives `mergedTestRun` evidence. Steps
-  with other filters or without a proven match run on their own, as do all
-  steps in a failed combined run.
+  with other filters run individually from the start. Steps without a proven
+  match in the report run on their own, as do all steps in a failed combined run.
 - **Failure.** The first exception stops the phase like the serial loop: no
   further step starts, running steps are cancelled, and that exception is the
   one reported. `RUNNER_REVIEW_TOOL_STEP_PARALLELISM=1` restores the serial

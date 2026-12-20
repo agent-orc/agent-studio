@@ -122,6 +122,29 @@ public sealed class MachineGateSlotsTests : IDisposable
     }
 
     [Fact]
+    public async Task Opportunistic_gate_borrows_only_free_slots_and_keeps_the_first_slot_reserved()
+    {
+        var slots = Slots();
+        using var held = await slots.AcquireAsync(4, TimeSpan.FromMinutes(1), null, CancellationToken.None,
+            reserveFirstSlot: true);
+        Assert.Equal(1, held!.Slot);
+        var borrowed = await slots.TryAcquireFreeAsync(4, 4, CancellationToken.None, reserveFirstSlot: true);
+        try
+        {
+            Assert.Equal([2, 3], borrowed.Select(lease => lease.Slot).ToArray());
+            using var regular = await slots.AcquireAsync(4, TimeSpan.FromMinutes(1), null, CancellationToken.None);
+            Assert.Equal(0, regular!.Slot);
+        }
+        finally
+        {
+            foreach (var lease in borrowed) lease.Dispose();
+        }
+        var released = await slots.TryAcquireFreeAsync(4, 4, CancellationToken.None, reserveFirstSlot: true);
+        try { Assert.Equal([2, 3], released.Select(lease => lease.Slot).ToArray()); }
+        finally { foreach (var lease in released) lease.Dispose(); }
+    }
+
+    [Fact]
     public async Task Short_gate_takes_a_shared_slot_when_the_short_slot_is_busy()
     {
         var slots = Slots();

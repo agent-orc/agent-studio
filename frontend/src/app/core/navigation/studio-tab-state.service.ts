@@ -531,7 +531,7 @@ export class StudioTabStateService {
           return { kind: 'welcome', page: tab.page, view: views.includes(tab.view) ? tab.view : views[0] } as RunPageTab;
         }
         return tab.page === 'projects' || tab.page === 'chats' || tab.page === 'chat' || tab.page === 'style-system'
-          || tab.page === 'insights' || tab.page === 'wiki'
+          || tab.page === 'insights' || tab.page === 'wiki' || tab.page === 'benchmark'
           ? { kind: 'welcome', page: tab.page } : { kind: 'welcome' };
     }
   }
