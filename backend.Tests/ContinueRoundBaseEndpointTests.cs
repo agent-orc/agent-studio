@@ -106,6 +106,38 @@ public sealed class ContinueRoundBaseEndpointTests : IDisposable
     }
 
     [Fact]
+    public async Task Original_round_does_not_use_the_resolution_owned_by_the_repair_card()
+    {
+        await using var factory = BuildFactory();
+        var (repair, branch, _) = SeedOwnedConflict(factory);
+        var original = factory.Services.GetRequiredService<TaskScannerService>().FindJob("AGT-ORIGINAL", WatchPath)!;
+        var previous = ContinuationBaseStore.Read(repair.FolderPath)!;
+        Assert.True(ContinuationBaseStore.Save(original.FolderPath, previous));
+
+        var ownership = factory.Services.GetRequiredService<IntegrationConflictOwnership>();
+        Assert.NotNull(ownership.ResolutionForContinue(repair, branch, previous));
+        Assert.Null(ownership.ResolutionForContinue(original, branch, previous));
+    }
+
+    [Fact]
+    public async Task Original_round_does_not_use_a_published_resolution()
+    {
+        await using var factory = BuildFactory();
+        var (original, branch, resolution) = SeedOwnedConflict(factory, originalOwns: true);
+        var previous = ContinuationBaseStore.Read(original.FolderPath)!;
+        var ownership = factory.Services.GetRequiredService<IntegrationConflictOwnership>();
+        Assert.Equal(resolution, ownership.ResolutionForContinue(original, branch, previous));
+        var subject = ReviewSubjectStore.Read(original.FolderPath)!;
+        var conflict = ownership.Owned(original, subject.RunAttemptId, subject.FencingToken, branch)!.Value.Conflict;
+        var publication = new ConflictPublication(resolution.CommitSha, "gate", "Exact tree passed.");
+        Assert.True(ownership.Approve(original, conflict, publication));
+        Assert.True(ownership.Confirm(original, conflict, publication));
+        Assert.Equal(publication, ownership.ReadPublication(original, branch));
+
+        Assert.Null(ownership.ResolutionForContinue(original, branch, previous));
+    }
+
+    [Fact]
     public async Task Repair_round_honors_an_explicit_ref_over_its_recorded_resolution()
     {
         const string explicitRef = "refs/heads/salvage/repair";
