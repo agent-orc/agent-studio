@@ -140,20 +140,27 @@ new host and Studio versions to record a successful deploy.
   A missing or unsuccessful probe fails the check. The isolated session is
   logged out after the attempt.
 
-Studio runs the tools in containers over the configured primary gate host SSH
-connection (`RemoteGate:SshHost` and the existing remote gate settings). The
+Studio runs release checks and benchmark browser checks in containers over SSH
+on `ReleaseChecks:SshHost`, defaulting to `RemoteGate:SshHost` when unset.
+The check host can be configured independently of the remote gate worker. The
 images are pinned by digest in `GateReleaseCheckRunner`. Configure
 `ReleaseChecks:BaseDomain` as `omgai.dev` and `ReleaseChecks:StudioHostname` as
-`robert.omgai.dev`. Both hostname settings are required. On the gate host, provision a
+`robert.omgai.dev`. Both hostname settings are required. On the check host, provision a
 read-only credential file at `ReleaseChecks:ProbeCredentialsFile` (default
 `/etc/agentstudio/release-check-probe.json`) with `username`, `password` and
 `totpSecret` (base32) for a dedicated low-privilege Studio user with TOTP
 enrolled. The SSH user and the probe container must be able to read it. The
 probe installs the exact Playwright package version matching its pinned browser
 image inside the container. No credentials are sent to the deployed app or
-stored on the run. The gate host needs Docker, SSH, `flock`, `timeout` and
-registry access. Checks are serialized, and the gate host bounds the tool
-process and removes its container and temporary files on exit.
+stored on the run. The approved check host needs SSH, a Docker client and a
+reachable Docker service usable by the SSH user without root privileges,
+`flock`, `timeout` and access to the pinned images' registries. Before each
+container starts, Studio checks SSH connectivity and tool availability within
+20 seconds, then acquires the existing check lock and gives Docker service
+availability its own 20-second budget. The check host bounds the tool process
+and removes its container and temporary files on exit. An unavailable host,
+missing tool or unreachable Docker service produces a distinct failed result
+with a fixed error sentence, without the host address or remote output.
 
 The POST waits for the check and returns the persisted `ReleaseCheckResult`
 with `kind`, `hostname`, `outcome` (`passed` or `failed`), timestamps and the
@@ -171,5 +178,4 @@ completed check replaces the
 previous result for the same kind and hostname on that run. GET
 `/api/projects/{projectName}/deploy/deployments/{deploymentId}` and the Deploy
 run drawer show the saved evidence. Existing deployments without checks remain
-readable. These checks are callable independently; benchmark gate sequencing
-will call them in a subsequent card.
+readable. These checks are callable independently and by benchmark gates.

@@ -128,6 +128,8 @@ internal sealed class BenchPhaseEffects(ProjectRegistry projects, TaskScannerSer
         {
             var kind = phase.Id == "P4" ? ReleaseCheckPolicy.SecurityScan : ReleaseCheckPolicy.LoadTest;
             var result = await releaseChecks.RunAsync(run.ProjectName, phase.DeploymentId!, kind, new(hostname), ct, waitForSlot: true);
+            if (result.Value?.Error is { } error && ReleaseCheckHostException.IsHostError(error))
+                throw new ReleaseCheckHostException(error);
             checks.Add(new(kind, result.Value?.Outcome == "passed", result.Value is { } evidence
                 ? JsonSerializer.Serialize(evidence, new JsonSerializerOptions(JsonSerializerDefaults.Web)) : result.Error ?? "Release check unavailable."));
         }
@@ -155,7 +157,7 @@ internal sealed class BenchPhaseEffects(ProjectRegistry projects, TaskScannerSer
                 screenshots.Add(store.WriteScreenshot(run.Id, phase, width, await browser.CaptureAsync(hostname, width, ct)));
             }
             catch (Exception error) when (IsGateFailure(error, ct))
-            { checks.Add(new($"screenshot-{width}", false, "The gate host could not capture the reviewed deployment.")); }
+            { checks.Add(new($"screenshot-{width}", false, "The check host could not capture the reviewed deployment.")); }
         }
         if (!Current(run, phase)) checks.Add(new("deployment-ownership", false, "The phase hostname changed during the gate."));
         return new(checks, screenshots);
@@ -233,7 +235,7 @@ internal sealed class BenchPhaseEffects(ProjectRegistry projects, TaskScannerSer
     private static string CardId(BenchRun run, BenchPhase phase) => $"bench-{run.Id:N}-{phase.Id.ToLowerInvariant()}-round-{phase.Rounds}";
     private static string Hostname(BenchRun run, BenchPhase phase) => $"{run.ProjectName}-{phase.Version}.{run.BaseDomain}";
     private bool Current(BenchRun run, BenchPhase phase) => deploy.IsCurrentReleaseCheckTarget(run.ProjectName, phase.DeploymentId!, phase.Hostname!);
-    private static bool IsGateFailure(Exception error, CancellationToken ct) => !ct.IsCancellationRequested && error is
+    private static bool IsGateFailure(Exception error, CancellationToken ct) => !ct.IsCancellationRequested && error is not ReleaseCheckHostException && error is
         IOException or UnauthorizedAccessException or InvalidOperationException or KeyNotFoundException or JsonException or TimeoutException
         or FormatException or System.ComponentModel.Win32Exception or HttpRequestException;
 }
