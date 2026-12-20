@@ -2,7 +2,6 @@ using System.Net;
 using System.Net.Http.Json;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
-using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -17,13 +16,14 @@ namespace TaskServer.Tests;
 /// migration sequence, so each test host here is the same
 /// <see cref="StudioTestApiFactory"/> the other P1 groups use.
 /// </summary>
-public sealed class StudioTaskReviewTests
+public sealed class StudioTaskReviewTests(StudioClassFixture fixture) : IClassFixture<StudioClassFixture>
 {
+    private static int _projectSequence;
+
     [Fact]
     public async Task Code_review_finding_round_trips_through_submit_list_and_file_lookup()
     {
-        using var temp = new TempDirectory();
-        await using var factory = await CreateReadyFactoryAsync(temp.Path);
+        var factory = fixture.Factory;
         using var client = StudioTestClient.Create(factory);
         var store = factory.Services.GetRequiredService<TaskServerStore>();
         var (_, project, task) = await SeedReadyTaskAsync(store);
@@ -59,8 +59,7 @@ public sealed class StudioTaskReviewTests
     [Fact]
     public async Task Code_review_defaults_is_global_and_not_task_scoped()
     {
-        using var temp = new TempDirectory();
-        await using var factory = await CreateReadyFactoryAsync(temp.Path);
+        var factory = fixture.Factory;
         using var client = StudioTestClient.Create(factory);
 
         var defaults = await client.GetFromJsonAsync<CodeReviewDefaultsDto>("/api/v1/studio/tasks/code-review/defaults");
@@ -72,8 +71,7 @@ public sealed class StudioTaskReviewTests
     [Fact]
     public async Task Pipeline_view_layers_step_status_and_run_request_only_records_a_request()
     {
-        using var temp = new TempDirectory();
-        await using var factory = await CreateReadyFactoryAsync(temp.Path);
+        var factory = fixture.Factory;
         using var client = StudioTestClient.Create(factory);
         var store = factory.Services.GetRequiredService<TaskServerStore>();
         var (_, project, task) = await SeedReadyTaskAsync(store);
@@ -111,7 +109,7 @@ public sealed class StudioTaskReviewTests
     public async Task Regression_radar_flags_a_non_infrastructure_non_success_outcome()
     {
         using var temp = new TempDirectory();
-        await using var factory = await CreateReadyFactoryAsync(temp.Path);
+        await using var factory = new StudioTestApiFactory(temp.Path);
         using var client = StudioTestClient.Create(factory);
         var store = factory.Services.GetRequiredService<TaskServerStore>();
         var (_, project, task) = await SeedReadyTaskAsync(store);
@@ -157,8 +155,7 @@ public sealed class StudioTaskReviewTests
     [Fact]
     public async Task Review_evidence_acknowledge_is_idempotent_and_follow_up_is_not()
     {
-        using var temp = new TempDirectory();
-        await using var factory = await CreateReadyFactoryAsync(temp.Path);
+        var factory = fixture.Factory;
         using var client = StudioTestClient.Create(factory);
         var store = factory.Services.GetRequiredService<TaskServerStore>();
         var (_, project, task) = await SeedReadyTaskAsync(store);
@@ -193,8 +190,7 @@ public sealed class StudioTaskReviewTests
     [Fact]
     public async Task Interim_summary_then_regenerate_bumps_the_request_count_without_corrupting_markdown()
     {
-        using var temp = new TempDirectory();
-        await using var factory = await CreateReadyFactoryAsync(temp.Path);
+        var factory = fixture.Factory;
         using var client = StudioTestClient.Create(factory);
         var store = factory.Services.GetRequiredService<TaskServerStore>();
         var (_, project, task) = await SeedReadyTaskAsync(store);
@@ -229,8 +225,7 @@ public sealed class StudioTaskReviewTests
     [Fact]
     public async Task Regenerate_before_any_interim_summary_records_the_request_without_inventing_content()
     {
-        using var temp = new TempDirectory();
-        await using var factory = await CreateReadyFactoryAsync(temp.Path);
+        var factory = fixture.Factory;
         using var client = StudioTestClient.Create(factory);
         var store = factory.Services.GetRequiredService<TaskServerStore>();
         var (_, project, task) = await SeedReadyTaskAsync(store);
@@ -246,17 +241,15 @@ public sealed class StudioTaskReviewTests
 
     // ---- shared test plumbing ------------------------------------------------
 
-    private static Task<WebApplicationFactory<Program>> CreateReadyFactoryAsync(string dataDirectory)
-        => Task.FromResult<WebApplicationFactory<Program>>(new StudioTestApiFactory(dataDirectory));
-
     private static RegisterRunnerRequest Runner(string instance)
         => new("runner", "host-a", instance, "1.0.0", TaskServerProtocol.Current, [ReviewCapabilities.CodingExecutor]);
 
     private static async Task<(WorkspaceDto Workspace, ProjectDto Project, TaskDto Task)> SeedReadyTaskAsync(TaskServerStore store)
     {
-        var workspace = await store.CreateWorkspaceAsync(new CreateWorkspaceRequest("G8 Workspace"), "test", default);
+        var suffix = Interlocked.Increment(ref _projectSequence).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var workspace = await store.CreateWorkspaceAsync(new CreateWorkspaceRequest("G8 Workspace " + suffix), "test", default);
         var project = await store.CreateProjectAsync(
-            new CreateProjectRequest(workspace.WorkspaceId, "G8 Project", "G8"), "test", default);
+            new CreateProjectRequest(workspace.WorkspaceId, "G8 Project " + suffix, "G8" + suffix), "test", default);
         var task = await store.CreateTaskAsync(
             project.ProjectId, new CreateTaskRequest("G8 Task", "Body", "2-ready"), "test", default);
         return (workspace, project, task);

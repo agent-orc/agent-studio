@@ -13,7 +13,7 @@ namespace TaskServer.Tests;
 /// so every group's tests boot the same way without duplicating the
 /// WebApplicationFactory wiring in each file.
 /// </summary>
-internal sealed class StudioTestApiFactory(string dataDirectory) : WebApplicationFactory<Program>
+internal sealed class StudioTestApiFactory(string dataDirectory) : InitializedTaskServerFactory(dataDirectory)
 {
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -21,7 +21,7 @@ internal sealed class StudioTestApiFactory(string dataDirectory) : WebApplicatio
         builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
             new Dictionary<string, string?>
             {
-                ["TaskServer:DataDirectory"] = dataDirectory,
+                ["TaskServer:DataDirectory"] = DataDirectory,
                 ["TaskServer:ListenUrl"] = string.Empty,
                 ["TaskServer:RetentionSchedulerEnabled"] = "false",
             }));
@@ -42,8 +42,8 @@ public sealed class StudioClassFixture : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
-        await Factory.DisposeAsync();
-        _data.Dispose();
+        try { await Factory.DisposeAsync(); }
+        finally { _data.Dispose(); }
     }
 }
 

@@ -172,7 +172,7 @@ public sealed class RetentionManagementApiTests
         return (claim.Task!, project.ProjectId, claim.Run!.RunId, claim.Lease!.LeaseId, instance, claim.Lease.Fence);
     }
 
-    private sealed class RetentionApiFactory(string dataDirectory) : WebApplicationFactory<Program>
+    private sealed class RetentionApiFactory(string dataDirectory) : InitializedTaskServerFactory(dataDirectory)
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -180,7 +180,7 @@ public sealed class RetentionManagementApiTests
             builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
                 new Dictionary<string, string?>
                 {
-                    ["TaskServer:DataDirectory"] = dataDirectory,
+                    ["TaskServer:DataDirectory"] = DataDirectory,
                     ["TaskServer:ListenUrl"] = string.Empty,
                     ["TaskServer:RetentionSchedulerEnabled"] = "false",
                 }));

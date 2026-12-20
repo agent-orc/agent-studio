@@ -7,7 +7,7 @@ using Xunit;
 
 namespace TaskServer.Tests;
 
-public sealed partial class ModelCallEndpointTests
+public sealed partial class ModelCallInvocationsEndpointTests : ModelCallEndpointTestBase
 {
     [Fact]
     public async Task Claude_coding_usage_accepts_a_closed_claim_and_rejects_a_different_fence()

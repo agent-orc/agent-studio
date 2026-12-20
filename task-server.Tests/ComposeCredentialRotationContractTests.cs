@@ -164,7 +164,7 @@ public sealed class ComposeCredentialRotationContractTests
 
     // Mirrors the bootstrap principals docker-compose.yml configures.
     private sealed class ComposeFactory(string dataDirectory, IReadOnlyDictionary<string, string> tokens)
-        : WebApplicationFactory<Program>
+        : InitializedTaskServerFactory(dataDirectory)
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -172,7 +172,7 @@ public sealed class ComposeCredentialRotationContractTests
             builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
                 new Dictionary<string, string?>
                 {
-                    ["TaskServer:DataDirectory"] = dataDirectory,
+                    ["TaskServer:DataDirectory"] = DataDirectory,
                     ["TaskServer:ListenUrl"] = string.Empty,
                     ["AUTH"] = "bearer",
                     ["STUDIO_AUTH_TOKEN"] = tokens["studio"],

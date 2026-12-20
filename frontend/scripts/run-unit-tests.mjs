@@ -1,19 +1,58 @@
 import { spawn } from 'node:child_process';
 import { mkdtemp, open, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const frontendRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
-function runAngular(args, reportPath) {
+const gib = 1024 ** 3;
+const cgroupRoot = '/sys/fs/cgroup';
+
+async function effectiveMemoryLimit(read) {
+  let membership;
+  try {
+    membership = await read('/proc/self/cgroup', 'utf8');
+  } catch {
+    return Infinity;
+  }
+  const cgroup = membership.split('\n').find(line => line.startsWith('0::/'));
+  if (!cgroup) return Infinity;
+
+  let directory = posix.join(cgroupRoot, cgroup.slice(3));
+  let limit = Infinity;
+  while (directory === cgroupRoot || directory.startsWith(cgroupRoot + '/')) {
+    try {
+      const value = (await read(posix.join(directory, 'memory.max'), 'utf8')).trim();
+      if (/^\d+$/.test(value)) limit = Math.min(limit, Number(value));
+    } catch {
+      // An unavailable leaf does not rule out a limit on its parent.
+    }
+    if (directory === cgroupRoot) break;
+    directory = posix.dirname(directory);
+  }
+  return limit;
+}
+
+export async function runAngular(args, reportPath, {
+  read = readFile, spawnChild = spawn, env = process.env, writeLine = console.log,
+} = {}) {
+  const limit = await effectiveMemoryLimit(read);
+  const memorySaving = limit < 12 * gib;
+  const childEnv = { ...env, AGENT_STUDIO_VITEST_REPORT: reportPath };
+  if (memorySaving) {
+    childEnv.GOMEMLIMIT ??= '1GiB';
+    childEnv.GOGC ??= '25';
+  }
+  writeLine(`Frontend unit tests: memory limit ${Number.isFinite(limit) ? `${limit} bytes` : 'none detected'}, mode ${memorySaving ? 'memory-saving' : 'standard'}`);
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [
+    const child = spawnChild(process.execPath, [
+      ...(memorySaving ? ['--optimize-for-size'] : []),
       join(frontendRoot, 'node_modules/@angular/cli/bin/ng.js'),
       'test', 'frontend', '--watch=false', '--progress=false', ...args,
     ], {
       cwd: frontendRoot,
-      env: { ...process.env, AGENT_STUDIO_VITEST_REPORT: reportPath },
+      env: childEnv,
       stdio: 'inherit',
       windowsHide: true,
     });

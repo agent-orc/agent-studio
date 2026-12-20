@@ -18,16 +18,403 @@ using TaskStates = AgentStudio.Shared.TaskStates;
 
 namespace TaskServer.Tests;
 
-public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture fixture) : IClassFixture<InitializedStoreFixture>
+public abstract class RemoteReviewAuthorityTestBase(InitializedStoreFixture fixture) : IClassFixture<InitializedStoreFixture>
 {
-    private readonly InitializedStoreFixture _fixture = fixture;
-    private static readonly DateTimeOffset CheckoutFixtureAt = DateTimeOffset.UnixEpoch.AddDays(20000);
-    private const string ResultSha = "589c462f589c462f589c462f589c462f589c462f";
-    private const string TreeSha = "0123456789abcdef0123456789abcdef01234567";
-    private const string RepositoryId = "repo_0123456789abcdef";
-    private const string RepositoryUrl = "https://example.invalid/product.git";
-    private const string ReviewHttpToken = "review-http-token-000000000000000000000000000001";
+    private protected readonly InitializedStoreFixture _fixture = fixture;
 
+    private protected static readonly DateTimeOffset CheckoutFixtureAt = DateTimeOffset.UnixEpoch.AddDays(20000);
+
+    private protected const string ResultSha = "589c462f589c462f589c462f589c462f589c462f";
+
+    private protected const string TreeSha = "0123456789abcdef0123456789abcdef01234567";
+
+    private protected const string RepositoryId = "repo_0123456789abcdef";
+
+    private protected const string RepositoryUrl = "https://example.invalid/product.git";
+
+    private protected const string ReviewHttpToken = "review-http-token-000000000000000000000000000001";
+
+    private protected sealed class RejectReviewQuota : IWorkspaceQuotaAdmission
+    {
+        public Task<WorkspaceQuotaVerdict> AdmitAsync(string projectId, CancellationToken ct)
+            => Task.FromResult(new WorkspaceQuotaVerdict(false, "Workspace quota reached."));
+    }
+
+    private protected sealed class UnreachableReviewQuota : IWorkspaceQuotaAdmission
+    {
+        public Task<WorkspaceQuotaVerdict> AdmitAsync(string projectId, CancellationToken ct)
+            => Task.FromResult(new WorkspaceQuotaVerdict(true, "Quota admission is temporarily unavailable.", true));
+    }
+
+    private protected static Task<RunnerCapabilitySnapshotDto> AdvertiseCheckoutAsync(
+        TaskServerStore store, string runner, string instance, string status)
+        => store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
+            runner, instance, CapabilityProtocol.CurrentSchemaVersion, CheckoutFixtureAt.UtcDateTime, 300, 1,
+            [new AdvertisedCapabilityDto(ReviewCapabilities.CodexCheckoutRead, "review", status)]), runner, default);
+
+    private protected sealed class CapturingStoreLogger : Microsoft.Extensions.Logging.ILogger<TaskServerStore>
+    {
+        private readonly List<string> _messages = [];
+
+        public IReadOnlyList<string> Messages
+        {
+            get { lock (_messages) return _messages.ToArray(); }
+        }
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            Microsoft.Extensions.Logging.LogLevel logLevel,
+            Microsoft.Extensions.Logging.EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            lock (_messages) _messages.Add(formatter(state, exception));
+        }
+    }
+
+    private protected static TaskServerStore Store(string dataDirectory, TimeProvider? timeProvider = null)
+        => new(
+            Options.Create(new TaskServerOptions { DataDirectory = dataDirectory }),
+            timeProvider ?? TimeProvider.System);
+
+    internal static async Task<ReviewSubjectDto> SeedReviewSubjectAsync(
+        TaskServerStore store,
+        string title = "Task",
+        bool policyDifferentHost = false,
+        string codingHost = "coding-host",
+        ReviewPlanDto? plan = null,
+        string? codingPrincipal = null,
+        string? fullPrompt = null,
+        string? authoredVersion = null,
+        (string Id, string Url)? registeredRepository = null)
+    {
+        var workspaces = await store.ListWorkspacesAsync(default);
+        var workspace = workspaces.FirstOrDefault()
+            ?? await store.CreateWorkspaceAsync(new CreateWorkspaceRequest("Workspace"), "test", default);
+        var projects = await store.ListProjectsAsync(workspace.WorkspaceId, default);
+        var project = projects.FirstOrDefault()
+            ?? await store.CreateProjectAsync(
+                new CreateProjectRequest(workspace.WorkspaceId, "Project", "TS"), "test", default);
+        var task = await store.CreateTaskAsync(
+            project.ProjectId, new CreateTaskRequest(title, "Do the work", "2-ready"), "test", default);
+        if (fullPrompt is not null && authoredVersion is not null)
+        {
+            await TaskArtifactsContentTests.MirrorAsync(store, project.Name, task.TaskKey,
+                "prompt.md", Encoding.UTF8.GetBytes(fullPrompt));
+            await TaskArtifactsContentTests.MirrorAsync(store, project.Name, task.TaskKey,
+                ".metadata/brief-version", Encoding.UTF8.GetBytes(authoredVersion));
+        }
+        var codingId = "coding-" + task.TaskId;
+        var codingInstance = "instance-" + task.TaskId;
+        await store.RegisterRunnerAsync(
+            codingId,
+            new RegisterRunnerRequest(
+                codingId, codingHost, codingInstance, "1.0.0", TaskServerProtocol.Current,
+                [ReviewCapabilities.CodingExecutor]),
+            "test",
+            default);
+        if (registeredRepository is { } registered)
+            await store.RecordProjectRepositoryProbeAsync(project.ProjectId, codingId,
+                new(registered.Url, registered.Url, true, true, false), default);
+        var coding = await store.ClaimAsync(
+            new ClaimRequest(codingId, codingInstance), codingId, default, codingPrincipal);
+        var resultRef = FencedGitRefs.ImmutableResult(
+            coding.Run!.RunId,
+            coding.Lease!.Fence,
+            ResultSha);
+        var envelope = new ImmutableResultEnvelope(
+            registeredRepository?.Id ?? RepositoryId,
+            coding.Run.RunId,
+            new string('1', 40),
+            ResultSha,
+            resultRef,
+            null,
+            new string('2', 64),
+            RepositoryUrl: registeredRepository?.Url ?? RepositoryUrl);
+        var envelopeDigest = ResultEnvelopeDigest.Compute(envelope);
+        await store.AcknowledgeResultHandoffAsync(
+            coding.Run.RunId,
+            new ResultHandoffRequest(
+                codingId,
+                codingInstance,
+                coding.Lease!.LeaseId,
+                coding.Lease.Fence,
+                1,
+                $"handoff:{coding.Run.RunId}:{envelopeDigest}",
+                envelopeDigest,
+                envelope),
+            codingId,
+            default);
+        await store.CompleteRunAsync(
+            coding.Run.RunId,
+            new CompleteRunRequest(
+                codingId,
+                codingInstance,
+                coding.Lease.LeaseId,
+                coding.Lease.Fence,
+                "success",
+                "done",
+                envelopeDigest,
+                $"completion:{coding.Run.RunId}:{envelopeDigest}",
+                2),
+            codingId,
+            default);
+        return await store.CreateReviewSubjectAsync(
+            new CreateReviewSubjectRequest(
+                task.TaskId, coding.Run.RunId, registeredRepository?.Id ?? RepositoryId,
+                registeredRepository?.Url ?? RepositoryUrl, ResultSha,
+                resultRef, null, null, codingHost,
+                "policy-v1", plan ?? Plan(policyDifferentHost), $"subject-{task.TaskId}"),
+            "orchestrator",
+            default);
+    }
+
+    private protected static ReviewPlanDto Plan(bool differentHost = false)
+    {
+        string[] aspects =
+        [
+            "completion",
+            "build-tests",
+            "requirements",
+            "code-quality",
+            "documentation",
+            "evidence",
+            "artifacts",
+            "visual",
+        ];
+        return new ReviewPlanDto(
+            aspects.Select(aspect => new ReviewCommandDto(
+                $"step-{aspect}", aspect, "review-tool", [aspect])).ToArray(),
+            aspects,
+            RequiresVisualReview: true,
+            RequireDifferentHostFailureDomain: differentHost);
+    }
+
+    internal static async Task RegisterReviewerAsync(
+        TaskServerStore store,
+        string id,
+        string instance,
+        string host,
+        int maxParallelism = 2)
+        => await store.RegisterRunnerAsync(
+            id,
+            new RegisterRunnerRequest(
+                id, host, instance, "1.0.0", TaskServerProtocol.Current,
+                [
+                    ReviewCapabilities.ReviewExecutor,
+                    ReviewCapabilities.GitMaterialization,
+                    ReviewCapabilities.SemanticReview,
+                    ReviewCapabilities.VisionReview,
+                    ReviewCapabilities.BaselineComparison,
+                    ReviewCapabilities.DependencyPreparation,
+                    ReviewCapabilities.LibraryStepV1,
+                    CapabilityProtocol.CliExecution("codex"),
+                    CapabilityProtocol.ProviderAuthentication("codex"),
+                ], BootstrapMaxParallelism: maxParallelism),
+            id,
+            default);
+
+    private protected static ReviewReportRequest PassingReport(ReviewClaimResponse claim)
+    {
+        var subject = claim.Subject!;
+        var lease = claim.Lease!;
+        var workspacePath = $"/review/{lease.ResourceNamespace}";
+        var commands = subject.Plan.Commands.Select(command => new ReviewCommandEvidenceDto(
+            command.StepId, command.Aspect, command.FileName, command.Arguments,
+            ResultSha, ResultSha, TreeSha,
+            DateTime.UtcNow.AddSeconds(-1), DateTime.UtcNow, 0, null,
+            new string('a', 64), new string('b', 64),
+            ExecutionKind: command.ExecutionKind,
+            ExecutionLocation: "remote",
+            ExecutorId: lease.ExecutorId,
+            HostId: lease.HostId,
+            AttemptId: claim.Attempt!.AttemptId,
+            Model: command.Model,
+            ThinkingLevel: command.ThinkingLevel,
+            LibraryStep: command.LibraryStep))
+            .Concat((subject.Plan.Preparation ?? []).Select(command => new ReviewCommandEvidenceDto(
+                command.StepId, "preparation", command.FileName, command.Arguments,
+                ResultSha, ResultSha, TreeSha,
+                DateTime.UtcNow.AddSeconds(-1), DateTime.UtcNow, 0, null,
+                new string('a', 64), new string('b', 64),
+                Phase: "preparation",
+                WorkspaceRole: "candidate",
+                Budget: new ReviewCommandBudgetEvidenceDto(
+                    "review-command", command.TimeoutSeconds * 1000L, 1_000, false),
+                ExecutionLocation: "remote",
+                ExecutorId: lease.ExecutorId,
+                HostId: lease.HostId,
+                AttemptId: claim.Attempt!.AttemptId,
+                LibraryStep: command.LibraryStep)))
+            .ToArray();
+        var verdicts = subject.Plan.RequiredAspects.Select(aspect =>
+            new ReviewVerdictDto(aspect, "pass", "Verified", $"{aspect} passed")).ToArray();
+        var toolchain = new Dictionary<string, string>
+        {
+            ["runtime"] = ".NET 10",
+            ["git"] = "git;sha256=" + new string('d', 64),
+        };
+        foreach (var command in subject.Plan.Commands)
+            toolchain[$"command:{command.StepId}"] = command.FileName + ";sha256=" + new string('e', 64);
+        foreach (var command in subject.Plan.Preparation ?? [])
+            toolchain[$"command:{command.StepId}"] = command.FileName + ";sha256=" + new string('e', 64);
+        var artifacts = commands.SelectMany(command => new[]
+        {
+            new ReviewArtifactEvidenceDto(
+                $"{command.StepId}.stdout.log", "text/plain", command.StdoutSha256, 1),
+            new ReviewArtifactEvidenceDto(
+                $"{command.StepId}.stderr.log", "text/plain", command.StderrSha256, 1),
+        }).ToArray();
+        return new ReviewReportRequest(
+            lease.ExecutorId, lease.InstanceId, lease.LeaseId, lease.Fence,
+            $"report-{claim.Attempt!.AttemptId}", "Pass", null, "all review aspects passed",
+            new ReviewWorkspaceProofDto(
+                RepositoryId, ResultSha, ResultSha, TreeSha, false, false,
+                Hash(workspacePath), lease.ResourceNamespace),
+            new ReviewEnvironmentDto(
+                lease.HostId, lease.ExecutorId, lease.InstanceId, "linux", "x64", "10.0",
+                toolchain,
+                new Dictionary<string, string>
+                {
+                    ["workspace"] = workspacePath,
+                    ["cache"] = $"{workspacePath}/cache",
+                    ["temp"] = $"/tmp/{ReviewTemporaryDirectory.Name(workspacePath)}/{ReviewTemporaryDirectory.Candidate}",
+                    ["ports"] = $"{lease.PortBase}-{lease.PortBase + 7}",
+                    ["containers"] = lease.ResourceNamespace,
+                    ["databases"] = lease.ResourceNamespace,
+                    ["credentials"] = "review-read-only",
+                }),
+            commands,
+            artifacts,
+            verdicts);
+    }
+
+    private protected static string Hash(string value)
+        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
+
+    private protected static async Task<string> ReviewAttemptIdAsync(TaskServerStore store, string taskId)
+    {
+        await using var connection = new SqliteConnection(
+            new SqliteConnectionStringBuilder
+            {
+                DataSource = store.DatabasePath,
+                Mode = SqliteOpenMode.ReadWrite,
+                Pooling = false,
+            }.ToString());
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT id FROM review_attempts WHERE task_id = $task ORDER BY attempt_number LIMIT 1;";
+        command.Parameters.AddWithValue("$task", taskId);
+        return Assert.IsType<string>(await command.ExecuteScalarAsync());
+    }
+
+    private protected static async Task SetTaskStateOutsideAuthorityAsync(
+        TaskServerStore store,
+        string taskId,
+        string state)
+    {
+        await using var connection = new SqliteConnection(
+            new SqliteConnectionStringBuilder
+            {
+                DataSource = store.DatabasePath,
+                Mode = SqliteOpenMode.ReadWrite,
+                Pooling = false,
+            }.ToString());
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE tasks SET state = $state WHERE id = $task;";
+        command.Parameters.AddWithValue("$state", state);
+        command.Parameters.AddWithValue("$task", taskId);
+        Assert.Equal(1, await command.ExecuteNonQueryAsync());
+    }
+
+    private protected static async Task SetReviewLeaseExpiryAsync(
+        TaskServerStore store,
+        string attemptId,
+        DateTime expiresAt)
+    {
+        await using var connection = new SqliteConnection(
+            new SqliteConnectionStringBuilder
+            {
+                DataSource = store.DatabasePath,
+                Mode = SqliteOpenMode.ReadWrite,
+                Pooling = false,
+            }.ToString());
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE review_attempts SET expires_at = $expires WHERE id = $attempt;";
+        command.Parameters.AddWithValue("$expires", expiresAt.ToUniversalTime().ToString("O"));
+        command.Parameters.AddWithValue("$attempt", attemptId);
+        Assert.Equal(1, await command.ExecuteNonQueryAsync());
+    }
+
+    private protected static async Task<TaskDto> TaskAsync(TaskServerStore store, string taskId)
+    {
+        var project = Assert.Single(await store.ListProjectsAsync(null, default));
+        return (await store.GetTaskAsync(project.ProjectId, taskId, default))!;
+    }
+
+    private protected static async Task CompletePassingOrchestrationAsync(
+        TaskServerStore store,
+        OrchestrationRunDto run)
+    {
+        while (run.Status == "pending")
+        {
+            var claim = await store.ClaimOrchestrationAsync(
+                new OrchestrationClaimRequest(
+                    "engine-a", "engine-instance-a", [run.CurrentStage]),
+                "engine-a",
+                default);
+            var action = run.CurrentStage == OrchestrationStage.CompletionJudge
+                ? OrchestrationAction.Complete
+                : OrchestrationAction.Continue;
+            run = await store.CompleteOrchestrationStageAsync(
+                run.RunId,
+                new CompleteOrchestrationStageRequest(
+                    "engine-a",
+                    "engine-instance-a",
+                    claim.Lease!.LeaseId,
+                    claim.Lease.Fence,
+                    run.CurrentStage,
+                    action,
+                    "{}",
+                    $"settle:{run.RunId}:{run.CurrentStage}"),
+                "engine-a",
+                default);
+        }
+
+        Assert.Equal("completed", run.Status);
+    }
+
+    private protected sealed class ReviewApiFactory(string dataDirectory) : InitializedTaskServerFactory(dataDirectory)
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            builder.UseEnvironment("Testing");
+            builder.ConfigureAppConfiguration((_, configuration) =>
+                configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["TaskServer:DataDirectory"] = DataDirectory,
+                    ["TaskServer:ListenUrl"] = string.Empty,
+                    ["TaskServer:RetentionSchedulerEnabled"] = "false",
+                    ["AUTH"] = "bearer",
+                    ["BOOTSTRAP_RUNNER_ID"] = "review-http",
+                    ["BOOTSTRAP_RUNNER_AUTH_TOKEN"] = ReviewHttpToken,
+                }));
+        }
+    }
+}
+
+public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture fixture) : RemoteReviewAuthorityTestBase(fixture)
+{
+}
+
+public sealed class RemoteReviewQuotaAuthorityTests(InitializedStoreFixture fixture) : RemoteReviewAuthorityTestBase(fixture)
+{
     [Fact]
     public async Task Quota_refusal_keeps_review_attempt_queued()
     {
@@ -51,12 +438,6 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
         await resumed.InitializeAsync();
         Assert.Equal(subject.SubjectId, (await resumed.ClaimReviewAsync(
             new ReviewClaimRequest("review-a", "instance-a"), "review-a", default)).Subject!.SubjectId);
-    }
-
-    private sealed class RejectReviewQuota : IWorkspaceQuotaAdmission
-    {
-        public Task<WorkspaceQuotaVerdict> AdmitAsync(string projectId, CancellationToken ct)
-            => Task.FromResult(new WorkspaceQuotaVerdict(false, "Workspace quota reached."));
     }
 
     [Fact]
@@ -93,12 +474,6 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
             new ReviewClaimRequest("review-a", "instance-a"), "review-a", default);
         Assert.Equal("claimed", claim.Status);
         Assert.Null(claim.Message);
-    }
-
-    private sealed class UnreachableReviewQuota : IWorkspaceQuotaAdmission
-    {
-        public Task<WorkspaceQuotaVerdict> AdmitAsync(string projectId, CancellationToken ct)
-            => Task.FromResult(new WorkspaceQuotaVerdict(true, "Quota admission is temporarily unavailable.", true));
     }
 
     [Theory]
@@ -434,7 +809,10 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
 
         Assert.Equal(handoff.ExpiresAt, lateHeartbeat.ExpiresAt);
     }
+}
 
+public sealed class RemoteReviewSettlementAuthorityTests(InitializedStoreFixture fixture) : RemoteReviewAuthorityTestBase(fixture)
+{
     [Fact]
     public async Task Fenced_review_cleanup_queues_full_envelope_decision_and_reaches_human_review_idempotently()
     {
@@ -721,7 +1099,10 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
         Assert.NotEqual(first.Attempt.AttemptId, retry.Attempt!.AttemptId);
         Assert.Equal(first.Attempt.AttemptNumber + 1, retry.Attempt.AttemptNumber);
     }
+}
 
+public sealed class RemoteReviewRestartAuthorityTests(InitializedStoreFixture fixture) : RemoteReviewAuthorityTestBase(fixture)
+{
     [Fact]
     public async Task Restart_takeover_raises_review_fence_and_rejects_stale_report()
     {
@@ -1327,7 +1708,10 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
         Assert.Equal(claim.Lease!.ResourceNamespace, reader.GetString(0));
         Assert.Equal(claim.Lease.PortBase, reader.GetInt32(1));
     }
+}
 
+public sealed class RemoteReviewCheckoutAuthorityTests(InitializedStoreFixture fixture) : RemoteReviewAuthorityTestBase(fixture)
+{
     [Fact]
     public async Task Reclaim_http_endpoint_requires_a_key_and_replays_the_durable_response()
     {
@@ -1555,13 +1939,10 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
         Assert.Equal(TaskStates.Escalated, exhausted.TaskState);
         Assert.Equal(exhausted, await store.ReportReviewAsync(final.Attempt.AttemptId, finalFailure, "review-d", default));
     }
+}
 
-    private static Task<RunnerCapabilitySnapshotDto> AdvertiseCheckoutAsync(
-        TaskServerStore store, string runner, string instance, string status)
-        => store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
-            runner, instance, CapabilityProtocol.CurrentSchemaVersion, CheckoutFixtureAt.UtcDateTime, 300, 1,
-            [new AdvertisedCapabilityDto(ReviewCapabilities.CodexCheckoutRead, "review", status)]), runner, default);
-
+public sealed class RemoteReviewOutcomeAuthorityTests(InitializedStoreFixture fixture) : RemoteReviewAuthorityTestBase(fixture)
+{
     [Fact]
     public async Task Tool_unavailable_is_retained_as_a_typed_infrastructure_outcome()
     {
@@ -1818,7 +2199,10 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
         Assert.True(report.RetryScheduled);
         Assert.Equal("4-auto-review", (await TaskAsync(store, subject.TaskId)).State);
     }
+}
 
+public sealed class RemoteReviewDiagnosisAuthorityTests(InitializedStoreFixture fixture) : RemoteReviewAuthorityTestBase(fixture)
+{
     [Fact]
     public async Task Report_with_shared_cache_or_unbound_command_tree_is_rejected_as_review_infrastructure()
     {
@@ -2717,7 +3101,10 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
             Assert.Null(subject!.OpenFindings);
         }
     }
+}
 
+public sealed class RemoteReviewGradeAuthorityTests(InitializedStoreFixture fixture) : RemoteReviewAuthorityTestBase(fixture)
+{
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -2919,7 +3306,10 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
 
         Assert.Equal("ProductFailure", report.Outcome);
     }
+}
 
+public sealed class RemoteReviewLifecycleAuthorityTests(InitializedStoreFixture fixture) : RemoteReviewAuthorityTestBase(fixture)
+{
     [Fact]
     public async Task Stale_review_subject_cannot_overwrite_a_newer_task_lifecycle()
     {
@@ -3388,361 +3778,5 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
             new ReviewClaimRequest("review-a", "instance-a"), "review-a", default);
 
         Assert.NotEqual(beforeClaim, await store.ComputeIntegrityDigestAsync(default));
-    }
-
-    private sealed class CapturingStoreLogger : Microsoft.Extensions.Logging.ILogger<TaskServerStore>
-    {
-        private readonly List<string> _messages = [];
-
-        public IReadOnlyList<string> Messages
-        {
-            get { lock (_messages) return _messages.ToArray(); }
-        }
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            Microsoft.Extensions.Logging.LogLevel logLevel,
-            Microsoft.Extensions.Logging.EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter)
-        {
-            lock (_messages) _messages.Add(formatter(state, exception));
-        }
-    }
-
-    private static TaskServerStore Store(string dataDirectory, TimeProvider? timeProvider = null)
-        => new(
-            Options.Create(new TaskServerOptions { DataDirectory = dataDirectory }),
-            timeProvider ?? TimeProvider.System);
-
-    internal static async Task<ReviewSubjectDto> SeedReviewSubjectAsync(
-        TaskServerStore store,
-        string title = "Task",
-        bool policyDifferentHost = false,
-        string codingHost = "coding-host",
-        ReviewPlanDto? plan = null,
-        string? codingPrincipal = null,
-        string? fullPrompt = null,
-        string? authoredVersion = null,
-        (string Id, string Url)? registeredRepository = null)
-    {
-        var workspaces = await store.ListWorkspacesAsync(default);
-        var workspace = workspaces.FirstOrDefault()
-            ?? await store.CreateWorkspaceAsync(new CreateWorkspaceRequest("Workspace"), "test", default);
-        var projects = await store.ListProjectsAsync(workspace.WorkspaceId, default);
-        var project = projects.FirstOrDefault()
-            ?? await store.CreateProjectAsync(
-                new CreateProjectRequest(workspace.WorkspaceId, "Project", "TS"), "test", default);
-        var task = await store.CreateTaskAsync(
-            project.ProjectId, new CreateTaskRequest(title, "Do the work", "2-ready"), "test", default);
-        if (fullPrompt is not null && authoredVersion is not null)
-        {
-            await TaskArtifactsContentTests.MirrorAsync(store, project.Name, task.TaskKey,
-                "prompt.md", Encoding.UTF8.GetBytes(fullPrompt));
-            await TaskArtifactsContentTests.MirrorAsync(store, project.Name, task.TaskKey,
-                ".metadata/brief-version", Encoding.UTF8.GetBytes(authoredVersion));
-        }
-        var codingId = "coding-" + task.TaskId;
-        var codingInstance = "instance-" + task.TaskId;
-        await store.RegisterRunnerAsync(
-            codingId,
-            new RegisterRunnerRequest(
-                codingId, codingHost, codingInstance, "1.0.0", TaskServerProtocol.Current,
-                [ReviewCapabilities.CodingExecutor]),
-            "test",
-            default);
-        if (registeredRepository is { } registered)
-            await store.RecordProjectRepositoryProbeAsync(project.ProjectId, codingId,
-                new(registered.Url, registered.Url, true, true, false), default);
-        var coding = await store.ClaimAsync(
-            new ClaimRequest(codingId, codingInstance), codingId, default, codingPrincipal);
-        var resultRef = FencedGitRefs.ImmutableResult(
-            coding.Run!.RunId,
-            coding.Lease!.Fence,
-            ResultSha);
-        var envelope = new ImmutableResultEnvelope(
-            registeredRepository?.Id ?? RepositoryId,
-            coding.Run.RunId,
-            new string('1', 40),
-            ResultSha,
-            resultRef,
-            null,
-            new string('2', 64),
-            RepositoryUrl: registeredRepository?.Url ?? RepositoryUrl);
-        var envelopeDigest = ResultEnvelopeDigest.Compute(envelope);
-        await store.AcknowledgeResultHandoffAsync(
-            coding.Run.RunId,
-            new ResultHandoffRequest(
-                codingId,
-                codingInstance,
-                coding.Lease!.LeaseId,
-                coding.Lease.Fence,
-                1,
-                $"handoff:{coding.Run.RunId}:{envelopeDigest}",
-                envelopeDigest,
-                envelope),
-            codingId,
-            default);
-        await store.CompleteRunAsync(
-            coding.Run.RunId,
-            new CompleteRunRequest(
-                codingId,
-                codingInstance,
-                coding.Lease.LeaseId,
-                coding.Lease.Fence,
-                "success",
-                "done",
-                envelopeDigest,
-                $"completion:{coding.Run.RunId}:{envelopeDigest}",
-                2),
-            codingId,
-            default);
-        return await store.CreateReviewSubjectAsync(
-            new CreateReviewSubjectRequest(
-                task.TaskId, coding.Run.RunId, registeredRepository?.Id ?? RepositoryId,
-                registeredRepository?.Url ?? RepositoryUrl, ResultSha,
-                resultRef, null, null, codingHost,
-                "policy-v1", plan ?? Plan(policyDifferentHost), $"subject-{task.TaskId}"),
-            "orchestrator",
-            default);
-    }
-
-    private static ReviewPlanDto Plan(bool differentHost = false)
-    {
-        string[] aspects =
-        [
-            "completion",
-            "build-tests",
-            "requirements",
-            "code-quality",
-            "documentation",
-            "evidence",
-            "artifacts",
-            "visual",
-        ];
-        return new ReviewPlanDto(
-            aspects.Select(aspect => new ReviewCommandDto(
-                $"step-{aspect}", aspect, "review-tool", [aspect])).ToArray(),
-            aspects,
-            RequiresVisualReview: true,
-            RequireDifferentHostFailureDomain: differentHost);
-    }
-
-    internal static async Task RegisterReviewerAsync(
-        TaskServerStore store,
-        string id,
-        string instance,
-        string host,
-        int maxParallelism = 2)
-        => await store.RegisterRunnerAsync(
-            id,
-            new RegisterRunnerRequest(
-                id, host, instance, "1.0.0", TaskServerProtocol.Current,
-                [
-                    ReviewCapabilities.ReviewExecutor,
-                    ReviewCapabilities.GitMaterialization,
-                    ReviewCapabilities.SemanticReview,
-                    ReviewCapabilities.VisionReview,
-                    ReviewCapabilities.BaselineComparison,
-                    ReviewCapabilities.DependencyPreparation,
-                    ReviewCapabilities.LibraryStepV1,
-                    CapabilityProtocol.CliExecution("codex"),
-                    CapabilityProtocol.ProviderAuthentication("codex"),
-                ], BootstrapMaxParallelism: maxParallelism),
-            id,
-            default);
-
-    private static ReviewReportRequest PassingReport(ReviewClaimResponse claim)
-    {
-        var subject = claim.Subject!;
-        var lease = claim.Lease!;
-        var workspacePath = $"/review/{lease.ResourceNamespace}";
-        var commands = subject.Plan.Commands.Select(command => new ReviewCommandEvidenceDto(
-            command.StepId, command.Aspect, command.FileName, command.Arguments,
-            ResultSha, ResultSha, TreeSha,
-            DateTime.UtcNow.AddSeconds(-1), DateTime.UtcNow, 0, null,
-            new string('a', 64), new string('b', 64),
-            ExecutionKind: command.ExecutionKind,
-            ExecutionLocation: "remote",
-            ExecutorId: lease.ExecutorId,
-            HostId: lease.HostId,
-            AttemptId: claim.Attempt!.AttemptId,
-            Model: command.Model,
-            ThinkingLevel: command.ThinkingLevel,
-            LibraryStep: command.LibraryStep))
-            .Concat((subject.Plan.Preparation ?? []).Select(command => new ReviewCommandEvidenceDto(
-                command.StepId, "preparation", command.FileName, command.Arguments,
-                ResultSha, ResultSha, TreeSha,
-                DateTime.UtcNow.AddSeconds(-1), DateTime.UtcNow, 0, null,
-                new string('a', 64), new string('b', 64),
-                Phase: "preparation",
-                WorkspaceRole: "candidate",
-                Budget: new ReviewCommandBudgetEvidenceDto(
-                    "review-command", command.TimeoutSeconds * 1000L, 1_000, false),
-                ExecutionLocation: "remote",
-                ExecutorId: lease.ExecutorId,
-                HostId: lease.HostId,
-                AttemptId: claim.Attempt!.AttemptId,
-                LibraryStep: command.LibraryStep)))
-            .ToArray();
-        var verdicts = subject.Plan.RequiredAspects.Select(aspect =>
-            new ReviewVerdictDto(aspect, "pass", "Verified", $"{aspect} passed")).ToArray();
-        var toolchain = new Dictionary<string, string>
-        {
-            ["runtime"] = ".NET 10",
-            ["git"] = "git;sha256=" + new string('d', 64),
-        };
-        foreach (var command in subject.Plan.Commands)
-            toolchain[$"command:{command.StepId}"] = command.FileName + ";sha256=" + new string('e', 64);
-        foreach (var command in subject.Plan.Preparation ?? [])
-            toolchain[$"command:{command.StepId}"] = command.FileName + ";sha256=" + new string('e', 64);
-        var artifacts = commands.SelectMany(command => new[]
-        {
-            new ReviewArtifactEvidenceDto(
-                $"{command.StepId}.stdout.log", "text/plain", command.StdoutSha256, 1),
-            new ReviewArtifactEvidenceDto(
-                $"{command.StepId}.stderr.log", "text/plain", command.StderrSha256, 1),
-        }).ToArray();
-        return new ReviewReportRequest(
-            lease.ExecutorId, lease.InstanceId, lease.LeaseId, lease.Fence,
-            $"report-{claim.Attempt!.AttemptId}", "Pass", null, "all review aspects passed",
-            new ReviewWorkspaceProofDto(
-                RepositoryId, ResultSha, ResultSha, TreeSha, false, false,
-                Hash(workspacePath), lease.ResourceNamespace),
-            new ReviewEnvironmentDto(
-                lease.HostId, lease.ExecutorId, lease.InstanceId, "linux", "x64", "10.0",
-                toolchain,
-                new Dictionary<string, string>
-                {
-                    ["workspace"] = workspacePath,
-                    ["cache"] = $"{workspacePath}/cache",
-                    ["temp"] = $"/tmp/{ReviewTemporaryDirectory.Name(workspacePath)}/{ReviewTemporaryDirectory.Candidate}",
-                    ["ports"] = $"{lease.PortBase}-{lease.PortBase + 7}",
-                    ["containers"] = lease.ResourceNamespace,
-                    ["databases"] = lease.ResourceNamespace,
-                    ["credentials"] = "review-read-only",
-                }),
-            commands,
-            artifacts,
-            verdicts);
-    }
-
-    private static string Hash(string value)
-        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
-
-    private static async Task<string> ReviewAttemptIdAsync(TaskServerStore store, string taskId)
-    {
-        await using var connection = new SqliteConnection(
-            new SqliteConnectionStringBuilder
-            {
-                DataSource = store.DatabasePath,
-                Mode = SqliteOpenMode.ReadWrite,
-                Pooling = false,
-            }.ToString());
-        await connection.OpenAsync();
-        await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT id FROM review_attempts WHERE task_id = $task ORDER BY attempt_number LIMIT 1;";
-        command.Parameters.AddWithValue("$task", taskId);
-        return Assert.IsType<string>(await command.ExecuteScalarAsync());
-    }
-
-    private static async Task SetTaskStateOutsideAuthorityAsync(
-        TaskServerStore store,
-        string taskId,
-        string state)
-    {
-        await using var connection = new SqliteConnection(
-            new SqliteConnectionStringBuilder
-            {
-                DataSource = store.DatabasePath,
-                Mode = SqliteOpenMode.ReadWrite,
-                Pooling = false,
-            }.ToString());
-        await connection.OpenAsync();
-        await using var command = connection.CreateCommand();
-        command.CommandText = "UPDATE tasks SET state = $state WHERE id = $task;";
-        command.Parameters.AddWithValue("$state", state);
-        command.Parameters.AddWithValue("$task", taskId);
-        Assert.Equal(1, await command.ExecuteNonQueryAsync());
-    }
-
-    private static async Task SetReviewLeaseExpiryAsync(
-        TaskServerStore store,
-        string attemptId,
-        DateTime expiresAt)
-    {
-        await using var connection = new SqliteConnection(
-            new SqliteConnectionStringBuilder
-            {
-                DataSource = store.DatabasePath,
-                Mode = SqliteOpenMode.ReadWrite,
-                Pooling = false,
-            }.ToString());
-        await connection.OpenAsync();
-        await using var command = connection.CreateCommand();
-        command.CommandText = "UPDATE review_attempts SET expires_at = $expires WHERE id = $attempt;";
-        command.Parameters.AddWithValue("$expires", expiresAt.ToUniversalTime().ToString("O"));
-        command.Parameters.AddWithValue("$attempt", attemptId);
-        Assert.Equal(1, await command.ExecuteNonQueryAsync());
-    }
-
-    private static async Task<TaskDto> TaskAsync(TaskServerStore store, string taskId)
-    {
-        var project = Assert.Single(await store.ListProjectsAsync(null, default));
-        return (await store.GetTaskAsync(project.ProjectId, taskId, default))!;
-    }
-
-    private static async Task CompletePassingOrchestrationAsync(
-        TaskServerStore store,
-        OrchestrationRunDto run)
-    {
-        while (run.Status == "pending")
-        {
-            var claim = await store.ClaimOrchestrationAsync(
-                new OrchestrationClaimRequest(
-                    "engine-a", "engine-instance-a", [run.CurrentStage]),
-                "engine-a",
-                default);
-            var action = run.CurrentStage == OrchestrationStage.CompletionJudge
-                ? OrchestrationAction.Complete
-                : OrchestrationAction.Continue;
-            run = await store.CompleteOrchestrationStageAsync(
-                run.RunId,
-                new CompleteOrchestrationStageRequest(
-                    "engine-a",
-                    "engine-instance-a",
-                    claim.Lease!.LeaseId,
-                    claim.Lease.Fence,
-                    run.CurrentStage,
-                    action,
-                    "{}",
-                    $"settle:{run.RunId}:{run.CurrentStage}"),
-                "engine-a",
-                default);
-        }
-
-        Assert.Equal("completed", run.Status);
-    }
-
-    private sealed class ReviewApiFactory(string dataDirectory) : WebApplicationFactory<Program>
-    {
-        protected override void ConfigureWebHost(IWebHostBuilder builder)
-        {
-            builder.UseEnvironment("Testing");
-            builder.ConfigureAppConfiguration((_, configuration) =>
-                configuration.AddInMemoryCollection(new Dictionary<string, string?>
-                {
-                    ["TaskServer:DataDirectory"] = dataDirectory,
-                    ["TaskServer:ListenUrl"] = string.Empty,
-                    ["TaskServer:RetentionSchedulerEnabled"] = "false",
-                    ["AUTH"] = "bearer",
-                    ["BOOTSTRAP_RUNNER_ID"] = "review-http",
-                    ["BOOTSTRAP_RUNNER_AUTH_TOKEN"] = ReviewHttpToken,
-                }));
-        }
     }
 }

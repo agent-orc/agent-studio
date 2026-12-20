@@ -13,7 +13,60 @@ using Xunit;
 
 namespace TaskServer.Tests;
 
-public sealed partial class ModelCallEndpointTests
+public abstract partial class ModelCallEndpointTestBase
+{
+    private protected static HttpClient Client(WebApplicationFactory<Program> factory, string? credential)
+    {
+        var client = StudioTestClient.Create(factory);
+        if (credential is not null) client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", credential);
+        return client;
+    }
+
+    private protected static async Task<string> ProvisionImporterAsync(HttpClient owner)
+    {
+        using var issued = await owner.PostAsJsonAsync("/api/v1/management/principals",
+            new CreatePrincipalRequest("ledger-importer", TaskServerPrincipalKinds.Studio,
+                [TaskServerScopes.Management, TaskServerScopes.ModelCallsImport]));
+        issued.EnsureSuccessStatusCode();
+        return (await issued.Content.ReadFromJsonAsync<IssuedPrincipalCredential>())!.Credential!;
+    }
+
+    private protected static async Task PostAsync<T>(HttpClient client, string path, T payload)
+    {
+        using var response = await client.PostAsJsonAsync(path, payload);
+        response.EnsureSuccessStatusCode();
+    }
+
+    private protected static async Task<HistoricalModelCallAck> ImportAsync(
+        HttpClient client, string path, HistoricalModelCallBatch batch)
+    {
+        using var response = await client.PostAsJsonAsync(path, batch);
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<HistoricalModelCallAck>())!;
+    }
+
+    private protected sealed class Factory(string data, string credential, string engineCredential, TimeProvider? clock, string? ownerCode = null)
+        : InitializedTaskServerFactory(data)
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            builder.UseEnvironment("Testing");
+            if (clock is not null)
+                builder.ConfigureServices(services => services.AddSingleton<TimeProvider>(clock));
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["TaskServer:DataDirectory"] = DataDirectory,
+                ["TaskServer:RetentionSchedulerEnabled"] = "false",
+                ["AUTH"] = "bearer",
+                ["OWNER_BOOTSTRAP_CODE"] = ownerCode,
+                ["STUDIO_AUTH_TOKEN"] = credential,
+                ["ENGINE_AUTH_TOKEN"] = engineCredential,
+            }));
+        }
+    }
+}
+
+public sealed class ModelCallHistoricalEndpointTests : ModelCallEndpointTestBase
 {
     [Fact]
     public async Task Operator_session_requires_the_canonical_project_grant_for_import_query_and_detail()
@@ -314,55 +367,5 @@ public sealed partial class ModelCallEndpointTests
         var after = (await owner.GetFromJsonAsync<ModelCallWindow>(query))!;
         Assert.Equal(4, after.WaitCounts!.ClassifiedWaits);
         Assert.Equal(0, after.WaitCounts.RepeatedWaits);
-    }
-
-    private static HttpClient Client(WebApplicationFactory<Program> factory, string? credential)
-    {
-        var client = StudioTestClient.Create(factory);
-        if (credential is not null) client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", credential);
-        return client;
-    }
-
-    private static async Task<string> ProvisionImporterAsync(HttpClient owner)
-    {
-        using var issued = await owner.PostAsJsonAsync("/api/v1/management/principals",
-            new CreatePrincipalRequest("ledger-importer", TaskServerPrincipalKinds.Studio,
-                [TaskServerScopes.Management, TaskServerScopes.ModelCallsImport]));
-        issued.EnsureSuccessStatusCode();
-        return (await issued.Content.ReadFromJsonAsync<IssuedPrincipalCredential>())!.Credential!;
-    }
-
-    private static async Task PostAsync<T>(HttpClient client, string path, T payload)
-    {
-        using var response = await client.PostAsJsonAsync(path, payload);
-        response.EnsureSuccessStatusCode();
-    }
-
-    private static async Task<HistoricalModelCallAck> ImportAsync(
-        HttpClient client, string path, HistoricalModelCallBatch batch)
-    {
-        using var response = await client.PostAsJsonAsync(path, batch);
-        response.EnsureSuccessStatusCode();
-        return (await response.Content.ReadFromJsonAsync<HistoricalModelCallAck>())!;
-    }
-
-    private sealed class Factory(string data, string credential, string engineCredential, TimeProvider? clock, string? ownerCode = null)
-        : WebApplicationFactory<Program>
-    {
-        protected override void ConfigureWebHost(IWebHostBuilder builder)
-        {
-            builder.UseEnvironment("Testing");
-            if (clock is not null)
-                builder.ConfigureServices(services => services.AddSingleton<TimeProvider>(clock));
-            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["TaskServer:DataDirectory"] = data,
-                ["TaskServer:RetentionSchedulerEnabled"] = "false",
-                ["AUTH"] = "bearer",
-                ["OWNER_BOOTSTRAP_CODE"] = ownerCode,
-                ["STUDIO_AUTH_TOKEN"] = credential,
-                ["ENGINE_AUTH_TOKEN"] = engineCredential,
-            }));
-        }
     }
 }

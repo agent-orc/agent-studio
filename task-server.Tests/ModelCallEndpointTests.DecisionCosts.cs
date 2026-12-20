@@ -9,7 +9,7 @@ using Xunit;
 
 namespace TaskServer.Tests;
 
-public sealed partial class ModelCallEndpointTests
+public sealed partial class ModelCallDecisionCostsEndpointTests : ModelCallEndpointTestBase
 {
     [Fact]
     public async Task Decision_cost_counts_explicit_triggers_and_deduplicates_overlapping_consequences()

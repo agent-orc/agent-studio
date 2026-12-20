@@ -142,7 +142,7 @@ public sealed class StudioP2SettingsEndpointsTests
         return client;
     }
 
-    private sealed class P2SettingsApiFactory(string dataDirectory) : WebApplicationFactory<Program>
+    private sealed class P2SettingsApiFactory(string dataDirectory) : InitializedTaskServerFactory(dataDirectory)
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -150,7 +150,7 @@ public sealed class StudioP2SettingsEndpointsTests
             builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
                 new Dictionary<string, string?>
                 {
-                    ["TaskServer:DataDirectory"] = dataDirectory,
+                    ["TaskServer:DataDirectory"] = DataDirectory,
                     ["TaskServer:ListenUrl"] = string.Empty,
                     ["TaskServer:RetentionSchedulerEnabled"] = "false",
                 }));

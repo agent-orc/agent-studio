@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.TestSupport;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -264,11 +265,25 @@ public sealed class TaskServerModelRouteAdmissionTests
     public async Task Explicit_routing_refuses_invalid_authority_urls_at_startup(string? url)
     {
         using var temp = new TempDirectory();
-        using var authority = new Authority();
-        await using var factory = new TaskServerFactory(temp.Path, authority, new ManualTimeProvider(Start), "true", url);
-        var error = Assert.Throws<InvalidOperationException>(() => { _ = factory.Services; });
-        Assert.Contains("TaskServer:QuotaAdmissionBaseUrl", error.Message);
-        Assert.Equal(0, authority.IdentityReads);
+        // The in-process WebApplicationFactory can race application disposal
+        // against its own StartAsync when Program throws before app.StartAsync.
+        // Observe the executable's startup refusal directly.
+        Directory.CreateDirectory(temp.Path);
+        using var server = BuiltProcessLauncher.StartBuiltIn(
+            ProtocolTests.RepositoryRoot(), temp.Path, "task-server", "task-server.dll",
+            new Dictionary<string, string?>
+            {
+                ["STORE_PATH"] = temp.Path,
+                ["AUTH"] = "none",
+                ["TaskServer__ModelRouteAdmissionEnabled"] = "true",
+                ["TaskServer__QuotaAdmissionBaseUrl"] = url,
+            });
+        await server.WaitForExitAsync(TimeSpan.FromSeconds(30));
+        Assert.NotEqual(0, server.Process.ExitCode);
+        Assert.Contains("System.InvalidOperationException", server.ToString());
+        Assert.Contains("TaskServer:QuotaAdmissionBaseUrl", server.ToString());
+        // Model routing verification takes place only after store initialization.
+        Assert.False(File.Exists(Path.Combine(temp.Path, "task-server.db")));
     }
 
     [Fact]

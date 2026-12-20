@@ -1028,6 +1028,7 @@ public sealed class AuthorCheckAuthorityTests
             Enabled = true, ExecutorId = "post", ExecutorHostId = "kori", ProtectedWorkPrincipalId = "coordinator",
             Base = new string('a', 40), Image = "prewarmed@sha256:" + new string('e', 64), Solution = "test.sln",
         };
+        InitializedStoreFixture.SeedNewDatabase(path);
         var store = new TaskServerStore(Options.Create(new TaskServerOptions
         {
             DataDirectory = path, AuthorCheck = settings,

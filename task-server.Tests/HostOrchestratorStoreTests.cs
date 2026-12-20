@@ -11,7 +11,7 @@ public sealed class HostOrchestratorStoreTests
     [Fact]
     public async Task Work_permit_requires_the_physical_allocation_and_retains_the_original_charge_and_principal()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var store = Store(temp.Path);
         await store.InitializeAsync();
         var workspace = await store.CreateWorkspaceAsync(new("Workspace"), "test", default);
@@ -68,7 +68,7 @@ public sealed class HostOrchestratorStoreTests
     public async Task Host_report_permit_queue_restart_reconcile_and_post_processing_form_one_fenced_flow(
         bool accountAdmission, bool handoffBeforeRestart)
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var routing = accountAdmission ? new PermitRoutingAuthority() : null;
         var first = Store(temp.Path, routing);
         await first.InitializeAsync();
@@ -381,7 +381,7 @@ public sealed class HostOrchestratorStoreTests
     [Fact]
     public async Task Report_sequence_is_idempotent_and_capacity_invariants_fail_closed()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var store = Store(temp.Path);
         await store.InitializeAsync();
         await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "runner-a", default);
@@ -418,7 +418,7 @@ public sealed class HostOrchestratorStoreTests
     [Fact]
     public async Task Permit_acceptance_rechecks_central_task_state_and_host_identity()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var store = Store(temp.Path);
         await store.InitializeAsync();
         var workspace = await store.CreateWorkspaceAsync(new CreateWorkspaceRequest("Workspace"), "test", default);
@@ -477,7 +477,7 @@ public sealed class HostOrchestratorStoreTests
     [Fact]
     public async Task Host_project_policy_filters_permits_and_is_rechecked_on_acceptance()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var store = Store(temp.Path);
         await store.InitializeAsync();
         var workspace = await store.CreateWorkspaceAsync(
@@ -541,7 +541,7 @@ public sealed class HostOrchestratorStoreTests
     [Fact]
     public async Task Permit_path_refuses_pinned_runner_and_full_project_like_the_claim_path()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var store = Store(temp.Path);
         await store.InitializeAsync();
         var workspace = await store.CreateWorkspaceAsync(new CreateWorkspaceRequest("Workspace"), "test", default);

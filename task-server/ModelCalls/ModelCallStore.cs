@@ -410,7 +410,7 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
 
             var coverageSnapshot = explorer is null ? null
                 : await ReadExplorerCoverageAsync(connection, transaction, project, explorer, fromMs, untilMs,
-                    filteredCalls, WindowCommand, run is null && explorer.Bucket is null && explorer.Series,
+                    filteredCalls, WindowCommand, run is null && explorer.Bucket is null && explorer.Series is true,
                     ct);
 
             var totals = await ReadWindowTotalsAsync(WindowCommand, filteredCalls, ct);
@@ -595,12 +595,12 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
             await using var connection = await OpenReadAsync(ct);
             if (connection is null)
             {
-                CheckedSnapshot(new(Snapshot: snapshot), 0, 0);
+                CheckedSnapshot(new() { Snapshot = snapshot }, 0, 0);
                 return null;
             }
             using var transaction = snapshot is null ? null : connection.BeginTransaction(deferred: true);
             if (transaction is not null)
-                await ReadExplorerSnapshotAsync(connection, transaction, project, new(Snapshot: snapshot), ct);
+                await ReadExplorerSnapshotAsync(connection, transaction, project, new() { Snapshot = snapshot }, ct);
             await using var command = Command(connection, transaction, $"""
                 SELECT c.id, c.card, c.task_id, c.run, c.ordinal, c.happened_at_ms,
                        (EXISTS(SELECT 1 FROM model_call_alias a WHERE a.call_id = c.id)

@@ -22,19 +22,202 @@ namespace TaskServer.Tests;
 /// rotation, interrupted setup, loss-of-host recovery, installation identity
 /// isolation, and canonical project registration with host probes.
 /// </summary>
-public sealed class IdentityBootstrapTests
+public abstract class IdentityBootstrapTestBase
 {
-    private const string StudioToken = "studio-edge-token-0000000000000000000000000001";
-    private const string EngineToken = "engine-token-000000000000000000000000000000001";
-    private const string OwnerCode = "owner-code-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    private const string OtherOwnerCode = "owner-code-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-    private const string OwnerPassword = "owner password long enough";
-    private static readonly DateTimeOffset DefaultNow = new(2026, 11, 2, 12, 0, 0, TimeSpan.Zero);
+    private protected const string StudioToken = "studio-edge-token-0000000000000000000000000001";
+
+    private protected const string EngineToken = "engine-token-000000000000000000000000000000001";
+
+    private protected const string OwnerCode = "owner-code-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    private protected const string OtherOwnerCode = "owner-code-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    private protected const string OwnerPassword = "owner password long enough";
+
+    private protected static readonly DateTimeOffset DefaultNow = new(2026, 11, 2, 12, 0, 0, TimeSpan.Zero);
+
     /// <summary>An authenticated read every principal may make; a runner reads no Studio data (SM-9).</summary>
-    private const string RunnerProbePath = "/api/v1/artifact-limits";
+    private protected const string RunnerProbePath = "/api/v1/artifact-limits";
 
     // ---- Pure policy matrices -------------------------------------------------
 
+    private protected sealed class HandoffTransport : ICodingRoleHandoff
+    {
+        internal string? Token { get; private set; }
+
+        public Task<bool> StageAsync(string target, string runnerId, string fingerprint, string joinToken, CancellationToken ct)
+        {
+            Assert.Equal("physical-a-coding", runnerId);
+            Assert.Equal(new string('a', 64), fingerprint);
+            if (target != "runner@physical-a") return Task.FromResult(false);
+            Token = joinToken;
+            return Task.FromResult(true);
+        }
+    }
+
+    private protected static EnrolHostRequest CodingHostRequest(long generation)
+        => new("linux", [new(HostRoles.Coding, "coder-b"), new(HostRoles.Review, "review-b")],
+            new HostEnvelopeDto(2, 1, 1), generation);
+
+    private protected static RegisterProjectRepositoryRequest Registration(
+        string projectId, string url, string workspaceId = "wsp-missing", string integrationRef = "develop",
+        string prefix = "ALPHA")
+        => new(projectId, workspaceId, projectId, prefix, url, integrationRef, "main");
+
+    private protected sealed class ManifestConversionHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal("https://api.github.com/app-manifests/local-code/conversions", request.RequestUri!.AbsoluteUri);
+            using var key = RSA.Create(2048);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Created)
+            {
+                Content = JsonContent.Create(new
+                {
+                    id = 1, slug = "local-app", name = "Local App", client_id = "local-client",
+                    owner = new { login = "owner" }, html_url = "https://github.com/apps/local-app",
+                    pem = key.ExportRSAPrivateKeyPem(), client_secret = Guid.NewGuid().ToString("N"),
+                }),
+            });
+        }
+    }
+
+    private protected static async Task<StudioOwnerBootstrapSessionDto> BootstrapOwnerAsync(HttpClient edge, IdentityFactory factory)
+    {
+        var response = await edge.PostAsJsonAsync("/api/v1/studio/auth/bootstrap",
+            new StudioBootstrapRequest("owner", OwnerPassword, BootstrapCode: OwnerCode));
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var owner = (await response.Content.ReadFromJsonAsync<StudioOwnerBootstrapSessionDto>())!;
+        factory.OwnerTotpSecret = (await StudioFactorTestHelper.RegisterTotpAsync(edge, factory.Clock.GetUtcNow().UtcDateTime)).Secret;
+        return owner;
+    }
+
+    private protected const string ProductTasksPath = "/api/v1/projects/prj-assigned/tasks";
+
+    private protected sealed record ProductSession(HttpClient Owner, HttpClient Product) : IDisposable
+    {
+        public void Dispose()
+        {
+            Owner.Dispose();
+            Product.Dispose();
+        }
+    }
+
+    /// <summary>An owner session and a Product session assigned to <c>prj-assigned</c>.</summary>
+    private protected static async Task<ProductSession> SignInProductAsync(IdentityFactory factory)
+    {
+        using var edge = Client(factory, StudioToken);
+        var owner = await BootstrapOwnerAsync(edge, factory);
+        var ownerClient = Client(factory, StudioToken, owner.SessionToken);
+        var workspace = (await (await ownerClient.PostAsJsonAsync("/api/v1/workspaces",
+            new CreateWorkspaceRequest("Main"))).Content.ReadFromJsonAsync<WorkspaceDto>())!;
+        Assert.Equal(HttpStatusCode.Created, (await ownerClient.PostAsJsonAsync("/api/v1/projects",
+            new CreateProjectRequest(workspace.WorkspaceId, "Assigned", "ASS", "prj-assigned"))).StatusCode);
+        var invited = (await (await ownerClient.PostAsJsonAsync("/api/v1/studio/auth/invitations",
+            new StudioInviteUserRequest("product", StudioUserRoles.Contributor, ["prj-assigned"])))
+            .Content.ReadFromJsonAsync<StudioInviteResult>())!;
+        var token = new Uri("https://studio.example" + invited.SignInLink).Query.Split('=', 2)[1];
+        var accepted = await edge.PostAsJsonAsync("/api/v1/studio/auth/invite/accept",
+            new StudioAcceptInvitationRequest(token, "product password long enough"));
+        Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+        var session = (await accepted.Content.ReadFromJsonAsync<StudioAuthSessionDto>())!;
+        return new ProductSession(ownerClient, Client(factory, StudioToken, session.SessionToken));
+    }
+
+    private protected static async Task<HttpResponseMessage> SendJsonAsync(HttpClient client, HttpMethod method, string path, string json)
+    {
+        using var request = new HttpRequestMessage(method, path)
+        {
+            Content = new StringContent(json, Encoding.UTF8, "application/json"),
+        };
+        return await client.SendAsync(request);
+    }
+
+    private protected static async Task<TaskDto> CreateTaskAsync(HttpClient client, string json)
+    {
+        var response = await SendJsonAsync(client, HttpMethod.Post, ProductTasksPath, json);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<TaskDto>())!;
+    }
+
+    private protected static async Task<TaskDto> ReadTaskAsync(HttpClient client, string taskId)
+        => (await client.GetFromJsonAsync<TaskDto>($"{ProductTasksPath}/{taskId}"))!;
+
+    private protected static async Task<IssuedEnrolment> EnrolAsync(
+        IdentityFactory factory, HttpClient owner, string principalId, string? runnerId,
+        string kind = TaskServerPrincipalKinds.Runner, int? ttl = null, string? hostId = null, string? role = null)
+    {
+        if (kind == TaskServerPrincipalKinds.Runner) await StepUpAsync(factory, owner);
+        var response = await owner.PostAsJsonAsync("/api/v1/management/enrolments",
+            new CreateEnrolmentRequest(principalId, kind, runnerId, ttl, Role: role, HostId: hostId));
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<IssuedEnrolment>())!;
+    }
+
+    private protected static async Task StepUpAsync(IdentityFactory factory, HttpClient owner)
+    {
+        factory.Clock.Advance(TimeSpan.FromSeconds(30));
+        var code = AgentStudio.Security.SecondFactorCodes.CurrentTotp(factory.OwnerTotpSecret, factory.Clock.GetUtcNow().UtcDateTime);
+        using var response = await owner.PostAsJsonAsync("/api/v1/studio/auth/step-up", new StudioStepUpRequest(code));
+        response.EnsureSuccessStatusCode();
+    }
+
+    private protected static async Task<string> ErrorCodeAsync(HttpResponseMessage response, HttpStatusCode expected)
+    {
+        Assert.Equal(expected, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<ApiError>())!.Code;
+    }
+
+    private protected static HttpClient Client(WebApplicationFactory<Program> factory, string? credential, string? session = null)
+    {
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add(TaskServerProtocol.HeaderName, TaskServerProtocol.Current.ToString());
+        if (credential is not null)
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", credential);
+        if (session is not null)
+            client.DefaultRequestHeaders.Add("X-Studio-Session-Token", session);
+        return client;
+    }
+
+    private protected sealed class IdentityFactory(
+        string dataDirectory, string? ownerCode, ManualTimeProvider? clock = null, bool authenticated = true, ICodingRoleHandoff? handoff = null)
+        : InitializedTaskServerFactory(dataDirectory)
+    {
+        public ManualTimeProvider Clock { get; } = clock ?? new ManualTimeProvider(DefaultNow);
+        public string OwnerTotpSecret { get; set; } = string.Empty;
+
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            builder.UseEnvironment("Testing");
+            builder.ConfigureAppConfiguration((_, configuration) =>
+            {
+                var values = new Dictionary<string, string?>
+                {
+                    ["TaskServer:DataDirectory"] = DataDirectory,
+                    ["TaskServer:ListenUrl"] = string.Empty,
+                    ["TaskServer:RetentionSchedulerEnabled"] = "false",
+                };
+                if (authenticated)
+                {
+                    values["AUTH"] = "bearer";
+                    values["STUDIO_AUTH_TOKEN"] = StudioToken;
+                    values["ENGINE_AUTH_TOKEN"] = EngineToken;
+                }
+                if (ownerCode is not null) values["OWNER_BOOTSTRAP_CODE"] = ownerCode;
+                configuration.AddInMemoryCollection(values);
+            });
+            builder.ConfigureTestServices(services =>
+            {
+                services.AddSingleton<TimeProvider>(Clock);
+                if (handoff is not null) services.AddSingleton<ICodingRoleHandoff>(handoff);
+            });
+        }
+    }
+}
+
+public sealed class IdentityBootstrapPolicyTests : IdentityBootstrapTestBase
+{
     [Theory]
     [InlineData(StudioTaskLanes.Backlog, StudioTaskLanes.Ready, true, true)]
     [InlineData(StudioTaskLanes.Ready, StudioTaskLanes.Backlog, true, true)]
@@ -179,7 +362,10 @@ public sealed class IdentityBootstrapTests
         => Assert.Equal(expected, ProjectRepositoryPolicy.ClaimRefusal(registered, verdict));
 
     // ---- HTTP acceptance ------------------------------------------------------
+}
 
+public sealed class IdentityBootstrapTests : IdentityBootstrapTestBase
+{
     [Fact]
     public async Task First_login_requires_the_installer_code_and_bootstrap_closes_for_good()
     {
@@ -308,7 +494,10 @@ public sealed class IdentityBootstrapTests
             "/api/v1/management/enrolments",
             new CreateEnrolmentRequest("runner:x", TaskServerPrincipalKinds.Runner, "x"))).StatusCode);
     }
+}
 
+public sealed class CodingAttachmentIdentityTests : IdentityBootstrapTestBase
+{
     [Fact]
     public async Task One_owner_step_up_issues_one_host_bound_coding_join_and_one_exchange()
     {
@@ -545,20 +734,6 @@ public sealed class IdentityBootstrapTests
             x => x.RunnerId == result.RunnerId && x.InstanceId == "coding-instance");
     }
 
-    private sealed class HandoffTransport : ICodingRoleHandoff
-    {
-        internal string? Token { get; private set; }
-
-        public Task<bool> StageAsync(string target, string runnerId, string fingerprint, string joinToken, CancellationToken ct)
-        {
-            Assert.Equal("physical-a-coding", runnerId);
-            Assert.Equal(new string('a', 64), fingerprint);
-            if (target != "runner@physical-a") return Task.FromResult(false);
-            Token = joinToken;
-            return Task.FromResult(true);
-        }
-    }
-
     [Fact]
     public async Task Coding_role_addition_consumes_the_same_step_up_and_preserves_non_privileged_host_updates()
     {
@@ -594,11 +769,10 @@ public sealed class IdentityBootstrapTests
         await StepUpAsync(factory, ownerClient);
         Assert.Equal(HttpStatusCode.Created, (await ownerClient.PostAsJsonAsync(enrolments, enrolment)).StatusCode);
     }
+}
 
-    private static EnrolHostRequest CodingHostRequest(long generation)
-        => new("linux", [new(HostRoles.Coding, "coder-b"), new(HostRoles.Review, "review-b")],
-            new HostEnvelopeDto(2, 1, 1), generation);
-
+public sealed class RunnerEnrolmentIdentityTests : IdentityBootstrapTestBase
+{
     [Fact]
     public async Task Enrolment_issues_one_separately_revocable_principal_and_denies_stolen_or_expired_codes()
     {
@@ -721,7 +895,10 @@ public sealed class IdentityBootstrapTests
             "/api/v1/enrolments/exchange", new ExchangeEnrolmentRequest(replacement.EnrolmentCode, installationId)))
             .StatusCode);
     }
+}
 
+public sealed class InstallationIdentityTests : IdentityBootstrapTestBase
+{
     [Fact]
     public async Task Two_installations_cannot_silently_share_an_identity()
     {
@@ -783,7 +960,10 @@ public sealed class IdentityBootstrapTests
         Assert.Equal(HttpStatusCode.OK, (await edge.PostAsJsonAsync("/api/v1/studio/auth/login",
             new StudioLoginRequest("owner", "new owner password 1", loginFactorCode))).StatusCode);
     }
+}
 
+public sealed class ContributorIdentityTests : IdentityBootstrapTestBase
+{
     [Fact]
     public async Task Contributor_invite_is_single_use_scoped_and_expires()
     {
@@ -905,7 +1085,10 @@ public sealed class IdentityBootstrapTests
         Assert.Equal(HttpStatusCode.Unauthorized, (await edge.PostAsJsonAsync("/api/v1/studio/auth/invite/accept",
             new StudioAcceptInvitationRequest(expiredToken, "later password long enough"))).StatusCode);
     }
+}
 
+public sealed class ProductTaskIdentityTests : IdentityBootstrapTestBase
+{
     [Fact]
     public async Task Product_moves_bind_one_target_lane_and_deny_duplicate_case_variant_or_malformed_keys()
     {
@@ -1064,7 +1247,10 @@ public sealed class IdentityBootstrapTests
         Assert.Equal(HttpStatusCode.OK, (await session.Owner.GetAsync(
             $"{ProductTasksPath}/{task.TaskId}/results/run.log")).StatusCode);
     }
+}
 
+public sealed class RepositoryIdentityTests : IdentityBootstrapTestBase
+{
     [Fact]
     public async Task Invalid_runner_rolls_back_the_entire_registration()
     {
@@ -1276,7 +1462,10 @@ public sealed class IdentityBootstrapTests
         var status = await ownerClient.GetFromJsonAsync<ProjectRepositoryStatusDto>("/api/v1/projects/prj-gone/repository");
         Assert.Empty(status!.Probes);
     }
+}
 
+public sealed class InstallationManifestIdentityTests : IdentityBootstrapTestBase
+{
     [Fact]
     public async Task Loopback_development_store_keeps_first_caller_bootstrap_without_a_code()
     {
@@ -1287,11 +1476,6 @@ public sealed class IdentityBootstrapTests
             new StudioBootstrapRequest("owner", OwnerPassword));
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
     }
-
-    private static RegisterProjectRepositoryRequest Registration(
-        string projectId, string url, string workspaceId = "wsp-missing", string integrationRef = "develop",
-        string prefix = "ALPHA")
-        => new(projectId, workspaceId, projectId, prefix, url, integrationRef, "main");
 
     [Fact]
     public async Task Owner_manifest_registration_checks_the_key_and_survives_a_task_server_restart()
@@ -1366,157 +1550,6 @@ public sealed class IdentityBootstrapTests
             Assert.Contains(guidance, error.GetProperty("message").GetString());
             Assert.False(error.TryGetProperty("actionUrl", out _));
             Assert.Null(response.Headers.Location);
-        }
-    }
-
-    private sealed class ManifestConversionHandler : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
-        {
-            Assert.Equal(HttpMethod.Post, request.Method);
-            Assert.Equal("https://api.github.com/app-manifests/local-code/conversions", request.RequestUri!.AbsoluteUri);
-            using var key = RSA.Create(2048);
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Created)
-            {
-                Content = JsonContent.Create(new
-                {
-                    id = 1, slug = "local-app", name = "Local App", client_id = "local-client",
-                    owner = new { login = "owner" }, html_url = "https://github.com/apps/local-app",
-                    pem = key.ExportRSAPrivateKeyPem(), client_secret = Guid.NewGuid().ToString("N"),
-                }),
-            });
-        }
-    }
-
-    private static async Task<StudioOwnerBootstrapSessionDto> BootstrapOwnerAsync(HttpClient edge, IdentityFactory factory)
-    {
-        var response = await edge.PostAsJsonAsync("/api/v1/studio/auth/bootstrap",
-            new StudioBootstrapRequest("owner", OwnerPassword, BootstrapCode: OwnerCode));
-        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-        var owner = (await response.Content.ReadFromJsonAsync<StudioOwnerBootstrapSessionDto>())!;
-        factory.OwnerTotpSecret = (await StudioFactorTestHelper.RegisterTotpAsync(edge, factory.Clock.GetUtcNow().UtcDateTime)).Secret;
-        return owner;
-    }
-
-    private const string ProductTasksPath = "/api/v1/projects/prj-assigned/tasks";
-
-    private sealed record ProductSession(HttpClient Owner, HttpClient Product) : IDisposable
-    {
-        public void Dispose()
-        {
-            Owner.Dispose();
-            Product.Dispose();
-        }
-    }
-
-    /// <summary>An owner session and a Product session assigned to <c>prj-assigned</c>.</summary>
-    private static async Task<ProductSession> SignInProductAsync(IdentityFactory factory)
-    {
-        using var edge = Client(factory, StudioToken);
-        var owner = await BootstrapOwnerAsync(edge, factory);
-        var ownerClient = Client(factory, StudioToken, owner.SessionToken);
-        var workspace = (await (await ownerClient.PostAsJsonAsync("/api/v1/workspaces",
-            new CreateWorkspaceRequest("Main"))).Content.ReadFromJsonAsync<WorkspaceDto>())!;
-        Assert.Equal(HttpStatusCode.Created, (await ownerClient.PostAsJsonAsync("/api/v1/projects",
-            new CreateProjectRequest(workspace.WorkspaceId, "Assigned", "ASS", "prj-assigned"))).StatusCode);
-        var invited = (await (await ownerClient.PostAsJsonAsync("/api/v1/studio/auth/invitations",
-            new StudioInviteUserRequest("product", StudioUserRoles.Contributor, ["prj-assigned"])))
-            .Content.ReadFromJsonAsync<StudioInviteResult>())!;
-        var token = new Uri("https://studio.example" + invited.SignInLink).Query.Split('=', 2)[1];
-        var accepted = await edge.PostAsJsonAsync("/api/v1/studio/auth/invite/accept",
-            new StudioAcceptInvitationRequest(token, "product password long enough"));
-        Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
-        var session = (await accepted.Content.ReadFromJsonAsync<StudioAuthSessionDto>())!;
-        return new ProductSession(ownerClient, Client(factory, StudioToken, session.SessionToken));
-    }
-
-    private static async Task<HttpResponseMessage> SendJsonAsync(HttpClient client, HttpMethod method, string path, string json)
-    {
-        using var request = new HttpRequestMessage(method, path)
-        {
-            Content = new StringContent(json, Encoding.UTF8, "application/json"),
-        };
-        return await client.SendAsync(request);
-    }
-
-    private static async Task<TaskDto> CreateTaskAsync(HttpClient client, string json)
-    {
-        var response = await SendJsonAsync(client, HttpMethod.Post, ProductTasksPath, json);
-        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-        return (await response.Content.ReadFromJsonAsync<TaskDto>())!;
-    }
-
-    private static async Task<TaskDto> ReadTaskAsync(HttpClient client, string taskId)
-        => (await client.GetFromJsonAsync<TaskDto>($"{ProductTasksPath}/{taskId}"))!;
-
-    private static async Task<IssuedEnrolment> EnrolAsync(
-        IdentityFactory factory, HttpClient owner, string principalId, string? runnerId,
-        string kind = TaskServerPrincipalKinds.Runner, int? ttl = null, string? hostId = null, string? role = null)
-    {
-        if (kind == TaskServerPrincipalKinds.Runner) await StepUpAsync(factory, owner);
-        var response = await owner.PostAsJsonAsync("/api/v1/management/enrolments",
-            new CreateEnrolmentRequest(principalId, kind, runnerId, ttl, Role: role, HostId: hostId));
-        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-        return (await response.Content.ReadFromJsonAsync<IssuedEnrolment>())!;
-    }
-
-    private static async Task StepUpAsync(IdentityFactory factory, HttpClient owner)
-    {
-        factory.Clock.Advance(TimeSpan.FromSeconds(30));
-        var code = AgentStudio.Security.SecondFactorCodes.CurrentTotp(factory.OwnerTotpSecret, factory.Clock.GetUtcNow().UtcDateTime);
-        using var response = await owner.PostAsJsonAsync("/api/v1/studio/auth/step-up", new StudioStepUpRequest(code));
-        response.EnsureSuccessStatusCode();
-    }
-
-    private static async Task<string> ErrorCodeAsync(HttpResponseMessage response, HttpStatusCode expected)
-    {
-        Assert.Equal(expected, response.StatusCode);
-        return (await response.Content.ReadFromJsonAsync<ApiError>())!.Code;
-    }
-
-    private static HttpClient Client(WebApplicationFactory<Program> factory, string? credential, string? session = null)
-    {
-        var client = factory.CreateClient();
-        client.DefaultRequestHeaders.Add(TaskServerProtocol.HeaderName, TaskServerProtocol.Current.ToString());
-        if (credential is not null)
-            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", credential);
-        if (session is not null)
-            client.DefaultRequestHeaders.Add("X-Studio-Session-Token", session);
-        return client;
-    }
-
-    private sealed class IdentityFactory(
-        string dataDirectory, string? ownerCode, ManualTimeProvider? clock = null, bool authenticated = true, ICodingRoleHandoff? handoff = null)
-        : WebApplicationFactory<Program>
-    {
-        public ManualTimeProvider Clock { get; } = clock ?? new ManualTimeProvider(DefaultNow);
-        public string OwnerTotpSecret { get; set; } = string.Empty;
-
-        protected override void ConfigureWebHost(IWebHostBuilder builder)
-        {
-            builder.UseEnvironment("Testing");
-            builder.ConfigureAppConfiguration((_, configuration) =>
-            {
-                var values = new Dictionary<string, string?>
-                {
-                    ["TaskServer:DataDirectory"] = dataDirectory,
-                    ["TaskServer:ListenUrl"] = string.Empty,
-                    ["TaskServer:RetentionSchedulerEnabled"] = "false",
-                };
-                if (authenticated)
-                {
-                    values["AUTH"] = "bearer";
-                    values["STUDIO_AUTH_TOKEN"] = StudioToken;
-                    values["ENGINE_AUTH_TOKEN"] = EngineToken;
-                }
-                if (ownerCode is not null) values["OWNER_BOOTSTRAP_CODE"] = ownerCode;
-                configuration.AddInMemoryCollection(values);
-            });
-            builder.ConfigureTestServices(services =>
-            {
-                services.AddSingleton<TimeProvider>(Clock);
-                if (handoff is not null) services.AddSingleton<ICodingRoleHandoff>(handoff);
-            });
         }
     }
 }

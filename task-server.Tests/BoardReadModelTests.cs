@@ -223,7 +223,7 @@ public sealed class BoardReadModelTests
     private static BoardCardDto Card(string key, string state, long rank, DateTime at)
         => new($"tsk-{key}", key, key, state, rank, 1, null, at);
 
-    private sealed class BoardApiFactory(string dataDirectory, TimeProvider clock) : WebApplicationFactory<Program>
+    private sealed class BoardApiFactory(string dataDirectory, TimeProvider clock) : InitializedTaskServerFactory(dataDirectory)
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -231,7 +231,7 @@ public sealed class BoardReadModelTests
             builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
                 new Dictionary<string, string?>
                 {
-                    ["TaskServer:DataDirectory"] = dataDirectory,
+                    ["TaskServer:DataDirectory"] = DataDirectory,
                     ["TaskServer:ListenUrl"] = string.Empty,
                     ["TaskServer:RetentionSchedulerEnabled"] = "false",
                 }));
