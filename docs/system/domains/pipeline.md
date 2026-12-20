@@ -3584,6 +3584,15 @@ comparison before Quality Studio's verdict contract can decide a review.
   Focused Angular slices prefer the declared `test:ci` script, including the
   report-validating `node scripts/run-unit-tests.mjs` wrapper. This preserves
   the completed-test report check instead of falling back to raw `ng test`.
+  The wrapper reads the smallest finite cgroup v2 `memory.max` from the
+  process cgroup and its parents. Below 12 GiB it starts Angular with
+  `--optimize-for-size` and defaults the child environment to
+  `GOMEMLIMIT=1GiB` and `GOGC=25`, preserving caller-provided values.
+  At 12 GiB or above, or when no limit is detected, it uses the standard
+  Angular invocation and inherited environment. The startup line records the
+  detected limit and mode. The merge gate reserves 12 GiB initially for
+  `frontend-tests`, then uses the measured `frontend-unit` peak with a
+  4 GiB floor and 25% margin.
   Normal fast coding reviews reuse this slice, including mapped, deferred and
   broad-fallback plans. Review selection reads the pinned result tree rather
   than the integration checkout, so renamed components and result-only

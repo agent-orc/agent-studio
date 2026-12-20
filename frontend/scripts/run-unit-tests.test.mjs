@@ -1,9 +1,71 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runUnitTests } from './run-unit-tests.mjs';
+import { runAngular, runUnitTests } from './run-unit-tests.mjs';
+
+const gib = 1024 ** 3;
+const parent = '/sys/fs/cgroup/runner';
+const leaf = parent + '/test';
+const root = '/sys/fs/cgroup';
+
+for (const scenario of [
+  { name: 'no limit', files: {}, limit: Infinity },
+  { name: '8 GiB', files: { [leaf]: 8 * gib }, limit: 8 * gib },
+  { name: '12 GiB', files: { [leaf]: 12 * gib }, limit: 12 * gib },
+  { name: 'max', files: { [leaf]: 'max', [parent]: 'max', [root]: 'max' }, limit: Infinity },
+  { name: 'parent limit', files: { [leaf]: 'max', [parent]: 8 * gib }, limit: 8 * gib },
+  { name: 'smallest ancestor limit', files: { [leaf]: 16 * gib, [root]: 8 * gib }, limit: 8 * gib },
+  { name: 'unreadable leaf', files: { [leaf]: 'EACCES', [parent]: 8 * gib }, limit: 8 * gib },
+  { name: 'unreadable limits', files: { [leaf]: 'EACCES' }, limit: Infinity },
+  { name: 'caller overrides', files: { [leaf]: 8 * gib }, limit: 8 * gib, env: { GOMEMLIMIT: '2GiB', GOGC: '50' } },
+  { name: 'missing cgroup membership', files: {}, limit: Infinity, noMembership: true },
+]) {
+  test(`Angular startup with ${scenario.name}`, async () => {
+    const env = { PATH: '/bin', ...scenario.env };
+    const lines = [];
+    const saving = scenario.limit < 12 * gib;
+    let spawned = false;
+    const code = await runAngular(['--include', 'sample.spec.ts'], 'report.json', {
+      env,
+      read: async path => {
+        if (path === '/proc/self/cgroup' && !scenario.noMembership) return '0::/runner/test\n';
+        const value = scenario.files[path.replace(/\/memory\.max$/, '')];
+        if (value === undefined || value === 'EACCES') {
+          throw Object.assign(new Error('Cannot read ' + path), { code: value ?? 'ENOENT' });
+        }
+        return String(value) + '\n';
+      },
+      writeLine: line => lines.push(line),
+      spawnChild: (executable, args, options) => {
+        spawned = true;
+        assert.equal(executable, process.execPath);
+        assert.deepEqual(args, [
+          ...(saving ? ['--optimize-for-size'] : []),
+          join(options.cwd, 'node_modules/@angular/cli/bin/ng.js'),
+          'test', 'frontend', '--watch=false', '--progress=false', '--include', 'sample.spec.ts',
+        ]);
+        assert.deepEqual(options.env, {
+          PATH: '/bin',
+          ...(saving ? { GOMEMLIMIT: '1GiB', GOGC: '25' } : {}),
+          ...scenario.env,
+          AGENT_STUDIO_VITEST_REPORT: 'report.json',
+        });
+        const child = new EventEmitter();
+        process.nextTick(() => child.emit('close', 0, null));
+        return child;
+      },
+    });
+    assert.equal(code, 0);
+    assert.equal(spawned, true);
+    assert.deepEqual(lines, [
+      `Frontend unit tests: memory limit ${Number.isFinite(scenario.limit) ? `${scenario.limit} bytes` : 'none detected'}, mode ${saving ? 'memory-saving' : 'standard'}`,
+    ]);
+    assert.deepEqual(env, { PATH: '/bin', ...scenario.env });
+  });
+}
 
 test('a completed file report supplies a result when the runner prints no summary', async () => {
   const lines = [];

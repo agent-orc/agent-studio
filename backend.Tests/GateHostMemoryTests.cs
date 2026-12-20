@@ -71,7 +71,7 @@ public sealed class GateHostMemoryTests : IDisposable
             (16 * gib, null, 1), // runner-tests
             (16 * gib, null, 1), // task-server-tests
             (16 * gib, null, 1), // orchestrator-engine-tests
-            (gib, null, 30), // frontend-tests
+            (12 * gib, null, 2), // frontend-tests
             (gib, null, 30), // k8s-package-tests
             (2 * gib, null, 15), // frontend-lint
             (gib, null, 30), // repository-lint
