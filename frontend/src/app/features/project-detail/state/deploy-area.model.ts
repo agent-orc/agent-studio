@@ -118,6 +118,26 @@ interface DeployApprovalDetails {
   evidence: { greenCheck: string; stageRunId: string | null; backupIds: string[] };
 }
 
+interface ReleaseCheckResult {
+  kind: 'load-test' | 'security-scan';
+  hostname: string;
+  outcome: 'passed' | 'failed';
+  startedAtUtc: string;
+  finishedAtUtc: string;
+  image: string;
+  probeImage?: string | null;
+  error?: string | null;
+  load?: {
+    limits: { virtualUsers: number; requestsPerSecond: number; durationSeconds: number };
+    p95Milliseconds: number; errorRate: number; requests: number; droppedIterations: number;
+  } | null;
+  security?: {
+    high: number; medium: number; low: number; informational: number;
+    findings: { severity: string; name: string }[];
+    siblingProbe?: { cookiesRejected: boolean; mutationRejected: boolean; sessionPreserved: boolean } | null;
+  } | null;
+}
+
 export interface Deployment {
   id: string;
   releaseId: string;
@@ -141,6 +161,8 @@ export interface Deployment {
   automaticApproval?: boolean;
   approvedAtUtc?: string | null;
   approvalRequest?: DeployApprovalDetails | null;
+  deployedHostnames?: string[];
+  releaseChecks?: ReleaseCheckResult[];
 }
 
 export interface EnvironmentStatus {
@@ -319,6 +341,8 @@ export interface DeployRun {
   automaticApproval?: boolean;
   approvedAt?: string | null;
   approvalRequest?: DeployApprovalDetails | null;
+  deployedHostnames?: string[];
+  releaseChecks?: ReleaseCheckResult[];
   steps: DeployRunStep[];
 }
 
@@ -536,6 +560,8 @@ export function buildDeployRuns(deployments: readonly Deployment[], names: Reado
     automaticApproval: item.automaticApproval,
     approvedAt: item.approvedAtUtc,
     approvalRequest: item.approvalRequest,
+    deployedHostnames: item.deployedHostnames,
+    releaseChecks: item.releaseChecks,
     createdAt: item.createdAtUtc,
     startedAt: item.startedAtUtc,
     finishedAt: item.finishedAtUtc,

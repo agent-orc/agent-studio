@@ -213,6 +213,7 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     [InlineData("GET", "/api/projects/{projectName}/deploy/deployments/page", IamPermissions.ProjectRead)]
     [InlineData("GET", "/api/projects/{projectName}/deploy/deployments/{deploymentId}", IamPermissions.ProjectRead)]
     [InlineData("GET", "/api/projects/{projectName}/deploy/deployments/{deploymentId}/log", IamPermissions.ProjectRead)]
+    [InlineData("POST", "/api/projects/{projectName}/deploy/deployments/{deploymentId}/release-checks/{kind}", IamPermissions.ProjectRunsOperate)]
     [InlineData("GET", "/api/projects/{projectName}/deploy/audit", IamPermissions.ProjectRead)]
     [InlineData("GET", "/api/projects/{projectName}/deploy/runbooks", IamPermissions.ProjectRead)]
     [InlineData("GET", "/api/projects/{projectName}/deploy/runbooks/runs", IamPermissions.ProjectRead)]

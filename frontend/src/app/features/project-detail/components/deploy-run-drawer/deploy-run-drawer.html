@@ -65,6 +65,45 @@
         }
       </div>
     }
+    @if (run().deployedHostnames?.length) {
+      <h3>Release checks</h3>
+      <dl class="run-drawer__facts run-drawer__check-facts">
+        <dt>Hostnames</dt><dd>{{ run().deployedHostnames?.join(', ') }}</dd>
+      </dl>
+      @if (!releaseChecks().length) {
+        <p class="run-drawer__muted">Run a release check for a deployed hostname to record evidence.</p>
+      }
+      @for (check of releaseChecks(); track check.kind + ':' + check.hostname) {
+        <div class="run-drawer__release-check" data-testid="deploy-release-check">
+          <p class="run-drawer__outcome">
+            <strong>{{ check.kind === 'load-test' ? 'Load test' : 'Security scan' }}</strong>
+            <app-status-indicator [tone]="check.outcome === 'passed' ? 'success' : 'danger'" [label]="check.outcome === 'passed' ? 'Passed' : 'Failed'" [compact]="true" />
+          </p>
+          <dl class="run-drawer__facts run-drawer__check-facts">
+            <dt>Hostname</dt><dd>{{ check.hostname }}</dd>
+            <dt>Checked at</dt><dd>{{ check.finishedAtUtc | date:'medium' }}</dd>
+            @if (check.load; as load) {
+              <dt>p95 latency</dt><dd class="run-drawer__numeric">{{ load.p95Milliseconds | number:'1.0-3' }} ms</dd>
+              <dt>Error rate</dt><dd class="run-drawer__numeric">{{ load.errorRate | percent:'1.0-3' }}</dd>
+              <dt>Load limits</dt><dd class="run-drawer__numeric">{{ load.limits.virtualUsers }} users, {{ load.limits.requestsPerSecond }} req/s, {{ load.limits.durationSeconds }} s</dd>
+              <dt>Requests</dt><dd class="run-drawer__numeric">{{ load.requests | number }} ({{ load.droppedIterations | number }} dropped)</dd>
+            }
+            @if (check.security; as scan) {
+              <dt>Findings</dt><dd class="run-drawer__numeric">{{ scan.high }} high · {{ scan.medium }} medium · {{ scan.low }} low · {{ scan.informational }} info</dd>
+              @if (scan.siblingProbe; as probe) {
+                <dt>Domain cookies</dt><dd><app-status-indicator [tone]="probe.cookiesRejected ? 'success' : 'danger'" [label]="probe.cookiesRejected ? 'Rejected' : 'Cookie set'" [compact]="true" [wrap]="true" /></dd>
+                <dt>Sibling POST</dt><dd><app-status-indicator [tone]="probe.mutationRejected ? 'success' : 'danger'" [label]="probe.mutationRejected ? 'Rejected' : 'Refusal unconfirmed'" [compact]="true" [wrap]="true" /></dd>
+                <dt>Studio session</dt><dd><app-status-indicator [tone]="probe.sessionPreserved ? 'success' : 'danger'" [label]="probe.sessionPreserved ? 'Preserved' : 'Changed'" [compact]="true" [wrap]="true" /></dd>
+              } @else { <dt>Sibling probe</dt><dd><app-status-indicator tone="neutral" label="No result" [compact]="true" /></dd> }
+              @for (finding of check.findings; track finding.key) {
+                <dt>{{ finding.severity | titlecase }}</dt><dd data-testid="deploy-release-finding">{{ finding.name }}@if (finding.count > 1) { <span class="run-drawer__numeric"> ({{ finding.count }} findings)</span> }</dd>
+              }
+            }
+            @if (check.error) { <dt>Check error</dt><dd>{{ check.error }}</dd> }
+          </dl>
+        </div>
+      }
+    }
     <h3 id="deploy-run-steps-title">Steps and log</h3>
     @switch (log().status) {
       @case ('loading') { <p class="run-drawer__muted" data-testid="deploy-run-log-loading">Loading the step log…</p> }

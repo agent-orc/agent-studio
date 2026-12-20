@@ -221,7 +221,8 @@ public sealed class RunTargetReconcilerTests : IDisposable
         Assert.Contains("stage.example.com {", Caddyfile);
         Assert.Contains($"reverse_proxy {Slot(spec)}:8080", Caddyfile);
         Assert.Equal(new RunTargetJobReport("demo", "job-1", "lease-job-1", true, RunTargetEvidence.HealthOk),
-            Assert.Single(result.JobReports));
+            Assert.Single(result.JobReports) with { DeployedHostnames = null });
+        Assert.Equal(["stage.example.com"], Assert.Single(result.JobReports).DeployedHostnames);
         var observed = Assert.Single(result.Observations);
         Assert.Equal(("running", First, (string?)null), (observed.State, observed.RunningArtifact, observed.PreviousArtifact));
         Assert.Equal(["pulled", "started", "health-ok", "swapped"], observed.Events.Select(item => item.Kind));
@@ -352,7 +353,8 @@ public sealed class RunTargetReconcilerTests : IDisposable
 
         Assert.DoesNotContain(_docker.Calls.Skip(calls), call => call.StartsWith("up ") || call.StartsWith("stop "));
         Assert.Equal(new RunTargetJobReport("demo", "rollback-1", "lease-rollback-1", true, RunTargetEvidence.HealthOk),
-            Assert.Single(result.JobReports));
+            Assert.Single(result.JobReports) with { DeployedHostnames = null });
+        Assert.Equal(["stage.example.com"], Assert.Single(result.JobReports).DeployedHostnames);
     }
 
     [Fact]

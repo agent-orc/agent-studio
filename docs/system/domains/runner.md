@@ -1548,7 +1548,11 @@ declares the domain. It stays while the owner's project is skipped or its
 removal is unconfirmed. The host also persists first-claim ownership
 (`domainOwners` in its state) and routes a domain only to its owner, whatever
 key sorts first. Either refusal shows as `domain-conflict` on the other
-environment.
+environment. On a successful deploy the host includes `deployedHostnames` in
+its lease-bound job report, containing only domains routed to that app after
+edge publication. Studio refuses a report naming a domain outside the lease's
+offered domains. An older host may omit this field; such a deploy has no
+recorded release-check target. See [release checks](../../operations/deploy-records.md#run-external-release-checks).
 
 Secret references are resolved on the host just in time, each project from
 its own root: `RUN_TARGET_SECRET_DIR/<project>/<secretRef>`. The default root
