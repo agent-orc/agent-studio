@@ -404,6 +404,13 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-5220-post-merge-checkpoint-pipe">
+          <td>2026-12-20</td>
+          <td><code>AGT-5220</code><br><span class="small">post-merge-checkpoint-pipe</span></td>
+          <td>Runner-01 run <code>92ebf1e231fb43979104e5ef1c42a60c</code> remained at workspace checkpoint before its first command. No CLI crashed in this run and no terminal receipt was observed.</td>
+          <td>A synchronous read opened a FIFO left by a killed .NET test process in a superseded run's work folder.</td>
+          <td>Classify special entries without reading contents, remove abandoned owned work folders, and bound the checkpoint at two minutes. A timed-out checkpoint is unavailable for reuse and the live run continues.</td>
+        </tr>
         <tr id="case-agt-5193-post-merge-checkout">
           <td>2026-12-20</td>
           <td><code>AGT-5193</code><br><span class="small">post-merge-checkout-held</span></td>

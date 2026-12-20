@@ -118,7 +118,15 @@ The checkout owner reports its run, step and elapsed age in the admission
 reason while it holds custody. Requests have a two-minute limit, Git operations
 five minutes, reference admission five minutes, and test commands two hours.
 The window execution limit is three hours and the nightly limit is twelve hours.
-An expired step interrupts execution, cancels its child processes and records an
+Workspace checkpoints have a separate two-minute budget. They hash regular
+file contents and record the path, mode and kind of special Unix entries
+without reading their contents. An unavailable or timed-out digest is stored
+as null, preventing checkpoint reuse after restart. A live run continues.
+The runner logs the entry at timeout and entry count and elapsed time after
+each checkpoint. Superseded journals are archived and their owned work and
+short temp directories are removed. A fresh run sweeps abandoned work folders
+and their owned short temp directories without following links.
+Other expired steps interrupt execution, cancel their child processes and record an
 inconclusive receipt through the existing journal when a run has started. Before
 start, a deadline records an admission reason on the pending window. Receipt
 delivery has a separate two-minute settlement budget and a failed delivery stays
