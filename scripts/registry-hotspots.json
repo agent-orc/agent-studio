@@ -493,6 +493,13 @@
       "bytes": 15170
     },
     {
+      "path": "docs/system/contracts/team-definition.md",
+      "status": "measured-backlog",
+      "strategy": "Split project card planning, team catalog and template placement, release manager and deploy knowledge, and team evaluation into feature-owned contract pages. Keep the team file format, validation, authority and decision flow in this page, with links at the existing section anchors. Keep benchmark phase details in bench-runs.md and link to the shared card planning contract.",
+      "lines": 668,
+      "bytes": 45719
+    },
+    {
       "path": "backend.Tests/StudioDecisionStoreTests.cs",
       "status": "measured-backlog",
       "strategy": "Every card that adds a /api/decision-records route edits the hard-coded route count. Move the route permission check into the partial StudioDecisionStoreTests.Routes.cs as a table of route, method and declared permission, so a new route adds one row there; keep store, citation and scope tests here.",
