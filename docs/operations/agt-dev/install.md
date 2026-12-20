@@ -7,8 +7,8 @@ environment repository, and Flux in the cluster applies it. This runbook
 installs DEV from the Studio package of AGT-5030 with the identities of
 AGT-5031, enrolls one coding and one review runner role, and ends with the
 isolation check. The operator runs it after AGT-5033 is accepted. Rehearsal
-projects, soak and recovery probes follow in AGT-5034; automatic deploys of
-green waves in AGT-5035. Nothing here changes AGT-PROD.
+projects, soak and recovery probes are in [DEV rehearsal and receipts](receipts.md)
+(AGT-5034). Automatic deploys of green waves follow in AGT-5035. Nothing here changes AGT-PROD.
 
 ## What DEV is
 

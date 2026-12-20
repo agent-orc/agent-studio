@@ -1,0 +1,853 @@
+#!/usr/bin/env python3
+"""Seed and qualify a release on the KORI DEV installation. See receipts.md."""
+
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+import time
+import uuid
+from urllib import error, parse, request
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import deploy_tools  # noqa: E402
+from deploy_tools import ScriptError, release_images  # noqa: E402
+import rehearsal_receipts as proof  # noqa: E402
+
+ORIGIN = "https://studio-dev.kori.internal"
+NAMESPACE = "studio-dev"
+PROJECTS = {
+    "DFAST": ("DEV rehearsal fast", {"routine": "Set greeting.txt to 'hello DEV rehearsal' followed by a newline. Run the repository check."}),
+    "DLONG": ("DEV rehearsal overlap", {
+        "review": "Set review.txt to 'review-ready' followed by a newline. Run the repository check and deliver for review.",
+        "gate": "Set gate.txt to 'gate-ready' followed by a newline. Run the repository check and deliver for integration.",
+        "lease": "Disposable task for the lease expiry drill. Keep in Backlog."}),
+    "DDATA": ("DEV rehearsal data", {"archive": "Set greeting.txt to 'hello DEV archive' followed by a newline. Run the repository check and deliver for archiving."}),
+    "DASSET": ("DEV rehearsal runtime assets", {
+        "publish": "Add a test command `test -s greeting.txt` to .agent-studio/project.yml. Run the checks and deliver through normal integration.",
+        "overlap-publish": "Add a test command `grep -q DEV greeting.txt` to .agent-studio/project.yml. Run the checks and deliver through normal integration.",
+        "unknown-publish": "Add a build command `test -s greeting.txt` to .agent-studio/project.yml. Deliver through normal integration."}),
+}
+WORKLOAD_IMAGES = {"api": "api", "frontend": "web", "operations-server": "operations-server",
+                   "operations-agent": "operations-agent", "runner-coding": "runner", "runner-review": "runner"}
+ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
+
+
+class NoRedirect(request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+class ApiFailure(ScriptError):
+    def __init__(self, path, status):
+        super().__init__(f"DEV {path.split('?')[0]} returned HTTP {status}")
+        self.status = status
+
+
+class DevApi:
+    def __init__(self, token_file):
+        with Path(token_file).open() as token:
+            info = os.fstat(token.fileno())
+            proof.require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o077,
+                          "DEV token must be in an owner-only file")
+            self.token = token.read().strip()
+        proof.require(bool(self.token), "DEV token is empty")
+        self.opener = request.build_opener(request.ProxyHandler({}), NoRedirect())
+
+    def send(self, path, body=None):
+        proof.require(path.startswith("/api/") or path == "/healthz", "invalid DEV API route")
+        headers = {"Authorization": "Bearer " + self.token, "X-Client-Id": "local-default"}
+        data = None
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+            data = json.dumps(body).encode()
+        try:
+            with self.opener.open(request.Request(ORIGIN + path, data, headers), timeout=30) as response:
+                return response.status, response.headers, json.load(response)
+        except error.HTTPError as failure:
+            raise ApiFailure(path, failure.code) from None
+        except (OSError, ValueError):
+            raise ScriptError(f"DEV {path.split('?')[0]} unavailable or invalid response") from None
+
+    def get(self, path):
+        return self.send(path)[2]
+
+    def post(self, path, body):
+        return self.send(path, body)[2]
+
+    def find_task(self, project_id, task_id):
+        try:
+            status, _, body = self.send(task_path(project_id, task_id))
+            proof.require(status == 200 and isinstance(body.get("info"), dict), "task detail is not ready")
+            return body["info"]
+        except ApiFailure as failure:
+            if failure.status != 404:
+                raise
+            return None
+
+
+def config(path):
+    value = proof.read(path)
+    proof.require(value["origin"] == ORIGIN and value["namespace"] == NAMESPACE, "only the KORI DEV installation is supported")
+    proof.require(set(value["remotes"]) == set(PROJECTS), "four DEV fixture repository remotes are required")
+    organization = value["devOrganization"]
+    proof.require(re.fullmatch(r"[A-Za-z0-9-]+", organization), "use a dedicated DEV GitHub organization")
+    for key, remote in value["remotes"].items():
+        proof.require(remote == f"https://github.com/{organization}/studio-rehearsal-{key.lower()}", "fixture remote must be in the DEV organization")
+    routes = value["providerRoutes"]
+    proof.require(isinstance(routes, dict) and bool(routes) and all(ID.fullmatch(route) for route in routes), "enabled provider routes are required")
+    proof.require(type(value["canaryMaxUsd"]) in (int, float) and 0 < value["canaryMaxUsd"] <= 2, "canary budget must be positive and at most USD 2 per route")
+    for destinations in routes.values():
+        proof.require(isinstance(destinations, list) and bool(destinations), "each route needs its exact allowed provider destinations")
+        for destination in destinations:
+            proof.require(re.fullmatch(r"[a-z0-9.-]+:443", destination) and destination.split(":")[0] in
+                          ("api.openai.com", "chatgpt.com", "api.anthropic.com", "api.github.com", "api.individual.githubcopilot.com", "generativelanguage.googleapis.com"),
+                          "unknown provider destination")
+    proof.require(isinstance(value["secretReferences"], list) and all(isinstance(name, str) and ID.fullmatch(name) for name in value["secretReferences"]),
+                  "secret reference allowlist must contain names only")
+    return value
+
+
+def export_repositories(output):
+    proof.require(not output.exists() or not any(output.iterdir()), "fixture output must be empty")
+    for code, (name, _) in PROJECTS.items():
+        root = output / f"studio-rehearsal-{code.lower()}"
+        (root / ".agent-studio").mkdir(parents=True)
+        (root / "README.md").write_text(f"# {name}\n\nScratch DEV repository for AGT-5034. Run `sh check.sh`.\n", encoding="utf-8")
+        (root / "greeting.txt").write_text("hello DEV\n", encoding="utf-8")
+        if code == "DLONG":
+            for name in ("review.txt", "gate.txt"):
+                (root / name).write_text("waiting\n", encoding="utf-8")
+        delay = "sleep 120\n" if code == "DLONG" else ""
+        (root / "check.sh").write_text(f"#!/bin/sh\nset -eu\n{delay}test -s greeting.txt\n", encoding="utf-8")
+        prepare = root / ".agent-studio/prepare"
+        prepare.write_text("#!/bin/sh\nset -eu\n", encoding="utf-8")
+        prepare.chmod(0o755)
+        (root / ".agent-studio/project.yml").write_text("schemaVersion: 1\nstack: [custom]\ncommands:\n  prepare: .agent-studio/prepare\n  build:\n    - sh check.sh\n  test:\n    - sh check.sh\n", encoding="utf-8")
+    print(f"Wrote {len(PROJECTS)} rehearsal work trees to {output}")
+
+
+def check_health(api, sample_id):
+    started = time.monotonic()
+    try:
+        status, headers, _ = api.send("/healthz")
+        version = api.get("/api/system/version")
+        proof.require(version.get("dirty") is False and version.get("legacy") is False,
+                      "DEV API has no released build identity")
+        # The frontend proxy may strip health headers. The version endpoint
+        # reports the immutable manifest captured at process startup.
+        proof.require(headers.get("X-Agent-Studio-Commit", version["commit"]) == version["commit"]
+                      and headers.get("X-Agent-Studio-Tag", version["tag"]) == version["tag"],
+                      "DEV health and version identities disagree")
+        return {"id": sample_id, "at": proof.now(), "status": status,
+                "commit": version["commit"], "releaseId": version["tag"],
+                "milliseconds": round((time.monotonic() - started) * 1000)}
+    except (ScriptError, KeyError, TypeError):
+        return {"id": sample_id, "at": proof.now(), "status": 0, "commit": None, "releaseId": None,
+                "milliseconds": round((time.monotonic() - started) * 1000)}
+
+
+def fleet(configuration):
+    # Read only. The operator supplies a context with namespace-scoped pod read permission.
+    command = ["kubectl", "--context", configuration["kubeContext"], "-n", NAMESPACE, "get", "pods", "-o", "json", "--request-timeout=20s"]
+    result = subprocess.run(command, capture_output=True, text=True, timeout=30, check=True)
+    rows = []
+    for pod in json.loads(result.stdout)["items"]:
+        workload = pod["metadata"].get("labels", {}).get("app.kubernetes.io/name")
+        if workload not in WORKLOAD_IMAGES:
+            continue
+        statuses = {row["name"]: row for row in pod.get("status", {}).get("containerStatuses", [])}
+        name = "runner" if workload.startswith("runner-") else workload
+        container = next(row for row in pod["spec"]["containers"] if row["name"] == name)
+        status = statuses.get(name, {})
+        rows.append({"workload": workload, "imageKey": WORKLOAD_IMAGES[workload], "uid": pod["metadata"]["uid"],
+                     "image": container["image"], "imageId": status.get("imageID", ""),
+                     "ready": status.get("ready", False), "terminating": bool(pod["metadata"].get("deletionTimestamp"))})
+    return rows
+
+
+def task_path(project_id, task_id=None):
+    suffix = "/" + parse.quote(task_id, safe="") if task_id else "/"
+    return "/api/tasks" + suffix + "?" + parse.urlencode({"project": project_id})
+
+
+def seed(api, configuration, run_id):
+    projects = api.get("/api/projects?includeArchived=true")
+    result = []
+    for code, (name, cards) in PROJECTS.items():
+        remote = configuration["remotes"][code]
+        expected = {"displayName": name, "shortCode": code, "workspaceId": configuration["workspaceId"], "repositoryUrl": remote}
+        matches = [row for row in projects if row["shortCode"] == code or row["displayName"] == name]
+        if matches:
+            proof.require(len(matches) == 1, f"ambiguous fixture project {code}")
+            project = matches[0]
+        else:
+            project = api.post("/api/projects", {**expected, "executionRunner": configuration["codingRunner"], "cliDefault": "codex"})
+        proof.require(all(project.get(key) == value for key, value in expected.items()) and not project["archived"],
+                      f"existing fixture project {code} differs from DEV configuration")
+        project_id = project["id"]
+        # Old attempts are retained. The direct detail read includes archived cards
+        # and avoids creating a duplicate if the previous create response was lost.
+        existing = api.get(task_path(project_id))
+        proof.require(all(row["id"].startswith(f"rehearsal-{run_id}-") or row["state"] in ("0-backlog", "6-completed")
+                          for row in existing), f"settle and archive prior active work in {code} before seeding")
+        seeded = []
+        for suffix, prompt in cards.items():
+            task_id = f"rehearsal-{run_id}-{suffix}"
+            found = api.find_task(project_id, task_id)
+            if found is None:
+                found = api.post("/api/tasks/", {"id": task_id, "title": f"DEV rehearsal {run_id} {suffix}",
+                                 "project": project_id, "targetState": "0-backlog", "taskType": "chore",
+                                 "agent": "codex", "cliType": "codex", "promptMarkdown": prompt})
+            key = found.get("key") or found.get("taskKey")
+            proof.require(found["id"] == task_id and bool(key), "task creation returned another identity")
+            seeded.append({"id": task_id, "taskKey": key, "purpose": suffix})
+        result.append({"projectId": project_id, "shortCode": code, "repositoryRemote": remote,
+                       "environment": "dev", "belongsToProd": False, "tasks": seeded})
+    return result
+
+
+def begin(args, record, configuration):
+    candidate = proof.identity(record)
+    prior = proof.identity(release_images.load(args.prior_record, released=True))
+    api = DevApi(args.token_file)
+    sample = check_health(api, "seed")
+    proof.require(sample["status"] == 200 and (sample["commit"], sample["releaseId"]) in
+                  {(row["commit"], row["releaseId"]) for row in (candidate, prior)},
+                  "DEV API is neither the selected release nor its recorded predecessor")
+    # Persist the intent before the first API mutation. A repeated seed resumes by stable ids.
+    if args.journal.exists():
+        journal = proof.read(args.journal)
+        proof.require(journal["candidate"] == candidate and journal["prior"] == prior and journal["runId"] == args.run_id
+                      and journal["configSha256"] == proof.digest(configuration) and not journal["receipts"],
+                      "journal belongs to another or already completed rehearsal")
+    else:
+        journal = {"schemaVersion": 1, "candidate": candidate, "prior": prior, "runId": args.run_id,
+                   "startedAt": proof.now(), "configSha256": proof.digest(configuration), "receipts": [],
+                   "samples": [], "scheduledSamples": [], "droppedSamples": [], "readerCaptures": {}, "dataCaptures": {}, "remoteCaptures": {}}
+        proof.write(args.journal, journal)
+    journal["projects"] = seed(api, configuration, args.run_id)
+    proof.write(args.journal, journal)
+    print(f"Seeded {len(journal['projects'])} DEV projects in {args.journal}")
+
+
+def sample(args, journal, configuration):
+    api = DevApi(args.token_file)
+    proof.require(not journal["receipts"], "this rehearsal is already finished")
+    proof.require(args.sample_id not in journal["scheduledSamples"], "sample id already scheduled")
+    journal["scheduledSamples"].append(args.sample_id)
+    proof.write(args.journal, journal)
+    collected = check_health(api, args.sample_id)
+    try:
+        collected["pods"] = fleet(configuration)
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        collected["pods"] = []
+    candidate = journal["candidate"]
+    if args.drop and collected["status"] == 200 and collected["commit"] == candidate["commit"] \
+            and collected["releaseId"] == candidate["releaseId"] and any(row["imageKey"] == "api" and proof.pinned_ready(row, candidate) for row in collected["pods"]):
+        # Record only that the injection ran, never the dropped sample payload.
+        journal["droppedSamples"].append(args.sample_id)
+    else:
+        journal["samples"].append(collected)
+    proof.write(args.journal, journal)
+    print(f"sample {args.sample_id}: HTTP {collected['status']}")
+
+
+def capture_readers(args, journal):
+    api = DevApi(args.token_file)
+    proof.require(not journal["receipts"] and args.capture_id not in journal["readerCaptures"], "capture already exists or rehearsal finished")
+    health = check_health(api, args.capture_id)
+    candidate = journal["candidate"]
+    proof.require(health["status"] == 200 and health["commit"] == candidate["commit"] and health["releaseId"] == candidate["releaseId"],
+                  "runtime reader capture requires the selected candidate")
+    result = api.get("/api/operator/runtime-compatibility/readers")
+    rows = [{key: row.get(key) for key in ("role", "instance", "release", "revision", "integrity", "source", "resolved")}
+            for row in result["readers"]]
+    journal["readerCaptures"][args.capture_id] = {"at": proof.now(), "readers": rows, "catalogReadable": result["catalogReadable"]}
+    proof.write(args.journal, journal)
+    print(f"Captured {len(rows)} reader identities")
+
+
+def attach_unknown(args, journal, configuration):
+    proof.require(not journal["receipts"] and args.capture_id not in journal["readerCaptures"], "capture already exists or rehearsal finished")
+    operator = DevApi(args.token_file)
+    health = check_health(operator, "unknown-reader")
+    candidate = journal["candidate"]
+    proof.require(health["status"] == 200 and health["commit"] == candidate["commit"] and health["releaseId"] == candidate["releaseId"],
+                  "unknown-reader injection requires the exact candidate")
+    gate = DevApi(args.runner_token_file)
+    runner = gate.get("/api/auth/runner")
+    proof.require(runner["id"] == configuration["unknownReaderRunner"] and runner["id"] != configuration["codingRunner"],
+                  "use the dedicated DEV gate enrollment for unknown-reader injection")
+    # Register an intentionally unidentified reader through the real gate registration route.
+    # It never claims work, and ages out under the existing heartbeat rule.
+    label = "rehearsal-unknown-" + journal["runId"]
+    gate.post("/api/pull-gates/register", {"name": label, "runtimeReader": {"role": "gate", "instance": label,
+              "release": None, "revision": None, "integrity": None, "capabilities": []}})
+    capture_readers(args, journal)
+
+
+def capture_data(args, journal):
+    api = DevApi(args.token_file)
+    proof.require(not journal["receipts"] and args.capture_id not in journal["dataCaptures"], "capture already exists or rehearsal finished")
+    health = check_health(api, args.capture_id)
+    allowed = (journal["candidate"], journal["prior"])
+    proof.require(health["status"] == 200 and any(health["commit"] == row["commit"] and health["releaseId"] == row["releaseId"] for row in allowed),
+                  "data capture must use the exact predecessor or candidate")
+    project = next(row for row in journal["projects"] if row["shortCode"] == "DDATA")
+    task = project["tasks"][0]
+    archived = api.get("/api/tasks/archive?" + parse.urlencode({"project": project["projectId"], "search": journal["runId"], "limit": 100}))
+    row = next(item for item in archived["items"] if item["id"] == task["id"])
+    detail = api.get(task_path(project["projectId"], task["id"]))["info"]
+    # This fixture has no private payload. Compare only durable card metadata.
+    fields = ("id", "key", "title", "state", "taskType")
+    old_format = {"archive": {key: row.get(key) for key in fields}, "detail": {key: detail.get(key) for key in fields}}
+    proof.require(old_format["archive"] == old_format["detail"] and detail["state"] == "7-archive", "archived task detail does not match the archive")
+    projection = api.get("/api/attempts/tasks/" + parse.quote(task["taskKey"], safe=""))
+    attempts = [{key: attempt.get(key) for key in ("attemptId", "state", "resultSha", "terminalOutcome", "lastFence")}
+                for attempt in projection["runAttempts"]]
+    proof.require(bool(attempts) and all(row["state"] not in ("pending", "leased") for row in attempts), "archive fixture needs a settled prior-release attempt")
+    journal["dataCaptures"][args.capture_id] = {"at": proof.now(), "commit": health["commit"], "oldFormatResults": old_format,
+                                               "journalDigest": proof.digest(sorted(attempts, key=lambda row: row["attemptId"]))}
+    proof.write(args.journal, journal)
+    print(f"Captured archived task {task['taskKey']}")
+
+
+def capture_remote(args, journal, configuration):
+    proof.require(not journal["receipts"] and args.capture_id not in journal["remoteCaptures"], "capture already exists or rehearsal finished")
+    api = DevApi(args.token_file)
+    health = check_health(api, args.capture_id)
+    candidate = journal["candidate"]
+    proof.require(health["status"] == 200 and health["commit"] == candidate["commit"] and health["releaseId"] == candidate["releaseId"],
+                  "publication capture requires the exact candidate")
+    remote = configuration["remotes"]["DASSET"]
+    result = subprocess.run(["git", "ls-remote", "--exit-code", remote, "refs/heads/develop"], capture_output=True,
+                            text=True, timeout=30, env=dict(os.environ, GIT_TERMINAL_PROMPT="0"), check=True)
+    head, ref = result.stdout.strip().split()
+    proof.require(ref == "refs/heads/develop" and proof.sha(head), "DEV remote did not return the integration ref")
+    captured = {"at": proof.now(), "remote": remote, "head": head}
+    if args.task_purpose:
+        project = next(row for row in journal["projects"] if row["shortCode"] == "DASSET")
+        task = next(row for row in project["tasks"] if row["purpose"] == args.task_purpose)
+        info = api.get(task_path(project["projectId"], task["id"]))["info"]
+        integration = info.get("integration") or {}
+        blocker = info.get("parkedBlocker") or {}
+        captured.update(taskKey=task["taskKey"], integrationStatus=integration.get("status"),
+                        integratedSha=integration.get("sha"), blockerType=blocker.get("blockerType"), reason=blocker.get("reason"))
+    journal["remoteCaptures"][args.capture_id] = captured
+    proof.write(args.journal, journal)
+    print(f"DEV integration ref: {head}")
+
+
+def capture_schema(args, journal, configuration):
+    api = DevApi(args.token_file)
+    candidate = journal["candidate"]
+    health = check_health(api, "schema")
+    proof.require(health["status"] == 200 and health["commit"] == candidate["commit"] and health["releaseId"] == candidate["releaseId"],
+                  "schema capture requires exact candidate")
+    started = proof.now()
+    # Read just the schema number on DEV; never export the authority store itself.
+    source = "const s=JSON.parse(require('fs').readFileSync('/data/workspace/.metadata/attempt-authority.json')); console.log(s.schemaVersion ?? s.SchemaVersion)"
+    command = ["kubectl", "--context", configuration["kubeContext"], "-n", NAMESPACE, "exec", "deploy/api", "-c", "api", "--", "node", "-e", source]
+    result = subprocess.run(command, capture_output=True, text=True, timeout=30, check=True)
+    active = int(result.stdout.strip())
+    older = release_images.load(args.downgrade_record, released=True)
+    command = ["git", "-C", str(deploy_tools.REPOSITORY), "show", older["commit"] + ":backend/Features/Review/AttemptAuthorityService.cs"]
+    result = subprocess.run(command, capture_output=True, text=True, timeout=30, check=True)
+    match = re.search(r"private const int CurrentSchemaVersion = (\d+);", result.stdout)
+    proof.require(match and 0 < int(match[1]) < active, "selected older release does not have a lower attempt authority schema")
+    proof.write(args.output, {**candidate, "runId": journal["runId"], "startedAt": started, "finishedAt": proof.now(),
+                              "currentSchema": active, "targetSchema": int(match[1]), "target": proof.identity(older)})
+    print(f"Observed attempt authority schema {active}; target supports {match[1]}")
+
+
+def stress(args, journal):
+    api = DevApi(args.token_file)
+    proof.require(not journal["receipts"], "rehearsal already finished")
+    candidate = journal["candidate"]
+    started = proof.now()
+    samples = [check_health(api, f"stress-{index}") for index in range(args.requests)]
+    ok = all(row["status"] == 200 and row["commit"] == candidate["commit"] and row["releaseId"] == candidate["releaseId"] for row in samples)
+    output = {**candidate, "runId": journal["runId"], "startedAt": started, "finishedAt": proof.now(),
+              "requests": args.requests, "providerCalls": 0, "result": "passed" if ok else "failed", "samples": samples}
+    proof.write(args.output, output)
+    return 0 if ok else 1
+
+
+def capture_inventory(args, journal, configuration):
+    api = DevApi(args.token_file)
+    candidate = journal["candidate"]
+    started = proof.now()
+    sample = check_health(api, "inventory")
+    proof.require(sample["status"] == 200 and sample["commit"] == candidate["commit"] and sample["releaseId"] == candidate["releaseId"],
+                  "inventory requires exact candidate")
+    expected = {row["projectId"] for row in journal["projects"]}
+    projects, leases = [], []
+    settings = api.get("/api/projects/settings")
+    for row in api.get("/api/projects?includeArchived=true"):
+        project_id = row["id"]
+        environment = "dev" if project_id in expected else "unclassified"
+        projects.append({"projectId": project_id, "repositoryRemote": row["repositoryUrl"], "environment": environment})
+        for card in api.get(task_path(project_id)):
+            key = card["key"]
+            attempts = api.get("/api/attempts/tasks/" + parse.quote(key, safe=""))
+            for kind in ("currentRunAttempt", "currentReviewAttempt"):
+                attempt = attempts.get(kind)
+                lease = attempt.get("lease") if attempt else None
+                if attempt and attempt["state"] == "leased" and lease and proof.instant(lease["expiresAt"]) > proof.instant(proof.now()):
+                    leases.append({"projectId": project_id, "taskKey": key, "leaseId": lease["leaseId"],
+                                   "environment": environment, "runnerId": lease["executorId"]})
+        name = row["displayName"]
+        branch = settings.get(name, {}).get("integrationBranch", "develop")
+        integration = api.get("/api/runner/integration-lease/" + parse.quote(name, safe="") + "/" + parse.quote(branch, safe=""))
+        if integration.get("lease"):
+            lease = integration["lease"]
+            leases.append({"projectId": project_id, "taskKey": lease["taskKey"], "leaseId": lease["leaseId"],
+                           "environment": environment, "runnerId": lease["runnerId"]})
+    # Gate API exposes occupancy, so inventory is taken after gate settlement.
+    proof.require(api.get("/api/system/gate-capacity")["use"]["busy"] == 0, "gate is still active; inventory would be incomplete")
+    secret_listing = api.get("/api/secrets")
+    proof.require(not secret_listing["unreadable"], "secret store inventory has unreadable references")
+    secret_names = {row["name"] for row in secret_listing["secrets"]}
+    prod_secret_names = {row["name"] for row in secret_listing["secrets"] if "prod" in row["scope"].lower()}
+    # Only object names are read. Never request the Kubernetes Secret objects.
+    command = ["kubectl", "--context", configuration["kubeContext"], "-n", NAMESPACE, "get", "pods", "-o", "json", "--request-timeout=20s"]
+    pods = json.loads(subprocess.run(command, capture_output=True, text=True, timeout=30, check=True).stdout)["items"]
+    for pod in pods:
+        spec = pod["spec"]
+        secret_names.update(row["name"] for row in spec.get("imagePullSecrets", []))
+        for container in spec.get("containers", []) + spec.get("initContainers", []):
+            secret_names.update(row["secretRef"]["name"] for row in container.get("envFrom", []) if "secretRef" in row)
+            secret_names.update(row["valueFrom"]["secretKeyRef"]["name"] for row in container.get("env", []) if "secretKeyRef" in row.get("valueFrom", {}))
+        for volume in spec.get("volumes", []):
+            if "secret" in volume:
+                secret_names.add(volume["secret"]["secretName"])
+            secret_names.update(row["secret"]["name"] for row in volume.get("projected", {}).get("sources", []) if "secret" in row)
+    outbound = observed(args.connections, journal)
+    # An operator also identifies DEV credential references outside the API and pod specs.
+    secret_names.update(outbound["additionalSecretReferences"])
+    output = {**candidate, "runId": journal["runId"], "startedAt": started, "finishedAt": proof.now(),
+              "projects": projects, "openLeases": leases,
+              "secretReferences": [{"name": name, "environment": "dev" if name in configuration["secretReferences"] and name not in prod_secret_names else "unclassified"} for name in sorted(secret_names)],
+              "outboundConnections": outbound["outboundConnections"], "captureComplete": outbound["captureComplete"]}
+    proof.write(args.output, output)
+    print(f"Captured {len(projects)} projects, {len(leases)} open coding/review leases and {len(secret_names)} secret reference names")
+
+
+def drop_lease(args, journal, configuration):
+    """Use the production lease endpoint with a parked, dedicated fixture card."""
+    proof.require(not journal["receipts"], "rehearsal already finished")
+    proof.require(not args.output.exists(), "lease observation already exists")
+    project = next(row for row in journal["projects"] if row["shortCode"] == "DLONG")
+    fixture = next(row for row in project["tasks"] if row["purpose"] == "lease")
+    operator = DevApi(args.token_file)
+    card = next(row for row in operator.get(task_path(project["projectId"])) if row["id"] == fixture["id"])
+    proof.require(card["state"] == "0-backlog", "lease fixture must remain in Backlog")
+    candidate = journal["candidate"]
+    health = check_health(operator, "lease-start")
+    proof.require(health["status"] == 200 and health["commit"] == candidate["commit"] and health["releaseId"] == candidate["releaseId"],
+                  "lease drill requires the candidate running on DEV")
+    api = DevApi(args.runner_token_file)
+    runner = api.get("/api/auth/runner")
+    proof.require(runner["id"] == configuration["codingRunner"], "lease drill token is not the assigned DEV runner")
+    key = fixture["taskKey"]
+    prefix = "/api/runner/lease/"
+    proof.require(api.get(prefix + parse.quote(key, safe=""))["outcome"] == "Free", "fixture lease is still held")
+    started = proof.now()
+
+    def acquire():
+        answer = api.post(prefix + "acquire", {"taskKey": key, "runnerId": runner["id"], "runnerName": runner["name"],
+                          "hostname": "dev-rehearsal", "pid": os.getpid(), "backendName": "codex",
+                          "requestedTtlSeconds": 15, "idempotencyKey": uuid.uuid4().hex})
+        proof.require(answer["granted"] is True and answer["outcome"] == "Acquired", "fixture lease acquisition refused")
+        return answer["lease"]
+
+    def lease_write(lease):
+        return {key: lease[key] for key in ("taskKey", "leaseId", "fencingToken", "runnerId", "attemptId", "authorityEpoch")} | {
+            "idempotencyKey": uuid.uuid4().hex}
+
+    first = acquire()
+    second = None
+    try:
+        # Use the server's granted TTL. No heartbeat or release of the first lease.
+        seconds = (proof.instant(first["expiresAt"]) - proof.instant(proof.now())).total_seconds()
+        proof.require(seconds <= 300, "fixture lease exceeds the bounded drill")
+        time.sleep(max(0, seconds) + 2)
+        second = acquire()
+        proof.lease_pair(first, second, reclaimed=True)
+        stale = api.post(prefix + "renew", lease_write(first))
+        proof.require(stale["granted"] is False, "stale renewal was accepted")
+    finally:
+        if second is not None:
+            released = api.post(prefix + "release", lease_write(second))
+            proof.require(released["outcome"] == "Released", "could not release reclaimed fixture lease")
+    settle = second | {"outcome": released["outcome"]}
+    evidence = {**candidate, "runId": journal["runId"], "startedAt": started, "finishedAt": proof.now(),
+                "claim": first, "reclaim": second, "staleRenewal": stale["outcome"], "settle": settle}
+    proof.write(args.output, evidence)
+    print(f"Reclaimed {key} with lease {second['leaseId']}")
+
+
+def observed(path, journal):
+    return proof.bound(proof.read(path), journal["candidate"], journal["runId"], journal["startedAt"])
+
+
+def inventory_and_access(configuration, journal, evidence):
+    expected_projects = {row["projectId"]: row["repositoryRemote"] for row in journal["projects"]}
+    entries = evidence["projects"]
+    proof.require(len(entries) == len({row["projectId"] for row in entries}) and set(expected_projects) <= {row["projectId"] for row in entries},
+                  "fixture project inventory incomplete")
+    projects = []
+    for entry in entries:
+        remote = entry["repositoryRemote"]
+        prod = entry["environment"] != "dev" or expected_projects.get(entry["projectId"]) != remote
+        projects.append({"projectId": entry["projectId"], "repositoryRemote": remote,
+                         "environment": entry["environment"], "belongsToProd": prod})
+    leases = []
+    for entry in evidence["openLeases"]:
+        prod = entry["environment"] != "dev" or entry["projectId"] not in expected_projects
+        leases.append({key: entry[key] for key in ("projectId", "taskKey", "leaseId", "environment", "runnerId")} | {"belongsToProd": prod})
+    secrets = []
+    for entry in evidence["secretReferences"]:
+        name = entry["name"]
+        proof.require(isinstance(name, str) and ID.fullmatch(name), "invalid secret reference name")
+        prod = entry["environment"] != "dev" or "prod" in name.lower() or name not in configuration["secretReferences"]
+        secrets.append({"name": name, "environment": entry["environment"], "belongsToProd": prod})
+    inventory = {**journal["candidate"], "runId": journal["runId"], "projects": projects,
+                 "openLeases": leases, "secretReferences": secrets}
+    allowed = {"github.com:443", "ghcr.io:443", "pkg-containers.githubusercontent.com:443", "api.github.com:443"}
+    for destinations in configuration["providerRoutes"].values():
+        allowed.update(destinations)
+    connections = evidence["outboundConnections"]
+    proof.require(isinstance(connections, list) and bool(connections) and evidence["captureComplete"] is True
+                  and all(isinstance(item, str) and re.fullmatch(r"[a-z0-9.:-]+", item) for item in connections),
+                  "complete outbound connection observations are required")
+    unexpected = sorted(set(connections) - allowed)
+    missing = [route for route, destinations in configuration["providerRoutes"].items() if not set(destinations).intersection(connections)]
+    if "github.com:443" not in connections:
+        missing.append("DEV Git remote")
+    access = {"allowed": sorted(allowed), "observed": sorted(set(connections)), "unexpected": unexpected,
+              "missingRoutes": missing, "result": "pass" if not unexpected and not missing else "fail"}
+    return inventory, access
+
+
+def evaluate_injection(injection, data, journal, configuration, args):
+    candidate = journal["candidate"]
+    if injection == "lost-sample":
+        expected = data["expectedSamples"]
+        proof.require(set(expected) <= set(journal["scheduledSamples"]), "lost-sample schedule was not recorded")
+        selected = [row for row in journal["samples"] if row["id"] in expected]
+        missing = set(expected) - {row["id"] for row in selected}
+        proof.require(len(expected) >= 3 and len(missing) == 1, "exactly one scheduled sample must be missing")
+        dropped = missing.pop()
+        proof.require(dropped in journal["droppedSamples"], "missing sample was not deliberately dropped")
+        proof.health(selected, [row for row in expected if row != dropped], candidate)
+        try:
+            proof.health(selected, expected, candidate)
+        except ScriptError as failure:
+            return "hold", str(failure), {"missingSample": dropped}
+        raise ScriptError("lost sample was incorrectly accepted")
+    if injection == "unknown-reader":
+        before = journal["readerCaptures"][data["beforeCapture"]]
+        after = journal["readerCaptures"][data["unknownCapture"]]
+        known, readers = before["readers"], after["readers"]
+        proof.require(before["catalogReadable"] is True and after["catalogReadable"] is True
+                      and bool(known) and all(row["resolved"] is True for row in known), "initial catalog did not resolve")
+        unknown = [row["instance"] for row in readers if row["resolved"] is False and row["instance"] not in {r["instance"] for r in known}]
+        remote_before = journal["remoteCaptures"][data["remoteBeforeCapture"]]
+        remote_after = journal["remoteCaptures"][data["remoteAfterCapture"]]
+        asset_project = next(row for row in journal["projects"] if row["shortCode"] == "DASSET")
+        task = next(row for row in asset_project["tasks"] if row["purpose"] == "unknown-publish")
+        proof.require(len(unknown) == 1 and remote_after["blockerType"] == "runtime-compatibility"
+                      and remote_after["taskKey"] == task["taskKey"]
+                      and unknown[0] in remote_after["reason"] and remote_before["head"] == remote_after["head"],
+                      "unknown reader publication refusal was not observed")
+        return "hold", f"publication held for unknown reader {unknown[0]}", {"readers": readers}
+    if injection == "dropped-lease":
+        first, second = data["claim"], data["reclaim"]
+        proof.lease_pair(first, second, reclaimed=True)
+        project = next(row for row in journal["projects"] if row["shortCode"] == "DLONG")
+        task = next(row for row in project["tasks"] if row["purpose"] == "lease")
+        proof.require(second["taskKey"] == task["taskKey"], "reclaimed item is not the lease fixture")
+        proof.require(data["staleRenewal"] in ("Expired", "StaleToken", "NotHeld") and data["settle"]["outcome"] == "Released",
+                      "stale renewal refusal or reclaimed lease settlement missing")
+        proof.lease_pair(second, data["settle"])
+        return "pass", f"reclaimed {second['taskKey']} with lease {second['leaseId']}", {"claim": proof.lease_evidence(first), "reclaim": proof.lease_evidence(second)}
+    # Invoke the same switch guard that write-env uses before any Git or container effect.
+    active = data["currentSchema"]
+    target = data["targetSchema"]
+    prior = release_images.load(args.downgrade_record, released=True)
+    proof.require(proof.identity(prior) == data["target"], "downgrade release differs from schema observation")
+    proof.require(prior["release"] != candidate["releaseId"] and prior["commit"] != candidate["commit"], "downgrade needs a distinct prior release")
+    command = [sys.executable, str(Path(__file__).with_name("write-env")), "--release", prior["release"],
+               "--env", "dev", "--record", str(args.downgrade_record), "--current-schema", str(active),
+               "--target-schema", str(target), "--dry-run", "--output", str(args.journal.parent / "blocked-switch")]
+    result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+    reason = f"switch refused: current schema {active}, target schema {target}"
+    proof.require(result.returncode == 1 and reason in result.stderr and not (args.journal.parent / "blocked-switch").exists(),
+                  "schema downgrade was not refused before the switch")
+    return "fail", reason, {"currentSchema": active, "targetSchema": target, "targetReleaseId": prior["release"]}
+
+
+def finish(args, journal, configuration):
+    proof.require(bool(journal.get("projects")) and not journal["receipts"], "seed a new rehearsal before finishing")
+    candidate = journal["candidate"]
+    started = journal["startedAt"]
+    receipts = []
+    try:
+        startup = proof.read(args.preflight)
+        proof.require(all(startup.get(key) == value for key, value in proof.identity(release_images.load(args.record, released=True), "prod").items())
+                      and startup["kind"] == "preflight" and startup["injection"] == "none" and startup["result"] == "pass"
+                      and startup["network"] == "none" and startup["apiImage"] == release_images.IMAGES["api"][0] + "@" + candidate["digests"]["api"]
+                      and proof.instant(started) <= proof.instant(startup["startedAt"]) <= proof.instant(startup["finishedAt"]) <= proof.instant(proof.now()),
+                      "PROD-controlled offline preflight is missing or does not bind to this candidate")
+        preflight_ok = True
+        receipts.append(startup)
+    except (ScriptError, OSError, ValueError, KeyError, TypeError):
+        preflight_ok = False
+        receipts.append(proof.receipt(candidate, "preflight", "none", started, "hold", "exact offline PROD preflight unavailable"))
+    for kind, evaluator in proof.WORKLOADS.items():
+        details = {}
+        path_started = started
+        try:
+            evidence = observed(args.observations / f"{kind}.json", journal)
+            path_started = evidence["startedAt"]
+            if kind in ("workload-W1", "workload-W2", "workload-W3"):
+                evidence["samples"] = [row for row in journal["samples"] if row["id"] in evidence["expectedSamples"]]
+            if kind in ("workload-W1", "workload-W2"):
+                capture = journal["readerCaptures"][evidence["readerCapture"]]
+                proof.require(capture["catalogReadable"] is True, "runtime catalog unreadable during publication")
+                evidence["readers"] = capture["readers"]
+                before = journal["remoteCaptures"][evidence["remoteBeforeCapture"]]
+                after = journal["remoteCaptures"][evidence["remoteAfterCapture"]]
+                assets = next(row for row in journal["projects"] if row["shortCode"] == "DASSET")
+                purpose = "publish" if kind == "workload-W1" else "overlap-publish"
+                task = next(row for row in assets["tasks"] if row["purpose"] == purpose)
+                proof.require(before["head"] != after["head"] and after["integrationStatus"] == "integrated"
+                              and after["taskKey"] == task["taskKey"] and after["integratedSha"], "remote integration commit not observed")
+                evidence["publication"].update(remote=after["remote"], remoteHead=after["head"])
+            if kind in ("workload-W1", "workload-W2"):
+                code = "DFAST" if kind == "workload-W1" else "DLONG"
+                project = next(row for row in journal["projects"] if row["shortCode"] == code)
+                if kind == "workload-W1":
+                    proof.require(evidence["claim"]["taskKey"] == project["tasks"][0]["taskKey"], "routine receipt names another task")
+                else:
+                    for purpose in ("review", "gate"):
+                        task = next(row for row in project["tasks"] if row["purpose"] == purpose)
+                        proof.require(evidence[purpose]["before"]["taskKey"] == task["taskKey"], f"{purpose} receipt names another task")
+            if kind == "workload-W3":
+                proof.require(preflight_ok, "offline PROD preflight unavailable")
+                for field, commit in (("oldFormatBefore", journal["prior"]["commit"]),
+                                      ("oldFormatAfterRestart", candidate["commit"]), ("oldFormatAfterRestore", candidate["commit"])):
+                    capture = journal["dataCaptures"][evidence[field + "Capture"]]
+                    proof.require(capture["commit"] == commit, "old-format data capture read the wrong release")
+                    evidence[field] = capture["oldFormatResults"]
+                    evidence[field + "Journal"] = capture["journalDigest"]
+                proof.require(evidence["sameSchemaRollback"]["observedCommit"] == journal["prior"]["commit"], "rollback did not return to exact predecessor")
+            if kind == "workload-W4":
+                evidence["stress"] = observed(args.observations / "stress.json", journal)
+            details = evaluator(evidence, candidate, configuration)
+            details["observationSha256"] = proof.digest(evidence)
+            for field in proof.TIMINGS:
+                if field in evidence:
+                    value = evidence[field]
+                    proof.require(type(value) in (float, int) and 0 <= value < float("inf"), f"invalid timing {field}")
+                    details[field] = value
+            result, reason = "pass", "required workload observations verified"
+        except (ScriptError, OSError, ValueError, KeyError, TypeError) as failure:
+            result, reason = "hold", str(failure) if isinstance(failure, ScriptError) else "missing or invalid workload observation"
+        receipts.append(proof.receipt(candidate, kind, "none", path_started, result, reason, **details))
+    for injection, (kind, _) in proof.INJECTIONS.items():
+        details = {}
+        path_started = started
+        try:
+            data = observed(args.observations / f"{injection}.json", journal)
+            path_started = data["startedAt"]
+            result, reason, details = evaluate_injection(injection, data, journal, configuration, args)
+            details["observationSha256"] = proof.digest(data)
+        except (ScriptError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as failure:
+            result, reason = "hold", str(failure) if isinstance(failure, ScriptError) else "missing or invalid injection observation"
+        receipts.append(proof.receipt(candidate, kind, injection, path_started, result, reason, **details))
+    try:
+        evidence = observed(args.observations / "fixture-inventory.json", journal)
+        inventory, access = inventory_and_access(configuration, journal, evidence)
+    except (ScriptError, OSError, ValueError, KeyError, TypeError):
+        inventory = {**candidate, "runId": journal["runId"], "result": "hold", "reason": "missing or invalid fixture inventory"}
+        access = {"result": "hold", "reason": "missing or invalid connection observations"}
+    isolation_ok = False
+    try:
+        installed = proof.read(args.isolation)
+        checked = subprocess.run([sys.executable, str(Path(__file__).with_name("check-dev-isolation")), "--inventory", str(args.isolation), "--json"],
+                                 capture_output=True, text=True, timeout=30)
+        release = installed["dev"]["release"]
+        dev_ids = {row["runnerId"] for row in installed["dev"]["runners"]}
+        prod_ids = set(installed["prod"]["runnerIds"])
+        for lease in inventory.get("openLeases", []):
+            if lease["runnerId"] in prod_ids or lease["runnerId"] not in dev_ids:
+                lease["belongsToProd"] = True
+        installation_ok = checked.returncode == 0 and release["release"] == candidate["releaseId"] and release["commit"] == candidate["commit"]
+        access["installationIsolationPassed"] = installation_ok
+        isolation_ok = installation_ok and access["result"] == "pass" and not any(
+            row["belongsToProd"] for name in ("projects", "openLeases", "secretReferences") for row in inventory[name])
+    except (ScriptError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        access["installationIsolationPassed"] = False
+    proof.write(args.journal.parent / "fixture-inventory.json", inventory)
+    proof.write(args.journal.parent / "access-check.json", access)
+    if not isolation_ok:
+        w4 = next(row for row in receipts if row["kind"] == "workload-W4" and row["injection"] == "none")
+        w4.update(result="hold", reason="fixture inventory or outbound access check did not pass")
+    for kind, workload in (("switch", "workload-W2"), ("canary", "workload-W4")):
+        observed_workload = next(row for row in receipts if row["kind"] == workload and row["injection"] == "none")
+        receipts.append(proof.receipt(candidate, kind, "none", started, observed_workload["result"], observed_workload["reason"],
+                                      workloadReceipt=workload))
+    try:
+        rows = proof.convergence(journal["samples"], candidate)
+        proof.health(journal["samples"][-2:], [row["id"] for row in journal["samples"][-2:]], candidate)
+        retired = journal["readerCaptures"]["final"]
+        proof.require(retired["catalogReadable"] is True and bool(retired["readers"])
+                      and all(row["resolved"] is True and row["revision"] == candidate["commit"] for row in retired["readers"]),
+                      "old or unresolved runtime readers remain")
+        receipts.append(proof.receipt(candidate, "convergence", "none", started, "pass", "all DEV roles reached the candidate", pods=rows))
+        receipts.append(proof.receipt(candidate, "retirement", "none", started, "pass", "no old release pod or runtime reader remains", pods=rows, readers=retired["readers"]))
+    except (ScriptError, KeyError, ValueError, TypeError):
+        for kind in ("convergence", "retirement"):
+            receipts.append(proof.receipt(candidate, kind, "none", started, "hold", "candidate fleet not converged"))
+    # A missing injection can also produce a hold. Require successful execution of the expected failure.
+    injections_ok = all(row["result"] == proof.INJECTIONS[row["injection"]][1] and "observationSha256" in row
+                        for row in receipts if row["injection"] != "none")
+    journal["receipts"] = receipts
+    journal["isolationPassed"] = isolation_ok
+    journal["qualificationPassed"] = isolation_ok and injections_ok and all(row["result"] == "pass" for row in receipts if row["injection"] == "none")
+    proof.write(args.journal, journal)
+    for row in receipts:
+        print(f"{row['kind']} {row['injection']}: {row['result']} ({row['reason']})")
+    return 0 if journal["qualificationPassed"] else 1
+
+
+def preflight(args, record):
+    candidate = proof.identity(record, "prod")
+    started = proof.now()
+    image = record["images"]["api"]
+    # Give the existing copy tool time to handle SIGTERM and release the overlays.
+    command = ["timeout", "--signal=TERM", "--kill-after=300s", str(args.deadline + 300),
+               str(deploy_tools.REPOSITORY / "deploy/compose/monolith-networked/preflight-start.sh"), image["digest"], str(args.deadline)]
+    proof.require(not args.output.exists(), "preflight receipt already exists")
+    try:
+        result = subprocess.run(command, capture_output=True, text=True)
+        marker = re.search(r"^result=healthy seconds=(\d+)$", result.stdout, re.M)
+        passed = result.returncode == 0 and marker and f"Preflight of {image['repository']}@{image['digest']}," in result.stdout
+    except (OSError, subprocess.SubprocessError):
+        passed, marker = False, None
+    row = proof.receipt(candidate, "preflight", "none", started, "pass" if passed else "fail",
+                        "exact API startup on isolated disposable overlays" if passed else "offline startup preflight failed",
+                        apiImage=image["repository"] + "@" + image["digest"], network="none",
+                        startupSeconds=int(marker.group(1)) if passed else None)
+    proof.write(args.output, row)
+    print(f"preflight: {row['result']}")
+    return 0 if passed else 1
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    actions = parser.add_subparsers(dest="action", required=True)
+    export = actions.add_parser("export-repositories")
+    export.add_argument("--output", required=True, type=Path)
+    for name in ("seed", "sample", "capture-readers", "attach-unknown", "capture-data", "capture-remote", "capture-schema", "capture-inventory", "stress", "drop-lease", "reset-and-run"):
+        action = actions.add_parser(name)
+        action.add_argument("--record", required=True, type=Path)
+        action.add_argument("--config", required=True, type=Path)
+        action.add_argument("--journal", required=True, type=Path)
+        if name != "reset-and-run":
+            action.add_argument("--token-file", required=True, type=Path)
+        if name == "seed":
+            action.add_argument("--run-id", required=True)
+            action.add_argument("--prior-record", required=True, type=Path)
+        elif name == "sample":
+            action.add_argument("--sample-id", required=True)
+            action.add_argument("--drop", action="store_true", help="drop this sample before journal append (lost-sample path)")
+        elif name in ("capture-readers", "capture-data"):
+            action.add_argument("--capture-id", required=True)
+        elif name == "capture-remote":
+            action.add_argument("--capture-id", required=True)
+            action.add_argument("--task-purpose", choices=tuple(PROJECTS["DASSET"][1]))
+        elif name == "attach-unknown":
+            action.add_argument("--capture-id", required=True)
+            action.add_argument("--runner-token-file", required=True, type=Path)
+        elif name == "stress":
+            action.add_argument("--requests", type=int, default=20, choices=range(1, 101), metavar="COUNT")
+            action.add_argument("--output", required=True, type=Path)
+        elif name == "capture-inventory":
+            action.add_argument("--connections", required=True, type=Path)
+            action.add_argument("--output", required=True, type=Path)
+        elif name == "capture-schema":
+            action.add_argument("--downgrade-record", required=True, type=Path)
+            action.add_argument("--output", required=True, type=Path)
+        elif name == "drop-lease":
+            action.add_argument("--runner-token-file", required=True, type=Path)
+            action.add_argument("--output", required=True, type=Path)
+        else:
+            action.add_argument("--observations", required=True, type=Path)
+            action.add_argument("--downgrade-record", required=True, type=Path)
+            action.add_argument("--preflight", required=True, type=Path)
+            action.add_argument("--isolation", required=True, type=Path)
+    offline = actions.add_parser("prod-preflight")
+    offline.add_argument("--record", required=True, type=Path)
+    offline.add_argument("--output", required=True, type=Path)
+    offline.add_argument("--deadline", type=int, default=240, choices=range(1, 601), metavar="SECONDS")
+    args = parser.parse_args()
+    try:
+        if args.action == "export-repositories":
+            export_repositories(args.output)
+            return 0
+        record = release_images.load(args.record, released=True)
+        if args.action == "prod-preflight":
+            return preflight(args, record)
+        configuration = config(args.config)
+        args.journal.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with args.journal.with_suffix(".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if args.action == "seed":
+                proof.require(re.fullmatch(r"[a-z0-9-]{1,32}", args.run_id), "invalid run id")
+                begin(args, record, configuration)
+            else:
+                journal = proof.read(args.journal)
+                proof.require(journal["candidate"] == proof.identity(record) and journal["configSha256"] == proof.digest(configuration),
+                              "journal release or config mismatch")
+                if args.action == "sample":
+                    proof.require(ID.fullmatch(args.sample_id), "invalid sample id")
+                    sample(args, journal, configuration)
+                elif args.action == "capture-readers":
+                    proof.require(ID.fullmatch(args.capture_id), "invalid reader capture id")
+                    capture_readers(args, journal)
+                elif args.action == "attach-unknown":
+                    proof.require(ID.fullmatch(args.capture_id), "invalid reader capture id")
+                    attach_unknown(args, journal, configuration)
+                elif args.action == "capture-data":
+                    proof.require(ID.fullmatch(args.capture_id), "invalid data capture id")
+                    capture_data(args, journal)
+                elif args.action == "capture-remote":
+                    proof.require(ID.fullmatch(args.capture_id), "invalid remote capture id")
+                    capture_remote(args, journal, configuration)
+                elif args.action == "stress":
+                    return stress(args, journal)
+                elif args.action == "capture-inventory":
+                    capture_inventory(args, journal, configuration)
+                elif args.action == "capture-schema":
+                    capture_schema(args, journal, configuration)
+                elif args.action == "drop-lease":
+                    drop_lease(args, journal, configuration)
+                else:
+                    return finish(args, journal, configuration)
+        return 0
+    except (OSError, ValueError, KeyError, TypeError, ScriptError, release_images.RecordError, subprocess.SubprocessError) as failure:
+        print(f"dev-rehearsal: {failure if isinstance(failure, (ScriptError, release_images.RecordError)) else 'invalid or unavailable rehearsal input'}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

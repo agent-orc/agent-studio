@@ -57,6 +57,10 @@ NAMESPACED_KINDS = {
 }
 # Compose settings of the api service that the cluster does not carry, with the reason.
 API_SETTINGS_NOT_CARRIED = {
+    "HostedGit__BaseUrl": "the cluster uses external repository remotes; hosted Git provisioning is not installed",
+    "HostedGit__KeyFile": "the cluster uses external repository remotes; hosted Git key provisioning is not installed",
+    "Preview__BaseDomain": "the cluster package has no configured preview host",
+    "Preview__HostId": "the cluster package has no configured preview host",
     "StudioData__Remote": "empty by default; an installation sets it in its overlay",
     "ServingGeneration__Requested": "empty by default; an installation sets it in its overlay",
     "QUALITY_DOMAIN": "quality-studio is left out of the cluster (runbook)",
