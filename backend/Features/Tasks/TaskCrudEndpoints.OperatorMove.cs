@@ -111,12 +111,14 @@ public static partial class TaskCrudEndpoints
                     Reason = InterventionOwnerDecisionPolicy.Reason(request.Reason),
                 };
 
-            // Studio-op can promote with an operator API token. Preserve its
-            // service-account attribution and mark the authorized promotion.
+            // Preserve service-account attribution for legacy operator API
+            // tokens and accounts that hold operator authority.
             var transitionCause = request.TargetState == TaskStates.Ready
                 && card.State is TaskStates.Backlog or TaskStates.Preparation
                 && context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem]
-                    is ServiceAccountPrincipal { Origin: ServiceAccountOrigins.ApiToken }
+                    is ServiceAccountPrincipal serviceAccount
+                && (serviceAccount.Origin == ServiceAccountOrigins.ApiToken
+                    || ProjectAccessAuthorization.HasOperatorAuthority(context))
                     ? LaneChangeCauses.Promoted
                     : null;
             Task<MoveJobOutcome> Move() => transitions.MoveAsync(
