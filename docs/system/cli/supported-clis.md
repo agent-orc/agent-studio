@@ -362,7 +362,8 @@ entries, with `credentialHealth` reporting `valid` or `invalid` and `signal`
 reporting `busy`, `ok` or `signed-out`. An invalid credential digest excludes
 that entry from heavy work until its credential changes.
 
-Claude heavy work uses six slots per local sign-in home. New heavy work waits
+Claude heavy work uses six slots per local sign-in home on each host. AGT-5225
+will add a shared count across hosts for the same Claude sign-in. New heavy work waits
 with `claude-parallel-cap`. The independent chat safety brake is twenty turns.
 A chat turn that becomes heavy reserves an additional heavy-process count while
 keeping its chat slot, so it never waits behind heavy work. These are code
