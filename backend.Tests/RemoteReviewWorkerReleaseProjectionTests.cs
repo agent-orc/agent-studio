@@ -77,9 +77,11 @@ public sealed class RemoteReviewWorkerReleaseProjectionTests : IDisposable
     }
 
     [Theory]
-    [InlineData("concerns", false)]
-    [InlineData("pass", true)]
-    public void Remote_aspect_projects_its_verdict_and_reviewed_file_count(string verdict, bool contained)
+    [InlineData("concerns", false, false)]
+    [InlineData("pass", true, false)]
+    [InlineData("pass", true, true)]
+    [InlineData("concerns", false, true)]
+    public void Remote_aspect_projects_its_verdict_and_reviewed_file_count(string verdict, bool contained, bool shortened)
     {
         var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
         var task = Job();
@@ -93,6 +95,8 @@ public sealed class RemoteReviewWorkerReleaseProjectionTests : IDisposable
                 MergeBaseSha = contained ? report.Workspace.ExpectedResultSha : new string('e', 40),
                 ChangedPaths = contained ? [] : reviewedPaths,
                 DeliveryChangedPaths = contained ? reviewedPaths : null,
+                OriginalDeliveryChangedPathCount = contained && shortened ? 3673 : null,
+                OriginalChangedPathCount = !contained && shortened ? 3673 : null,
             },
             Commands =
             [
@@ -129,7 +133,7 @@ public sealed class RemoteReviewWorkerReleaseProjectionTests : IDisposable
             candidate => candidate.StepId == "aspect-code-quality");
         Assert.Equal(PipelineStepStatus.Passed, step.Status);
         Assert.Equal(verdict, step.Verdict);
-        Assert.Equal(3, step.ReviewedFileCount);
+        Assert.Equal(shortened ? 3673 : 3, step.ReviewedFileCount);
         Assert.Equal("Clean diff with one dead no-op assertion.", step.VerdictSummary);
         Assert.Equal("aspect-code-quality.md", step.EvidenceRef);
     }

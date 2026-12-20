@@ -40,7 +40,8 @@ public sealed record AcceptanceRailOperatorFacts(
     bool InfrastructureReplayDue,
     bool DeliveryChainOwns = false,
     int AutonomyLevel = AutomaticAcceptancePolicy.DefaultAutonomyLevel,
-    GuardedAcceptanceFacts? GuardedAcceptance = null);
+    GuardedAcceptanceFacts? GuardedAcceptance = null,
+    bool ReviewPathsShortened = false);
 
 /// <summary>Current delivery and owner-policy evidence for a guarded Accept decision.</summary>
 public sealed record GuardedAcceptanceFacts(bool Enabled, bool CodingDelivery, bool CurrentPass,
@@ -66,6 +67,7 @@ public sealed record AcceptanceRailVerdict(AcceptanceRailVerdictAction Action, s
 
 public static class AcceptanceRailReasons
 {
+    public const string ReviewPathsShortened = "Review workspace paths were shortened. Human acceptance is required.";
     public const string GuardedIntegrated = "guarded-integrated-pass";
     public const string GuardedHoldPrefix = "guarded-acceptance: ";
     public const string DeliveryChainOwned = "delivery-chain-owned";
@@ -98,6 +100,8 @@ public static class AcceptanceRailDecisionPolicy
             return Ignore(AcceptanceRailReasons.DeliveryChainOwned);
         if (facts.State is not (TaskStates.HumanReview or TaskStates.Escalated))
             return Ignore(AcceptanceRailReasons.OutsideRailLanes);
+        if (facts.State == TaskStates.HumanReview && facts.ReviewPathsShortened)
+            return Ignore(AcceptanceRailReasons.ReviewPathsShortened);
         if (facts.ExplicitlyHeld)
             return Ignore(AcceptanceRailReasons.OperatorHold);
         if (!facts.IntegrationRequired)

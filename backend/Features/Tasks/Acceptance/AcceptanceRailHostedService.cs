@@ -305,6 +305,7 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
             deliveryChainOwns: deliveryChainOwns,
             autonomyLevel: autonomyLevel) with
         {
+            ReviewPathsShortened = RemoteReviewSettlementPolicy.CurrentReviewPathsShortened(job, _attemptAuthority),
             GuardedAcceptance = _configuration.GetValue("DeliveryChain:Guarded", true)
                 && job.State == TaskStates.HumanReview && IntegrationStatuses.IsMerged(status?.Status)
                 ? ReadGuardedAcceptance(job, ct) : null,
@@ -330,6 +331,13 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
         RailTally tally, string generation, AcceptanceRailOperatorFacts facts, CancellationToken ct)
     {
         var used = recoveryBudget.Used;
+        if (decision.Reason == AcceptanceRailReasons.ReviewPathsShortened)
+        {
+            tally.Held++;
+            _logger.LogInformation("acceptance-rail-held project={Project} job={JobId} reason={Reason}",
+                job.ProjectName, job.Id, decision.Reason);
+            return;
+        }
         if (decision.Reason.StartsWith(AcceptanceRailReasons.GuardedHoldPrefix, StringComparison.Ordinal))
         {
             tally.Held++;
@@ -524,7 +532,8 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
         var docsOnly = changeSize is not null
             && string.Equals(changeSize.ResultSha, review?.TestedResultSha, StringComparison.OrdinalIgnoreCase)
             ? changeSize.DocsOnly : null;
-        var deliveryPaths = settlement?.Report.Workspace.DeliveryChangedPaths;
+        var deliveryPaths = settlement?.Report.Workspace.PathsShortened == true
+            ? null : settlement?.Report.Workspace.DeliveryChangedPaths;
         var codingDelivery = current.Mode == TaskModes.Coding
             && !TaskKinds.IsDecision(current.Kind)
             && (docsOnly == false || docsOnly is null && deliveryPaths is { Count: > 0 }
@@ -573,6 +582,9 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
                     new WatchPathEntry { Name = current.ProjectName, Path = current.WatchPath }, current.State, bypassMemo: true);
             if (current is null || AcceptanceReadinessService.GenerationFence(current, _attemptAuthority) != generation)
                 return "The delivery changed.";
+
+            if (RemoteReviewSettlementPolicy.CurrentReviewPathsShortened(current, _attemptAuthority))
+                return AcceptanceRailReasons.ReviewPathsShortened;
 
             GuardedAcceptanceFacts? evidence = null;
             if (guarded is not null)
