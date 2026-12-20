@@ -261,7 +261,12 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
         // AGT-5008 adds proposal approval for the same three contexts on Start.
         // Draft Dossier deletion also goes through Start before the managed write.
         // Recipient previews use the same Chat admission as a streamed turn.
-        Assert.Equal(198, routes.Count);
+        // CH-6 adds twelve queued-chat mutations on Chat across three contexts.
+        // AGT-5170 adds benchmark provisioning on Start.
+        Assert.Equal(211, routes.Count);
+        Assert.Contains(routes, route => route.RoutePattern.RawText == "/api/bench/runs/"
+            && route.Metadata.GetMetadata<IHttpMethodMetadata>()!.HttpMethods.Contains("POST")
+            && route.Metadata.GetMetadata<ExecutionRouteMetadata>()?.Path == ExecutionAdmissionPath.Start);
         foreach (var (method, admissionPath) in new[]
         {
             ("GET", ExecutionAdmissionPath.Preview),
@@ -410,10 +415,10 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             new Dictionary<ExecutionAdmissionPath, int>
             {
                 [ExecutionAdmissionPath.Claim] = 15,
-                [ExecutionAdmissionPath.Start] = 49,
+                [ExecutionAdmissionPath.Start] = 50,
                 [ExecutionAdmissionPath.Continue] = 44,
                 [ExecutionAdmissionPath.Review] = 11,
-                [ExecutionAdmissionPath.Chat] = 18,
+                [ExecutionAdmissionPath.Chat] = 30,
                 [ExecutionAdmissionPath.Preview] = 34,
                 [ExecutionAdmissionPath.PostStep] = 27,
             },

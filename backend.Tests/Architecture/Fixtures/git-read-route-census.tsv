@@ -56,6 +56,8 @@
 /api/auth/users	free	-	-	-
 /api/auth/users/{id}/sessions	free	-	-	-
 /api/auto-review/status	free	-	-	-
+/api/bench/runs/	free	-	-	-
+/api/bench/runs/{id:guid}	free	-	-	-
 /api/bus/{project}/messages	free	-	-	-
 /api/bus/{project}/messages/{id}	free	-	-	-
 /api/bus/{project}/recent	free	-	-	-
@@ -668,6 +670,8 @@
 /api/workspaces/{workspaceId}/quota	free	-	-	-
 /api/workspaces/{workspaceId}/quota/admission	free	-	-	-
 /api/workspaces/{workspaceId}/quota/audit	free	-	-	-
+/api/workspaces/{workspaceId}/skills/	free	-	-	-
+/api/workspaces/{workspaceId}/skills/{skillNamespace}/{skillName}	free	-	-	-
 /git/{workspace}/{project}.git/info/refs	free	-	-	-
 /healthz	free	-	-	-
 /healthz/container	free	-	-	-

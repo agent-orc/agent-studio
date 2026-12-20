@@ -36,3 +36,4 @@ backend/Policies/team-members/*.team-member.json	EmbeddedResource	backend/Featur
 backend/Policies/team-members/*.team-member.json	EmbeddedResource	backend/Features/TeamMembers/TeamMemberCatalogue.cs:LoadEmbedded	new StreamReader
 .agent-studio/review-base.json	Checkout	cli-hosting/RuntimeAssets/RuntimeAssetProbe.cs:CheckReview	File.ReadAllText
 .agent-studio/project.yml	Checkout	cli-hosting/RuntimeAssets/RuntimeAssetProbe.cs:ReadProjectIssues	File.ReadAllText
+kit/<version>/SHA256SUMS	GitBlob	backend/Features/Benchmarks/BenchKitReader.cs:ReadAsync	ReadFileDigestsAtRevision

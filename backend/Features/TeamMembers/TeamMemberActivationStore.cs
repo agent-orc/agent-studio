@@ -125,6 +125,9 @@ public sealed record TeamMemberActivationV1(
     public SteeringBinding? Steering { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TeamMemberHiring? Hiring { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AgentStudio.Benchmarks.BenchMemberSettings? BenchmarkSettings { get; init; }
+
     public IReadOnlyList<string> PreviousHandles { get; init; } = [];
 
     internal bool OwnsRecord(string teamMemberId, string? instanceId)

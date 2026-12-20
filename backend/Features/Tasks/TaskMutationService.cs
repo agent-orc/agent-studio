@@ -1823,7 +1823,7 @@ public partial class TaskMutationService
     /// refused, unparking never is.
     /// </summary>
     internal OperatorParkOutcome SetOperatorPark(string jobId, string? watchPath, string? reason, string actor,
-        Func<TaskInfo, string?> liveRun)
+        Func<TaskInfo, string?> liveRun, bool readyOnly = false)
     {
         var found = _scanner.FindJob(jobId, watchPath);
         if (found is null) return new(OperatorParkStatus.NotFound);
@@ -1835,6 +1835,8 @@ public partial class TaskMutationService
                 return new(OperatorParkStatus.Busy, Message: $"Run admission of this card is in progress ({admittedBy}). Retry the park.");
             var info = _scanner.FindJob(jobId, watchPath);
             if (info is null) return new(OperatorParkStatus.NotFound);
+            if (readyOnly && (info.State != TaskStates.Ready || info.OperatorPark?.Reason == reason))
+                return new(OperatorParkStatus.Unchanged, info);
             if (reason is null)
             {
                 if (info.OperatorPark is null) return new(OperatorParkStatus.Unchanged, info);
