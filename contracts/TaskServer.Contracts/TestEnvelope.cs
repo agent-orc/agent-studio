@@ -303,10 +303,22 @@ public sealed class TestCommandEnvelope : IDisposable
             using var process = System.Diagnostics.Process.Start(info)!;
             var stdout = process.StandardOutput.ReadToEndAsync(timeout.Token);
             var stderr = process.StandardError.ReadToEndAsync(timeout.Token);
-            try { await process.WaitForExitAsync(timeout.Token); }
-            catch (OperationCanceledException) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync(CancellationToken.None); throw; }
-            var version = (await stdout).Trim();
-            await stderr;
+            string version;
+            try
+            {
+                await process.WaitForExitAsync(timeout.Token);
+                version = (await stdout.WaitAsync(timeout.Token)).Trim();
+                await stderr.WaitAsync(timeout.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) { }
+                using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                try { await process.WaitForExitAsync(cleanup.Token); }
+                catch (OperationCanceledException) when (cleanup.IsCancellationRequested) { }
+                throw;
+            }
             if (process.ExitCode == 0 && version.Length is > 0 and <= 64) _sdkVersion = version;
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException

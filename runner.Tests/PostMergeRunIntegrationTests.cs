@@ -250,7 +250,7 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
         var options = new PostMergeRunOptions("demo", checkout, "http://test/", "develop", "origin", "unused",
             "window", 1, TimeSpan.Zero, 8, [], false);
         var output = new StringWriter();
-        var exit = await new PostMergeRunCommand(options, output, new FixedClock(), http, () => new(0.4, 6))
+        var exit = await new PostMergeRunCommand(options, output, new FixedClock(), http, () => new(0.4, 4))
             .ExecuteAsync(CancellationToken.None);
         Assert.True(exit == (recovers ? 0 : 1), output.ToString());
         // RT-6 repeats a persistent failure once in the reference envelope before
@@ -261,7 +261,7 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
         Assert.Equal(recovers ? "green" : "red", terminal.Status);
         Assert.Equal(recovers ? 1 : 0, terminal.FlakyCount);
         Assert.Equal(0.4, terminal.StartLoadPerCore);
-        Assert.Equal(6, terminal.StartOccupiedSlots);
+        Assert.Equal(4, terminal.StartOccupiedSlots);
         if (!recovers)
         {
             Assert.NotNull(terminal.Failure);

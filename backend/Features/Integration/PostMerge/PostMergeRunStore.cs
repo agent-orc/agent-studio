@@ -113,7 +113,8 @@ public sealed class PostMergeRunStore
         {
             var state = ReadLocked(projectId);
             if (state.PendingWindow?.ObservedAtUtc > observation.ObservedAtUtc
-                || state.ActiveRun?.TipSha == observation.TipSha) return;
+                || observation.OwnerRunId is { } owner && state.Runs.Any(run => run.Id == owner)
+                || state.ActiveRun is { } active && active.TipSha == observation.TipSha && active.Id != observation.OwnerRunId) return;
             var verification = new PostMergeVerification(observation.TipSha, "window")
                 .IncludeNightly(state.NightlyRequiredTipSha);
             WriteLocked(projectId, state with { PendingWindow = observation,
@@ -347,6 +348,10 @@ public sealed class PostMergeRunStore
                         && new PostMergeVerification(requiredTip, "nightly").IsMeasuredBy(run)
                             ? null : state.NightlyRequiredTipSha,
                     ActiveRun = null,
+                    PendingWindow = state.PendingWindow is { } pending && pending.OwnerRunId == run.Id
+                        ? pending.TipSha == run.TipSha && status is "green" or "red" ? null
+                            : pending with { AdmissionReason = run.Reason, OwnerRunId = null }
+                        : state.PendingWindow,
                     // AGT-4760: the first measurement started after a fresh-run request answers it.
                     FreshRun = state.FreshRun is { } fresh && run.StartedAtUtc >= fresh.RequestedAtUtc
                         ? null : state.FreshRun,

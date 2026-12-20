@@ -4264,7 +4264,7 @@ and reuses the existing Runner credential. Window observations are durable
 facts in `PostMergeRunStore`, independent of green/red receipts, and flow to
 `/api/develop-states` and the project Operations alert. Nightly routine checks
 are retried between 02:15 and 06:15 UTC and deduplicated by terminal receipts
-for the UTC day. Review and post-merge project commands use the shared RT-6 test envelope in
+for the UTC day. [Bounded coding execution and checkout progress](../contracts/post-merge-api.md#bounded-coding-execution) apply to the scheduled post-merge path. Review and post-merge project commands use the shared RT-6 test envelope in
 TaskServer.Contracts, also used by the build-test gate. Each command has a fresh
 Linux worker leaf with one token of CPU (3 cores by default), and the same
 `DOTNET_PROCESSOR_COUNT`. Configure `TEST_ENVELOPE_CORES` consistently on the

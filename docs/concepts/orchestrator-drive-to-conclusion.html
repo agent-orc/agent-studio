@@ -404,6 +404,13 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-5193-post-merge-checkout">
+          <td>2026-12-20</td>
+          <td><code>AGT-5193</code><br><span class="small">post-merge-checkout-held</span></td>
+          <td>PROJ-002 post-merge measurements stopped while the coding daemon retained the checkout claim.</td>
+          <td>Cancellation alone could leave a non-cooperative awaited operation or observation join pending. The exact live step was not logged.</td>
+          <td>Bound external waits, report checkout progress, settle timeouts as inconclusive or pending admission reasons, and release the grant.</td>
+        </tr>
         <tr id="case-agt-5186-workflow-push-refusal">
           <td>2026-12-19</td>
           <td><code>AGT-5186</code><br><span class="small">workflow-push-refusal</span></td>
