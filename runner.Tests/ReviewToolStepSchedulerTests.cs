@@ -74,12 +74,54 @@ public sealed class ReviewToolStepSchedulerTests
         var tests = lanes.TryAcquire(startable: 1)!;
         Assert.Equal(2, tests.Cores);
 
+        var three = Lanes(parallelism: 3, cores: 3);
+        var first = three.TryAcquire(startable: 3)!;
+        var second = three.TryAcquire(startable: 2)!;
+        Assert.Equal(2, first.Cores);
+        Assert.Equal(1, second.Cores);
+        Assert.Null(three.TryAcquire(startable: 1));
+        three.Release(second);
+        var third = three.TryAcquire(startable: 1)!;
+        Assert.Equal(1, third.Cores);
+        three.Release(third);
+        three.Release(first);
+        Assert.Equal(3, three.FreeCores);
+
         // A build alone gets the whole envelope instead of the frozen cap of 2.
         var alone = Lanes(parallelism: 1, cores: 3);
         var only = alone.TryAcquire(startable: 1)!;
         Assert.Equal(3, only.Cores);
         Assert.Equal(ReviewToolStepLanes.AttemptPortCount, only.PortCount);
         Assert.Equal("/tmp/rv-test/c0", only.TempPath);
+    }
+
+    [Fact]
+    public async Task Three_independent_steps_share_three_cores_and_all_complete()
+    {
+        var lanes = Lanes(parallelism: 3, cores: 3);
+        var gate = new object();
+        var heldCores = 0;
+        var shares = new int[3];
+
+        await ReviewToolStepScheduler.RunAsync([0, 1, 2], [[], [], []], lanes,
+            async (unit, lane, _) =>
+            {
+                lock (gate)
+                {
+                    shares[unit] = lane.Cores;
+                    heldCores += lane.Cores;
+                    Assert.InRange(heldCores, 1, 3);
+                }
+                await Task.Yield();
+                lock (gate) heldCores -= lane.Cores;
+            }, CancellationToken.None);
+
+        Assert.Equal(2, shares[0]);
+        Assert.Equal(1, shares[1]);
+        Assert.InRange(shares[2], 1, 3);
+        Assert.Equal(0, heldCores);
+        Assert.Equal(3, lanes.FreeCores);
+        Assert.Equal(3, lanes.FreeLanes);
     }
 
     [Fact]

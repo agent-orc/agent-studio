@@ -1770,7 +1770,12 @@ time inside the attempt's slot.
   attempt temp root (`c`, `c1`, `c2`, ...), its own part of the attempt's
   eight leased ports (`AGENT_REVIEW_PORT_BASE`, `AGENT_REVIEW_PORT_COUNT`), and
   a share of the envelope's cores that never adds up to more than the
-  envelope. The share sets the step's cgroup `cpu.max`,
+  envelope. The first step starting with the full envelope receives at least two
+  cores when available, and more after reserving one for each other ready
+  step that can take a lane. With three cores and three ready steps, the first
+  two take two and one cores respectively, and the third waits for a release.
+  Each share stays fixed until its step finishes. The share sets the step's
+  cgroup `cpu.max`,
   `DOTNET_PROCESSOR_COUNT` and the `-maxcpucount` of its MSBuild commands, so a
   build alone uses the whole envelope instead of the frozen cap of 2. The plan,
   its digest and the evidence keep the frozen arguments.
