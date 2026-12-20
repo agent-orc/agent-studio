@@ -29,7 +29,7 @@ namespace AgentRunner;
 /// stricter, attempt-scoped fence for a fenced review plan (it disables the
 /// host-shared Roslyn server and redirects MSBuild's debug output); this one
 /// is the host-hygiene floor both roles carry. Detached coding workers also
-/// disable shared Roslyn compilation at their process boundary (AGT-4745).
+/// use an attempt-owned Roslyn compiler ID on Linux (AGT-5219).
 /// </para>
 /// </summary>
 internal static class WorkerBuildServerHygiene

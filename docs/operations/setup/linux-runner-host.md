@@ -1958,9 +1958,10 @@ a leftover would have to get past them:
    review worker is launched with `MSBUILDDISABLENODEREUSE=1` and
    `DOTNET_CLI_USE_MSBUILD_SERVER=0`, which every build the agent starts
    inherits. This is the only place the runner can fence it: the agent writes
-   its own `dotnet` command lines. Coding workers also set
-   `UseSharedCompilation=false` (AGT-4745), so compiler processes run in the
-   build's own cgroup. They use a private temp directory and run
+   its own `dotnet` command lines. Coding workers on Linux also receive a random attempt-owned
+   `SharedCompilationId` (AGT-5219) and enable shared compilation, so the
+   compiler remains in the worker's own cgroup. Before writing the result
+   they reap that exact compiler by ID and user. They use a private temp directory and run
    `dotnet build-server shutdown --msbuild --razor` before writing their result.
    See [coding worker temp and compiler accounting](../temp-and-cache-hygiene.md#2a-coding-workers-private-temp-and-compiler-cpu-accounting-agt-4745).
    Review workers keep their existing shutdown and plan isolation (see

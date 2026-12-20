@@ -198,7 +198,7 @@ public static partial class ReviewToolStepDependencies
         for[ ]project[ ]in (?: [ \t]+ | [ \t]* \\ \r?\n [ \t]* )+
         [\w./-]+\.csproj (?: (?: [ \t]+ | [ \t]* \\ \r?\n [ \t]* )+ [\w./-]+\.csproj )*
         ;[ ]do\r?\n
-        [ \t]* dotnet[ ]build[ ]"\$project"[ ]--configuration[ ]Release[ ]--no-restore[ ]-p:UseSharedCompilation=false\r?\n
+        [ \t]* dotnet[ ]build[ ]"\$project"[ ]--configuration[ ]Release[ ]--no-restore(?:[ ]-p:UseSharedCompilation=false)?\r?\n
         done\s*\z
         """, RegexOptions.IgnorePatternWhitespace | RegexOptions.NonBacktracking)]
     private static partial Regex ReleaseBuildScript();

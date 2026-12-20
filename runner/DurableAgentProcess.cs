@@ -38,7 +38,8 @@ internal sealed record DetachedJobSpec(
     string? StatusGuardDirectory = null,
     CodexCaptureRegistration? ModelCallCapture = null,
     FederatedProviderLaunch? ProviderFederation = null,
-    bool RequireSessionResume = false);
+    bool RequireSessionResume = false,
+    string? CompilationId = null);
 
 internal sealed record DetachedMechanicalResume(string Prompt, int TimeoutSeconds);
 
@@ -161,6 +162,7 @@ internal sealed class DurableAgentProcess
             ModelCallCapture = modelCallCapture,
             ProviderFederation = providerFederation,
             RequireSessionResume = requireSessionResume,
+            CompilationId = OperatingSystem.IsLinux() ? Guid.NewGuid().ToString("N") : null,
         };
         File.WriteAllText(specPath, JsonSerializer.Serialize(spec, Json));
         // DP-S3: shadow evidence only; the detached worker keeps the process executor.
@@ -190,7 +192,7 @@ internal sealed class DurableAgentProcess
         };
         foreach (var argument in launch.Arguments) start.ArgumentList.Add(argument);
         ApplyWorkerEnvironment(start.Environment, spec.CliType, WorkerAttemptTemp.Ensure(workerDirectory),
-            federated: spec.ProviderFederation is not null);
+            federated: spec.ProviderFederation is not null, compilationId: spec.CompilationId);
         if (physicalGrant is not null) cgroup!.VerifyEffective(physicalGrant);
         using var process = Process.Start(start)
             ?? throw new InvalidOperationException("Failed to start the detached runner worker.");
@@ -219,15 +221,15 @@ internal sealed class DurableAgentProcess
     /// <c>dotnet</c> command lines.</para>
     ///
     /// <para>AGT-4745: Roslyn's default pipe is shared even with a distinct
-    /// <c>TMPDIR</c>. Disable shared compilation so compiler CPU stays in this
+    /// <c>TMPDIR</c>. Use an attempt-owned ID so compiler CPU stays in this
     /// worker's cgroup. Use <paramref name="tempPath"/> for other scratch files.</para>
     /// </summary>
     internal static void ApplyWorkerEnvironment(
         IDictionary<string, string?> environment,
         string? cliType,
-        string? tempPath = null, bool federated = false)
+        string? tempPath = null, bool federated = false, string? compilationId = null)
     {
-        WorkerEdgeCredentialBoundary.ApplyCodingEnvironment(environment, cliType, unattendedCoding: true, federated);
+        WorkerEdgeCredentialBoundary.ApplyCodingEnvironment(environment, cliType, unattendedCoding: true, federated, compilationId);
         if (tempPath is not null) environment["TMPDIR"] = tempPath;
     }
 
@@ -497,11 +499,20 @@ internal sealed class DurableAgentProcess
     /// place.</para>
     /// </summary>
     public void Kill(Action<string>? log = null)
-        => ProcessSignalGuard.TryKillTree(
+    {
+        ProcessSignalGuard.TryKillTree(
             ProcessId,
             $"worker-kill worker={Path.GetFileName(_directory)}",
             ProcessStartedAtUtc,
             log);
+        StopCompiler(TryReadSpec(_directory), log);
+    }
+
+    internal static void StopCompiler(DetachedJobSpec? spec, Action<string>? log = null)
+    {
+        if (spec?.CompilationId is { } id)
+            CommandCompilerServer.Stop(id, log);
+    }
 
     public static async Task<int> RunWorkerAsync(string specPath, bool shutdownBuildServers = false)
     {
@@ -560,6 +571,7 @@ internal sealed class DurableAgentProcess
         // AGT-2868: before the result file appears, because the result file is
         // what makes the daemon tear this worker's cgroup down. Doing it after
         // would race the teardown and be counted as a leftover it killed.
+        StopCompiler(spec, message => Append("system", message));
         if (shutdownBuildServers)
         {
             WorkerBuildServerHygiene.ShutdownBuildServers(

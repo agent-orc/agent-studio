@@ -1,4 +1,5 @@
 using AgentStudio.CliHosting;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner;
 
@@ -39,7 +40,7 @@ internal static class WorkerEdgeCredentialBoundary
     /// provider auth input. This narrows environment exposure, not shared-UID file access.
     /// </summary>
     internal static void ApplyCodingEnvironment(
-        IDictionary<string, string?> environment, string? cliType, bool unattendedCoding, bool federated = false)
+        IDictionary<string, string?> environment, string? cliType, bool unattendedCoding, bool federated = false, string? compilationId = null)
     {
         var auth = federated ? null : ProviderAuthEnvironment.SelectForWorker(environment, cliType);
         foreach (var key in environment.Keys.ToArray())
@@ -47,7 +48,11 @@ internal static class WorkerEdgeCredentialBoundary
         if (auth is { } selected) environment[selected.Key] = selected.Value;
         WorkerBuildServerHygiene.ApplyTo(environment);
         if (unattendedCoding)
-            environment[ReviewBuildServerIsolation.DisableSharedCompilation] = "false";
+        {
+            var owned = OperatingSystem.IsLinux() && Guid.TryParseExact(compilationId, "N", out _);
+            environment[TestEnvelope.SharedCompilation] = owned ? "true" : "false";
+            if (owned) environment[TestEnvelope.CompilationId] = compilationId;
+        }
     }
 
     private static readonly string[] ExactNames =
