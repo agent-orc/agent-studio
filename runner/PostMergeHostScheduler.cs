@@ -36,6 +36,7 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
     internal Func<string?>? MemoryRefusal { get; init; }
     internal Func<string, CancellationToken, Task<(int ExitCode, bool TimedOut, string Output)>>? CommandExecutor { get; init; }
     private string? _waitingProject;
+    private readonly object _capacityGate = new();
     private readonly Dictionary<string, string> _refusals = [];
     private readonly object _refusalGate = new();
     private static readonly TimeSpan PollInterval = TimeSpan.FromMinutes(1);
@@ -197,6 +198,15 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
             return ProjectOutcome.None;
         }
         var needsCapacity = false;
+        void ReleaseCapacityReservation()
+        {
+            lock (_capacityGate)
+            {
+                if (_waitingProject != project.ProjectId) return;
+                _waitingProject = null;
+                CodingCapacityReserved?.Invoke(false);
+            }
+        }
         PostMergeRunCommand Command(string mode, TextWriter writer)
             => new(new PostMergeRunOptions(project.Project, checkout, http.BaseAddress!.ToString(),
                 project.Branch, "origin", "", mode, PostMergeRunPlan.DefaultMaxMerges,
@@ -210,10 +220,14 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
                 OnWindowNeedsCodingCapacity = () =>
                 {
                     needsCapacity = true;
-                    Interlocked.CompareExchange(ref _waitingProject, project.ProjectId, null);
-                    CodingCapacityReserved?.Invoke(true);
+                    lock (_capacityGate)
+                    {
+                        _waitingProject ??= project.ProjectId;
+                        CodingCapacityReserved?.Invoke(true);
+                    }
                     requestWindowCapacity?.Invoke();
                 },
+                OnCodingCapacityAcquired = ReleaseCapacityReservation,
             };
 
         var worker = Command(mode, output);
@@ -257,11 +271,7 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
                 if (recoveryOnly && (journal is null || grant.PlacementOnly)) return ProjectOutcome.None;
             }
             await ExecuteAsync(lifetime.Token);
-            if (!needsCapacity && _waitingProject == project.ProjectId)
-            {
-                _waitingProject = null;
-                CodingCapacityReserved?.Invoke(false);
-            }
+            if (!needsCapacity) ReleaseCapacityReservation();
             if (yieldToWindow?.IsCancellationRequested == true) return ProjectOutcome.YieldedToWindow;
             if (nightly || placementOnly) return ProjectOutcome.None;
             if (journal?.Started.Kind == "nightly") return ProjectOutcome.NightlyCandidate;

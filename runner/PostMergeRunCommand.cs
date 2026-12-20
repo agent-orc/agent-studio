@@ -112,6 +112,7 @@ public sealed class PostMergeRunCommand
     }
 
     internal Action? OnWindowNeedsCodingCapacity { get; init; }
+    internal Action? OnCodingCapacityAcquired { get; init; }
     internal PostMergeRunProgress? Progress { get; init; }
     internal Func<string?>? MemoryRefusal { get; init; }
     internal string? ObservedTip { get; init; }
@@ -450,6 +451,7 @@ public sealed class PostMergeRunCommand
 
     internal async Task<int> ExecuteOwnedAsync(CancellationToken ct)
     {
+        OnCodingCapacityAcquired?.Invoke();
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var renewal = RenewLoopAsync(lifetime);
         try { return await ExecutePlanAsync(lifetime.Token); }

@@ -328,15 +328,38 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
         var clock = new FakeTimeProvider(Now.AddHours(7));
         var occupied = 1;
         var reserved = false;
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var scheduler = new PostMergeHostScheduler(() => Client(host), _root, () => 1, [], clock,
-            () => new(0.1, occupied), _ => { }) { CodingCapacityReserved = value => reserved = value };
+            () => new(0.1, occupied), _ => { })
+        {
+            CodingCapacityReserved = value => reserved = value,
+            CommandExecutor = async (_, ct) =>
+            {
+                entered.TrySetResult();
+                await release.Task.WaitAsync(ct);
+                return (0, false, "");
+            },
+        };
         await scheduler.TickAsync(default);
         Assert.True(reserved);
         Assert.Empty(host.Runs);
         Assert.Contains("Waiting 00.07:01:00", host.Observations[target.ProjectId].AdmissionReason);
         Assert.Contains("coding slots 1/1", host.Observations[target.ProjectId].AdmissionReason);
         occupied = 0;
-        await scheduler.TickAsync(default);
+        var tick = scheduler.TickAsync(default);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            Assert.Contains(host.Runs, receipt => receipt.Status == "running");
+            Assert.False(tick.IsCompleted);
+            Assert.False(reserved);
+        }
+        finally
+        {
+            release.TrySetResult();
+            await tick;
+        }
         Assert.Contains(host.Runs, receipt => receipt.Status == "green");
         Assert.False(reserved);
     }
