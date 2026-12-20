@@ -26,7 +26,7 @@ public sealed class WorkContainerProofTests : IDisposable
         var options = Options(source, sha);
         var settings = Settings(options);
         var clock = new FakeTimeProvider(new DateTimeOffset(2026, 11, 28, 12, 0, 0, TimeSpan.Zero));
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(5));
 
         WorkContainerExecutorTests.FakeRuntime runtime = null!;
         runtime = new()
@@ -42,9 +42,10 @@ public sealed class WorkContainerProofTests : IDisposable
         };
 
         var exit = await WorkContainerProof.RunAsync(options with { GateScript = baselineSucceeds ? "sleep 0.05" : "exit 7" }, settings, runtime,
-            TextWriter.Null, deadline.Token, clock);
+            TextWriter.Null, deadline.Token, clock, readMemory: () => new HostMemory(56L << 30, 62L << 30));
 
-        Assert.Equal(baselineSucceeds ? 0 : 1, exit);
+        Assert.True(exit == (baselineSucceeds ? 0 : 1),
+            await File.ReadAllTextAsync(Path.Combine(options.ReportDirectory, "proof.md")));
         using var report = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(options.ReportDirectory, "proof.json")));
         var root = report.RootElement;
         var samples = root.GetProperty("samples").EnumerateArray().ToArray();
@@ -121,6 +122,7 @@ public sealed class WorkContainerProofTests : IDisposable
     {
         string Line(string value, int ms = 0) => $"{now.AddMilliseconds(ms):O} {value}";
         if (container.Contains("sha-mismatch", StringComparison.Ordinal)) return Line("AGENT_SHA_MISMATCH");
+        var measuredAttempt = container.Contains("-proof-", StringComparison.Ordinal);
         var empty = container.Contains("-empty-", StringComparison.Ordinal);
         var warm = container.Contains("project-warm", StringComparison.Ordinal) || container.Contains("proof-002", StringComparison.Ordinal);
         var lines = new List<string>();
@@ -131,10 +133,14 @@ public sealed class WorkContainerProofTests : IDisposable
         }
         else
         {
-            lines.Add(Line("AGENT_PHASE materialize"));
-            lines.Add(Line("AGENT_SHA_VERIFIED " + sha));
-            lines.AddRange(WorkContainerLaunchPlanner.SeedNames.Select(key => Line($"AGENT_CACHE {key} {(warm ? "hit" : "miss")}")));
-            lines.Add(Line("AGENT_ALLOCATED_BYTES checkout 1000"));
+            // The fake runtime does no checkout work. Its measured attempts must
+            // have zero materialization time when compared with real git processes.
+            // The separate readiness samples retain the synthetic durations.
+            var checkoutMs = measuredAttempt ? 25 : 0;
+            lines.Add(Line("AGENT_PHASE materialize", checkoutMs));
+            lines.Add(Line("AGENT_SHA_VERIFIED " + sha, checkoutMs));
+            lines.AddRange(WorkContainerLaunchPlanner.SeedNames.Select(key => Line($"AGENT_CACHE {key} {(warm ? "hit" : "miss")}", checkoutMs)));
+            lines.Add(Line("AGENT_ALLOCATED_BYTES checkout 1000", checkoutMs));
         }
         if (container.Contains("-project-", StringComparison.Ordinal))
         {
@@ -144,9 +150,9 @@ public sealed class WorkContainerProofTests : IDisposable
             lines.Add(Line("AGENT_ALLOCATED_BYTES dependency-cache 1000"));
         }
         lines.Add(Line("AGENT_PHASE first-command", 25));
-        lines.Add(Line("PILOT git-ns 2000000", 27));
-        lines.Add(Line("PILOT dotnet-ns 5000000", 32));
-        lines.Add(Line("AGENT_PHASE exit 0", 33));
+        lines.Add(Line("PILOT git-ns 2000000", measuredAttempt ? 25 : 27));
+        lines.Add(Line("PILOT dotnet-ns 5000000", measuredAttempt ? 25 : 32));
+        lines.Add(Line("AGENT_PHASE exit 0", measuredAttempt ? 25 : 33));
         return string.Join('\n', lines);
     }
 

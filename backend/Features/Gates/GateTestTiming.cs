@@ -47,6 +47,11 @@ internal sealed class GateTestTiming
     private readonly List<GateSlowTest> _slowest = [];
     private readonly Dictionary<string, double> _classDurations = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _failureMessages = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _failureDetails = new(StringComparer.Ordinal);
+    internal IReadOnlyDictionary<string, string> FailureDetails
+    {
+        get { lock (_sync) return new Dictionary<string, string>(_failureDetails, StringComparer.Ordinal); }
+    }
     private readonly SortedSet<string> _failedTests = new(StringComparer.Ordinal);
     private readonly SortedSet<string> _classes = new(StringComparer.Ordinal);
     private GateTestCounts? _counts;
@@ -165,8 +170,18 @@ internal sealed class GateTestTiming
                     if (failed)
                     {
                         _failedTests.Add(name);
-                        var message = result.Descendants().FirstOrDefault(element => element.Name.LocalName == "Message")?.Value;
+                        var error = result.Descendants().FirstOrDefault(element => element.Name.LocalName == "ErrorInfo");
+                        var message = error?.Elements().FirstOrDefault(element => element.Name.LocalName == "Message")?.Value
+                            ?? result.Descendants().FirstOrDefault(element => element.Name.LocalName == "Message")?.Value;
+                        var stack = error?.Elements().FirstOrDefault(element => element.Name.LocalName == "StackTrace")?.Value;
                         if (!string.IsNullOrWhiteSpace(message)) _failureMessages.TryAdd(name, message.Split('\n')[0].Trim());
+                        if (!string.IsNullOrWhiteSpace(message) || !string.IsNullOrWhiteSpace(stack))
+                        {
+                            var detail = LimitDiagnostic(message?.Trim() ?? "", 2048);
+                            if (!string.IsNullOrWhiteSpace(stack))
+                                detail += "\nStack trace:\n" + LimitDiagnostic(string.Join('\n', stack.Trim().Split('\n').Take(5)), 2048);
+                            _failureDetails.TryAdd(name, detail);
+                        }
                     }
                     counts = counts.Add(failed ? new(1, 0, 1, 0)
                         : string.Equals(outcome, "Passed", StringComparison.OrdinalIgnoreCase) ? new(1, 1, 0, 0)
@@ -189,6 +204,9 @@ internal sealed class GateTestTiming
             SilentCatch.Note(ex, "GateTestTiming: incomplete test report; console timings retained");
         }
     }
+
+    private static string LimitDiagnostic(string text, int limit)
+        => text.Length <= limit ? text : text[..limit] + " [truncated]";
 
     private void Add(GateSlowTest test)
     {

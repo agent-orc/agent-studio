@@ -65,6 +65,15 @@ public sealed class BenchRunStore(IConfiguration configuration, IAtomicJsonFileW
         return new(width, path);
     }
 
+    /// <summary>The absolute file of a screenshot path inside the run directory, or null when it is absent or outside.</summary>
+    internal string? ScreenshotFile(Guid id, string path)
+    {
+        if (_root is null) return null;
+        var directory = Path.GetFullPath(RunDirectory(id)) + Path.DirectorySeparatorChar;
+        var file = Path.GetFullPath(Path.Combine(directory, path));
+        return file.StartsWith(directory, StringComparison.Ordinal) && File.Exists(file) ? file : null;
+    }
+
     private static BenchRun ReadFile(string path) =>
         JsonSerializer.Deserialize<BenchRun>(File.ReadAllText(path), Json)
         ?? throw new InvalidDataException("A benchmark run record is unreadable.");

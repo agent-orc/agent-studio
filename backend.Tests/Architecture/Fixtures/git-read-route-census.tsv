@@ -58,6 +58,7 @@
 /api/auto-review/status	free	-	-	-
 /api/bench/runs/	free	-	-	-
 /api/bench/runs/{id:guid}	free	-	-	-
+/api/bench/runs/{id:guid}/screenshots/{phase}/{file}	free	-	-	-
 /api/bus/{project}/messages	free	-	-	-
 /api/bus/{project}/messages/{id}	free	-	-	-
 /api/bus/{project}/recent	free	-	-	-

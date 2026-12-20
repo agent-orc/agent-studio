@@ -119,6 +119,11 @@ public sealed class GateShardRunnerTests : IDisposable
             shard => Assert.Equal(GateShardOutcomes.NotRun, shard.Outcome));
         Assert.Contains($"#   failed tests: {FlakyTest}", result.Output);
         Assert.Contains("the shard's original red is the verdict", result.Output);
+        IntegrationGateReceipts.Record(_root, "gate", result);
+        var log = File.ReadAllText(Assert.Single(Directory.GetFiles(Path.Combine(_root, "post-steps"), "gate-*.log")));
+        Assert.Contains("expected value from TRX", log);
+        Assert.Contains("at Product.Tests.FlakyTests.Sometimes", log);
+        Assert.DoesNotContain("sixth stack line", log);
     }
 
     [SkippableFact]
@@ -443,7 +448,11 @@ public sealed class GateShardRunnerTests : IDisposable
               else
                 echo "  Passed Product.Tests.$c.$name [5 ms]"
               fi
-              results="$results<UnitTestResult testId=\"id-$c\" testName=\"Product.Tests.$c.$name\" duration=\"00:00:00.0500000\" outcome=\"$outcome\" />"
+              error=""
+              if [ "$outcome" = Failed ]; then
+                error="<Output><ErrorInfo><Message>expected value from TRX</Message><StackTrace>at Product.Tests.FlakyTests.Sometimes&#10;second&#10;third&#10;fourth&#10;fifth&#10;sixth stack line</StackTrace></ErrorInfo></Output>"
+              fi
+              results="$results<UnitTestResult testId=\"id-$c\" testName=\"Product.Tests.$c.$name\" duration=\"00:00:00.0500000\" outcome=\"$outcome\">$error</UnitTestResult>"
               definitions="$definitions<UnitTest id=\"id-$c\" name=\"$name\"><TestMethod className=\"Product.Tests.$c\" name=\"$name\" /></UnitTest>"
             done
             if [ -n "$aborted" ]; then echo "The active test run was aborted. Reason: Test host process crashed"; echo "Test Run Aborted."; fi

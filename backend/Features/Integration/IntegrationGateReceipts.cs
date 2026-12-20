@@ -442,6 +442,7 @@ public static class IntegrationGateReceipts
             {
                 process.Command, process.Phase, process.Stage, process.Resources, process.OriginalBudgetMs,
                 process.BudgetExtension, process.ViolatedBudget, process.FailedTestsObserved,
+                process.FailureMessages,
             }), new System.Text.Json.JsonSerializerOptions { WriteIndented = true }) + "\n" +
             SlowTestReport(result) +
             TestShardReport(result) +

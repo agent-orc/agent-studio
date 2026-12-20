@@ -1,0 +1,38 @@
+<figure class="scatter" data-testid="bench-scatter" aria-labelledby="bench-scatter-title">
+  <figcaption class="scatter__head">
+    <h2 class="scatter__title" id="bench-scatter-title">Tokens against passed checks</h2>
+    <span class="scatter__hint">One dot per run. Up and to the left is better. Click a dot to compare it.</span>
+  </figcaption>
+  <div class="scatter__frame">
+    <span class="scatter__axis-y studio-label" aria-hidden="true">Passed checks</span>
+    <div class="scatter__plot" data-testid="bench-scatter-plot">
+      @for (tick of yTicks(); track tick.at) {
+        <span class="scatter__grid scatter__grid--y" [style.bottom.%]="tick.at" aria-hidden="true"></span>
+        <span class="scatter__tick scatter__tick--y" [style.bottom.%]="tick.at" aria-hidden="true">{{ tick.label }}</span>
+      }
+      @for (tick of xTicks(); track tick.at) {
+        <span class="scatter__tick scatter__tick--x" [style.left.%]="tick.at" aria-hidden="true">{{ tick.label }}</span>
+      }
+      @for (point of points(); track point.id) {
+        <button type="button" class="scatter__dot" data-testid="bench-scatter-dot" [attr.data-run]="point.id"
+                [class.scatter__dot--selected]="selected().includes(point.id)"
+                [style.left.%]="point.x" [style.bottom.%]="point.y" [attr.aria-label]="label(point) + (selected().includes(point.id) ? ', picked for comparison' : '')"
+                (mouseenter)="hovered.set(point.id)" (mouseleave)="leave(point.id)"
+                (focus)="hovered.set(point.id)" (blur)="leave(point.id)" (click)="pick.emit(point.id)">
+          <span class="scatter__mark" aria-hidden="true"></span>
+          <span class="scatter__label" [class.scatter__label--left]="point.x > 80" aria-hidden="true">{{ point.variant }}</span>
+        </button>
+      }
+      @if (hoveredPoint(); as point) {
+        <div class="scatter__tip" data-testid="bench-scatter-tip" role="status"
+             [class.scatter__tip--left]="point.x > 60" [class.scatter__tip--below]="point.y > 70"
+             [style.left.%]="point.x" [style.bottom.%]="point.y">
+          <strong>{{ point.variant }}</strong>
+          <span class="scatter__tip-id">{{ point.id }}</span>
+          <span>{{ tokens(point.tokens) }} tokens · {{ point.passed }} passed</span>
+        </div>
+      }
+    </div>
+    <span class="scatter__axis-x studio-label" aria-hidden="true">Tokens</span>
+  </div>
+</figure>

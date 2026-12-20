@@ -177,7 +177,11 @@ labelled; an empty report says no completed timings were available.
 For a single filterable `dotnet test` invocation the gate adds a TRX logger and
 normal console verbosity. Each command uses a unique filename prefix in the OS
 temporary directory; its TRX files are parsed and removed after extracting
-evidence without creating or deleting task-folder structure. Streaming console
+evidence without creating or deleting task-folder structure. Each process's
+`FailureMessages` in `resource-evidence.json` retains the TRX error message
+(up to 2,048 characters) and the first five stack lines (up to 2,048
+characters), with truncation marked. This includes failed attempts whose
+re-run passed, independently of the last-300-lines output. Streaming console
 timings survive a cutoff before TRX can be finalized. Existing Vitest console
 collection/test timings are read directly. Arbitrary chained shell commands are
 not rewritten; they contribute whichever timings they emit. No durations are

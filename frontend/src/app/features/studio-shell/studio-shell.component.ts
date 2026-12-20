@@ -89,6 +89,7 @@ import { DecisionsAreaComponent } from '../operator-attention/lazy';
 import { WorkOverviewComponent, WorkProjectsComponent } from '../work-area';
 import { RunAreaComponent } from '../run-area';
 import { MilestoneDigestStore, ProgressStoryComponent } from '../progress-story';
+import { BenchBoardComponent } from '../bench-board';
 import { WorkspaceJourneysComponent } from '../project-cycle-time';
 import { WorkspaceWikiComponent } from './components/workspace-wiki/workspace-wiki.component';
 import { FilterSelectComponent } from '../../components/filter-select/filter-select.component';
@@ -126,7 +127,7 @@ import { buildExplorerWorkspaceGroups } from './components/explorer-workspace-tr
 @Component({
   selector: 'app-studio-shell',
   standalone: true,
-  imports: [CountBadgeComponent, NgComponentOutlet, NgTemplateOutlet, ChatViewComponent, StyleSystemComponent, OfflineBannerComponent, StudioNavIconComponent, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, ExplorerWorkspaceTreeComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionsAreaComponent, WorkOverviewComponent, WorkProjectsComponent, ProgressStoryComponent, WorkspaceJourneysComponent, WorkspaceWikiComponent, FilterSelectComponent, RunAreaComponent, DecisionRecordViewComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent],
+  imports: [CountBadgeComponent, NgComponentOutlet, NgTemplateOutlet, ChatViewComponent, StyleSystemComponent, OfflineBannerComponent, StudioNavIconComponent, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, ExplorerWorkspaceTreeComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionsAreaComponent, WorkOverviewComponent, WorkProjectsComponent, ProgressStoryComponent, BenchBoardComponent, WorkspaceJourneysComponent, WorkspaceWikiComponent, FilterSelectComponent, RunAreaComponent, DecisionRecordViewComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   templateUrl: './studio-shell.component.html',
@@ -937,6 +938,11 @@ export class StudioShellComponent {
     const tab = this.activeTab();
     return tab?.kind === 'welcome' && tab.page === 'progress' && !this.productWithoutProject();
   });
+  /** AGT-5182: the Benchmark board, a page of the Work group. */
+  readonly benchmarkVisible = computed(() => {
+    const tab = this.activeTab();
+    return tab?.kind === 'welcome' && tab.page === 'benchmark' && !this.productWithoutProject();
+  });
   /** AGT-5023: the Run pages Development, Delivery and Operations, owner and operator sessions only. */
   readonly runPage = computed<RunPageTab | null>(() => {
     const tab = this.activeTab();
@@ -1054,6 +1060,7 @@ export class StudioShellComponent {
       case 'run': this.tabState.open(target.tab); return;
       case 'chat': this.tabState.open({ kind: 'welcome', page: 'chat' }); return;
       case 'style-system': this.tabState.open({ kind: 'welcome', page: 'style-system' }); return;
+      case 'benchmark': this.tabState.open({ kind: 'welcome', page: 'benchmark' }); return;
       case 'documents': this.openDocumentBoard(); return;
       case 'wiki': {
         // AGT-5116: All projects opens the Wiki of the workspace.
@@ -1197,7 +1204,7 @@ export class StudioShellComponent {
       case 'structure': return 'Structure';
       case 'welcome': return tab.page === 'projects' ? 'Projects' : tab.page === 'chats' ? 'Chat sessions'
         : tab.page === 'chat' ? 'Chat' : tab.page === 'style-system' ? 'Style system'
-        : tab.page === 'progress' ? 'Progress & Story' : tab.page === 'insights' ? 'Insights' : tab.page === 'wiki' ? 'Wiki'
+        : tab.page === 'progress' ? 'Progress & Story' : tab.page === 'benchmark' ? 'Benchmark' : tab.page === 'insights' ? 'Insights' : tab.page === 'wiki' ? 'Wiki'
         : tab.page === 'development' ? 'Development' : tab.page === 'delivery' ? 'Delivery'
         : tab.page === 'operations' ? 'Operations' : 'Overview';
       default:
