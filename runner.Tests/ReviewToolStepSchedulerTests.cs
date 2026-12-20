@@ -155,7 +155,7 @@ public sealed class ReviewToolStepSchedulerTests
     }
 
     [Fact]
-    public void Focused_runs_of_one_project_form_one_unit_with_a_combined_filter()
+    public void Repository_plan_filters_stay_in_single_units()
     {
         var plan = ReviewToolStepDependencies.Mark(ReviewToolStepDependenciesTests.RepositoryPlan(), _ => null)
             .Where(command => command.ExecutionKind == ReviewCommandKinds.Tool).ToArray();
@@ -163,23 +163,32 @@ public sealed class ReviewToolStepSchedulerTests
 
         var units = ReviewTestRunMerge.Units(plan, dependencies, _ => false);
 
-        var backend = Assert.Single(units, unit => unit.Count > 1);
-        Assert.Equal(["verify-5", "verify-7"], backend.Select(command => command.StepId));
-        var combined = ReviewTestRunMerge.Combine(backend)!;
-        Assert.Equal("verify-5+verify-7", combined.StepId);
-        var filter = ReviewRequiredTestPolicy.Filter(combined.Arguments);
-        Assert.Equal(
-            "((Category!=MachineBound)&(FullyQualifiedName~.Architecture.|Category=Guard|Category=ReviewBase))|" +
-            "(((Category!=MachineBound)&(FullyQualifiedName~TeamMemberEndpointsTests))&(Category!=Guard&FullyQualifiedName!~.Architecture.&Category!=ReviewBase))",
-            filter);
-        Assert.Equal(filter, combined.RequiredTests!.Filter);
-        Assert.Contains("backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter", combined.Arguments[1]);
+        Assert.All(units, unit => Assert.Single(unit));
+        Assert.Equal(plan.Select(command => command.StepId), units.Select(unit => unit[0].StepId));
+        Assert.Null(ReviewTestRunMerge.Combine(plan.Where(command => command.StepId is "verify-5" or "verify-7").ToArray()));
+    }
 
-        // A step reused from an earlier attempt, or an unmarked plan, is never combined.
-        Assert.All(ReviewTestRunMerge.Units(plan, dependencies, command => command.StepId == "verify-7"),
+    [Fact]
+    public void Simple_filters_of_one_project_form_one_unit_with_a_combined_filter()
+    {
+        var plan = new[]
+        {
+            ReviewToolStepDependenciesTests.Shell("a", "build-tests",
+                ReviewToolStepDependenciesTests.Test("Api.Tests.csproj", "FullyQualifiedName~A")) with { DependsOn = [] },
+            ReviewToolStepDependenciesTests.Shell("b", "build-tests",
+                ReviewToolStepDependenciesTests.Test("Api.Tests.csproj", "FullyQualifiedName=B.Works")) with { DependsOn = [] },
+        };
+        var dependencies = ReviewToolStepDependencies.Resolve(plan);
+
+        var unit = Assert.Single(ReviewTestRunMerge.Units(plan, dependencies, _ => false));
+        var combined = ReviewTestRunMerge.Combine(unit)!;
+        Assert.Equal("a+b", combined.StepId);
+        const string filter = "(FullyQualifiedName~A)|(FullyQualifiedName=B.Works)";
+        Assert.Equal(filter, ReviewRequiredTestPolicy.Filter(combined.Arguments));
+        Assert.Equal(filter, combined.RequiredTests!.Filter);
+        Assert.All(ReviewTestRunMerge.Units(plan, dependencies, command => command.StepId == "b"),
             unit => Assert.Single(unit));
-        var unmarked = ReviewToolStepDependenciesTests.RepositoryPlan()
-            .Where(command => command.ExecutionKind == ReviewCommandKinds.Tool).ToArray();
+        var unmarked = plan.Select(command => command with { DependsOn = null }).ToArray();
         Assert.All(ReviewTestRunMerge.Units(unmarked, ReviewToolStepDependencies.Resolve(unmarked), _ => false),
             unit => Assert.Single(unit));
     }

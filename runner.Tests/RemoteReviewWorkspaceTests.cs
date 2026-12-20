@@ -2785,13 +2785,47 @@ public sealed partial class RemoteReviewWorkspaceTests : IDisposable
         Assert.Equal("Pass", evidence.Outcome);
         var runs = await File.ReadAllLinesAsync(log);
         Assert.Equal(2, runs.Length);
-        Assert.Contains($"({alpha})|({beta})|({empty})", runs[0], StringComparison.Ordinal);
-        Assert.Contains($"--filter {empty}", runs[1], StringComparison.Ordinal);
+        Assert.Contains(runs, run => run.Contains($"({alpha})|({beta})", StringComparison.Ordinal));
+        Assert.Contains(runs, run => run.Contains($"--filter {empty}", StringComparison.Ordinal));
         Assert.Equal(["alpha", "beta"], evidence.Commands.Single(item => item.StepId == "alpha").MergedTestRun!.StepIds);
         Assert.NotNull(evidence.Commands.Single(item => item.StepId == "beta").MergedTestRun);
         Assert.Null(evidence.Commands.Single(item => item.StepId == "empty").MergedTestRun);
-        Assert.Equal(["alpha", "beta", "empty"], evidence.Verdicts.Select(item => item.EvidenceChecked!["command:".Length..]));
-        Assert.Equal(["pass", "pass", "not-applicable"], evidence.Verdicts.Select(item => item.Status));
+        var verdicts = evidence.Verdicts.OrderBy(item => item.EvidenceChecked, StringComparer.Ordinal).ToArray();
+        Assert.Equal(["alpha", "beta", "empty"], verdicts.Select(item => item.EvidenceChecked!["command:".Length..]));
+        Assert.Equal(["pass", "pass", "not-applicable"], verdicts.Select(item => item.Status));
+    }
+
+    [Fact]
+    public async Task Planned_category_filters_each_run_once_without_merging()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var sha = await SeedOriginAsync();
+        var log = Path.Combine(_root, "planned-dotnet.log");
+        var journal = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        const string guards = "(Category!=MachineBound)&(FullyQualifiedName~.Architecture.|Category=Guard)";
+        const string focused = "((Category!=MachineBound)&(FullyQualifiedName~AlphaTests))&(Category!=Guard&FullyQualifiedName!~.Architecture.)";
+        ReviewCommandDto Step(string id, string filter) => new(id, "build-tests", "sh",
+            ["-lc", $"dotnet test App.Tests.csproj --no-build --filter \"{filter}\""], DependsOn: []);
+        var (workspace, _) = Workspace("attempt-planned-filters", sha,
+            [Step("guards", guards), Step("focused", focused)], 25224, log: journal.Enqueue);
+        await workspace.PrepareAsync(null!, default);
+        await File.WriteAllTextAsync(Path.Combine(workspace.HomePath, ".profile"), $$"""
+            dotnet() {
+              echo "$*" >> '{{log}}'
+              echo 'Passed!  - Failed:     0, Passed:     2, Skipped:     0, Total:     2'
+            }
+            """);
+
+        var evidence = await workspace.ExecutePlanAsync(default);
+
+        Assert.Equal("Pass", evidence.Outcome);
+        var runs = await File.ReadAllLinesAsync(log);
+        Assert.Equal(2, runs.Length);
+        Assert.Contains($"test App.Tests.csproj --no-build --filter {guards}", runs);
+        Assert.Contains($"test App.Tests.csproj --no-build --filter {focused}", runs);
+        Assert.DoesNotContain(journal, line => line.Contains("review-merged-test-run", StringComparison.Ordinal));
+        Assert.All(evidence.Commands, command => Assert.Null(command.MergedTestRun));
+        Assert.Equal(["pass", "pass"], evidence.Verdicts.Select(item => item.Status));
     }
 
     [Fact]
