@@ -134,7 +134,9 @@ Guardrail:
 | `at-risk` | `healthy`, `breached` |
 | `breached` | `healthy` |
 
-Any other move is refused with 409 `invalid-transition`.
+A `to` value that is not a state of the goal's type is refused with 400
+`validation`. A known state that the table does not allow from the current
+state is refused with 409 `invalid-transition`.
 
 ## History
 
@@ -260,10 +262,10 @@ carries `errorCode` and an `error` sentence:
 
 | Status | `errorCode` | When |
 |---|---|---|
-| 400 | `validation` | A field, the reason or the actor is invalid; for the Dossier goals route also an unknown or malformed goal key. |
+| 400 | `validation` | A field, the reason or the actor is invalid, or the destination state is unknown for the goal's type. For the Dossier goals route, also an unknown or malformed goal key. |
 | 404 | `not-found` | The project, goal or Dossier is unknown, the goal file does not parse, or the project has no writable checkout. Reads answer the same way. |
 | 409 | `stale-revision` | See [Storage](#storage). |
-| 409 | `invalid-transition` | The move is not allowed from the current state, or the Outcome is not achieved or already continues as a Guardrail. |
+| 409 | `invalid-transition` | A move to a known state is not allowed from the current state, or the Outcome is not achieved or already continues as a Guardrail. |
 | 409 | `rank-taken` | Another Guardrail holds the rank. |
 | 409 | `write-failed` | The goals could not be read or written, the data commit failed (for example another write moved the data branch), or no key could be issued. Read the goal again before you repeat the change. |
 
