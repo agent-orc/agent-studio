@@ -137,7 +137,7 @@ public sealed class DeviceLoginEndpointTests
         return client;
     }
 
-    private sealed class Factory(string dataDirectory, string studioToken) : WebApplicationFactory<Program>
+    private sealed class Factory(string dataDirectory, string studioToken) : InitializedTaskServerFactory(dataDirectory)
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -145,7 +145,7 @@ public sealed class DeviceLoginEndpointTests
             builder.ConfigureAppConfiguration((_, configuration) =>
                 configuration.AddInMemoryCollection(new Dictionary<string, string?>
                 {
-                    ["TaskServer:DataDirectory"] = dataDirectory,
+                    ["TaskServer:DataDirectory"] = DataDirectory,
                     ["TaskServer:ListenUrl"] = string.Empty,
                     ["TaskServer:RetentionSchedulerEnabled"] = "false",
                     ["AUTH"] = "bearer",

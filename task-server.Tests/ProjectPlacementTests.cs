@@ -12,7 +12,7 @@ public sealed class ProjectPlacementTests
     [Fact]
     public async Task Registered_project_claim_requires_selected_runners_successful_origin_probe()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = new ManualTimeProvider(Start);
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
@@ -57,7 +57,7 @@ public sealed class ProjectPlacementTests
     public async Task Ready_sample_requires_its_selected_provider_and_fresh_write_proof(
         string otherProvider, bool otherAuthenticated, string missingCapability)
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = new ManualTimeProvider(Start);
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
@@ -95,7 +95,7 @@ public sealed class ProjectPlacementTests
     [Fact]
     public async Task Pinned_provider_readiness_and_claim_honor_sibling_authorization_block_until_recovery()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = new ManualTimeProvider(Start);
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
@@ -150,7 +150,7 @@ public sealed class ProjectPlacementTests
     [Fact]
     public async Task Pinned_sample_and_runner_snapshot_share_the_host_provider_veto()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = new ManualTimeProvider(Start);
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
@@ -191,7 +191,7 @@ public sealed class ProjectPlacementTests
     [Fact]
     public async Task Matching_peer_claims_after_drain_without_task_rewrite()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = new ManualTimeProvider(Start);
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
@@ -227,7 +227,7 @@ public sealed class ProjectPlacementTests
     [Fact]
     public async Task Placement_refuses_unacknowledged_capacity_stale_capability_pin_and_project_parallelism()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = new ManualTimeProvider(Start);
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
@@ -271,7 +271,7 @@ public sealed class ProjectPlacementTests
     [Fact]
     public async Task Fresh_host_load_routes_claim_to_peer_with_capacity()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = new ManualTimeProvider(Start);
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
@@ -292,7 +292,7 @@ public sealed class ProjectPlacementTests
     [Fact]
     public async Task Removal_waits_for_lease_release_and_closes_old_registration()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = new ManualTimeProvider(Start);
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
@@ -326,7 +326,7 @@ public sealed class ProjectPlacementTests
     [Fact]
     public async Task Capacity_update_requires_the_new_applied_version_before_admission()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = new ManualTimeProvider(Start);
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
@@ -356,7 +356,7 @@ public sealed class ProjectPlacementTests
     [Fact]
     public async Task Legacy_project_claim_reports_legacy_routing_after_an_earlier_refusal()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = new ManualTimeProvider(Start);
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();

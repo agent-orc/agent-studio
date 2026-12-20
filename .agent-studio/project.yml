@@ -65,7 +65,7 @@ testSuites:
     command: dotnet test runner.Tests/AgentRunner.Tests.csproj --no-build --filter Category!=MachineBound
   - id: task-server-routine
     category: routine
-    expectedDurationSeconds: 150
+    expectedDurationSeconds: 300
     command: dotnet test task-server.Tests/TaskServer.Tests.csproj --no-build --filter Category!=MachineBound
   - id: orchestrator-engine-routine
     category: routine

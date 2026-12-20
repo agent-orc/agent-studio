@@ -6,7 +6,6 @@ using System.Text;
 using System.Text.Json;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
-using Microsoft.AspNetCore.Mvc.Testing;
 using Xunit;
 
 namespace TaskServer.Tests;
@@ -20,215 +19,180 @@ namespace TaskServer.Tests;
 /// migration sequence, so each test host here is the same
 /// <see cref="StudioTestApiFactory"/> the other P1 groups use.
 /// </summary>
-public sealed class StudioTaskArtifactsTests
+public sealed class StudioTaskArtifactsTests(StudioClassFixture fixture) : IClassFixture<StudioClassFixture>
 {
-    /// <summary>
-    /// AGT-2858: the data directory is owned by the caller and removed with the
-    /// host. Before that, every test in this file left one
-    /// <c>studio-task-artifacts-*</c> tree behind in the shared temp root.
-    /// </summary>
-    private static async Task<(TempDirectory Data, WebApplicationFactory<Program> Factory, HttpClient Client)> CreateAsync()
-    {
-        var data = new TempDirectory("studio-task-artifacts");
-        var factory = new StudioTestApiFactory(data.Path);
-        var client = StudioTestClient.Create(factory);
-        return (data, factory, client);
-    }
+    private static int _projectSequence;
 
     [Fact]
     public async Task Attachment_upload_then_download_round_trips_the_exact_bytes()
     {
-        var (data, factory, client) = await CreateAsync();
-        using (data)
-        await using (factory)
-        {
-            var (_, project, task) = await SeedTaskAsync(client);
-            var bytes = Encoding.UTF8.GetBytes("attachment content ☃ " + Guid.NewGuid());
+        using var client = StudioTestClient.Create(fixture.Factory);
+        var (_, project, task) = await SeedTaskAsync(client);
+        var bytes = Encoding.UTF8.GetBytes("attachment content ☃ " + Guid.NewGuid());
 
-            using var form = new MultipartFormDataContent();
-            var fileContent = new ByteArrayContent(bytes);
-            fileContent.Headers.ContentType = new MediaTypeHeaderValue("text/plain");
-            form.Add(fileContent, "file", "notes.txt");
+        using var form = new MultipartFormDataContent();
+        var fileContent = new ByteArrayContent(bytes);
+        fileContent.Headers.ContentType = new MediaTypeHeaderValue("text/plain");
+        form.Add(fileContent, "file", "notes.txt");
 
-            var upload = await client.PostAsync($"{BasePath(project, task)}/attachments", form);
-            var uploadBody = await upload.Content.ReadAsStringAsync();
-            Assert.True(upload.IsSuccessStatusCode, $"upload returned {(int)upload.StatusCode}: {uploadBody}");
-            var uploaded = Deserialize<TaskAttachmentDto>(uploadBody);
-            Assert.Equal("notes.txt", uploaded.FileName);
-            Assert.Equal(bytes.LongLength, uploaded.SizeBytes);
+        var upload = await client.PostAsync($"{BasePath(project, task)}/attachments", form);
+        var uploadBody = await upload.Content.ReadAsStringAsync();
+        Assert.True(upload.IsSuccessStatusCode, $"upload returned {(int)upload.StatusCode}: {uploadBody}");
+        var uploaded = Deserialize<TaskAttachmentDto>(uploadBody);
+        Assert.Equal("notes.txt", uploaded.FileName);
+        Assert.Equal(bytes.LongLength, uploaded.SizeBytes);
 
-            var download = await client.GetAsync($"{BasePath(project, task)}/attachments/notes.txt");
-            download.EnsureSuccessStatusCode();
-            var downloaded = await download.Content.ReadAsByteArrayAsync();
-            Assert.Equal(bytes, downloaded);
-            Assert.Equal("text/plain", download.Content.Headers.ContentType!.MediaType);
-        }
+        var download = await client.GetAsync($"{BasePath(project, task)}/attachments/notes.txt");
+        download.EnsureSuccessStatusCode();
+        var downloaded = await download.Content.ReadAsByteArrayAsync();
+        Assert.Equal(bytes, downloaded);
+        Assert.Equal("text/plain", download.Content.Headers.ContentType!.MediaType);
     }
 
     [Fact]
     public async Task Task_file_put_then_get_round_trips_exact_content_and_version()
     {
-        var (data, factory, client) = await CreateAsync();
-        using (data)
-        await using (factory)
-        {
-            var (_, project, task) = await SeedTaskAsync(client);
-            const string content = "first version content";
+        using var client = StudioTestClient.Create(fixture.Factory);
+        var (_, project, task) = await SeedTaskAsync(client);
+        const string content = "first version content";
 
-            var put = await client.PutAsJsonAsync(
-                $"{BasePath(project, task)}/files/notes.md",
-                new UpdateTaskFileRequest(Convert.ToBase64String(Encoding.UTF8.GetBytes(content)), 0, "text/markdown"));
-            var putBody = await put.Content.ReadAsStringAsync();
-            Assert.True(put.IsSuccessStatusCode, $"put returned {(int)put.StatusCode}: {putBody}");
-            var putDto = Deserialize<TaskFileDto>(putBody);
-            Assert.Equal(1, putDto.Version);
+        var put = await client.PutAsJsonAsync(
+            $"{BasePath(project, task)}/files/notes.md",
+            new UpdateTaskFileRequest(Convert.ToBase64String(Encoding.UTF8.GetBytes(content)), 0, "text/markdown"));
+        var putBody = await put.Content.ReadAsStringAsync();
+        Assert.True(put.IsSuccessStatusCode, $"put returned {(int)put.StatusCode}: {putBody}");
+        var putDto = Deserialize<TaskFileDto>(putBody);
+        Assert.Equal(1, putDto.Version);
 
-            var get = await client.GetAsync($"{BasePath(project, task)}/files/notes.md");
-            get.EnsureSuccessStatusCode();
-            var downloaded = await get.Content.ReadAsStringAsync();
-            Assert.Equal(content, downloaded);
-            Assert.Equal("text/markdown", get.Content.Headers.ContentType!.MediaType);
-            Assert.Equal("1", get.Headers.GetValues("X-Task-File-Version").Single());
-        }
+        var get = await client.GetAsync($"{BasePath(project, task)}/files/notes.md");
+        get.EnsureSuccessStatusCode();
+        var downloaded = await get.Content.ReadAsStringAsync();
+        Assert.Equal(content, downloaded);
+        Assert.Equal("text/markdown", get.Content.Headers.ContentType!.MediaType);
+        Assert.Equal("1", get.Headers.GetValues("X-Task-File-Version").Single());
     }
 
     [Fact]
     public async Task Stale_expected_version_on_file_put_returns_conflict()
     {
-        var (data, factory, client) = await CreateAsync();
-        using (data)
-        await using (factory)
-        {
-            var (_, project, task) = await SeedTaskAsync(client);
-            var first = await client.PutAsJsonAsync(
-                $"{BasePath(project, task)}/files/notes.md",
-                new UpdateTaskFileRequest(Convert.ToBase64String(Encoding.UTF8.GetBytes("v1")), 0));
-            first.EnsureSuccessStatusCode();
+        using var client = StudioTestClient.Create(fixture.Factory);
+        var (_, project, task) = await SeedTaskAsync(client);
+        var first = await client.PutAsJsonAsync(
+            $"{BasePath(project, task)}/files/notes.md",
+            new UpdateTaskFileRequest(Convert.ToBase64String(Encoding.UTF8.GetBytes("v1")), 0));
+        first.EnsureSuccessStatusCode();
 
-            var stale = await client.PutAsJsonAsync(
-                $"{BasePath(project, task)}/files/notes.md",
-                new UpdateTaskFileRequest(Convert.ToBase64String(Encoding.UTF8.GetBytes("v2-stale")), 0));
-            Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
-            var error = Deserialize<ApiError>(await stale.Content.ReadAsStringAsync());
-            Assert.Equal("resource-version-mismatch", error.Code);
-        }
+        var stale = await client.PutAsJsonAsync(
+            $"{BasePath(project, task)}/files/notes.md",
+            new UpdateTaskFileRequest(Convert.ToBase64String(Encoding.UTF8.GetBytes("v2-stale")), 0));
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        var error = Deserialize<ApiError>(await stale.Content.ReadAsStringAsync());
+        Assert.Equal("resource-version-mismatch", error.Code);
     }
 
     [Fact]
     public async Task File_read_with_scope_code_is_rejected()
     {
-        var (data, factory, client) = await CreateAsync();
-        using (data)
-        await using (factory)
-        {
-            var (_, project, task) = await SeedTaskAsync(client);
-            var put = await client.PutAsJsonAsync(
-                $"{BasePath(project, task)}/files/notes.md",
-                new UpdateTaskFileRequest(Convert.ToBase64String(Encoding.UTF8.GetBytes("v1")), 0));
-            put.EnsureSuccessStatusCode();
+        using var client = StudioTestClient.Create(fixture.Factory);
+        var (_, project, task) = await SeedTaskAsync(client);
+        var put = await client.PutAsJsonAsync(
+            $"{BasePath(project, task)}/files/notes.md",
+            new UpdateTaskFileRequest(Convert.ToBase64String(Encoding.UTF8.GetBytes("v1")), 0));
+        put.EnsureSuccessStatusCode();
 
-            var response = await client.GetAsync($"{BasePath(project, task)}/files/notes.md?scope=code");
-            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-            var error = Deserialize<ApiError>(await response.Content.ReadAsStringAsync());
-            Assert.Equal("dev-seat-scope-required", error.Code);
-        }
+        var response = await client.GetAsync($"{BasePath(project, task)}/files/notes.md?scope=code");
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var error = Deserialize<ApiError>(await response.Content.ReadAsStringAsync());
+        Assert.Equal("dev-seat-scope-required", error.Code);
     }
 
     [Fact]
     public async Task File_history_reflects_multiple_versions_in_order()
     {
-        var (data, factory, client) = await CreateAsync();
-        using (data)
-        await using (factory)
+        using var client = StudioTestClient.Create(fixture.Factory);
+        var (_, project, task) = await SeedTaskAsync(client);
+        for (var version = 1; version <= 3; version++)
         {
-            var (_, project, task) = await SeedTaskAsync(client);
-            for (var version = 1; version <= 3; version++)
-            {
-                var put = await client.PutAsJsonAsync(
-                    $"{BasePath(project, task)}/files/notes.md",
-                    new UpdateTaskFileRequest(
-                        Convert.ToBase64String(Encoding.UTF8.GetBytes($"content v{version}")), version - 1));
-                put.EnsureSuccessStatusCode();
-            }
-
-            var history = await client.GetFromJsonAsync<TaskFileHistoryResponse>(
-                $"{BasePath(project, task)}/files/notes.md/history");
-            Assert.NotNull(history);
-            Assert.Equal(new long[] { 1, 2, 3 }, history!.Revisions.Select(item => item.Version));
+            var put = await client.PutAsJsonAsync(
+                $"{BasePath(project, task)}/files/notes.md",
+                new UpdateTaskFileRequest(
+                    Convert.ToBase64String(Encoding.UTF8.GetBytes($"content v{version}")), version - 1));
+            put.EnsureSuccessStatusCode();
         }
+
+        var history = await client.GetFromJsonAsync<TaskFileHistoryResponse>(
+            $"{BasePath(project, task)}/files/notes.md/history");
+        Assert.NotNull(history);
+        Assert.Equal(new long[] { 1, 2, 3 }, history!.Revisions.Select(item => item.Version));
     }
 
     [Fact]
     public async Task Task_artifacts_screenshots_and_results_round_trip_real_run_artifact_content()
     {
-        var (data, factory, client) = await CreateAsync();
-        using (data)
-        await using (factory)
-        {
-            var (_, project, task) = await SeedTaskAsync(client, state: "2-ready");
-            var (run, lease) = await SeedClaimedRunAsync(client, "runner-g6-" + Guid.NewGuid().ToString("N")[..8]);
+        using var data = new TempDirectory("studio-task-artifacts");
+        await using var factory = new StudioTestApiFactory(data.Path);
+        using var client = StudioTestClient.Create(factory);
+        var (_, project, task) = await SeedTaskAsync(client, state: "2-ready");
+        var (run, lease) = await SeedClaimedRunAsync(client, "runner-g6-" + Guid.NewGuid().ToString("N")[..8]);
 
-            var reportBytes = Encoding.UTF8.GetBytes("<html>report</html>");
-            var report = await IngestArtifactAsync(
-                client, run.RunId, lease.Fence, "results/report.html", "text/html", reportBytes);
+        var reportBytes = Encoding.UTF8.GetBytes("<html>report</html>");
+        var report = await IngestArtifactAsync(
+            client, run.RunId, lease.Fence, "results/report.html", "text/html", reportBytes);
 
-            var verificationBytes = "Local verification output"u8.ToArray();
-            var verificationLog = await IngestArtifactAsync(
-                client, run.RunId, lease.Fence, "results/agent-check/build-local.log", "text/plain", verificationBytes);
-            var runArtifacts = $"/api/v1/runs/{run.RunId}/artifacts";
-            Assert.Contains((await client.GetFromJsonAsync<List<ArtifactDto>>(runArtifacts))!,
-                item => item.ArtifactId == verificationLog.ArtifactId);
-            var runLog = await client.GetFromJsonAsync<ArtifactContentDto>(
-                $"{runArtifacts}/{verificationLog.ArtifactId}/content");
-            Assert.Equal(verificationBytes, Convert.FromBase64String(runLog!.ContentBase64));
-            Assert.Equal(verificationBytes, await client.GetByteArrayAsync(
-                $"{BasePath(project, task)}/results/agent-check/build-local.log"));
+        var verificationBytes = "Local verification output"u8.ToArray();
+        var verificationLog = await IngestArtifactAsync(
+            client, run.RunId, lease.Fence, "results/agent-check/build-local.log", "text/plain", verificationBytes);
+        var runArtifacts = $"/api/v1/runs/{run.RunId}/artifacts";
+        Assert.Contains((await client.GetFromJsonAsync<List<ArtifactDto>>(runArtifacts))!,
+            item => item.ArtifactId == verificationLog.ArtifactId);
+        var runLog = await client.GetFromJsonAsync<ArtifactContentDto>(
+            $"{runArtifacts}/{verificationLog.ArtifactId}/content");
+        Assert.Equal(verificationBytes, Convert.FromBase64String(runLog!.ContentBase64));
+        Assert.Equal(verificationBytes, await client.GetByteArrayAsync(
+            $"{BasePath(project, task)}/results/agent-check/build-local.log"));
 
-            var screenshotBytes = Enumerable.Range(0, 64).Select(i => (byte)i).ToArray();
-            var screenshot = await IngestArtifactAsync(
-                client, run.RunId, lease.Fence, "screenshots/final.png", "image/png", screenshotBytes);
+        var screenshotBytes = Enumerable.Range(0, 64).Select(i => (byte)i).ToArray();
+        var screenshot = await IngestArtifactAsync(
+            client, run.RunId, lease.Fence, "screenshots/final.png", "image/png", screenshotBytes);
 
-            // artifacts: both artifacts show up in the task-scoped join.
-            var artifacts = await client.GetFromJsonAsync<List<ArtifactDto>>($"{BasePath(project, task)}/artifacts");
-            Assert.Contains(artifacts!, item => item.ArtifactId == report.ArtifactId);
-            Assert.Contains(artifacts!, item => item.ArtifactId == screenshot.ArtifactId);
+        // artifacts: both artifacts show up in the task-scoped join.
+        var artifacts = await client.GetFromJsonAsync<List<ArtifactDto>>($"{BasePath(project, task)}/artifacts");
+        Assert.Contains(artifacts!, item => item.ArtifactId == report.ArtifactId);
+        Assert.Contains(artifacts!, item => item.ArtifactId == screenshot.ArtifactId);
 
-            // screenshots: only the image/* artifact is listed.
-            var screenshots = await client.GetFromJsonAsync<List<ArtifactDto>>($"{BasePath(project, task)}/screenshots");
-            var onlyScreenshot = Assert.Single(screenshots!);
-            Assert.Equal(screenshot.ArtifactId, onlyScreenshot.ArtifactId);
+        // screenshots: only the image/* artifact is listed.
+        var screenshots = await client.GetFromJsonAsync<List<ArtifactDto>>($"{BasePath(project, task)}/screenshots");
+        var onlyScreenshot = Assert.Single(screenshots!);
+        Assert.Equal(screenshot.ArtifactId, onlyScreenshot.ArtifactId);
 
-            // screenshot (singular): the latest image artifact's exact bytes.
-            var screenshotContent = await client.GetAsync($"{BasePath(project, task)}/screenshot");
-            screenshotContent.EnsureSuccessStatusCode();
-            Assert.Equal(screenshotBytes, await screenshotContent.Content.ReadAsByteArrayAsync());
-            Assert.Equal("image/png", screenshotContent.Content.Headers.ContentType!.MediaType);
+        // screenshot (singular): the latest image artifact's exact bytes.
+        var screenshotContent = await client.GetAsync($"{BasePath(project, task)}/screenshot");
+        screenshotContent.EnsureSuccessStatusCode();
+        Assert.Equal(screenshotBytes, await screenshotContent.Content.ReadAsByteArrayAsync());
+        Assert.Equal("image/png", screenshotContent.Content.Headers.ContentType!.MediaType);
 
-            // results/{path*}: exact bytes of the matching artifact, served as a
-            // real file download rather than a JSON-wrapped base64 blob.
-            var resultContent = await client.GetAsync($"{BasePath(project, task)}/results/report.html");
-            resultContent.EnsureSuccessStatusCode();
-            Assert.Equal(reportBytes, await resultContent.Content.ReadAsByteArrayAsync());
-            Assert.Equal("text/html", resultContent.Content.Headers.ContentType!.MediaType);
-        }
+        // results/{path*}: exact bytes of the matching artifact, served as a
+        // real file download rather than a JSON-wrapped base64 blob.
+        var resultContent = await client.GetAsync($"{BasePath(project, task)}/results/report.html");
+        resultContent.EnsureSuccessStatusCode();
+        Assert.Equal(reportBytes, await resultContent.Content.ReadAsByteArrayAsync());
+        Assert.Equal("text/html", resultContent.Content.Headers.ContentType!.MediaType);
     }
 
     [Fact]
     public async Task Task_output_summarizes_the_latest_run()
     {
-        var (data, factory, client) = await CreateAsync();
-        using (data)
-        await using (factory)
-        {
-            var (_, project, task) = await SeedTaskAsync(client, state: "2-ready");
-            var (run, lease) = await SeedClaimedRunAsync(client, "runner-g6-output-" + Guid.NewGuid().ToString("N")[..8]);
-            await IngestArtifactAsync(client, run.RunId, lease.Fence, "results/report.html", "text/html", "x"u8.ToArray());
+        using var data = new TempDirectory("studio-task-artifacts");
+        await using var factory = new StudioTestApiFactory(data.Path);
+        using var client = StudioTestClient.Create(factory);
+        var (_, project, task) = await SeedTaskAsync(client, state: "2-ready");
+        var (run, lease) = await SeedClaimedRunAsync(client, "runner-g6-output-" + Guid.NewGuid().ToString("N")[..8]);
+        await IngestArtifactAsync(client, run.RunId, lease.Fence, "results/report.html", "text/html", "x"u8.ToArray());
 
-            var output = await client.GetFromJsonAsync<TaskOutputDto>($"{BasePath(project, task)}/output");
-            Assert.NotNull(output);
-            Assert.NotNull(output!.LatestRun);
-            Assert.Equal(run.RunId, output.LatestRun!.RunId);
-        }
+        var output = await client.GetFromJsonAsync<TaskOutputDto>($"{BasePath(project, task)}/output");
+        Assert.NotNull(output);
+        Assert.NotNull(output!.LatestRun);
+        Assert.Equal(run.RunId, output.LatestRun!.RunId);
     }
 
     private static async Task<(WorkspaceDto Workspace, ProjectDto Project, TaskDto Task)> SeedTaskAsync(
@@ -239,7 +203,8 @@ public sealed class StudioTaskArtifactsTests
         var project = await PostAsync<CreateProjectRequest, ProjectDto>(
             client,
             "/api/v1/projects",
-            new CreateProjectRequest(workspace.WorkspaceId, "G6 project", "G6" + Guid.NewGuid().ToString("N")[..4].ToUpperInvariant()));
+            new CreateProjectRequest(workspace.WorkspaceId, "G6 project " + workspace.WorkspaceId,
+                "G6" + Interlocked.Increment(ref _projectSequence)));
         var task = await PostAsync<CreateTaskRequest, TaskDto>(
             client,
             $"/api/v1/projects/{project.ProjectId}/tasks",

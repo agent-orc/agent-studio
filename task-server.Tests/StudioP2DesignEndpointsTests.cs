@@ -3,21 +3,18 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace TaskServer.Tests;
 
-public sealed class StudioP2DesignEndpointsTests
+public sealed class StudioP2DesignEndpointsTests(StudioClassFixture fixture) : IClassFixture<StudioClassFixture>
 {
     [Fact]
     public async Task Design_action_dispatch_projects_council_overview_and_references()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new StudioApiFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = Client(factory);
         var store = factory.Services.GetRequiredService<TaskServerStore>();
         var workspace = await store.CreateWorkspaceAsync(new CreateWorkspaceRequest("Design WS"), "test", default);
@@ -84,8 +81,7 @@ public sealed class StudioP2DesignEndpointsTests
     [Fact]
     public async Task Proposals_generate_dispatch_completes_projects_rows_and_supports_decision_and_delete()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new StudioApiFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = Client(factory);
         var store = factory.Services.GetRequiredService<TaskServerStore>();
         var workspace = await store.CreateWorkspaceAsync(new CreateWorkspaceRequest("Proposals WS"), "test", default);
@@ -197,7 +193,7 @@ public sealed class StudioP2DesignEndpointsTests
     public async Task Skill_readiness_fix_task_dispatches_a_studio_operation()
     {
         using var temp = new TempDirectory();
-        await using var factory = new StudioApiFactory(temp.Path);
+        await using var factory = new StudioTestApiFactory(temp.Path);
         using var client = Client(factory);
         var store = factory.Services.GetRequiredService<TaskServerStore>();
         var workspace = await store.CreateWorkspaceAsync(new CreateWorkspaceRequest("Skill WS"), "test", default);
@@ -221,8 +217,7 @@ public sealed class StudioP2DesignEndpointsTests
     [Fact]
     public async Task Snapshot_reports_project_fields_and_queue_counts_by_lane()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new StudioApiFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = Client(factory);
         var store = factory.Services.GetRequiredService<TaskServerStore>();
         var workspace = await store.CreateWorkspaceAsync(new CreateWorkspaceRequest("Snapshot WS"), "test", default);
@@ -248,8 +243,7 @@ public sealed class StudioP2DesignEndpointsTests
     [Fact]
     public async Task Visual_evidence_lists_newest_first_and_acknowledges_items()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new StudioApiFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = Client(factory);
         var store = factory.Services.GetRequiredService<TaskServerStore>();
         var workspace = await store.CreateWorkspaceAsync(new CreateWorkspaceRequest("Evidence WS"), "test", default);
@@ -313,18 +307,4 @@ public sealed class StudioP2DesignEndpointsTests
         return client;
     }
 
-    private sealed class StudioApiFactory(string dataDirectory) : WebApplicationFactory<Program>
-    {
-        protected override void ConfigureWebHost(IWebHostBuilder builder)
-        {
-            builder.UseEnvironment("Testing");
-            builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
-                new Dictionary<string, string?>
-                {
-                    ["TaskServer:DataDirectory"] = dataDirectory,
-                    ["TaskServer:ListenUrl"] = string.Empty,
-                    ["TaskServer:RetentionSchedulerEnabled"] = "false",
-                }));
-        }
-    }
 }

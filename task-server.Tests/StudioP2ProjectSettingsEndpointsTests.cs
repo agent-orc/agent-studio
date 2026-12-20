@@ -2,21 +2,18 @@ using System.Net;
 using System.Net.Http.Json;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace TaskServer.Tests;
 
-public sealed class StudioP2ProjectSettingsEndpointsTests
+public sealed class StudioP2ProjectSettingsEndpointsTests(StudioClassFixture fixture) : IClassFixture<StudioClassFixture>
 {
     [Fact]
     public async Task Simple_project_settings_upsert_independently_and_report_full_state()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new StudioP2ProjectSettingsApiFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = Client(factory);
         var project = await SeedProjectAsync(factory, "Settings Project", "SET");
         var basePath = $"/api/v1/studio/projects/{project.ProjectId}";
@@ -104,8 +101,7 @@ public sealed class StudioP2ProjectSettingsEndpointsTests
     [Fact]
     public async Task Project_update_renames_and_bumps_version_via_either_route_param_call_site()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new StudioP2ProjectSettingsApiFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = Client(factory);
         var project = await SeedProjectAsync(factory, "Original Name", "REN");
 
@@ -125,8 +121,7 @@ public sealed class StudioP2ProjectSettingsEndpointsTests
     [Fact]
     public async Task Project_delete_is_blocked_while_tasks_exist_and_succeeds_once_empty()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new StudioP2ProjectSettingsApiFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = Client(factory);
         var store = factory.Services.GetRequiredService<TaskServerStore>();
         var project = await SeedProjectAsync(factory, "Deletable Project", "DEL");
@@ -147,8 +142,7 @@ public sealed class StudioP2ProjectSettingsEndpointsTests
     [Fact]
     public async Task Ownership_mapping_upsert_creates_then_updates_the_same_mapping_id()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new StudioP2ProjectSettingsApiFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = Client(factory);
         var project = await SeedProjectAsync(factory, "Ownership Project", "OWN");
         var mappingPath = $"/api/v1/studio/projects/{project.ProjectId}/ownership-mappings/map-1";
@@ -171,8 +165,7 @@ public sealed class StudioP2ProjectSettingsEndpointsTests
     [Fact]
     public async Task Project_urls_support_create_update_and_delete_scoped_to_their_project()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new StudioP2ProjectSettingsApiFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = Client(factory);
         var project = await SeedProjectAsync(factory, "URLs Project", "URL");
         var otherProject = await SeedProjectAsync(factory, "Other Project", "OTH");
@@ -212,8 +205,7 @@ public sealed class StudioP2ProjectSettingsEndpointsTests
     [Fact]
     public async Task Commit_co_author_is_set_validated_and_cleared()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new StudioP2ProjectSettingsApiFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = Client(factory);
         var project = await SeedProjectAsync(factory, "Co-author Project", "COA");
         var path = $"/api/v1/studio/projects/{project.ProjectId}/commit-co-author";
@@ -251,18 +243,4 @@ public sealed class StudioP2ProjectSettingsEndpointsTests
         return client;
     }
 
-    private sealed class StudioP2ProjectSettingsApiFactory(string dataDirectory) : WebApplicationFactory<Program>
-    {
-        protected override void ConfigureWebHost(IWebHostBuilder builder)
-        {
-            builder.UseEnvironment("Testing");
-            builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
-                new Dictionary<string, string?>
-                {
-                    ["TaskServer:DataDirectory"] = dataDirectory,
-                    ["TaskServer:ListenUrl"] = string.Empty,
-                    ["TaskServer:RetentionSchedulerEnabled"] = "false",
-                }));
-        }
-    }
 }

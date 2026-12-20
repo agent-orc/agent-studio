@@ -558,7 +558,7 @@ public sealed class CredentialRunbookTests(InitializedStoreFixture fixture) : IC
         => Assert.Equal(allowed, CredentialRunbookPolicy.CanCancel(state, step, linked,
             receiptStep is null ? [] : [receiptStep]));
 
-    private sealed class RunbookApiFactory(string dataDirectory, TimeProvider clock) : WebApplicationFactory<Program>
+    private sealed class RunbookApiFactory(string dataDirectory, TimeProvider clock) : InitializedTaskServerFactory(dataDirectory)
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -566,7 +566,7 @@ public sealed class CredentialRunbookTests(InitializedStoreFixture fixture) : IC
             builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
                 new Dictionary<string, string?>
                 {
-                    ["TaskServer:DataDirectory"] = dataDirectory,
+                    ["TaskServer:DataDirectory"] = DataDirectory,
                     ["TaskServer:ListenUrl"] = string.Empty,
                     ["TaskServer:RetentionSchedulerEnabled"] = "false",
                 }));

@@ -18,21 +18,117 @@ using Xunit;
 
 namespace TaskServer.Tests;
 
-public sealed class PrincipalAuthenticationTests(InitializedStoreFixture fixture) : IClassFixture<InitializedStoreFixture>
+public abstract class PrincipalAuthenticationTestBase(InitializedStoreFixture fixture) : IClassFixture<InitializedStoreFixture>
 {
-    private readonly InitializedStoreFixture _fixture = fixture;
-    private const string StudioToken = "studio-principal-token-000000000000000000000001";
-    private const string EngineToken = "engine-principal-token-000000000000000000000001";
-    /// <summary>An authenticated read every principal may make; a runner reads no Studio data (SM-9).</summary>
-    private const string RunnerProbePath = "/api/v1/artifact-limits";
+    private protected readonly InitializedStoreFixture _fixture = fixture;
 
+    private protected const string StudioToken = "studio-principal-token-000000000000000000000001";
+
+    private protected const string EngineToken = "engine-principal-token-000000000000000000000001";
+
+    /// <summary>An authenticated read every principal may make; a runner reads no Studio data (SM-9).</summary>
+    private protected const string RunnerProbePath = "/api/v1/artifact-limits";
+
+    private protected static async Task<IssuedPrincipalCredential> CreateAsync(
+        HttpClient manager,
+        string principalId,
+        string kind,
+        IReadOnlyList<string>? scopes,
+        string? runnerId)
+    {
+        var response = await manager.PostAsJsonAsync(
+            "/api/v1/management/principals",
+            new CreatePrincipalRequest(principalId, kind, scopes, runnerId));
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<IssuedPrincipalCredential>())!;
+    }
+
+    private protected static PrincipalFactory Factory(string path, TimeProvider? clock = null)
+        => new(path, new Dictionary<string, string?>
+        {
+            ["AUTH"] = "bearer",
+            ["STUDIO_AUTH_TOKEN"] = StudioToken,
+            ["ENGINE_AUTH_TOKEN"] = EngineToken,
+        }, clock);
+
+    private protected static HttpClient Client(PrincipalFactory factory, string? credential)
+    {
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add(
+            TaskServerProtocol.HeaderName,
+            TaskServerProtocol.Current.ToString());
+        if (credential is not null)
+            client.DefaultRequestHeaders.Authorization =
+                new AuthenticationHeaderValue("Bearer", credential);
+        return client;
+    }
+
+    // A constrained parameter needs a matching value, or the route never matches and answers 404.
+    private protected static string Materialize(string route)
+        => Regex.Replace(route, "\\{[^}]+\\}", parameter => parameter.Value switch
+        {
+            var value when value.EndsWith(":guid}", StringComparison.Ordinal) => Guid.Empty.ToString(),
+            var value when value.EndsWith(":int}", StringComparison.Ordinal)
+                || value.EndsWith(":long}", StringComparison.Ordinal) => "1",
+            _ => "test-id",
+        });
+
+    internal sealed class PrincipalFactory(
+        string dataDirectory,
+        IReadOnlyDictionary<string, string?> overrides,
+        TimeProvider? clock)
+        : InitializedTaskServerFactory(dataDirectory)
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            builder.UseEnvironment("Testing");
+            builder.ConfigureAppConfiguration((_, configuration) =>
+            {
+                var values = new Dictionary<string, string?>
+                {
+                    ["TaskServer:DataDirectory"] = DataDirectory,
+                    ["TaskServer:ListenUrl"] = string.Empty,
+                };
+                foreach (var (key, value) in overrides)
+                    values[key] = value;
+                configuration.AddInMemoryCollection(values);
+            });
+            if (clock is not null)
+                builder.ConfigureServices(services =>
+                {
+                    services.RemoveAll<TimeProvider>();
+                    services.AddSingleton(clock);
+                });
+        }
+    }
+
+    public sealed class ScopeFixture : IAsyncLifetime
+    {
+        private readonly TempDirectory _data = InitializedStoreFixture.CreateInitializedDirectory();
+        internal PrincipalFactory Server { get; }
+
+        public ScopeFixture() => Server = Factory(_data.Path);
+
+        public Task InitializeAsync() => Task.CompletedTask;
+
+        public async Task DisposeAsync()
+        {
+            try { await Server.DisposeAsync(); }
+            finally { _data.Dispose(); }
+        }
+    }
+
+}
+
+public sealed class PrincipalAuthenticationTests(InitializedStoreFixture fixture, PrincipalAuthenticationTestBase.ScopeFixture scope)
+    : PrincipalAuthenticationTestBase(fixture), IClassFixture<PrincipalAuthenticationTestBase.ScopeFixture>
+{
     [Theory]
     [InlineData(null)]
     [InlineData("wrong-secret-000000000000000000000000000000")]
     public async Task Missing_or_wrong_secret_returns_401(string? token)
     {
-        using var temp = _fixture.CreateDirectory();
-        await using var factory = Factory(temp.Path);
+        var factory = scope.Server;
         using var client = Client(factory, token);
         client.DefaultRequestHeaders.Add("X-Client-Id", "identity-hint-only");
 
@@ -44,8 +140,7 @@ public sealed class PrincipalAuthenticationTests(InitializedStoreFixture fixture
     [Fact]
     public async Task Operations_principal_is_limited_to_permit_introspection()
     {
-        using var temp = _fixture.CreateDirectory();
-        await using var factory = Factory(temp.Path);
+        var factory = scope.Server;
         using var studio = Client(factory, StudioToken);
         var issued = await CreateAsync(studio, "operations-a", TaskServerPrincipalKinds.Operations, null, null);
         using var operations = Client(factory, issued.Credential);
@@ -70,8 +165,7 @@ public sealed class PrincipalAuthenticationTests(InitializedStoreFixture fixture
     [Fact]
     public async Task Representative_route_for_every_scope_rejects_a_wrong_scope()
     {
-        using var temp = _fixture.CreateDirectory();
-        await using var factory = Factory(temp.Path);
+        var factory = scope.Server;
         using var manager = Client(factory, StudioToken);
         var runnerRead = await CreateAsync(
             manager,
@@ -118,7 +212,10 @@ public sealed class PrincipalAuthenticationTests(InitializedStoreFixture fixture
                 $"Expected {scope} to reject the wrong principal, got {(int)response.StatusCode} for {method} {path}.");
         }
     }
+}
 
+public sealed class PrincipalQuotaAuthenticationTests(InitializedStoreFixture fixture) : PrincipalAuthenticationTestBase(fixture)
+{
     [Fact]
     public async Task Host_quota_routes_require_matching_runner_write_principal()
     {
@@ -309,12 +406,15 @@ public sealed class PrincipalAuthenticationTests(InitializedStoreFixture fixture
             return (await response.Content.ReadFromJsonAsync<HostQuotaClaimResponse>())!;
         }
     }
+}
 
+public sealed class PrincipalRunnerAuthenticationTests(InitializedStoreFixture fixture, PrincipalAuthenticationTestBase.ScopeFixture scope)
+    : PrincipalAuthenticationTestBase(fixture), IClassFixture<PrincipalAuthenticationTestBase.ScopeFixture>
+{
     [Fact]
     public async Task Runner_without_subscription_scope_cannot_connect_to_hub()
     {
-        using var temp = _fixture.CreateDirectory();
-        await using var factory = Factory(temp.Path);
+        var factory = scope.Server;
         using var anonymous = factory.CreateClient();
         Assert.Equal(
             HttpStatusCode.Unauthorized,
@@ -345,8 +445,7 @@ public sealed class PrincipalAuthenticationTests(InitializedStoreFixture fixture
     [Fact]
     public async Task Compromised_runner_is_forbidden_from_every_studio_and_management_mutation()
     {
-        using var temp = _fixture.CreateDirectory();
-        await using var factory = Factory(temp.Path);
+        var factory = scope.Server;
         using var manager = Client(factory, StudioToken);
         var runner = await CreateAsync(
             manager,
@@ -388,8 +487,7 @@ public sealed class PrincipalAuthenticationTests(InitializedStoreFixture fixture
     [Fact]
     public async Task Runner_principal_is_bound_to_its_runner_id()
     {
-        using var temp = _fixture.CreateDirectory();
-        await using var factory = Factory(temp.Path);
+        var factory = scope.Server;
         using var manager = Client(factory, StudioToken);
         var runner = await CreateAsync(
             manager,
@@ -406,7 +504,10 @@ public sealed class PrincipalAuthenticationTests(InitializedStoreFixture fixture
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
+}
 
+public sealed class PrincipalRotationAuthenticationTests(InitializedStoreFixture fixture) : PrincipalAuthenticationTestBase(fixture)
+{
     [Fact]
     public async Task Rotation_retires_old_credential_only_after_scoped_consumer_proof()
     {
@@ -617,7 +718,10 @@ public sealed class PrincipalAuthenticationTests(InitializedStoreFixture fixture
         Assert.Equal(HttpStatusCode.Unauthorized,
             (await old.GetAsync("/api/v1/management/status")).StatusCode);
     }
+}
 
+public sealed class PrincipalRecoveryAuthenticationTests(InitializedStoreFixture fixture) : PrincipalAuthenticationTestBase(fixture)
+{
     [Fact]
     public async Task Recovery_requires_an_authenticated_separate_management_principal()
     {
@@ -681,12 +785,15 @@ public sealed class PrincipalAuthenticationTests(InitializedStoreFixture fixture
         var hash = Assert.IsType<string>(await command.ExecuteScalarAsync());
         Assert.Equal(64, hash.Length);
     }
+}
 
+public sealed class PrincipalRouteScopeTests(InitializedStoreFixture fixture, PrincipalAuthenticationTestBase.ScopeFixture scope)
+    : PrincipalAuthenticationTestBase(fixture), IClassFixture<PrincipalAuthenticationTestBase.ScopeFixture>
+{
     [Fact]
     public async Task Every_versioned_route_declares_a_scope()
     {
-        using var temp = _fixture.CreateDirectory();
-        await using var factory = Factory(temp.Path);
+        var factory = scope.Server;
         _ = factory.CreateClient();
         var unscoped = factory.Services.GetRequiredService<EndpointDataSource>().Endpoints
             .OfType<RouteEndpoint>()
@@ -732,8 +839,7 @@ public sealed class PrincipalAuthenticationTests(InitializedStoreFixture fixture
     [Fact]
     public async Task Fingerprint_write_accepts_reporter_scopes_but_rejects_read_only_scope()
     {
-        using var temp = _fixture.CreateDirectory();
-        await using var factory = Factory(temp.Path);
+        var factory = scope.Server;
         using var studio = Client(factory, StudioToken);
         var reviews = await CreateAsync(studio, "fingerprint-reviewer",
             TaskServerPrincipalKinds.Runner, [TaskServerScopes.ReviewsWrite], "fingerprint-reviewer");
@@ -761,8 +867,7 @@ public sealed class PrincipalAuthenticationTests(InitializedStoreFixture fixture
     [Fact]
     public async Task Source_facts_reads_and_demands_need_tasks_read_and_publishing_needs_runs_write()
     {
-        using var temp = _fixture.CreateDirectory();
-        await using var factory = Factory(temp.Path);
+        var factory = scope.Server;
         using var studio = Client(factory, StudioToken);
         var runs = await CreateAsync(studio, "source-producer",
             TaskServerPrincipalKinds.Runner, [TaskServerScopes.RunsWrite], "source-producer");
@@ -804,8 +909,7 @@ public sealed class PrincipalAuthenticationTests(InitializedStoreFixture fixture
     [Fact]
     public async Task Orchestrator_context_archive_routes_require_tasks_write()
     {
-        using var temp = _fixture.CreateDirectory();
-        await using var factory = Factory(temp.Path);
+        var factory = scope.Server;
         using var studio = Client(factory, StudioToken);
         var reader = await CreateAsync(studio, "archive-reader",
             TaskServerPrincipalKinds.Runner, [TaskServerScopes.TasksRead], "archive-reader");
@@ -821,79 +925,6 @@ public sealed class PrincipalAuthenticationTests(InitializedStoreFixture fixture
             Assert.Equal(HttpStatusCode.Forbidden, (await readClient.PostAsJsonAsync(path, body)).StatusCode);
             // A write-scoped principal passes authorization and reaches the store.
             Assert.Equal(HttpStatusCode.NotFound, (await studio.PostAsJsonAsync(path, body)).StatusCode);
-        }
-    }
-
-    private static async Task<IssuedPrincipalCredential> CreateAsync(
-        HttpClient manager,
-        string principalId,
-        string kind,
-        IReadOnlyList<string>? scopes,
-        string? runnerId)
-    {
-        var response = await manager.PostAsJsonAsync(
-            "/api/v1/management/principals",
-            new CreatePrincipalRequest(principalId, kind, scopes, runnerId));
-        response.EnsureSuccessStatusCode();
-        return (await response.Content.ReadFromJsonAsync<IssuedPrincipalCredential>())!;
-    }
-
-    private static PrincipalFactory Factory(string path, TimeProvider? clock = null)
-        => new(path, new Dictionary<string, string?>
-        {
-            ["AUTH"] = "bearer",
-            ["STUDIO_AUTH_TOKEN"] = StudioToken,
-            ["ENGINE_AUTH_TOKEN"] = EngineToken,
-        }, clock);
-
-    private static HttpClient Client(PrincipalFactory factory, string? credential)
-    {
-        var client = factory.CreateClient();
-        client.DefaultRequestHeaders.Add(
-            TaskServerProtocol.HeaderName,
-            TaskServerProtocol.Current.ToString());
-        if (credential is not null)
-            client.DefaultRequestHeaders.Authorization =
-                new AuthenticationHeaderValue("Bearer", credential);
-        return client;
-    }
-
-    // A constrained parameter needs a matching value, or the route never matches and answers 404.
-    private static string Materialize(string route)
-        => Regex.Replace(route, "\\{[^}]+\\}", parameter => parameter.Value switch
-        {
-            var value when value.EndsWith(":guid}", StringComparison.Ordinal) => Guid.Empty.ToString(),
-            var value when value.EndsWith(":int}", StringComparison.Ordinal)
-                || value.EndsWith(":long}", StringComparison.Ordinal) => "1",
-            _ => "test-id",
-        });
-
-    private sealed class PrincipalFactory(
-        string dataDirectory,
-        IReadOnlyDictionary<string, string?> overrides,
-        TimeProvider? clock)
-        : WebApplicationFactory<Program>
-    {
-        protected override void ConfigureWebHost(IWebHostBuilder builder)
-        {
-            builder.UseEnvironment("Testing");
-            builder.ConfigureAppConfiguration((_, configuration) =>
-            {
-                var values = new Dictionary<string, string?>
-                {
-                    ["TaskServer:DataDirectory"] = dataDirectory,
-                    ["TaskServer:ListenUrl"] = string.Empty,
-                };
-                foreach (var (key, value) in overrides)
-                    values[key] = value;
-                configuration.AddInMemoryCollection(values);
-            });
-            if (clock is not null)
-                builder.ConfigureServices(services =>
-                {
-                    services.RemoveAll<TimeProvider>();
-                    services.AddSingleton(clock);
-                });
         }
     }
 }

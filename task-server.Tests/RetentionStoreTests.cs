@@ -15,7 +15,7 @@ public sealed class RetentionStoreTests
     [Fact]
     public async Task Plan_on_a_fresh_store_reports_no_actions()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var store = Store(temp.Path);
         await store.InitializeAsync();
 
@@ -30,7 +30,7 @@ public sealed class RetentionStoreTests
     public async Task Heavy_artifact_archives_after_the_terminal_threshold_and_restores_byte_identical()
     {
         var clock = new ManualTimeProvider(DateTimeOffset.Parse("2026-01-01T00:00:00Z"));
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
 
@@ -80,7 +80,7 @@ public sealed class RetentionStoreTests
     public async Task Archiving_a_whole_task_sets_the_stub_columns_and_restore_clears_them()
     {
         var clock = new ManualTimeProvider(DateTimeOffset.Parse("2026-01-01T00:00:00Z"));
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
         var seed = await SeedClaimedTaskAsync(store, "runner-b");
@@ -128,7 +128,7 @@ public sealed class RetentionStoreTests
     public async Task Reading_archived_artifact_content_is_refused_with_a_manifest_pointer()
     {
         var clock = new ManualTimeProvider(DateTimeOffset.Parse("2026-01-01T00:00:00Z"));
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
         var seed = await SeedClaimedTaskAsync(store, "runner-c");
@@ -152,7 +152,7 @@ public sealed class RetentionStoreTests
     [Fact]
     public async Task Workspace_policy_update_is_versioned()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var store = Store(temp.Path);
         await store.InitializeAsync();
 
@@ -179,7 +179,7 @@ public sealed class RetentionStoreTests
     public async Task Project_id_override_changes_the_sqlite_plan_for_that_project()
     {
         var clock = new ManualTimeProvider(DateTimeOffset.Parse("2026-01-01T00:00:00Z"));
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
         var seed = await SeedClaimedTaskAsync(store, "runner-override");
@@ -212,7 +212,7 @@ public sealed class RetentionStoreTests
     [Fact]
     public async Task Apply_is_refused_in_read_only_and_maintenance_but_allowed_while_draining()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var store = Store(temp.Path);
         await store.InitializeAsync();
 
@@ -230,7 +230,7 @@ public sealed class RetentionStoreTests
     [Fact]
     public async Task Scheduler_skips_while_draining_and_runs_while_normal()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var store = Store(temp.Path);
         await store.InitializeAsync();
         var retentionManagement = new RetentionManagementService(store);
@@ -264,7 +264,7 @@ public sealed class RetentionStoreTests
     public async Task Cold_payload_deletion_requires_policy_enablement_and_explicit_confirmation()
     {
         var clock = new ManualTimeProvider(DateTimeOffset.Parse("2026-01-01T00:00:00Z"));
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
         var seed = await SeedClaimedTaskAsync(store, "runner-delete");
@@ -308,7 +308,7 @@ public sealed class RetentionStoreTests
     public async Task Stage_two_promotes_an_existing_cold_task_when_only_hot_stubs_remain()
     {
         var clock = new ManualTimeProvider(DateTimeOffset.Parse("2026-01-01T00:00:00Z"));
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
         var seed = await SeedClaimedTaskAsync(store, "runner-promote");
@@ -378,7 +378,7 @@ public sealed class RetentionStoreTests
     public async Task Backup_and_restore_still_pass_with_an_archived_artifact_present()
     {
         var clock = new ManualTimeProvider(DateTimeOffset.Parse("2026-01-01T00:00:00Z"));
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
         var seed = await SeedClaimedTaskAsync(store, "runner-d");

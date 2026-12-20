@@ -879,6 +879,7 @@ public sealed class RecoveryDrillTests(ITestOutputHelper output)
     {
         var clock = new ManualTimeProvider(DateTimeOffset.Parse("2026-01-01T00:00:00Z"));
         var sourceDirectory = Path.Combine(root, "source");
+        InitializedStoreFixture.SeedNewDatabase(sourceDirectory);
         var source = Store(sourceDirectory, clock);
         await source.InitializeAsync();
 

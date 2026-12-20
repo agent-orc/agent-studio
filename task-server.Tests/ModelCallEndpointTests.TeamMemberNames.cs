@@ -10,7 +10,7 @@ using Xunit;
 
 namespace TaskServer.Tests;
 
-public sealed partial class ModelCallEndpointTests
+public sealed partial class ModelCallTeamMemberNamesEndpointTests : ModelCallEndpointTestBase
 {
     // AGT-4986: the ledger writes the team member names, renames rows written with the earlier
     // spelling when it opens, and keeps replay hashes valid for both.

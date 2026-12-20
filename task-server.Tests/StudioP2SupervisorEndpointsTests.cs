@@ -2,22 +2,20 @@ using System.Net;
 using System.Net.Http.Json;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace TaskServer.Tests;
 
-public sealed class StudioP2SupervisorEndpointsTests
+public sealed class StudioP2SupervisorEndpointsTests(StudioClassFixture fixture) : IClassFixture<StudioClassFixture>
 {
     [Fact]
     public async Task Accepted_integration_alert_is_quiet_until_a_result_finalization_genuinely_fails()
     {
         using var temp = new TempDirectory();
-        await using var factory = new P2SupervisorApiFactory(temp.Path);
+        await using var factory = new StudioTestApiFactory(temp.Path);
         using var client = Client(factory);
         var store = factory.Services.GetRequiredService<TaskServerStore>();
 
@@ -66,8 +64,7 @@ public sealed class StudioP2SupervisorEndpointsTests
     [Fact]
     public async Task Cycle_time_regression_radar_and_throughput_are_derived_from_recorded_lane_transitions()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new P2SupervisorApiFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = Client(factory);
         var store = factory.Services.GetRequiredService<TaskServerStore>();
         var workspace = await store.CreateWorkspaceAsync(new CreateWorkspaceRequest("Cycle WS"), "test", default);
@@ -120,7 +117,7 @@ public sealed class StudioP2SupervisorEndpointsTests
     public async Task Supervisor_cancel_run_and_force_fail_release_the_active_lease_through_the_existing_authority_path()
     {
         using var temp = new TempDirectory();
-        await using var factory = new P2SupervisorApiFactory(temp.Path);
+        await using var factory = new StudioTestApiFactory(temp.Path);
         using var client = Client(factory);
         var store = factory.Services.GetRequiredService<TaskServerStore>();
         var workspace = await store.CreateWorkspaceAsync(new CreateWorkspaceRequest("Intervene WS"), "test", default);
@@ -159,8 +156,7 @@ public sealed class StudioP2SupervisorEndpointsTests
     [Fact]
     public async Task Pause_and_resume_pickup_round_trip_through_meta_cycle_and_observation()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new P2SupervisorApiFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = Client(factory);
         var store = factory.Services.GetRequiredService<TaskServerStore>();
         var workspace = await store.CreateWorkspaceAsync(new CreateWorkspaceRequest("Pickup WS"), "test", default);
@@ -205,8 +201,7 @@ public sealed class StudioP2SupervisorEndpointsTests
     [Fact]
     public async Task Recent_events_replays_only_this_projects_studio_stream_events_newest_first()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new P2SupervisorApiFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = Client(factory);
         var store = factory.Services.GetRequiredService<TaskServerStore>();
         var workspace = await store.CreateWorkspaceAsync(new CreateWorkspaceRequest("Events WS"), "test", default);
@@ -230,7 +225,7 @@ public sealed class StudioP2SupervisorEndpointsTests
     public async Task Queue_health_repair_reclaims_a_task_whose_lease_expired_without_a_release()
     {
         using var temp = new TempDirectory();
-        await using var factory = new P2SupervisorApiFactory(temp.Path);
+        await using var factory = new StudioTestApiFactory(temp.Path);
         using var client = Client(factory);
         var store = factory.Services.GetRequiredService<TaskServerStore>();
         var workspace = await store.CreateWorkspaceAsync(new CreateWorkspaceRequest("Repair WS"), "test", default);
@@ -276,8 +271,7 @@ public sealed class StudioP2SupervisorEndpointsTests
     [Fact]
     public async Task Test_run_ingestion_backs_the_project_test_runs_listing_newest_first()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new P2SupervisorApiFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = Client(factory);
         var store = factory.Services.GetRequiredService<TaskServerStore>();
         var workspace = await store.CreateWorkspaceAsync(new CreateWorkspaceRequest("Test Runs WS"), "test", default);
@@ -314,18 +308,4 @@ public sealed class StudioP2SupervisorEndpointsTests
         return client;
     }
 
-    private sealed class P2SupervisorApiFactory(string dataDirectory) : WebApplicationFactory<Program>
-    {
-        protected override void ConfigureWebHost(IWebHostBuilder builder)
-        {
-            builder.UseEnvironment("Testing");
-            builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
-                new Dictionary<string, string?>
-                {
-                    ["TaskServer:DataDirectory"] = dataDirectory,
-                    ["TaskServer:ListenUrl"] = string.Empty,
-                    ["TaskServer:RetentionSchedulerEnabled"] = "false",
-                }));
-        }
-    }
 }

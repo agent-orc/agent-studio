@@ -3,9 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -17,13 +15,12 @@ namespace TaskServer.Tests;
 /// bundle added no migration), so most tests write through the existing P2
 /// route and read back through the new P3 route.
 /// </summary>
-public sealed class StudioP3AdministrationEndpointsTests
+public sealed class StudioP3AdministrationEndpointsTests(StudioClassFixture fixture) : IClassFixture<StudioClassFixture>
 {
     [Fact]
     public async Task Admin_config_and_prompt_overrides_are_readable_after_being_written()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new StudioP3ApiFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = Client(factory);
 
         var beforeConfig = await client.GetFromJsonAsync<OrchestratorConfigDto>("/api/v1/studio/admin/config/orchestrator");
@@ -70,8 +67,7 @@ public sealed class StudioP3AdministrationEndpointsTests
     [Fact]
     public async Task Auto_review_status_lists_tasks_currently_in_the_auto_review_lane()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new StudioP3ApiFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = Client(factory);
         var store = factory.Services.GetRequiredService<TaskServerStore>();
 
@@ -91,8 +87,7 @@ public sealed class StudioP3AdministrationEndpointsTests
     [Fact]
     public async Task Cli_quota_and_model_routing_reads_reflect_the_p2_singleton_and_the_static_policy_document()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new StudioP3ApiFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = Client(factory);
 
         (await client.PutAsJsonAsync("/api/v1/studio/cli/quota/caps", new SetQuotaCapsRequest("""{"claude":95}"""))).EnsureSuccessStatusCode();
@@ -121,8 +116,7 @@ public sealed class StudioP3AdministrationEndpointsTests
     [Fact]
     public async Task Project_scoped_resolved_settings_reflect_p2_writes_and_report_the_available_choices()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new StudioP3ApiFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = Client(factory);
         var store = factory.Services.GetRequiredService<TaskServerStore>();
         var project = await SeedProjectAsync(store, "Resolved Settings Project", "RSP");
@@ -156,7 +150,7 @@ public sealed class StudioP3AdministrationEndpointsTests
     public async Task All_project_settings_lists_every_project_keyed_by_id()
     {
         using var temp = new TempDirectory();
-        await using var factory = new StudioP3ApiFactory(temp.Path);
+        await using var factory = new StudioTestApiFactory(temp.Path);
         using var client = Client(factory);
         var store = factory.Services.GetRequiredService<TaskServerStore>();
         var first = await SeedProjectAsync(store, "First Project", "FST");
@@ -172,8 +166,7 @@ public sealed class StudioP3AdministrationEndpointsTests
     [Fact]
     public async Task Proposals_list_and_evidence_are_readable_once_generated()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new StudioP3ApiFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = Client(factory);
         var store = factory.Services.GetRequiredService<TaskServerStore>();
         var project = await SeedProjectAsync(store, "Proposals Project", "PRP");
@@ -204,8 +197,7 @@ public sealed class StudioP3AdministrationEndpointsTests
     [Fact]
     public async Task Publish_panel_and_run_report_automation_and_operation_status()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new StudioP3ApiFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = Client(factory);
         var store = factory.Services.GetRequiredService<TaskServerStore>();
         var project = await SeedProjectAsync(store, "Publish Project", "PUB");
@@ -238,8 +230,7 @@ public sealed class StudioP3AdministrationEndpointsTests
     [Fact]
     public async Task Wiki_grading_status_reports_never_run_then_succeeded()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new StudioP3ApiFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = Client(factory);
         var store = factory.Services.GetRequiredService<TaskServerStore>();
         var project = await SeedProjectAsync(store, "Wiki Grading Project", "WGP");
@@ -268,7 +259,7 @@ public sealed class StudioP3AdministrationEndpointsTests
     public async Task Review_decisions_pending_lists_tasks_whose_latest_completion_needed_input()
     {
         using var temp = new TempDirectory();
-        await using var factory = new StudioP3ApiFactory(temp.Path);
+        await using var factory = new StudioTestApiFactory(temp.Path);
         using var client = Client(factory);
         var store = factory.Services.GetRequiredService<TaskServerStore>();
         var (_, project, task) = await SeedTaskAsync(store, "Needs Input Task");
@@ -296,8 +287,7 @@ public sealed class StudioP3AdministrationEndpointsTests
     [Fact]
     public async Task Pipeline_catalogue_returns_the_static_per_type_step_list_and_rejects_unknown_types()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new StudioP3ApiFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = Client(factory);
 
         var all = await client.GetFromJsonAsync<PipelineCatalogueResponse>("/api/v1/studio/projects/pipeline-catalogue");
@@ -315,8 +305,7 @@ public sealed class StudioP3AdministrationEndpointsTests
     [Fact]
     public async Task Watch_paths_list_reflects_created_and_deleted_entries()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new StudioP3ApiFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = Client(factory);
 
         var empty = await client.GetFromJsonAsync<WatchPathListResponse>("/api/v1/studio/watch-paths");
@@ -336,8 +325,7 @@ public sealed class StudioP3AdministrationEndpointsTests
     [Fact]
     public async Task Search_finds_tasks_by_title_or_key_optionally_scoped_to_one_project()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new StudioP3ApiFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = Client(factory);
         var store = factory.Services.GetRequiredService<TaskServerStore>();
         var (_, projectA, _) = await SeedTaskAsync(store, "Renovate the deployment pipeline", "SRA");
@@ -406,18 +394,4 @@ public sealed class StudioP3AdministrationEndpointsTests
         return client;
     }
 
-    private sealed class StudioP3ApiFactory(string dataDirectory) : WebApplicationFactory<Program>
-    {
-        protected override void ConfigureWebHost(IWebHostBuilder builder)
-        {
-            builder.UseEnvironment("Testing");
-            builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
-                new Dictionary<string, string?>
-                {
-                    ["TaskServer:DataDirectory"] = dataDirectory,
-                    ["TaskServer:ListenUrl"] = string.Empty,
-                    ["TaskServer:RetentionSchedulerEnabled"] = "false",
-                }));
-        }
-    }
 }
