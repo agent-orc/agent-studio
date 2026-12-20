@@ -65,6 +65,13 @@ internal static partial class TeamMembersRegistration
         registrations.AddSingleton<TeamMemberGoalDecisionStore>();
         registrations.AddSingleton<TeamMemberReportRatingStore>();
         registrations.AddSingleton<OpsPostureSnapshotStore>();
+        registrations.AddSingleton(sp => new TeamMemberCardPlanning(
+            sp.GetRequiredService<ProjectRegistry>(), sp.GetRequiredService<StudioDataRepository>(),
+            sp.GetRequiredService<TeamMemberActivationStore>(), sp.GetRequiredService<AccessSecurityStore>(),
+            sp.GetRequiredService<AgentStudio.Benchmarks.BenchRunStore>(), sp.GetRequiredService<AgentStudio.Benchmarks.BenchLimitEnforcer>(),
+            sp.GetRequiredService<ProjectSettingsService>(), sp.GetRequiredService<IModelSelectionService>(),
+            sp.GetRequiredService<TaskScannerService>(), sp.GetRequiredService<TaskMutationService>(),
+            sp.GetRequiredService<TaskStateMachine>(), sp.GetRequiredService<TimeProvider>()));
         registrations.AddSingleton<TeamMemberOccurrenceService>();
         registrations.AddSingleton<DesignWalkHistory>();
         if (!publicDemoExecutionProfile)

@@ -167,9 +167,16 @@ public sealed class ModelSelectionService : IModelSelectionService
             && ProviderPreferencePolicy.EndReason(preference, _timeProvider.GetUtcNow(),
                 facts.SnapshotFor(preference.Provider)) is null
             ? preference.Provider : null;
+        // A benchmark or hiring occurrence carries an explicit hard pin. Use the same
+        // admission planner as other hard pins before considering the category ranking.
+        facts = facts with { Routing = null, OperatorSwitch = null, ActiveSwitch = null, ConfiguredFallbacks = null };
+        if (request.Pins.Mode == SelectionPinMode.Hard)
+        {
+            var pinned = ModelSelectionPlanner.Plan(request, facts);
+            return new(pinned, QuotaAdmissionPlan.From(pinned)) { PinMode = SelectionPinMode.Hard };
+        }
         // The category ranking owns the alternatives. The existing planner admits each
         // exact candidate against provider health, host acceptance, and model quota.
-        facts = facts with { Routing = null, OperatorSwitch = null, ActiveSwitch = null, ConfiguredFallbacks = null };
         foreach (var candidate in TeamMemberModelCategory.Rank(category, thinking, facts.NowUtc, _pricing, preferred))
         {
             var route = candidate.Route;

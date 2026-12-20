@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "developer",
-  "revision": "2026.12.1",
+  "revision": "2026.12.2",
   "places": [
     "workspace",
     "project"
@@ -42,7 +42,8 @@
     "signalThreshold": 40
   },
   "operations": [
-    "observe"
+    "observe",
+    "card.plan"
   ],
   "model": {
     "thinking": "medium"

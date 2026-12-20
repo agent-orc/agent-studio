@@ -77,6 +77,9 @@ public sealed partial class TeamMemberEndpointsTests
         "product-manager developer design-lead documentation-editor release-manager deployment-hosting")]
     [InlineData("shipped-operations-hosting", 2, "Operations and hosting team",
         "release-manager deployment-hosting operations-warden reliability-engineer fleet-operator security-officer")]
+    [InlineData("shipped-software-product", 3, "Software product team",
+        "product-manager developer design-lead review-lead quality-lead release-manager deployment-hosting card-steward")]
+    [InlineData("shipped-solo-developer", 1, "Solo developer", "developer")]
     public async Task Shipped_templates_place_versioned_teams_and_can_be_saved_as_owner_templates(
         string id, int version, string name, string roleIds)
     {
@@ -100,7 +103,7 @@ public sealed partial class TeamMemberEndpointsTests
         var roleCatalog = factory.Services.GetRequiredService<TeamMemberCatalogue>();
         var expectedTitles = roles.Select(role => Assert.IsType<TeamMemberCatalogueEntry>(roleCatalog.Find(role)).Descriptor.Title);
         var listing = await Post<TeamTemplateListing>(catalogRoute + "/list", null);
-        Assert.Equal(7, listing.Templates.Count);
+        Assert.Equal(9, listing.Templates.Count);
         Assert.All(listing.Templates, entry => Assert.True(entry.Shipped));
         var starter = Assert.Single(listing.Templates, entry => entry.Template == new TeamTemplateRef(id, version));
         Assert.Equal(name, starter.Name);
