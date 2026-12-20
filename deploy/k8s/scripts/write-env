@@ -109,6 +109,11 @@ def write_env(args):
         raise ScriptError("clusters/prod/ changes only through an approved promotion (AGT-5036); "
                           f"{IDENTITY} writes clusters/dev/ only")
     record = deploy_tools.load_release(args.record, args.release)
+    if args.current_schema is not None or args.target_schema is not None:
+        if args.current_schema is None or args.target_schema is None or min(args.current_schema, args.target_schema) < 1:
+            raise ScriptError("both current and target schema must be positive integers")
+        if args.target_schema < args.current_schema:
+            raise ScriptError(f"switch refused: current schema {args.current_schema}, target schema {args.target_schema}")
     if args.dry_run:
         return dry_run(args, record)
     if args.output:
@@ -125,6 +130,8 @@ def main():
     parser.add_argument("--repository", help="checkout of the environment repository")
     parser.add_argument("--record", default="release-images.json",
                         help="release-images.json of the release (default: ./release-images.json)")
+    parser.add_argument("--current-schema", type=int, help="observed DEV store schema for a rehearsal switch")
+    parser.add_argument("--target-schema", type=int, help="store schema supported by the exact target release")
     parser.add_argument("--dry-run", action="store_true", help="write a copy of clusters/dev/ and commit nothing")
     parser.add_argument("--output", help="empty folder for the dry-run copy (default: a new temporary folder)")
     args = parser.parse_args()

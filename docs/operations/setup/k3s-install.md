@@ -240,6 +240,11 @@ These services and Compose files have no workload, for the reason given:
 
 Differences to the Compose stack that later cards close:
 
+- Hosted Git provisioning and preview host settings are installation-specific.
+  DEV rehearsals use external DEV-owned Git remotes.
+- The optional backup target Secret can supply `rclone.conf` for an
+  explicitly configured rclone remote.
+
 - The Operations Server is not published on host loopback port 5081. The DEV
   runner roles run in the cluster (AGT-5033) and need no host agent, so it
   stays cluster-internal; a host agent outside the cluster still has no
