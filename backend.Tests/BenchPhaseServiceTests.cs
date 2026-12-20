@@ -1,5 +1,6 @@
 using System.Text.Json;
 using AgentStudio.Benchmarks;
+using AgentStudio.Deploy;
 using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Projects;
 using System.Net;
@@ -81,6 +82,52 @@ public sealed class BenchPhaseServiceTests : IDisposable
             Assert.Equal(2, recorded.GetProperty("rounds").GetInt32());
             Assert.Equal(1, recorded.GetProperty("escalations").GetInt32());
         }
+    }
+
+    [Fact]
+    public async Task Check_host_outage_retries_after_persisted_backoff_without_a_followup()
+    {
+        var store = new BenchRunStore(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            { ["TaskRepository"] = _root }).Build(), new AtomicJsonFileWriter());
+        var id = Guid.NewGuid();
+        var run = new BenchRun(id, new("kit", "main", "v1", new string('a', 64)), "commit", "static-web",
+            new("pilot", "team", new Dictionary<string, BenchMemberSettings>()), 30, 6, $"bench-{id:N}",
+            BenchRunStates.Running, _clock.GetUtcNow(), _clock.GetUtcNow(), Phases: BenchPhasePolicy.Create(),
+            BaseDomain: "omgai.dev");
+        store.Write(run);
+        store.WriteKit(id, new("commit", run.Kit.Checksum, new Dictionary<string, string>
+        {
+            ["checks/probes.json"] = """[{"id":"home","path":"/","contains":"lesson"}]""",
+        }));
+        var app = new FakeHostedApp(store, _clock, true) { HostUnavailable = true };
+        async Task Advance() => await new BenchPhaseService(store, app, _clock).AdvanceAsync(store.Read(id)!, default);
+        await Advance(); // pending
+        await Advance(); // card
+        await Advance(); // deployment
+        for (var attempt = 0; attempt < 8; attempt++)
+        {
+            await Advance();
+            var phase = store.Read(id)!.Phases![0];
+            Assert.Equal("checking", phase.State);
+            Assert.Equal(0, phase.Rounds);
+            Assert.Equal(0, phase.Escalations);
+            Assert.Equal(ReleaseCheckHostException.DockerUnavailable, Assert.Single(phase.Checks!).Evidence);
+            var delay = TimeSpan.FromSeconds(Math.Min(900, 15 * (1 << attempt)));
+            Assert.Equal(_clock.GetUtcNow() + delay, phase.CheckRetryAt);
+            _clock.Advance(delay - TimeSpan.FromSeconds(1));
+            await Advance();
+            Assert.Equal(attempt + 1, app.GateCalls);
+            _clock.Advance(TimeSpan.FromSeconds(1));
+        }
+        app.HostUnavailable = false;
+        await Advance();
+        await Advance();
+        var passed = store.Read(id)!.Phases![0];
+        Assert.Equal("passed", passed.State);
+        Assert.Equal(0, passed.Rounds);
+        Assert.Null(passed.CheckRetryAt);
+        Assert.Equal(0, passed.CheckHostFailures);
+        Assert.Equal(["P1:0"], app.Triggers);
     }
 
     [Fact]
@@ -275,6 +322,8 @@ public sealed class BenchPhaseServiceTests : IDisposable
 
     private sealed class FakeHostedApp(BenchRunStore store, TimeProvider clock, bool green) : IBenchPhaseEffects
     {
+        public bool HostUnavailable { get; set; }
+        public int GateCalls { get; private set; }
         public List<string> Triggers { get; } = [];
         public List<string> Promotions { get; } = [];
         public List<string> StageChecks { get; } = [];
@@ -299,6 +348,8 @@ public sealed class BenchPhaseServiceTests : IDisposable
 
         public async Task<BenchGateResult> GateAsync(BenchRun run, BenchPhase phase, VerifiedBenchKit kit, CancellationToken ct)
         {
+            GateCalls++;
+            if (HostUnavailable) throw new ReleaseCheckHostException(ReleaseCheckHostException.DockerUnavailable);
             var target = new FakeHttpTarget(phase.Hostname!, green);
             var runner = new NetworkHealthCheckProbe(target, new HealthCheckConnector(), clock);
             var checks = (await BenchProbe.RunAsync(runner, phase.Hostname!, BenchProbe.ForPhase(kit, phase.Id, stage: false), ct)).ToList();

@@ -206,10 +206,21 @@ The file-backed endpoint has these durable and asynchronous parts:
    available when the writer drops embedded content. At zero stream bytes,
    the writer drops all embedded artifact content.
 
+   Equal diagnosis and delivery path lists are stored once, using
+   `changedPathsSameAsDelivery` in the hashed workspace proof. Journal reads
+   restore both lists after hash verification. As a final compaction step the
+   journal retains at most 128 paths per list, then zero if needed, recording
+   `originalChangedPathCount` and `originalDeliveryChangedPathCount` for each
+   shortened list. Readers use the original counts and treat shortened lists
+   as incomplete. Automatic acceptance holds such a delivery for human review.
+   Existing format 3 entries remain readable and their hashes remain valid.
+
    If the journal still exceeds 512 KiB, both ReviewReport routes settle a
    compact receipt as `ReviewInfra` with classification `ReviewReportOversize`.
    The receipt retains the fenced report identity, repository and delivered
-   result proof. It keeps valid tree, merge-base and integration-tip hashes.
+   result proof, and its summary records the original outcome, failure
+   classification and failed command names, bounded with the same text limit.
+   It keeps valid tree, merge-base and integration-tip hashes.
    An invalid tree hash becomes `unknown`, and invalid optional commit hashes
    are omitted. The server acknowledges the terminal attempt with
    HTTP 200 after the receipt and authority settlement are durable, and the

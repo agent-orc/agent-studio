@@ -14,7 +14,8 @@ public sealed record BenchPhase(string Id, string Gate, string Version, string S
     IReadOnlyList<BenchTokens>? Tokens = null, double WorkSeconds = 0, double WaitSeconds = 0,
     int Rounds = 0, int Escalations = 0, DateTimeOffset? StartedAt = null,
     string? DeploymentId = null, string? ReleaseId = null, bool Triggered = false,
-    DateTimeOffset? RoundStartedAt = null, DateTimeOffset? GateStartedAt = null, DateTimeOffset? GateFinishedAt = null, DateTimeOffset? FinishedAt = null);
+    DateTimeOffset? RoundStartedAt = null, DateTimeOffset? GateStartedAt = null, DateTimeOffset? GateFinishedAt = null, DateTimeOffset? FinishedAt = null,
+    int CheckHostFailures = 0, DateTimeOffset? CheckRetryAt = null);
 
 internal static class BenchPhasePolicy
 {
@@ -46,6 +47,17 @@ internal static class BenchPhasePolicy
         return kind is not ("production" or "preview") && phase.State == "running" && phase.Triggered && domains.SequenceEqual([version]);
     }
 
+    internal static BenchPhase RetryCheckHost(BenchPhase phase, string reason, DateTimeOffset now)
+    {
+        var failures = Math.Min(phase.CheckHostFailures + 1, 7);
+        var delay = TimeSpan.FromSeconds(Math.Min(900, 15 * (1 << (failures - 1))));
+        return phase with
+        {
+            Checks = [new("check-host", false, reason)], Screenshots = [],
+            CheckHostFailures = failures, CheckRetryAt = now + delay,
+        };
+    }
+
     internal static BenchPhase CompleteGate(BenchPhase phase, IReadOnlyList<BenchCheck> checks,
         IReadOnlyList<BenchScreenshot> screenshots, IReadOnlyList<BenchTokens> tokens, DateTimeOffset now)
     {
@@ -54,6 +66,7 @@ internal static class BenchPhasePolicy
         return phase with
         {
             Checks = checks, Screenshots = screenshots, Tokens = tokens,
+            CheckHostFailures = 0, CheckRetryAt = null,
             State = passed ? "promoting" : FailureState(phase),
             Escalations = !passed && phase.Rounds == 2 ? 1 : phase.Escalations,
             WaitSeconds = phase.WaitSeconds + Math.Max(0, (now - phase.GateStartedAt!.Value).TotalSeconds),

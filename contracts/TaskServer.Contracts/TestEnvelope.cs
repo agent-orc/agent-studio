@@ -151,15 +151,16 @@ public sealed class TestCommandEnvelope : IDisposable
     public TestCommandEnvelope(IReadOnlyDictionary<string, string> declared, Action<string>? log = null,
         string? home = null, string? temp = null, TestEnvelopeDefinition? definition = null,
         string? reservedCgroup = null, int? processorCount = null, TestCommandCgroupOwner? cgroupOwner = null,
-        TestCommandMemoryLimit? memory = null)
-        : this(declared, log, home, temp, definition, null, null, reservedCgroup, processorCount, cgroupOwner, memory) { }
+        TestCommandMemoryLimit? memory = null, int? processorLimit = null)
+        : this(declared, log, home, temp, definition, null, null, reservedCgroup, processorCount, cgroupOwner, memory, processorLimit) { }
 
     internal TestCommandEnvelope(IReadOnlyDictionary<string, string> declared, Action<string>? log,
         string? home, string? temp, TestEnvelopeDefinition? definition, string? mountRoot, string? selfCgroup,
         string? reservedCgroup = null, int? processorCount = null, TestCommandCgroupOwner? cgroupOwner = null,
-        TestCommandMemoryLimit? memory = null)
+        TestCommandMemoryLimit? memory = null, int? processorLimit = null)
     {
-        var cores = Math.Clamp(processorCount ?? TestEnvelope.ProcessorCount, 1, TestEnvelope.ProcessorCount);
+        var limit = Math.Clamp(processorLimit ?? TestEnvelope.ProcessorCount, 1, 64);
+        var cores = Math.Clamp(processorCount ?? TestEnvelope.ProcessorCount, 1, limit);
         _log = log;
         _peakLoad = _startLoad;
         _sampler = new Timer(_ => { var load = LoadPerCore(); if (load is { } value)
@@ -303,10 +304,22 @@ public sealed class TestCommandEnvelope : IDisposable
             using var process = System.Diagnostics.Process.Start(info)!;
             var stdout = process.StandardOutput.ReadToEndAsync(timeout.Token);
             var stderr = process.StandardError.ReadToEndAsync(timeout.Token);
-            try { await process.WaitForExitAsync(timeout.Token); }
-            catch (OperationCanceledException) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync(CancellationToken.None); throw; }
-            var version = (await stdout).Trim();
-            await stderr;
+            string version;
+            try
+            {
+                await process.WaitForExitAsync(timeout.Token);
+                version = (await stdout.WaitAsync(timeout.Token)).Trim();
+                await stderr.WaitAsync(timeout.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) { }
+                using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                try { await process.WaitForExitAsync(cleanup.Token); }
+                catch (OperationCanceledException) when (cleanup.IsCancellationRequested) { }
+                throw;
+            }
             if (process.ExitCode == 0 && version.Length is > 0 and <= 64) _sdkVersion = version;
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException

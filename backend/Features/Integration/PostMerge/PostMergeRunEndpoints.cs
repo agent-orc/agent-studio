@@ -128,7 +128,8 @@ public static class PostMergeRunEndpoints
             var record = registry.FindByIdOrDisplayName(project) ?? registry.FindByShortCode(project);
             if (record is null) return Results.NotFound();
             if (observation.TipSha is not { Length: 40 } || !observation.TipSha.All(Uri.IsHexDigit)
-                || observation.WindowMinutes < 0 || observation.AdmissionReason?.Length > 256)
+                || observation.WindowMinutes < 0 || observation.AdmissionReason?.Length > 256
+                || observation.OwnerRunId is { Length: > 80 or 0 })
                 return Results.BadRequest(new { error = "invalid post-merge window observation" });
             store.ObserveWindow(record.Id, observation);
             return Results.NoContent();

@@ -514,6 +514,8 @@ public sealed class RemoteRunnerDaemon
                 sample, occupied + interactiveChat.HeavyCount, _client.HostMaxParallelism,
                 loadGate.Threshold, envelope, quota, disk, isReview: false, now,
                 declaredReviewSlots: _options.HostReviewSlots);
+            if (_client.PostMergeCapacityReserved && decision.Admitted)
+                decision = decision with { AvailableSlots = 0, Reason = "Due post-merge window has reserved coding capacity." };
             if (sustainedLoad && decision.HoldCode is null)
                 decision = new(0, $"Sustained load gate closed at the {loadGate.Threshold:0.00} load/core threshold.",
                     decision.LoadPerCore, HoldCode: "host-load-gate");
@@ -608,7 +610,8 @@ public sealed class RemoteRunnerDaemon
         using var postMergeStop = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
         var postMergePoll = _options.Role == "coding" && _options.PostMergeEnabled && envelopeAvailable
             ? PostMergeHostScheduler.RunForHostAsync(_options, _client,
-                () => Volatile.Read(ref codingOccupancy) + interactiveChat.HeavyCount, _log, postMergeStop.Token)
+                () => Volatile.Read(ref codingOccupancy) + interactiveChat.HeavyCount, _log, postMergeStop.Token,
+                () => HostMemoryAdmission.Decide(latestTelemetry) is { Closed: true } memory ? memory.Detail : null)
             : Task.CompletedTask;
         var invocationPoll = ClaimedInvocationCapture.PollAsync(_options, _client, _log, auxiliaryStop.Token);
         var decisionPoll = new OrchestratorDecisionJobAdmission(_options, _client, _log).PollAsync(auxiliaryStop.Token);

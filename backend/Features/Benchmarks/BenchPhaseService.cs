@@ -1,3 +1,5 @@
+using AgentStudio.Deploy;
+
 namespace AgentStudio.Benchmarks;
 
 internal sealed record BenchDeployment(string Id, string ReleaseId, string Commit, string Hostname, DateTimeOffset DeployedAt);
@@ -56,7 +58,17 @@ internal sealed class BenchPhaseService(BenchRunStore store, IBenchPhaseEffects 
         }
         if (phase.State == "checking")
         {
-            var gate = await effects.GateAsync(run, phase, store.ReadKit(run.Id), ct);
+            if (phase.CheckRetryAt > now) return;
+            BenchGateResult gate;
+            try
+            {
+                gate = await effects.GateAsync(run, phase, store.ReadKit(run.Id), ct);
+            }
+            catch (ReleaseCheckHostException error) when (!ct.IsCancellationRequested)
+            {
+                Save(run, BenchPhasePolicy.RetryCheckHost(phase, error.Message, clock.GetUtcNow()));
+                return;
+            }
             now = clock.GetUtcNow();
             phase = BenchPhasePolicy.CompleteGate(phase, gate.Checks, gate.Screenshots, effects.Usage(run, phase, now), now);
             Save(run, phase);

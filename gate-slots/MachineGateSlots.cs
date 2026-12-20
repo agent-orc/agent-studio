@@ -76,7 +76,7 @@ internal sealed class MachineGateSlots
     /// never borrows the short slot.
     /// </summary>
     internal async Task<IReadOnlyList<Lease>> TryAcquireFreeAsync(int count, int wanted, CancellationToken ct,
-        GateDurationClass durationClass = GateDurationClass.Unknown)
+        GateDurationClass durationClass = GateDurationClass.Unknown, bool reserveFirstSlot = false)
     {
         if (count is < 1 or > 64) throw new ArgumentOutOfRangeException(nameof(count));
         var started = _clock.GetTimestamp();
@@ -86,6 +86,7 @@ internal sealed class MachineGateSlots
             foreach (var slot in GateSlotFairnessPolicy.Eligible(count, durationClass, TimeSpan.Zero).Slots)
             {
                 if (leases.Count >= wanted) break;
+                if (reserveFirstSlot && slot == 0) continue;
                 var lease = await TryTakeAsync(slot, count, started, collision: false, ct).ConfigureAwait(false);
                 if (lease is not null) leases.Add(lease);
             }

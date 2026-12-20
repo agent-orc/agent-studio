@@ -308,6 +308,119 @@ class RunReportingTests(DryRunFixture):
         self.assertEqual(self.calls, [])
 
 
+class StackComparisonTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.stack = Path(scratch.name)
+        self.namespace = runpy.run_path(str(SCRIPTS / "studio-deploy"))["execute"].__globals__
+        self.live, self.target = "a" * 40, "b" * 40
+        self.before = {
+            "compose.yaml": "services:\n  api:\n    environment:\n      OLD: old\n",
+            "Caddyfile.frontend": "@api path /api/*\n",
+        }
+        self.after = {
+            "compose.yaml": self.before["compose.yaml"] + "      HostedGit__BaseUrl: release\n"
+                            "    volumes:\n      - /host:/git-data:ro\n  git:\n    image: git\n",
+            "Caddyfile.frontend": "@api path /api/* /git/*\n",
+        }
+        for name, contents in self.before.items():
+            (self.stack / name).write_bytes(("# local comment\r\n" + contents.replace("\n", "\r\n")).encode())
+        self.secret = os.urandom(20).hex()
+        (self.stack / ".env").write_text(f"SECRET={self.secret}\n")
+        (self.stack / "compose.override.yaml").write_text(f"services:\n  api:\n    environment:\n      PRIVATE: {self.secret}\n")
+        self.effective = {"services": {"api": {"environment": {"OLD": "old", "PRIVATE": self.secret}}}}
+        self.driver = self.namespace["Installation"].__new__(self.namespace["Installation"])
+        self.driver.stack, self.driver.engine, self.driver.env = self.stack, None, self.stack / ".env"
+        self.driver.previous, self.driver.commit = self.live, self.target
+        self.driver.outage, self.driver.outcome = None, "stopped-before-switch"
+        self.driver.save, self.driver.report = Mock(), Mock()
+        self.driver.runner_release_id = Mock(return_value="fixture")
+        self.driver.perform = Mock(return_value=None)
+        self.release = patch.dict(self.namespace, release_stack=lambda commit: {
+            self.live: self.before, self.target: self.after}[commit])
+        self.release.start()
+        self.addCleanup(self.release.stop)
+
+    def compare(self, *, failure=False):
+        reporter = self.namespace["RunReporter"].__new__(self.namespace["RunReporter"])
+        reporter.token = "fixture-token"
+        reporter.send = Mock()
+        record = {"id": "fixture", "toCommit": self.target, "fromCommit": self.live,
+                  "version": "0.9.5", "startedAtUtc": "2026-12-20T00:00:00Z", "steps": []}
+        result = SimpleNamespace(stdout=json.dumps(self.effective), stderr=self.secret)
+        stdout = io.StringIO()
+        with patch("subprocess.run", return_value=result) as command, redirect_stdout(stdout):
+            if failure:
+                command.side_effect = subprocess.CalledProcessError(1, "docker", stderr=self.secret)
+            status = self.namespace["execute"](self.driver, record,
+                SimpleNamespace(skip_kori=True, accept_red_verification=None), reporter)
+        self.assertEqual(status, 0)
+        self.assertEqual(record["outcome"], "succeeded")
+        self.assertIn("switch", [call.args[0] for call in self.driver.perform.call_args_list])
+        self.assertEqual(command.call_args.args[0][-5:], ["--profile", "*", "config", "--format", "json"])
+        messages = [call.args[2].get("message") for call in reporter.send.call_args_list]
+        for output in (stdout.getvalue(), json.dumps(record), json.dumps(messages)):
+            self.assertNotIn(self.secret, output)
+        self.assertIn(record["note"], messages)
+        self.assertIn(record["note"], stdout.getvalue())
+        return record["note"]
+
+    def test_release_changes_and_private_configuration(self):
+        note = self.compare()
+        introduced, older = note.split("Older differences: ")
+        self.assertIn("HostedGit__BaseUrl", introduced)
+        self.assertIn("Caddyfile.frontend route @api path /api/* /git/*", introduced)
+        self.assertIn("api volume /git-data", introduced)
+        self.assertIn("git service", introduced)
+        self.assertEqual(older, "none")
+
+    def test_older_drift_and_effective_override(self):
+        (self.stack / "compose.yaml").write_text("services:\n  api: {}\n")
+        self.effective["services"]["api"]["environment"] = {"HostedGit__BaseUrl": self.secret}
+        introduced, older = self.compare().split("Older differences: ")
+        self.assertNotIn("HostedGit__BaseUrl", introduced)
+        self.assertIn("api setting OLD", older)
+
+    def test_comparison_failure_is_advisory(self):
+        self.assertEqual(self.compare(failure=True), "Stack comparison: not checked")
+
+    def test_nested_volume_default_and_inherited_setting(self):
+        inherited = "services:\n  base:\n    environment:\n      - INHERITED=value\n"
+        compose = ("services:\n  api:\n    extends: {file: common.yaml, service: base}\n"
+                   "    volumes:\n      - ${SOCKET_DIR:-${DATA_DIR}/socket}:/run/socket:ro\n")
+        self.before["compose.yaml"] = self.after["compose.yaml"] = compose
+        (self.stack / "compose.yaml").write_text(compose)
+        self.after["Caddyfile.frontend"] = self.before["Caddyfile.frontend"]
+        self.effective = {"services": {"api": {"volumes": [{"target": "/run/socket", "source": self.secret}]}}}
+        with patch.dict(self.namespace, run=Mock(return_value=inherited)):
+            note = self.compare()
+        self.assertIn("Older differences: compose.yaml api setting INHERITED", note)
+        self.assertNotIn("volume", note)
+
+    def test_long_report_preserves_both_categories(self):
+        reporter = self.namespace["RunReporter"].__new__(self.namespace["RunReporter"])
+        reporter.token = "fixture-token"
+        report = "Stack comparison\nIntroduced by this release: " + "new " * 200 + "\nOlder differences: " + "old " * 200
+        message = reporter.message(report)
+        self.assertLessEqual(len(message.encode("utf-16-le")), 1024)
+        self.assertIn("Introduced by this release:", message)
+        self.assertIn("Older differences:", message)
+        self.assertIn("see record", message)
+
+    def test_standalone_command(self):
+        config = self.stack / "config.json"
+        config.write_text(json.dumps({"studio": {"stack": str(self.stack)}}))
+        stdout = io.StringIO()
+        with (patch.object(sys, "argv", ["studio-deploy", "--check-stack", "--live-commit", self.live,
+                                        "--commit", self.target, "--config", str(config)]),
+              patch("subprocess.run", return_value=SimpleNamespace(stdout=json.dumps(self.effective))),
+              redirect_stdout(stdout)):
+            self.assertEqual(self.namespace["main"](), 0)
+        self.assertIn("HostedGit__BaseUrl", stdout.getvalue())
+        self.assertNotIn(self.secret, stdout.getvalue())
+
+
 class ServerTransactionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

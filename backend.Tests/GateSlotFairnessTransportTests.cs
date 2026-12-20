@@ -137,6 +137,8 @@ public sealed class GateSlotFairnessTransportTests : IDisposable
         Assert.Equal(BuildTestGateVerdict.Ok, unmeasured.Verdict);
         Assert.Equal(BuildTestGateVerdict.Ok, measured.Verdict);
         Assert.Equal([3600, 1488], sent.Select(invocation => invocation.TimeoutSeconds).ToArray());
+        Assert.Null(sent[0].Request.EstimatedDurationSeconds);
+        Assert.Equal(496, sent[1].Request.EstimatedDurationSeconds);
         // The worker deadline holds the queue wait and the run, both now from the class budget.
         Assert.Equal(2 * (3600 - 1488), sent[0].OverallTimeoutSeconds - sent[1].OverallTimeoutSeconds);
         Assert.Contains($" {sent[1].OverallTimeoutSeconds}s ", commands[1]);

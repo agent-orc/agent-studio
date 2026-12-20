@@ -46,29 +46,7 @@ internal static class HostedGitEndpoints
             // Validate signing material before creating durable state.
             var setup = credentials.Issue(url, HostedRepositoryCredentials.Setup);
             await repositories.EnsureCreatedAsync(project, integration, ct);
-            var checkout = ProjectServerCheckoutService.ManagedPath(project);
-            if (!Directory.Exists(checkout))
-            {
-                var temporary = checkout + ".creating-" + Guid.NewGuid().ToString("N");
-                Directory.CreateDirectory(Path.GetDirectoryName(checkout)!);
-                try
-                {
-                    await HostedGitRepository.GitAsync(repositories.RootPath,
-                        ["clone", "--no-local", "--branch", integration, "--", repositories.PathFor(project), temporary], ct);
-                    await HostedGitRepository.GitAsync(temporary, ["remote", "set-url", "origin", url], ct);
-                    try { Directory.Move(temporary, checkout); }
-                    catch (IOException exception) when (Directory.Exists(checkout))
-                    {
-                        SilentCatch.Note(exception, "A concurrent retry published the hosted repository checkout");
-                    }
-                }
-                finally
-                {
-                    if (Directory.Exists(temporary)) Directory.Delete(temporary, recursive: true);
-                }
-            }
-            if (await HostedGitRepository.GitAsync(checkout, ["remote", "get-url", "origin"], ct) != url)
-                return Results.Conflict(new { error = "The existing server checkout has a different origin." });
+            var checkout = await repositories.EnsureCheckoutAsync(project, integration, ct);
             var actor = AccessSecurityMiddleware.ActorId(context, "local-operator");
             var actorName = (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] as HumanPrincipal)?.User.Username ?? actor;
             projects.AttachHostedRepository(project, url, checkout, actor, actorName,

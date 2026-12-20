@@ -10,8 +10,21 @@ internal interface IReleaseCheckRunner
     Task<SiblingProbeEvidence> ProbeAsync(string hostname, string studioHost, string domain, CancellationToken ct);
 }
 
-internal sealed class GateReleaseCheckRunner(IConfiguration configuration) : IReleaseCheckRunner
+internal sealed class GateReleaseCheckRunner : IReleaseCheckRunner
 {
+    private readonly IConfiguration configuration;
+    private readonly Func<string, IReadOnlyList<string>, string, TimeSpan, CancellationToken, Action<string>?, Task<int>> _runProcess;
+
+    public GateReleaseCheckRunner(IConfiguration configuration)
+        : this(configuration, RemoteGateProcess.RunForExitCodeAsync) { }
+
+    internal GateReleaseCheckRunner(IConfiguration configuration,
+        Func<string, IReadOnlyList<string>, string, TimeSpan, CancellationToken, Action<string>?, Task<int>> runProcess)
+    {
+        this.configuration = configuration;
+        _runProcess = runProcess;
+    }
+
     internal const string LoadImage = "grafana/k6@sha256:c787d14a57c77391fe7ba129b6b0dc7e443ff4fbf0f20846e998200b6f9fd722";
     internal const string ScanImage = "ghcr.io/zaproxy/zaproxy@sha256:5ca82326d46caeb263d64ace43af453219ba1c86375017d079b315680e24e2d7";
     internal const string BrowserImage = "mcr.microsoft.com/playwright@sha256:8fb7af3bb488c51364d6554876a8eddf377736608327dbdf4177b4901faf7bc9";
@@ -71,21 +84,44 @@ internal sealed class GateReleaseCheckRunner(IConfiguration configuration) : IRe
         return await ExecuteAsync(script, "bench.cjs", command, 180, ct, maxCharacters: maxCharacters);
     }
 
+    private async Task ProbeToolsAsync(string host, CancellationToken ct)
+    {
+        int exit;
+        try
+        {
+            exit = await _runProcess("ssh", RemoteGateTransport.SshArguments(host,
+                "command -v flock >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1 && command -v docker >/dev/null 2>&1 || exit 70"),
+                Path.GetTempPath(), TimeSpan.FromSeconds(20), ct, null);
+        }
+        catch (Exception error) when (!ct.IsCancellationRequested &&
+            error is IOException or TimeoutException or System.ComponentModel.Win32Exception)
+        {
+            throw new ReleaseCheckHostException(ReleaseCheckHostException.Unreachable);
+        }
+        if (exit == 70) throw new ReleaseCheckHostException(ReleaseCheckHostException.ToolMissing);
+        if (exit != 0) throw new ReleaseCheckHostException(ReleaseCheckHostException.Unreachable);
+    }
+
     private async Task<string> ExecuteAsync(string? script, string? file, string command, int timeoutSeconds,
         CancellationToken ct, bool scanner = false, int maxCharacters = MaxEvidenceCharacters)
     {
+        var host = (configuration["ReleaseChecks:SshHost"] ?? configuration["RemoteGate:SshHost"])?.Trim();
+        if (!RemoteGateOptions.IsApprovedHost(host))
+            throw new ReleaseCheckHostException(ReleaseCheckHostException.Unreachable);
+
+        await ProbeToolsAsync(host!, ct);
         await _remoteGate.WaitAsync(ct);
         try
         {
-            var options = RemoteGateOptions.Read(configuration);
             var name = "studio-release-check-" + Guid.NewGuid().ToString("N");
             var writeScript = script is null ? "" : $"printf '%s' {Quote(script)} > \"$work/{file}\"\n";
             var mount = scanner ? "-v \"$work:/zap/wrk:rw\"" : "-v \"$work:/work:rw\"";
-            var acceptedExit = scanner ? "[ \"$code\" -le 2 ] || exit \"$code\"" : "[ \"$code\" -eq 0 ] || exit \"$code\"";
+            var acceptedExit = scanner ? "[ \"$code\" -le 2 ] || exit 1" : "[ \"$code\" -eq 0 ] || exit 1";
             var shell = $$"""
                 set -eu
                 exec 9>/tmp/agentstudio-release-check.lock
                 flock -n 9
+                timeout --signal=KILL 20s docker info >/dev/null 2>&1 || exit 71
                 work=$(mktemp -d)
                 cleanup() { docker rm -f {{name}} >/dev/null 2>&1 || true; rm -rf "$work"; }
                 trap cleanup EXIT
@@ -100,14 +136,26 @@ internal sealed class GateReleaseCheckRunner(IConfiguration configuration) : IRe
                 head -c {{maxCharacters + 1}} "$work/result.json"
                 """;
             var output = new System.Text.StringBuilder();
-            await RemoteGateProcess.RunAsync("ssh", RemoteGateTransport.SshArguments(options.Host, "bash -c " + Quote(shell)),
-                Path.GetTempPath(), TimeSpan.FromSeconds(timeoutSeconds + 40), ct, line =>
+            var exit = await _runProcess("ssh", RemoteGateTransport.SshArguments(host!, "bash -c " + Quote(shell)),
+                Path.GetTempPath(), TimeSpan.FromSeconds(timeoutSeconds + 60), ct, line =>
                 {
                     if (output.Length <= maxCharacters) output.AppendLine(line);
                 });
+            if (exit == 71) throw new ReleaseCheckHostException(ReleaseCheckHostException.DockerUnavailable);
+            if (exit == 255) throw new ReleaseCheckHostException(ReleaseCheckHostException.Unreachable);
+            if (exit != 0) throw new IOException("Release check could not complete.");
             if (output.Length > maxCharacters) throw new IOException("Release check evidence exceeds its budget.");
             return output.ToString();
         }
         finally { _remoteGate.Release(); }
     }
+}
+
+internal sealed class ReleaseCheckHostException(string message) : IOException(message)
+{
+    internal const string Unreachable = "The check host is not reachable.";
+    internal const string DockerUnavailable = "The Docker service on the check host is not reachable.";
+    internal const string ToolMissing = "A required tool (flock, timeout or Docker client) is missing on the check host.";
+
+    internal static bool IsHostError(string? error) => error is Unreachable or DockerUnavailable or ToolMissing;
 }

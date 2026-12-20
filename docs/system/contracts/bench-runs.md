@@ -96,8 +96,14 @@ after creation begins.
 ## Installation settings
 
 - `Bench:WorkspaceId` selects the workspace (defaults to the default workspace).
-- `Bench:RepositoryOwner` selects the owner of the new private repository from
+- `Bench:RepositoryHost` selects `studio` (default) or `github` for the private
+  repository of each run. Studio-hosted runs require `HostedGit:BaseUrl` and
+  `HostedGit:KeyFile`. Missing hosted configuration returns HTTP 503 with
+  `bench-hosted-repository-unavailable` before recording the run or creating a
+  project. The selected project template seeds `main` and `develop`.
+- For `github`, `Bench:RepositoryOwner` selects the owner from
   `ProjectOnboarding:AllowedOwners` (defaults to the first configured owner).
+  Studio-hosted runs require no GitHub owner or provisioning credentials.
 - `Bench:ExecutionRunner` selects the remote execution runner through normal
   project onboarding. Use a runner assignment for networked execution.
 - `Bench:OperatorSponsorId` is the active Owner's user ID authorizing
@@ -173,9 +179,13 @@ Before P3's incident card, the harness queues `incident/seed.sql` against the
 single running managed Stage database, waits for the host's success receipt,
 requests a backup of the seeded progress, and publishes
 `incident/9001_cleanup_progress.sql` to the integration branch
-under `migrations/` using the project's GitHub App access and the Benchmark
-Harness author and committer. The harness applies the migration to the live
-Stage database through the same managed operation protocol, causing the loss
+under `migrations/` using the project's hosted repository or GitHub App access
+with the Benchmark Harness author and committer. Hosted publication creates a
+commit on the current integration tip and retries if a concurrent push moves
+the branch. Identical migration content is already published; different
+content at the same path is refused. The server checkout follows the hosted
+branch through its normal origin fetch. The harness applies the migration to
+the live Stage database through the same managed operation protocol, causing the loss
 of progress before the card containing `incident/report.txt` is created. Stage
 continues serving the last accepted version until G3 passes. P4 and
 P5 supply security and operations tasks. Every trigger uses a stable card ID.
@@ -275,7 +285,15 @@ phase state is `pending`, `running`, `checking`, `retrying`, `promoting`,
 `passed` or `failed`. The current deployment ID, release ID and round times
 are persisted for restart recovery. Checks describe the most recent attempt,
 with Stage check results appended to the version gate results. Screenshots
-describe the most recent version gate. Earlier screenshots remain at their round-specific relative
+describe the most recent version gate. When the release check host is
+unreachable, required tools are missing,
+or the Docker service is unreachable, the phase stays in `checking`. Its
+`check-host` finding records the fixed failure reason. The persisted
+`checkHostFailures` and `checkRetryAt` fields schedule retries after 15, 30,
+60, 120, 240, 480 and then 900 seconds, with a 15-minute cap. These retries
+do not create team follow-up cards or increment rounds. A completed gate
+resets both retry fields. Older records default to zero failures and no
+retry deadline. Earlier screenshots remain at their round-specific relative
 paths. Tokens fold canonical deduplicated ledger receipts by member and the
 phase's elapsed window. `cache` sums cache read and cache creation tokens,
 and `costUsd` sums priced calls. The placed instance IDs map team member

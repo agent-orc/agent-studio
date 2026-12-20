@@ -138,6 +138,7 @@ public sealed class AcceptanceTeamDecisions
 
     private bool EligibleNow(TaskInfo card, TeamDecisionRight right, CancellationToken ct)
     {
+        if (RemoteReviewSettlementPolicy.CurrentReviewPathsShortened(card, authority)) return false;
         var gate = pipeline.Read(card.FolderPath)?.Steps.LastOrDefault(step => step.StepId == PipelineCatalogue.BuildTestGateStepId);
         return Eligible(card, right, integration.ReadForAcceptance(card), AcceptanceIntegrationPolicy.IsIntegrationRequired(card),
             transitions.HasAcceptanceBatchGateRefusal(card, ct) || gate?.Status == PipelineStepStatus.Failed

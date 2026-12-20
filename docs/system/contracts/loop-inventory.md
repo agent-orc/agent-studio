@@ -190,7 +190,7 @@ These loops collect facts and admit bounded work. They do not re-enter card reco
 - **Kind:** Tick
 - **Where:** `runner/PostMergeHostScheduler.cs`, `RunForHostAsync` and `TickAsync`.
 - **Re-entry trigger:** One-minute coding-host poll discovers registered post-merge projects and observes their fetched integration branches before and during sequential test execution.
-- **Budget:** `PostMergeHostScheduler.DefaultWindowMinutes = 30` (overridden by project look-ahead minutes); `NightlyRunsPerDay = 1` terminal nightly receipt per UTC date, with admission retries only from 02:15 to 06:15 UTC.
+- **Budget:** `PostMergeHostScheduler.DefaultWindowMinutes = 30` (overridden by project look-ahead minutes); `NightlyRunsPerDay = 1` terminal nightly receipt per UTC date, with admission retries only from 02:15 to 06:15 UTC. Window and nightly execution deadlines are three and twelve hours; external requests and Git steps have separate two- and five-minute limits.
 - **Signal raised:** `pendingWindow.starved` on `/api/develop-states` with fetched tip, opening time, observation time and admission reason; shown on project Operations. This is an observation poll, not a card recovery loop: starvation raises attention without bypassing occupied-slot or load admission. Nightly terminal evidence closes same-day re-entry.
 - **Breaker test:** `backend.Tests/Architecture/PostMergeWindowBudgetTests.cs`; real fake-host execution and restart coverage in `runner.Tests/PostMergeHostSchedulerTests.cs`.
 - **Last fired:** Not yet deployed; AGT-3967 fake-host busy-window reproduction.

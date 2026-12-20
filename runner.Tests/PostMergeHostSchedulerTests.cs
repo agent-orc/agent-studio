@@ -184,6 +184,13 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
         Assert.All(targets, target => Assert.True(Directory.Exists(Path.Combine(stateRoot, "post-merge", target.ProjectId, ".git"))));
         var placements = host.Placements.ToArray();
         var firstNightly = Array.FindIndex(placements, placement => placement.Kind == "nightly");
+        if (busy && !gateAvailableAtPlacement)
+        {
+            Assert.Equal(-1, firstNightly);
+            Assert.All(targets, target => Assert.Contains((target.ProjectId, "window"), placements));
+            Assert.Empty(host.Runs);
+            return;
+        }
         Assert.True(firstNightly >= 0);
         Assert.All(targets, target => Assert.Contains((target.ProjectId, "window"), placements.Take(firstNightly)));
         if (gateAvailableAtClaim)
@@ -313,6 +320,107 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task DueWindowReservesNextCodingSlotAndReportsSixHourWait()
+    {
+        var target = (await CreateProjectsAsync())[0];
+        using var host = new FakeHost([target]);
+        var clock = new FakeTimeProvider(Now.AddHours(7));
+        var occupied = 1;
+        var reserved = false;
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = new PostMergeHostScheduler(() => Client(host), _root, () => 1, [], clock,
+            () => new(0.1, occupied), _ => { })
+        {
+            CodingCapacityReserved = value => reserved = value,
+            CommandExecutor = async (_, ct) =>
+            {
+                entered.TrySetResult();
+                await release.Task.WaitAsync(ct);
+                return (0, false, "");
+            },
+        };
+        await scheduler.TickAsync(default);
+        Assert.True(reserved);
+        Assert.Empty(host.Runs);
+        Assert.Contains("Waiting 00.07:01:00", host.Observations[target.ProjectId].AdmissionReason);
+        Assert.Contains("coding slots 1/1", host.Observations[target.ProjectId].AdmissionReason);
+        occupied = 0;
+        var tick = scheduler.TickAsync(default);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            Assert.Contains(host.Runs, receipt => receipt.Status == "running");
+            Assert.False(tick.IsCompleted);
+            Assert.False(reserved);
+        }
+        finally
+        {
+            release.TrySetResult();
+            await tick;
+        }
+        Assert.Contains(host.Runs, receipt => receipt.Status == "green");
+        Assert.False(reserved);
+    }
+
+    [Fact]
+    public async Task NonCooperativePlacementRecordsPendingReasonAndAllowsNextClaim()
+    {
+        var target = (await CreateProjectsAsync())[0];
+        using var host = new FakeHost([target]) { HoldPlacementOnce = true };
+        var clock = new FakeTimeProvider(Now.AddHours(5));
+        var scheduler = new PostMergeHostScheduler(() => Client(host), _root, () => 1, [], clock,
+            () => new(0.1, 0), _ => { });
+        var tick = scheduler.TickAsync(default);
+        await host.PlacementEntered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        clock.Advance(PostMergeDeadline.RequestLimit);
+        await tick.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Empty(host.Runs);
+        Assert.Contains("gate placement", host.Observations[target.ProjectId].AdmissionReason);
+        Assert.Contains("exceeded its time limit", host.Observations[target.ProjectId].AdmissionReason);
+        await scheduler.TickAsync(default).WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Contains(host.Runs, receipt => receipt.Status == "green");
+    }
+
+    [Fact]
+    public async Task NonCooperativeCommandTimesOutAndReleasesCheckoutAndGrant()
+    {
+        var target = (await CreateProjectsAsync())[0];
+        using var host = new FakeHost([target]);
+        var clock = new FakeTimeProvider(Now.AddHours(5));
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var never = new TaskCompletionSource<(int, bool, string)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var logs = new ConcurrentQueue<string>();
+        var calls = 0;
+        var scheduler = new PostMergeHostScheduler(() => Client(host), _root, () => 1, [], clock,
+            () => new(0.1, 0), logs.Enqueue)
+        {
+            CommandExecutor = (_, _) => Interlocked.Increment(ref calls) == 1
+                ? Hold() : Task.FromResult((0, false, "")),
+        };
+        Task<(int, bool, string)> Hold() { entered.TrySetResult(); return never.Task; }
+        var tick = scheduler.TickAsync(default);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        var running = Assert.Single(host.Runs, receipt => receipt.Status == "running");
+        clock.Advance(TimeSpan.FromMinutes(1));
+        await host.ActiveObserved.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        var observation = host.Observations[target.ProjectId];
+        Assert.Equal(running.Id, observation.OwnerRunId);
+        Assert.Contains(running.Id, observation.AdmissionReason);
+        Assert.Contains("test command 1", observation.AdmissionReason);
+        Assert.Contains("age 00.00:01:00", observation.AdmissionReason);
+        clock.Advance(TimeSpan.FromHours(2));
+        await tick.WaitAsync(TimeSpan.FromSeconds(30));
+        var terminal = Assert.Single(host.Runs, receipt => receipt.Id == running.Id && receipt.Status == "inconclusive");
+        Assert.Contains("exceeded its time limit", terminal.Reason);
+        var path = Path.Combine(_root, "post-merge", target.ProjectId, ".post-merge-claim");
+        using (File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
+        await scheduler.TickAsync(default).WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Contains(host.Runs, receipt => receipt.Id != running.Id && receipt.Status == "green");
+        Assert.False(never.Task.IsCompleted);
+    }
+
     private async Task<List<PostMergeProjectTarget>> CreateProjectsAsync()
     {
         Directory.CreateDirectory(_root);
@@ -377,10 +485,14 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
         private int _requests;
         public int Requests => _requests;
         public bool HoldFirstRun { get; init; }
+        public bool HoldPlacementOnce { get; init; }
+        public TaskCompletionSource PlacementEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource<HttpResponseMessage> _neverPlacement = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public string? HoldNightlyFor { get; init; }
         public string? WindowGateProject { get; init; }
         public TaskCompletionSource FirstRunStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource ReleaseFirstRun { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ActiveObserved { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource OtherProjectReleased { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool GateConnected { get; init; }
         public bool DenyPrimaryClaim { get; init; }
@@ -422,13 +534,14 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
             {
                 if (request.RequestUri.Query != "?release=true") return Json(grant!);
                 _grants.TryRemove(project, out _);
-                if (grant!.PlacementOnly && project == targets[1].ProjectId) OtherProjectReleased.TrySetResult();
+                if (grant!.PlacementOnly && targets.Count > 1 && project == targets[1].ProjectId) OtherProjectReleased.TrySetResult();
                 return new(HttpStatusCode.NoContent);
             }
             if (path.EndsWith("/placement", StringComparison.Ordinal))
             {
                 var kind = request.RequestUri.Query["?kind=".Length..];
                 Placements.Enqueue((project, kind));
+                if (HoldPlacementOnce && PlacementEntered.TrySetResult()) return await _neverPlacement.Task;
                 var useGate = GateConnected || grant?.PlacementOnly == true && kind == "window" && project == WindowGateProject;
                 return Json(new PostMergePlacement(useGate ? "gate" : "run"));
             }
@@ -436,6 +549,7 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
             if (path.EndsWith("/window", StringComparison.Ordinal))
             {
                 Observations[project] = (await request.Content!.ReadFromJsonAsync<PostMergeWindowObservation>(ct))!;
+                if (Observations[project].OwnerRunId is not null) ActiveObserved.TrySetResult();
                 return new(HttpStatusCode.NoContent);
             }
             if (request.Method == HttpMethod.Get)
@@ -457,7 +571,9 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
                 FirstRunStarted.TrySetResult();
                 await ReleaseFirstRun.Task.WaitAsync(ct);
             }
-            return Json(PostMergeProjectState.Empty(project));
+            var recorded = Json(PostMergeProjectState.Empty(project));
+            if (run.Status == "running") recorded.Headers.Add("X-Post-Merge-Fence", "1");
+            return recorded;
         }
         private static HttpResponseMessage Json(object value) => new(HttpStatusCode.OK) { Content = JsonContent.Create(value) };
     }

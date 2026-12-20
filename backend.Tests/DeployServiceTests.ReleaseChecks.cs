@@ -50,6 +50,20 @@ public sealed partial class DeployServiceTests
         Assert.True(saved.ReleaseChecks[1].Security!.SiblingProbe!.SessionPreserved);
         Assert.Equal(2, store.ReadDeployments("demo").Single(item => item.Id == run.Id).ReleaseChecks.Count);
 
+        _configuration["ReleaseChecks:SshHost"] = "checks.example";
+        var checkRunner = new GateReleaseCheckRunner(_configuration, (_, args, _, _, _, output) =>
+        {
+            Assert.Equal("checks.example", args[^2]);
+            output?.Invoke("sensitive remote diagnostic");
+            return Task.FromResult(args[^1].Contains("docker info", StringComparison.Ordinal) ? 71 : 0);
+        });
+        var unavailable = await new ReleaseCheckService(deploy, checkRunner, _configuration, _clock,
+            NullLogger<ReleaseCheckService>.Instance).RunAsync("demo", run.Id, "load-test", new("run-v1.omgai.dev"), default);
+        Assert.Equal("failed", unavailable.Value!.Outcome);
+        Assert.Equal(ReleaseCheckHostException.DockerUnavailable, unavailable.Value.Error);
+        Assert.Equal(ReleaseCheckHostException.DockerUnavailable,
+            Reopen().DeploymentById("demo", run.Id)!.ReleaseChecks.Single(item => item.Kind == "load-test").Error);
+
         runner.OnLoad = () => Assert.NotNull(environments.QueueDeployment("demo",
             environments.Declarations("demo")!.Single(item => item.Id == "stage"), Artifact('b'), "operator", rollback: false));
         var stale = await service.RunAsync("demo", run.Id, "load-test", new("run-v1.omgai.dev", 2, 5, 15), default);
