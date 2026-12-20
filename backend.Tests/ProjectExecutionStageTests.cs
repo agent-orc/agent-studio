@@ -12,6 +12,7 @@ public sealed class ProjectExecutionStageTests : IDisposable
     private readonly string _root = Directory.CreateTempSubdirectory("execution-stage-").FullName;
 
     [Theory]
+    [InlineData("parallelGroup: Invalid Group")]
     [InlineData("memory: 1 GB")]
     [InlineData("memory: 0 MiB")]
     [InlineData("memory: 1025 GiB")]
@@ -54,6 +55,123 @@ public sealed class ProjectExecutionStageTests : IDisposable
     }
 
     [Fact]
+    public async Task Full_gate_runs_declared_independent_stages_together_and_waits_at_the_barrier()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var studio = Directory.CreateDirectory(Path.Combine(_root, ".agent-studio")).FullName;
+        File.WriteAllText(Path.Combine(studio, "prepare"), "#!/bin/sh\ntrue\n");
+        File.WriteAllText(Path.Combine(_root, "first.sh"), """
+            touch first-started
+            for i in $(seq 1 100); do
+              if [ -f second-started ]; then touch first-done; exit 0; fi
+              sleep .05
+            done
+            exit 1
+            """);
+        File.WriteAllText(Path.Combine(_root, "second.sh"), """
+            touch second-started
+            for i in $(seq 1 100); do
+              if [ -f first-started ] && [ -f third-started ]; then touch second-done; exit 0; fi
+              sleep .05
+            done
+            exit 1
+            """);
+        File.WriteAllText(Path.Combine(_root, "third.sh"), """
+            test -f first-done || exit 1
+            touch third-started
+            """);
+        File.WriteAllText(Path.Combine(studio, "project.yml"), """
+            schemaVersion: 1
+            stack: [shell]
+            commands:
+              prepare: .agent-studio/prepare
+              build:
+                - sh first.sh
+                - sh second.sh
+                - sh third.sh
+              test:
+                - test -f first-done
+                - test -f second-done
+            stages:
+              - id: first
+                kind: build
+                command: sh first.sh
+                memory: 1 GiB
+                parallelGroup: compile
+              - id: second
+                kind: build
+                command: sh second.sh
+                memory: 1 GiB
+                parallelGroup: compile
+              - id: third
+                kind: build
+                command: sh third.sh
+                memory: 1 GiB
+                parallelGroup: compile
+              - id: first-test
+                kind: test
+                command: test -f first-done
+                memory: 1 GiB
+                parallelGroup: tests
+              - id: second-test
+                kind: test
+                command: test -f second-done
+                memory: 1 GiB
+                parallelGroup: tests
+            """);
+        var runner = new BuildTestGateRunner(NullLogger<BuildTestGateRunner>.Instance,
+            BuildTestMachineGateMode.BypassForHermeticTest, Path.Combine(_root, "cache"), shardLanes: 2)
+        {
+            HostMemory = new(Path.Combine(_root, "memory"), 10 * GateHostMemory.GiB, [], _ => []),
+        };
+        var result = await runner.RunAsync(new BuildTestGateRequest(_root, null, "local", RequireExactSubject: false)
+        {
+            RequiredTestLevel = TestExecutionLevels.Full,
+        }, null, null, PostStepMode.Fail, TimeSpan.FromSeconds(20), CancellationToken.None);
+
+        Assert.Equal(BuildTestGateVerdict.Ok, result.Verdict);
+        Assert.Equal(5, result.Processes.Count);
+        Assert.True(result.Processes[1].StartedAtUtc < result.Processes[0].CompletedAtUtc);
+        Assert.True(result.Processes[2].StartedAtUtc < result.Processes[1].CompletedAtUtc);
+        Assert.True(result.Processes.Skip(3).Min(p => p.StartedAtUtc) >= result.Processes.Take(3).Max(p => p.CompletedAtUtc));
+        Assert.True(result.TestSelection!.FullSuiteRan);
+    }
+
+    [Fact]
+    public void Grouped_full_suite_includes_its_guards_without_a_repeated_invocation()
+    {
+        const string text = "dotnet test Product.Tests.csproj --no-build --filter Category!=MachineBound";
+        var command = new VerifyCommand(VerifyEcosystem.DotNet, VerifyCommandKind.Test, "", text)
+        {
+            TestScope = TestExecutionLevels.Full,
+            Stage = new ProjectExecutionStage("tests", ProjectStageKind.Test, text)
+            {
+                ParallelGroup = "tests",
+            },
+        };
+        Assert.Equal(2, GuardFirstGatePlan.Apply([command]).Count);
+        Assert.Same(command, Assert.Single(GuardFirstGatePlan.Apply([command], omitCoveredGuards: true)));
+        Assert.Equal(2, GuardFirstGatePlan.Apply(
+            [command with { TestScope = TestExecutionLevels.WorkPackage }], omitCoveredGuards: true).Count);
+    }
+
+    [Fact]
+    public void Full_gate_processor_allocation_is_bounded_and_favors_longer_suites()
+    {
+        var allocation = GateFullSuiteSchedule.Allocate(20, [600, 150, 360, 60], minimum: 3);
+        Assert.Equal(20, allocation.Sum());
+        Assert.All(allocation, count => Assert.True(count >= 3));
+        Assert.True(allocation[0] > allocation[2]);
+        Assert.True(allocation[2] >= allocation[1]);
+        var weights = new[] { 1440, 360, 150, 90, 60, 30, 30, 10 };
+        var lanes = GateFullSuiteSchedule.Lanes(weights, 3);
+        Assert.Equal(Enumerable.Range(0, weights.Length), lanes.SelectMany(lane => lane).Order());
+        Assert.Equal([0], lanes[0]);
+        Assert.Contains(lanes, lane => lane.Count > 2);
+        Assert.Throws<ArgumentOutOfRangeException>(() => GateFullSuiteSchedule.Allocate(2, [1, 1, 1]));
+    }
+
+    [Fact]
     public void Central_stages_apply_only_to_the_central_command_fallback()
     {
         var fallback = new BuildProfile
@@ -93,6 +211,47 @@ public sealed class ProjectExecutionStageTests : IDisposable
         Assert.All(backend, stage => Assert.Equal(new ProjectStageResources(16 * GateHostMemory.GiB,
             MeasuredFloorBytes: 4 * GateHostMemory.GiB, PeakMarginPercent: 25,
             MeasurementGroup: stage.Id[..^"-tests".Length] + "-routine"), stage.Resources));
+    }
+
+    [Fact]
+    public void Studio_ungrouped_declaration_preserves_full_gate_order_guards_and_shards()
+    {
+        var root = RepositoryRoot.Find();
+        var read = ProjectDefinitionReader.ReadWorkspace(root);
+        Assert.True(read.IsValid, string.Join(" | ", read.Issues.Select(issue => issue.Message)));
+        var definition = read.Definition!;
+        Assert.All(definition.Stages, stage => Assert.Null(stage.ParallelGroup));
+        Assert.Equal(new[]
+        {
+            "dotnet build agent-taskboard.sln --no-restore",
+            "bash scripts/check-release-build.sh",
+            "bash scripts/npm-frontend.sh run build",
+        }, definition.Commands.Build);
+
+        var declared = VerifyCommandPlanner.Plan(root, null);
+        Assert.Equal(VerifyPlan.SourceProjectDefinition, declared.Source);
+        var full = DeterministicTestScope.Plan(root, declared, ["frontend/package.json"], null, null,
+            "integration", TestExecutionLevels.Full);
+        Assert.Equal(TestExecutionLevels.Full, full.Audit.Level);
+        Assert.Equal(definition.Commands.Build.Concat(definition.Commands.Lint).Concat(definition.Commands.Test),
+            full.Commands.Select(command => command.Command));
+
+        var guards = definition.Commands.Test.Where(command => command.StartsWith("dotnet test ", StringComparison.Ordinal))
+            .Select(GuardFirstGatePlan.GuardCommand).ToArray();
+        Assert.NotEmpty(guards);
+        var ordered = GuardFirstGatePlan.Apply(full.Commands, omitCoveredGuards: true);
+        Assert.Equal(guards, ordered.Where(GuardFirstGatePlan.IsGuardStep).Select(command => command.Command));
+        Assert.Equal(definition.Commands.Build.Concat(definition.Commands.Lint).Concat(guards).Concat(definition.Commands.Test),
+            ordered.Select(command => command.Command));
+        Assert.Equal(ordered, GateFullSuiteSchedule.Groups(ordered, parallel: true).Select(group => Assert.Single(group)));
+
+        var backend = Assert.Single(definition.TestSuites, suite => suite.Id == "backend-routine");
+        Assert.Equal(4, backend.Shards);
+        var command = Assert.Single(ordered, step => step.Command == backend.Command);
+        var sharded = BuildTestGateRunner.PlanShardedSuite(definition.TestSuites, root, command, timings: null);
+        Assert.NotNull(sharded);
+        Assert.Equal(4, sharded.Plan.Count);
+        Assert.Equal(4, sharded.Plan.Shards.Count);
     }
 
     private Task<BuildTestGateResult> Run(BuildProfile? profile, bool processLaunchAllowed = false)

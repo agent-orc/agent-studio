@@ -2644,6 +2644,22 @@ after gate and source-repository cleanup; otherwise the directory is retained
 with a cancellation marker for diagnosis. The remote machine lock continues
 to serialize gates, including a worker still completing bounded cleanup.
 
+## Full gate parallel phases (AGT-5192)
+
+An explicitly declared `parallelGroup` allows adjacent independent commands
+of the same kind to execute together in a single-host full gate. The gate
+leases free eligible slots for each phase, shares the host processor
+partition with other admitted gates and retains the stage-memory admission
+and the configured run deadline. It allocates a baseline slot share to each
+active lane, gives extra processors to longer lanes and starts the next
+independent command as soon as its lane finishes. See [stage declarations](../../operations/setup/onboard-a-project.md#declare-gate-stage-resources).
+Projects that declare parallel groups can run independent full suites beside
+each other. Grouped full test commands include their architecture and guard
+tests under the original test filters. Projects without `parallelGroup`
+retain their existing command order, guard-first steps and shard plans.
+Studio's declaration retains that ordering and its four backend shards
+until a separate declaration change is deployed after the gate code.
+
 ## Sharded test suites in the gate (AGT-3232)
 
 The gate splits a declared `.NET` suite into class partitions and runs them in
@@ -2699,7 +2715,7 @@ as before.
   names the stall and recent tests; the gate treats it as infrastructure red.
   The [batch gate operations page](../../operations/gates/batch-gate.md#test-shard-hang-bound-and-operator-evidence-agt-3751)
   describes what the operator sees.
-- **Parallel lanes on one host.** The gate's own machine slot is one lane. It
+- **Parallel lanes on one host.** Outside a full gate with parallel groups, the gate's own machine slot is one lane. It
   takes additional slots that are free at that moment for more lanes, so
   `RemoteGate:GateSlots` times `RemoteGate:ProcessorCount` still bounds the
   cores in use. Lanes are also capped at online cores divided by

@@ -128,6 +128,73 @@ public sealed class BuildTestGateDiagnosisWorkflowTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Confirmed_targeted_failure_charges_the_card_without_a_clean_repeat()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        SeedBaseline();
+        Write(".agent-studio/project.yml", """
+            schemaVersion: 1
+            stack: [dotnet]
+            commands:
+              prepare: .agent-studio/prepare
+              build: []
+              test:
+                - ./dotnet test Product.Tests.csproj --no-build
+              lint: []
+            """);
+        Write(".agent-studio/prepare", "#!/bin/sh\ntrue\n");
+        Write("dotnet", "#!/bin/sh\n" +
+            "case \"$*\" in *Architecture*) exit 0;; esac\n" +
+            $"printf '%s\\n' \"$*\" >> '{VerifyLog}'\n" +
+            "echo '  Failed Product.Tests.PersistentFailure [12 ms]'\nexit 1\n");
+        File.SetUnixFileMode(Path.Combine(Repository, "dotnet"),
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        Git("add", ".");
+        Git("commit", "-m", "candidate");
+        var reporter = new FingerprintReporter();
+        var runner = new BuildTestGateRunner(NullLogger<BuildTestGateRunner>.Instance,
+            BuildTestMachineGateMode.BypassForHermeticTest, CacheRoot, reporter);
+        var result = await runner.RunAsync(new BuildTestGateRequest(
+            Repository, Git("rev-parse", "HEAD").Trim(), "test-executor")
+        {
+            JobId = "AGT-confirmed-red",
+            IntegrationRef = "integration-baseline",
+            RequiredTestLevel = TestExecutionLevels.Full,
+        }, null, null, PostStepMode.Fail, TimeSpan.FromMinutes(1), CancellationToken.None);
+
+        Assert.Equal(BuildTestGateVerdict.Fail, result.Verdict);
+        Assert.Equal(BuildTestGateFailureKind.Code, result.FailureKind);
+        Assert.Equal(AgentStudio.TaskServer.Contracts.DeliveryFailureDiagnosis.Product, result.Diagnosis?.Classification);
+        Assert.Contains("clean-repeat=unnecessary", result.Diagnosis!.Evidence);
+        Assert.Equal(2, File.ReadAllLines(VerifyLog).Length);
+        Assert.Contains("FullyQualifiedName=Product.Tests.PersistentFailure", File.ReadAllLines(VerifyLog)[1]);
+        Assert.Equal(1, reporter.Writes);
+    }
+
+    [Theory]
+    [InlineData("Product.Tests.PersistentFailure", false, true)]
+    [InlineData("Product.Tests.DifferentFailure", false, false)]
+    [InlineData("Product.Tests.PersistentFailure", true, false)]
+    public void Targeted_repeat_requires_the_same_completed_test_failure(string repeatName, bool aborted, bool confirmed)
+    {
+        var original = new BuildTestGateProcessEvidence
+        {
+            Command = "dotnet test Product.Tests.csproj",
+            ExitCode = 1,
+            StandardOutput = "  Failed Product.Tests.PersistentFailure [12 ms]",
+        };
+        var repeat = original with
+        {
+            Phase = BuildTestGateRunner.FlakyRerunPhase,
+            Command = "dotnet test Product.Tests.csproj --filter FullyQualifiedName=Product.Tests.PersistentFailure",
+            StandardOutput = $"  Failed {repeatName} [12 ms]" + (aborted ? "\nTest Run Aborted" : ""),
+        };
+        var result = ParsedRed() with { RetryPerformed = true, Processes = [original, repeat] };
+        Assert.Equal(confirmed, BuildTestGateRunner.ConfirmedTargetedFailure(result));
+    }
+
+    [Fact]
     public async Task Aow15_PreMainGate_InvalidDefinitionInDelivery_IsACodeFailureListingTheIssues()
     {
         if (OperatingSystem.IsWindows()) return;

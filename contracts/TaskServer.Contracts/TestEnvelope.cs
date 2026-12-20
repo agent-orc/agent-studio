@@ -151,15 +151,16 @@ public sealed class TestCommandEnvelope : IDisposable
     public TestCommandEnvelope(IReadOnlyDictionary<string, string> declared, Action<string>? log = null,
         string? home = null, string? temp = null, TestEnvelopeDefinition? definition = null,
         string? reservedCgroup = null, int? processorCount = null, TestCommandCgroupOwner? cgroupOwner = null,
-        TestCommandMemoryLimit? memory = null)
-        : this(declared, log, home, temp, definition, null, null, reservedCgroup, processorCount, cgroupOwner, memory) { }
+        TestCommandMemoryLimit? memory = null, int? processorLimit = null)
+        : this(declared, log, home, temp, definition, null, null, reservedCgroup, processorCount, cgroupOwner, memory, processorLimit) { }
 
     internal TestCommandEnvelope(IReadOnlyDictionary<string, string> declared, Action<string>? log,
         string? home, string? temp, TestEnvelopeDefinition? definition, string? mountRoot, string? selfCgroup,
         string? reservedCgroup = null, int? processorCount = null, TestCommandCgroupOwner? cgroupOwner = null,
-        TestCommandMemoryLimit? memory = null)
+        TestCommandMemoryLimit? memory = null, int? processorLimit = null)
     {
-        var cores = Math.Clamp(processorCount ?? TestEnvelope.ProcessorCount, 1, TestEnvelope.ProcessorCount);
+        var limit = Math.Clamp(processorLimit ?? TestEnvelope.ProcessorCount, 1, 64);
+        var cores = Math.Clamp(processorCount ?? TestEnvelope.ProcessorCount, 1, limit);
         _log = log;
         _peakLoad = _startLoad;
         _sampler = new Timer(_ => { var load = LoadPerCore(); if (load is { } value)
