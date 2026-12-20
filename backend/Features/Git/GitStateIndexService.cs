@@ -84,7 +84,7 @@ public sealed class GitStateIndexService : BackgroundService
     private readonly TaskCompletionSource _restoration = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private const string SweepConfigUnavailable = "unavailable";
     private const string SweepConfigSourcesChanged = "sources-changed";
-    private static readonly TimeSpan StartupDebounceLimit = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan RefreshDebounceLimit = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan NoRunWarningDelay = TimeSpan.FromMinutes(5);
 
     /// <summary>
@@ -776,7 +776,7 @@ public sealed class GitStateIndexService : BackgroundService
     /// <summary>
     /// Debounces a trigger for one repository (a burst of ref-file writes or
     /// task-folder events collapses to one run after a quiet window), caps
-    /// the first run's debounce so continuous events cannot defer it, and
+    /// each pending refresh's debounce so continuous events cannot defer it, and
     /// single-flights it against a run already executing: a trigger that
     /// arrives mid-run does not start a second one, it marks a rerun that
     /// fires immediately once the in-flight run finishes.
@@ -798,15 +798,12 @@ public sealed class GitStateIndexService : BackgroundService
             }
             state.PendingTrigger = trigger;
             var delay = _options.Debounce;
-            if (state.FirstRunStartedAt is null)
-            {
-                var now = _timerProvider.GetTimestamp();
-                state.FirstRefreshRequestedAt ??= now;
-                var remaining = StartupDebounceLimit - _timerProvider.GetElapsedTime(state.FirstRefreshRequestedAt.Value, now);
-                // Once the deadline is due, leave the already armed callback alone.
-                if (remaining <= TimeSpan.Zero) return;
-                if (delay > remaining) delay = remaining;
-            }
+            var now = _timerProvider.GetTimestamp();
+            state.FirstRefreshRequestedAt ??= now;
+            var remaining = RefreshDebounceLimit - _timerProvider.GetElapsedTime(state.FirstRefreshRequestedAt.Value, now);
+            // Once the deadline is due, leave the already armed callback alone.
+            if (remaining <= TimeSpan.Zero) return;
+            if (delay > remaining) delay = remaining;
             state.DebounceTimer ??= _timerProvider.CreateTimer(_ => Dispatch(state), null,
                 Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
             state.DebounceTimer.Change(delay, Timeout.InfiniteTimeSpan);
@@ -821,6 +818,7 @@ public sealed class GitStateIndexService : BackgroundService
             if (state.Disposed || state.PendingTrigger is not { } pending) return;
             trigger = pending;
             state.PendingTrigger = null;
+            state.FirstRefreshRequestedAt = null;
             state.DebounceTimer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
             if (Interlocked.CompareExchange(ref state.Running, 1, 0) != 0)
             {

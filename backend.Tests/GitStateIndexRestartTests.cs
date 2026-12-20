@@ -150,6 +150,41 @@ public sealed class GitStateIndexRestartTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Refresh_ContinuousEventsAfterStartup_DispatchEveryTenSeconds()
+    {
+        var debounce = TimeSpan.FromMilliseconds(400);
+        var interval = TimeSpan.FromMilliseconds(100);
+        await using var running = Start(debounce: debounce, timerProvider: _clock);
+        await running.Service.Restoration;
+        _clock.Advance(debounce);
+        await running.WaitForAsync(report => report.Outcome == "published");
+        await WaitUntilAsync(() => !running.Service.IsRunning("proj"));
+
+        var before = running.Reports.Count;
+        var refreshCounts = new List<int>();
+        for (var window = 0; window < 3; window++)
+        {
+            for (var i = 0; i < 100; i++)
+            {
+                running.Service.RequestRefresh("proj", "fs-watch");
+                _clock.Advance(interval);
+                await WaitUntilAsync(() => !running.Service.IsRunning("proj"));
+            }
+            refreshCounts.Add(running.Reports.Count - before);
+        }
+        Assert.Equal(new[] { 1, 2, 3 }, refreshCounts);
+
+        running.Service.RequestRefresh("proj", "fs-watch");
+        _clock.Advance(debounce - interval);
+        Assert.False(running.Service.IsRunning("proj"));
+        Assert.Equal(before + 3, running.Reports.Count);
+        _clock.Advance(interval);
+        await WaitUntilAsync(() => !running.Service.IsRunning("proj"));
+        Assert.Equal(before + 4, running.Reports.Count);
+    }
+
+    [Fact]
     public async Task TaskEvent_WithoutAChangedCardInput_StartsNoGitProcess()
     {
         await using var running = Start();
