@@ -28,6 +28,8 @@ public sealed partial class DeployServiceTests
             DeployedHostnames: spec.Domains)));
         var run = deploy.Deployments("demo", "stage")!.Single(item => item.ReleaseId == release.Id);
         Assert.Equal(["run-v1.omgai.dev"], run.DeployedHostnames);
+        _configuration!["ReleaseChecks:BaseDomain"] = "omgai.dev";
+        _configuration["ReleaseChecks:StudioHostname"] = "robert.omgai.dev";
         var runner = new StubReleaseCheckRunner();
         var service = new ReleaseCheckService(deploy, runner, _configuration!, _clock, NullLogger<ReleaseCheckService>.Instance);
         Assert.Equal(DeployOutcomeKind.Forbidden, (await service.RunAsync("demo", run.Id, "load-test",

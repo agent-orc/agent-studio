@@ -5,19 +5,17 @@ namespace AgentStudio.Benchmarks;
 
 internal sealed class BenchRunService(BenchRunStore store, BenchKitReader kitReader, ProjectCreationService creation,
     TeamTemplateCatalog templates, WorkspaceRegistry workspaces, ProjectRegistry projects, AccessSecurityStore security,
-    IConfiguration configuration, TimeProvider clock, BenchLimitEnforcer limits, ILogger<BenchRunService> logger)
+    IConfiguration configuration, TimeProvider clock, BenchLimitEnforcer limits, BenchPhaseService phases, ProjectSettingsService settings, ILogger<BenchRunService> logger)
 {
     // A long repository build must not delay enforcement for another run.
     private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, byte> _creating = new();
     private readonly SemaphoreSlim _sweepGate = new(1, 1);
+    private readonly Dictionary<Guid, (Task Task, CancellationTokenSource Cancellation)> _phaseJobs = [];
 
     internal async Task<BenchRun> CreateAsync(CreateBenchRunRequest request, HumanPrincipal actor, CancellationToken ct, string? approvedBy = null)
     {
         Validate(request);
         if (!store.Available) throw Refuse(503, "bench-store-unavailable", "Configure the task repository first.");
-        var verified = await kitReader.ReadAsync(request.Kit, ct);
-        if (!string.Equals(verified.Checksum, request.Kit.Checksum, StringComparison.OrdinalIgnoreCase))
-            throw Refuse(400, "kit-checksum-mismatch", "The kit SHA256SUMS checksum does not match.");
 
         var templateRef = new TeamTemplateRef(request.Variant.TeamTemplateId, request.Variant.TeamTemplateVersion);
         var template = templates.ResolveBenchmarkTemplate(templateRef);
@@ -35,17 +33,32 @@ internal sealed class BenchRunService(BenchRunStore store, BenchKitReader kitRea
         if (ProjectRepositoryTemplates.Validate(repository) is { } validation)
             throw Refuse(400, "invalid-bench-repository", validation);
 
+        var domain = configuration["ReleaseChecks:BaseDomain"];
+        var studioHost = configuration["ReleaseChecks:StudioHostname"];
+        if (domain is null || studioHost is null || !AgentStudio.Projects.RunTargetHostingDeclaration.Domain().IsMatch(domain)
+            || !AgentStudio.Projects.RunTargetHostingDeclaration.Domain().IsMatch(studioHost)
+            || !studioHost.EndsWith('.' + domain, StringComparison.Ordinal))
+            throw Refuse(400, "bench-domain-unavailable", "Configure the benchmark base domain and Studio hostname.");
         var sponsor = Authorize(actor, approvedBy);
         _creating.TryAdd(id, 0);
         try
         {
-            var run = new BenchRun(id, request.Kit with { Checksum = verified.Checksum }, verified.Commit,
-                request.TemplateRepository, request.Variant, request.BudgetTokens, request.TimeLimitHours, name,
-                BenchRunStates.Created, clock.GetUtcNow(), RequestedBy: actor.User.Id) { Brief = verified.Brief };
+            var variant = request.Variant with { Members = request.Variant.Members.ToDictionary(pair => pair.Key,
+                pair => pair.Value with { Role = template.Shape.Members.Single(member => member.Id == pair.Key).RoleId, InstanceId = null }) };
+            var run = new BenchRun(id, request.Kit, "",
+                request.TemplateRepository, variant, request.BudgetTokens, request.TimeLimitHours, name,
+                BenchRunStates.Created, clock.GetUtcNow(), RequestedBy: actor.User.Id,
+                Phases: [], Interventions: [], BaseDomain: domain);
             // Journal the run before the first provisioning effect. An interrupted setup is visible and recoverable.
             store.Write(run);
             try
             {
+                var verified = await kitReader.ReadAsync(request.Kit, ct);
+                BenchProbe.Validate(verified.Files);
+                store.WriteKit(run.Id, verified);
+                run = run with { Kit = request.Kit with { Checksum = verified.Checksum }, KitCommit = verified.Commit,
+                    Phases = BenchPhasePolicy.Create(), Brief = verified.Files["brief.md"] };
+                store.Write(run);
                 var response = await creation.CreateAsync(new RegistryCreateProjectRequest
                 {
                     WorkspaceId = workspaceId,
@@ -60,12 +73,34 @@ internal sealed class BenchRunService(BenchRunStore store, BenchKitReader kitRea
                 run = run with { ProjectId = project.Id };
                 store.Write(run);
                 var published = templates.PlaceBenchmark(workspaceId, new(templateRef, project.Id, id), actor,
-                    request.Variant.Members, sponsor.Id);
+                    variant.Members, sponsor.Id);
                 if (published.Version is null || published.Issues.Any(TeamDefinitionValidator.IsError))
                     throw Refuse(422, "bench-team-placement-failed", "Studio could not place the benchmark team.");
 
+                var memberIds = templates.BenchmarkMemberIds(workspaceId, project.Id, id);
+                var planner = template.Shape.Rights.FirstOrDefault(right => right.DecisionKind == OperatorOperationIds.CardPlan
+                    && right.Right == TeamDecisionRight.Alone && template.Shape.Members.Any(member => member.Id == right.Holder
+                        && (member.RoleId == "product-manager" || member.RoleId == "developer" && template.Shape.Members.Count == 1)));
+                run = run with { Variant = variant with { Members = variant.Members.ToDictionary(pair => pair.Key,
+                    pair => pair.Value with { InstanceId = memberIds[pair.Key] }) },
+                    InitialPlanner = planner is null ? null : memberIds[planner.Holder] };
+                store.Write(run);
+                settings.SetRunTargetDomainSuffixes(project.DisplayName, BenchPhasePolicy.Create()
+                    .Select(phase => $"{name}-{phase.Version}.{domain}").Append($"{name}.{domain}").ToArray());
+                var started = clock.GetUtcNow();
+                run = run with { State = BenchRunStates.Running, StartedAt = started };
+                if (run.InitialPlanner is not null)
+                    run = run with { Phases = run.Phases!.Select(phase => phase.Id == "P1"
+                        ? phase with { State = "running", Triggered = true, StartedAt = started, RoundStartedAt = started }
+                        : phase).ToArray() };
                 limits.Start(project.DisplayName);
-                run = run with { State = BenchRunStates.Running, StartedAt = clock.GetUtcNow() };
+                store.Write(run);
+                return run;
+            }
+            catch (SecurityOperationException error) when (error.Code == "kit-checksum-mismatch")
+            {
+                run = run with { State = BenchRunStates.Failed, Failure = error.Code, EndedAt = clock.GetUtcNow(),
+                    Interventions = [new(clock.GetUtcNow(), "benchmark-harness", error.Code)] };
                 store.Write(run);
                 return run;
             }
@@ -98,12 +133,18 @@ internal sealed class BenchRunService(BenchRunStore store, BenchKitReader kitRea
                         var now = clock.GetUtcNow();
                         if (run.PendingLimit is null && limits.Observe(run, now) is { } reached)
                         {
-                            run = run with { PendingLimit = reached, LimitReachedAt = now };
-                            store.Write(run);
+                            run = store.Update(run.Id, current => current.State == BenchRunStates.Running
+                                ? current with { PendingLimit = reached, LimitReachedAt = now } : null) ?? store.Read(run.Id)!;
                         }
+                        if (run.PendingLimit is not null || run.State != BenchRunStates.Running)
+                            CancelPhase(run.Id);
                         if (limits.Apply(run) && run.PendingLimit is { } pending)
-                            store.Write(run with { State = pending, EndedAt = run.LimitReachedAt,
+                            store.Update(run.Id, current => current with { State = pending, EndedAt = current.LimitReachedAt,
                                 PendingLimit = null, LimitReachedAt = null });
+                        else if (run.State == BenchRunStates.Running && run.PendingLimit is null && run.Phases is { Count: > 0 })
+                            SchedulePhase(run, ct);
+                        else if (run.State is BenchRunStates.Finished or BenchRunStates.Failed && run.ProjectId is not null)
+                            limits.Pause(run.ProjectName);
                     }
                 }
                 catch (Exception error) when (!ct.IsCancellationRequested)
@@ -113,6 +154,54 @@ internal sealed class BenchRunService(BenchRunStore store, BenchKitReader kitRea
             }
         }
         finally { _sweepGate.Release(); }
+    }
+
+    private void SchedulePhase(BenchRun run, CancellationToken ct)
+    {
+        if (_phaseJobs.TryGetValue(run.Id, out var existing))
+        {
+            if (!existing.Task.IsCompleted) return;
+            existing.Cancellation.Dispose();
+            _phaseJobs.Remove(run.Id);
+        }
+        if (store.Read(run.Id) is not { State: BenchRunStates.Running, PendingLimit: null } current) return;
+        run = current;
+        var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var task = Task.Run(async () =>
+        {
+            try
+            {
+                try { await phases.AdvanceAsync(run, cancellation.Token); }
+                catch (BenchPhaseFailure error) { phases.Fail(run, error.Message); }
+                if (store.Read(run.Id) is { State: BenchRunStates.Finished or BenchRunStates.Failed }) limits.Pause(run.ProjectName);
+            }
+            catch (OperationCanceledException error) when (cancellation.IsCancellationRequested)
+            { SilentCatch.Note(error, "Benchmark phase cancelled"); }
+            catch (Exception error)
+            {
+                logger.LogWarning("Benchmark phase sweep failed for {RunId} ({FailureType})", run.Id, error.GetType().Name);
+            }
+        });
+        _phaseJobs.Add(run.Id, (task, cancellation));
+    }
+
+    private void CancelPhase(Guid id)
+    {
+        if (!_phaseJobs.TryGetValue(id, out var job)) return;
+        if (!job.Task.IsCompleted) job.Cancellation.Cancel();
+        else
+        {
+            job.Cancellation.Dispose();
+            _phaseJobs.Remove(id);
+        }
+    }
+
+    internal async Task DrainAsync()
+    {
+        foreach (var job in _phaseJobs.Values) job.Cancellation.Cancel();
+        await Task.WhenAll(_phaseJobs.Values.Select(job => job.Task));
+        foreach (var job in _phaseJobs.Values) job.Cancellation.Dispose();
+        _phaseJobs.Clear();
     }
 
     private void Fail(BenchRun run, string code)

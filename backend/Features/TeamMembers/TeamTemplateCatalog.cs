@@ -129,6 +129,13 @@ internal sealed class TeamTemplateCatalog(StudioDataRepository data, TeamMemberA
         lock (changeLog.Gate) return PlaceLocked(workspace, request, actor, members, grantOwner);
     }
 
+    internal IReadOnlyDictionary<string, string> BenchmarkMemberIds(string workspace, string project, Guid placementId)
+    {
+        var origin = Origin(data.ReadSnapshot(refreshRemote: false), new(workspace, project));
+        if (origin?.PlacementId != placementId) throw new InvalidOperationException("Benchmark team placement is not recorded.");
+        return origin.Members;
+    }
+
     private TeamEditorPublication PlaceLocked(string workspace, TeamTemplatePlacement request, HumanPrincipal owner,
         IReadOnlyDictionary<string, AgentStudio.Benchmarks.BenchMemberSettings>? benchmark = null, string? grantOwner = null)
     {

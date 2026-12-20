@@ -77,6 +77,7 @@ public sealed class DeployService
 
     /// <summary>Failed Production runs whose failure card exists or was attempted in this process.</summary>
     private readonly HashSet<string> _failureCardsHandled = new(StringComparer.Ordinal);
+    private readonly AgentStudio.Benchmarks.BenchRunStore? _benchRuns;
     private readonly Dictionary<string, (string Signature, DeliveryLaneResponse Value)> _deliveryLaneCache =
         new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (string Signature, DeliveryColumnsResponse Value)> _deliveryColumnCache =
@@ -95,8 +96,10 @@ public sealed class DeployService
         Action? deliveryVerificationCaptured = null,
         AgentStudio.Projects.HealthCheckStore? health = null,
         IncidentActions? incidentActions = null, TestQuarantineStore? postMergeQuarantines = null,
-        IDeployResponsibleMembers? responsibleMembers = null, DeployClassEvidence? classEvidence = null, DeployRecordStore? deployRecords = null)
+        IDeployResponsibleMembers? responsibleMembers = null, DeployClassEvidence? classEvidence = null, DeployRecordStore? deployRecords = null,
+        AgentStudio.Benchmarks.BenchRunStore? benchRuns = null)
     {
+        _benchRuns = benchRuns;
         _responsibleMembers = responsibleMembers;
         _deployRecords = deployRecords;
         _classEvidence = classEvidence;
@@ -144,6 +147,10 @@ public sealed class DeployService
             })
             { Protected = item.Protected, Automatic = item.Automatic, Requires = item.Requires })
             .ToArray();
+
+    internal bool? BenchmarkHasLifecycle(string project, IReadOnlyList<EnvironmentDeclaration> declarations)
+        => _benchRuns?.FindByProject(project) is { Phases.Count: > 0 } benchmark
+            ? AgentStudio.Benchmarks.BenchPhasePolicy.Lifecycle(benchmark, declarations) is not null : null;
 
     public IReadOnlyList<DeployEnvironment>? Environments(string project)
     {
@@ -236,16 +243,23 @@ public sealed class DeployService
         if (declarations is null)
             return DeployOutcome<Release>.Conflict(
                 $"The environment declarations at commit {ShortSha(commit)} could not be read completely.");
+        var benchmark = _benchRuns?.FindByProject(projectRecord?.DisplayName ?? project);
+        var benchmarkLifecycle = benchmark?.Phases is { Count: > 0 }
+            ? AgentStudio.Benchmarks.BenchPhasePolicy.Lifecycle(benchmark, declarations) : null;
+        if (benchmark?.Phases is { Count: > 0 } && (benchmarkLifecycle is null
+            || benchmark.State != AgentStudio.Benchmarks.BenchRunStates.Running || benchmark.PendingLimit is not null))
+            return DeployOutcome<Release>.Conflict("The benchmark phase needs its version and Stage deployment declarations.");
         var environments = MapEnvironments(project, declarations);
         var staging = environments.FirstOrDefault(item => item.Kind == EnvironmentKinds.Staging
             && StandardLifecyclePolicy.IsAutomatic(item));
         var production = environments.FirstOrDefault(item => item.Kind == EnvironmentKinds.Production);
         var directProduction = _classEvidence is not null && SettingsFor(project).DeployClass != DeployClasses.K2;
-        if (production is null || !directProduction && staging is null
-            || _classEvidence is null && !environments.Any(StandardLifecyclePolicy.RequiresApproval))
+        if (benchmarkLifecycle is null && (production is null || !directProduction && staging is null
+            || _classEvidence is null && !environments.Any(StandardLifecyclePolicy.RequiresApproval)))
             return DeployOutcome<Release>.Invalid(
                 $"Staging and production declarations are required at commit {ShortSha(commit)}.");
-        if (declarations.Any(item => (item.Kind is "stage" or "production")
+        if (declarations.Any(item => (item.Kind is "stage" or "production"
+                || benchmarkLifecycle?.Any(phase => phase.Phase == item.Id) == true)
                 && !_environments.HasVerifiedArtifact(project, artifact, commit, item)))
             return DeployOutcome<Release>.Invalid("Artifact provenance does not match the release template.");
         var id = ReleaseSnapshot.Id(project, commit, [artifact]);
@@ -277,12 +291,13 @@ public sealed class DeployService
                 ? $"Release already belongs to channel '{knownRecord.Release.Channel}'." : null);
         if (channelError is not null) return DeployOutcome<Release>.Invalid(channelError);
         var lifecycle = knownRecord is { Lifecycle.Count: > 0 } ? knownRecord.Lifecycle
+            : benchmarkLifecycle is not null ? benchmarkLifecycle
             : channel is null or { Lifecycle: "standard" }
                 ? StandardLifecyclePolicy.WithDeclaredPhases(ReleaseChannelPolicy.Lifecycle(definition, channel), environments)
                 : ReleaseChannelPolicy.Lifecycle(definition, channel);
         var firstPhase = StandardLifecyclePolicy.IntegrationPhase(lifecycle, environments);
-        if (directProduction ? StandardLifecyclePolicy.PhaseFor(lifecycle, production) is null
-            : firstPhase is null || firstPhase.Phase != staging!.Kind || !firstPhase.Automatic)
+        if (benchmarkLifecycle is null && (directProduction ? StandardLifecyclePolicy.PhaseFor(lifecycle, production!) is null
+            : firstPhase is null || firstPhase.Phase != staging!.Kind || !firstPhase.Automatic))
             return DeployOutcome<Release>.Invalid($"Channel '{channel?.Name ?? ReleaseSnapshot.DefaultChannel}' lifecycle has no required starting phase.");
 
         lock (_gate)
@@ -304,7 +319,7 @@ public sealed class DeployService
             if (created)
                 audit.Add(new(now, actor, "release-created", release.Id, null, null,
                     $"Release {release.Version} for commit {ShortSha(commit)} with {release.CardKeys.Count} card(s)."));
-            if (directProduction)
+            if (directProduction || benchmarkLifecycle is not null)
             {
                 Persist(project, _store.ReadDeployments(project), [], audit);
                 SyncLocked(project);
@@ -1482,6 +1497,9 @@ public sealed class DeployService
             return DeployOutcome<Deployment>.Invalid($"Tenant '{tenant}' does not participate in {environment.Name} for this release.");
         var target = record.Environments.FirstOrDefault(item => item.Id == environment.Id);
         if (target is null) return MissingSnapshot(release, environment);
+        if (_benchRuns?.FindByProject(project) is { } benchmark
+            && !AgentStudio.Benchmarks.BenchPhasePolicy.AllowsDeploy(benchmark, release.Id, target.Kind, target.Hosting?.Domains ?? []))
+            return DeployOutcome<Deployment>.Conflict("The benchmark phase does not permit this deployment yet.");
         if (tenant is not null && !target.TenantTargets.ContainsKey(tenant))
             return DeployOutcome<Deployment>.Invalid($"Tenant '{tenant}' has no target in {environment.Name} for this release.");
         var admission = ProductionAdmission(project, snapshot, record, environment, tenant);
@@ -1701,6 +1719,9 @@ public sealed class DeployService
     private DeployJob? QueueJob(string project, Snapshot snapshot, string trigger, EnvironmentDeclaration target,
         Release release, string actor, string? tenant, string? promoteTo = null, DeployJobAdmission? admission = null)
     {
+        if (_benchRuns?.FindByProject(project) is { } benchmark
+            && !AgentStudio.Benchmarks.BenchPhasePolicy.AllowsDeploy(benchmark, release.Id, target.Kind, target.Hosting?.Domains ?? []))
+            return null;
         var artifact = release.ArtifactDigests[0];
         var record = snapshot.Records[release.Id];
         // The same environment name DeployJobReleaseBinding verifies the variables against.
@@ -1724,10 +1745,11 @@ public sealed class DeployService
     /// Without this a Staging retry by a person never asked for the Production
     /// approval (F7).
     /// </summary>
-    private static string? PromotionTarget(string project, Snapshot snapshot, Release release,
+    private string? PromotionTarget(string project, Snapshot snapshot, Release release,
         DeployEnvironment environment, DeployIntent intent, string? tenant)
     {
-        if (tenant is not null || intent == DeployIntent.Rollback || environment.Kind != EnvironmentKinds.Staging)
+        if (tenant is not null || intent == DeployIntent.Rollback || environment.Kind != EnvironmentKinds.Staging
+            || _benchRuns?.FindByProject(project)?.Phases is { Count: > 0 })
             return null;
         var production = snapshot.Environments.FirstOrDefault(item => item.Kind == EnvironmentKinds.Production);
         if (production is null) return null;

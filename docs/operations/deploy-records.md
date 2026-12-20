@@ -142,7 +142,7 @@ Studio runs the tools in containers over the configured primary gate host SSH
 connection (`RemoteGate:SshHost` and the existing remote gate settings). The
 images are pinned by digest in `GateReleaseCheckRunner`. Configure
 `ReleaseChecks:BaseDomain` as `omgai.dev` and `ReleaseChecks:StudioHostname` as
-`robert.omgai.dev` (these are the defaults). On the gate host, provision a
+`robert.omgai.dev`. Both hostname settings are required. On the gate host, provision a
 read-only credential file at `ReleaseChecks:ProbeCredentialsFile` (default
 `/etc/agentstudio/release-check-probe.json`) with `username`, `password` and
 `totpSecret` (base32) for a dedicated low-privilege Studio user with TOTP

@@ -49,6 +49,10 @@ internal static class BenchRunRegistration
         registrations.AddSingleton<BenchKitReader>();
         registrations.AddSingleton<BenchRunService>();
         registrations.AddSingleton<BenchLimitEnforcer>();
+        registrations.AddSingleton<BenchPhaseService>();
+        registrations.AddSingleton<IBenchPhaseEffects, BenchPhaseEffects>();
+        registrations.AddSingleton<BenchBrowser>();
+        registrations.AddSingleton<BenchIncidentCommit>();
         if (!publicDemoExecutionProfile) order.Add(1447, () => registrations.AddHostedService<BenchLimitWorker>());
     }
 }

@@ -82,7 +82,9 @@ planning output. The benchmark planner starts active when the team is placed.
 The occurrence receives `cardPlanning` grounds with the project name, brief,
 member IDs and their configured routes, existing card titles, or a refusal
 reason. For benchmark projects the brief comes from `kit/<version>/brief.md`
-at the resolved kit commit. Other projects may provide `brief.md` in their
+at the resolved kit commit. Phased benchmark runs include the verified content
+specification and P1 deployment instructions in the initial planning grounds.
+Other projects may provide `brief.md` in their
 `workspaces/<workspaceId>/projects/<projectId>/` data directory. The maximum
 brief length is 24,000 characters. The benchmark start schedules an initial
 occurrence through the normal team-member admission and allowance checks.

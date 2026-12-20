@@ -263,7 +263,8 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
         // Recipient previews use the same Chat admission as a streamed turn.
         // CH-6 adds twelve queued-chat mutations on Chat across three contexts.
         // AGT-5170 adds benchmark provisioning on Start.
-        Assert.Equal(211, routes.Count);
+        // AGT-5171 adds deployed release checks on Start.
+        Assert.Equal(212, routes.Count);
         Assert.Contains(routes, route => route.RoutePattern.RawText == "/api/bench/runs/"
             && route.Metadata.GetMetadata<IHttpMethodMetadata>()!.HttpMethods.Contains("POST")
             && route.Metadata.GetMetadata<ExecutionRouteMetadata>()?.Path == ExecutionAdmissionPath.Start);
@@ -323,6 +324,7 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             ("/api/deploy/jobs/{project}/{jobId}/log", ExecutionAdmissionPath.PostStep),
             ("/api/deploy/jobs/{project}/{jobId}/renew", ExecutionAdmissionPath.PostStep),
             ("/api/projects/{projectName}/deploy/releases/{releaseId}/deployments", ExecutionAdmissionPath.Start),
+            ("/api/projects/{projectName}/deploy/deployments/{deploymentId}/release-checks/{kind}", ExecutionAdmissionPath.Start),
             ("/api/projects/{projectName}/deploy/environments/{environmentId}/redeploy", ExecutionAdmissionPath.Start),
             ("/api/projects/{projectName}/deploy/environments/{environmentId}/rollback", ExecutionAdmissionPath.Start),
             ("/api/projects/{projectName}/deploy/deployments/{deploymentId}/approve", ExecutionAdmissionPath.Continue),
@@ -415,7 +417,7 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             new Dictionary<ExecutionAdmissionPath, int>
             {
                 [ExecutionAdmissionPath.Claim] = 15,
-                [ExecutionAdmissionPath.Start] = 50,
+                [ExecutionAdmissionPath.Start] = 51,
                 [ExecutionAdmissionPath.Continue] = 44,
                 [ExecutionAdmissionPath.Review] = 11,
                 [ExecutionAdmissionPath.Chat] = 30,
