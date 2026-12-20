@@ -143,10 +143,13 @@ public sealed class WorkContainerProofTests : IDisposable
             lines.Add(Line("AGENT_ALLOCATED_BYTES prepared 2000"));
             lines.Add(Line("AGENT_ALLOCATED_BYTES dependency-cache 1000"));
         }
-        lines.Add(Line("AGENT_PHASE first-command", 25));
-        lines.Add(Line("PILOT git-ns 2000000", 27));
-        lines.Add(Line("PILOT dotnet-ns 5000000", 32));
-        lines.Add(Line("AGENT_PHASE exit 0", 33));
+        // Proof attempts are compared with a real process clone on this host, so their faked
+        // materialization takes no time and the ratio checks cannot depend on host speed.
+        var first = container.Contains("proof-0", StringComparison.Ordinal) ? 0 : 25;
+        lines.Add(Line("AGENT_PHASE first-command", first));
+        lines.Add(Line("PILOT git-ns 2000000", first + 2));
+        lines.Add(Line("PILOT dotnet-ns 5000000", first + 7));
+        lines.Add(Line("AGENT_PHASE exit 0", first + 8));
         return string.Join('\n', lines);
     }
 
