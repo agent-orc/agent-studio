@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using AgentStudio.Infrastructure.Persistence;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -414,12 +415,13 @@ public sealed class BranchSweepReportStoreTests : IDisposable
         catch { /* best-effort */ }
     }
 
-    private BranchSweepReportStore Store()
+    private BranchSweepReportStore Store(IAtomicJsonFileWriter? writer = null)
         => new(
             new Microsoft.Extensions.Configuration.ConfigurationBuilder()
                 .AddInMemoryCollection(new Dictionary<string, string?> { ["TaskRepository"] = _workspace })
                 .Build(),
-            Microsoft.Extensions.Logging.Abstractions.NullLogger<BranchSweepReportStore>.Instance);
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<BranchSweepReportStore>.Instance,
+            writer);
 
     private static BranchSweepReport Sample(DateTimeOffset at) => new(
         "Demo", "/repo", BranchSweepModes.Reclaim, at, at,
@@ -483,6 +485,43 @@ public sealed class BranchSweepReportStoreTests : IDisposable
         Assert.Equal(
             ["20260914T120000Z", "20260913T090000Z"],
             store.History("Demo"));
+    }
+
+    [Theory]
+    [InlineData(".md")]
+    [InlineData(".json")]
+    public void FailedPublicationKeepsThePreviousReportVisibleAndTheNextRunCanPublish(string failingExtension)
+    {
+        var report = Sample(DateTimeOffset.Parse("2026-09-14T12:00:00Z"));
+        var store = Store();
+        var previousPath = store.Write(report)!;
+        var previousMarkdown = File.ReadAllText(Path.ChangeExtension(previousPath, ".md"));
+        var newer = report with { RefsAfter = 1 };
+
+        var failingStore = Store(new FailingReportWriter(failingExtension));
+        Assert.Null(failingStore.Write(newer));
+        Assert.Equal(report.RefsAfter, store.Latest("Demo")!.RefsAfter);
+        Assert.Equal(previousMarkdown, File.ReadAllText(Path.ChangeExtension(previousPath, ".md")));
+        Assert.Single(store.History("Demo"));
+
+        var retryPath = store.Write(newer);
+        Assert.NotNull(retryPath);
+        Assert.NotEqual(previousPath, retryPath);
+        Assert.Equal([Path.GetFileNameWithoutExtension(retryPath), Path.GetFileNameWithoutExtension(previousPath)],
+            store.History("Demo"));
+        Assert.Equal(newer.RefsAfter, store.Latest("Demo")!.RefsAfter);
+        Assert.True(File.Exists(Path.ChangeExtension(retryPath, ".md")));
+    }
+
+    private sealed class FailingReportWriter(string extension) : IAtomicJsonFileWriter
+    {
+        private readonly AtomicJsonFileWriter _writer = new();
+
+        public void Write(string path, string content)
+        {
+            if (Path.GetExtension(path) == extension) throw new IOException("Simulated report write failure.");
+            _writer.Write(path, content);
+        }
     }
 
     [Fact]

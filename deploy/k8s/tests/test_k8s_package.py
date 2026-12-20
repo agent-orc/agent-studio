@@ -37,7 +37,7 @@ SCHEMA_LOCATIONS = (
 )
 ENVIRONMENT_TEMPLATE = PACKAGE / "flux/environment-repository"
 RENDER_TARGETS = (
-    "overlays/dev", "overlays/prod", "cluster/dev", "cluster/prod",
+    "overlays/dev", "overlays/dev/jobs", "overlays/prod", "cluster/dev", "cluster/prod",
     "flux/environment-repository/clusters/dev/studio", "flux/environment-repository/clusters/prod/studio",
 )
 DIGEST_REFERENCE = re.compile(r"[a-z0-9]+(?:[._-][a-z0-9]+)*(?:\.[a-z0-9-]+)*(?::[0-9]+)?"
@@ -57,6 +57,10 @@ NAMESPACED_KINDS = {
 }
 # Compose settings of the api service that the cluster does not carry, with the reason.
 API_SETTINGS_NOT_CARRIED = {
+    "HostedGit__BaseUrl": "the cluster uses external repository remotes; hosted Git provisioning is not installed",
+    "HostedGit__KeyFile": "the cluster uses external repository remotes; hosted Git key provisioning is not installed",
+    "Preview__BaseDomain": "the cluster package has no configured preview host",
+    "Preview__HostId": "the cluster package has no configured preview host",
     "StudioData__Remote": "empty by default; an installation sets it in its overlay",
     "ServingGeneration__Requested": "empty by default; an installation sets it in its overlay",
     "QUALITY_DOMAIN": "quality-studio is left out of the cluster (runbook)",
@@ -324,6 +328,32 @@ class KubernetesPackageTests(unittest.TestCase):
                 for binding in by_kind(cluster, "RoleBinding").values():
                     self.assertEqual("Role", binding["roleRef"]["kind"])
                     self.assertEqual(f"studio-{environment}", binding["metadata"]["namespace"])
+
+    def test_dev_fixture_rights_and_quota_are_namespace_scoped(self):
+        docs = self.docs["overlays/dev/jobs"]
+        namespace = by_kind(self.docs["cluster/dev"], "Namespace")["studio-dev-jobs"]
+        self.assertEqual("restricted", namespace["metadata"]["labels"]["pod-security.kubernetes.io/enforce"])
+        self.assertNotIn("studio-dev-jobs", by_kind(self.docs["cluster/prod"], "Namespace"))
+        for document in docs:
+            self.assertIn(document["kind"], NAMESPACED_KINDS)
+            self.assertEqual("studio-dev-jobs", document["metadata"]["namespace"])
+        role = by_kind(docs, "Role")["studio-job-runner"]
+        actual = {(group, resource, verb) for rule in role["rules"] for group in rule["apiGroups"]
+                  for resource in rule["resources"] for verb in rule["verbs"]}
+        expected = ({("batch", "jobs", verb) for verb in ("create", "get", "list", "watch", "delete")}
+                    | {("", "pods", verb) for verb in ("get", "list", "watch")}
+                    | {("", "pods/log", "get")})
+        self.assertEqual(expected, actual)
+        binding = by_kind(docs, "RoleBinding")["studio-job-runner"]
+        self.assertEqual("Role", binding["roleRef"]["kind"])
+        self.assertEqual("studio-job-runner", binding["roleRef"]["name"])
+        self.assertEqual([{"kind": "ServiceAccount", "name": "studio-job-runner", "namespace": "studio-dev-jobs"}],
+                         binding["subjects"])
+        self.assertFalse(by_kind(docs, "ServiceAccount")["studio-job-runner"]["automountServiceAccountToken"])
+        quota = by_kind(docs, "ResourceQuota")["studio-dev-fixture-cap"]["spec"]["hard"]
+        self.assertEqual("1", quota["count/jobs.batch"])
+        self.assertEqual("1", quota["pods"])
+        self.assertEqual({"Ingress", "Egress"}, set(by_kind(docs, "NetworkPolicy")["fixture-default-deny"]["spec"]["policyTypes"]))
 
     def test_the_applier_may_apply_every_kind_and_grant_the_studio_role(self):
         for environment in release_images.ENVIRONMENTS:

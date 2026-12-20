@@ -3,6 +3,8 @@ using AgentRunner.Execution;
 using AgentRunner.Tests.WorkContainers;
 using AgentRunner.WorkContainers;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.TaskServer.Execution;
+using FixtureExecutor = AgentStudio.TaskServer.Execution.KubernetesJobExecutor;
 using Xunit;
 
 namespace AgentRunner.Tests.Execution;
@@ -10,7 +12,7 @@ namespace AgentRunner.Tests.Execution;
 /// <summary>
 /// AGT-5038: every executor honours the shared execution contract. Each case
 /// runs against the process executor (a real bounded process) and the Docker
-/// work-container executor (the production executor over a fake runtime).
+/// work-container and Kubernetes fixture executors over their fake runtimes.
 /// </summary>
 public sealed class AttemptExecutorConformanceTests : IDisposable
 {
@@ -18,7 +20,7 @@ public sealed class AttemptExecutorConformanceTests : IDisposable
     private static readonly DateTime ChosenAt = DateTime.Parse("2026-12-13T10:00:00Z").ToUniversalTime();
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"attempt-executor-{Guid.NewGuid():N}");
 
-    public static TheoryData<string> Executors => new() { AttemptExecutorKinds.Process, AttemptExecutorKinds.Container };
+    public static TheoryData<string> Executors => new() { AttemptExecutorKinds.Process, AttemptExecutorKinds.Container, AttemptExecutorKinds.KubernetesJob };
 
     public void Dispose()
     {
@@ -88,8 +90,9 @@ public sealed class AttemptExecutorConformanceTests : IDisposable
         await before.WaitAsync(finished, Within());
         await harness.SubmitAsync(before, running, blocking: true);
         await harness.WaitUntilRunningAsync(before, running);
-        // The daemon stops: its runs end without settling.
+        // Local runs stop with their daemon. Simulate loss of the independently owned Job too.
         await before.DisposeAsync();
+        harness.LoseJob(running);
 
         await using var after = harness.Create();
         var lost = await after.LookupAsync(running, Within());
@@ -170,7 +173,7 @@ public sealed class AttemptExecutorConformanceTests : IDisposable
         var harness = new Harness(kind, _root);
         Directory.CreateDirectory(harness.LedgerDirectory);
         // The entry shape before the choice existed: no "choice" property.
-        await File.WriteAllTextAsync(Path.Combine(harness.LedgerDirectory, "attempt-old.json"), $$"""
+        await File.WriteAllTextAsync(harness.LegacyEntryPath("attempt-old"), $$"""
             {"attemptId":"attempt-old","role":"coding","leaseId":"lease-1","fence":4,"executor":"{{kind}}",
              "state":"Running","instance":"previous-daemon","updatedAtUtc":"2026-12-01T00:00:00Z"}
             """);
@@ -218,6 +221,7 @@ public sealed class AttemptExecutorConformanceTests : IDisposable
         private readonly HashSet<string> _blockingContainers = new(StringComparer.Ordinal);
         private readonly TaskCompletionSource _blockingEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly WorkContainerExecutorTests.FakeRuntime _runtime;
+        private readonly FakeKubernetesFixtureApi _kubernetes = new();
 
         public Harness(string kind, string root)
         {
@@ -241,9 +245,20 @@ public sealed class AttemptExecutorConformanceTests : IDisposable
 
         public string LedgerDirectory => Path.Combine(_root, "ledger");
 
-        public int Launches => _kind == AttemptExecutorKinds.Process
-            ? Directory.GetFiles(_marker).Length
-            : _runtime.Calls.Count(call => call.StartsWith("start ", StringComparison.Ordinal));
+        public int Launches => _kind switch
+        {
+            AttemptExecutorKinds.Process => Directory.GetFiles(_marker).Length,
+            AttemptExecutorKinds.KubernetesJob => _kubernetes.Creates,
+            _ => _runtime.Calls.Count(call => call.StartsWith("start ", StringComparison.Ordinal)),
+        };
+
+        public string LegacyEntryPath(string attemptId) => Path.Combine(LedgerDirectory,
+            (_kind == AttemptExecutorKinds.KubernetesJob ? KubernetesFixturePlan.Hash(attemptId) : attemptId) + ".json");
+
+        public void LoseJob(AttemptExecutionKey key)
+        {
+            if (_kind == AttemptExecutorKinds.KubernetesJob) _kubernetes.Jobs.Remove(_kubernetes.For(key));
+        }
 
         /// <summary>The process never reached its end, or the stopped container was removed.</summary>
         public bool Stopped
@@ -251,6 +266,7 @@ public sealed class AttemptExecutorConformanceTests : IDisposable
             get
             {
                 if (_kind == AttemptExecutorKinds.Process) return !File.Exists(Path.Combine(_root, "finished"));
+                if (_kind == AttemptExecutorKinds.KubernetesJob) return _kubernetes.Jobs.Count == 0;
                 string[] blocking;
                 lock (_blockingContainers) blocking = [.. _blockingContainers];
                 return blocking.All(name => _runtime.Calls.Contains($"rm {name}")
@@ -258,30 +274,38 @@ public sealed class AttemptExecutorConformanceTests : IDisposable
             }
         }
 
-        public DurableAttemptExecutorProxy Create() => _kind == AttemptExecutorKinds.Process
-            ? new(new ProcessAttemptExecutor(LedgerDirectory))
-            : new(new ContainerAttemptExecutor(new WorkContainerExecutor(_runtime,
+        public DurableAttemptExecutorProxy Create() => _kind switch
+        {
+            AttemptExecutorKinds.Process => new(new ProcessAttemptExecutor(LedgerDirectory)),
+            AttemptExecutorKinds.KubernetesJob => new(new FixtureExecutor(new KubernetesFixtureApi(_kubernetes.Client()), LedgerDirectory), _kubernetes),
+            _ => new(new ContainerAttemptExecutor(new WorkContainerExecutor(_runtime,
                 WorkContainerPolicyTests.Settings() with { StateDirectory = Path.Combine(_root, "containers") },
-                () => new HostMemory(56L << 30, 62L << 30)), LedgerDirectory));
+                () => new HostMemory(56L << 30, 62L << 30)), LedgerDirectory)),
+        };
 
         public Task<AttemptExecutionStatus> SubmitAsync(DurableAttemptExecutorProxy executor, AttemptExecutionKey key,
             bool blocking, string capabilityIdentity = "process", string? executorKind = null)
         {
             var choice = new AttemptExecutionChoice(executorKind ?? _kind, CapabilityProtocol.AttemptContainment,
                 capabilityIdentity, false, "conformance", ChosenAt,
-                _kind == AttemptExecutorKinds.Container ? WorkContainerPolicyTests.Digest : null);
+                _kind != AttemptExecutorKinds.Process ? WorkContainerPolicyTests.Digest : null);
             var request = new AttemptExecutionRequest(AttemptExecutionRoles.Coding, key, choice);
             if (blocking)
                 lock (_blockingContainers) _blockingContainers.Add(ContainerName(key));
-            return _kind == AttemptExecutorKinds.Process
-                ? executor.SubmitProcessAsync(request, ProcessWork(key, blocking), Within())
-                : executor.SubmitContainerAsync(request, ContainerWork(key), Within());
+            return _kind switch
+            {
+                AttemptExecutorKinds.Process => executor.SubmitProcessAsync(request, ProcessWork(key, blocking), Within()),
+                AttemptExecutorKinds.KubernetesJob => executor.SubmitFixtureAsync(request, Within()),
+                _ => executor.SubmitContainerAsync(request, ContainerWork(key), Within()),
+            };
         }
 
         public async Task WaitUntilRunningAsync(DurableAttemptExecutorProxy executor, AttemptExecutionKey key)
         {
             using var deadline = new CancellationTokenSource(Deadline);
-            if (_kind == AttemptExecutorKinds.Container)
+            if (_kind == AttemptExecutorKinds.KubernetesJob)
+                await executor.StartFixtureAsync(key, deadline.Token);
+            else if (_kind == AttemptExecutorKinds.Container)
                 await _blockingEntered.Task.WaitAsync(deadline.Token);
             else
                 while (!File.Exists(Path.Combine(_marker, $"{key.AttemptId}-f{key.Fence}"))) await Task.Delay(20, deadline.Token);
@@ -315,11 +339,28 @@ public sealed class AttemptExecutorConformanceTests : IDisposable
     {
         private readonly ProcessAttemptExecutor? _process;
         private readonly ContainerAttemptExecutor? _container;
+        private readonly FixtureExecutor? _fixture;
+        private readonly FakeKubernetesFixtureApi? _fakeApi;
 
         public DurableAttemptExecutorProxy(ProcessAttemptExecutor process) => _process = process;
         public DurableAttemptExecutorProxy(ContainerAttemptExecutor container) => _container = container;
 
-        private IAttemptExecutor Executor => (IAttemptExecutor?)_process ?? _container!;
+        public DurableAttemptExecutorProxy(FixtureExecutor fixture, FakeKubernetesFixtureApi fakeApi)
+        {
+            _fixture = fixture;
+            _fakeApi = fakeApi;
+        }
+
+        private IAttemptExecutor Executor => (IAttemptExecutor?)_process ?? (IAttemptExecutor?)_container ?? _fixture!;
+
+        public Task<AttemptExecutionStatus> SubmitFixtureAsync(AttemptExecutionRequest request, CancellationToken ct)
+            => _fixture!.SubmitAsync(request, new KubernetesFixtureWork("http://fixture.invalid/start"), ct);
+
+        public async Task StartFixtureAsync(AttemptExecutionKey key, CancellationToken ct)
+        {
+            var job = _fakeApi!.For(key);
+            Assert.True(await _fixture!.GrantStartAsync(key, job.Token, job.Pods[0].Uid, ct));
+        }
 
         public Task<AttemptExecutionStatus> SubmitProcessAsync(AttemptExecutionRequest request, ProcessAttemptWork work,
             CancellationToken ct) => _process!.SubmitAsync(request, work, ct);
@@ -327,8 +368,20 @@ public sealed class AttemptExecutorConformanceTests : IDisposable
         public Task<AttemptExecutionStatus> SubmitContainerAsync(AttemptExecutionRequest request, ContainerAttemptWork work,
             CancellationToken ct) => _container!.SubmitAsync(request, work, ct);
 
-        public Task<AttemptExecutionStatus> WaitAsync(AttemptExecutionKey key, CancellationToken ct)
-            => _process is not null ? _process.WaitAsync(key, ct) : _container!.WaitAsync(key, ct);
+        public async Task<AttemptExecutionStatus> WaitAsync(AttemptExecutionKey key, CancellationToken ct)
+        {
+            if (_fixture is not null)
+            {
+                var status = await _fixture.LookupAsync(key, ct);
+                if (AttemptExecutionContract.IsActive(status.State))
+                {
+                    await StartFixtureAsync(key, ct);
+                    _fakeApi!.Complete(key);
+                }
+                return await _fixture.WaitAsync(key, ct);
+            }
+            return await (_process is not null ? _process.WaitAsync(key, ct) : _container!.WaitAsync(key, ct));
+        }
 
         public Task<AttemptExecutionStatus> LookupAsync(AttemptExecutionKey key, CancellationToken ct) => Executor.LookupAsync(key, ct);
         public Task<AttemptExecutionStatus> CancelAsync(AttemptExecutionKey key, string reason, CancellationToken ct)
@@ -338,6 +391,7 @@ public sealed class AttemptExecutorConformanceTests : IDisposable
         public Task<AttemptExecutionStatus> AcknowledgeAsync(AttemptExecutionKey key, string digest, CancellationToken ct)
             => Executor.AcknowledgeAsync(key, digest, ct);
 
-        public ValueTask DisposeAsync() => _process is not null ? _process.DisposeAsync() : _container!.DisposeAsync();
+        public ValueTask DisposeAsync() => _fixture is not null ? _fixture.DisposeAsync()
+            : _process is not null ? _process.DisposeAsync() : _container!.DisposeAsync();
     }
 }

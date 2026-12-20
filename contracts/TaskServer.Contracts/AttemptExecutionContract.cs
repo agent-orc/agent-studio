@@ -3,7 +3,7 @@ namespace AgentStudio.TaskServer.Contracts;
 /// <summary>
 /// AGT-5038: the shared execution contract around the existing Task Server
 /// attempt, lease and result envelopes. Every executor backend (process,
-/// container, later the Kubernetes Job of AGT-5039) offers the same five
+/// container, Kubernetes Job) offers the same five
 /// operations: submit, lookup, cancel, collect result and acknowledge.
 /// Reference: <c>docs/areas/execution-and-runner/execution-contract.md</c>.
 /// </summary>
@@ -21,8 +21,9 @@ public static class AttemptExecutorKinds
 {
     public const string Process = "process";
     public const string Container = "container";
+    public const string KubernetesJob = "kubernetes-job";
 
-    public static bool IsKnown(string? executor) => executor is Process or Container;
+    public static bool IsKnown(string? executor) => executor is Process or Container or KubernetesJob;
 }
 
 /// <summary>

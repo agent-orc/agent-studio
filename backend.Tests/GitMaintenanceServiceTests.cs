@@ -239,6 +239,50 @@ public sealed class GitMaintenanceServiceTests : IDisposable
         Assert.Single(_logger.Messages, message => message.Text.StartsWith("git-maintenance gc repository=", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData(31, true)]
+    [InlineData(30, false)]
+    [InlineData(3, false)]
+    [Trait("Category", "MachineBound")]
+    public async Task Maintenance_clears_only_stale_packed_refs_temporary_files_and_unblocks_prune(int ageMinutes, bool clears)
+    {
+        var origin = _workspace.Directory("origin");
+        Git(origin, ["init", "-q", "--initial-branch=main"]);
+        Git(origin, ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "commit", "--quiet", "--allow-empty", "-m", "Initial"]);
+        Git(origin, ["branch", "to-prune"]);
+        Git(_workspace.Path, ["clone", "-q", origin, Repository]);
+        Git(Repository, ["pack-refs", "--all"]);
+        Git(origin, ["branch", "-D", "to-prune"]);
+        var temporary = LockFile("packed-refs.new", ageMinutes);
+        File.WriteAllText(temporary, "interrupted rewrite\n");
+        File.SetLastWriteTimeUtc(temporary, Start.UtcDateTime.AddMinutes(-ageMinutes));
+
+        var blocked = GitProcessBoundary.Run(StartInfo(Repository, ["fetch", "--prune", "origin"]));
+        Assert.False(blocked.Success);
+        Assert.Contains("packed-refs.new", blocked.StandardError);
+        Assert.True(File.Exists(temporary));
+
+        using var service = Service();
+        await service.RunOnceAsync(CancellationToken.None);
+
+        Assert.Equal("skipped", Assert.Single(service.Snapshot()).LastCheckResult);
+        Assert.Equal(!clears, File.Exists(temporary));
+        var fetch = GitProcessBoundary.Run(StartInfo(Repository, ["fetch", "--prune", "origin"]));
+        Assert.Equal(clears, fetch.Success);
+        if (clears)
+        {
+            Assert.DoesNotContain("refs/remotes/origin/to-prune", Git(Repository, ["for-each-ref", "--format=%(refname)"]));
+            Assert.Contains(_logger.Messages, message => message.Text == $"git-maintenance removed stale packed-refs temporary file path={temporary}");
+        }
+        else
+        {
+            Assert.Contains("packed-refs.new", fetch.StandardError);
+            Assert.True(File.Exists(temporary));
+            Assert.Equal("interrupted rewrite\n", File.ReadAllText(temporary));
+        }
+    }
+
     [Fact]
     [Trait("Category", "MachineBound")]
     public async Task Fetch_above_the_pack_threshold_never_starts_automatic_maintenance()
