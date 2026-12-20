@@ -7,7 +7,7 @@ namespace AgentStudio.Benchmarks;
 internal sealed class BenchRunService(BenchRunStore store, BenchKitReader kitReader, ProjectCreationService creation,
     TeamTemplateCatalog templates, WorkspaceRegistry workspaces, ProjectRegistry projects, AccessSecurityStore security,
     HostedGitRepository hostedRepositories,
-    IConfiguration configuration, TimeProvider clock, BenchLimitEnforcer limits, BenchPhaseService phases, ProjectSettingsService settings, ILogger<BenchRunService> logger)
+    IConfiguration configuration, TimeProvider clock, BenchLimitEnforcer limits, BenchPhaseService phases, ProjectSettingsService settings, BenchUsageReader usageReader, ILogger<BenchRunService> logger)
 {
     // A long repository build must not delay enforcement for another run.
     private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, byte> _creating = new();
@@ -44,6 +44,8 @@ internal sealed class BenchRunService(BenchRunStore store, BenchKitReader kitRea
             || !AgentStudio.Projects.RunTargetHostingDeclaration.Domain().IsMatch(studioHost)
             || !studioHost.EndsWith('.' + domain, StringComparison.Ordinal))
             throw Refuse(400, "bench-domain-unavailable", "Configure the benchmark base domain and Studio hostname.");
+        if (request.TimeLimitHours >= (DateTimeOffset.MaxValue - clock.GetUtcNow() - TimeSpan.FromDays(7)).TotalHours)
+            throw Refuse(400, "invalid-bench-limits", "The time limit and usage reader retention must fit the supported date range.");
         var sponsor = Authorize(actor, approvedBy);
         _creating.TryAdd(id, 0);
         try
@@ -53,7 +55,8 @@ internal sealed class BenchRunService(BenchRunStore store, BenchKitReader kitRea
             var run = new BenchRun(id, request.Kit, "",
                 request.TemplateRepository, variant, request.BudgetTokens, request.TimeLimitHours, name,
                 BenchRunStates.Created, clock.GetUtcNow(), RequestedBy: actor.User.Id,
-                Phases: [], Interventions: [], BaseDomain: domain);
+                Phases: [], Interventions: [], BaseDomain: domain)
+            { UsageReaderSponsorId = sponsor.Id, StudioHostname = studioHost };
             // Journal the run before the first provisioning effect. An interrupted setup is visible and recoverable.
             store.Write(run);
             try
@@ -98,6 +101,7 @@ internal sealed class BenchRunService(BenchRunStore store, BenchKitReader kitRea
                     run = run with { Phases = run.Phases!.Select(phase => phase.Id == "P1"
                         ? phase with { State = "running", Triggered = true, StartedAt = started, RoundStartedAt = started }
                         : phase).ToArray() };
+                await usageReader.IssueAsync(run, ct);
                 limits.Start(project.DisplayName);
                 store.Write(run);
                 return run;
@@ -211,6 +215,7 @@ internal sealed class BenchRunService(BenchRunStore store, BenchKitReader kitRea
 
     private void Fail(BenchRun run, string code)
     {
+        usageReader.RevokeSetup(run);
         var project = projects.List().FirstOrDefault(project => project.DisplayName == run.ProjectName);
         if (project is not null) limits.Pause(project.DisplayName);
         store.Write(run with { State = BenchRunStates.Failed, ProjectId = project?.Id ?? run.ProjectId,

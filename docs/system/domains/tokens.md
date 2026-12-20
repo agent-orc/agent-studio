@@ -701,3 +701,14 @@ existing environment secret named `STUDIO_USAGE_TOKEN` and bind
 The application server resolves the bound secret, refreshes the usage at most
 every five minutes, and sends only the usage figures to the browser. The
 deployment base domain is configured independently of the usage credential.
+
+For benchmark runs, Studio performs issuance and binding automatically under
+the run's Owner sponsor. The token grants the same project and route access
+as an Owner-issued reader and expires seven days after the run's elapsed-time
+deadline. Stage and version environments receive the same value when they
+declare `STUDIO_USAGE_TOKEN` and their hostname matches the benchmark run.
+Phase instructions supply the complete endpoint as `STUDIO_USAGE_URL`.
+Edge-hosted application servers use the hosted-app runtime identity to resolve
+the binding. Failed setup revokes the credential, including after a restart
+between issuance and storage. Finished and limit-stopped runs keep access
+until expiry or Owner revocation. See [Benchmark runs](../contracts/bench-runs.md).

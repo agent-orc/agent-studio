@@ -34,6 +34,14 @@ internal static class BenchPhasePolicy
         return [new(version[0].Id, true, [], null), new("staging", false, [], version[0].Id)];
     }
 
+    internal static bool IsRunHostname(BenchRun run, string? kind, IReadOnlyList<string> domains)
+    {
+        if (run.BaseDomain is null) return false;
+        if (kind == "stage") return domains.SequenceEqual([$"{run.ProjectName}.{run.BaseDomain}"]);
+        return kind is not (null or "production" or "preview") && run.Phases?.Any(phase =>
+            domains.SequenceEqual([$"{run.ProjectName}-{phase.Version}.{run.BaseDomain}"])) == true;
+    }
+
     internal static bool AllowsDeploy(BenchRun run, string releaseId, string kind, IReadOnlyList<string> domains)
     {
         if (run.Phases is not { Count: > 0 }) return true;

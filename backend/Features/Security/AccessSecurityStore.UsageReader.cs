@@ -5,14 +5,17 @@ public sealed partial class AccessSecurityStore
     private const string UsageReaderTokenPrefix = "usr";
 
     public (UsageReaderToken Token, string Secret) CreateUsageReaderToken(string project, string? name, DateTime? expiresAt,
-        string? createdBy)
+        string? createdBy) => CreateUsageReaderToken(project, name, expiresAt, createdBy, Guid.NewGuid());
+
+    internal (UsageReaderToken Token, string Secret) CreateUsageReaderToken(string project, string? name, DateTime? expiresAt,
+        string? createdBy, Guid tokenId)
     {
         var label = string.IsNullOrWhiteSpace(name) ? "usage-reader" : name.Trim();
         if (label.Length > 80) throw new SecurityOperationException(400, "invalid-name", "Token name must be at most 80 characters.");
         var now = Now;
         if (expiresAt is { } expiry && expiry.ToUniversalTime() <= now)
             throw new SecurityOperationException(400, "invalid-expiry", "Token expiry must be in the future.");
-        var id = Guid.NewGuid().ToString("N");
+        var id = tokenId.ToString("N");
         var secret = Issued($"{UsageReaderTokenPrefix}.{id}.{PasswordSecretHasher.RandomToken()}");
         var token = new UsageReaderToken
         {
@@ -22,6 +25,8 @@ public sealed partial class AccessSecurityStore
         lock (_gate)
         {
             var state = Copy(StateLocked());
+            if (state.UsageReaderTokens.Any(item => item.Id == id))
+                throw new SecurityOperationException(409, "usage-reader-already-issued", "This usage reader token has already been issued.");
             state.UsageReaderTokens.Add(token);
             SaveLocked(state);
         }

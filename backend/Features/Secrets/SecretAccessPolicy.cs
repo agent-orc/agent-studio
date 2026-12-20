@@ -21,6 +21,8 @@ public static partial class SecretAccessPolicy
 
     public static bool IsValidPurpose(string? purpose) => purpose is not null && PurposePattern().IsMatch(purpose);
 
+    internal const string BenchUsageReaderPrefix = "bench-usage-reader-";
+
     public const string GitHubAppPrivateKeyName = "AGENT_STUDIO_GITHUB_APP_PRIVATE_KEY";
     public const string GitHubAppClientSecretName = "AGENT_STUDIO_GITHUB_APP_CLIENT_SECRET";
     public const string GitHubPublishAppPrivateKeyName = "AGENT_STUDIO_GITHUB_PUBLISH_APP_PRIVATE_KEY";
@@ -35,7 +37,9 @@ public static partial class SecretAccessPolicy
     public static bool IsPlatformOnly(string? name)
         => name is GitHubAppPrivateKeyName or GitHubAppClientSecretName or GitHubPublishAppPrivateKeyName
             or GitHubProvisioningTokenName
-            or "quality-studio/api-token" or "quality-studio/signing-key";
+            or "quality-studio/api-token" or "quality-studio/signing-key"
+            || name?.StartsWith(BenchUsageReaderPrefix, StringComparison.OrdinalIgnoreCase) == true
+                && Guid.TryParseExact(name[BenchUsageReaderPrefix.Length..], "N", out _);
 
     public static SecretAccessDecision ForWorkload(SecretReference reference, SecretWorkload workload, string? purpose)
     {
