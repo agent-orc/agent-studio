@@ -21,12 +21,12 @@ public sealed class RuntimeAssetReadGuardTests
     };
 
     private static readonly Regex Reads = new(
-        """\b(?:File\.(?:ReadAll(?:Text|Bytes|Lines)|ReadLines|Open(?:Read|Text)?|Copy)(?:Async)?|new\s+(?:FileStream|StreamReader)|(?:Get|Read)FileAtCommit(?:Async)?|(?<=\.)ReadFileDigestsAtRevision|GetManifestResourceStream|Process\.Start)\s*\(|"(?:show|cat-file)"\s*,""");
+        """\b(?:File\.(?:ReadAll(?:Text|Bytes|Lines)|ReadLines|Open(?:Read|Text)?|Copy)(?:Async)?|new\s+(?:FileStream|StreamReader)|(?:Get|Read)FileAtCommit(?:Async)?|(?<=\.)ReadFile(?:Digests|Bytes)AtRevision|GetManifestResourceStream|Process\.Start)\s*\(|"(?:show|cat-file)"\s*,""");
 
     // A new file in either policy directory is visible even before it has a
     // contract. Include split path segments and repository path constants.
     private static readonly Regex PathReference = new(
-        """[":/](?:\.agent-studio|\.quality)(?:/|")|ProjectPreparationPaths\.Definition|ProjectDefinitionReader\.Parse|DefinitionPath\(|QualityAnalysisPolicyFiles\.RelativePath|ReviewBaseChecks\.InventoryPath|RuntimeAssetContracts\.(?:QualityPath|ReviewPath|PromptRuleFolder)|backend/Policies/prompt-rules/|\.team-member\.json|deploy/runbooks/|ReadFileDigestsAtRevision|\b(?:ProjectDefinitionPath|scriptRoot)\b""");
+        """[":/](?:\.agent-studio|\.quality)(?:/|")|ProjectPreparationPaths\.Definition|ProjectDefinitionReader\.Parse|DefinitionPath\(|QualityAnalysisPolicyFiles\.RelativePath|ReviewBaseChecks\.InventoryPath|RuntimeAssetContracts\.(?:QualityPath|ReviewPath|PromptRuleFolder)|backend/Policies/prompt-rules/|\.team-member\.json|deploy/runbooks/|ReadFile(?:Digests|Bytes)AtRevision|\b(?:ProjectDefinitionPath|scriptRoot)\b""");
 
     private static readonly Regex StringConstant = new(@"\b(?:const|static\s+readonly)\s+string\s+(?<name>\w+)\s*=(?<value>[^;]+);");
 
@@ -230,7 +230,7 @@ public sealed class RuntimeAssetReadGuardTests
                 {
                     "new StreamReader" when owner == RuntimeAssetContracts.TeamMember => RuntimeAssetSource.EmbeddedResource,
                     "GetManifestResourceStream" => RuntimeAssetSource.EmbeddedResource,
-                    "\"show\"" or "\"cat-file\"" or "ReadFileDigestsAtRevision" => RuntimeAssetSource.GitBlob,
+                    "\"show\"" or "\"cat-file\"" or "ReadFileDigestsAtRevision" or "ReadFileBytesAtRevision" => RuntimeAssetSource.GitBlob,
                     _ when operation.Contains("FileAtCommit", StringComparison.Ordinal) => RuntimeAssetSource.GitBlob,
                     _ when type?.Name is "RunbookHostExecutor" or "AuthorCheckPlanResolver"
                         || reference.Contains("ProjectDefinitionPath", StringComparison.Ordinal)

@@ -1,10 +1,14 @@
 AgentStudio.AdHoc.AdHocUsageRecorder | Singleton | AgentStudio.AdHoc.AdHocUsageRecorder
 AgentStudio.Analysis.RoadmapAlignmentReviewService | Singleton | AgentStudio.Analysis.RoadmapAlignmentReviewService
 AgentStudio.Analysis.SteeringDocsSummaryDriftService | Singleton | AgentStudio.Analysis.SteeringDocsSummaryDriftService
+AgentStudio.Benchmarks.BenchBrowser | Singleton | AgentStudio.Benchmarks.BenchBrowser
+AgentStudio.Benchmarks.BenchIncidentCommit | Singleton | AgentStudio.Benchmarks.BenchIncidentCommit
 AgentStudio.Benchmarks.BenchKitReader | Singleton | AgentStudio.Benchmarks.BenchKitReader
 AgentStudio.Benchmarks.BenchLimitEnforcer | Singleton | AgentStudio.Benchmarks.BenchLimitEnforcer
+AgentStudio.Benchmarks.BenchPhaseService | Singleton | AgentStudio.Benchmarks.BenchPhaseService
 AgentStudio.Benchmarks.BenchRunService | Singleton | AgentStudio.Benchmarks.BenchRunService
 AgentStudio.Benchmarks.BenchRunStore | Singleton | AgentStudio.Benchmarks.BenchRunStore
+AgentStudio.Benchmarks.IBenchPhaseEffects | Singleton | AgentStudio.Benchmarks.BenchPhaseEffects
 AgentStudio.Bus.AgentMessageBusBridge | Singleton | AgentStudio.Bus.AgentMessageBusBridge
 AgentStudio.Bus.AgentMessageBusStore | Singleton | AgentStudio.Bus.AgentMessageBusStore
 AgentStudio.Bus.BusAggregationCache | Singleton | AgentStudio.Bus.BusAggregationCache
@@ -72,8 +76,9 @@ AgentStudio.Deploy.DeployRecordStore | Singleton | AgentStudio.Deploy.DeployReco
 AgentStudio.Deploy.DeploySecretReadiness | Singleton | AgentStudio.Deploy.DeploySecretReadiness
 AgentStudio.Deploy.DeployService | Singleton | AgentStudio.Deploy.DeployService
 AgentStudio.Deploy.DeployStore | Singleton | AgentStudio.Deploy.DeployStore
+AgentStudio.Deploy.GateReleaseCheckRunner | Singleton | AgentStudio.Deploy.GateReleaseCheckRunner
 AgentStudio.Deploy.IDeployResponsibleMembers | Singleton | AgentStudio.TeamMembers.ReleaseManagerResponsibility
-AgentStudio.Deploy.IReleaseCheckRunner | Singleton | AgentStudio.Deploy.GateReleaseCheckRunner
+AgentStudio.Deploy.IReleaseCheckRunner | Singleton | factory -> AgentStudio.Deploy.IReleaseCheckRunner
 AgentStudio.Deploy.InstanceDeployService | Singleton | AgentStudio.Deploy.InstanceDeployService
 AgentStudio.Deploy.InstanceDeployStore | Singleton | AgentStudio.Deploy.InstanceDeployStore
 AgentStudio.Deploy.IntegrationReleaseService | Singleton | AgentStudio.Deploy.IntegrationReleaseService

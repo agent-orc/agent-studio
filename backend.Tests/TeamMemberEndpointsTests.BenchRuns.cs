@@ -25,9 +25,21 @@ public sealed partial class TeamMemberEndpointsTests
         var kit = Path.Combine(_workspace, "fake-kit");
         Directory.CreateDirectory(Path.Combine(kit, "kit", "v1"));
         var manifest = Path.Combine(kit, "kit", "v1", "SHA256SUMS");
-        var brief = Path.Combine(kit, "kit", "v1", "brief.md");
-        File.WriteAllText(brief, "Benchmark fixture.");
-        File.WriteAllText(manifest, Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(brief))) + "  brief.md\n");
+        var kitFiles = new Dictionary<string, string>
+        {
+            ["brief.md"] = "Benchmark fixture.", ["content.json"] = "{}", ["change-request.md"] = "Change fixture.",
+            ["incident/9001_cleanup_progress.sql"] = "DELETE FROM progress;", ["incident/seed.sql"] = "SELECT 1;",
+            ["incident/report.txt"] = "Missing progress.", ["checks/probes.json"] = """[{"id":"home","path":"/"}]""",
+            ["jury.md"] = "Jury fixture.", ["variants.json"] = "{}",
+        };
+        foreach (var (path, content) in kitFiles)
+        {
+            var file = Path.Combine(kit, "kit", "v1", path);
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, content);
+        }
+        File.WriteAllLines(manifest, kitFiles.Keys.Select(path => Convert.ToHexStringLower(
+            SHA256.HashData(File.ReadAllBytes(Path.Combine(kit, "kit", "v1", path)))) + "  " + path));
         GitServiceTestBuilder.RunFixtureGit(kit, "init", "-b", "main");
         GitServiceTestBuilder.RunFixtureGit(kit, "config", "user.email", "bench@example.test");
         GitServiceTestBuilder.RunFixtureGit(kit, "config", "user.name", "Bench");
@@ -50,6 +62,8 @@ public sealed partial class TeamMemberEndpointsTests
         configuration["Bench:KitRepository"] = "https://github.com/test/fake-kit";
         configuration["Bench:KitCheckout"] = kit;
         configuration["Bench:RepositoryOwner"] = "test";
+        configuration["ReleaseChecks:BaseDomain"] = "omgai.dev";
+        configuration["ReleaseChecks:StudioHostname"] = "robert.omgai.dev";
         var workspace = services.GetRequiredService<WorkspaceRegistry>().EnsureDefaultWorkspace(_clock);
         var registry = services.GetRequiredService<ProjectRegistry>();
         var activationStore = services.GetRequiredService<TeamMemberActivationStore>();
@@ -65,14 +79,29 @@ public sealed partial class TeamMemberEndpointsTests
         var request = new CreateBenchRunRequest(new(configuration["Bench:KitRepository"]!, "main", "v1", checksum),
             "static-web", variant, 100, 1);
 
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
         using var refused = await owner.PostAsJsonAsync("/api/bench/runs", request with
         { Kit = request.Kit with { Checksum = new string('0', 64) } });
-        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
-        Assert.Contains("kit-checksum-mismatch", await refused.Content.ReadAsStringAsync());
-        Assert.Empty(store.List());
+        Assert.Equal(HttpStatusCode.Created, refused.StatusCode);
+        var mismatch = (await refused.Content.ReadFromJsonAsync<BenchRun>())!;
+        Assert.Equal(BenchRunStates.Failed, mismatch.State);
+        Assert.Empty(mismatch.Phases!);
+        Assert.Equal("kit-checksum-mismatch", Assert.Single(mismatch.Interventions!).Reason);
+        Assert.Equal(mismatch.Id, Assert.Single(store.List()).Id);
         Assert.Equal(initialProjects, registry.List().Count);
         Assert.Equal(initialMembers, activationStore.Instances(workspace.Id).Count);
         Assert.Equal(0, provisioner.Created);
+
+        File.AppendAllText(Path.Combine(kit, "kit", "v1", "brief.md"), "tampered");
+        GitServiceTestBuilder.RunFixtureGit(kit, "commit", "-qam", "tamper listed file");
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        using var tampered = await owner.PostAsJsonAsync("/api/bench/runs", request);
+        var tamperedRun = (await tampered.Content.ReadFromJsonAsync<BenchRun>())!;
+        Assert.Equal(BenchRunStates.Failed, tamperedRun.State);
+        Assert.Empty(tamperedRun.Phases!);
+        Assert.Equal("kit-checksum-mismatch", Assert.Single(tamperedRun.Interventions!).Reason);
+        Assert.Equal(0, provisioner.Created);
+        GitServiceTestBuilder.RunFixtureGit(kit, "revert", "--no-edit", "HEAD");
 
         async Task<BenchRun> Start()
         {
@@ -105,7 +134,7 @@ public sealed partial class TeamMemberEndpointsTests
         Assert.NotEqual(first.ProjectId, second.ProjectId);
         Assert.NotEqual(first.ProjectName, second.ProjectName);
         var listing = await owner.GetFromJsonAsync<BenchRun[]>("/api/bench/runs");
-        Assert.Equal(2, listing!.Length);
+        Assert.Equal(4, listing!.Length);
 
         string Card(ProjectRecord target, string state)
         {
@@ -148,6 +177,7 @@ public sealed partial class TeamMemberEndpointsTests
         await runs.SweepAsync(default);
         Assert.Equal(BenchRunStates.TimeReached, store.Read(second.Id)!.State);
         Assert.Equal("bench-time-reached", scanner.FindJob(secondCard, secondProject.StorageLocation)!.OperatorPark!.Reason);
+        await runs.DrainAsync();
     }
 
     private sealed class BenchFakeProvisioner(string root) : IProjectRepositoryProvisioner

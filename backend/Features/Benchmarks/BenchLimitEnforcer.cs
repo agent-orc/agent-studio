@@ -56,13 +56,17 @@ internal sealed class BenchLimitWorker(BenchRunService runs, ILogger<BenchLimitW
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
-        do
+        try
         {
-            try { await runs.SweepAsync(stoppingToken); }
-            catch (Exception error) when (!stoppingToken.IsCancellationRequested)
+            do
             {
-                logger.LogWarning("Benchmark sweep failed ({FailureType})", error.GetType().Name);
-            }
-        } while (await timer.WaitForNextTickAsync(stoppingToken));
+                try { await runs.SweepAsync(stoppingToken); }
+                catch (Exception error) when (!stoppingToken.IsCancellationRequested)
+                {
+                    logger.LogWarning("Benchmark sweep failed ({FailureType})", error.GetType().Name);
+                }
+            } while (await timer.WaitForNextTickAsync(stoppingToken));
+        }
+        finally { await runs.DrainAsync(); }
     }
 }

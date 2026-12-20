@@ -161,7 +161,7 @@ public sealed partial class DeployServiceTests : IDisposable
         });
     }
 
-    private void WriteReleaseEvidence(string artifact, string commit)
+    private void WriteReleaseEvidence(string artifact, string commit, string project = "demo")
     {
         var directory = Path.Combine(_root, "release-evidence", commit);
         Directory.CreateDirectory(directory);
@@ -177,15 +177,16 @@ public sealed partial class DeployServiceTests : IDisposable
         }));
         File.WriteAllText(Path.Combine(directory, "deploy-artifact.json"), JsonSerializer.Serialize(new
         {
-            project = "demo", commit, artifact, sourceSha256 = digest,
+            project, commit, artifact, sourceSha256 = digest,
         }));
     }
 
     private (DeployService Deploy, ProjectEnvironmentService Environments, DeployStore Store) Build(
-        bool guidedStage = false, bool guidedProduction = false, IDeployResponsibleMembers? responsibleMembers = null)
+        bool guidedStage = false, bool guidedProduction = false, IDeployResponsibleMembers? responsibleMembers = null,
+        string projectName = "demo", bool benchmark = false)
     {
         _repo = Path.Combine(_root, "repo");
-        _watch = Path.Combine(_root, "workspace", "projects", "demo");
+        _watch = Path.Combine(_root, "workspace", "projects", projectName);
         Directory.CreateDirectory(_watch);
         // Built once per test process and clock reading; each test starts from
         // a copy (AGT-3419).
@@ -196,7 +197,7 @@ public sealed partial class DeployServiceTests : IDisposable
         {
             ["TaskRepository"] = Path.Combine(_root, "workspace"),
             ["Deploy:ReleaseEvidenceRoot"] = Path.Combine(_root, "release-evidence"),
-            ["WatchPaths:0:Name"] = "demo", ["WatchPaths:0:Path"] = _watch,
+            ["WatchPaths:0:Name"] = projectName, ["WatchPaths:0:Path"] = _watch,
             ["WatchPaths:0:RootPath"] = _repo, ["WatchPaths:0:RepositoryPath"] = _repo,
         }).Build();
         _configuration = config;
@@ -209,7 +210,8 @@ public sealed partial class DeployServiceTests : IDisposable
         var store = new DeployStore(config);
         _environments = environments;
         return (new DeployService(environments, store, git, scanner, _clock, NullLogger<DeployService>.Instance, null,
-                responsibleMembers: responsibleMembers),
+                responsibleMembers: responsibleMembers, benchRuns: benchmark
+                    ? new AgentStudio.Benchmarks.BenchRunStore(config, new AgentStudio.Infrastructure.Persistence.AtomicJsonFileWriter()) : null),
             environments, store);
     }
 

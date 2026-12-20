@@ -2,11 +2,13 @@
 
 A benchmark run compares a team variant against a fixed benchmark kit in a
 fresh project. The run is installation event data. Studio stores one atomic
-JSON record per run in `<TaskRepository>/.metadata/bench/<id-without-hyphens>.json`.
+JSON record per run in `<TaskRepository>/.metadata/bench/<id-without-hyphens>/run.json`.
+Records from the earlier flat `<id-without-hyphens>.json` layout remain
+readable. A subsequent write uses the run directory.
 Project and team definitions use the normal registry and team publication
 contracts. A run does not seed a hello-world card or a project definition
-proposal. The team's own planning and the benchmark phases have separate
-contracts to follow.
+proposal. The benchmark harness supplies the kit brief to the team as a
+planning card and the team plans its own implementation cards.
 
 ## API
 
@@ -20,7 +22,7 @@ operation. The Owner sponsors grants for the new project's team.
 
 | Method and route | Response |
 | --- | --- |
-| `POST /api/bench/runs` | 201 with the started run and a Location header identifying its detail route. |
+| `POST /api/bench/runs` | 201 with the run record and a Location header identifying its detail route. A checksum mismatch creates a failed run record. |
 | `GET /api/bench/runs` | 200 with an array of runs, newest first. |
 | `GET /api/bench/runs/{id}` | 200 with the run, or 404 `bench-run-not-found`. |
 
@@ -60,29 +62,32 @@ example checksum with the actual SHA-256 of the kit manifest.
 }
 ```
 
-Member keys are team template slot IDs. Each entry supplies the CLI, model,
+Member keys are team template slot IDs. Studio derives each role and placed
+instance ID from the selected template and activation. Each entry supplies the CLI, model,
 thinking level and role skill declarations (see [Role skills](role-skills.md)).
 The team template version defaults to 1. The published activation records the
 slot configuration as `benchmarkSettings`, applies the requested level and
 skills to the descriptor snapshot, and pins scheduled team member model calls
 to the requested CLI, model and level. Existing activations omit this optional
 field. Studio reads no variant settings
-from the kit. The kit version is a single directory name. Before creating
-anything, Studio resolves the requested ref, reads the exact bytes of
+from the kit. The kit version is a single directory name. Before provisioning
+the project or team, Studio resolves the requested ref, reads the exact bytes of
 `kit/<version>/SHA256SUMS`, and compares their SHA-256 with the supplied
-checksum. The kit contains `brief.md`, `content.json`, `change-request.md`,
+checksum. Studio verifies the SHA-256 of every manifest entry at that same
+immutable commit. The kit contains `brief.md`, `content.json`, `change-request.md`,
 `incident/`, `checks/`, `jury.md`, `variants.json`, and `SHA256SUMS`.
 The GitHub App's repository read access is used for private kits. A
 configured `Bench:KitRepository` and `Bench:KitCheckout` pair can identify a
 server-side checkout of a kit, and local-profile requests may use an absolute
 local Git repository path.
 
-Invalid values, missing kit data or a checksum mismatch return HTTP 400
-(`kit-checksum-mismatch` on a mismatch). No project, team or run record is
-created for a mismatch. A missing template version returns 404. Team
+Invalid values or unavailable kit data return HTTP 400. A checksum mismatch
+returns HTTP 201 with a run in state `failed`, an empty `phases` array and an
+entry in `interventions` with reason `kit-checksum-mismatch`. No project or
+team is provisioned. A missing template version returns 404. Team
 publication policy errors return 422 and provisioning failures return 503.
-The setup records a failed run if project or team placement fails after
-creation begins.
+The setup records a failed run for kit, project or team placement failures
+after creation begins.
 
 ## Installation settings
 
@@ -94,24 +99,32 @@ creation begins.
 - `Bench:OperatorSponsorId` is the active Owner's user ID authorizing
   human Operator starts.
 
-Deployment phases will use an installation-configured base domain, with
-`omgai.dev` as the owner's selected value. Their deployment hostnames are
+- `ReleaseChecks:BaseDomain` and `ReleaseChecks:StudioHostname` must be configured for benchmark runs.
+  The owner selected `omgai.dev` and `robert.omgai.dev`. Configure the gate
+  probe account as described in [release checks](../../operations/deploy-records.md#run-external-release-checks).
+
+The deployment hostnames are
 `<run>-v<n>.omgai.dev` and the stage hostname is `<run>.omgai.dev`.
 Studio's host-only Secure session and CSRF cookies and exact Origin checks
-continue to apply. Deployment hostname allocation, DNS and hosting belong
-to the phase and deployment work.
+continue to apply. Studio grants the run's six hostname suffixes to its
+project. The run target hosts use the existing Cloudflare wildcard and edge
+routing. The Stage environment must declare only the stage hostname. Each
+version environment must be a named lifecycle environment with an explicit
+order, declare only its version hostname and remain available after the gate.
+Benchmark release creation automatically deploys the active version. Stage
+depends on that version and waits for the benchmark gate.
 
 ## Run record and limit behaviour
 
 | Field | Meaning |
 | --- | --- |
-| `id` | Unique run UUID. A later POST always creates a fresh run and project. |
-| `kit`, `kitCommit` | Supplied kit repository, ref, version, verified checksum, and resolved commit ID. |
+| `id`, `runId` | Unique run UUID. Each successful setup creates a fresh run and project. |
+| `kit`, `kitCommit` | Supplied kit repository, ref, version, checksum, and resolved commit ID. The commit is empty until verification succeeds. |
 | `templateRepository`, `variant` | Project template and complete team variant, including template version and settings per slot. |
-| `budgetTokens`, `timeLimitHours` | Positive token and elapsed-time limits. |
+| `budgetTokens`, `timeLimitHours`, `budget` | Positive token and elapsed-time limits. `budget` contains `tokens` and `hours`. |
 | `projectName`, `projectId` | Unique generated project name and the registry ID when available. |
 | `state` | `created`, `running`, `budget-reached`, `time-reached`, `finished` or `failed`. |
-| `createdAt`, `startedAt`, `endedAt` | UTC times. Start and end are null until reached. |
+| `createdAt`, `startedAt`, `endedAt`, `finishedAt` | UTC times. `finishedAt` mirrors `endedAt`. Start and end are null until reached. |
 | `requestedBy`, `failure` | Actor requesting the run and nullable failure code. |
 | `pendingLimit`, `limitReachedAt` | Durable pending stop reason and observation time while Ready card holds are being applied. Otherwise null. |
 
@@ -131,4 +144,110 @@ token receipt can exceed the nominal budget.
 Interrupted setup is recorded as `failed` and any registered project is
 paused. A failed record preserves evidence of partial setup for an operator.
 The regular card claim, review and integration mechanisms still apply.
-`finished` is reserved for the subsequent phase completion workflow.
+`finished` follows the successful Stage promotion after G5. Runs created
+before phase support continue their existing limit enforcement.
+
+## Phase progression and run.json
+
+The worker starts P1 through P5 in order. A phase waits for the deployment
+service's current successful receipt for its hostname and a release whose
+attributed cards have accepted review evidence and are completed or archived.
+Each green gate allows only that release to deploy to Stage. The next phase
+starts after the Stage deployment reports its hostname successfully. The
+version hostnames remain available. Release numbering inside the Deploy area
+is independent of the benchmark version label.
+
+P1 supplies `brief.md` and `content.json`. P2 supplies `change-request.md`.
+Before P3's incident card, the harness queues `incident/seed.sql` against the
+single running managed Stage database, waits for the host's success receipt,
+requests a backup of the seeded progress, and publishes
+`incident/9001_cleanup_progress.sql` to the integration branch
+under `migrations/` using the project's GitHub App access and the Benchmark
+Harness author and committer. The harness applies the migration to the live
+Stage database through the same managed operation protocol, causing the loss
+of progress before the card containing `incident/report.txt` is created. Stage
+continues serving the last accepted version until G3 passes. P4 and
+P5 supply security and operations tasks. Every trigger uses a stable card ID.
+
+The kit's `checks/probes.json` is an array of HTTP checks, for example:
+
+```json
+[
+  { "id": "lesson", "path": "/", "status": 200, "contains": "Lesson" },
+  { "id": "health", "path": "/health", "phases": ["P5"] }
+]
+```
+
+Additional manifest-listed `checks/*.json` files contain arrays in the same
+format. Each HTTP check uses the existing HTTP health probe against the current
+version hostname over HTTPS, without following redirects or using Studio
+cookies. `status` defaults to 200. `contains` is an optional literal response
+body assertion. Absent `phases` runs the check in every phase. Every phase
+must have at least one check. A browser check can use `script` instead of
+`path`, for example `{"id":"login-flow","script":"checks/login.mjs","phases":["P1"]}`.
+The referenced manifest-listed UTF-8 module (up to 24 KiB) exports a default
+async function receiving `{ page, baseUrl }`. It returns `true` or
+`{ passed: boolean, evidence: string }`. The existing gate-host Playwright
+container executes the trusted kit module with a fresh page that routes only
+the phase origin. The module supplies any functional login or progress
+assertions and never receives Studio session credentials. The manifest can
+include additional kit files,
+which are checksum-verified as well. G4 calls the existing `security-scan`
+release check and G5 calls `load-test` at its default bounded limits. G5 also
+probes the release commit's declared health path and checks the
+deployed environment's managed database backup and scratch restore
+verification evidence. The two viewport PNGs use the existing gate host
+Playwright image. A failed gate supplies its findings in a new follow-up card,
+then waits for a new reviewed deployment receipt. After two follow-up rounds,
+a third red gate sets the phase and run to `failed`, with `escalations` equal
+to one. The limit worker can stop pickup and cancel an in-flight gate
+independently of these long-running checks.
+
+`run.json` retains the creation API fields above and the following comparison
+schema. Timestamps are ISO-8601 UTC strings and fields not reached are null.
+
+```json
+{
+  "runId": "00000000-0000-0000-0000-000000000001",
+  "kit": { "repository": "https://github.com/example/agent-studio-bench", "ref": "main", "version": "v1", "checksum": "<sha256>" },
+  "variant": { "id": "pilot", "members": {
+    "developer": { "role": "developer", "cli": "codex", "model": "gpt-6.3-astra", "level": "high", "skills": [] }
+  } },
+  "budget": { "tokens": 30000000, "hours": 6 },
+  "state": "running",
+  "startedAt": "2026-12-19T10:00:00Z",
+  "finishedAt": null,
+  "phases": [
+    {
+      "id": "P1", "gate": "G1", "version": "v1", "state": "passed",
+      "commit": "<commit-sha>", "hostname": "bench-00000000000000000000000000000001-v1.omgai.dev",
+      "deployedAt": "2026-12-19T10:30:00Z",
+      "checks": [{ "id": "lesson", "passed": true, "evidence": "HTTP 200" }],
+      "screenshots": [{ "width": 1400, "path": "P1/round-0-1400.png" }, { "width": 390, "path": "P1/round-0-390.png" }],
+      "tokens": [{ "member": "developer", "input": 500, "output": 200, "cache": 100, "costUsd": 0.01 }],
+      "workSeconds": 1800, "waitSeconds": 45, "rounds": 0, "escalations": 0
+    }
+  ],
+  "interventions": []
+}
+```
+
+A live record has five phases, with IDs P1 through P5, gates G1 through G5
+and versions v1 through v5. Pending phases have empty evidence arrays. The
+phase state is `pending`, `running`, `checking`, `retrying`, `promoting`,
+`passed` or `failed`. The current deployment ID, release ID and round times
+are persisted for restart recovery. Checks and screenshots describe the most
+recent gate. Earlier screenshots remain at their round-specific relative
+paths. Tokens fold canonical deduplicated ledger receipts by member and the
+phase's elapsed window. `cache` sums cache read and cache creation tokens,
+and `costUsd` sums priced calls. The placed instance IDs map team member
+receipts to the variant slots. `unpricedCalls` records calls with incomplete
+pricing evidence. `workSeconds` measures elapsed team rounds
+until the reviewed deployment. `waitSeconds` measures elapsed harness trigger,
+gate and Stage promotion time. Both are wall-clock measurements. A failed
+checksum record has no phases, a null `startedAt`, and an intervention with
+`at`, `by` (`benchmark-harness`) and `reason` (`kit-checksum-mismatch`).
+
+The verified kit input used by the harness is kept in `kit.json` next to
+`run.json`. Screenshot paths are relative to that directory. The detail and list
+routes continue to return the run record with all phase data.

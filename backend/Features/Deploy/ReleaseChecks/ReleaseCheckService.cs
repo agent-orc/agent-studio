@@ -9,7 +9,7 @@ internal sealed class ReleaseCheckService(DeployService deploy, IReleaseCheckRun
     private readonly SemaphoreSlim _checkGate = new(1, 1);
 
     internal async Task<DeployOutcome<ReleaseCheckResult>> RunAsync(string project, string deploymentId, string kind,
-        ReleaseCheckRequest request, CancellationToken ct)
+        ReleaseCheckRequest request, CancellationToken ct, bool waitForSlot = false)
     {
         if (kind is not (ReleaseCheckPolicy.LoadTest or ReleaseCheckPolicy.SecurityScan))
             return DeployOutcome<ReleaseCheckResult>.Invalid("Unknown release check.");
@@ -19,14 +19,15 @@ internal sealed class ReleaseCheckService(DeployService deploy, IReleaseCheckRun
             return DeployOutcome<ReleaseCheckResult>.Invalid("Load limits must be positive and at most 25 users, 50 requests per second and 180 seconds.");
         var run = deploy.DeploymentById(project, deploymentId);
         if (run is null) return DeployOutcome<ReleaseCheckResult>.NotFound("Unknown deployment.");
-        var domain = configuration["ReleaseChecks:BaseDomain"] ?? "omgai.dev";
-        var studioHost = configuration["ReleaseChecks:StudioHostname"] ?? "robert.omgai.dev";
-        if (!RunTargetHostingDeclaration.Domain().IsMatch(domain) || !RunTargetHostingDeclaration.Domain().IsMatch(studioHost)
+        var domain = configuration["ReleaseChecks:BaseDomain"];
+        var studioHost = configuration["ReleaseChecks:StudioHostname"];
+        if (domain is null || studioHost is null || !RunTargetHostingDeclaration.Domain().IsMatch(domain) || !RunTargetHostingDeclaration.Domain().IsMatch(studioHost)
             || !studioHost.EndsWith('.' + domain, StringComparison.Ordinal))
             return DeployOutcome<ReleaseCheckResult>.Conflict("Release check domain settings are invalid.");
         if (!ReleaseCheckPolicy.OwnsHostname(run, request.Hostname, domain, studioHost))
             return DeployOutcome<ReleaseCheckResult>.Forbidden("The hostname is outside this deployment's published routes.");
-        if (!await _checkGate.WaitAsync(0, ct))
+        if (waitForSlot) await _checkGate.WaitAsync(ct);
+        else if (!await _checkGate.WaitAsync(0, ct))
             return DeployOutcome<ReleaseCheckResult>.Conflict("A release check is already running.");
         try
         {
