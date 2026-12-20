@@ -18,6 +18,7 @@ commands:
     - dotnet test task-server.Tests/TaskServer.Tests.csproj --no-build --filter Category!=MachineBound
     - dotnet test orchestrator-engine.Tests/OrchestratorEngine.Tests.csproj --no-build --filter Category!=MachineBound
     - bash scripts/npm-frontend.sh run test:ci
+    - bash deploy/k8s/tests/k8s-package.test.sh
     - node scripts/check-public-docs.mjs
   lint:
     - bash scripts/npm-frontend.sh run lint
@@ -43,6 +44,10 @@ testSuites:
     category: routine
     expectedDurationSeconds: 30
     command: node tools/studio-op/tools-contract.mjs
+  - id: k8s-package
+    category: routine
+    expectedDurationSeconds: 60
+    command: bash deploy/k8s/tests/k8s-package.test.sh
   - id: backend-routine
     category: routine
     expectedDurationSeconds: 1440
@@ -92,6 +97,10 @@ testSuites:
     category: merge-window
     expectedDurationSeconds: 20
     command: dotnet test runner.Tests/AgentRunner.Tests.csproj --no-build --filter "(Category!=MachineBound)&FullyQualifiedName~CoverageRunTests"
+  - id: task-server-route-baseline
+    category: merge-window
+    expectedDurationSeconds: 30
+    command: dotnet test task-server.Tests/TaskServer.Tests.csproj --no-build --filter FullyQualifiedName~NamingContractRouteBaselineTests
   # Writes coverage/frontend/lcov.info for the scheduled coverage run (AGT-3074).
   - id: frontend-coverage
     category: release
@@ -134,6 +143,8 @@ testSelection:
     build: [2]
     lint: [0]
     prepare: [bash scripts/npm-frontend.sh ci --prefer-offline]
+  - paths: [deploy/k8s/]
+    suites: [k8s-package]
   - paths: [scripts/lint-repository.mjs]
     suites: [tools-contract]
     lint: [1]
@@ -223,6 +234,10 @@ stages:
   - id: frontend-tests
     kind: test
     command: bash scripts/npm-frontend.sh run test:ci
+    memory: 1 GiB
+  - id: k8s-package-tests
+    kind: test
+    command: bash deploy/k8s/tests/k8s-package.test.sh
     memory: 1 GiB
   - id: frontend-lint
     kind: lint

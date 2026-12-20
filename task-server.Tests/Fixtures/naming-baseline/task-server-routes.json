@@ -171,6 +171,7 @@
     "POST /api/v1/runners/{runnerId}/claims -> runs:claim",
     "POST /api/v1/runners/{runnerId}/clean-context/terminal -> runs:write",
     "POST /api/v1/runners/{runnerId}/cli-update/result -> runs:write",
+    "POST /api/v1/runners/{runnerId}/live-probe/{provider} -> runs:write",
     "POST /api/v1/runners/{runnerId}/provider-canary/{provider} -> runs:write",
     "POST /api/v1/runners/{runnerId}/quota/claim -> runs:write",
     "POST /api/v1/runners/{runnerId}/reports -> runs:write",

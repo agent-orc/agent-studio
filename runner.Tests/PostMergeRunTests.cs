@@ -96,6 +96,26 @@ public sealed class PostMergeRunTests
         });
     }
 
+    [Theory]
+    [InlineData("task-server/TaskServerEndpoints.cs", true)]
+    [InlineData("task-server.Tests/Fixtures/naming-baseline/task-server-routes.json", true)]
+    [InlineData("frontend/src/app/app.spec.ts", false)]
+    public void Studio_merge_window_selects_route_baseline_for_route_changes(string path, bool selected)
+    {
+        var root = RepositoryRoot.Find();
+        var read = ProjectDefinitionReader.ReadWorkspace(root);
+        Assert.True(read.IsValid, string.Join("; ", read.Issues.Select(issue => issue.Message)));
+        var definition = read.Definition!;
+        var suite = Assert.Single(definition.TestSuites, suite => suite.Id == "task-server-route-baseline");
+        Assert.Equal("merge-window", suite.Category);
+        Assert.Equal("dotnet test task-server.Tests/TaskServer.Tests.csproj --no-build --filter FullyQualifiedName~NamingContractRouteBaselineTests",
+            suite.Command);
+        var checks = PostMergeRunPlan.ReadChecks(root, definition, [path]);
+        var plan = PostMergeRunPlan.Plan(definition, "window", [path], null, checks);
+        Assert.Equal(selected, plan.Selection.SelectedSuites.Contains(suite.Id));
+        Assert.Equal(selected, plan.Commands.Contains(suite.Command));
+    }
+
     [Fact]
     public void AnUnassignedDeclaredTestCommandCannotDisappearFromFullFallback()
     {
