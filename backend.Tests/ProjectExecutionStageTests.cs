@@ -213,6 +213,47 @@ public sealed class ProjectExecutionStageTests : IDisposable
             MeasurementGroup: stage.Id[..^"-tests".Length] + "-routine"), stage.Resources));
     }
 
+    [Fact]
+    public void Studio_ungrouped_declaration_preserves_full_gate_order_guards_and_shards()
+    {
+        var root = RepositoryRoot.Find();
+        var read = ProjectDefinitionReader.ReadWorkspace(root);
+        Assert.True(read.IsValid, string.Join(" | ", read.Issues.Select(issue => issue.Message)));
+        var definition = read.Definition!;
+        Assert.All(definition.Stages, stage => Assert.Null(stage.ParallelGroup));
+        Assert.Equal(new[]
+        {
+            "dotnet build agent-taskboard.sln --no-restore",
+            "bash scripts/check-release-build.sh",
+            "bash scripts/npm-frontend.sh run build",
+        }, definition.Commands.Build);
+
+        var declared = VerifyCommandPlanner.Plan(root, null);
+        Assert.Equal(VerifyPlan.SourceProjectDefinition, declared.Source);
+        var full = DeterministicTestScope.Plan(root, declared, ["frontend/package.json"], null, null,
+            "integration", TestExecutionLevels.Full);
+        Assert.Equal(TestExecutionLevels.Full, full.Audit.Level);
+        Assert.Equal(definition.Commands.Build.Concat(definition.Commands.Lint).Concat(definition.Commands.Test),
+            full.Commands.Select(command => command.Command));
+
+        var guards = definition.Commands.Test.Where(command => command.StartsWith("dotnet test ", StringComparison.Ordinal))
+            .Select(GuardFirstGatePlan.GuardCommand).ToArray();
+        Assert.NotEmpty(guards);
+        var ordered = GuardFirstGatePlan.Apply(full.Commands, omitCoveredGuards: true);
+        Assert.Equal(guards, ordered.Where(GuardFirstGatePlan.IsGuardStep).Select(command => command.Command));
+        Assert.Equal(definition.Commands.Build.Concat(definition.Commands.Lint).Concat(guards).Concat(definition.Commands.Test),
+            ordered.Select(command => command.Command));
+        Assert.Equal(ordered, GateFullSuiteSchedule.Groups(ordered, parallel: true).Select(group => Assert.Single(group)));
+
+        var backend = Assert.Single(definition.TestSuites, suite => suite.Id == "backend-routine");
+        Assert.Equal(4, backend.Shards);
+        var command = Assert.Single(ordered, step => step.Command == backend.Command);
+        var sharded = BuildTestGateRunner.PlanShardedSuite(definition.TestSuites, root, command, timings: null);
+        Assert.NotNull(sharded);
+        Assert.Equal(4, sharded.Plan.Count);
+        Assert.Equal(4, sharded.Plan.Shards.Count);
+    }
+
     private Task<BuildTestGateResult> Run(BuildProfile? profile, bool processLaunchAllowed = false)
     {
         var runner = new BuildTestGateRunner(NullLogger<BuildTestGateRunner>.Instance,

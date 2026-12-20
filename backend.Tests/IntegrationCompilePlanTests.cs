@@ -148,6 +148,37 @@ public sealed class IntegrationCompilePlanTests
     }
 
     [Fact]
+    public void Absent_map_preserves_selected_build_order_for_either_declaration()
+    {
+        using var fixture = new DefinitionFixture(includeMap: false, knownLayout: true);
+        var root = fixture.Root;
+        var path = Path.Combine(root, ".agent-studio/project.yml");
+        const string solution = "dotnet build agent-taskboard.sln --no-restore";
+        const string release = "bash scripts/check-release-build.sh";
+        const string frontend = "bash scripts/npm-frontend.sh run build";
+        var yaml = File.ReadAllText(path);
+        foreach (var buildOrder in new[] { new[] { solution, release, frontend }, new[] { solution, frontend, release } })
+        {
+            File.WriteAllText(path, yaml.Replace($"    - {release}\n    - {frontend}",
+                $"    - {buildOrder[1]}\n    - {buildOrder[2]}", StringComparison.Ordinal));
+            var plan = VerifyCommandPlanner.Plan(root, null);
+            Assert.Equal(buildOrder, plan.Commands.Select(command => command.Command));
+
+            var backend = IntegrationCompilePlan.TryPlan(root, Request(), plan, ["backend/a.cs"]);
+            Assert.NotNull(backend);
+            Assert.Equal(new[] { solution, release }, backend.Commands.Where(command => command.Kind == VerifyCommandKind.Build)
+                .Select(command => command.Command));
+            var front = IntegrationCompilePlan.TryPlan(root, Request(), plan, ["frontend/a.ts"]);
+            Assert.NotNull(front);
+            Assert.Equal(frontend, Assert.Single(front.Commands).Command);
+            var both = IntegrationCompilePlan.TryPlan(root, Request(), plan, ["frontend/a.ts", "backend/a.cs"]);
+            Assert.NotNull(both);
+            Assert.Equal(buildOrder, both.Commands.Where(command => command.Kind == VerifyCommandKind.Build)
+                .Select(command => command.Command));
+        }
+    }
+
+    [Fact]
     public void Absent_map_with_a_different_layout_or_build_keeps_the_full_build()
     {
         using var fixture = new DefinitionFixture(includeMap: false);

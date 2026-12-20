@@ -7,8 +7,8 @@ commands:
   prepare: .agent-studio/prepare
   build:
     - dotnet build agent-taskboard.sln --no-restore
-    - bash scripts/npm-frontend.sh run build
     - bash scripts/check-release-build.sh
+    - bash scripts/npm-frontend.sh run build
   test:
     - node tools/studio-op/tools-contract.mjs
     - dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter Category!=MachineBound
@@ -52,6 +52,8 @@ testSuites:
   - id: backend-routine
     category: routine
     expectedDurationSeconds: 1440
+    # Measured on the gate host, see "Sharded test suites in the gate" in docs/system/domains/pipeline.md.
+    shards: 4
     command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter Category!=MachineBound
   - id: backend-isolated-routine
     category: routine
@@ -132,7 +134,6 @@ testSuites:
 # Contract: docs/operations/setup/onboard-a-project.md#declare-gate-stage-resources
 stages:
   - id: solution-build
-    parallelGroup: build
     kind: build
     command: dotnet build agent-taskboard.sln --no-restore
     memory: 1 GiB
@@ -141,19 +142,16 @@ stages:
     command: bash scripts/check-release-build.sh
     memory: 1 GiB
   - id: frontend-build
-    parallelGroup: build
     kind: build
     command: bash scripts/npm-frontend.sh run build
     memory: 16 GiB
     environment:
       GOMEMLIMIT: 8GiB
   - id: tools-contract
-    parallelGroup: suites
     kind: test
     command: node tools/studio-op/tools-contract.mjs
     memory: 1 GiB
   - id: backend-tests
-    parallelGroup: suites
     kind: test
     command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter Category!=MachineBound
     memory: 16 GiB
@@ -161,7 +159,6 @@ stages:
     peakMarginPercent: 25
     measurementGroup: backend-routine
   - id: backend-isolated-tests
-    parallelGroup: suites
     kind: test
     command: dotnet test backend.Isolated.Tests/OrchestratorApi.Isolated.Tests.csproj --no-build --filter Category!=MachineBound
     memory: 16 GiB
@@ -169,7 +166,6 @@ stages:
     peakMarginPercent: 25
     measurementGroup: backend-isolated-routine
   - id: runner-tests
-    parallelGroup: suites
     kind: test
     command: dotnet test runner.Tests/AgentRunner.Tests.csproj --no-build --filter Category!=MachineBound
     memory: 16 GiB
@@ -177,7 +173,6 @@ stages:
     peakMarginPercent: 25
     measurementGroup: runner-routine
   - id: task-server-tests
-    parallelGroup: suites
     kind: test
     command: dotnet test task-server.Tests/TaskServer.Tests.csproj --no-build --filter Category!=MachineBound
     memory: 16 GiB
@@ -185,7 +180,6 @@ stages:
     peakMarginPercent: 25
     measurementGroup: task-server-routine
   - id: orchestrator-engine-tests
-    parallelGroup: suites
     kind: test
     command: dotnet test orchestrator-engine.Tests/OrchestratorEngine.Tests.csproj --no-build --filter Category!=MachineBound
     memory: 16 GiB
@@ -193,22 +187,18 @@ stages:
     peakMarginPercent: 25
     measurementGroup: orchestrator-engine-routine
   - id: frontend-tests
-    parallelGroup: suites
     kind: test
     command: bash scripts/npm-frontend.sh run test:ci
     memory: 1 GiB
   - id: k8s-package-tests
-    parallelGroup: suites
     kind: test
     command: bash deploy/k8s/tests/k8s-package.test.sh
     memory: 1 GiB
   - id: frontend-lint
-    parallelGroup: lint
     kind: lint
     command: bash scripts/npm-frontend.sh run lint
     memory: 2 GiB
   - id: repository-lint
-    parallelGroup: lint
     kind: lint
     command: node scripts/lint-repository.mjs
     memory: 1 GiB
