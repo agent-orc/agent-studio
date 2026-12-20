@@ -74,11 +74,21 @@ internal sealed class BenchPhaseService(BenchRunStore store, IBenchPhaseEffects 
             Save(run, phase);
             return;
         }
-        if (phase.State == "promoting" && await effects.PromoteAsync(run, phase, ct) is { } deploymentId)
+        if (phase.State == "promoting" && !(phase.CheckRetryAt > now)
+            && await effects.PromoteAsync(run, phase, ct) is { } deploymentId)
         {
             // The promotion receipt is durable. Until the checks are recorded, a restart
             // observes that receipt again and resumes the checks for the same release.
-            var checks = await effects.CheckStageAsync(run, phase, store.ReadKit(run.Id), deploymentId, ct);
+            IReadOnlyList<BenchCheck> checks;
+            try
+            {
+                checks = await effects.CheckStageAsync(run, phase, store.ReadKit(run.Id), deploymentId, ct);
+            }
+            catch (ReleaseCheckHostException error) when (!ct.IsCancellationRequested)
+            {
+                Save(run, BenchPhasePolicy.RetryCheckHost(phase, error.Message, clock.GetUtcNow()));
+                return;
+            }
             ct.ThrowIfCancellationRequested();
             now = clock.GetUtcNow();
             Save(run, BenchPhasePolicy.CompletePromotion(phase, checks, effects.Usage(run, phase, now), now));
