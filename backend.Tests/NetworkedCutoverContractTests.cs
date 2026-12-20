@@ -49,7 +49,7 @@ public sealed class NetworkedCutoverContractTests
         foreach (var edge in new[] { "Caddyfile.public", "Caddyfile.private", "Caddyfile.cloudflare" })
         {
             var text = File.ReadAllText(Path.Combine(stack, edge));
-            Assert.Contains("@api path /healthz /api /api/* /hubs /hubs/* /.well-known/agent-studio/*", text);
+            Assert.Contains("@api path /healthz /api /api/* /git/* /hubs /hubs/* /.well-known/agent-studio/*", text);
             Assert.Contains("handle @api {", text);
             Assert.Equal(1, CountOf(text, "reverse_proxy api:5031 {"));
             Assert.Equal(1, CountOf(text, "reverse_proxy frontend:8080 {"));
