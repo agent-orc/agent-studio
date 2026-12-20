@@ -191,6 +191,6 @@ public static class BranchSweepReportBuilder
     public static string Stamp(DateTimeOffset at)
         => at.UtcDateTime.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture);
 
-    private static string ShortSha(string sha)
-        => sha.Length <= 7 ? sha : sha[..7];
+    private static string ShortSha(string? sha)
+        => sha is { Length: > 7 } ? sha[..7] : sha ?? "";
 }

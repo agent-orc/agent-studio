@@ -25,7 +25,12 @@ continues to run.
 Before GC, the worker removes and logs lock files older than 30 minutes
 under the common Git directory's `logs/` and `worktrees/*/logs/`. It
 reports stale locks under `refs/`, including linked worktree refs, and
-`packed-refs.lock` without removing them. The second consecutive GC failure
+`packed-refs.lock` without removing them. At each repository check, including
+checks below the GC thresholds, the worker removes and logs a `packed-refs.new`
+file in the common Git directory if it is older than 30 minutes. This temporary
+file can be left by an interrupted packed-refs rewrite and block later fetches
+with prune. The worker rechecks the file's age before removal and leaves younger
+files and symbolic links in place. The second consecutive GC failure
 queues an installation-wide `git_maintenance_failed` warning in the
 operator feed. The worker retries delivery if the append fails. A successful
 GC resets the failure streak. A check that skips GC preserves the streak.
@@ -41,7 +46,7 @@ without running Git. The following fields describe each entry.
 |---|---|
 | `repositoryPath`, `gitDirectory` | Configured path and shared Git directory. |
 | `counts.looseObjects`, `counts.looseSizeKiB`, `counts.packs` | Newest available inventory. `counts` is null until a successful reading. |
-| `staleReflogLocks`, `staleRefLocks` | Absolute paths of locks older than 30 minutes at the latest scan. |
+| `staleReflogLocks`, `staleRefLocks` | Absolute paths of locks older than 30 minutes at the latest scan. `staleRefLocks` also includes a stale `packed-refs.new` if it remains after the cleanup attempt. |
 | `lastCheckedAtUtc`, `lastCheckResult` | Start time and result of the latest check. Results are `checking`, `skipped`, `inventory-failed`, `gc`, `interrupted`, or `state-unreadable`. |
 | `lastMaintenanceStartedAtUtc`, `lastMaintenanceDurationMs`, `lastMaintenanceExitCode`, `lastMaintenanceResult` | Latest GC start, duration in milliseconds, exit code, and result. Results are `running`, `succeeded`, `failed`, `timed-out`, or `interrupted`. Fields without a reading are null. A process runner failure uses exit code `-1`. |
 | `consecutiveFailures` | Number of consecutive failed GC attempts. |
