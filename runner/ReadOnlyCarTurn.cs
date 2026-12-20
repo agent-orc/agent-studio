@@ -35,8 +35,9 @@ internal static class ReadOnlyCarTurn
         CancellationToken shutdown,
         int? maxOutputTokens = null,
         int? maxInputTokens = null,
-        int? maxRawOutputBytes = null, ModelInvocationCapture? capture = null)
+        int? maxRawOutputBytes = null, ModelInvocationCapture? capture = null, Func<bool>? isHeavy = null)
     {
+        using var admission = await ProviderProcessAdmission.ForHost().AcquireAsync(cliType, heavy: false, null, timeoutToken);
         var logDirectory = Path.Combine(Path.GetTempPath(), logFolder, runId);
         var runner = new CliRunner(
             new CliOptions
@@ -67,11 +68,15 @@ internal static class ReadOnlyCarTurn
             if (string.Equals(id, runId, StringComparison.Ordinal)) finished.TrySetResult(info);
         }
 
+        using var promotionStop = CancellationTokenSource.CreateLinkedTokenSource(timeoutToken);
+        Task promotion = Task.CompletedTask;
         driver.OnOutput += OnOutput;
         driver.OnFinished += OnFinished;
         try
         {
             var environment = OutputCapEnvironment(cliType, maxOutputTokens) ?? new Dictionary<string, string>();
+            if (cliType == "codex" && admission.SourceHome is { } sourceHome)
+                environment["CODEX_HOME"] = sourceHome;
             CarWorkerExecution.ApplyThinkingEnvironment(environment, cliType, model, thinkingLevel);
             var (run, error) = await driver.StartAsync(
                 new CliRunRequest
@@ -91,6 +96,8 @@ internal static class ReadOnlyCarTurn
                 throw new InvalidOperationException($"{cliType} {logPrefix} run failed to start: {error}");
             capture?.Started();
             started?.Invoke(run.ProcessId);
+            if (cliType == "claude" && isHeavy is not null)
+                promotion = WatchPromotionAsync();
 
             var deadline = Task.Delay(Timeout.InfiniteTimeSpan, timeoutToken)
                 .ContinueWith(_ => { }, TaskScheduler.Default);
@@ -117,6 +124,8 @@ internal static class ReadOnlyCarTurn
         }
         finally
         {
+            await promotionStop.CancelAsync();
+            await promotion;
             driver.OnOutput -= OnOutput;
             driver.OnFinished -= OnFinished;
             driver.Forget(runId);
@@ -126,6 +135,16 @@ internal static class ReadOnlyCarTurn
             {
                 log($"{logPrefix}-{cliType} log-cleanup-failed path={logDirectory} error={ex.GetType().Name}: {ex.Message}");
             }
+        }
+
+        async Task WatchPromotionAsync()
+        {
+            try
+            {
+                while (!isHeavy!()) await Task.Delay(TimeSpan.FromSeconds(1), promotionStop.Token);
+                admission.Promote();
+            }
+            catch (OperationCanceledException) when (promotionStop.IsCancellationRequested) { }
         }
     }
 

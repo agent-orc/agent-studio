@@ -165,7 +165,8 @@ public partial class GenericCliExecutionService
         if (durableEnabled)
         {
             durableSpawner = new DurableLocalCliProcessSpawner(
-                GetDurableWorkerDirectory(jobKey, turnId), invocation: workerEvidence);
+                GetDurableWorkerDirectory(jobKey, turnId), invocation: workerEvidence, provider: CliType,
+                taskCodexHome: CliType == CliTypes.Codex ? cleanContext?.TempHome : null);
         }
         var processSpawner = new DecoratingCliProcessSpawner(
             startInfo =>
@@ -193,7 +194,32 @@ public partial class GenericCliExecutionService
                 liveEvidence?.Started();
                 CarAfterSpawnForTest?.Invoke(process);
             },
-            networked: !SecurityProfiles.IsLocal(_configuration));
+            networked: !SecurityProfiles.IsLocal(_configuration),
+            admit: durableSpawner is null && CarOptionsCustomizer is null && CarAfterSpawnForTest is null ? startInfo =>
+            {
+                var admission = ProviderProcessAdmission.ForHost();
+                if (CliType == CliTypes.Codex) admission.MigrateLegacyCodexHome();
+                var lease = admission.AcquireAsync(CliType, heavy: true,
+                    reason => _logger.LogInformation("CLI capacity wait: {Reason}", reason), ct).GetAwaiter().GetResult();
+                try
+                {
+                    if (CliType == CliTypes.Codex && lease.SourceHome is { } sourceHome)
+                    {
+                        if (cleanContext is not null)
+                        {
+                            TaskCleanContextStore.BindCodexCredential(sourceHome, cleanContext.TempHome);
+                            startInfo.Environment["CODEX_HOME"] = cleanContext.TempHome;
+                        }
+                        else startInfo.Environment["CODEX_HOME"] = sourceHome;
+                    }
+                    return lease;
+                }
+                catch
+                {
+                    lease.Dispose();
+                    throw;
+                }
+            } : null);
         var options = baseOptions with { Spawner = processSpawner };
 
         var runner = new CliRunner(options, _logger, carLogPaths);

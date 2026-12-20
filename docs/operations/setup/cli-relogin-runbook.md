@@ -312,3 +312,16 @@ the route returns `runbook-recovery-required`. Finish or roll back through
 the existing host/provider renewal flow and submit its proof before settling
 the runbook. Cancellation never revokes credentials or clears a provider
 incident hold. Completed operations retain their terminal outcome.
+
+### Codex sign-in pool
+
+On runner startup, the native Codex home is moved into entry 1 of the adjacent
+`<CODEX_HOME>-sign-ins` directory. The old directory path links to entry 1 so
+existing chat logins and native refreshes still work. Hosts without directory
+link privileges retain the original home as entry 1. In Execution Hosts,
+expand Credentials to see signed-in entries and their occupancy. The Owner can
+choose Add Codex sign-in or Sign in again on an idle entry. Each action uses the
+existing device flow on the selected runner, with `codexEntryId` in the device
+login request (zero creates an entry, positive values renew an entry, omission
+retains entry 1). The runner verifies the new login before reporting success.
+Never copy `auth.json` from one sign-in entry or host to another.

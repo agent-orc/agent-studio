@@ -1,4 +1,5 @@
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.CliHosting;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
@@ -12,7 +13,8 @@ internal sealed record DurableLocalCliSpec(
     IReadOnlyList<string> ArgumentList,
     string WorkingDirectory,
     IReadOnlyDictionary<string, string?> Environment,
-    bool RedirectStandardInput, ModelInvocationDelivery? Invocation = null);
+    bool RedirectStandardInput, ModelInvocationDelivery? Invocation = null, string? Provider = null,
+    string? TaskCodexHome = null);
 
 internal sealed record DurableLocalCliIdentity(
     int ProcessId,
@@ -89,7 +91,7 @@ internal sealed class DurableLocalCliProcess
             new UTF8Encoding(false));
 
     public static DurableLocalCliProcess Start(string workerDirectory, ProcessStartInfo cliStartInfo,
-        ModelInvocationDelivery? invocation = null)
+        ModelInvocationDelivery? invocation = null, string? provider = null, string? taskCodexHome = null)
     {
         if (Directory.Exists(workerDirectory))
             Directory.Delete(workerDirectory, recursive: true);
@@ -101,7 +103,7 @@ internal sealed class DurableLocalCliProcess
             cliStartInfo.ArgumentList.ToArray(),
             Path.GetFullPath(cliStartInfo.WorkingDirectory),
             cliStartInfo.Environment.ToDictionary(pair => pair.Key, pair => pair.Value),
-            cliStartInfo.RedirectStandardInput, invocation);
+            cliStartInfo.RedirectStandardInput, invocation, provider, taskCodexHome);
         WriteAtomic(
             Path.Combine(workerDirectory, "spec.json"),
             JsonSerializer.Serialize(spec, Json));
@@ -364,9 +366,25 @@ internal sealed class DurableLocalCliProcess
         DurableLocalCliResult result;
         try
         {
+            var admission = ProviderProcessAdmission.ForHost();
+            if (spec.Provider == "codex") admission.MigrateLegacyCodexHome();
+            using var lease = spec.Provider is { } provider
+                ? await admission.AcquireAsync(provider, heavy: true,
+                    reason => Append("system", $"[taskboard] capacity wait: {reason}"), CancellationToken.None)
+                : null;
+            var childStart = BuildChildStartInfo(spec);
+            if (spec.Provider == "codex" && lease?.SourceHome is { } sourceHome)
+            {
+                if (spec.TaskCodexHome is { } taskHome)
+                {
+                    TaskCleanContextStore.BindCodexCredential(sourceHome, taskHome);
+                    childStart.Environment["CODEX_HOME"] = taskHome;
+                }
+                else childStart.Environment["CODEX_HOME"] = sourceHome;
+            }
             using var child = new Process
             {
-                StartInfo = BuildChildStartInfo(spec),
+                StartInfo = childStart,
                 EnableRaisingEvents = true,
             };
             if (!child.Start())
@@ -567,14 +585,15 @@ internal sealed class DurableLocalCliProcess
 /// <summary>CAR spawner decorator that substitutes the durable worker process.</summary>
 internal sealed class DurableLocalCliProcessSpawner(
     string workerDirectory,
-    Action<Process>? onSpawned = null, ModelInvocationDelivery? invocation = null) : ICliProcessSpawner
+    Action<Process>? onSpawned = null, ModelInvocationDelivery? invocation = null,
+    string? provider = null, string? taskCodexHome = null) : ICliProcessSpawner
 {
     public DurableLocalCliProcess? Worker { get; private set; }
     public Process? SpawnedProcess { get; private set; }
 
     public CliSpawn Spawn(ProcessStartInfo startInfo)
     {
-        var worker = DurableLocalCliProcess.Start(workerDirectory, startInfo, invocation);
+        var worker = DurableLocalCliProcess.Start(workerDirectory, startInfo, invocation, provider, taskCodexHome);
         Worker = worker;
         try
         {

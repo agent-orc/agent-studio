@@ -126,6 +126,7 @@ export interface CodexSignInTarget {
   aliases: readonly string[];
   sshTarget?: string | null;
   baselineAdvertisedAt: string | null;
+  codexEntryId?: number;
 }
 
 /** Providers the one Task Server device sign-in service runs on an execution host. */

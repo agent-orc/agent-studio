@@ -10,9 +10,9 @@
       },
       "CodingAgentRunner": {
         "type": "Direct",
-        "requested": "[0.8.0, 0.8.0]",
-        "resolved": "0.8.0",
-        "contentHash": "TP4dYwEVOsZgdIgcDfqoiMQP8i8mBWUgkPlsOj1C5fH2sl3bHjw73Dl0uRgFRFG12UeO9fj8W+CJm1h1iHcK5A=="
+        "requested": "[0.9.0, 0.9.0]",
+        "resolved": "0.9.0",
+        "contentHash": "mM6uaM8Y112SifNCrWkGVVv2v5k3WizEXU/X/NKEMuEVz5zyuAMFZ1zx5AVMarIkXjoTbroYNPHYWVP+zfqevw=="
       },
       "HtmlSanitizer": {
         "type": "Direct",

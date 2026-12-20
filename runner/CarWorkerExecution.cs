@@ -97,7 +97,7 @@ internal static class CarWorkerExecution
         Action? onLinuxProcessStarted = null,
         Action<RunStopReason>? stopLinuxProcess = null,
         TaskCleanContextLease? borrowedCleanContext = null,
-        StatusCommandGuard? statusGuard = null)
+        StatusCommandGuard? statusGuard = null, ProviderProcessAdmission? processAdmission = null)
     {
         var cliType = CliSelection.NormalizeCliType(spec.CliType) ?? CliSelection.ClaudeCli;
         var permission = CliPermissionModes.Normalize(spec.PermissionMode);
@@ -137,7 +137,7 @@ internal static class CarWorkerExecution
         Task<(ProcessResult Result, bool TimedOut, bool LaunchFailed)> RunTurnAsync()
             => RunCoreAsync(cliType, spec, workerDirectory, append, optionsCustomizer, cleanContextRoot, extraCliArguments,
                 stopToken, unattendedCoding, cleanContextUserHome, onContextFallback, prepareLinuxProcess,
-                onLinuxProcessStarted, stopLinuxProcess, borrowedCleanContext, statusGuard);
+                onLinuxProcessStarted, stopLinuxProcess, borrowedCleanContext, statusGuard, processAdmission);
 
         (ProcessResult Result, bool TimedOut, bool LaunchFailed) Refuse(string reason, string detail, bool launchFailed)
         {
@@ -177,7 +177,7 @@ internal static class CarWorkerExecution
         Action? onLinuxProcessStarted = null,
         Action<RunStopReason>? stopLinuxProcess = null,
         TaskCleanContextLease? borrowedCleanContext = null,
-        StatusCommandGuard? statusGuard = null)
+        StatusCommandGuard? statusGuard = null, ProviderProcessAdmission? processAdmission = null)
     {
         var runId = string.IsNullOrWhiteSpace(spec.RunId)
             ? Path.GetFileName(Path.TrimEndingDirectorySeparator(workerDirectory))
@@ -217,16 +217,27 @@ internal static class CarWorkerExecution
             return (new ProcessResult(1, "", ProviderAccessClassifier.InteractiveClaudeUnsupported), false, false);
         }
 
+        // A provider probe supplies its own context. Production coding and review
+        // workers acquire a sign-in before creating or reopening task state.
+        using var admission = (optionsCustomizer is null || processAdmission is not null) && borrowedCleanContext is null
+            && spec.ProviderFederation is null && spec.RunId != ProviderAuthProbe.CleanContextIdentity
+            ? await (processAdmission ?? ProviderProcessAdmission.ForHost(cleanContextUserHome)).AcquireAsync(cliType, heavy: true,
+                reason => append("system", $"[runner] capacity wait: {reason}"), stopToken)
+            : null;
+        var sourceHome = cliType == CliSelection.CodexCli ? admission?.SourceHome : null;
+        using var processContext = sourceHome is not null && !unattendedCoding
+            ? driver.AcquireCleanContext(sourceHome) : null;
         var cleanContext = borrowedCleanContext;
         if (cliType != CliSelection.GeminiCli && spec.ProviderFederation is null && cleanContext is null
-            && CliContextModes.Normalize(spec.ContextMode) == CliContextModes.Clean)
+            && processContext is null
+            && (sourceHome is not null || CliContextModes.Normalize(spec.ContextMode) == CliContextModes.Clean))
         {
             try
             {
                 cleanContext = TaskCleanContextStore.Acquire(
                     cliType,
                     string.IsNullOrWhiteSpace(spec.CleanContextKey) ? runId : spec.CleanContextKey!,
-                    userHome: cleanContextUserHome, rootOverride: cleanContextRoot, runnerManaged: true);
+                    userHome: cleanContextUserHome, rootOverride: cleanContextRoot, runnerManaged: true, sourceHome: sourceHome);
                 append(
                     "system",
                     $"[runner] clean-context {(cleanContext.Reused ? "reused" : "seeded")} " +
@@ -382,7 +393,8 @@ internal static class CarWorkerExecution
                 // since CAR-B links the credential seed instead of copying it.
                 // The host owns a task-stable lease and injects its home. CAR
                 // must not cut a second process-scoped temp home around it.
-                ContextMode = cliType != CliSelection.GeminiCli && cleanContext is null && spec.ProviderFederation is null
+                CleanContextLease = processContext,
+                ContextMode = cliType != CliSelection.GeminiCli && cleanContext is null && spec.ProviderFederation is null && processContext is null
                     ? CliContextModes.Normalize(spec.ContextMode)
                     : CliContextModes.Shared,
                 ExtraEnvironment = extraEnvironment,
@@ -445,6 +457,9 @@ internal static class CarWorkerExecution
             if (tokenLimit)
                 return (new ProcessResult(124, stdout.ToString(), "Resumed mechanical token ceiling reached"), true, false);
             captureInterrupted = exitCode != 0;
+            if (sourceHome is not null && ProviderAccessClassifier.ClassifyRun(exitCode,
+                    stdout.ToString(), stderr.ToString()).Kind == ProviderAccessEvidenceKind.AuthenticationFailure)
+                ProviderProcessAdmission.MarkCodexSignInInvalid(sourceHome);
             return (
                 new ProcessResult(
                     exitCode,

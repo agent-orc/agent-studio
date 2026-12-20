@@ -249,6 +249,34 @@ test.describe('Execution Hosts credential view', () => {
     await shoot(page, section, 'viewer-health-only');
   });
 
+  test('owner sees and can renew an idle Codex sign-in entry', async ({ page }) => {
+    const now = new Date().toISOString();
+    const capabilities = [
+      { identity: '1', credentialHealth: 'valid', signal: 'busy' },
+      { identity: '2', credentialHealth: 'invalid', signal: 'signed-out' },
+    ].map(entry => ({ ...entry, key: `codex-sign-in:${entry.identity}`, category: 'codex-sign-in',
+      advertisedStatus: 'ready', healthState: 'healthy', isFresh: true, advertisedAt: now,
+      freshUntil: now, consecutiveFailures: 0, affectedClaims: [], recoveryHistory: [] }));
+    await page.route('**/api/v1/management/remote-hosts', json([{ runnerId: HOST, name: HOST, hostId: HOST,
+      instanceId: 'runner-instance', runnerVersion: '0.9.5', protocolVersion: 1, status: 'online',
+      registeredAt: now, lastSeenAt: now, hostAdmission: { hostId: HOST, admissionState: 'open' }, capabilities }]));
+    const section = await openCredentials(page, 'owner');
+    const pool = section.getByTestId('host-codex-sign-ins');
+    await expect(pool).toContainText('1 of 2 signed in, 1 in use');
+    await expect(pool.getByRole('button', { name: 'Sign in again' }).first()).toBeDisabled();
+    await expect(pool.getByRole('button', { name: 'Add Codex sign-in' })).toBeVisible();
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await pool.screenshot({ path: join(SHOT_DIR, `codex-pool-${theme}.png`) });
+    }
+    await page.setViewportSize({ width: 390, height: 900 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      expect(await pool.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+      await pool.screenshot({ path: join(SHOT_DIR, `codex-pool-phone-${theme}.png`) });
+    }
+  });
+
   test('owner sees the administrator runbook for platform-controlled credentials', async ({ page }) => {
     const section = await openCredentials(page, 'owner');
     await expect(section.getByTestId('host-credential-runbook-deploy-key')).toContainText('Open rotation runbook');

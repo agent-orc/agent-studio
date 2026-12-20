@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.CliHosting;
 
 namespace AgentRunner;
 
@@ -24,7 +25,7 @@ public sealed partial class DeviceLoginExecutor(
     Func<CancellationToken, Task<bool>>? probe = null, TimeProvider? clock = null,
     string provider = "codex", ProviderAuthProbe? authProbe = null,
     Func<CancellationToken, Task<bool>>? sessionRunning = null,
-    Action<string>? log = null, Func<CancellationToken, Task<string?>>? takeCode = null)
+    Action<string>? log = null, Func<CancellationToken, Task<string?>>? takeCode = null, string? codexSourceHome = null)
 {
     /// <summary>
     /// How long the CLI may run after the typed code before the code counts as rejected. Claude
@@ -87,6 +88,7 @@ public sealed partial class DeviceLoginExecutor(
         };
         string[] arguments = claude ? ["setup-token"] : ["login", "--device-auth"];
         foreach (var argument in arguments) info.ArgumentList.Add(argument);
+        if (!claude && codexSourceHome is not null) info.Environment["CODEX_HOME"] = codexSourceHome;
         info.Environment["NO_BROWSER"] = "1";
         info.Environment["BROWSER"] = "false";
         using IDeviceLoginChild child = awaitsCode
@@ -385,9 +387,26 @@ public sealed class DeviceLoginPoller(TaskServerClient client, Action<string> lo
         }
         using (hostLock)
         {
+            ProviderProcessLease? reservation = null;
+            if (claim.Provider == "codex")
+            {
+                try { reservation = ProviderProcessAdmission.ForHost().ReserveCodexSignIn(claim.CodexEntryId ?? 1); }
+                catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
+                {
+                    await CompleteAsync(claim.Handle, new("failed", "The Codex sign-in entry could not be opened."));
+                    return;
+                }
+                if (reservation is null)
+                {
+                    await CompleteAsync(claim.Handle, new("failed", "The Codex sign-in is currently in use."));
+                    return;
+                }
+            }
+            using var signIn = reservation;
+            var codexSourceHome = signIn?.SourceHome;
             var claudeFile = DeviceLoginExecutor.ClaudeTokenPath(stateDir);
             var credentialFile = claim.Provider == "claude" ? claudeFile
-                : claim.Provider == "codex" ? DeviceLoginExecutor.CodexCredentialPath() : null;
+                : codexSourceHome is not null ? Path.Combine(codexSourceHome, "auth.json") : null;
             var previousCredential = credentialFile is not null && File.Exists(credentialFile)
                 ? await File.ReadAllBytesAsync(credentialFile, ct) : null;
             var previousClaudeToken = claim.Provider == "claude"
@@ -399,7 +418,9 @@ public sealed class DeviceLoginPoller(TaskServerClient client, Action<string> lo
             var watch = WatchAsync(claim.Handle, session);
             var executor = claim.Provider switch
             {
-                "codex" => new DeviceLoginExecutor(codexBinary, clock: _clock,
+                "codex" => new DeviceLoginExecutor(codexBinary, credentialFile, clock: _clock,
+                    probe: token => CodexPoolProbe.VerifyAsync(codexBinary, codexSourceHome!, token),
+                    codexSourceHome: codexSourceHome,
                     sessionRunning: async token => await client.DeviceLoginStateAsync(claim.Handle, token) == "running",
                     log: log),
                 "claude" => new DeviceLoginExecutor(claudeBinary,
@@ -440,8 +461,13 @@ public sealed class DeviceLoginPoller(TaskServerClient client, Action<string> lo
                     log($"device-login {claim.Provider} credential restored after completion rejection");
                 }
             }
-            if (result.Result == "completed")
+            if (result.Result == "completed" && accepted)
+            {
+                if (codexSourceHome is not null) File.Delete(Path.Combine(codexSourceHome, ".studio-sign-in-invalid"));
                 RunnerModelAcceptanceProbe.Shared.Invalidate(claim.Provider);
+                if (claim.Provider == "codex" && (claim.CodexEntryId is null or 1))
+                    await ProviderAuthProbe.Shared.RefreshAsync(codexBinary, ct);
+            }
             log($"device-login provider={claim.Provider} result={result.Result}");
         }
     }

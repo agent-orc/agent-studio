@@ -261,13 +261,20 @@ public static class TaskCleanContextStore
         string? rootOverride = null,
         DateTimeOffset? nowUtc = null,
         TimeSpan? retention = null,
-        bool runnerManaged = false)
+        bool runnerManaged = false,
+        string? sourceHome = null)
     {
         var recipe = ResolveRecipe(cliType);
         var omitNativeClaude = runnerManaged && recipe.CliType == "claude";
         var nativeCredentials = recipe.LinkedSeedFiles;
         var normalizedTaskIdentity = NormalizeTaskIdentity(taskIdentity);
         var resolvedUserHome = userHome ?? ResolveUserHome();
+        if (sourceHome is not null)
+        {
+            if (recipe.CliType != "codex") throw new ArgumentException("A selected sign-in home is supported for Codex.", nameof(sourceHome));
+            if (!File.Exists(Path.Combine(sourceHome, "auth.json"))) throw new FileNotFoundException("Selected Codex sign-in is unavailable.");
+            recipe = recipe with { SourceDirectoryName = Path.GetFullPath(sourceHome) };
+        }
         var root = ResolveRoot(resolvedUserHome, rootOverride);
         var home = ResolveTaskHome(root, recipe.CliType, normalizedTaskIdentity);
         var taskIdentityHash = Hash(normalizedTaskIdentity);
@@ -311,6 +318,9 @@ public static class TaskCleanContextStore
                             foreach (var credential in nativeCredentials)
                                 File.Delete(Path.Combine(home, credential));
                         WriteMarker(home, existing! with { LastUsedAtUtc = now });
+                        // The caller holds the selected sign-in exclusively. Replace the old task binding
+                        // on each admission, including after a native credential refresh.
+                        if (sourceHome is not null) BindCodexCredential(sourceHome, home);
                         var relinked = RelinkSharedCredentials(recipe, resolvedUserHome, home);
                         return BuildLease(recipe, root, home, taskIdentityHash, reused: true, resolvedUserHome, relinked);
                     }
@@ -766,6 +776,20 @@ public static class TaskCleanContextStore
         }
 
         return relinked;
+    }
+
+    /// <summary>Atomically rebind a task home while the selected source is leased.</summary>
+    public static void BindCodexCredential(string sourceHome, string taskHome)
+    {
+        var source = Path.Combine(sourceHome, "auth.json");
+        var destination = Path.Combine(taskHome, "auth.json");
+        var temporary = destination + ".rebind-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            LinkOrCopy(source, temporary);
+            File.Move(temporary, destination, overwrite: true);
+        }
+        finally { File.Delete(temporary); }
     }
 
     private static CleanContextSeedMethod Copy(string source, string destination)

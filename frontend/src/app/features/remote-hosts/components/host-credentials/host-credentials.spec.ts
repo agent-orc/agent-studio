@@ -36,10 +36,10 @@ describe('HostCredentialsComponent', () => {
   const codex = { open: vi.fn() };
   let view: ReturnType<typeof signal<CredentialView | null>>;
 
-  function mount(rows: CredentialViewRow[], role: CredentialView['role'] = 'operator') {
+  function mount(rows: CredentialViewRow[], role: CredentialView['role'] = 'operator', host = HOST) {
     view.set({ role, generatedAt: '2026-10-13T09:00:00Z', rows });
     const fixture = TestBed.createComponent(HostCredentialsComponent);
-    fixture.componentRef.setInput('host', HOST);
+    fixture.componentRef.setInput('host', host);
     fixture.componentRef.setInput('now', NOW);
     fixture.detectChanges();
     (fixture.nativeElement.querySelector('[data-testid="remote-host-detail-toggle-credentials"]') as HTMLButtonElement).click();
@@ -86,6 +86,21 @@ describe('HostCredentialsComponent', () => {
     (element.querySelector('[data-testid="host-credential-renew-codex"]') as HTMLButtonElement).click();
     expect(codex.open).toHaveBeenCalledWith(expect.objectContaining({ hostId: 'host-a' }));
     expect(claude.open).not.toHaveBeenCalled();
+  });
+
+  it('shows pool occupancy and targets the selected sign-in for an owner', () => {
+    const host = { ...HOST, capabilityHealth: [
+      { key: 'codex-sign-in:1', category: 'codex-sign-in', identity: '1', isFresh: true, credentialHealth: 'valid', signal: 'busy' },
+      { key: 'codex-sign-in:2', category: 'codex-sign-in', identity: '2', isFresh: true, credentialHealth: 'invalid', signal: 'signed-out' },
+    ] } as unknown as RemoteHost;
+    const element = mount([], 'owner', host);
+    const pool = element.querySelector('[data-testid="host-codex-sign-ins"]')!;
+    expect(pool.textContent).toContain('1 of 2 signed in, 1 in use');
+    expect((pool.querySelector('[data-testid="codex-pool-renew-1"]') as HTMLButtonElement).disabled).toBe(true);
+    (pool.querySelector('[data-testid="codex-pool-renew-2"]') as HTMLButtonElement).click();
+    expect(codex.open).toHaveBeenCalledWith(expect.objectContaining({ codexEntryId: 2 }));
+    (pool.querySelector('[data-testid="codex-pool-add"]') as HTMLButtonElement).click();
+    expect(codex.open).toHaveBeenCalledWith(expect.objectContaining({ codexEntryId: 0 }));
   });
 
   it('provider incident reads as a scheduled retry with no action', () => {

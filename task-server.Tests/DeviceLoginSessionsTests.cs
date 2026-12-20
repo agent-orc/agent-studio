@@ -6,6 +6,20 @@ namespace TaskServer.Tests;
 
 public sealed class DeviceLoginSessionsTests
 {
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public void Codex_entry_selection_reaches_only_the_target_runner(int entry)
+    {
+        var sessions = Sessions(Clock());
+        var login = sessions.Start("host-a", "codex", "owner", "runner-a", entry);
+        Assert.Null(sessions.Claim("host-a", "runner-b"));
+        var claim = sessions.Claim("host-a", "runner-a");
+        Assert.Equal(login.Handle, claim?.Handle);
+        Assert.Equal(entry, claim?.CodexEntryId);
+        Assert.Throws<ArgumentException>(() => sessions.Start("host-a", "claude", "owner", codexEntryId: entry));
+    }
+
     [Fact]
     public async Task Completed_transition_is_idempotent_and_audit_failure_is_retried_separately()
     {

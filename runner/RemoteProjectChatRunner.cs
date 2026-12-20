@@ -140,7 +140,8 @@ public sealed class RemoteProjectChatRunner
         => ReadOnlyCarTurn.RunAsync(
             _options, work.WorkId, cliType, contextPrompt, checkout.RepoPath, work.Model,
             work.ThinkingLevel, "agent-chat-car", "project-chat", processId => _processId = processId,
-            _log, timeoutToken, shutdown, capture: capture);
+            _log, timeoutToken, shutdown, capture: capture,
+            isHeavy: () => InteractiveChatAdmission.IsHeavy(_startedAt, DateTime.UtcNow, IsCpuHeavy));
 
     private async Task<int> CompleteAsync(
         RemoteChatWorkItem work,

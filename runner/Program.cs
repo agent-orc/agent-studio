@@ -240,6 +240,7 @@ if (podSlot is not null)
 }
 
 var (options, taskKey, once, help) = RunnerOptions.Parse(args);
+if (!help) ProviderProcessAdmission.ForHost().MigrateLegacyCodexHome();
 
 void Log(string message) => Console.Error.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] [agent-host] {message}");
 
@@ -258,10 +259,18 @@ void Log(string message) => Console.Error.WriteLine($"[{DateTime.UtcNow:HH:mm:ss
 // the sweep lock until the probe finishes and links credentials from a later
 // first login (AGT-3216).
 var authProbeContexts = new ProviderAuthProbeContexts(
-    provider => TaskCleanContextStore.Acquire(provider, ProviderAuthProbe.CleanContextIdentity, runnerManaged: true),
+    provider =>
+    {
+        var sourceHome = provider == "codex" ? ProviderProcessAdmission.ForHost().EntryOne : null;
+        return TaskCleanContextStore.Acquire(provider, ProviderAuthProbe.CleanContextIdentity, runnerManaged: true,
+            sourceHome: sourceHome is not null && File.Exists(Path.Combine(sourceHome, "auth.json")) ? sourceHome : null);
+    },
     Log);
 using var client = new TaskServerClient(options);
 using var shutdown = new CancellationTokenSource();
+
+CodexPoolProbe.UseStatusLauncher((binary, home, ct) => ProcessRunner.RunAsync(binary, ["login", "status"],
+    environment: new Dictionary<string, string?> { ["CODEX_HOME"] = home }, ct: ct));
 
 ProviderAuthProbe.Shared.UseLauncher(
     async (fileName, arguments, ct) =>

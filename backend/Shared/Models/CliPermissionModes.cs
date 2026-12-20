@@ -30,4 +30,17 @@ public record CliPermissionResolution
     public IReadOnlyList<string> Args { get; init; } = [];
 }
 
-// CliPermissionFlags now comes from the CodingAgentRunner package (aliased in the csproj).
+/// <summary>Preserves the historical settings projection for the persisted Google family.</summary>
+public static class StudioCliPermissionFlags
+{
+    public static IReadOnlyList<string> For(string? cliType, string? mode)
+        => StudioCliTypes.Normalize(cliType) == StudioCliTypes.Gemini
+            ? CliPermissionModes.Normalize(mode) switch
+            {
+                CliPermissionModes.Yolo => ["--skip-trust", "-y"],
+                CliPermissionModes.WorkspaceWrite => ["--skip-trust", "--approval-mode", "auto_edit"],
+                CliPermissionModes.ReadOnly => ["--skip-trust", "--approval-mode", "default"],
+                _ => ["--skip-trust"],
+            }
+            : CodingAgentRunner.Model.CliPermissionFlags.For(cliType, mode);
+}

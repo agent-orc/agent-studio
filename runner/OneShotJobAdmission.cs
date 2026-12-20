@@ -184,6 +184,8 @@ internal sealed class OneShotJobAdmission(RunnerOptions options, TaskServerClien
         CancellationToken ct, bool readOnlyTools = false, bool teamMemberIsolation = false,
         Action? onStarted = null, Action<ReadOnlyMemory<byte>>? observeStdout = null)
     {
+        var heavy = request.Ledger?.Consumer is { } consumer && SelectionConsumers.IsReview(consumer);
+        using var admission = await ProviderProcessAdmission.ForHost().AcquireAsync(request.Cli, heavy, null, ct);
         var start = new ProcessStartInfo
         {
             FileName = request.Cli == "claude" ? options.ClaudeCliBin : options.CodexCliBin,
@@ -194,6 +196,8 @@ internal sealed class OneShotJobAdmission(RunnerOptions options, TaskServerClien
             UseShellExecute = false,
             CreateNoWindow = true,
         };
+        if (request.Cli == "codex" && admission.SourceHome is { } sourceHome)
+            start.Environment["CODEX_HOME"] = sourceHome;
         var effortEnvironment = new Dictionary<string, string>();
         CarWorkerExecution.ApplyThinkingEnvironment(effortEnvironment, request.Cli, request.Model, request.ThinkingLevel);
         foreach (var pair in effortEnvironment) start.Environment[pair.Key] = pair.Value;

@@ -1,0 +1,219 @@
+using System.Security.Cryptography;
+
+namespace AgentStudio.CliHosting;
+
+/// <summary>Host-local process admission. OS file handles release reservations when a worker exits.</summary>
+public sealed class ProviderProcessAdmission(string codexHome, string claudeHome)
+{
+    public const int ClaudeHeavyLimit = 6;
+    public const int ClaudeChatLimit = 20;
+    public const string CodexBusy = "codex-sign-in-busy";
+    public const string ClaudeBusy = "claude-parallel-cap";
+
+    public static ProviderProcessAdmission ForHost(string? userHome = null)
+    {
+        var home = userHome ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return new(
+            (userHome is null ? Environment.GetEnvironmentVariable("CODEX_HOME") : null) ?? Path.Combine(home, ".codex"),
+            (userHome is null ? Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") : null) ?? Path.Combine(home, ".claude"));
+    }
+
+    private string PoolDirectory => codexHome.TrimEnd(Path.DirectorySeparatorChar) + "-sign-ins";
+
+    public string EntryOne => Directory.Exists(Path.Combine(PoolDirectory, "1"))
+        ? Path.Combine(PoolDirectory, "1") : codexHome;
+
+    public void MigrateLegacyCodexHome()
+    {
+        // Preserve the native CLI path by linking the whole directory. Native
+        // atomic auth.json replacements then remain visible to legacy chat.
+        var entry = Path.Combine(PoolDirectory, "1");
+        if (!Directory.Exists(codexHome) && !Directory.Exists(entry)) return;
+        CreatePrivateDirectory(PoolDirectory);
+        using var migration = TryLock(Path.Combine(PoolDirectory, ".migration.lock"));
+        if (migration is null || new DirectoryInfo(codexHome).LinkTarget is not null) return;
+        if (Directory.Exists(codexHome) && !Directory.Exists(entry))
+            Directory.Move(codexHome, entry);
+        if (!Directory.Exists(entry)) CreatePrivateDirectory(entry);
+        if (Directory.Exists(codexHome)) return;
+        try { Directory.CreateSymbolicLink(codexHome, entry); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A host without directory-link privileges keeps its legacy
+            // home as entry one. No credential is copied.
+            Directory.Move(entry, codexHome);
+        }
+    }
+
+    public IReadOnlyList<(int Id, string Home)> CodexHomes()
+    {
+        var first = EntryOne;
+        return new[] { (Id: 1, Home: first) }.Concat((Directory.Exists(PoolDirectory)
+            ? Directory.EnumerateDirectories(PoolDirectory) : [])
+            .Select(path => (Id: int.TryParse(Path.GetFileName(path), out var number) ? number : 0, Home: path))
+            .Where(item => item.Id > 1).OrderBy(item => item.Id)).ToArray();
+    }
+
+    /// <summary>Zero requests a new entry. Positive identifiers renew an existing entry.</summary>
+    public ProviderProcessLease? ReserveCodexSignIn(int entryId)
+    {
+        var entries = CodexHomes();
+        string home;
+        if (entryId == 0)
+        {
+            CreatePrivateDirectory(PoolDirectory);
+            using var creation = TryLock(Path.Combine(PoolDirectory, ".create.lock"));
+            if (creation is null) return null;
+            entryId = CodexHomes().Max(entry => entry.Id) + 1;
+            home = CreatePrivateDirectory(Path.Combine(PoolDirectory, entryId.ToString())).FullName;
+            var config = Path.Combine(EntryOne, "config.toml");
+            if (File.Exists(config)) File.Copy(config, Path.Combine(home, "config.toml"));
+        }
+        else
+        {
+            home = entries.FirstOrDefault(entry => entry.Id == entryId).Home
+                ?? throw new ArgumentException("Unknown Codex sign-in entry.", nameof(entryId));
+        }
+        CreatePrivateDirectory(home);
+        var handle = TryLock(Path.Combine(home, ".studio-heavy.lock"));
+        return handle is null ? null : new(home, handle);
+    }
+
+    public IReadOnlyList<CodexSignInState> CodexInventory()
+        => CodexHomes().Select(entry =>
+        {
+            using var available = Directory.Exists(entry.Home) ? TryLock(Path.Combine(entry.Home, ".studio-heavy.lock")) : null;
+            return new CodexSignInState(entry.Id, IsSignedIn(entry.Home), Directory.Exists(entry.Home) && available is null);
+        }).ToArray();
+
+    public async Task<ProviderProcessLease> AcquireAsync(string provider, bool heavy,
+        Action<string>? waiting, CancellationToken cancellationToken)
+    {
+        if (provider == "codex" && !heavy) return new(EntryOne, null);
+        if (provider is not ("codex" or "claude")) return new(null, null);
+        string? reported = null;
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var lease = provider == "codex" ? TryCodex() : TryClaude(heavy);
+            if (lease is not null) return lease;
+            var reason = provider == "codex"
+                ? CodexHomes().Any(entry => IsSignedIn(entry.Home)) ? CodexBusy : "codex-sign-in-required"
+                : heavy ? ClaudeBusy : "claude-chat-cap";
+            if (reason != reported)
+            {
+                waiting?.Invoke(reason);
+                reported = reason;
+            }
+            await Task.Delay(TimeSpan.FromMilliseconds(250), cancellationToken);
+        }
+    }
+
+    private ProviderProcessLease? TryCodex()
+    {
+        foreach (var (_, home) in CodexHomes())
+        {
+            if (!IsSignedIn(home)) continue;
+            var handle = TryLock(Path.Combine(home, ".studio-heavy.lock"));
+            if (handle is null) continue;
+            if (IsSignedIn(home)) return new(home, handle);
+            handle.Dispose();
+        }
+        return null;
+    }
+
+    public static bool IsSignedIn(string home)
+    {
+        var auth = Path.Combine(home, "auth.json");
+        if (!File.Exists(auth)) return false;
+        var invalid = Path.Combine(home, ".studio-sign-in-invalid");
+        try
+        {
+            return !File.Exists(invalid) || !string.Equals(File.ReadAllText(invalid), CredentialDigest(auth), StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    public static void MarkCodexSignInInvalid(string home)
+    {
+        var auth = Path.Combine(home, "auth.json");
+        if (File.Exists(auth)) File.WriteAllText(Path.Combine(home, ".studio-sign-in-invalid"), CredentialDigest(auth));
+    }
+
+    private static string CredentialDigest(string path)
+    {
+        using var stream = File.OpenRead(path);
+        return Convert.ToHexString(SHA256.HashData(stream));
+    }
+
+    private ProviderProcessLease? TryClaude(bool heavy)
+    {
+        var directory = Path.Combine(claudeHome, ".studio-process-slots");
+        Directory.CreateDirectory(directory);
+        using var gate = TryLock(Path.Combine(directory, "admission.lock"));
+        if (gate is null) return null;
+        var limit = heavy ? ClaudeHeavyLimit : ClaudeChatLimit;
+        var prefix = heavy ? "heavy" : "chat";
+        if (heavy)
+        {
+            var promoted = Enumerable.Range(0, ClaudeChatLimit).Count(index =>
+            {
+                using var free = TryLock(Path.Combine(directory, $"promoted-{index}.lock"));
+                return free is null;
+            });
+            var active = Enumerable.Range(0, ClaudeHeavyLimit).Count(index =>
+            {
+                using var free = TryLock(Path.Combine(directory, $"heavy-{index}.lock"));
+                return free is null;
+            });
+            if (active + promoted >= ClaudeHeavyLimit) return null;
+        }
+        for (var index = 0; index < limit; index++)
+        {
+            var handle = TryLock(Path.Combine(directory, $"{prefix}-{index}.lock"));
+            if (handle is null) continue;
+            var promotionPath = heavy ? null : Path.Combine(directory, $"promoted-{index}.lock");
+            return new(claudeHome, handle, promotionPath);
+        }
+        return null;
+    }
+
+    private static DirectoryInfo CreatePrivateDirectory(string path)
+        => OperatingSystem.IsWindows() ? Directory.CreateDirectory(path)
+            : Directory.CreateDirectory(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+    internal static FileStream? TryLock(string path)
+    {
+        if (new FileInfo(path).LinkTarget is not null)
+            throw new IOException("Provider process reservation file is linked.");
+        try { return File.Open(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+        catch (IOException) { return null; }
+    }
+}
+
+public sealed record CodexSignInState(int Id, bool SignedIn, bool InUse);
+
+public sealed class ProviderProcessLease(string? sourceHome, FileStream? handle, string? promotionPath = null) : IDisposable
+{
+    private FileStream? _promotion;
+    public string? SourceHome { get; } = sourceHome;
+
+    // Called by the chat process owner when its turn becomes heavy. The chat
+    // retains its own slot and never competes for one of the six heavy slots.
+    public void Promote()
+    {
+        if (promotionPath is null || _promotion is not null) return;
+        // Synchronize the promotion with the heavy admission snapshot.
+        var gatePath = Path.Combine(Path.GetDirectoryName(promotionPath)!, "admission.lock");
+        FileStream? gate;
+        while ((gate = ProviderProcessAdmission.TryLock(gatePath)) is null) Thread.Sleep(10);
+        using (gate)
+            _promotion = File.Open(promotionPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+    }
+
+    public void Dispose()
+    {
+        _promotion?.Dispose();
+        handle?.Dispose();
+    }
+}

@@ -345,3 +345,25 @@ Use this as a PR template. Tick each box; missing items must be justified in sec
 - [ ] Update [README.md](../../../README.md) and [AGENTS.md](../../../AGENTS.md) if the new CLI changes user-visible product scope.
 
 The order matters: establish the CAR protocol contract and deterministic fixtures before enabling a production rollout.
+
+## Subscription process admission
+
+The runner leases a host-local Codex sign-in for each heavy coding or review
+process. The sign-in pool is adjacent to the native Codex home, in
+`<CODEX_HOME>-sign-ins/<entry-number>`. Entry 1 preserves the existing login and
+native path for chat. Additional entries have their own `auth.json` and may
+inherit only `config.toml`. An occupied pool reports `codex-sign-in-busy`.
+The worker selects the source home before acquiring its clean context. Card
+continuations preserve the Studio task home and atomically rebind its credential
+from the selected source. Short-lived CAR review contexts use
+`ICliDriver.AcquireCleanContext(sourceHome)`.
+Execution Hosts consumes informational `codex-sign-in:<entry-number>` capability
+entries, with `credentialHealth` reporting `valid` or `invalid` and `signal`
+reporting `busy`, `ok` or `signed-out`. An invalid credential digest excludes
+that entry from heavy work until its credential changes.
+
+Claude heavy work uses six slots per local sign-in home. New heavy work waits
+with `claude-parallel-cap`. The independent chat safety brake is twenty turns.
+A chat turn that becomes heavy reserves an additional heavy-process count while
+keeping its chat slot, so it never waits behind heavy work. These are code
+constants in `ProviderProcessAdmission`.

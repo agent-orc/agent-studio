@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using CodingAgentRunner.Abstractions;
+using AgentStudio.CliHosting;
 
 namespace AgentStudio.Cli;
 
@@ -15,7 +16,7 @@ internal sealed class DecoratingCliProcessSpawner(
     Action<ProcessStartInfo>? decorate,
     ICliProcessSpawner? inner = null,
     Action<Process>? onSpawned = null,
-    bool networked = false) : ICliProcessSpawner
+    bool networked = false, Func<ProcessStartInfo, ProviderProcessLease?>? admit = null) : ICliProcessSpawner
 {
     private Process? _spawnedProcess;
 
@@ -28,26 +29,40 @@ internal sealed class DecoratingCliProcessSpawner(
         if (networked)
             throw new InvalidOperationException("Host task-agent execution is disabled in the networked profile.");
 
+        var lease = admit?.Invoke(startInfo);
         CliSpawn spawn;
-        if (inner != null)
+        try
         {
-            spawn = inner.Spawn(startInfo);
+            if (inner != null)
+            {
+                spawn = inner.Spawn(startInfo);
+            }
+            else
+            {
+                var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
+                process.Start();
+                var stdin = startInfo.RedirectStandardInput
+                    ? process.StandardInput.BaseStream
+                    : Stream.Null;
+                spawn = new CliSpawn(
+                    process,
+                    stdin,
+                    process.StandardOutput,
+                    process.StandardError);
+            }
         }
-        else
+        catch
         {
-            var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
-            process.Start();
-            var stdin = startInfo.RedirectStandardInput
-                ? process.StandardInput.BaseStream
-                : Stream.Null;
-            spawn = new CliSpawn(
-                process,
-                stdin,
-                process.StandardOutput,
-                process.StandardError);
+            lease?.Dispose();
+            throw;
         }
-
         Volatile.Write(ref _spawnedProcess, spawn.Process);
+        if (lease is not null)
+        {
+            spawn.Process.EnableRaisingEvents = true;
+            spawn.Process.Exited += (_, _) => lease.Dispose();
+            if (spawn.Process.HasExited) lease.Dispose();
+        }
         onSpawned?.Invoke(spawn.Process);
         return spawn;
     }

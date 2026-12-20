@@ -1,3 +1,4 @@
+using AgentStudio.CliHosting;
 using AgentStudio.TaskServer.Contracts;
 using System.Diagnostics;
 using System.Text;
@@ -139,14 +140,18 @@ public sealed class ClaudeOneShot : ICliOneShot
 
         var requestedAt = DateTime.UtcNow;
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(timeout);
+
         var effectiveCt = timeoutCts.Token;
 
         var renderedPrompt = HostOneShotIsolation.PreparePrompt(request.Prompt, isolated);
         using var capture = _modelCalls?.Start(request, renderedPrompt, CliTypes.Claude);
         Process? p = null;
+        ProviderProcessLease? admission = null;
         try
         {
+            admission = await ProviderProcessAdmission.ForHost().AcquireAsync(CliTypes.Claude,
+                request.RequiresHeavyProcess, reason => _logger.LogInformation("Claude capacity wait: {Reason}", reason), ct);
+            timeoutCts.CancelAfter(timeout);
             p = HostCliSpawnGuard.Start(psi, networked, CliTypes.Claude);
             if (p == null)
             {
@@ -236,7 +241,9 @@ public sealed class ClaudeOneShot : ICliOneShot
         }
         finally
         {
+            if (p is not null) await p.WaitForExitAsync(CancellationToken.None);
             p?.Dispose();
+            admission?.Dispose();
         }
     }
 
