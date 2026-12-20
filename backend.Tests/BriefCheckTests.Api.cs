@@ -19,7 +19,10 @@ public sealed partial class BriefCheckTests
     [InlineData("/summary", "Adds a CSV export for operators.")]
     [InlineData("/files/prompt.md", Brief + "\n- Export as CSV.")]
     [InlineData(null, null)]
-    public async Task Studio_op_promotion_rechecks_only_when_the_summary_or_brief_changed(string? editRoute, string? text)
+    [InlineData("/files/prompt.md", Brief + "\n- Export as CSV.", IamRoles.Admin)]
+    [InlineData(null, null, IamRoles.Admin)]
+    [InlineData("/files/prompt.md", Brief + "\n- Export as CSV.", IamRoles.Developer)]
+    public async Task Studio_op_promotion_rechecks_only_when_the_summary_or_brief_changed(string? editRoute, string? text, string? accessRole = null)
     {
         var model = new FakeModel(CliTypes.Codex, FindingsReply);
         await using var factory = new TestHostFactory().WithWebHostBuilder(builder =>
@@ -49,7 +52,16 @@ public sealed partial class BriefCheckTests
         var security = services.GetRequiredService<AccessSecurityStore>();
         var bootstrap = security.Bootstrap(new BootstrapRequest("first.owner", "correct horse battery staple!", null));
         var owner = security.AuthenticateSession(bootstrap.SessionToken)!;
-        var (_, secret) = security.CreateApiToken(new CreateApiTokenRequest("studio-op", StudioRoles.Operator, [ProjectName]), owner.User.Id);
+        string secret;
+        if (accessRole is null)
+            (_, secret) = security.CreateApiToken(new CreateApiTokenRequest("studio-op", StudioRoles.Operator, [ProjectName]), owner.User.Id);
+        else
+        {
+            var account = security.CreateServiceAccount(new CreateServiceAccountRequest("studio-op", null,
+                [new IamGrantRequest(accessRole, IamScope.ForProject(ProjectName))]), owner.User.Id);
+            secret = security.CreateServiceAccountToken(account.Id, new CreateServiceAccountTokenRequest(null, null)).Secret;
+            Assert.Null(security.AuthenticateServiceAccount(secret, recordOperatorUse: false)!.Origin);
+        }
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", secret);
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         client.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
@@ -96,15 +108,30 @@ public sealed partial class BriefCheckTests
         var promoted = ReadCard();
         Assert.Equal(TaskStates.Ready, promoted.State);
         Assert.True(BriefCheckGate.Holds(promoted));
+        var hasOperatorAuthority = accessRole != IamRoles.Developer;
+        if (editRoute is not null && hasOperatorAuthority)
+        {
+            Assert.Equal(BriefCheckStatuses.Pending, promoted.BriefCheck!.Status);
+            Assert.Equal(BriefCheckGate.Hash(editRoute == "/summary" ? text : held.Summary,
+                editRoute == "/files/prompt.md" ? text : Brief), promoted.BriefCheck.Hash);
+            Assert.Equal(1, model.Calls);
+        }
         var timeline = services.GetRequiredService<TimelineLog>();
         var promotion = timeline.ReadAll(promoted.FolderPath).Last(item => item.Kind == TimelineEventKinds.LaneChanged);
         Assert.Equal(security.AuthenticateServiceAccount(secret, recordOperatorUse: false)!.ActorId, promotion.Actor);
-        Assert.Equal(LaneChangeCauses.Promoted, promotion.Details![LaneChangeCauses.DetailKey]);
+        if (hasOperatorAuthority)
+            Assert.Equal(LaneChangeCauses.Promoted, promotion.Details![LaneChangeCauses.DetailKey]);
+        else
+        {
+            Assert.False(promotion.Details!.ContainsKey(LaneChangeCauses.DetailKey));
+            Assert.Equal(BriefCheckEntry.IneligibleActorDetail, promotion.Details[LaneChangeCauses.DetailQualifierKey]);
+        }
 
         await Task.WhenAll(worker.Tick(CancellationToken.None));
         var settled = ReadCard();
-        if (editRoute is null)
+        if (editRoute is null || !hasOperatorAuthority)
         {
+            Assert.Equal(BriefCheckStatuses.Findings, promoted.BriefCheck!.Status);
             Assert.Equal((TaskStates.Preparation, BriefCheckStatuses.Findings, 1),
                 (settled.State, settled.BriefCheck!.Status, model.Calls));
             Assert.Equal(held.BriefCheck.Hash, settled.BriefCheck.Hash);
@@ -114,8 +141,7 @@ public sealed partial class BriefCheckTests
 
         Assert.Equal((TaskStates.Ready, BriefCheckStatuses.Pass, 2),
             (settled.State, settled.BriefCheck!.Status, model.Calls));
-        Assert.Equal(BriefCheckStatuses.Pending, promoted.BriefCheck!.Status);
-        Assert.NotEqual(held.BriefCheck.Hash, promoted.BriefCheck.Hash);
+        Assert.NotEqual(held.BriefCheck.Hash, promoted.BriefCheck!.Hash);
         Assert.Equal(promoted.BriefCheck.Hash, settled.BriefCheck.Hash);
         Assert.Empty(settled.BriefCheck.Findings);
         Assert.Contains(JsonSerializer.Serialize(text), model.Last!.Prompt);
