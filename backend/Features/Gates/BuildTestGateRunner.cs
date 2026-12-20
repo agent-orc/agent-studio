@@ -3087,6 +3087,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 FailedTestsObserved = timings.Failed,
                 SlowTests = timings.Slowest,
                 TestReport = timings.Report,
+                FailureMessages = timings.FailureDetails,
                 ShardHang = shardHang,
                 StageStall = stageStall,
             };
