@@ -19,14 +19,15 @@ internal sealed class BenchLimitEnforcer(ProjectRegistry projects, TaskScannerSe
             runners.SetMode(project, "paused", "Benchmark run stopped");
     }
 
-    internal string? Observe(BenchRun run, DateTimeOffset now)
+    internal string? Observe(BenchRun run, DateTimeOffset now, bool fresh = false)
     {
         if (run.State != BenchRunStates.Running || run.ProjectId is not { } id
             || projects.FindById(id) is not { Archived: false } project) return null;
         // A token source failure must not prevent a wall-clock stop.
         if (BenchLimitPolicy.Reached(run, now, 0) is { } timedOut) return timedOut;
-        return BenchLimitPolicy.Reached(run, now,
-            tokens.ProjectSummary(project.DisplayName, project.StorageLocation).LifetimeTotalTokens);
+        var usage = fresh ? tokens.FreshProjectSummary(project.DisplayName, project.StorageLocation)
+            : tokens.ProjectSummary(project.DisplayName, project.StorageLocation);
+        return BenchLimitPolicy.Reached(run, now, usage.LifetimeTotalTokens);
     }
 
     internal bool Apply(BenchRun run)

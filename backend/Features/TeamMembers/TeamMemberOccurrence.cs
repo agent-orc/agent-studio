@@ -75,6 +75,8 @@ public sealed record TeamMemberGroundsV1(int SchemaVersion, string OccurrenceKey
     /// <summary>AGT-5140: the deploy knowledge files a Release manager works from, one per project.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<TeamMemberDeployKnowledgeV1>? DeployKnowledge { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TeamMemberCardPlanGround? CardPlanning { get; init; }
 }
 
 /// <summary>
@@ -112,6 +114,8 @@ public sealed record TeamMemberOccurrenceResponseV1(IReadOnlyList<TeamMemberItem
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public GoalDraftRequest? GoalDraft { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<TeamMemberPlannedCard?>? CardPlan { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<TeamMemberGoalReport>? GoalReports { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<TeamMemberGuardrailBreach>? GuardrailBreaches { get; init; }
@@ -127,10 +131,11 @@ public sealed record TeamMemberLeaseV1(string Key, string ClaimToken, string Wor
     int TimeoutSeconds, int MaxInputTokens, int MaxOutputTokens, bool Investigation = false,
     string? SessionId = null, IReadOnlyList<string>? RepositoryPaths = null, bool EvidenceOnly = false, string? UsageGrant = null,
     string? DescriptorRevision = null, string? Project = null, string? ModelMode = null, string? Host = null, string? CliType = null, bool HistorySupported = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<OneShotJobImage>? Images = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<OneShotJobImage>? Images = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CardPlanning = false);
 public sealed record TeamMemberLeaseClaimRequest(string RunnerId, string? InstanceId = null,
     bool FleetDiagnosisSupported = false, bool RoutedProviderSupported = false, bool SlotAvailable = false,
-    bool HistorySupported = false, bool DesignWalkSupported = false);
+    bool HistorySupported = false, bool DesignWalkSupported = false, bool CardPlanningSupported = false);
 public sealed record TeamMemberLeaseCompletion(string RunnerId, string WorkspaceId, string Key,
     string ClaimToken, bool Success, string? Response, long InputTokens, long OutputTokens,
     string? Model, string? Error = null, long CacheReadTokens = 0,
@@ -323,6 +328,7 @@ public sealed partial class TeamMemberOccurrenceService
     private readonly RuntimePromptService _prompts;
     private readonly DesignWalkCapture _designCapture;
     private readonly WorkspaceSettingsService? _workspaceSettings;
+    private readonly TeamMemberCardPlanning? _planning;
     private readonly HashSet<string> _wardenDays = new(StringComparer.Ordinal);
     private readonly string? _root;
 
@@ -339,7 +345,7 @@ public sealed partial class TeamMemberOccurrenceService
         RuntimePromptService prompts,
         FleetDiagnosisGrounds? fleetGrounds = null, CardWritingGuide? cardGuide = null, TeamMemberNotesService? notes = null,
         TeamMemberGoals? goals = null, TeamMemberHistory? history = null, StudioDecisionStore? versions = null,
-        WorkspaceSettingsService? workspaceSettings = null)
+        WorkspaceSettingsService? workspaceSettings = null, TeamMemberCardPlanning? planning = null)
     {
         _versions = versions;
         _managers = managers;
@@ -365,6 +371,7 @@ public sealed partial class TeamMemberOccurrenceService
         _prompts = prompts;
         _designCapture = new(configuration);
         _workspaceSettings = workspaceSettings;
+        _planning = planning;
     }
 
     /// <summary>Daily model-free warden pass. It also runs when admission declines the model call.</summary>
@@ -523,6 +530,8 @@ public sealed partial class TeamMemberOccurrenceService
                     .ToHashSet(StringComparer.OrdinalIgnoreCase);
                 var input = _scheduling.WithUnreadEvents(receipt, scopedNames);
                 var grounds = BuildGrounds(input, activation, now, request.HistorySupported && !hiringShadow);
+                if (grounds.CardPlanning is not null && (!request.CardPlanningSupported
+                    || !CodexExecutionModelCatalogue.SupportsCardPlanning(host, now))) continue;
                 if (fleet && grounds.Sources.Count == 0)
                 {
                     DeclineFleet(receipt, now, "no-current-unresolved-cases");
@@ -600,14 +609,14 @@ public sealed partial class TeamMemberOccurrenceService
                 var effort = route.ThinkingLevel ?? activation.Descriptor.Model.Thinking;
                 var sourceProjects = grounds.AllowedProjects;
                 var claimed = _scheduling.Claim(workspace, receipt.Key, host.RunnerId, now, digest, model,
-                    fleet && sourceProjects.Count == 1 ? sourceProjects[0] : null,
+                    grounds.CardPlanning?.Project ?? (fleet && sourceProjects.Count == 1 ? sourceProjects[0] : null),
                     route.CliType, effort, selection.TeamMemberRouting,
                     grounds.Sources.Select(source => source.Ref)
                         .Concat(grounds.Decisions?.Select(decision => decision.Id) ?? [])
                         .Concat(grounds.NoteProject is { } noteProject
                             ? grounds.Notes?.Select(note => $"note:{noteProject}:{note.Note.Id}") ?? [] : [])
                         .Distinct().ToArray(), executionHostId: host.HostId, groundsReceipt: input,
-                    readSources: evidence.DecisionReadSources, omittedSources: grounds.OmittedSources);
+                    readSources: evidence.DecisionReadSources, omittedSources: grounds.OmittedSources, cardPlanning: grounds.CardPlanning is not null);
                 if (claimed is null) continue;
                 string sessionId;
                 try
@@ -700,7 +709,7 @@ public sealed partial class TeamMemberOccurrenceService
                     (grounds.ReportTemplate == DepartmentReport.Template ? DepartmentReport.Prompt + "\n" : "") +
                     (grounds.HistoryFrom is not null ? HistoryPrompt + "\n" : "") +
                     (platform ? PlatformRole.Prompt + "\n" : "") +
-                    DecisionGroundsPrompt + goalPrompt + (grounds.NoteProject is null || hiringShadow ? "" : NoteChangesPrompt) +
+                    DecisionGroundsPrompt + goalPrompt + (grounds.CardPlanning is null ? "" : TeamMemberCardPlanning.Prompt) + (grounds.NoteProject is null || hiringShadow ? "" : NoteChangesPrompt) +
                     (hiringShadow ? HiringShadow.Prompt(_prompts) + "Prior Shadow notes are evidence: " + JsonSerializer.Serialize(shadowMemory, StrictJson) + "\n" : "") +
                     cardGuide;
                 StartRunVersions(workspace, receipt.Key, activation, route.CliType, model, effort, prompt,
@@ -710,9 +719,10 @@ public sealed partial class TeamMemberOccurrenceService
                 return new TeamMemberLeaseV1(receipt.Key, claimed.ClaimToken!, workspace, activation.TeamMemberId,
                     activation.RoleId ?? activation.Descriptor.Id, prompt, model,
                     effort, investigation ? 900 : 300,
-                    ((activation.RoleId ?? activation.Descriptor.Id) == "improvement-scout" && !investigation ? 8_000 : 12_000)
+                    grounds.CardPlanning is not null ? TeamMemberLeaseProtocol.CardPlanningMaxInputTokens :
+                        ((activation.RoleId ?? activation.Descriptor.Id) == "improvement-scout" && !investigation ? 8_000 : 12_000)
                         + Encoding.UTF8.GetByteCount(cardGuide),
-                    2_500,
+                    grounds.CardPlanning?.Brief is not null ? TeamMemberLeaseProtocol.CardPlanningMaxOutputTokens : 2_500,
                     Investigation: investigation, SessionId: sessionId,
                     RepositoryPaths: investigation ? _projects.List().Where(p => p.WorkspaceId == workspace
                         && !p.Archived && p.RepositoryPath is not null
@@ -722,7 +732,8 @@ public sealed partial class TeamMemberOccurrenceService
                         .Select(p => p.RepositoryPath!).Take(4).ToArray() : [],
                     EvidenceOnly: hiringShadow || platform, DescriptorRevision: receipt.DescriptorRevision,
                     ModelMode: activation.State == TeamMemberStates.Shadow ? "shadow" : "live", Host: host.HostId, CliType: route.CliType,
-                    HistorySupported: grounds.HistoryFrom is not null);
+                    HistorySupported: grounds.HistoryFrom is not null, Project: grounds.CardPlanning?.Project,
+                    CardPlanning: grounds.CardPlanning is not null);
             }
             return null;
         }
@@ -909,6 +920,7 @@ public sealed partial class TeamMemberOccurrenceService
             return Fail("next-wake-invalid");
         if (response.Items is null || response.Items.Count > activation.Descriptor.Report.MaxItems)
             return Fail("item-count-exceeded");
+        if (TeamMemberCardPlanning.Validate(response.CardPlan, grounds.CardPlanning) is { } planError) return Fail(planError);
         if (response.GoalDraft is { } draft)
         {
             if (fleet || _goals is null || !hiringShadow && (receipt.WindowEndUtc <= activation.ShadowUntil
@@ -950,7 +962,7 @@ public sealed partial class TeamMemberOccurrenceService
             await PublishFleetCompletionAsync(staged, ct);
             return (true, null);
         }
-        var project = response.Items.FirstOrDefault(i => i.Project is not null)?.Project;
+        var project = grounds.CardPlanning?.Project ?? response.Items.FirstOrDefault(i => i.Project is not null)?.Project;
         var publication = new TeamMemberReportPublication(activation, response);
         var finished = _scheduling.FinishWithPublication(completion, project, publication, now);
         if (finished is null) return (false, "stale-team-member-lease");
@@ -1073,6 +1085,8 @@ public sealed partial class TeamMemberOccurrenceService
             _notes?.AcceptRun(activation, receipt.Key, now, grounds, changes);
         var completionItems = new List<TeamMemberReportItemV1>();
         var memoryWrites = new List<string>();
+        var planResult = grounds.CardPlanning is { } planning
+            ? _planning!.Publish(activation, receipt.Key, planning, publication.Response.CardPlan) : null;
         if (publication.Response.GoalDraft is { } goalDraft)
             memoryWrites.Add(_goals!.PublishDraft(activation, receipt.WorkspaceId, receipt.Key, goalDraft));
         IReadOnlySet<string> breached = new HashSet<string>(StringComparer.Ordinal);
@@ -1101,7 +1115,7 @@ public sealed partial class TeamMemberOccurrenceService
             completionItems, now, TeamMemberGoals.ReportsForPublication(publication.Response, grounds, breached), publication.Response);
         await PublishReportAsync(report, ct, receipt.SessionId);
         await PublishLifecycleAsync(receipt.TeamMemberId, receipt.Key, "completed", null, ct, replayable: true);
-        _scheduling.MarkReportPublished(receipt, [report.Id, .. completionItems.Select(item => item.ItemId)], memoryWrites);
+        _scheduling.MarkReportPublished(receipt, [report.Id, .. completionItems.Select(item => item.ItemId)], memoryWrites, planResult);
     }
 
     public async Task PublishRefusalsAsync(IReadOnlyList<TeamMemberOccurrenceReceipt> receipts,
@@ -1275,6 +1289,13 @@ public sealed partial class TeamMemberOccurrenceService
 
     internal TeamMemberGroundsV1 BuildGrounds(TeamMemberOccurrenceReceipt receipt, TeamMemberActivationV1 activation, DateTime now,
         bool historySupported = false)
+    {
+        var grounds = BuildBaseGrounds(receipt, activation, now, historySupported);
+        return TeamMemberActivationStore.IsHiringShadow(activation) ? grounds : grounds with { CardPlanning = _planning?.Grounds(activation) };
+    }
+
+    private TeamMemberGroundsV1 BuildBaseGrounds(TeamMemberOccurrenceReceipt receipt, TeamMemberActivationV1 activation, DateTime now,
+        bool historySupported)
     {
         var items = _items.List(receipt.WorkspaceId);
         var allowed = _projects.List().Where(p => p.WorkspaceId == receipt.WorkspaceId && !p.Archived

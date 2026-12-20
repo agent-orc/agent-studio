@@ -156,7 +156,9 @@ internal sealed class TeamTemplateCatalog(StudioDataRepository data, TeamMemberA
             throw Refusal(409, "team-version-exists", "This place already has a published team. Open its editor to make changes.");
         }
         return activations.WithTemplatePlan(scope, template.Shape.Members, owner.User, plan =>
-            Publish(scope, snapshot, template, Bind(scope, snapshot, template, plan), plan, owner, request.PlacementId, benchmark is not null), benchmark, grantOwner);
+            Publish(scope, snapshot, template, Bind(scope, snapshot, template, plan), plan, owner, request.PlacementId, benchmark is not null), benchmark, grantOwner,
+            template.Shape.Rights.Where(right => right.DecisionKind == OperatorOperationIds.CardPlan && right.Right == TeamDecisionRight.Alone)
+                .Select(right => right.Holder).ToHashSet(StringComparer.Ordinal));
     }
 
     internal IReadOnlyList<TeamTemplateChange> Compare(string workspace, TeamTemplateCompare request)

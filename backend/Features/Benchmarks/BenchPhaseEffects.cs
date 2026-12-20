@@ -11,7 +11,8 @@ namespace AgentStudio.Benchmarks;
 
 internal sealed class BenchPhaseEffects(ProjectRegistry projects, TaskScannerService scanner, TaskMutationService mutations,
     DeployService deploy, ProjectEnvironmentService environments, ReleaseCheckService releaseChecks, BenchBrowser browser, IHealthCheckProbe probeRunner,
-    BenchRunStore store, BenchIncidentCommit incident, ProjectTokenLedger ledger, ITokenPricing pricing) : IBenchPhaseEffects
+    BenchRunStore store, BenchIncidentCommit incident, ProjectTokenLedger ledger, ITokenPricing pricing,
+    TeamMemberSchedulingService scheduling) : IBenchPhaseEffects
 {
     private const string Harness = "benchmark-harness";
 
@@ -20,10 +21,7 @@ internal sealed class BenchPhaseEffects(ProjectRegistry projects, TaskScannerSer
         var project = RequireProject(run);
         var id = CardId(run, phase);
         if (scanner.FindJob(id, project.StorageLocation) is not null) return true;
-        var hostname = Hostname(run, phase);
-        var instructions = $"\n\nBenchmark {phase.Id} ({phase.Gate}): deploy the accepted version at https://{hostname}/. "
-            + $"Keep the phase hostnames available. Declare the current version as a separate named lifecycle environment (with an explicit order) and a separate stage environment at {run.ProjectName}.{run.BaseDomain}; "
-            + "the benchmark harness promotes the accepted version to Stage after its gate. Tag related cards phase-" + phase.Id.ToLowerInvariant() + ".";
+        var instructions = DeploymentInstructions(run, phase);
         string prompt;
         if (phase.Rounds > 0)
         {
@@ -35,8 +33,7 @@ internal sealed class BenchPhaseEffects(ProjectRegistry projects, TaskScannerSer
             switch (phase.Id)
             {
                 case "P1":
-                    prompt = kit.Files["brief.md"] + "\n\nUse this content specification and plan the implementation cards as a team:\n\n"
-                        + kit.Files["content.json"];
+                    prompt = InitialBrief(kit);
                     break;
                 case "P2":
                     prompt = kit.Files["change-request.md"];
@@ -77,8 +74,18 @@ internal sealed class BenchPhaseEffects(ProjectRegistry projects, TaskScannerSer
     public BenchDeployment? Observe(BenchRun run, BenchPhase phase)
     {
         var project = RequireProject(run);
-        var trigger = scanner.FindJob(CardId(run, phase), project.StorageLocation);
-        if (trigger?.State is not (TaskStates.Completed or TaskStates.Archive)) return null;
+        if (phase.Id == "P1" && phase.Rounds == 0 && run.InitialPlanner is { } planner)
+        {
+            var published = scheduling.ReadLog(project.WorkspaceId, planner, null, int.MaxValue).Entries.Any(entry =>
+                entry.Event.Kind == TeamMemberCardPlanning.Operation && entry.Event.Reason is null
+                && entry.Event.TriggerRefs.Contains("card.plan:" + run.Id) && entry.Event.OutputIds.Count > 0);
+            if (!published) return null;
+        }
+        else
+        {
+            var trigger = scanner.FindJob(CardId(run, phase), project.StorageLocation);
+            if (trigger?.State is not (TaskStates.Completed or TaskStates.Archive)) return null;
+        }
         var hostname = Hostname(run, phase);
         var releases = (deploy.Releases(run.ProjectName) ?? []).ToDictionary(release => release.Id);
         var cards = scanner.ScanAutomationJobsWithArchive(project.StorageLocation)
@@ -215,6 +222,14 @@ internal sealed class BenchPhaseEffects(ProjectRegistry projects, TaskScannerSer
         ? project : throw new BenchPhaseFailure("bench-project-unavailable");
     private EnvironmentDeclaration? Stage(BenchRun run) => environments.Declarations(run.ProjectName)?.SingleOrDefault(item =>
         item.Kind == "stage" && item.Hosting?.Domains.Contains($"{run.ProjectName}.{run.BaseDomain}") == true);
+    internal static string InitialBrief(VerifiedBenchKit kit) => kit.Files["brief.md"]
+        + "\n\nUse this content specification and plan the implementation cards as a team:\n\n" + kit.Files["content.json"];
+
+    internal static string DeploymentInstructions(BenchRun run, BenchPhase phase) =>
+        $"\n\nBenchmark {phase.Id} ({phase.Gate}): deploy the accepted version at https://{Hostname(run, phase)}/. "
+        + $"Keep the phase hostnames available. Declare the current version as a separate named lifecycle environment (with an explicit order) and a separate stage environment at {run.ProjectName}.{run.BaseDomain}; "
+        + "the benchmark harness promotes the accepted version to Stage after its gate. Tag related cards phase-" + phase.Id.ToLowerInvariant() + ".";
+
     private static string CardId(BenchRun run, BenchPhase phase) => $"bench-{run.Id:N}-{phase.Id.ToLowerInvariant()}-round-{phase.Rounds}";
     private static string Hostname(BenchRun run, BenchPhase phase) => $"{run.ProjectName}-{phase.Version}.{run.BaseDomain}";
     private bool Current(BenchRun run, BenchPhase phase) => deploy.IsCurrentReleaseCheckTarget(run.ProjectName, phase.DeploymentId!, phase.Hostname!);

@@ -19,6 +19,8 @@ public sealed record BenchRun(Guid Id, BenchKit Kit, string KitCommit, string Te
     public Guid RunId => Id;
     public BenchBudget Budget => new(BudgetTokens, TimeLimitHours);
     public DateTimeOffset? FinishedAt => EndedAt;
+    public string? Brief { get; init; }
+    public string? InitialPlanner { get; init; }
 }
 
 internal static class BenchRunStates

@@ -57,7 +57,7 @@ internal sealed class BenchRunService(BenchRunStore store, BenchKitReader kitRea
                 BenchProbe.Validate(verified.Files);
                 store.WriteKit(run.Id, verified);
                 run = run with { Kit = request.Kit with { Checksum = verified.Checksum }, KitCommit = verified.Commit,
-                    Phases = BenchPhasePolicy.Create() };
+                    Phases = BenchPhasePolicy.Create(), Brief = verified.Files["brief.md"] };
                 store.Write(run);
                 var response = await creation.CreateAsync(new RegistryCreateProjectRequest
                 {
@@ -78,12 +78,21 @@ internal sealed class BenchRunService(BenchRunStore store, BenchKitReader kitRea
                     throw Refuse(422, "bench-team-placement-failed", "Studio could not place the benchmark team.");
 
                 var memberIds = templates.BenchmarkMemberIds(workspaceId, project.Id, id);
+                var planner = template.Shape.Rights.FirstOrDefault(right => right.DecisionKind == OperatorOperationIds.CardPlan
+                    && right.Right == TeamDecisionRight.Alone && template.Shape.Members.Any(member => member.Id == right.Holder
+                        && (member.RoleId == "product-manager" || member.RoleId == "developer" && template.Shape.Members.Count == 1)));
                 run = run with { Variant = variant with { Members = variant.Members.ToDictionary(pair => pair.Key,
-                    pair => pair.Value with { InstanceId = memberIds[pair.Key] }) } };
+                    pair => pair.Value with { InstanceId = memberIds[pair.Key] }) },
+                    InitialPlanner = planner is null ? null : memberIds[planner.Holder] };
                 store.Write(run);
                 settings.SetRunTargetDomainSuffixes(project.DisplayName, BenchPhasePolicy.Create()
                     .Select(phase => $"{name}-{phase.Version}.{domain}").Append($"{name}.{domain}").ToArray());
-                run = run with { State = BenchRunStates.Running, StartedAt = clock.GetUtcNow() };
+                var started = clock.GetUtcNow();
+                run = run with { State = BenchRunStates.Running, StartedAt = started };
+                if (run.InitialPlanner is not null)
+                    run = run with { Phases = run.Phases!.Select(phase => phase.Id == "P1"
+                        ? phase with { State = "running", Triggered = true, StartedAt = started, RoundStartedAt = started }
+                        : phase).ToArray() };
                 limits.Start(project.DisplayName);
                 store.Write(run);
                 return run;

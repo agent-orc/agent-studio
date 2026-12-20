@@ -2774,6 +2774,9 @@ public partial class TaskMutationService
             ? CreateJob(req, initialReferences: null, authenticatedTeamMember: true)
             : null;
 
+    internal string? CreatePlannedCard(CreateTaskRequest request, TaskReferences references) =>
+        CreateJob(request, references, authenticatedTeamMember: true);
+
     internal string? CreateGoalBreachCard(CreateTaskRequest request) =>
         CreateJob(request, initialReferences: null, authenticatedTeamMember: true);
 
@@ -2818,6 +2821,7 @@ public partial class TaskMutationService
         if (entry == null) return null;
         var storedSource = req.CreationSource is { } source ? TeamMemberDataNames.LegacyToken(source.Trim()) : null;
         if (!authenticatedTeamMember && (storedSource?.StartsWith("installation-persona:", StringComparison.OrdinalIgnoreCase) == true
+            || req.CreationSource?.Trim().StartsWith(AgentStudio.TeamMembers.TeamMemberCardPlanning.CreationSourcePrefix, StringComparison.OrdinalIgnoreCase) == true
             || storedSource?.StartsWith(AgentStudio.TeamMembers.TeamMemberGoals.BreachSourcePrefix, StringComparison.OrdinalIgnoreCase) == true
             || AgentStudio.Runner.MonolithTransitionAdapter.IsSteeringCard(req.CreationSource?.Trim())
             || TimelineActors.IsTeamMember(req.CreatedBy))) return null;

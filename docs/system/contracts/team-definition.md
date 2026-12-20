@@ -72,6 +72,50 @@ Example project team for `ws-default` and `PROJ-001`. The example assumes that t
 }
 ```
 
+## Project card planning (`card.plan`)
+
+The project Product manager, or Developer in a one-member team, may hold the
+`card.plan` right `alone` at autonomy A1. Studio requires an active team
+member, a live operation grant and the published project right when it applies
+planning output. The benchmark planner starts active when the team is placed.
+
+The occurrence receives `cardPlanning` grounds with the project name, brief,
+member IDs and their configured routes, existing card titles, or a refusal
+reason. For benchmark projects the brief comes from `kit/<version>/brief.md`
+at the resolved kit commit. Phased benchmark runs include the verified content
+specification and P1 deployment instructions in the initial planning grounds.
+Other projects may provide `brief.md` in their
+`workspaces/<workspaceId>/projects/<projectId>/` data directory. The maximum
+brief length is 24,000 characters. The benchmark start schedules an initial
+occurrence through the normal team-member admission and allowance checks.
+Planning requires a runner advertising `executor:card-planning` and sending
+`cardPlanningSupported: true` when claiming an occurrence. Such leases carry
+`cardPlanning: true` and a bounded envelope of up to 48,000 input and 8,000
+output tokens. Older runners continue to receive ordinary occurrences.
+
+The team member returns optional `cardPlan`, an ordered array of zero to 20
+objects with `title` (120 characters maximum), `summary` (1,000 maximum),
+`prompt` (4,000 maximum), `memberId` (a member in the grounds), and `dependsOn`
+(an array of distinct one-based positions of preceding cards). Titles must be
+unique within the plan. Studio rejects invalid plans before creating cards.
+Studio uses each assigned member's resolved CLI, model and thinking level,
+including hard-pinned benchmark settings, and creates the cards in Backlog
+with stable task dependency references. It then promotes the cards into Ready
+through the ordinary [brief check](brief-check.md) entry hook. Pending checks
+hold pickup, and findings return cards to Preparation. Replaying a completed
+occurrence reuses its created cards.
+
+An optional `teamPlanning` value in the project's `project.json` data file
+allows `"on"` (also the default when absent) or `"off"`. An invalid value
+refuses planning. The Owner can change this file to stop new planning effects.
+A benchmark run must be running, with pickup enabled and neither a pending
+nor reached budget or time limit. Studio checks the limits again after
+charging occurrence usage and before card creation and promotion. A stopped
+run or disabled setting produces no new cards. The member's `card.plan` log
+event records created card keys in `outputIds` and a refusal or no-work reason
+in `reason` when applicable. An interrupted publication resumes its durable
+prefix, subject to the live grant and the same stop checks.
+
 ## Naming strategy
 
 An optional `namingStrategy` selects how Studio names new team members placed
@@ -330,7 +374,7 @@ draft is published there.
 
 ### Shipped starter teams
 
-Studio ships four read-only starter teams alongside Owner templates. Each
+Studio ships five read-only starter teams alongside Owner templates. Each
 version has a purpose, role slots, reporting relations, and scoped decision
 rights. Versions live in `backend/Policies/team-templates/<id>.v<version>.json`
 and are embedded in the release. The `shipped-` ID prefix keeps these versions
@@ -344,6 +388,7 @@ placement origins and comparisons can still resolve them.
 | Website team (`shipped-website`) | Build and publish a website with Product manager, Developer, Design lead, Documentation editor, and Deployment and hosting. |
 | Operations and hosting team (`shipped-operations-hosting`) | Keep services healthy and recoverable with Deployment and hosting, Operations warden, Reliability engineer, Fleet operator, and Security officer. |
 | Research and concept team (`shipped-research-concept`) | Turn research findings into briefs and decisions with Surveyor, Improvement scout, Product manager, and Documentation editor. |
+| Solo developer (`shipped-solo-developer`) | Plan and build a software product with one Developer with the `card.plan` right and a planning session allowance. |
 
 Version 2 of the three teams with Deployment and hosting adds the Release
 manager (AGT-5140), placed before Deployment and hosting, with the decision
@@ -354,12 +399,14 @@ in the software product and website teams and to the Operations warden in
 the operations and hosting team. Version 1 files remain for existing
 placements and comparisons; the catalog lists both versions.
 
-Both implementation teams use one `developer` role. Its existing skill IDs are
+Version 3 of the software product team grants the Product manager `card.plan`
+with right `alone`. Earlier template versions retain their published rights.
+
+The implementation teams use one `developer` role. Its existing skill IDs are
 `studio/angular`, `studio/dotnet`, and `studio/design` at `^1.0.0`.
 Website work uses the web skills applicable to the card. Task-based skill
-selection belongs to the role-skill follow-ups. The roster's Developer has no
-scheduled team-member session allowance, since coding cards have their own
-execution and budgets.
+selection belongs to the role-skill follow-ups. The non-solo Developer has no scheduled team-member session allowance, since
+coding cards have their own execution and budgets.
 
 Place a shipped version in a project or workspace through the catalog, or load
 it as an editable draft. Saving from that draft or from a placed team creates
