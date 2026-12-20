@@ -247,7 +247,14 @@ and versions v1 through v5. Pending phases have empty evidence arrays. The
 phase state is `pending`, `running`, `checking`, `retrying`, `promoting`,
 `passed` or `failed`. The current deployment ID, release ID and round times
 are persisted for restart recovery. Checks and screenshots describe the most
-recent gate. Earlier screenshots remain at their round-specific relative
+recent gate. When the check host is unreachable, required tools are missing,
+or the Docker service is unreachable, the phase stays in `checking`. Its
+`check-host` finding records the fixed failure reason. The persisted
+`checkHostFailures` and `checkRetryAt` fields schedule retries after 15, 30,
+60, 120, 240, 480 and then 900 seconds, with a 15-minute cap. These retries
+do not create team follow-up cards or increment rounds. A completed gate
+resets both retry fields. Older records default to zero failures and no
+retry deadline. Earlier screenshots remain at their round-specific relative
 paths. Tokens fold canonical deduplicated ledger receipts by member and the
 phase's elapsed window. `cache` sums cache read and cache creation tokens,
 and `costUsd` sums priced calls. The placed instance IDs map team member
