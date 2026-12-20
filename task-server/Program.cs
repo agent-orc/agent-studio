@@ -16,6 +16,9 @@ if (RuntimeAssetProbe.TryRun(args, typeof(Program).Assembly, out var runtimeAsse
 if (args.Length > 0 && args[0] == "attempt-credentials")
     return await AgentStudio.TaskServer.AttemptCredentials.AttemptCredentialImportCommand.RunAsync(args[1..], default);
 
+if (args is ["kubernetes-fixture", .. var fixtureArgs])
+    return await AgentStudio.TaskServer.Execution.KubernetesFixtureCommand.RunAsync(fixtureArgs);
+
 if (args is ["root-key", .. var rootKeyArgs])
     return AttemptRootKeyCommand.Run(rootKeyArgs, Console.Out, Console.Error);
 
