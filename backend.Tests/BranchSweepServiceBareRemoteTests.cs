@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
@@ -142,6 +143,203 @@ public sealed class BranchSweepServiceBareRemoteTests : IDisposable
         // A second run finds nothing left to reclaim: the sweep is idempotent.
         var second = fixture.Sweep.Run(Project);
         Assert.Equal(0, second.DeletedCount);
+    }
+
+    [Theory]
+    [InlineData("run")]
+    [InlineData("execute")]
+    public async Task CancelledOperatorRequestFinishesEveryBatchAndRefusesConcurrentSweeps(string operation)
+    {
+        var logger = new SweepLogger();
+        var fixture = Seed(logger: logger);
+        var completed = SeedCard(Path.Combine(_tempDir, "workspace"), TaskStates.Completed, "complete", "DEM-5");
+        const string latest = "agent-studio/results/attempt-2/fence-1/bbb";
+        Assert.True(ContinuationBaseStore.Save(completed, new ContinuationBaseRecord(
+            "refs/heads/" + latest, TipSha(fixture.Repo, "origin/" + latest), "continuation", "attempt-2", Now.UtcDateTime)));
+        var main = TipSha(fixture.Repo, "origin/main");
+        RunGit(fixture.Repo, ["push", "-q", "origin", .. Enumerable.Range(1, GitService.MaxRefsPerDeletePush + 1)
+            .Select(index => $"{main}:refs/heads/task/BULK-{index}")]);
+        var plan = fixture.Sweep.Plan(Project);
+        Assert.Null(plan.Error);
+        var items = plan.Candidates.Where(candidate => candidate.Eligible)
+            .Select(candidate => new BranchSweepExecutionItem(candidate.Ref, candidate.TipSha)).ToArray();
+        Assert.True(items.Length > GitService.MaxRefsPerDeletePush);
+        ResetPushLog(fixture.Bare);
+
+        var secondBatch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var aborted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        using var requestCancellation = new CancellationTokenSource();
+        var timeout = TimeSpan.FromSeconds(60);
+        var reads = 0;
+        fixture.IntegrationStatus.TestStatusOverride = card =>
+        {
+            // Classification, first batch, then the second batch's authority recheck.
+            if (card.Key == "DEM-5" && Interlocked.Increment(ref reads) == 3)
+            {
+                secondBatch.TrySetResult();
+                if (!release.Wait(timeout)) throw new TimeoutException("The test did not release the second batch.");
+            }
+            return null;
+        };
+
+        var store = new BranchSweepReportStore(fixture.Configuration, NullLogger<BranchSweepReportStore>.Instance);
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton(fixture.Sweep);
+        builder.Services.AddSingleton(store);
+        await using var app = builder.Build();
+        app.Use(async (context, next) =>
+        {
+            if (!context.Request.Headers.ContainsKey("X-Test-First-Sweep"))
+            {
+                await next();
+                return;
+            }
+            using var registration = context.RequestAborted.Register(() => aborted.TrySetResult());
+            try { await next(); }
+            finally { finished.TrySetResult(); }
+        });
+        app.MapBranchSweepEndpoints();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        const string route = "/api/git/branch-sweep/";
+        using var request = new HttpRequestMessage(HttpMethod.Post, route + $"{operation}?project={Project}&mode=reclaim");
+        request.Headers.Add("X-Test-First-Sweep", "true");
+        if (operation == "execute") request.Content = JsonContent.Create(new BranchSweepExecuteRequest(items));
+        var running = client.SendAsync(request, requestCancellation.Token);
+
+        try
+        {
+            await secondBatch.Task.WaitAsync(timeout);
+            Assert.Equal([GitService.MaxRefsPerDeletePush], PushLog(fixture.Bare));
+            requestCancellation.Cancel();
+            await aborted.Task.WaitAsync(timeout);
+
+            using var competingRun = await client.PostAsync(route + $"run?project={Project.ToUpperInvariant()}&mode=reclaim", null);
+            using var competingExecute = await client.PostAsJsonAsync(route + $"execute?project={Project}", new BranchSweepExecuteRequest(items));
+            foreach (var response in new[] { competingRun, competingExecute })
+            {
+                Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+                using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                Assert.Contains("already running", body.RootElement.GetProperty("error").GetString());
+            }
+            Assert.Null(store.Latest(Project));
+            Assert.Equal([GitService.MaxRefsPerDeletePush], PushLog(fixture.Bare));
+        }
+        finally
+        {
+            release.Set();
+            await finished.Task.WaitAsync(timeout);
+        }
+        // TestServer can defer completion of the cancelled client task until
+        // the application has returned from its request handler.
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running.WaitAsync(timeout));
+
+        var report = await client.GetFromJsonAsync<BranchSweepReport>(route + $"latest?project={Project}");
+        Assert.NotNull(report);
+        Assert.Null(report.Error);
+        Assert.Equal(items.Length, report.DeletedCount);
+        Assert.Equal(items.Select(item => item.Ref).Order(), report.Deletions.Where(action => action.Deleted).Select(action => action.Ref).Order());
+        Assert.Equal(items.Length, PushLog(fixture.Bare).Sum());
+        Assert.Empty(RemoteBranches(fixture.Bare).Intersect(items.Select(item => item.Ref)));
+        Assert.True(logger.Completed);
+        Assert.Single(Directory.GetFiles(store.DirectoryFor(Project)!, "*.md"));
+
+        // The guard is released after publication, so a later request can run.
+        using var retry = await client.PostAsync(route + $"run?project={Project}&mode=report-only", null);
+        retry.EnsureSuccessStatusCode();
+    }
+
+    [Fact]
+    public void OriginRefreshReportsThePackedRefsTemporaryFileAndItsAge()
+    {
+        var fixture = Seed();
+        RunGit(fixture.Repo, "pack-refs", "--all");
+        RunGit(fixture.Bare, "update-ref", "-d", "refs/heads/task/DEM-1");
+        var path = Path.Combine(fixture.Repo, ".git", "packed-refs.new");
+        File.WriteAllText(path, "interrupted rewrite");
+        File.SetLastWriteTimeUtc(path, Now.UtcDateTime.AddMinutes(-7));
+
+        var report = fixture.Sweep.Plan(Project);
+
+        Assert.Contains("Origin refresh failed", report.Error);
+        Assert.Contains(path, report.Error);
+        Assert.Contains("age 7m", report.Error);
+        Assert.True(File.Exists(path));
+    }
+
+    [Theory]
+    [InlineData("run")]
+    [InlineData("execute")]
+    public async Task ReportWriteFailureReturnsAnErrorAfterDeletionAndAllowsAnotherSweep(string operation)
+    {
+        var logger = new SweepLogger();
+        var fixture = Seed(logger: logger);
+        var items = fixture.Sweep.Plan(Project).Candidates.Where(candidate => candidate.Eligible)
+            .Select(candidate => new BranchSweepExecutionItem(candidate.Ref, candidate.TipSha)).ToArray();
+        Assert.NotEmpty(items);
+        var reports = Path.Combine(_tempDir, "workspace", "reports");
+        File.WriteAllText(reports, "Blocks report directory creation");
+
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton(fixture.Sweep);
+        await using var app = builder.Build();
+        app.MapBranchSweepEndpoints();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        const string route = "/api/git/branch-sweep/";
+        var url = route + $"{operation}?project={Project}&mode=reclaim";
+        using var response = operation == "execute"
+            ? await client.PostAsJsonAsync(url, new BranchSweepExecuteRequest(items))
+            : await client.PostAsync(url, null);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var error = body.RootElement.GetProperty("error").GetString();
+        Assert.Contains("report could not be written", error);
+        Assert.Contains($"{items.Length} refs were deleted", error);
+        if (operation == "execute")
+            Assert.Equal(items.Length, body.RootElement.GetProperty("deletedCount").GetInt32());
+        Assert.Empty(RemoteBranches(fixture.Bare).Intersect(items.Select(item => item.Ref)));
+        Assert.True(logger.Completed);
+        Assert.False(logger.ReportPersisted);
+        Assert.Equal(error, logger.Error);
+
+        File.Delete(reports);
+        using var retry = await client.PostAsync(route + $"run?project={Project}&mode=report-only", null);
+        retry.EnsureSuccessStatusCode();
+        Assert.True(logger.ReportPersisted);
+        Assert.Null(logger.Error);
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData(" ", false)]
+    [InlineData(null, true)]
+    public async Task MalformedConfirmedSelectionIsRejectedBeforeOriginRefresh(string? reference, bool missingItem)
+    {
+        var fixture = Seed();
+        RunGit(fixture.Bare, "update-ref", "-d", "refs/heads/task/DEM-1");
+        var before = TipSha(fixture.Repo, "origin/task/DEM-1");
+        var malformed = missingItem ? null! : new BranchSweepExecutionItem(reference!, "");
+        var request = new BranchSweepExecuteRequest([new("task/DEM-1", before), malformed]);
+
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton(fixture.Sweep);
+        await using var app = builder.Build();
+        app.MapBranchSweepEndpoints();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        using var response = await client.PostAsJsonAsync($"/api/git/branch-sweep/execute?project={Project}", request);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("Every sweep selection item must name a ref", await response.Content.ReadAsStringAsync());
+        Assert.Equal(before, TipSha(fixture.Repo, "origin/task/DEM-1"));
+        Assert.False(Directory.Exists(Path.Combine(_tempDir, "workspace", "reports")));
     }
 
     [Fact]
@@ -639,6 +837,8 @@ public sealed class BranchSweepServiceBareRemoteTests : IDisposable
     private sealed class SweepLogger : ILogger<BranchSweepService>
     {
         public bool Completed { get; private set; }
+        public bool ReportPersisted { get; private set; }
+        public string? Error { get; private set; }
         public string? AuthorityUnavailableReason { get; private set; }
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
         public bool IsEnabled(LogLevel logLevel) => true;
@@ -649,6 +849,8 @@ public sealed class BranchSweepServiceBareRemoteTests : IDisposable
             var properties = Assert.IsAssignableFrom<IReadOnlyList<KeyValuePair<string, object?>>>(state);
             AuthorityUnavailableReason = (string?)Assert.Single(properties,
                 property => property.Key == "AuthorityUnavailableReason").Value;
+            ReportPersisted = Assert.IsType<bool>(Assert.Single(properties, property => property.Key == "ReportPersisted").Value);
+            Error = (string?)Assert.Single(properties, property => property.Key == "Error").Value;
             Completed = true;
         }
     }

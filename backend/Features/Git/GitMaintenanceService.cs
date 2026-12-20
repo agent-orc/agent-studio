@@ -111,6 +111,8 @@ internal sealed class GitMaintenanceService : BackgroundService
         var status = state.Status with { LastCheckedAtUtc = now, LastCheckResult = "checking" };
         Save(state with { Status = status });
         var gitDirectory = status.GitDirectory;
+        // A killed packed-refs rewrite can block fetch even in a small repository.
+        GitMaintenanceLocks.RemoveStalePackedRefsTemporaryFile(gitDirectory, now, _logger, ct);
         var before = await ReadCountsAsync(gitDirectory, ct).ConfigureAwait(false);
         var locks = GitMaintenanceLocks.Read(gitDirectory, now, _logger, ct);
         foreach (var path in locks.Refs)

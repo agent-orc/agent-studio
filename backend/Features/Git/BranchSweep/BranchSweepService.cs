@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+
 namespace AgentStudio.Git;
 
 /// <summary>One ref the operator confirmed for deletion.</summary>
@@ -37,6 +39,10 @@ public sealed class BranchSweepService
 {
     private const string RemoteRefRoot = "refs/remotes/origin";
     private const string RemoteRefPrefix = RemoteRefRoot + "/";
+    private const string SweepAlreadyRunning = "A branch sweep is already running for this project. Wait for it to finish and try again.";
+
+    // Shared by the operator endpoints and the scheduled sweep on this singleton.
+    private readonly ConcurrentDictionary<string, byte> _activeProjects = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly GitService _git;
     private readonly AgentStudio.Registry.ProjectRegistry _projects;
@@ -119,16 +125,32 @@ public sealed class BranchSweepService
             : BranchSweepModes.Normalize(modeOverride);
         var windows = ResolveWindows(project);
 
+        if (!_activeProjects.TryAdd(project, 0))
+            return BranchSweepReport.Failed(project, null, mode, startedAt, windows, SweepAlreadyRunning);
+
+        try
+        {
+            return RunCore(project, mode, startedAt, windows, cancellationToken);
+        }
+        finally
+        {
+            _activeProjects.TryRemove(project, out _);
+        }
+    }
+
+    private BranchSweepReport RunCore(
+        string project, string mode, DateTimeOffset startedAt, BranchRetentionWindows windows,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
         var classification = Classify(project, startedAt, windows, cancellationToken);
         if (classification.Error is not null)
         {
             var failed = BranchSweepReport.Failed(
                 project, classification.RepositoryPath, mode, startedAt, windows, classification.Error);
-            _reports.Write(failed);
-            return failed;
+            return Publish(failed);
         }
 
-        var candidates = classification.Refs.Select(item => item.Candidate).ToList();
         var (deletions, recheckReason) = mode == BranchSweepModes.Reclaim
             ? DeleteRefs(
                 project, classification.RepositoryPath!,
@@ -136,6 +158,14 @@ public sealed class BranchSweepService
                 classification.Scope!, startedAt, windows, cancellationToken)
             : ((IReadOnlyList<BranchSweepDeletion>)[], null);
 
+        return Complete(project, mode, startedAt, windows, classification, deletions, recheckReason);
+    }
+
+    private BranchSweepReport Complete(
+        string project, string mode, DateTimeOffset startedAt, BranchRetentionWindows windows,
+        Classification classification, IReadOnlyList<BranchSweepDeletion> deletions, string? recheckReason)
+    {
+        var candidates = classification.Refs.Select(item => item.Candidate).ToList();
         var deletedRefs = deletions.Where(d => d.Deleted).Select(d => d.Ref).ToHashSet(StringComparer.Ordinal);
         var report = new BranchSweepReport(
             project,
@@ -153,9 +183,7 @@ public sealed class BranchSweepService
             null,
             classification.AuthorityUnavailableReason ?? recheckReason);
 
-        _reports.Write(report);
-        Announce(report);
-        return report;
+        return Publish(report);
     }
 
     /// <summary>
@@ -204,11 +232,36 @@ public sealed class BranchSweepService
         BranchSweepExecuteRequest request,
         CancellationToken cancellationToken = default)
     {
+        var items = request?.Items ?? [];
+        if (items.Any(item => item is null || string.IsNullOrWhiteSpace(item.Ref)))
+            return new BranchSweepExecutionResult(project, false, 0, 0, [], "Every sweep selection item must name a ref.");
+
+        if (!_activeProjects.TryAdd(project, 0))
+            return new BranchSweepExecutionResult(project, false, 0, 0, [], SweepAlreadyRunning);
+
+        try
+        {
+            return ExecuteCore(project, items, cancellationToken);
+        }
+        finally
+        {
+            _activeProjects.TryRemove(project, out _);
+        }
+    }
+
+    private BranchSweepExecutionResult ExecuteCore(
+        string project, IReadOnlyList<BranchSweepExecutionItem> items, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
         var now = _time.GetUtcNow();
         var windows = ResolveWindows(project);
         var classification = Classify(project, now, windows, cancellationToken);
         if (classification.Error is not null)
-            return new BranchSweepExecutionResult(project, false, 0, 0, [], classification.Error);
+        {
+            var failed = Publish(BranchSweepReport.Failed(project, classification.RepositoryPath,
+                BranchSweepModes.Reclaim, now, windows, classification.Error));
+            return new BranchSweepExecutionResult(project, false, 0, 0, [], failed.Error);
+        }
 
         var eligible = classification.Refs
             .Where(item => item.Candidate.Eligible)
@@ -217,7 +270,7 @@ public sealed class BranchSweepService
         var confirmed = new List<ClassifiedRef>();
         var confirmedRefs = new HashSet<string>(StringComparer.Ordinal);
         var rejected = new List<BranchSweepDeletion>();
-        foreach (var item in request?.Items ?? [])
+        foreach (var item in items)
         {
             if (!eligible.TryGetValue(item.Ref, out var classified))
             {
@@ -238,16 +291,16 @@ public sealed class BranchSweepService
             if (confirmedRefs.Add(candidate.Ref)) confirmed.Add(classified);
         }
 
-        var actions = rejected
-            .Concat(DeleteRefs(project, classification.RepositoryPath!, confirmed,
-                classification.Scope!, now, windows, cancellationToken).Deletions)
-            .ToList();
+        var (deletions, recheckReason) = DeleteRefs(project, classification.RepositoryPath!, confirmed,
+            classification.Scope!, now, windows, cancellationToken);
+        var actions = rejected.Concat(deletions).ToList();
         var deleted = actions.Count(action => action.Deleted);
+        var report = Complete(project, BranchSweepModes.Reclaim, now, windows, classification, actions, recheckReason);
         _logger.LogInformation(
             "branch-sweep-executed project={Project} requested={Requested} deleted={Deleted} kept={Kept}",
-            project, request?.Items.Count ?? 0, deleted, actions.Count - deleted);
+            project, items.Count, deleted, actions.Count - deleted);
         return new BranchSweepExecutionResult(
-            project, true, deleted, actions.Count - deleted, actions, null);
+            project, true, deleted, actions.Count - deleted, actions, report.Error);
     }
 
     public string ResolveMode(string project)
@@ -291,7 +344,8 @@ public sealed class BranchSweepService
 
         var fetch = _git.Fetch(root, cancellationToken: cancellationToken);
         if (!string.IsNullOrWhiteSpace(fetch.Error))
-            return new Classification(root, [], $"Origin refresh failed; sweep skipped: {fetch.Error}");
+            return new Classification(root, [], $"Origin refresh failed; sweep skipped: " +
+                GitMaintenanceLocks.DescribePackedRefsFailure(root, fetch.Error, _time.GetUtcNow()));
 
         var main = ResolveProtectedRef(root, "main");
         var develop = ResolveProtectedRef(root, "develop");
@@ -412,14 +466,20 @@ public sealed class BranchSweepService
                 reference.FullName, $"refs/heads/{branch}", StringComparison.Ordinal));
     }
 
-    /// <summary>One Activity-feed line per run with the run totals.</summary>
-    private void Announce(BranchSweepReport report)
+    /// <summary>Stores the completed report and emits one Activity-feed line with its totals.</summary>
+    private BranchSweepReport Publish(BranchSweepReport report)
     {
+        var reportPath = _reports.Write(report);
+        if (reportPath is null && _reports.DirectoryFor(report.Project) is not null)
+        {
+            var error = $"Branch sweep report could not be written. {report.DeletedCount} refs were deleted.";
+            report = report with { Error = report.Error is null ? error : $"{report.Error} {error}" };
+        }
         _logger.LogInformation(
-            "branch-sweep-complete project={Project} mode={Mode} refs={Refs} eligible={Eligible} deleted={Deleted} failed={Failed} authorityUnavailableReason={AuthorityUnavailableReason}",
+            "branch-sweep-complete project={Project} mode={Mode} refs={Refs} eligible={Eligible} deleted={Deleted} failed={Failed} authorityUnavailableReason={AuthorityUnavailableReason} reportPersisted={ReportPersisted} error={Error}",
             report.Project, report.Mode, report.TotalRefs, report.EligibleCount,
-            report.DeletedCount, report.DeleteFailedCount, report.AuthorityUnavailableReason);
-        if (_bus is null) return;
+            report.DeletedCount, report.DeleteFailedCount, report.AuthorityUnavailableReason, reportPath is not null, report.Error);
+        if (_bus is null) return report;
         try
         {
             _ = _bus.EmitBranchSweepAsync(report);
@@ -428,5 +488,6 @@ public sealed class BranchSweepService
         {
             _logger.LogDebug(ex, "branch-sweep-activity-line-skipped project={Project}", report.Project);
         }
+        return report;
     }
 }

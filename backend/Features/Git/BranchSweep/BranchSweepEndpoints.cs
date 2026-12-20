@@ -55,9 +55,9 @@ public static class BranchSweepEndpoints
         // project mode for this run only; anything other than "reclaim"
         // normalizes to report-only, so a typo cannot start deleting.
         app.MapPost("/api/git/branch-sweep/run", (
-            string project, string? mode, BranchSweepService sweep, CancellationToken ct) =>
+            string project, string? mode, BranchSweepService sweep, IHostApplicationLifetime lifetime) =>
         {
-            var report = sweep.Run(project, mode, ct);
+            var report = sweep.Run(project, mode, lifetime.ApplicationStopping);
             return report.Error is null ? Results.Ok(report) : Results.BadRequest(new { error = report.Error });
         });
 
@@ -65,12 +65,12 @@ public static class BranchSweepEndpoints
         // re-verified against a fresh plan before each delete, and the refs go
         // out in batches of at most 100 per push.
         app.MapPost("/api/git/branch-sweep/execute", (
-            string project, BranchSweepExecuteRequest req, BranchSweepService sweep, CancellationToken ct) =>
+            string project, BranchSweepExecuteRequest req, BranchSweepService sweep, IHostApplicationLifetime lifetime) =>
         {
-            var result = sweep.Execute(project, req ?? new BranchSweepExecuteRequest([]), ct);
-            return result.IsRepo
-                ? Results.Ok(result)
-                : Results.BadRequest(new { error = result.Error ?? "Could not run the branch sweep." });
+            var result = sweep.Execute(project, req ?? new BranchSweepExecuteRequest([]), lifetime.ApplicationStopping);
+            if (!result.IsRepo)
+                return Results.BadRequest(new { error = result.Error ?? "Could not run the branch sweep." });
+            return result.Error is null ? Results.Ok(result) : Results.BadRequest(result);
         });
 
         app.MapGet("/api/git/branch-sweep/settings", (string project, BranchSweepService sweep) =>

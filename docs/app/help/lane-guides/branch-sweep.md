@@ -44,6 +44,8 @@ push and can be stopped between batches.
 
 ## Reports
 
-Every run writes `reports/branch-sweep/<project>/<timestamp>.json` and a short
-`.md` summary under the workspace root. Read one before switching a project to
-`reclaim`.
+Every run and confirmed execution writes `reports/branch-sweep/<project>/<timestamp>.json`
+and a short `.md` summary under the workspace root. Reports started within the
+same second have distinct filenames. Once started, a sweep continues if the
+client disconnects. The latest completed report is available when you reopen
+the Git View. Read one before switching a project to `reclaim`.

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using AgentStudio.Infrastructure.Persistence;
 
 namespace AgentStudio.Git;
 
@@ -10,10 +11,9 @@ namespace AgentStudio.Git;
 /// can share one repository, and the operator compares runs across repositories.
 ///
 /// <para>
-/// Writing is best-effort in the same sense as
-/// <see cref="BranchRetentionEvidenceWriter"/>: without a configured
-/// <c>TaskRepository</c> there is nowhere to write and the sweep still returns
-/// its report to the caller.
+/// Without a configured <c>TaskRepository</c> there is nowhere to write and
+/// the sweep still returns its report to the caller. A configured write
+/// failure is logged and returned to the calling service.
 /// </para>
 /// </summary>
 public sealed class BranchSweepReportStore
@@ -26,11 +26,14 @@ public sealed class BranchSweepReportStore
 
     private readonly IConfiguration _configuration;
     private readonly ILogger<BranchSweepReportStore> _logger;
+    private readonly IAtomicJsonFileWriter _writer;
 
-    public BranchSweepReportStore(IConfiguration configuration, ILogger<BranchSweepReportStore> logger)
+    public BranchSweepReportStore(IConfiguration configuration, ILogger<BranchSweepReportStore> logger,
+        IAtomicJsonFileWriter? writer = null)
     {
         _configuration = configuration;
         _logger = logger;
+        _writer = writer ?? new AtomicJsonFileWriter();
     }
 
     /// <summary>Report folder for a project, or null when the workspace root is not configured.</summary>
@@ -45,22 +48,27 @@ public sealed class BranchSweepReportStore
 
     /// <summary>
     /// Writes the JSON report and its markdown summary. Returns the JSON path,
-    /// or null when nothing was written.
+    /// or null when publication did not complete.
     /// </summary>
     public string? Write(BranchSweepReport report)
     {
         var directory = DirectoryFor(report.Project);
         if (directory is null) return null;
 
-        var stamp = BranchSweepReportBuilder.Stamp(report.StartedAtUtc);
-        var jsonPath = Path.Combine(directory, stamp + ".json");
+        var jsonPath = Path.Combine(directory, BranchSweepReportBuilder.Stamp(report.StartedAtUtc) + ".json");
         try
         {
-            Directory.CreateDirectory(directory);
-            File.WriteAllText(jsonPath, JsonSerializer.Serialize(report, JsonOptions));
-            File.WriteAllText(
-                Path.Combine(directory, stamp + ".md"),
-                BranchSweepReportBuilder.RenderMarkdown(report));
+            // Confirmed executions may finish within the same second. Give each
+            // report its own pair so a failed publication cannot overwrite a
+            // previous run's summary.
+            var basePath = Path.ChangeExtension(jsonPath, null);
+            for (var suffix = 1; File.Exists(jsonPath) || File.Exists(Path.ChangeExtension(jsonPath, ".md")); suffix++)
+                jsonPath = $"{basePath}-{suffix:D8}.json";
+
+            // Latest and History enumerate JSON. Publish the summary first,
+            // then atomically publish the record that makes the pair visible.
+            _writer.Write(Path.ChangeExtension(jsonPath, ".md"), BranchSweepReportBuilder.RenderMarkdown(report));
+            _writer.WriteJson(jsonPath, report, JsonOptions);
             return jsonPath;
         }
         catch (Exception ex)
@@ -77,7 +85,7 @@ public sealed class BranchSweepReportStore
         var directory = DirectoryFor(project);
         if (directory is null || !Directory.Exists(directory)) return null;
         var newest = Directory.EnumerateFiles(directory, "*.json")
-            .OrderByDescending(path => Path.GetFileName(path), StringComparer.Ordinal)
+            .OrderByDescending(path => Path.GetFileNameWithoutExtension(path), StringComparer.Ordinal)
             .FirstOrDefault();
         if (newest is null) return null;
         try

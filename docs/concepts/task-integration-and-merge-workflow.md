@@ -1140,10 +1140,36 @@ the sweep refreshes ownership and checks the expected tip.
 
 ### Reports
 
-Each run writes `reports/branch-sweep/<project>/<timestamp>.json` plus a short
+`POST /api/git/branch-sweep/run` and `POST /api/git/branch-sweep/execute` return
+their existing synchronous report and execution result respectively. Once either
+operation starts, a disconnected client or cancelled HTTP request does not stop
+it. Host shutdown can cancel the operation. The same per-project exclusion
+applies to automatic sweeps and both operator endpoints. A competing request
+returns HTTP 400 with an `error` message that the sweep is already running and
+leaves the running sweep's report alone. An execute selection with a missing or
+blank ref returns HTTP 400 before the origin refresh. An omitted or empty items
+list selects no refs, and an omitted tip SHA continues to use the current tip.
+`GET /api/git/branch-sweep/latest` reads
+the latest persisted report, including after a client disconnects. The read-only
+`plan` endpoint still follows request cancellation. An origin refresh blocked by
+`packed-refs.new` identifies the file and its observed age in the error.
+
+Each run or confirmed execution writes `reports/branch-sweep/<project>/<timestamp>.json` plus a short
 `<timestamp>.md` summary under the workspace root (`TaskRepository`). The JSON carries
 the windows used, including `windows.resultDays`, ref counts before and after,
 totals by class and decision, each candidate with its reason, and any deletions.
+Confirmed executions use `reclaim` in the report and include the per-ref outcomes
+of the submitted selection, even on a project configured for `report-only`.
+When reports share a UTC timestamp to the second, later reports append an
+eight-digit numeric suffix to both filenames. The `history` endpoint returns
+the resulting filename stems, newest first. The summary is published before
+the atomic JSON record, which makes the run visible to `latest` and `history`.
+With a configured workspace, a report publication failure returns HTTP 400
+with an `error` naming the failure and the number of refs already deleted.
+For `execute`, this response carries the execution result including the
+per-ref outcomes. The completion log also records `reportPersisted=false` and
+the error. Without a configured workspace, the synchronous result remains
+available and the completion log records that the report was not persisted.
 The `authorityUnavailableReason` field in the JSON report and in the response
 from `GET /api/git/branch-sweep/plan` identifies the first failed ownership check
 (card folder, pending review subject, archive index, card index or board change).

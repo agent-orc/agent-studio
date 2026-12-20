@@ -1,8 +1,11 @@
+using AgentStudio.Diagnostics;
+
 namespace AgentStudio.Git;
 
 internal sealed record GitMaintenanceLocks(IReadOnlyList<string> Reflogs, IReadOnlyList<string> Refs)
 {
     private static readonly TimeSpan StaleAge = TimeSpan.FromMinutes(30);
+    private const string PackedRefsTemporaryFile = "packed-refs.new";
 
     internal static GitMaintenanceLocks Read(string commonDirectory, DateTimeOffset now, ILogger logger, CancellationToken ct)
     {
@@ -18,6 +21,8 @@ internal sealed record GitMaintenanceLocks(IReadOnlyList<string> Reflogs, IReadO
                     InspectDirectory(worktree.FullName);
             var packedRefsLock = new FileInfo(Path.Combine(commonDirectory, "packed-refs.lock"));
             if (IsStaleLock(packedRefsLock, cutoff)) refs.Add(packedRefsLock.FullName);
+            var packedRefsTemporary = new FileInfo(Path.Combine(commonDirectory, PackedRefsTemporaryFile));
+            if (IsStaleLock(packedRefsTemporary, cutoff)) refs.Add(packedRefsTemporary.FullName);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -57,6 +62,12 @@ internal sealed record GitMaintenanceLocks(IReadOnlyList<string> Reflogs, IReadO
     }
 
     internal static void RemoveStaleReflogs(IReadOnlyList<string> paths, DateTimeOffset now, ILogger logger, CancellationToken ct)
+        => RemoveStaleFiles(paths, now, logger, ct, "reflog lock");
+
+    internal static void RemoveStalePackedRefsTemporaryFile(string commonDirectory, DateTimeOffset now, ILogger logger, CancellationToken ct)
+        => RemoveStaleFiles([Path.Combine(commonDirectory, PackedRefsTemporaryFile)], now, logger, ct, "packed-refs temporary file");
+
+    private static void RemoveStaleFiles(IReadOnlyList<string> paths, DateTimeOffset now, ILogger logger, CancellationToken ct, string kind)
     {
         var cutoff = (now - StaleAge).UtcDateTime;
         foreach (var path in paths)
@@ -68,13 +79,34 @@ internal sealed record GitMaintenanceLocks(IReadOnlyList<string> Reflogs, IReadO
                 // acquired a new one while the other directories were scanned.
                 if (!IsStaleLock(new FileInfo(path), cutoff)) continue;
                 File.Delete(path);
-                logger.LogInformation("git-maintenance removed stale reflog lock path={Path}", path);
+                logger.LogInformation("git-maintenance removed stale {Kind} path={Path}", kind, path);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                logger.LogWarning(ex, "git-maintenance could not remove stale reflog lock path={Path}", path);
+                logger.LogWarning(ex, "git-maintenance could not remove stale {Kind} path={Path}", kind, path);
             }
         }
+    }
+
+    internal static string DescribePackedRefsFailure(string repositoryPath, string error, DateTimeOffset now)
+    {
+        if (!error.Contains(PackedRefsTemporaryFile, StringComparison.OrdinalIgnoreCase)
+            || !error.Contains("File exists", StringComparison.OrdinalIgnoreCase))
+            return error;
+
+        var commonDirectory = GitRefFiles.CommonDirectory(repositoryPath);
+        if (commonDirectory is null) return error;
+        try
+        {
+            var file = new FileInfo(Path.Combine(commonDirectory, PackedRefsTemporaryFile));
+            if (file.Exists)
+                return $"{file.FullName} blocks the origin refresh (age {GitStaleLockPolicy.FormatAge(now.UtcDateTime - file.LastWriteTimeUtc)}). {error}";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            SilentCatch.Note(ex, "git-maintenance could not read packed-refs temporary file age");
+        }
+        return error;
     }
 
     private static bool IsRealDirectory(DirectoryInfo directory)
