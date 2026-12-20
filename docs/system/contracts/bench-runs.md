@@ -310,12 +310,15 @@ are persisted for restart recovery. Checks describe the most recent attempt,
 with Stage check results appended to the version gate results. Screenshots
 describe the most recent version gate. When the release check host is
 unreachable, required tools are missing,
-or the Docker service is unreachable, the phase stays in `checking`. Its
+or the Docker service is unreachable, the phase stays in `checking` for the
+version gate or `promoting` for the Stage checks. Its
 `check-host` finding records the fixed failure reason. The persisted
 `checkHostFailures` and `checkRetryAt` fields schedule retries after 15, 30,
 60, 120, 240, 480 and then 900 seconds, with a 15-minute cap. These retries
-do not create team follow-up cards or increment rounds. A completed gate
-resets both retry fields. Older records default to zero failures and no
+do not create team follow-up cards or increment rounds. During Stage retries,
+the version gate results and screenshots remain visible alongside the finding.
+Completing the version gate or Stage checks removes the finding and resets both
+retry fields. Older records default to zero failures and no
 retry deadline. Earlier screenshots remain at their round-specific relative
 paths. Tokens fold canonical deduplicated ledger receipts by member and the
 phase's elapsed window. `cache` sums cache read and cache creation tokens,
