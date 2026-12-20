@@ -81,7 +81,7 @@ public sealed class RunTargetClient(HttpClient http, string hostId) : IRunTarget
     {
         using var response = await http.PostAsJsonAsync(
             $"api/deploy/jobs/{Uri.EscapeDataString(report.Project)}/{Uri.EscapeDataString(report.JobId)}/report",
-            new { report.LeaseToken, report.Healthy, report.Evidence }, ct);
+            new { report.LeaseToken, report.Healthy, report.Evidence, report.DeployedHostnames }, ct);
         if (response.StatusCode == System.Net.HttpStatusCode.Conflict) return false;
         response.EnsureSuccessStatusCode();
         return true;

@@ -119,6 +119,8 @@ public sealed record Deployment(
     /// <summary>Display name of the responsible team member when the run was created.</summary>
     public string? ResponsibleMemberName { get; init; }
     public string? DeployClass { get; init; }
+    public IReadOnlyList<string> DeployedHostnames { get; init; } = [];
+    public IReadOnlyList<ReleaseCheckResult> ReleaseChecks { get; init; } = [];
     public bool AutomaticApproval { get; init; }
     public DateTime? ApprovedAtUtc { get; init; }
     public DeployApprovalDetails? ApprovalRequest { get; init; }

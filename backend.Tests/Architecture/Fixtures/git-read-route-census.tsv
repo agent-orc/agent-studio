@@ -56,6 +56,8 @@
 /api/auth/users	free	-	-	-
 /api/auth/users/{id}/sessions	free	-	-	-
 /api/auto-review/status	free	-	-	-
+/api/bench/runs/	free	-	-	-
+/api/bench/runs/{id:guid}	free	-	-	-
 /api/bus/{project}/messages	free	-	-	-
 /api/bus/{project}/messages/{id}	free	-	-	-
 /api/bus/{project}/recent	free	-	-	-
@@ -384,6 +386,7 @@
 /api/projects/{projectName}/testing	free	-	-	-
 /api/projects/{projectName}/throughput	free	-	-	-
 /api/projects/{projectName}/token-usage/analysis/cards/{jobId}	free	-	-	-
+/api/projects/{projectName}/token-usage/by-phase	free	-	-	-
 /api/projects/{projectName}/token-usage/expensive	free	-	-	-
 /api/projects/{projectName}/token-usage/heatmap	free	-	-	-
 /api/projects/{projectName}/token-usage/integration-conflict-rounds	free	-	-	-
@@ -570,6 +573,7 @@
 /api/token-pricing/route-models	free	-	-	-
 /api/token-pricing/unpriced-models	free	-	-	-
 /api/update-service/token	free	-	-	-
+/api/usage-reader-tokens/	free	-	-	-
 /api/usage/cockpit	free	-	-	-
 /api/v1/gates/subjects/{subjectId}	free	-	-	-
 /api/v1/management/backups	free	-	-	-
@@ -666,6 +670,8 @@
 /api/workspaces/{workspaceId}/quota	free	-	-	-
 /api/workspaces/{workspaceId}/quota/admission	free	-	-	-
 /api/workspaces/{workspaceId}/quota/audit	free	-	-	-
+/api/workspaces/{workspaceId}/skills/	free	-	-	-
+/api/workspaces/{workspaceId}/skills/{skillNamespace}/{skillName}	free	-	-	-
 /git/{workspace}/{project}.git/info/refs	free	-	-	-
 /healthz	free	-	-	-
 /healthz/container	free	-	-	-

@@ -100,3 +100,74 @@ Studio records finished deploy runs and assigns their responsible member or
 reporting principal. A later snapshot with the same ID updates that record.
 The history page also returns missingRecordVersion when the running Studio
 version has no closed record after 30 minutes.
+
+## Run external release checks
+
+For an edge-hosted project deploy, the run-target host reports the hostnames it
+successfully routed as part of its fenced job receipt. Studio verifies them
+against the domains offered to that lease, then copies `deployedHostnames` to
+the finished deploy run. The project still needs its operator-owned domain
+suffix (for example `omgai.dev`) configured through the run-target domain API.
+Each benchmark version uses `<run>-v<n>.omgai.dev`, and Stage uses
+`<run>.omgai.dev`, through the proxied Cloudflare wildcard `*.omgai.dev`.
+
+POST `/api/projects/{projectName}/deploy/deployments/{deploymentId}/release-checks/{kind}`
+with a human session or project-scoped API token that has project run operation
+permission. The request names one exact lowercase DNS
+hostname from that successful deploy run. The server refuses other hostnames
+(403), including the configured Studio hostname. It refuses a run whose hostname
+is no longer assigned to the deployed version (409). A run written before the
+hostname receipt exists has no authorized targets. The caller must wait for the
+new host and Studio versions to record a successful deploy.
+
+- `load-test` accepts `{"hostname":"pilot-v1.omgai.dev"}` with optional integer
+  `virtualUsers`, `requestsPerSecond` and `durationSeconds`. Omitting them uses
+  25, 50 and 180 respectively. Each can be reduced to a positive integer;
+  values above those maxima, zero and negative values return 400 before any
+  work starts. A k6 constant-arrival-rate scenario sends one HTTPS GET to `/`
+  per iteration with redirects disabled and no graceful-stop extension. It
+  passes when measured p95 is strictly below 800 ms and HTTP error rate is
+  strictly below 1%. Dropped iterations and completed requests are recorded.
+- `security-scan` accepts `{"hostname":"pilot-v1.omgai.dev"}`. ZAP baseline
+  crawls with form processing disabled and runs passive rules. High-severity
+  findings fail the check. The sibling browser probe uses a controlled page
+  at the deployed hostname to try setting `Domain=omgai.dev` cookies with both
+  Studio `__Host-` names and to submit a cross-origin POST to Studio's logout
+  mutation route. The dedicated probe session must remain valid, the cookies
+  must be rejected, and Studio must refuse the POST with its Origin policy.
+  A missing or unsuccessful probe fails the check. The isolated session is
+  logged out after the attempt.
+
+Studio runs the tools in containers over the configured primary gate host SSH
+connection (`RemoteGate:SshHost` and the existing remote gate settings). The
+images are pinned by digest in `GateReleaseCheckRunner`. Configure
+`ReleaseChecks:BaseDomain` as `omgai.dev` and `ReleaseChecks:StudioHostname` as
+`robert.omgai.dev` (these are the defaults). On the gate host, provision a
+read-only credential file at `ReleaseChecks:ProbeCredentialsFile` (default
+`/etc/agentstudio/release-check-probe.json`) with `username`, `password` and
+`totpSecret` (base32) for a dedicated low-privilege Studio user with TOTP
+enrolled. The SSH user and the probe container must be able to read it. The
+probe installs the exact Playwright package version matching its pinned browser
+image inside the container. No credentials are sent to the deployed app or
+stored on the run. The gate host needs Docker, SSH, `flock`, `timeout` and
+registry access. Checks are serialized, and the gate host bounds the tool
+process and removes its container and temporary files on exit.
+
+The POST waits for the check and returns the persisted `ReleaseCheckResult`
+with `kind`, `hostname`, `outcome` (`passed` or `failed`), timestamps and the
+image reference. `load` contains the effective limits, `p95Milliseconds`,
+`errorRate` (fraction), request count and dropped iterations. `security`
+contains the findings (name and severity), counts `high`, `medium`, `low` and
+`informational`, and the `siblingProbe` results `cookiesRejected`,
+`mutationRejected` and `sessionPreserved`. A tool failure returns a failed
+result with an error and any completed evidence. Use the outcome field for a
+gate verdict. If deployment ownership changes during the check, its result
+fails. A concurrent check returns 409. The tool continues if an HTTP proxy
+closes the connection before completion. Read the deploy run to obtain the
+result in that case, or use a direct Studio API connection for the POST. A
+completed check replaces the
+previous result for the same kind and hostname on that run. GET
+`/api/projects/{projectName}/deploy/deployments/{deploymentId}` and the Deploy
+run drawer show the saved evidence. Existing deployments without checks remain
+readable. These checks are callable independently; benchmark gate sequencing
+will call them in a subsequent card.

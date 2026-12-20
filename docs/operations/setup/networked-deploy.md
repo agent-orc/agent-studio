@@ -829,7 +829,9 @@ New card preview addresses have one DNS label per project/card pair. Benchmark
 deployments use `<run>-v<n>` as their hostname label and `<run>` for the stage
 hostname. These names are covered by `*.omgai.dev` in the benchmark installation.
 Arrange DNS and edge forwarding for
-that wildcard to the run-target Caddy listener. Set `RUN_TARGET_PREVIEW_EDGE`
+that wildcard to the run-target Caddy listener. For a host shared with Studio,
+follow the [co-located run-target setup](run-target-host.md) instead of installing
+the wildcard certificate in the run-target edge. Set `RUN_TARGET_PREVIEW_EDGE`
 to `cloudflare` (the default) for Cloudflare-proxied names, or `acme` for
 public DNS with Caddy-managed certificates. In Cloudflare Full (strict) mode,
 set `RUN_TARGET_CLOUDFLARE_CERT_DIR` to the absolute directory holding

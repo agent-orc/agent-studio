@@ -172,6 +172,102 @@ public sealed class UsageCockpitEndpointTests : IDisposable
     }
 
     [Fact]
+    public async Task Usage_reader_is_project_scoped_read_only_and_revocable()
+    {
+        Directory.CreateDirectory(_root);
+        using var factory = BuildFactory(networked: true);
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://studio.test"), HandleCookies = false
+        });
+        var registry = factory.Services.GetRequiredService<ProjectRegistry>();
+        var path = Directory.CreateDirectory(Path.Combine(_root, "reader-project")).FullName;
+        var project = registry.EnsureProjectForStorage(path, "Reader project", DefaultWorkspace.Id);
+        var other = registry.EnsureProjectForStorage(
+            Directory.CreateDirectory(Path.Combine(_root, "other-project")).FullName, "Other project", DefaultWorkspace.Id);
+        var security = factory.Services.GetRequiredService<AccessSecurityStore>();
+        var owner = security.Bootstrap(new BootstrapRequest("reader.owner", "correct horse battery staple!", null));
+        using var issue = new HttpRequestMessage(HttpMethod.Post, "/api/usage-reader-tokens")
+        {
+            Content = JsonContent.Create(new { project = project.Id, name = "app" })
+        };
+        issue.Headers.Add("Cookie", $"{AccessSecurityStore.SessionCookieName}={owner.SessionToken}");
+        issue.Headers.Add("X-CSRF-Token", owner.CsrfToken);
+        issue.Headers.Add("Origin", "https://studio.test");
+        issue.Headers.Add("Sec-Fetch-Site", "same-origin");
+        using var issued = await client.SendAsync(issue);
+        Assert.Equal(HttpStatusCode.OK, issued.StatusCode);
+        var created = (await issued.Content.ReadFromJsonAsync<CreatedUsageReaderTokenResponse>())!;
+        var (token, secret) = (created.Token, created.Secret);
+        var folder = Directory.CreateDirectory(Path.Combine(path, TaskStates.Backlog, "usage-card")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(folder, "task.json"), JsonSerializer.Serialize(new
+        {
+            id = "usage-card", title = "Build", tags = new[] { "phase-build" }
+        }));
+        factory.Services.GetRequiredService<TaskIndexCache>().Invalidate();
+        var bridge = new AgentMessageBusBridge(factory.Services.GetRequiredService<AgentMessageBusStore>(),
+            factory.Services.GetRequiredService<IConfiguration>(), NullLogger<AgentMessageBusBridge>.Instance);
+        await bridge.EmitTokenUsageAsync(project.DisplayName, "usage-card", "team-member:developer", "coding",
+            new OrchestratorTokenUsage { Model = "gpt-5.6-sol", InputIncludesCached = false, InputTokens = 100, OutputTokens = 20,
+                CacheReadTokens = 30, CacheCreationTokens = 10 });
+        await bridge.EmitTokenUsageAsync(project.DisplayName, "old-card", "team-member:developer", "coding",
+            new OrchestratorTokenUsage { Model = "gpt-5.6-sol", InputTokens = 999 },
+            createdAt: project.CreatedAt.AddDays(-1));
+        var url = $"/api/projects/{project.Id}/token-usage/by-phase";
+
+        async Task<HttpResponseMessage> Send(HttpMethod method, string target, string? bearer)
+        {
+            using var request = new HttpRequestMessage(method, target);
+            if (bearer is not null) request.Headers.Authorization = new("Bearer", bearer);
+            else request.Headers.Add("Cookie", $"{AccessSecurityStore.SessionCookieName}={owner.SessionToken}");
+            return await client.SendAsync(request);
+        }
+
+        using var own = await Send(HttpMethod.Get, url, secret);
+        Assert.Equal(HttpStatusCode.OK, own.StatusCode);
+        var row = Assert.Single((await own.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("rows").EnumerateArray());
+        Assert.Equal("phase-build", row.GetProperty("phaseTag").GetString());
+        Assert.Equal("team-member:developer", row.GetProperty("teamMember").GetString());
+        Assert.Equal(100, row.GetProperty("inputTokens").GetInt64());
+        Assert.Equal(20, row.GetProperty("outputTokens").GetInt64());
+        Assert.Equal(30, row.GetProperty("cacheReadTokens").GetInt64());
+        Assert.Equal(10, row.GetProperty("cacheWriteTokens").GetInt64());
+        Assert.True(row.GetProperty("costUsd").GetDecimal() > 0);
+        Assert.Equal(0, row.GetProperty("unpricedCalls").GetInt32());
+        using var byName = await Send(HttpMethod.Get, "/api/projects/Reader%20project/token-usage/by-phase", secret);
+        Assert.Equal(HttpStatusCode.OK, byName.StatusCode);
+        using var foreign = await Send(HttpMethod.Get, $"/api/projects/{other.Id}/token-usage/by-phase", secret);
+        Assert.Equal(HttpStatusCode.Forbidden, foreign.StatusCode);
+        foreach (var route in new[] { "/api/auth/status", "/api/usage-reader-tokens", "/healthz",
+                     $"/api/projects/{project.Id}/token-usage/summary", "/api/v1/tasks", "/" })
+        {
+            using var denied = await Send(HttpMethod.Get, route, secret);
+            Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        }
+        foreach (var method in new[] { HttpMethod.Post, HttpMethod.Put, HttpMethod.Delete, HttpMethod.Patch, HttpMethod.Head })
+        {
+            using var denied = await Send(method, url, secret);
+            Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        }
+        using var session = await Send(HttpMethod.Get, url, null);
+        Assert.Equal(HttpStatusCode.OK, session.StatusCode);
+        registry.Rename(other.Id, "Former project");
+        registry.Rename(other.Id, "Other renamed");
+        registry.Rename(project.Id, "Former project");
+        using var ambiguous = await Send(HttpMethod.Get, url, secret);
+        Assert.Equal(HttpStatusCode.Forbidden, ambiguous.StatusCode);
+        using var revoke = new HttpRequestMessage(HttpMethod.Delete, $"/api/usage-reader-tokens/{token.Id}");
+        revoke.Headers.Add("Cookie", $"{AccessSecurityStore.SessionCookieName}={owner.SessionToken}");
+        revoke.Headers.Add("X-CSRF-Token", owner.CsrfToken);
+        revoke.Headers.Add("Origin", "https://studio.test");
+        revoke.Headers.Add("Sec-Fetch-Site", "same-origin");
+        using var revokedResponse = await client.SendAsync(revoke);
+        Assert.Equal(HttpStatusCode.NoContent, revokedResponse.StatusCode);
+        using var revoked = await Send(HttpMethod.Get, url, secret);
+        Assert.Equal(HttpStatusCode.Unauthorized, revoked.StatusCode);
+    }
+
+    [Fact]
     public async Task Unchanged_projects_skip_merging_until_the_week_rolls_over()
     {
         var clock = new FixtureClock(new DateTime(2026, 12, 13, 23, 59, 0, DateTimeKind.Utc));

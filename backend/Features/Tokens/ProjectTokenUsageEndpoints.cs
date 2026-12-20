@@ -18,12 +18,42 @@ namespace AgentStudio.Tokens;
 ///
 /// Visibility, not enforcement (Critical Boundaries): these endpoints read a
 /// deduplicated union of historical bus telemetry and durable task token
-/// receipts; no token totals influence scheduling or job state.
+/// receipts. Benchmark runs use the same summary to apply their explicit run limit.
 /// </summary>
 public static class ProjectTokenUsageEndpoints
 {
     public static void MapProjectTokenUsageEndpoints(this WebApplication app)
     {
+        app.MapUsageReaderEndpoints();
+        app.MapGet("/api/projects/{projectName}/token-usage/by-phase", (
+            string projectName, HttpContext context, TaskScannerService scanner, ProjectTokenLedger ledger,
+            AgentStudio.Registry.ProjectRegistry projects, ITokenPricing pricing) =>
+        {
+            var project = context.Items[typeof(AgentStudio.Security.UsageReaderToken)] is AgentStudio.Security.UsageReaderToken token
+                ? projects.FindById(token.Project) : projects.FindByIdOrDisplayName(projectName);
+            if (project is null || project.Archived) return Results.NotFound(new { error = "unknown-project" });
+            var entry = scanner.GetWatchPaths().FirstOrDefault(item =>
+                WatchPathComparison.PathsEqual(item.Path, project.StorageLocation));
+            if (entry is null) return Results.NotFound(new { error = "unknown-project" });
+            // Historical bus folders use display names, including names used before a rename.
+            // A shared or path-shaped name cannot establish an isolated ledger.
+            if (!string.Equals(entry.Name, project.DisplayName, StringComparison.Ordinal)
+                || entry.Name is "." or ".."
+                || entry.Name.Contains('/') || entry.Name.Contains('\\')
+                || Path.IsPathRooted(entry.Name)
+                || string.Equals(entry.Name, AgentStudio.Bus.AgentMessageBusPaths.WorkspaceScope, StringComparison.OrdinalIgnoreCase)
+                || projects.List().Any(other => other.Id != project.Id
+                    && (string.Equals(other.DisplayName, entry.Name, StringComparison.OrdinalIgnoreCase)
+                        || other.SecretDisplayNames.Contains(entry.Name, StringComparer.OrdinalIgnoreCase))))
+                return Results.Json(new { error = "usage-project-ambiguous" }, statusCode: 403);
+            var snapshot = ledger.LoadSnapshot(entry.Name, entry.Path);
+            // A permanently deleted project can leave historical bus data under a reused name.
+            var entries = snapshot.Entries.Where(call => call.Ts.ToUniversalTime() >= project.CreatedAt.ToUniversalTime()).ToArray();
+            return Results.Ok(new { project = entry.Name, rows = ProjectUsageByPhase.Fold(pricing.Price(entries),
+                scanner.ScanAutomationJobsWithArchive(entry.Path).GroupBy(job => job.Id)
+                    .ToDictionary(group => group.Key, group => group.First())), freshness = snapshot.Freshness, disclaimer = TokenCostDisclaimer.Text });
+        }).WithMetadata(new UsageReaderRoute());
+
         app.MapGet("/api/projects/{projectName}/token-usage/integration-conflict-rounds", (
             string projectName, DateOnly? day, TaskScannerService scanner, TimelineLog timeline, TimeProvider clock) =>
         {

@@ -720,6 +720,30 @@ public sealed class DeployService
         }
     }
 
+    internal bool IsCurrentReleaseCheckTarget(string project, string deploymentId, string hostname)
+    {
+        lock (_gate)
+        {
+            var run = _store.ReadDeployments(project).FirstOrDefault(item => item.Id == deploymentId);
+            return run?.JobId is { } jobId && _environments.IsCurrentDeployedHostname(project, jobId, hostname);
+        }
+    }
+
+    internal void RecordReleaseCheck(string project, string deploymentId, ReleaseCheckResult result)
+    {
+        lock (_gate)
+        {
+            var runs = _store.ReadDeployments(project).ToArray();
+            var index = Array.FindIndex(runs, run => run.Id == deploymentId);
+            if (index < 0 || !runs[index].DeployedHostnames.Contains(result.Hostname, StringComparer.Ordinal))
+                throw new InvalidOperationException("The deployment receipt no longer exists.");
+            var run = runs[index];
+            runs[index] = run with { ReleaseChecks = run.ReleaseChecks
+                .Where(check => check.Kind != result.Kind || check.Hostname != result.Hostname).Append(result).ToArray() };
+            _store.SaveDeployments(project, runs);
+        }
+    }
+
     public DeploymentLogResponse? Log(string project, string deploymentId, string? step)
     {
         lock (_gate)
@@ -2326,5 +2350,6 @@ public sealed class DeployService
             Tenant = run.Tenant, ResponsibleMemberId = run.ResponsibleMemberId, ResponsibleMemberName = run.ResponsibleMemberName,
             DeployClass = run.DeployClass, ApprovedAtUtc = run.ApprovedAtUtc,
             AutomaticApproval = run.AutomaticApproval, ApprovalRequest = run.ApprovalRequest,
+            DeployedHostnames = run.DeployedHostnames, ReleaseChecks = run.ReleaseChecks,
         };
 }

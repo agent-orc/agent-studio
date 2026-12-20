@@ -81,6 +81,8 @@ public sealed record DeployJob(string Id, string Project, string EnvironmentId, 
     string? EnvironmentKind = null)
 {
     public DeployJobAdmission? Admission { get; init; }
+    public IReadOnlyList<string> OfferedHostnames { get; init; } = [];
+    public IReadOnlyList<string> DeployedHostnames { get; init; } = [];
     public string? RunbookName { get; init; }
     public string? RunbookRunId { get; init; }
     public string? RunbookDefinitionCommit { get; init; }
@@ -199,7 +201,7 @@ public sealed record ProjectEnvironmentsResponse(string Project, IReadOnlyList<P
 
 public sealed record DeployReportRequest(string LeaseToken, bool Healthy, string? Evidence,
     IReadOnlyList<DeployStepResult>? Steps = null, string? ScreenshotBase64 = null,
-    IReadOnlyList<RunbookStepResult>? RunbookResults = null);
+    IReadOnlyList<RunbookStepResult>? RunbookResults = null, IReadOnlyList<string>? DeployedHostnames = null);
 public sealed record DeployStepLogRequest(string LeaseToken, string Step, string Message);
 public sealed record DeployLeaseRequest(string LeaseToken);
 public sealed record DeployClaimRequest(string HostId, string? JobId = null,
@@ -1661,6 +1663,9 @@ public sealed partial class ProjectEnvironmentService
                 return false;
             var success = report.Healthy && validResults && (job.RunbookName is null
                 || results.Length == scriptCount && results.All(item => item.Success));
+            var deployedHostnames = report.DeployedHostnames ?? [];
+            if (deployedHostnames.Any(domain => !job.OfferedHostnames.Contains(domain, StringComparer.Ordinal)))
+                return false;
             string? screenshotUrl = null;
             if (success && job.Kind == "preview")
             {
@@ -1684,6 +1689,7 @@ public sealed partial class ProjectEnvironmentService
             {
                 Status = success ? "healthy" : "failed", LeaseToken = null, FinishedAt = now, Evidence = evidence,
                 ReservedSlot = false, StepResults = reportedSteps, ScreenshotUrl = screenshotUrl, RunbookResults = results,
+                DeployedHostnames = success && job.Destination == RunTargetVocabulary.EdgeDestination ? deployedHostnames.Distinct(StringComparer.Ordinal).ToArray() : [],
             };
             if (job.RunbookName is not null)
             {

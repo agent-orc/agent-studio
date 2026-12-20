@@ -8,6 +8,25 @@ namespace AgentRunner.Tests;
 
 public sealed class RunnerServiceUnitTests
 {
+    [Fact]
+    public void RunTargetUnit_UsesIndependentIdentityAndPersistentRuntimeDirectory()
+    {
+        var root = RepoRoot();
+        var unit = File.ReadAllLines(Path.Combine(root, "deploy/agent-host/systemd/agent-run-target.service"));
+        var service = unit.SkipWhile(line => line != "[Service]").Skip(1)
+            .TakeWhile(line => !line.StartsWith('[')).Where(line => line.Contains('='))
+            .GroupBy(line => line.Split('=', 2)[0])
+            .ToDictionary(group => group.Key, group => group.Select(line => line.Split('=', 2)[1]).ToArray());
+        Assert.Equal(["agent-run"], service["User"]);
+        Assert.Equal(["docker"], service["SupplementaryGroups"]);
+        Assert.Contains("RUNNER_ROLE=run-target", service["Environment"]);
+        Assert.Equal(["agent-host"], service["RuntimeDirectory"]);
+        Assert.Equal(["yes"], service["RuntimeDirectoryPreserve"]);
+        Assert.Equal(["strict"], service["ProtectSystem"]);
+        Assert.Equal(["true"], service["ProtectHome"]);
+        Assert.Contains("/etc/agent-run-target/enrollment/installation.env", service["EnvironmentFile"]);
+    }
+
     [Theory]
     [InlineData("deploy/systemd/agent-host.service")]
     [InlineData("scripts/remote-runner-onboard.sh")]

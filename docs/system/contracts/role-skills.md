@@ -103,3 +103,31 @@ preface in the optional `RunSpec.SkillSelection` and `RunSpec.SkillPlatformRules
 fields. Workers read these alongside mode framing. An absent selection keeps
 the existing prompt and delivery behavior for an older claim. The worker must
 support both fields to perform a delivery extension.
+
+## Skill library
+
+The Skill library (AGT-5076) shows the skill packages this installation
+delivers and the cards that used them. It opens from the Team page next to the
+Team catalog. Both routes are read-only, declare `workspace.read` and answer
+404 with `unknown-workspace` for a workspace that does not exist.
+
+`GET /api/workspaces/{workspaceId}/skills` returns one row per installed
+package: `package`, `id`, `kind`, `version`, `ownerRoleId`, `roles`, `paths`,
+`modes` and `error`. `paths` lists the distinct globs of all `triggers.anyOf`
+selectors; a path matching any of them triggers the skill. Rows come from the
+package sidecar through the same validator that run selection uses. A missing
+or invalid sidecar answers a row with only `package` and the validator message
+in `error`; its other fields are null or empty. Valid rows come first, ordered
+by `id`, then error rows by `package`.
+
+`GET /api/workspaces/{workspaceId}/skills/{namespace}/{name}` returns `skill`,
+the row of the skill id `<namespace>/<name>`, and `usage`. An id that no
+installed package declares answers 404 with `unknown-skill`. `usage` holds one
+entry per card whose coding or review runs recorded the skill in their
+[version set](decision-record-versions.md), newest use first: `projectId`,
+`projectName`, `cardKey`, `title`, `state`, `lastUsedUtc`, `runs` and
+`versions`, the recorded semantic versions. Only projects of the workspace that
+the caller may read count. A card that no longer exists keeps its job id as
+`cardKey` with null `title` and `state`. Team member, engine and brief check
+runs have no card and do not appear. The detail reads the newest 2,000 runs
+that recorded the skill. An empty `usage` shows as "Not used yet".
