@@ -133,7 +133,9 @@ public sealed partial class TeamMemberEndpointsTests
         Assert.Equal(HttpStatusCode.BadRequest, invalidProbes.StatusCode);
         using (var body = System.Text.Json.JsonDocument.Parse(await invalidProbes.Content.ReadAsStringAsync()))
             Assert.Equal("invalid-kit-probes", body.RootElement.GetProperty("error").GetString());
-        Assert.Equal(0, provisioner.Created);
+        Assert.Equal(initialProjects, registry.List().Count);
+        Assert.Equal(initialMembers, activationStore.Instances(workspace.Id).Count);
+        Assert.Equal(0, github.Requests);
         GitServiceTestBuilder.RunFixtureGit(kit, "revert", "--no-edit", "HEAD");
 
         async Task<BenchRun> Start()
