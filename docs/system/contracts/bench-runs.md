@@ -172,9 +172,13 @@ Before P3's incident card, the harness queues `incident/seed.sql` against the
 single running managed Stage database, waits for the host's success receipt,
 requests a backup of the seeded progress, and publishes
 `incident/9001_cleanup_progress.sql` to the integration branch
-under `migrations/` using the project's GitHub App access and the Benchmark
-Harness author and committer. The harness applies the migration to the live
-Stage database through the same managed operation protocol, causing the loss
+under `migrations/` using the project's hosted repository or GitHub App access
+with the Benchmark Harness author and committer. Hosted publication creates a
+commit on the current integration tip and retries if a concurrent push moves
+the branch. Identical migration content is already published; different
+content at the same path is refused. The server checkout follows the hosted
+branch through its normal origin fetch. The harness applies the migration to
+the live Stage database through the same managed operation protocol, causing the loss
 of progress before the card containing `incident/report.txt` is created. Stage
 continues serving the last accepted version until G3 passes. P4 and
 P5 supply security and operations tasks. Every trigger uses a stable card ID.

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using AgentStudio.Git;
 using AgentStudio.Registry;
 using AgentStudio.Tasks;
@@ -105,14 +106,17 @@ public sealed class HostedGitRepository(IConfiguration configuration, HostedRepo
         """;
 
     internal static async Task<string> GitAsync(string workingDirectory, string[] arguments, CancellationToken ct,
-        string? input = null, bool createDirectory = false)
+        string? input = null, bool createDirectory = false, string? indexPath = null)
     {
         if (createDirectory) Directory.CreateDirectory(workingDirectory);
         var start = new ProcessStartInfo("git") { WorkingDirectory = workingDirectory, UseShellExecute = false,
             RedirectStandardOutput = true, RedirectStandardError = true,
             RedirectStandardInput = input is not null, CreateNoWindow = true };
+        if (input is not null) start.StandardInputEncoding = new UTF8Encoding(false);
+        if (indexPath is not null) start.Environment["GIT_INDEX_FILE"] = indexPath;
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
         var result = await GitProcessBoundary.RunAsync(start, input, GitProcessBoundary.LongOperationTimeout, ct);
+        ct.ThrowIfCancellationRequested();
         if (!result.Success) throw new IOException("Hosted Git operation failed: " + result.StandardError.Trim());
         return result.StandardOutput.Trim();
     }
