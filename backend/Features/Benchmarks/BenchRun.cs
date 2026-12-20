@@ -3,7 +3,7 @@ using AgentStudio.TeamMembers;
 namespace AgentStudio.Benchmarks;
 
 public sealed record BenchKit(string Repository, string Ref, string Version, string Checksum);
-public sealed record BenchMemberSettings(string Cli, string Model, string Level, IReadOnlyList<RoleSkillDeclaration> Skills);
+public sealed record BenchMemberSettings(string Cli, string Model, string Level, IReadOnlyList<RoleSkillDeclaration> Skills, string? Role = null, string? InstanceId = null);
 public sealed record BenchVariant(string Id, string TeamTemplateId, IReadOnlyDictionary<string, BenchMemberSettings> Members,
     int TeamTemplateVersion = 1);
 public sealed record CreateBenchRunRequest(BenchKit Kit, string TemplateRepository, BenchVariant Variant,
@@ -12,9 +12,15 @@ public sealed record CreateBenchRunRequest(BenchKit Kit, string TemplateReposito
 public sealed record BenchRun(Guid Id, BenchKit Kit, string KitCommit, string TemplateRepository, BenchVariant Variant,
     long BudgetTokens, double TimeLimitHours, string ProjectName, string State, DateTimeOffset CreatedAt,
     DateTimeOffset? StartedAt = null, DateTimeOffset? EndedAt = null, string? ProjectId = null, string? Failure = null,
-    string? RequestedBy = null, string? PendingLimit = null, DateTimeOffset? LimitReachedAt = null)
+    string? RequestedBy = null, string? PendingLimit = null, DateTimeOffset? LimitReachedAt = null,
+    IReadOnlyList<BenchPhase>? Phases = null, IReadOnlyList<BenchIntervention>? Interventions = null,
+    string? BaseDomain = null, long PhaseRevision = 0)
 {
+    public Guid RunId => Id;
+    public BenchBudget Budget => new(BudgetTokens, TimeLimitHours);
+    public DateTimeOffset? FinishedAt => EndedAt;
     public string? Brief { get; init; }
+    public string? InitialPlanner { get; init; }
 }
 
 internal static class BenchRunStates

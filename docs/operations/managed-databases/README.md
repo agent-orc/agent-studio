@@ -325,3 +325,15 @@ repeats its result while Studio still sends the operation. Studio sanitizes
 the report: backup ids of the host's own shape, closed kind and state
 vocabularies, no time in the future, bounded counts and a masked one-line
 message of at most 300 characters.
+
+The benchmark harness additionally queues `kind: "benchmark-seed"` or
+`kind: "benchmark-incident"` with `benchmarkSql` and a stable run operation UUID. Only the internal harness
+can request these operations for its verified kit and the single running managed
+Stage database. The harness takes a regular backup between seed and incident
+operations. The database operation API accepts backup, verify and restore.
+The updated run-target host applies the SQL and an operation marker in the
+same PostgreSQL transaction, reports the ordinary operation result, and
+replays the saved result after restart. Deploy the updated run target host
+before running benchmark phases. The SQL operation details stay in the internal
+operation record. The database operation view exposes the backup and
+regular user operations.

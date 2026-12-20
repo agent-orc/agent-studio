@@ -21,7 +21,8 @@ internal static class DeployRegistration
         if (!publicDemoExecutionProfile && !hostEnvironment.IsEnvironment("Test") && !hostEnvironment.IsEnvironment("Testing"))
             registrationOrder.Add(370, () => registrations.AddHostedService<InstanceDeployWorker>());
         registrations.AddSingleton<DeployService>();
-        registrations.AddSingleton<IReleaseCheckRunner, GateReleaseCheckRunner>();
+        registrations.AddSingleton<GateReleaseCheckRunner>();
+        registrations.AddSingleton<IReleaseCheckRunner>(sp => sp.GetRequiredService<GateReleaseCheckRunner>());
         registrations.AddSingleton<ReleaseCheckService>();
         registrations.AddSingleton<DeployClassEvidence>();
         registrations.AddSingleton<ReleaseChangeIndex>();

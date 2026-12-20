@@ -70,7 +70,8 @@ public sealed class TeamMemberCardPlanning
         if (!IsPlanner(activation) || activation.State != TeamMemberStates.Active) return null;
         var run = _benchmarks.List().FirstOrDefault(run => run.ProjectId == activation.Place!.Id);
         if (run?.StartedAt is not { } started || run.State != BenchRunStates.Running || run.PendingLimit is not null
-            || string.IsNullOrWhiteSpace(run.Brief) || started.UtcDateTime > now) return null;
+            || string.IsNullOrWhiteSpace(run.Brief) || started.UtcDateTime > now
+            || run.InitialPlanner is { } planner && planner != (activation.InstanceId ?? activation.TeamMemberId)) return null;
         if (_projects.FindById(activation.Place!.Id) is not { Archived: false } project || Refusal(activation, project, run) is not null)
             return null;
         return new(started.UtcDateTime, TeamMemberSchedulingService.ManualRunTrigger, "card.plan:" + run.Id, Project: project.DisplayName);
@@ -83,6 +84,8 @@ public sealed class TeamMemberCardPlanning
         var reason = Refusal(activation, project, run);
         if (reason is not null) return new(project.DisplayName, null, [], [], reason);
         var brief = run?.Brief ?? _data.Read(ProjectPath(project) + "/brief.md").Content;
+        if (run is { InitialPlanner: not null } && run.Phases?.FirstOrDefault() is { State: "running", Rounds: 0 } first)
+            brief = BenchPhaseEffects.InitialBrief(_benchmarks.ReadKit(run.Id)) + BenchPhaseEffects.DeploymentInstructions(run, first);
         if (string.IsNullOrWhiteSpace(brief) || brief.Length > MaxBriefChars)
             return new(project.DisplayName, null, [], [], "planning-brief-unavailable");
         var members = Members(project);
