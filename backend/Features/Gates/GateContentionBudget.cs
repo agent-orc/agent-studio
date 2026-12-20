@@ -28,6 +28,7 @@ internal sealed class GateContentionBudget(TimeSpan originalLimit)
     private GateBudgetExtensionEvidence? _extension;
 
     internal GateStageContext? Stages { get; init; }
+    internal bool AllowExtension { get; init; } = true;
 
     internal TimeSpan OriginalLimit { get; } = originalLimit;
     internal TimeSpan Limit { get { lock (_sync) return _limit; } }
@@ -42,7 +43,7 @@ internal sealed class GateContentionBudget(TimeSpan originalLimit)
     {
         lock (_sync)
         {
-            if (!ShouldExtend(resources, failedTests || _failedTestsObserved, _extension is not null)) return false;
+            if (!AllowExtension || !ShouldExtend(resources, failedTests || _failedTestsObserved, _extension is not null)) return false;
             _limit += TimeSpan.FromMilliseconds(Math.Min(OriginalLimit.TotalMilliseconds * .5, 900_000));
             _extension = new((long)OriginalLimit.TotalMilliseconds, (long)_limit.TotalMilliseconds,
                 "host-cpu>=90%; external-cpu>=25%; sustained>=60s; process-tree-progress", resources);

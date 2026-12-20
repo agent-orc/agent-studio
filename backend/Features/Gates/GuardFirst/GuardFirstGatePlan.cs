@@ -25,13 +25,17 @@ public static class GuardFirstGatePlan
     /// command directly before the first test command. Build and lint order is
     /// unchanged; the original commands keep running afterwards.
     /// </summary>
-    public static IReadOnlyList<VerifyCommand> Apply(IReadOnlyList<VerifyCommand> commands)
+    public static IReadOnlyList<VerifyCommand> Apply(IReadOnlyList<VerifyCommand> commands, bool omitCoveredGuards = false)
     {
         var guards = commands
             .Where(command => command.Kind == VerifyCommandKind.Test
                               && command.BlocksWorkPackage
                               && command.TestScope != GuardScope
                               && command.TestScope != HostStartGateCheck.Scope
+                              // A declared parallel full-suite step selects the entire original
+                              // filter. Its guard tests are already included in that execution.
+                              && !(omitCoveredGuards && command.TestScope == TestExecutionLevels.Full
+                                  && command.Stage?.ParallelGroup is not null)
                               && GateFlakyRerunPolicy.IsTargetableDotNetTest(command.Command))
             .Select(command => command with
             {

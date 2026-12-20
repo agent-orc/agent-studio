@@ -132,11 +132,11 @@ internal sealed class GateHostMemory(
     // measurement group share one sample; a narrowed invocation of the stage
     // (a filtered run, a guard step, a targeted re-run) keeps its own sample.
     private string? DeclarationPeakPath(string project, string stageId, string? revision,
-        ProjectStageResources? resources, string? invocation)
+        ProjectStageResources? resources, string? invocation, int? processorCount = null)
     {
         if (resources?.MeasuredFloorBytes is null || revision is null) return null;
         string[] fields = [project, resources.MeasurementGroup ?? stageId, revision,
-            CapacityBytes.ToString(CultureInfo.InvariantCulture), TestEnvelope.ProcessorCount.ToString(CultureInfo.InvariantCulture)];
+            CapacityBytes.ToString(CultureInfo.InvariantCulture), (processorCount ?? TestEnvelope.ProcessorCount).ToString(CultureInfo.InvariantCulture)];
         return lockPrefix + ".peak-" + Digest(invocation is null ? fields : [.. fields, invocation]) + ".json";
     }
 
@@ -148,10 +148,10 @@ internal sealed class GateHostMemory(
 
     internal async Task<Lease> AcquireAsync(string project, string stageId, string? revision,
         ProjectStageResources? resources, CancellationToken ct, bool trackStage = true,
-        bool sharedDefault = false, string? invocation = null)
+        bool sharedDefault = false, string? invocation = null, int? processorCount = null)
     {
         var stageSlots = trackStage ? new MachineGateSlots(lockPrefix + ".stage-" + Digest(project, stageId)) : null;
-        var peakPath = DeclarationPeakPath(project, stageId, revision, resources, invocation);
+        var peakPath = DeclarationPeakPath(project, stageId, revision, resources, invocation, processorCount);
         var mutex = lockPrefix + ".admission.lock";
         while (true)
         {

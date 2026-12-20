@@ -2644,6 +2644,21 @@ after gate and source-repository cleanup; otherwise the directory is retained
 with a cancellation marker for diagnosis. The remote machine lock continues
 to serialize gates, including a worker still completing bounded cleanup.
 
+## Full gate parallel phases (AGT-5192)
+
+An explicitly declared `parallelGroup` allows adjacent independent commands
+of the same kind to execute together in a single-host full gate. The gate
+leases free eligible slots for each phase, shares the host processor
+partition with other admitted gates and retains the stage-memory admission
+and the configured run deadline. It allocates a baseline slot share to each
+active lane, gives extra processors to longer lanes and starts the next
+independent command as soon as its lane finishes. See [stage declarations](../../operations/setup/onboard-a-project.md#declare-gate-stage-resources).
+The Studio runs the backend routine suite as a single process in this plan,
+with the other independent suites running beside it. All routine suite
+commands retain their test filters, and the grouped full test commands
+include their architecture and guard tests. Debug solution compilation
+and the Release compilation check keep their separate build configurations.
+
 ## Sharded test suites in the gate (AGT-3232)
 
 The gate splits a declared `.NET` suite into class partitions and runs them in
@@ -2668,8 +2683,9 @@ as before.
   tests, took 20 minutes in four parallel processes with 6 processors each and a
   hash partition, next to a running batch gate, without a failure. One process
   with 12 processors took 33 minutes. Most of the time is spent waiting, so the
-  host load stayed between 10 and 21. `backend-routine` declares `shards: 4` since
-  then, with `RemoteGate:ProcessorCount` 6 so that four lanes fit on the host.
+  host load stayed between 10 and 21. That measurement led to the former
+  `backend-routine` four-shard declaration with `RemoteGate:ProcessorCount` 6.
+  The current Studio full gate uses the suite-level parallel phases above.
 - **Count.** `shards: N` (1 to 16; 1 keeps the suite in one process) sets the
   count. `shards: auto` derives it from the measured serial duration of the
   last complete sharded run, or else `expectedDurationSeconds`, at 360 seconds
@@ -2699,7 +2715,7 @@ as before.
   names the stall and recent tests; the gate treats it as infrastructure red.
   The [batch gate operations page](../../operations/gates/batch-gate.md#test-shard-hang-bound-and-operator-evidence-agt-3751)
   describes what the operator sees.
-- **Parallel lanes on one host.** The gate's own machine slot is one lane. It
+- **Parallel lanes on one host.** Outside a full gate with parallel groups, the gate's own machine slot is one lane. It
   takes additional slots that are free at that moment for more lanes, so
   `RemoteGate:GateSlots` times `RemoteGate:ProcessorCount` still bounds the
   cores in use. Lanes are also capped at online cores divided by

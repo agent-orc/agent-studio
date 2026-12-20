@@ -298,6 +298,7 @@ this schema.
 | `maxPerHost` | Optional integer from 1 to 64. Limits simultaneous instances of this project and stage across gate workers on the same host. |
 | `measuredFloor`, `peakMarginPercent` | Optional pair. The floor uses the same units as `memory` and ranges from 1 MiB to the startup reservation. The margin is an integer from 0 to 100. A warm reservation uses the greater of the floor and the recorded peak plus the margin, rounded up to a byte and then charged in host lease units. |
 | `measurementGroup` | Optional ID in the same format as `id`. Requires the measurement pair. Compatible stages sharing the group share peak evidence, including suite and shard invocations. |
+| `parallelGroup` | Optional ID in the same format as `id`. Adjacent commands of the same kind that share this ID may run concurrently in a single-host full gate. The project must ensure they can safely share a workspace. Other commands form barriers, and narrow runs keep their original ordering. |
 | `timeoutSeconds` | Optional integer from 1 to 43,200. Limits execution within the remaining gate-run budget, which also includes time waiting for admission. Remote review carries the value into the stage's review command, clamped to its 7,200-second ceiling; commands without a declaration, and preparation, keep 7,200 seconds. |
 | `environment` | Optional indented mapping of non-secret scalar strings. Names have 1 to 64 ASCII letters, digits or underscores and start with a letter or underscore. Names are unique regardless of case, and values are at most 4,096 characters with no control characters. Credential names, executor-owned variables and loader injection variables are reserved. Remote review starts the stage's review command, and its baseline and repeat runs, with these variables over the top-level `environment`; runner-owned variables such as ports and temp paths keep their values. |
 
@@ -323,6 +324,14 @@ to host capacity. In a plan that opts into stage declarations, a build or test
 that the project lists without a reservation takes exclusive host-memory
 admission (GP-D7 B). A project without declarations runs every stage on the
 shared default.
+
+A single-host full gate that declares parallel groups acquires free eligible gate slots at each phase
+boundary. The processor partition includes the dedicated integration lane.
+The acquired capacity is divided among the phase's lanes, each with a
+baseline slot share. Longer declared suite durations receive additional
+processors. Each command still needs its own memory admission. A full,
+explicitly grouped test command includes the tests its narrower guard-only
+invocation would select, so the redundant guard-only invocation is omitted. Full gates with no group declaration keep command ordering.
 
 Both `GET /api/projects/{project}/build-profile` and
 `POST /api/projects/{project}/build-profile/validate` accept an optional

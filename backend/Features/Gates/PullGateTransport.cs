@@ -31,7 +31,7 @@ public sealed class ConventionalGateTransport : IRemoteGateTransport
 
 /// <summary>Prepares the exact subject locally, then waits for a fenced worker result.</summary>
 public sealed class PullGateTransport(PullGateStore store, TimeProvider clock,
-    ILogger<PullGateTransport> logger) : IRemoteGateTransport
+    ILogger<PullGateTransport> logger, GateDurationHistory? durations = null) : IRemoteGateTransport
 {
     public async Task<BuildTestGateResult> RunAsync(BuildTestGateRequest request,
         IReadOnlyList<string>? changedFiles, BuildProfile? profile, PostStepMode mode,
@@ -46,6 +46,9 @@ public sealed class PullGateTransport(PullGateStore store, TimeProvider clock,
         var overall = queue + timeout + infra * 4 + TimeSpan.FromMinutes(2);
         if (overall > TimeSpan.FromHours(24))
             throw new InvalidOperationException("Pull gate total budget exceeds 24 hours.");
+        var historyKey = request.Project ?? Path.GetFullPath(request.RepositoryPath);
+        var budgetKey = GateClassBudgetPolicy.ClassKey(historyKey, request);
+        var budgetEstimate = durations?.Estimate(budgetKey);
         var preparationTimer = System.Diagnostics.Stopwatch.StartNew();
         try
         {
@@ -79,6 +82,7 @@ public sealed class PullGateTransport(PullGateStore store, TimeProvider clock,
                     OnMachineGateWaiting = null, OnMachineGateSlotAcquired = null,
                     OnMachineGateSlotWaiting = null,
                     OnBatchLaneWaiting = null,
+                    EstimatedDurationSeconds = budgetEstimate?.Median?.TotalSeconds,
                 }, changedFiles, profile, mode, (int)Math.Ceiling(timeout.TotalSeconds),
                 (int)Math.Ceiling(overall.TotalSeconds))
             {
@@ -102,7 +106,18 @@ public sealed class PullGateTransport(PullGateStore store, TimeProvider clock,
                         stages["dispatchQueueWait"] = Math.Max(0, (long)(startedAt - enqueuedAt).TotalMilliseconds);
                     if (response.WorkerCompletedAtUtc is { } completedAt)
                         stages["verdictHandBack"] = Math.Max(0, (long)(clock.GetUtcNow() - completedAt).TotalMilliseconds);
-                    return AcceptResponse(response, runId, digest) with { StageDurationsMs = stages };
+                    var result = AcceptResponse(response, runId, digest) with { StageDurationsMs = stages };
+                    if (result.VerdictSource == GateVerdictSource.Executed && result.Processes.Count > 0)
+                    {
+                        // The worker reports command wall time plus separately
+                        // measured preparation and checkout. Queue and transport
+                        // time do not form part of the gate-run estimate.
+                        var held = TimeSpan.FromMilliseconds(result.DurationMs
+                            + stages.GetValueOrDefault("restore") + stages.GetValueOrDefault("sourceCheckout"));
+                        durations?.Record(historyKey, held);
+                        durations?.Record(budgetKey, held);
+                    }
+                    return result;
                 }
                 var progress = store.Progress(runId);
                 if (progress != lastProgress)

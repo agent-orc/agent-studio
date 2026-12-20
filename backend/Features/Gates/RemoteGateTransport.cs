@@ -269,6 +269,7 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
                     OnMachineGateSlotWaiting = null,
                     OnBatchLaneWaiting = null,
                     DurationClass = estimate.Class,
+                    EstimatedDurationSeconds = budgetEstimate.Median?.TotalSeconds,
                 }, changedFiles, profile, mode, checked((int)Math.Ceiling(timeout.TotalSeconds)), overallSeconds)
             { CachePath = cache, SourceFromCache = warm,
                 GateSlots = options.GateSlots, ProcessorCount = options.ProcessorCount,
@@ -388,7 +389,7 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
                 stages["sourceValidation"] = stages.GetValueOrDefault("sourceValidation") + validationMs;
             return AcceptResponse(response, runId, digest, options.Host, request.Executor,
                 bundleBytes, transfer.Elapsed, readySeconds, includeReady: true)
-                with { GrantedCores = options.ProcessorCount, StageDurationsMs = stages };
+                with { GrantedCores = response.Result.GrantedCores ?? options.ProcessorCount, StageDurationsMs = stages };
         }
         finally
         {
