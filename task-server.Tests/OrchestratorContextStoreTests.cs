@@ -746,7 +746,7 @@ public sealed class OrchestratorContextStoreTests
             clock ?? TimeProvider.System);
 
     private sealed class TaskServerFactory(string dataDirectory)
-        : WebApplicationFactory<Program>
+        : InitializedTaskServerFactory(dataDirectory)
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -754,7 +754,7 @@ public sealed class OrchestratorContextStoreTests
             builder.ConfigureAppConfiguration((_, configuration) =>
                 configuration.AddInMemoryCollection(new Dictionary<string, string?>
                 {
-                    ["TaskServer:DataDirectory"] = dataDirectory,
+                    ["TaskServer:DataDirectory"] = DataDirectory,
                     ["TaskServer:ListenUrl"] = string.Empty,
                 }));
         }

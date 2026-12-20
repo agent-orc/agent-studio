@@ -7,6 +7,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>task-server</AssemblyName>
     <RootNamespace>AgentStudio.TaskServer</RootNamespace>
+    <!-- AGT-5210: compile minimal API handlers at build time to speed up host startup.
+         RequestDelegateGeneratorCoverageTests names any route that falls back. -->
+    <EnableRequestDelegateGenerator>true</EnableRequestDelegateGenerator>
   </PropertyGroup>
 
   <Target Name="StampTaskServerBuildIdentity" BeforeTargets="GenerateAssemblyInfo">

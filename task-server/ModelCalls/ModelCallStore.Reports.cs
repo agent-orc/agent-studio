@@ -43,7 +43,7 @@ internal sealed partial class ModelCallStore
                 ? ct.Register(() => SQLitePCL.raw.sqlite3_interrupt(handle)) : default;
             using var transaction = connection?.BeginTransaction(deferred: true);
             var policy = await ReadReportPolicyAsync(project, connection, transaction, ct);
-            var scope = new ExplorerScope(Snapshot: snapshot);
+            var scope = new ExplorerScope { Snapshot = snapshot };
             if (connection is null || transaction is null)
                 return new(project.ProjectId, policy,
                     new(EmptyTotals with { WorkCalls = null }, [], null, [], null, Explorer: EmptyExplorer(scope, from, until)),

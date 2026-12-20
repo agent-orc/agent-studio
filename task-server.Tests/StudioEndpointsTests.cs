@@ -403,7 +403,7 @@ public sealed class StudioEndpointsTests
 
     private sealed record TotpSetup(string Secret);
 
-    private sealed class StudioApiFactory(string dataDirectory, TimeProvider? clock = null) : WebApplicationFactory<Program>
+    private sealed class StudioApiFactory(string dataDirectory, TimeProvider? clock = null) : InitializedTaskServerFactory(dataDirectory)
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -411,7 +411,7 @@ public sealed class StudioEndpointsTests
             builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
                 new Dictionary<string, string?>
                 {
-                    ["TaskServer:DataDirectory"] = dataDirectory,
+                    ["TaskServer:DataDirectory"] = DataDirectory,
                     ["TaskServer:ListenUrl"] = string.Empty,
                     ["TaskServer:RetentionSchedulerEnabled"] = "false",
                 }));

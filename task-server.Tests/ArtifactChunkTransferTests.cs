@@ -96,7 +96,7 @@ public sealed class ArtifactChunkTransferTests
         }
     }
 
-    private sealed class ChunkFactory(string dataDirectory) : WebApplicationFactory<Program>
+    private sealed class ChunkFactory(string dataDirectory) : InitializedTaskServerFactory(dataDirectory)
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -104,7 +104,7 @@ public sealed class ArtifactChunkTransferTests
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
                 new Dictionary<string, string?>
                 {
-                    ["TaskServer:DataDirectory"] = dataDirectory,
+                    ["TaskServer:DataDirectory"] = DataDirectory,
                     ["TaskServer:ListenUrl"] = string.Empty,
                     ["TaskServer:ResultArtifactMaxFileBytes"] = (140L * 1024 * 1024).ToString(),
                     ["TaskServer:ResultArtifactMaxTotalBytes"] = (150L * 1024 * 1024).ToString(),

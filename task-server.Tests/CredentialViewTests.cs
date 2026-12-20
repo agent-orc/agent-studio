@@ -598,7 +598,7 @@ public sealed class CredentialViewTests
 
     private sealed class RoleFactory(string dataDirectory, string studioToken, string engineToken, string ownerCode,
         TimeProvider clock)
-        : WebApplicationFactory<Program>
+        : InitializedTaskServerFactory(dataDirectory)
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -607,7 +607,7 @@ public sealed class CredentialViewTests
             builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
                 new Dictionary<string, string?>
                 {
-                    ["TaskServer:DataDirectory"] = dataDirectory,
+                    ["TaskServer:DataDirectory"] = DataDirectory,
                     ["TaskServer:ListenUrl"] = string.Empty,
                     ["TaskServer:RetentionSchedulerEnabled"] = "false",
                     ["AUTH"] = "bearer",

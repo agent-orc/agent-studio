@@ -12,7 +12,7 @@ using Xunit;
 
 namespace TaskServer.Tests;
 
-public sealed partial class ModelCallEndpointTests
+public sealed partial class ModelCallLiveEndpointTests : ModelCallEndpointTestBase
 {
     [Fact]
     [Trait("Category", "MachineBound")]

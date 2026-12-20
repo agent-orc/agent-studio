@@ -99,7 +99,7 @@ testSuites:
   - id: task-server-route-baseline
     category: merge-window
     expectedDurationSeconds: 30
-    command: dotnet test task-server.Tests/TaskServer.Tests.csproj --no-build --filter FullyQualifiedName~NamingContractRouteBaselineTests
+    command: dotnet test task-server.Tests/TaskServer.Tests.csproj --no-build --filter "FullyQualifiedName~NamingContractRouteBaselineTests|FullyQualifiedName~RequestDelegateGeneratorCoverageTests"
   # Writes coverage/frontend/lcov.info for the scheduled coverage run (AGT-3074).
   - id: frontend-coverage
     category: release

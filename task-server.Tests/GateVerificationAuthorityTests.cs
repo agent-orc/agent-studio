@@ -20,7 +20,7 @@ public sealed class GateVerificationAuthorityTests
     [Fact]
     public async Task Batch_subject_with_monolith_member_ids_is_accepted_at_a_remote_task_server()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = Clock();
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
@@ -52,7 +52,7 @@ public sealed class GateVerificationAuthorityTests
     [Fact]
     public async Task Bundle_endpoint_refuses_a_wrong_digest_or_size_and_stores_nothing()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var store = Store(temp.Path, Clock());
         await store.InitializeAsync();
         var content = new byte[] { 1, 2, 3, 4, 5 };
@@ -85,7 +85,7 @@ public sealed class GateVerificationAuthorityTests
     [Fact]
     public async Task Bundle_subject_names_only_a_stored_bundle_and_only_its_live_holder_reads_it()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = Clock();
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
@@ -126,7 +126,7 @@ public sealed class GateVerificationAuthorityTests
     [Fact]
     public async Task Verification_report_without_matching_host_proof_never_passes()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = Clock();
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
@@ -159,7 +159,7 @@ public sealed class GateVerificationAuthorityTests
     [Fact]
     public async Task Lease_loss_fences_the_holder_and_prevents_a_passing_publication()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = Clock();
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
@@ -185,7 +185,7 @@ public sealed class GateVerificationAuthorityTests
     [Fact]
     public async Task Two_hosts_claim_distinct_gates_and_neither_can_report_the_other()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = Clock();
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
@@ -221,7 +221,7 @@ public sealed class GateVerificationAuthorityTests
     [Fact]
     public async Task Grant_mode_reserves_the_host_allocation_and_cancel_releases_it()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = Clock();
         var store = Store(temp.Path, clock, new TaskServerOptions
         {
@@ -263,7 +263,7 @@ public sealed class GateVerificationAuthorityTests
     [Fact]
     public async Task Physical_gate_keeps_its_six_core_grant_until_fenced_containment()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = Clock();
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
@@ -295,7 +295,7 @@ public sealed class GateVerificationAuthorityTests
     [Fact]
     public async Task Restarted_grant_holder_is_contained_and_its_grant_returns_to_the_host()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = Clock();
         var options = new TaskServerOptions { DataDirectory = temp.Path, GateAdmissionMode = "grant" };
         var store = Store(temp.Path, clock, options);
@@ -323,7 +323,7 @@ public sealed class GateVerificationAuthorityTests
     [Fact]
     public async Task Slot_mode_keeps_one_gate_per_host_and_reserves_no_grant()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = Clock();
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
@@ -349,7 +349,7 @@ public sealed class GateVerificationAuthorityTests
     [Fact]
     public async Task Older_store_drops_gate_source_foreign_keys_and_keeps_its_subjects()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = Clock();
         var first = Store(temp.Path, clock);
         await first.InitializeAsync();
@@ -405,7 +405,7 @@ public sealed class GateVerificationAuthorityTests
     [Fact]
     public async Task Post_merge_host_availability_tracks_roles_freshness_and_gate_renewal()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = Clock();
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
@@ -429,7 +429,7 @@ public sealed class GateVerificationAuthorityTests
     [Fact]
     public async Task Running_post_merge_does_not_delay_a_merge_and_test_start_fences_supersession()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = Clock();
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
@@ -458,7 +458,7 @@ public sealed class GateVerificationAuthorityTests
     public async Task Physical_post_merge_leaves_both_cpu_and_a_shared_slot_for_a_merge(
         string mode, int cpuHalfCores, int totalSlots)
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = Clock();
         var store = Store(temp.Path, clock, new TaskServerOptions
         {
@@ -489,7 +489,7 @@ public sealed class GateVerificationAuthorityTests
     [Fact]
     public async Task Physical_post_merge_admits_when_a_sibling_already_holds_the_merge_reservation()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = Clock();
         var store = Store(temp.Path, clock, new TaskServerOptions
         {
@@ -517,7 +517,7 @@ public sealed class GateVerificationAuthorityTests
     [Fact]
     public async Task Queued_post_merge_is_supersedable_and_merge_has_first_pick()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = Clock();
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
@@ -537,7 +537,7 @@ public sealed class GateVerificationAuthorityTests
     [Fact]
     public async Task Cancelled_claim_leaves_work_beyond_a_capability_prefix_queued()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = Clock();
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
@@ -565,7 +565,7 @@ public sealed class GateVerificationAuthorityTests
     [Fact]
     public async Task Verification_project_is_canonical_immutable_and_independent_of_a_colliding_task_id()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = Clock();
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
@@ -609,7 +609,7 @@ public sealed class GateVerificationAuthorityTests
     [Fact]
     public async Task Unresolved_verification_project_fails_closed_even_for_an_all_projects_runner()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = Clock();
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
@@ -626,7 +626,7 @@ public sealed class GateVerificationAuthorityTests
     [Fact]
     public async Task Explicit_verification_project_is_frozen_and_claimable_beyond_a_forbidden_queue_page()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = Clock();
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
