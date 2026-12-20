@@ -17,7 +17,6 @@ public sealed class ReviewVerifyReceiptReuseTests : IDisposable
     private readonly string _origin;
     private readonly string _reviewRoot;
     private DateTime _now = new(2026, 12, 6, 21, 0, 0, DateTimeKind.Utc);
-    private int _portBase = 27300;
 
     public ReviewVerifyReceiptReuseTests()
     {
@@ -283,7 +282,7 @@ public sealed class ReviewVerifyReceiptReuseTests : IDisposable
         string? reviewRoot = null,
         bool receiptsOn = true)
     {
-        var portBase = _portBase += 8;
+        var portBase = BuiltProcessLauncher.FreePort();
         var subject = new ReviewSubjectDto(
             "subject-" + attemptId,
             "task-verify-receipts",
@@ -339,7 +338,10 @@ public sealed class ReviewVerifyReceiptReuseTests : IDisposable
             lease,
             _ => { },
             _ => Task.FromResult<FailureFingerprintHistoryDto?>(null),
-            utcNow: () => _now);
+            utcNow: () => _now)
+        {
+            ReceiptToolVersionReader = (tool, _) => Task.FromResult($"{tool}-fixture-version"),
+        };
         // The daemon hands an offer, possibly empty, to every worker it launches;
         // a worker of an older daemon finds none and keeps receipts off.
         if (receiptsOn) workspace.EnableVerifyReceipts(offered ?? []);
