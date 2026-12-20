@@ -52,6 +52,17 @@ public sealed class GateEnvironmentRetryPolicyTests
     }
 
     [Fact]
+    public void ReleasedHostWakesAnUnspentHeldDeliveryButSkipsAnAlreadyReplayedOne()
+    {
+        var facts = HostFacts() with { HostRepairSucceeded = true };
+        Assert.Equal(GateEnvironmentRetryReasons.HostRecovered, GateEnvironmentRetryPolicy.Decide(facts).Reason);
+        Assert.Equal(GateEnvironmentRetryAction.Ignore,
+            GateEnvironmentRetryPolicy.Decide(facts with { HostRecoverySpent = true }).Action);
+        Assert.Equal(GateEnvironmentRetryReasons.Due,
+            GateEnvironmentRetryPolicy.Decide(facts with { HostRepairSucceeded = false }).Reason);
+    }
+
+    [Fact]
     public void HostRepairCannotReleaseHumanHoldOrTransportProbeOwnership()
     {
         var facts = HostFacts() with { HostQuarantined = true, HostRepairSucceeded = true };

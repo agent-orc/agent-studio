@@ -98,7 +98,7 @@ testSuites:
   - id: task-server-route-baseline
     category: merge-window
     expectedDurationSeconds: 30
-    command: dotnet test task-server.Tests/TaskServer.Tests.csproj --no-build --filter FullyQualifiedName~NamingContractRouteBaselineTests
+    command: dotnet test task-server.Tests/TaskServer.Tests.csproj --no-build --filter "FullyQualifiedName~NamingContractRouteBaselineTests|FullyQualifiedName~RequestDelegateGeneratorCoverageTests"
   # Writes coverage/frontend/lcov.info for the scheduled coverage run (AGT-3074).
   - id: frontend-coverage
     category: release
@@ -241,7 +241,10 @@ stages:
     kind: test
     parallelGroup: suites
     command: bash scripts/npm-frontend.sh run test:ci
-    memory: 1 GiB
+    memory: 12 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: frontend-unit
   - id: k8s-package-tests
     kind: test
     parallelGroup: suites

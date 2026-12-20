@@ -432,6 +432,30 @@ usable above the 24-hour default. The runner watchdog retains its typed timeout 
 existing salvage ref and SHA publication. RB-S2 stepped shaping budgets are
 superseded and were not implemented.
 
+## Gate-environment retry (AGT-5224)
+
+A fresh executed integration gate with matching expected and tested SHAs and a
+passing verdict proves the health of its recorded executor host. The retry
+service reconciles these durable receipts for every spent or quarantined
+host/fingerprint entry in the project, including receipts from other
+integrated deliveries. Only a pass after the entry's prior attempts can release
+it. Cache hits and passes on different hosts provide no such proof. Legacy
+entries without a timestamp use their held failure or repair evidence, with the
+ledger snapshot time as a final freshness boundary. Release clears quarantine and the host attempt count, advances the repair generation,
+and retains the exact held delivery identities. The host budget is then
+canonical for the timed ladder, so historical delivery receipts cannot restore
+spent attempts from an earlier generation.
+
+Each still-current held delivery has one `gate-host-repair-recovered` replay
+through the existing `GateEnvironmentRetryPolicy`, in custody order, with the
+existing review admission and replay reservation fences. A previously replayed
+identity or a superseded delivery does not receive another recovery replay.
+The recovery replay spends no timed rung. The successful gate's card receives
+host, fingerprint and delivery evidence in its timeline. Any open repair card
+for the released entry is archived by the system actor with the proving card
+and gate time as the reason. Pending evidence and archive work are durable and
+reconciled after a restart. A subsequent fault starts at the first timed rung.
+
 ## Inputs and outputs
 
 `TransitionFacts` contains card identity and lane, attempt identity and settled
