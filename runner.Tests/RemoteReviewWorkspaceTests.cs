@@ -2684,7 +2684,9 @@ public sealed partial class RemoteReviewWorkspaceTests : IDisposable
     public async Task Independent_tool_steps_overlap_with_their_own_temp_path_and_port_range()
     {
         if (OperatingSystem.IsWindows()) return;
-        var steps = Math.Min(3, TestEnvelope.ProcessorCount);
+        // The first step reserves at least two cores, so only the remaining
+        // cores can host other simultaneously starting steps.
+        var steps = Math.Min(3, TestEnvelope.ProcessorCount - 1);
         if (steps < 2) return;
         var sha = await SeedOriginAsync();
         var marks = Path.Combine(_root, "overlap-marks");
