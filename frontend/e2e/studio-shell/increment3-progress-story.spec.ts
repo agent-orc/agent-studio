@@ -121,7 +121,7 @@ test('Progress & Story sits in the Work group with the unread badge and shows th
   await page.goto('/#/board');
   await expect(page.getByTestId('studio-titlebar')).toBeVisible({ timeout: 30_000 });
   const work = page.getByTestId('studio-nav-group-work');
-  await expect(work.locator('.studio-nav__label')).toHaveText(['Overview', 'Taskboard', 'Projects', 'Decisions', 'Progress & Story', 'Chat']);
+  await expect(work.locator('.studio-nav__label')).toHaveText(['Overview', 'Taskboard', 'Projects', 'Decisions', 'Progress & Story', 'Benchmark', 'Chat']);
   await page.getByTestId('studio-nav-progress').click();
   await expect(page.getByTestId('progress-story')).toBeVisible();
   await expect(page.getByTestId('studio-nav-progress')).toHaveAttribute('aria-current', 'page');

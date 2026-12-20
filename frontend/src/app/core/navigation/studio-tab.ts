@@ -167,7 +167,8 @@ export interface TeamTab {
  * orchestrator chat sessions, whose rows open in the orchestrator side sheet.
  */
 /** `insights` and `wiki` are the workspace-wide Insights and Wiki, opened with All projects (AGT-5116). */
-export type WorkspacePage = 'projects' | 'chats' | 'chat' | 'style-system' | 'insights' | 'wiki';
+/** `benchmark` is the Benchmark board of all benchmark runs (AGT-5182). */
+export type WorkspacePage = 'projects' | 'chats' | 'chat' | 'style-system' | 'insights' | 'wiki' | 'benchmark';
 
 /**
  * Progress & Story (AGT-5026): the milestone digest of one project, a page of

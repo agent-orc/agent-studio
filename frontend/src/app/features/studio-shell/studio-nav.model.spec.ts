@@ -4,7 +4,7 @@ import { STUDIO_NAV_GROUPS, resolveStudioNav, studioNavItem, visibleNavGroups } 
 describe('Increment 3 shell mapping (AGT-5019)', () => {
   it('lists the four groups and their items in prototype order', () => {
     expect(STUDIO_NAV_GROUPS.map(group => [group.label, group.items.map(item => item.label)])).toEqual([
-      ['Work', ['Overview', 'Taskboard', 'Projects', 'Decisions', 'Progress & Story', 'Chat']],
+      ['Work', ['Overview', 'Taskboard', 'Projects', 'Decisions', 'Progress & Story', 'Benchmark', 'Chat']],
       ['Context', ['Documents', 'Wiki', 'Goals', 'Team', 'Instructions']],
       ['Run', ['Development', 'Delivery', 'Operations', 'Insights']],
       ['Administration', ['Users', 'Installation', 'Workspace settings', 'Style system']],
@@ -24,6 +24,14 @@ describe('Increment 3 shell mapping (AGT-5019)', () => {
     expect(work.indexOf('progress')).toBe(work.indexOf('decisions') + 1);
     expect(studioNavItem('progress').operatorOnly).toBe(true);
     expect(studioNavItem('progress').views.map(view => view.label)).toEqual(['Progress & Story']);
+  });
+
+  it('puts the Benchmark board after Progress & Story for owner and operator sessions (AGT-5182)', () => {
+    const work = STUDIO_NAV_GROUPS[0].items.map(entry => entry.id);
+    expect(work.indexOf('benchmark')).toBe(work.indexOf('progress') + 1);
+    expect(studioNavItem('benchmark').operatorOnly).toBe(true);
+    expect(studioNavItem('benchmark').views[0].target).toEqual({ kind: 'benchmark' });
+    expect(resolveStudioNav({ kind: 'welcome', page: 'benchmark' }, '')).toEqual({ item: 'benchmark', view: 'benchmark' });
   });
 
   it('gives Decisions one view tab per Increment 3 tab (AGT-5020)', () => {
