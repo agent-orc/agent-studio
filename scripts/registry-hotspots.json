@@ -498,6 +498,13 @@
       "strategy": "Every card that adds a /api/decision-records route edits the hard-coded route count. Move the route permission check into the partial StudioDecisionStoreTests.Routes.cs as a table of route, method and declared permission, so a new route adds one row there; keep store, citation and scope tests here.",
       "lines": 226,
       "bytes": 13879
+    },
+    {
+      "path": "docs/concepts/orchestrator-chat.md",
+      "status": "measured-backlog",
+      "strategy": "Every chat slice card (CH-1 to CH-8, AGT-5098 to AGT-5104, TM-11) adds or edits its own section. Move each slice section into its own file under docs/concepts/orchestrator-chat/ (for example follow-up-queue.md for CH-6, chat-actions.md for CH-7) and keep product shape, architecture answer, contracts and a linked slice index here, so a new slice adds one file and one index line.",
+      "lines": 1139,
+      "bytes": 71207
     }
   ]
 }
