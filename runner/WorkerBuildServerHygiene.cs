@@ -26,8 +26,8 @@ namespace AgentRunner;
 /// through its own shell, where the runner has no say over the command line,
 /// but it does own the environment the worker is started with and every
 /// descendant inherits it. <see cref="ReviewBuildServerIsolation"/> stays the
-/// stricter, attempt-scoped fence for a fenced review plan (it also removes the
-/// shared Roslyn compiler server and redirects MSBuild's debug output); this one
+/// stricter, attempt-scoped fence for a fenced review plan (it disables the
+/// host-shared Roslyn server and redirects MSBuild's debug output); this one
 /// is the host-hygiene floor both roles carry. Detached coding workers also
 /// disable shared Roslyn compilation at their process boundary (AGT-4745).
 /// </para>

@@ -931,8 +931,13 @@ On Linux each command receives a fresh sibling `worker-test-*` leaf under an
 already delegated service subtree. `cpu.max` is `300000 100000` by default and
 `DOTNET_PROCESSOR_COUNT` is 3. Set `TEST_ENVELOPE_CORES` consistently on all
 three execution services to configure the shared token size. Existing daemon
-processor settings do not leak into the test process. The build-server fence
-keeps compilation inside the command. Teardown kills remaining cgroup residents.
+processor settings do not leak into the test process. Linux command envelopes
+enable `UseSharedCompilation=true` with a random `SharedCompilationId`.
+Project and review declarations cannot supply either value. Environments
+without an owned compiler ID keep shared compilation disabled. MSBuild node
+reuse and the MSBuild server remain disabled. Teardown kills remaining owned
+cgroup residents and reaps the compiler by its exact pipe name and current user,
+including after cancellation or failure on a host without delegation.
 A host without delegation records `cgroupKind: unavailable` and a null `cpuMax`
 and continues; it does not claim to have applied a worker limit.
 

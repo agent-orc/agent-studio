@@ -188,11 +188,8 @@ public sealed partial class RemoteReviewWorkspace
         environment["PORT"] = environment["AGENT_REVIEW_PORT_BASE"];
         if (lane is not null)
             environment["AGENT_REVIEW_PORT_COUNT"] = lane.PortCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        // AGT-2831, applied last on purpose: TMPDIR does not fence the .NET
-        // build servers. VBCSCompiler and the reusable MSBuild nodes listen on
-        // host-global /tmp sockets, so concurrent attempts otherwise share one
-        // compiler server that keeps the working directory of whichever attempt
-        // started it. No later configuration may weaken the fence.
+        // TMPDIR does not fence the .NET build servers. Keep shared servers
+        // disabled until RunCommandAsync applies its envelope-owned compiler ID.
         ReviewBuildServerIsolation.ApplyTo(environment, temp);
         return new CommandEnvironment(declared, environment, ProcessEnvironment);
     }
@@ -2097,8 +2094,9 @@ public sealed partial class RemoteReviewWorkspace
             supplied.GetValueOrDefault("HOME") ?? HomePath, supplied.GetValueOrDefault("TMPDIR") ?? TempPath,
             processorCount: lane?.Cores);
         var childEnvironment = new Dictionary<string, string?>(supplied, StringComparer.OrdinalIgnoreCase);
-        foreach (var key in new[] { "TEST_ENVELOPE_HOME", "TEST_ENVELOPE_TEMP", "TEST_ENVELOPE_CGROUP", "DOTNET_PROCESSOR_COUNT" })
-            childEnvironment[key] = envelope.Environment[key];
+        foreach (var key in new[] { "TEST_ENVELOPE_HOME", "TEST_ENVELOPE_TEMP", "TEST_ENVELOPE_CGROUP",
+                     "DOTNET_PROCESSOR_COUNT", TestEnvelope.SharedCompilation, TestEnvelope.CompilationId })
+            if (envelope.Environment.TryGetValue(key, out var value)) childEnvironment[key] = value;
         await envelope.ProbeSdkAsync(workingDirectory, ct);
         var launch = envelope.Launch(fileName, arguments);
         LastEnvelope = envelope.Fingerprint(declared, stepId);

@@ -11,6 +11,8 @@ public sealed record TestEnvelopeDefinition(string Name, int Processes);
 public static class TestEnvelope
 {
     public const int DefaultProcessorCount = 3;
+    public const string SharedCompilation = "UseSharedCompilation";
+    public const string CompilationId = "SharedCompilationId";
     public const string CanaryName = "TestEnvelopeCanaryTests";
     public static readonly IReadOnlyDictionary<string, string> EmptyEnvironment = new Dictionary<string, string>();
     private static readonly string[] ToolVariables =
@@ -43,7 +45,10 @@ public static class TestEnvelope
         // Declared daemon settings remain visible so the canary diagnoses a bad project declaration.
         // Credentials are never supplied, even by a project declaration.
         foreach (var (name, value) in declared)
-            if (!IsCredential(name)) result[name] = value;
+            if (!IsCredential(name)
+                && !name.Equals(SharedCompilation, StringComparison.OrdinalIgnoreCase)
+                && !name.Equals(CompilationId, StringComparison.OrdinalIgnoreCase))
+                result[name] = value;
         result["HOME"] = home;
         result["USERPROFILE"] = home;
         result["TMPDIR"] = result["TMP"] = result["TEMP"] = temp;
@@ -51,7 +56,7 @@ public static class TestEnvelope
         result["XDG_CACHE_HOME"] = Path.Combine(home, ".cache");
         result["MSBUILDDISABLENODEREUSE"] = "1";
         result["DOTNET_CLI_USE_MSBUILD_SERVER"] = "0";
-        result["UseSharedCompilation"] = "false";
+        result[SharedCompilation] = "false";
         result["MSBUILDDEBUGPATH"] = temp;
         result["DOTNET_PROCESSOR_COUNT"] = ProcessorCount.ToString(CultureInfo.InvariantCulture);
         result["TEST_ENVELOPE_HOME"] = home;
@@ -132,10 +137,12 @@ public sealed record TestCommandMemoryLimit(long MaxBytes, long HighBytes, long 
 public sealed class TestCommandEnvelope : IDisposable
 {
     private readonly string _root;
+    private readonly string _compilationId = Guid.NewGuid().ToString("N");
     private readonly string? _cgroup;
     private readonly bool _ownsCgroup;
     private readonly Action<string>? _log;
     private readonly bool _memoryEnforced;
+    private int _disposed;
     public Dictionary<string, string?> Environment { get; }
     private readonly double? _startLoad = LoadPerCore();
     private double? _peakLoad;
@@ -171,6 +178,12 @@ public sealed class TestCommandEnvelope : IDisposable
         Directory.CreateDirectory(home);
         Directory.CreateDirectory(temp);
         Environment = TestEnvelope.BuildEnvironment(declared, home, temp);
+        // Linux supports exact, user-scoped compiler process cleanup even without a cgroup.
+        if (OperatingSystem.IsLinux())
+        {
+            Environment[TestEnvelope.SharedCompilation] = "true";
+            Environment[TestEnvelope.CompilationId] = _compilationId;
+        }
         Environment["DOTNET_PROCESSOR_COUNT"] = cores.ToString(CultureInfo.InvariantCulture);
         _cgroup = reservedCgroup
             ?? TryCreateWorker(log, mountRoot ?? "/sys/fs/cgroup", selfCgroup,
@@ -282,6 +295,8 @@ public sealed class TestCommandEnvelope : IDisposable
             "printf '%s\\n' \"$$\" >\"$1\" || { echo 'test envelope attach failed' >&2; exit 125; }; shift; exec \"$@\"", "test-envelope",
             Path.Combine(_cgroup, "cgroup.procs"), fileName }.Concat(arguments).ToArray());
 
+    // The generated compiler ID is command-local, like the writable roots.
+    // Keep the configuration fingerprint stable across commands and older checkpoints.
     public PostMergeEnvelopeFingerprint Fingerprint(IReadOnlyDictionary<string, string> declared,
         string shardPlan, string? sdkVersion = null, double? startLoad = null, double? peakLoad = null)
         => new(TestEnvelope.NamesDigest(TestEnvelope.BuildEnvironment(declared, "home", "temp").Keys.Append("TEST_ENVELOPE_CGROUP")), TestEnvelope.DeclaredDigest(declared), CgroupKind,
@@ -341,6 +356,7 @@ public sealed class TestCommandEnvelope : IDisposable
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _sampler.Dispose();
         if (MemoryUsage() is { } usage)
             _log?.Invoke($"Test envelope memory: peak={usage.PeakBytes?.ToString(CultureInfo.InvariantCulture) ?? "unknown"} "
@@ -355,6 +371,8 @@ public sealed class TestCommandEnvelope : IDisposable
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log?.Invoke("Test envelope cleanup: " + ex.Message); }
         }
+        if (OperatingSystem.IsLinux())
+            CommandCompilerServer.Stop(_compilationId, _log);
         if (Directory.Exists(_root))
             try { Directory.Delete(_root, recursive: true); }
             catch (IOException ex) { _log?.Invoke("Test envelope cleanup: " + ex.Message); }

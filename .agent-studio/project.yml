@@ -140,7 +140,7 @@ stages:
   - id: solution-build
     kind: build
     command: dotnet build agent-taskboard.sln --no-restore
-    memory: 1 GiB
+    memory: 6 GiB
   - id: release-build
     kind: build
     command: bash scripts/check-release-build.sh
