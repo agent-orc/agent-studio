@@ -1,4 +1,5 @@
 using AgentRunner;
+using AgentStudio.TaskServer.Contracts;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -80,9 +81,10 @@ public sealed class TeamMemberLeaseRunnerTests
 
     // clock-independent: The fake provider emits a fixed history query that the test only checks on the wire.
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Routed_codex_lease_invokes_codex_and_reports_normalized_usage(bool readsHistory)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Routed_codex_lease_invokes_codex_and_reports_normalized_usage(bool readsHistory, bool cardPlanning)
     {
         if (!OperatingSystem.IsLinux()) return;
         var directory = Directory.CreateTempSubdirectory("team-member-runner-fixture-");
@@ -113,13 +115,15 @@ public sealed class TeamMemberLeaseRunnerTests
                 StateDir = directory.FullName, BaseBranch = "main", ClaudeCliBin = "unused", CodexCliBin = binary,
             };
             await new TeamMemberLeaseRunner(options, client, _ => { }).RunAsync(new("role-key", Guid.NewGuid().ToString("N"),
-                "workspace", "team-member", "role", readsHistory ? "Read my series." : "Report evidence.", "gpt-6-sol", "low", 10, 6_000, 1_000,
-                Investigation: false, SessionId: null, RepositoryPaths: null, EvidenceOnly: !readsHistory,
-                CliType: "codex", HistorySupported: readsHistory), CancellationToken.None);
+                "workspace", "team-member", "role", readsHistory ? "Read my series." : "Report evidence.", "gpt-6-sol", "low", 10,
+                cardPlanning ? TeamMemberLeaseProtocol.CardPlanningMaxInputTokens : 6_000,
+                cardPlanning ? TeamMemberLeaseProtocol.CardPlanningMaxOutputTokens : 1_000,
+                Investigation: false, SessionId: null, RepositoryPaths: null, EvidenceOnly: !readsHistory && !cardPlanning,
+                CliType: "codex", HistorySupported: readsHistory, CardPlanning: cardPlanning), CancellationToken.None);
 
             var completion = Assert.IsType<TeamMemberLeaseCompletionWire>(handler.Completion);
             Assert.True(completion.Success, completion.Error);
-            Assert.Equal(readsHistory ? null : true, completion.UsageMetered);
+            Assert.Equal(readsHistory || cardPlanning ? null : true, completion.UsageMetered);
             Assert.Equal(readsHistory ? (12L, 6L, 8L, 0L) : (6L, 3L, 4L, 0L),
                 (completion.InputTokens, completion.OutputTokens, completion.CacheReadTokens, completion.CacheWriteTokens));
             if (readsHistory)

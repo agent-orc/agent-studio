@@ -13,7 +13,7 @@ public sealed partial class TeamMemberActivationStore
     internal T WithTemplatePlan<T>(TeamScope scope, IReadOnlyList<TeamTemplateMember> slots, StudioUser owner,
         Func<IReadOnlyDictionary<string, TeamMemberActivationV1>, T> action,
         IReadOnlyDictionary<string, AgentStudio.Benchmarks.BenchMemberSettings>? benchmark = null,
-        string? grantOwner = null)
+        string? grantOwner = null, IReadOnlySet<string>? planningSlots = null)
     {
         lock (_gate)
         {
@@ -35,7 +35,8 @@ public sealed partial class TeamMemberActivationStore
                     digest = TeamMemberDescriptorDigest.Compute(descriptor);
                 }
                 var member = BuildActivation(state, new(settings.Attributes, settings.Allowance, settings.Scope),
-                    owner.Id, source, descriptor, digest, null, null, place, null, preview: true, reservedHandles: handles);
+                    owner.Id, source, descriptor, digest, null, null, place, null, preview: true, reservedHandles: handles,
+                    startsActive: route is not null && planningSlots?.Contains(slot.Id) == true);
                 if (route is not null)
                     member = member with { BenchmarkSettings = route, ActivatedBy = grantOwner ?? owner.Id };
                 plan.Add(slot.Id, member);

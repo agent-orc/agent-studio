@@ -60,6 +60,8 @@ public sealed record TeamMemberOccurrenceReceipt(
     public int ReservedTokens { get; init; }
     public int? SessionMinutes { get; init; }
     public bool? UsageMetered { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CardPlanning { get; init; }
     public long BudgetTokens => UsageMetered == false ? Math.Max(Tokens, ReservedTokens) : Tokens;
     [JsonInclude]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -232,7 +234,8 @@ public sealed partial class TeamMemberSchedulingService
                 : Directory.GetFiles(_root, "*.json").Select(Path.GetFileNameWithoutExtension).ToArray();
             return ids.OfType<string>().Concat(_states.Keys).Distinct(StringComparer.Ordinal).SelectMany(id => Load(id).Receipts)
                 .Where(r => (r.State == TeamMemberOccurrenceStates.Completed ||
-                    r.RoleId == FleetOperatorPolicy.RoleId && r.State == TeamMemberOccurrenceStates.Failed) && r.Tokens > 0
+                    (r.RoleId == FleetOperatorPolicy.RoleId || r.CardPlanning)
+                    && r.State == TeamMemberOccurrenceStates.Failed) && r.Tokens > 0
                     && string.Equals(r.Project, project, StringComparison.OrdinalIgnoreCase)).ToArray();
         }
     }
@@ -554,7 +557,7 @@ public sealed partial class TeamMemberSchedulingService
         string? thinkingLevel = null, TeamMemberRouteEvidence? modelRouting = null,
         IReadOnlyList<string>? sourceIds = null, string? executionHostId = null,
         TeamMemberOccurrenceReceipt? groundsReceipt = null,
-        IReadOnlyList<StudioDecisionSource>? readSources = null, IReadOnlyList<string>? omittedSources = null)
+        IReadOnlyList<StudioDecisionSource>? readSources = null, IReadOnlyList<string>? omittedSources = null, bool cardPlanning = false)
     {
         lock (_gate)
         {
@@ -570,7 +573,7 @@ public sealed partial class TeamMemberSchedulingService
                 ClaimToken = Guid.NewGuid().ToString("N"), ClaimedAtUtc = now,
                 ExecutionHostId = executionHostId,
                 GroundsDigest = groundsDigest, HistoryReadSources = null, Model = model, Project = project ?? current.Project,
-                CliType = cliType, ThinkingLevel = thinkingLevel, ModelRouting = modelRouting };
+                CliType = cliType, ThinkingLevel = thinkingLevel, ModelRouting = modelRouting, CardPlanning = cardPlanning };
             state = AppendRunEvent(state, claimed, "run-start", now, sourceIds,
                 readSources: readSources, omittedSources: omittedSources);
             Save(workspaceId, state with { Receipts = state.Receipts.Select(r => r.Key == key ? claimed : r).ToArray() });
@@ -651,6 +654,8 @@ public sealed partial class TeamMemberSchedulingService
                 next.Add(key, publication);
                 pending = next;
             }
+            if (!success && current.CardPlanning)
+                state = AppendCardPlanEvent(state, finished, finishedAt, new([], reason));
             if (preparePublication is null && publication is null)
                 state = AppendRunEvent(state, finished,
                     current.State == TeamMemberOccurrenceStates.Failed ? "usage-settled" : "run-end", finishedAt);
@@ -669,7 +674,7 @@ public sealed partial class TeamMemberSchedulingService
     }
 
     internal void MarkReportPublished(TeamMemberOccurrenceReceipt receipt, IReadOnlyList<string> outputs,
-        IReadOnlyList<string> memoryWrites)
+        IReadOnlyList<string> memoryWrites, TeamMemberCardPlanResult? plan = null)
     {
         lock (_gate)
         {
@@ -677,6 +682,8 @@ public sealed partial class TeamMemberSchedulingService
             if (state.PendingReports is not { } pending || !pending.ContainsKey(receipt.Key)) return;
             var remaining = pending.ToDictionary();
             remaining.Remove(receipt.Key);
+            if (plan is not null)
+                state = AppendCardPlanEvent(state, receipt, receipt.FinishedAtUtc!.Value, plan);
             state = AppendRunEvent(state, receipt, "run-end", receipt.FinishedAtUtc!.Value,
                 outputs: outputs, memoryWrites: memoryWrites);
             Save(receipt.WorkspaceId, state with { PendingReports = remaining.Count == 0 ? null : remaining });

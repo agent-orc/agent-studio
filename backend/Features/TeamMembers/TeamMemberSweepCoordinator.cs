@@ -35,6 +35,7 @@ public sealed class TeamMemberSweepCoordinator
     private readonly FleetDiagnosisGrounds? _fleetGrounds;
     private readonly TeamMemberGoals? _goals;
     private readonly DepartmentSources _departments;
+    private readonly TeamMemberCardPlanning? _planning;
 
     public TeamMemberSweepCoordinator(TeamMemberActivationStore activations, TeamMemberSchedulingService scheduling,
         WorkspaceRegistry workspaces, ProjectRegistry projects, WorkspaceQuotaService quotas,
@@ -44,7 +45,7 @@ public sealed class TeamMemberSweepCoordinator
         ControlPlaneAuditMonitor audit, WeeklyIssueStore issues,
         IConfiguration configuration, IHttpClientFactory httpClients, V1ReviewExecutorRegistry executionHosts,
         ILogger<TeamMemberSweepCoordinator> logger, DepartmentSources departments,
-        FleetDiagnosisGrounds? fleetGrounds = null, TeamMemberGoals? goals = null)
+        FleetDiagnosisGrounds? fleetGrounds = null, TeamMemberGoals? goals = null, TeamMemberCardPlanning? planning = null)
     {
         _activations = activations;
         _scheduling = scheduling;
@@ -66,6 +67,7 @@ public sealed class TeamMemberSweepCoordinator
         _fleetGrounds = fleetGrounds;
         _goals = goals;
         _departments = departments;
+        _planning = planning;
     }
 
     /// <summary>
@@ -121,6 +123,8 @@ public sealed class TeamMemberSweepCoordinator
                     }
                 }
             }
+            var planningReceipts = _scheduling.Receipts(workspace.Id).Where(receipt => receipt.TriggerRefs
+                .Any(reference => reference.StartsWith("card.plan:", StringComparison.Ordinal))).ToArray();
             var triggers = activations.ToDictionary(a => a.InstanceId ?? a.TeamMemberId, a =>
             {
                 var key = workspace.Id + ":" + (a.InstanceId ?? a.TeamMemberId);
@@ -159,6 +163,8 @@ public sealed class TeamMemberSweepCoordinator
                         && (o.Severity is "High" or "Critical"))
                         .Select(o => new TeamMemberTrigger(o.ObservedAtUtc, "watcher.material-case",
                             AgentStudio.Watcher.WatcherFingerprint.Compute(o), Project: o.Project, IsObservation: true)));
+                if (!planningReceipts.Any(receipt => a.OwnsRecord(receipt.TeamMemberId, receipt.InstanceId))
+                    && _planning?.InitialTrigger(a, now) is { } initial) rows.Add(initial);
                 if (_manualRuns.TryGetValue(key, out var manual)) rows.Add(manual);
                 return (IReadOnlyList<TeamMemberTrigger>)rows;
             }, StringComparer.Ordinal);
@@ -188,7 +194,7 @@ public sealed class TeamMemberSweepCoordinator
                         FleetOperatorPolicy.DiagnosisTrigger, source.Ref)).ToArray(), StringComparer.Ordinal);
         return Schedule(workspaceId, now, activations, projects, triggers, [host],
             new Dictionary<string, ClientIdentity> { [client.Id] = client }, _ => true,
-            retryWaitingOnly: true, routedProviderSupported: request.RoutedProviderSupported)
+            retryWaitingOnly: true, routedProviderSupported: request.RoutedProviderSupported, cardPlanningSupported: request.CardPlanningSupported)
             .Any(receipt => receipt.State == TeamMemberOccurrenceStates.Admitted);
     }
 
@@ -200,7 +206,7 @@ public sealed class TeamMemberSweepCoordinator
         IReadOnlyDictionary<string, IReadOnlyList<TeamMemberTrigger>> triggers,
         IReadOnlyList<RunnerCapabilitySnapshotDto> hosts, IReadOnlyDictionary<string, ClientIdentity> clients,
         Func<ClientIdentity, bool> slotAvailable, TimeZoneInfo? zone = null,
-        bool retryWaitingOnly = false, bool routedProviderSupported = true)
+        bool retryWaitingOnly = false, bool routedProviderSupported = true, bool cardPlanningSupported = true)
     {
         var quota = _quotas.Snapshot(workspaceId);
         var status = WorkspaceQuotaPolicy.Status(
@@ -213,8 +219,10 @@ public sealed class TeamMemberSweepCoordinator
                 var fleet = FleetOperatorPolicy.Is(activation);
                 var scoped = projects.Where(project => TeamMemberGroundsPolicy.AllowsProject(
                     activation, project.Id, project.DisplayName)).ToArray();
+                var planning = _planning?.HasPlanningRight(activation) == true;
                 var scopedHosts = hosts.Where(host =>
                 {
+                    if (planning && (!cardPlanningSupported || !CodexExecutionModelCatalogue.SupportsCardPlanning(host, now))) return false;
                     var preflights = clients[host.RunnerId].RunnerProjectPreflights;
                     return scoped.Length == 0 || preflights.Count == 0
                         || scoped.Any(project => preflights.Any(fact => fact.ProjectId == project.Id && fact.Status == "ready"));

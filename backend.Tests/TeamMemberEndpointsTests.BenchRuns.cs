@@ -3,7 +3,11 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using AgentStudio.Benchmarks;
 using AgentStudio.Bus;
+using AgentStudio.Clients;
+using AgentStudio.Cli;
+using AgentStudio.Quota;
 using AgentStudio.Registry;
+using AgentStudio.Security;
 using AgentStudio.Runner;
 using AgentStudio.Shared;
 using AgentStudio.Tasks;
@@ -148,6 +152,156 @@ public sealed partial class TeamMemberEndpointsTests
         await runs.SweepAsync(default);
         Assert.Equal(BenchRunStates.TimeReached, store.Read(second.Id)!.State);
         Assert.Equal("bench-time-reached", scanner.FindJob(secondCard, secondProject.StorageLocation)!.OperatorPark!.Reason);
+    }
+
+    [Theory]
+    [InlineData("plan", null)]
+    [InlineData("solo", null)]
+    [InlineData("off", "team-planning-off")]
+    [InlineData("stopped", "bench-run-stopped")]
+    [InlineData("budget", "bench-budget-reached")]
+    [InlineData("time", "bench-time-reached")]
+    public async Task Benchmark_planning_occurrence_creates_ordered_routed_cards_or_logs_refusal(string scenario, string? reason)
+    {
+        var kit = Path.Combine(_workspace, "planning-kit");
+        Directory.CreateDirectory(Path.Combine(kit, "kit", "v1"));
+        const string brief = "Build a lesson, then a quiz using the lesson content.";
+        File.WriteAllText(Path.Combine(kit, "kit", "v1", "brief.md"), brief);
+        var manifest = Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(brief))) + "  brief.md\n";
+        File.WriteAllText(Path.Combine(kit, "kit", "v1", "SHA256SUMS"), manifest);
+        GitServiceTestBuilder.RunFixtureGit(kit, "init", "-b", "main");
+        GitServiceTestBuilder.RunFixtureGit(kit, "config", "user.email", "bench@example.test");
+        GitServiceTestBuilder.RunFixtureGit(kit, "config", "user.name", "Bench");
+        GitServiceTestBuilder.RunFixtureGit(kit, "add", ".");
+        GitServiceTestBuilder.RunFixtureGit(kit, "commit", "-qm", "kit");
+        using var factory = BuildFactory(configureServices: services =>
+        {
+            services.RemoveAll<IProjectRepositoryProvisioner>();
+            services.AddSingleton<IProjectRepositoryProvisioner>(new BenchFakeProvisioner(Path.Combine(_workspace, "planning-templates")));
+            services.RemoveAll<IBuildCommandRunner>();
+            services.AddSingleton<IBuildCommandRunner, BenchGreenBuild>();
+        });
+        var services = factory.Services;
+        var configuration = services.GetRequiredService<IConfiguration>();
+        configuration["Bench:KitRepository"] = "https://github.com/test/planning-kit";
+        configuration["Bench:KitCheckout"] = kit;
+        configuration["Bench:RepositoryOwner"] = "test";
+        var workspace = services.GetRequiredService<WorkspaceRegistry>().EnsureDefaultWorkspace(_clock);
+        using var owner = await OwnerClientAsync(factory);
+        var template = ShippedTeamTemplates.Find(scenario == "solo" ? new("shipped-solo-developer", 1) : new("shipped-software-product", 3))!;
+        var variant = new BenchVariant("planning", template.Id, template.Shape.Members.ToDictionary(member => member.Id,
+            member => member.Id == "design-lead" ? new BenchMemberSettings("claude", ModelIds.ClaudeSonnet46, "medium", [])
+                : new BenchMemberSettings("codex", ModelIds.Gpt63Astra, "high", [])), template.Version);
+        var request = new CreateBenchRunRequest(new(configuration["Bench:KitRepository"]!, "main", "v1",
+            Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(manifest)))),
+            "static-web", variant, scenario == "budget" ? 100 : 100_000, 6);
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        using var response = await owner.PostAsJsonAsync("/api/bench/runs", request);
+        Assert.True(response.StatusCode == HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+        var run = (await response.Content.ReadFromJsonAsync<BenchRun>())!;
+        var project = services.GetRequiredService<ProjectRegistry>().FindById(run.ProjectId!)!;
+        var members = services.GetRequiredService<TeamMemberActivationStore>().Instances(workspace.Id)
+            .Where(member => member.Place?.Id == project.Id).ToArray();
+        var developer = members.Single(member => member.RoleId == "developer");
+        var planner = scenario == "solo" ? developer : members.Single(member => member.RoleId == "product-manager");
+        var design = scenario == "solo" ? developer : members.Single(member => member.RoleId == "design-lead");
+        var planning = services.GetRequiredService<TeamMemberCardPlanning>();
+        var scheduling = services.GetRequiredService<TeamMemberSchedulingService>();
+        var occurrences = services.GetRequiredService<TeamMemberOccurrenceService>();
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var trigger = Assert.IsType<TeamMemberTrigger>(planning.InitialTrigger(planner, now));
+        var security = services.GetRequiredService<AccessSecurityStore>();
+        var runner = security.EnrollRunner(security.CreateEnrollment(new RunnerEnrollmentRequest("planning-runner", [RunnerScopes.Claim], null, null)).Code);
+        var runnerId = runner.Runner.Id;
+        const string instance = "planning-instance";
+        var clients = services.GetRequiredService<ClientIdentityStore>();
+        clients.EnsureEnrolledRunner(runnerId, "planning-runner");
+        clients.RecordRunnerActivity(runnerId, activeSlots: 0, availableSlots: 1, claimed: false);
+        var registry = services.GetRequiredService<V1ReviewExecutorRegistry>();
+        registry.Register(runnerId, new RegisterRunnerRequest("planning-runner", "planning-host", instance, "test",
+            TaskServerProtocol.Current, [ReviewCapabilities.CodingExecutor]));
+        registry.AdvertiseCapabilities(runnerId, new CapabilityAdvertisementRequest(runnerId, instance,
+            CapabilityProtocol.CurrentSchemaVersion, now, 180, 1,
+            [new(TeamMemberLeaseProtocol.RoutedExecutor, "executor"), new(TeamMemberLeaseProtocol.CardPlanningExecutor, "executor"),
+                new(CapabilityProtocol.CliExecution(CliTypes.Codex), "cli-execution", Version: CodexCliRelease.Gpt63MinimumVersion),
+                new(CapabilityProtocol.ModelAcceptance(CliTypes.Codex, ModelIds.Gpt63Astra), "model-acceptance", "ready",
+                    CredentialGeneration: "login-1", CredentialObservedAt: now, ProbeSequence: 1)]));
+        services.GetRequiredService<QuotaService>().IngestHostReading(new HostQuotaReadingDto(CliTypes.Codex, new string('b', 64),
+            "planning-host", now, CodexCliRelease.Gpt63MinimumVersion, "Max",
+            [new HostQuotaWindowDto("Weekly", 10, now.AddDays(1), null)], null));
+        var admitted = Assert.Single(scheduling.Sweep(workspace.Id, now, null, [planner],
+            new Dictionary<string, IReadOnlyList<TeamMemberTrigger>> { [planner.InstanceId!] = [trigger] },
+            _ => new("ok", true, [runnerId], true)));
+        var host = Assert.Single(registry.ListCapabilitySnapshots(), host => host.RunnerId == runnerId);
+        Assert.True(CodexExecutionModelCatalogue.SupportsCardPlanning(host, now));
+        Assert.True(CodexExecutionModelCatalogue.AcceptsTeamMemberModel(host, "codex", ModelIds.Gpt63Astra, now));
+        var route = TeamMemberSweepCoordinator.SelectOccurrenceRoute(services.GetRequiredService<IModelSelectionService>(), planner,
+            project.DisplayName, (cli, model) => CodexExecutionModelCatalogue.AcceptsTeamMemberModel(host, cli, model, now));
+        Assert.True(route.Result.ShouldLaunch, route.Result.Reason);
+        Assert.Null(await occurrences.ClaimAsync(new(runnerId, instance, RoutedProviderSupported: true), now, default));
+        var lease = Assert.IsType<TeamMemberLeaseV1>(await occurrences.ClaimAsync(new(runnerId, instance,
+            RoutedProviderSupported: true, CardPlanningSupported: true), now, default));
+        Assert.True(lease.CardPlanning);
+        Assert.Equal(("codex", ModelIds.Gpt63Astra, "high"), (lease.CliType, lease.Model, lease.Thinking));
+        Assert.Equal(TeamMemberLeaseProtocol.CardPlanningMaxInputTokens, lease.MaxInputTokens);
+        Assert.Equal(TeamMemberLeaseProtocol.CardPlanningMaxOutputTokens, lease.MaxOutputTokens);
+        Assert.Equal(admitted.Key, lease.Key);
+        Assert.Contains(brief, lease.Prompt);
+        Assert.Contains("cardPlan", lease.Prompt);
+        var output = new TeamMemberOccurrenceResponseV1([])
+        {
+            Status = "good", StatusReason = "The brief is ready to plan.",
+            Figures = [new("Cards", 0, "cards", "board"), new("Dependencies", 1, "edges", "brief"), new("Members", 2, "members", "team")],
+            CardPlan = [new("Lesson", "Write a lesson", "Implement the lesson with a test.", developer.InstanceId!, []),
+                new("Quiz", "Create a quiz", "Use the lesson content for the quiz.", design.InstanceId!, [1])],
+        };
+        if (scenario == "off")
+        {
+            var data = services.GetRequiredService<AgentStudio.StudioData.StudioDataRepository>();
+            data.Write(data.Observe().CommitSha, new Dictionary<string, string?>
+            {
+                [$"workspaces/{workspace.Id}/projects/{project.Id}/project.json"] = "{\"teamPlanning\":\"off\"}",
+            }, AgentStudio.StudioData.StudioDataAuthor.Studio, "Stop planning");
+        }
+        if (scenario == "stopped") services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
+            .SetExecutionSettings(project.DisplayName, PickupModes.Paused, null);
+        if (scenario == "time") services.GetRequiredService<BenchRunStore>().Write(run with { State = BenchRunStates.TimeReached });
+        configuration[BriefCheckEntry.EnabledKey] = "true";
+        services.GetRequiredService<BriefCheckEntry>().SetWorkerRunning(true);
+        var completion = new TeamMemberLeaseCompletion(runnerId, workspace.Id, lease.Key, lease.ClaimToken, true,
+            System.Text.Json.JsonSerializer.Serialize(output, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)),
+            100, 20, ModelIds.Gpt63Astra);
+        Assert.Equal((true, null), await occurrences.CompleteAsync(completion, now, default));
+        Assert.Equal((true, null), await occurrences.CompleteAsync(completion, now.AddSeconds(1), default));
+        var cards = services.GetRequiredService<TaskScannerService>().ScanAutomationJobsWithArchive(project.StorageLocation).OrderBy(card => card.Order).ToArray();
+        var log = Assert.Single(scheduling.ReadLog(workspace.Id, planner.InstanceId!, null, 50).Entries,
+            entry => entry.Event.Kind == OperatorOperationIds.CardPlan).Event;
+        Assert.Equal(reason, log.Reason);
+        if (reason is not null)
+        {
+            Assert.Empty(cards);
+            Assert.Empty(log.OutputIds);
+            return;
+        }
+        Assert.Equal(new[] { "Lesson", "Quiz" }, cards.Select(card => card.Title));
+        Assert.All(cards, card =>
+        {
+            Assert.Equal(TaskStates.Ready, card.State);
+            Assert.Equal(BriefCheckStatuses.Pending, card.BriefCheck!.Status);
+            Assert.True(BriefCheckGate.Holds(card, now));
+        });
+        Assert.Equal(cards[0].Key, Assert.Single(cards[1].References.DependsOn).Key);
+        Assert.Equal("high", cards[0].ThinkingLevel);
+        Assert.Equal(scenario == "solo" ? "high" : "medium", cards[1].ThinkingLevel);
+        Assert.Equal("codex", cards[0].CliType);
+        Assert.Equal(ModelIds.Gpt63Astra, cards[0].Model);
+        Assert.Equal(scenario == "solo" ? "codex" : "claude", cards[1].CliType);
+        Assert.Equal(scenario == "solo" ? ModelIds.Gpt63Astra : ModelIds.ClaudeSonnet46, cards[1].Model);
+        Assert.Equal(new[] { cards[0].Key, cards[1].Key }, log.OutputIds);
+        Assert.Null(services.GetRequiredService<TaskMutationService>().CreateJob(new AgentStudio.Shared.CreateTaskRequest
+        {
+            Project = project.Id, Title = "Forged plan card", PromptMarkdown = "Draft.", CreationSource = " " + cards[0].CreationSource,
+        }));
     }
 
     private sealed class BenchFakeProvisioner(string root) : IProjectRepositoryProvisioner

@@ -126,7 +126,7 @@ public static class TeamMemberAutonomy
     private static readonly string[] ProposeOperations =
     [
         "team-member.proposal.draft", "team-member.decision.request",
-        OperatorOperationIds.DesignRuleChange, OperatorOperationIds.DesignReviewUi,
+        OperatorOperationIds.DesignRuleChange, OperatorOperationIds.DesignReviewUi, OperatorOperationIds.CardPlan,
     ];
 
     /// <summary>Operations only a manager at A2 may hold (PT-D6).</summary>

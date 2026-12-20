@@ -49,6 +49,7 @@ public static class OperatorOperationIds
     public const string CardAcceptance = "card.acceptance";
     /// <summary>AGT-4746: set the route (CLI, model, thinking level, pin) of a card that is not running.</summary>
     public const string CardRoute = "card.route";
+    public const string CardPlan = "card.plan";
     /// <summary>AGT-5029: mark a card to run alone in its project with a reason, or clear the mark.</summary>
     public const string CardExclusive = "card.exclusive";
     /// <summary>AGT-4746: append a section to the prompt of a card that is not running.</summary>
@@ -212,7 +213,7 @@ public static class OperatorOperationCatalog
 
     /// <summary>Scoped team member operations with no generic operator route.</summary>
     internal static IReadOnlyList<string> ScopedTeamMemberOperations { get; } =
-        [.. SteeringPolicy.Operations, OperatorOperationIds.CardObject, OperatorOperationIds.GoalDraft,
+        [.. SteeringPolicy.Operations, OperatorOperationIds.CardObject, OperatorOperationIds.GoalDraft, OperatorOperationIds.CardPlan,
             OperatorOperationIds.DesignRuleChange, OperatorOperationIds.DesignReviewUi, OperatorOperationIds.CardAcceptance];
 
     public static readonly IReadOnlyList<OperatorOperation> Operations =
@@ -247,6 +248,8 @@ public static class OperatorOperationCatalog
             "Set or undo the model of review steps"),
         new(OperatorOperationIds.ProviderPreferenceSet, OperatorTier.T1, OperatorScopeKinds.Workspace,
             "Prefer one provider for new and waiting cards, or end it"),
+        new(OperatorOperationIds.CardPlan, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Plan cards from a project brief in a team member occurrence"),
         new(OperatorOperationIds.GoalDraft, OperatorTier.T1, OperatorScopeKinds.Project,
             "Propose a Draft goal in a team member occurrence"),
         new(OperatorOperationIds.DesignRuleChange, OperatorTier.T1, OperatorScopeKinds.Project,
