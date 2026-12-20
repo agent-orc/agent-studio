@@ -43,11 +43,11 @@ public sealed class RunTargetReconcilerTests : IDisposable
 
     public void Dispose() => _workspace.Dispose();
 
-    private RunTargetReconciler Reconciler(string edgeImage) => new(_docker,
+    private RunTargetReconciler Reconciler(string edgeImage, bool upstreamTls = false) => new(_docker,
         new FakeRunTargetSecrets(new() { ["demo/database-url"] = _secret }),
         new RunTargetSecretFiles(_runtime, _ => _memoryBacked), _store,
-        new RunTargetReconcilerSettings(edgeImage, new RunTargetEdgeSettings("ops@example.com", false, []),
-            null, HealthAttempts: 3),
+        new RunTargetReconcilerSettings(edgeImage, new RunTargetEdgeSettings("ops@example.com", false, [], upstreamTls),
+            null, HttpPort: upstreamTls ? 18080 : 80, HealthAttempts: 3, EdgeBind: upstreamTls ? "127.0.0.1" : null),
         _clock, (_, _) => Task.CompletedTask, _log.Add, identities: _identity);
 
     private static string Key => RunTargetNames.AppKey("demo", "stage");
@@ -819,6 +819,26 @@ public sealed class RunTargetReconcilerTests : IDisposable
         Assert.Contains("up " + Slot(spec), _docker.Calls.Skip(calls));
         Assert.Contains($"connect {RunTargetNames.AppNetwork(Key)} {RunTargetNames.EdgeContainer}", _docker.Calls.Skip(calls));
         Assert.Equal(("starting", First), (Assert.Single(result.Observations).State, result.Observations[0].RunningArtifact));
+    }
+
+    [Fact]
+    public async Task ChangedEdgeBinding_RetriesAfterFailedComposeWhileOldEdgeIsRunning()
+    {
+        await Converge(Spec(First));
+        var desired = new RunTargetDesiredState("run-host", _clock.GetUtcNow().UtcDateTime, [], [], []);
+        var previous = File.ReadAllText(_store.EdgeComposePath + ".applied");
+        _docker.EdgeFails = true;
+        await Reconciler(RunTargetOptions.DefaultEdgeImage, upstreamTls: true).ReconcileAsync(desired, CancellationToken.None);
+        Assert.Equal(previous, File.ReadAllText(_store.EdgeComposePath + ".applied"));
+        Assert.Contains("127.0.0.1:18080:80", File.ReadAllText(_store.EdgeComposePath));
+        _docker.EdgeFails = false;
+        var calls = _docker.Calls.Count;
+
+        await Reconciler(RunTargetOptions.DefaultEdgeImage, upstreamTls: true).ReconcileAsync(desired, CancellationToken.None);
+
+        Assert.Contains("up " + RunTargetNames.EdgeContainer, _docker.Calls.Skip(calls));
+        Assert.Equal(File.ReadAllText(_store.EdgeComposePath), File.ReadAllText(_store.EdgeComposePath + ".applied"));
+        Assert.Contains("http://stage.example.com {", Caddyfile);
     }
 
     [Fact]

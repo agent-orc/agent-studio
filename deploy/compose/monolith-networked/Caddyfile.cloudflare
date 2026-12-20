@@ -112,3 +112,26 @@
         header_up X-Forwarded-For {client_ip}
     }
 }
+
+(studio-apps-false) {
+}
+
+(studio-apps-true) {
+    *.{$STUDIO_APPS_DOMAIN} {
+        tls /etc/caddy/origin-pull/apps-origin.pem /etc/caddy/origin-pull/apps-origin.key {
+            client_auth {
+                mode require_and_verify
+                trust_pool file /etc/caddy/origin-pull/ca.pem
+            }
+        }
+        @direct vars {http.vars.trusted_proxy} false
+        respond @direct "Direct origin access is disabled. Use the Cloudflare hostname." 403
+        reverse_proxy {$STUDIO_APPS_UPSTREAM} {
+            header_up Host {http.request.host}
+            header_up Cookie "(^|;)[[:blank:]]*(__Host-)?agentstudio-(session|csrf)=[^;]*" ""
+            header_up X-Forwarded-For {client_ip}
+        }
+    }
+}
+
+import studio-apps-{$STUDIO_APPS_ENABLED:false}

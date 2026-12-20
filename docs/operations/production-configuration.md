@@ -363,8 +363,8 @@ Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH
 | <code>PostWork:RequiredCapabilities</code> | section | Default | Default | Default | [PostWorkSubjectCoordinator.cs](../../backend/Features/Runner/PostWork/PostWorkSubjectCoordinator.cs) |
 | <code>PostWork:Steps</code> | section | Default | Default | Default | [PostWorkSubjectCoordinator.cs](../../backend/Features/Runner/PostWork/PostWorkSubjectCoordinator.cs) |
 | <code>Presenter:EditorModel</code> | <code>ModelFamilyResolver.Resolve(ModelFamilies.ClaudeHaiku)</code> | Default | Default | Default | [PresenterDeckService.cs](../../backend/Features/Magazine/PresenterDeckService.cs) |
-| <code>Preview:BaseDomain</code> | <code>"preview.internal"</code> | Default | Default | Default | [CardPreviewService.cs](../../backend/Features/Deploy/Previews/CardPreviewService.cs) |
-| <code>Preview:HostId</code> | <code>"preview-host"</code> | Default | Default | Default | [CardPreviewService.cs](../../backend/Features/Deploy/Previews/CardPreviewService.cs) |
+| <code>Preview:BaseDomain</code> | <code>"preview.internal"</code> | <code>preview.internal</code> | Default | Default | [CardPreviewService.cs](../../backend/Features/Deploy/Previews/CardPreviewService.cs) |
+| <code>Preview:HostId</code> | <code>"preview-host"</code> | <code>preview-host</code> | Default | Default | [CardPreviewService.cs](../../backend/Features/Deploy/Previews/CardPreviewService.cs) |
 | <code>Preview:MaxActive</code> | <code>20</code> | Default | Default | Default | [CardPreviewService.cs](../../backend/Features/Deploy/Previews/CardPreviewService.cs) |
 | <code>ProgramFiles</code> | <code>unset</code> | Default | Default | Default | [NpmGlobalInstaller.cs](../../backend/Features/Cli/Repair/NpmGlobalInstaller.cs), [BashExecutable.cs](../../backend/Shared/BashExecutable.cs) |
 | <code>ProgramFiles(x86)</code> | <code>unset</code> | Default | Default | Default | [NpmGlobalInstaller.cs](../../backend/Features/Cli/Repair/NpmGlobalInstaller.cs), [BashExecutable.cs](../../backend/Shared/BashExecutable.cs) |

@@ -1383,7 +1383,8 @@ It hosts long-lived app containers for the container environments declared
 with `"destination": "edge"` and `targetHostId` equal to its `RUNNER_ID`
 ([environment schema](../../app/schemas/project-environment.schema.json)).
 It is separate from the coding, review, gate, and integration roles and runs on
-a run host, not on a work host
+a run host. The roles can share one physical machine with separate service
+accounts and a loopback edge (see the [co-located setup guide](../../operations/setup/run-target-host.md))
 ([Integrated platform §5, §7](../../operations/integrierte-plattform/index.html)).
 The protocol is outbound-only. Every `RUN_TARGET_POLL_SECONDS` (default 15) it
 reads `GET /api/deploy/run-targets/{hostId}/desired-state` from Studio.
@@ -1527,7 +1528,14 @@ The edge is the `rt-edge` Caddy container. `RUN_TARGET_EDGE_IMAGE` must be
 pinned by digest, like app images. The default is `caddy:2.11-alpine` at
 the digest of `caddy:2-alpine` on 2026-10-20, and the image needs `wget` for
 the health check. It publishes
-`RUN_TARGET_HTTP_PORT`/`RUN_TARGET_HTTPS_PORT` (80/443) and joins each app
+`RUN_TARGET_HTTP_PORT`/`RUN_TARGET_HTTPS_PORT` (80/443) on all interfaces by
+default. `RUN_TARGET_EDGE_BIND=127.0.0.1` restricts publication to loopback
+(`0.0.0.0` explicitly selects all IPv4 interfaces). `RUN_TARGET_EDGE_TLS_MODE`
+defaults to `direct`. Set it to `upstream` with the loopback bind to publish
+only HTTP, render explicit HTTP sites and trust forwarded headers only from
+loopback. The host records the applied Compose configuration only after the
+edge starts successfully, so a failed binding change is retried on restart.
+The edge joins each app
 network with `docker network connect`. When the edge is (re)started, the host
 connects it again to the network of every app with a current revision, held
 apps included. `RunTargetCaddyfile` gives `acme` sites
