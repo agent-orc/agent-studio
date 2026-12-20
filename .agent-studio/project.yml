@@ -200,7 +200,10 @@ stages:
     kind: test
     parallelGroup: suites
     command: bash scripts/npm-frontend.sh run test:ci
-    memory: 1 GiB
+    memory: 12 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: frontend-unit
   - id: k8s-package-tests
     kind: test
     parallelGroup: suites
