@@ -201,6 +201,7 @@ public sealed class PostMergeRunCommand
             Step("journal recovery");
             if (_options.StateProjectId is not null && await WasSupersededAsync(ct))
             {
+                CleanupWorkspace(CommandWorkspace);
                 ArchiveJournal();
                 _journal = null;
             }
@@ -440,6 +441,7 @@ public sealed class PostMergeRunCommand
                 host.LoadPerCore, null, ct),
         };
         Step("workspace checkpoint");
+        CleanupOrphanWorkspaces();
         _journal = new(started, state, definition, freeSlots, Guid.NewGuid().ToString("N"))
         { WorkspaceDigest = CheckpointDigest(ct) };
         SaveJournal();
@@ -481,6 +483,9 @@ public sealed class PostMergeRunCommand
     private async Task<int> ExecutePlanAsync(CancellationToken ct)
     {
         Step("execution preparation");
+        RequireUnlinkedWorkRoot();
+        if (Directory.Exists(CommandWorkspace) && (File.GetAttributes(CommandWorkspace) & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("Post-merge workspace must not be a link.");
         var started = _journal!.Started;
         var state = _journal.State;
         var definition = _journal.Definition;
@@ -673,7 +678,13 @@ public sealed class PostMergeRunCommand
     private bool _terminalDelivered;
     private string JournalPath => Path.Combine(_options.Checkout, ".post-merge-journal.json");
 
-    private string CommandWorkspace => Path.Combine(_options.Checkout, ".post-merge-work", _journal!.Owner);
+    private string WorkRoot => Path.Combine(_options.Checkout, ".post-merge-work");
+    private string CommandWorkspace => WorkspaceFor(_journal!.Owner);
+    private string WorkspaceFor(string owner)
+    {
+        if (!Guid.TryParseExact(owner, "N", out _)) throw new IOException("Invalid post-merge workspace owner.");
+        return Path.Combine(WorkRoot, owner);
+    }
     private string ShortTempRoot => ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(), CommandWorkspace, "pm-");
 
     internal PostMergeHostJournal? RecoveryJournal() => File.Exists(JournalPath) ? ReadJournal() : null;
@@ -699,15 +710,20 @@ public sealed class PostMergeRunCommand
 
     // Include ignored build outputs: a clean Git status cannot validate a completed build.
     // Record symlinks without traversing outside the checkpointed roots.
-    internal string WorkspaceDigest(CancellationToken ct = default)
+    internal string WorkspaceDigest(CancellationToken ct = default) => WorkspaceDigest(_journal, new(), ct);
+
+    private string WorkspaceDigest(PostMergeHostJournal? journal, DigestProgress progress, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var buffer = new byte[64 * 1024];
         using var fileDigest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         void Add(string value) => digest.AppendData(Encoding.UTF8.GetBytes(value + "\0"));
-        var shortTemp = _journal is not null && Directory.Exists(ShortTempRoot) ? ShortTempRoot : null;
-        if (shortTemp is not null && !ReviewAttemptTemp.OwnedBy(shortTemp, CommandWorkspace))
+        var workspace = journal is null ? null : WorkspaceFor(journal.Owner);
+        var tempRoot = workspace is null ? null : ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(), workspace, "pm-");
+        var shortTemp = Directory.Exists(tempRoot) ? tempRoot : null;
+        if (shortTemp is not null) progress.Entry = Path.Combine(shortTemp, ReviewAttemptTemp.OwnerFileName);
+        if (shortTemp is not null && !OwnsShortTemp(shortTemp, workspace!))
             throw new IOException("The post-merge temp directory has a different owner.");
         var checkout = Path.TrimEndingDirectorySeparator(Path.GetFullPath(_options.Checkout));
         var checkoutPrefix = checkout + Path.DirectorySeparatorChar;
@@ -771,13 +787,19 @@ public sealed class PostMergeRunCommand
             catch (FileNotFoundException) { return; }
             if (checkoutGitDir || (attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
                 throw new IOException("Git common directory cannot be validated for post-merge checkpoint reuse.");
-            RequireRealDirectory(CoveredPath(gitDir, File.ReadAllText(common).TrimEnd('\r', '\n')));
+            RequireRealDirectory(CoveredPath(gitDir, PostMergeCheckpointFile.ReadText(common).TrimEnd('\r', '\n')));
         }
 
         void Walk(string root, string directory)
         {
+            ct.ThrowIfCancellationRequested();
+            progress.Entry = directory;
             foreach (var path in Directory.EnumerateFileSystemEntries(directory).Order(StringComparer.Ordinal))
             {
+                ct.ThrowIfCancellationRequested();
+                progress.Entry = path;
+                Interlocked.Increment(ref progress.Count);
+                BeforeDigestEntry?.Invoke(path, ct);
                 ct.ThrowIfCancellationRequested();
                 var name = Path.GetFileName(path);
                 var isGitEntry = name.Equals(".git", pathComparison);
@@ -810,7 +832,7 @@ public sealed class PostMergeRunCommand
                     else
                     {
                         const string prefix = "gitdir: ";
-                        var gitFile = File.ReadAllText(path).TrimEnd('\r', '\n');
+                        var gitFile = PostMergeCheckpointFile.ReadText(path).TrimEnd('\r', '\n');
                         if (!gitFile.StartsWith(prefix, StringComparison.Ordinal))
                             throw new IOException("Invalid .git file prevents post-merge checkpoint reuse.");
                         var gitDir = CoveredPath(directory, gitFile[prefix.Length..]);
@@ -834,7 +856,14 @@ public sealed class PostMergeRunCommand
                 }
                 if (!OperatingSystem.IsWindows()) Add(File.GetUnixFileMode(path).ToString());
                 if (isDirectory) { Walk(root, path); continue; }
-                using var file = File.OpenRead(path);
+                var kind = PostMergeCheckpointFile.Kind(path);
+                if (kind != PostMergeCheckpointFile.Regular)
+                {
+                    Add($"special:{kind:x4}");
+                    continue;
+                }
+                using var file = PostMergeCheckpointFile.OpenRead(path);
+                ct.ThrowIfCancellationRequested();
                 int read;
                 while ((read = file.Read(buffer)) > 0)
                 {
@@ -850,14 +879,16 @@ public sealed class PostMergeRunCommand
             Add(shortTemp);
             Walk(shortTemp, shortTemp);
         }
-        var home = _journal is null ? checkout : Path.Combine(CommandWorkspace, "home");
+        var home = workspace is null ? checkout : Path.Combine(workspace, "home");
         var temp = shortTemp is not null ? Path.Combine(shortTemp, "t")
-            : _journal is null ? checkout : Path.Combine(CommandWorkspace, "temp");
-        var environment = TestEnvelope.BuildEnvironment(_journal?.Definition.Environment ?? TestEnvelope.EmptyEnvironment,
+            : workspace is null ? checkout : Path.Combine(workspace, "temp");
+        var environment = TestEnvelope.BuildEnvironment(journal?.Definition.Environment ?? TestEnvelope.EmptyEnvironment,
             home, temp);
 
         ProcessResult ReadGit(string directory, string[] arguments, Action<string>? onLine = null, Stream? stdout = null)
         {
+            progress.Entry = Path.Combine(directory, ".git") + " (" + string.Join(" ", arguments) + ")";
+            ct.ThrowIfCancellationRequested();
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(30));
             try
@@ -908,13 +939,41 @@ public sealed class PostMergeRunCommand
         return Convert.ToHexString(digest.GetHashAndReset());
     }
 
+    private sealed class DigestProgress
+    {
+        public volatile string Entry = "workspace root";
+        public int Count;
+    }
+
+    internal Action<string, CancellationToken>? BeforeDigestEntry { get; init; }
+
     private string? CheckpointDigest(CancellationToken ct)
     {
-        try { return WorkspaceDigest(ct); }
+        var progress = new DigestProgress();
+        var started = _clock.GetTimestamp();
+        var journal = _journal;
+        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(2), _clock);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct, limit.Token);
+        var token = stop.Token;
+        var pending = Task.Run(() => WorkspaceDigest(journal, progress, token));
+        try { return pending.WaitAsync(token).GetAwaiter().GetResult(); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // A late filesystem read owns only local hash state and cannot publish a checkpoint.
+            _ = pending.ContinueWith(task => _ = task.Exception, CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            ct.ThrowIfCancellationRequested();
+            _output.WriteLine($"post-merge checkpoint timed out at {progress.Entry}");
+            return null;
+        }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             _output.WriteLine($"post-merge checkpoint cannot be reused: {exception.Message}");
             return null;
+        }
+        finally
+        {
+            _output.WriteLine($"post-merge checkpoint entries={Volatile.Read(ref progress.Count)} durationMs={_clock.GetElapsedTime(started).TotalMilliseconds:0}");
         }
     }
 
@@ -998,6 +1057,48 @@ public sealed class PostMergeRunCommand
             : journal.Fence != 0;
     }
 
+    private static bool OwnsShortTemp(string root, string workspace)
+    {
+        if (!Directory.Exists(root) || (File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0) return false;
+        try
+        {
+            return PostMergeCheckpointFile.ReadText(Path.Combine(root, ReviewAttemptTemp.OwnerFileName)).Trim()
+                == Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspace));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    private void CleanupOrphanWorkspaces()
+    {
+        if (!Directory.Exists(WorkRoot)) return;
+        RequireUnlinkedWorkRoot();
+        foreach (var workspace in Directory.EnumerateDirectories(WorkRoot))
+            CleanupWorkspace(workspace);
+    }
+
+    private void RequireUnlinkedWorkRoot()
+    {
+        if (Directory.Exists(WorkRoot) && (File.GetAttributes(WorkRoot) & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("Post-merge work root must not be a link.");
+    }
+
+    private void CleanupWorkspace(string workspace)
+    {
+        try
+        {
+            RequireUnlinkedWorkRoot();
+            var shortTemp = ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(), workspace, "pm-");
+            if (OwnsShortTemp(shortTemp, workspace) && !ReviewAttemptTemp.Remove(shortTemp))
+            {
+                _output.WriteLine($"post-merge envelope cleanup unavailable: {shortTemp}");
+                return; // Keep the work folder so a later orphan sweep can retry.
+            }
+            if (Directory.Exists(workspace)) Directory.Delete(workspace, recursive: true);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        { _output.WriteLine($"post-merge envelope cleanup unavailable: {exception.Message}"); }
+    }
+
     private void ArchiveJournal()
     {
         var directory = Path.Combine(_options.Checkout, ".post-merge-evidence");
@@ -1008,14 +1109,7 @@ public sealed class PostMergeRunCommand
     private async Task DeliverTerminalAsync(CancellationToken ct)
     {
         await Post(_journal!.Terminal!, ct);
-        try
-        {
-            if (ReviewAttemptTemp.OwnedBy(ShortTempRoot, CommandWorkspace) && !ReviewAttemptTemp.Remove(ShortTempRoot))
-                _output.WriteLine($"post-merge envelope cleanup unavailable: {ShortTempRoot}");
-            if (Directory.Exists(CommandWorkspace)) Directory.Delete(CommandWorkspace, recursive: true);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        { _output.WriteLine($"post-merge envelope cleanup unavailable: {exception.Message}"); }
+        CleanupWorkspace(CommandWorkspace);
         lock (_journalGate)
         {
             if (_journal.Terminal!.Status == "inconclusive")

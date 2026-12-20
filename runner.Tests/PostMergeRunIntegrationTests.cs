@@ -58,6 +58,9 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
         var first = (await Git(seed, "rev-parse", "HEAD")).Trim();
         await Git(_root, "clone", "--quiet", "--branch", "develop", origin, checkout);
 
+        var orphan = Directory.CreateDirectory(Path.Combine(checkout, ".post-merge-work", "old-owner")).FullName;
+        var orphanTemp = ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(), orphan, "pm-");
+        ReviewAttemptTemp.Ensure(orphanTemp, orphan, mustBeNew: true);
         var received = new List<PostMergeRunRecord>();
         var escalationChecks = 0;
         string? lastGreenForGet = null;
@@ -91,6 +94,8 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
             .ExecuteAsync(CancellationToken.None);
 
         Assert.True(exit == 0, output.ToString());
+        Assert.False(Directory.Exists(orphan));
+        Assert.False(Directory.Exists(orphanTemp));
         Assert.Equal(["running", "green"], received.Select(run => run.Status));
         Assert.All(received, run => Assert.Equal(first, run.TipSha));
         Assert.Equal(first, File.ReadAllText(Path.Combine(checkout, "tested.sha")).Trim());
@@ -1175,15 +1180,141 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
         Assert.Null(store.Read("PROJ-002").ActiveRun);
     }
 
+    [Fact]
+    public async Task SpecialEntriesAreHashedWithoutOpeningAndCommandsFinish()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var fixture = DurableFixture();
+        using var http = fixture.Http;
+        var checkout = Path.Combine(_root, "durable");
+        var other = Path.Combine(checkout, ".post-merge-work", "other", "temp");
+        Directory.CreateDirectory(other);
+        var executed = new List<string>();
+        var worker = DurableWorker(http, executed, afterCheckpoint: _ =>
+        {
+            using var saved = JsonDocument.Parse(File.ReadAllText(Path.Combine(checkout, ".post-merge-journal.json")));
+            Assert.Equal(JsonValueKind.String, saved.RootElement.GetProperty("workspaceDigest").ValueKind);
+            return Task.CompletedTask;
+        });
+        var clean = worker.WorkspaceDigest();
+        var fifo = Path.Combine(other, "pipe");
+        Assert.True((await ProcessRunner.RunAsync("mkfifo", [fifo], checkout, ct: default)).Success);
+        var withPipe = worker.WorkspaceDigest();
+        Assert.NotEqual(clean, withPipe);
+        Assert.Equal(withPipe, worker.WorkspaceDigest());
+        using var otherSocket = new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.Unix,
+            System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Unspecified);
+        // Bind from a short alias because the fixture's checkout path can exceed sun_path.
+        var alias = Path.Combine("/tmp", "pm-test-" + Guid.NewGuid().ToString("N")[..12]);
+        Directory.CreateSymbolicLink(alias, other);
+        try
+        {
+            otherSocket.Bind(new System.Net.Sockets.UnixDomainSocketEndPoint(Path.Combine(alias, "socket")));
+            var workspace = Path.Combine(checkout, ".post-merge-work", fixture.Journal.Owner);
+            var temp = ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(), workspace, "pm-");
+            ReviewAttemptTemp.Ensure(temp, workspace, mustBeNew: true);
+            Assert.True((await ProcessRunner.RunAsync("mkfifo", [Path.Combine(temp, "pipe")], checkout, ct: default)).Success);
+            using var socket = new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.Unix,
+                System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Unspecified);
+            socket.Bind(new System.Net.Sockets.UnixDomainSocketEndPoint(Path.Combine(temp, "socket")));
+            Assert.Equal(0, await worker.ExecuteJournalAsync(fixture.Journal, default));
+            Assert.Equal(["build", "suite"], executed);
+            Assert.Equal("green", Assert.Single(new PostMergeRunStore(fixture.StoreRoot).Read("PROJ-002").Runs).Status);
+        }
+        finally { Directory.Delete(alias); }
+    }
+
+    [Fact]
+    public async Task SupersededJournalArchivesAndRemovesOwnedDirectoriesWithoutFollowingLinks()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var fixture = DurableFixture();
+        using var fixtureHttp = fixture.Http;
+        var checkout = Path.Combine(_root, "durable");
+        var workspace = Path.Combine(checkout, ".post-merge-work", fixture.Journal.Owner);
+        var temp = ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(), workspace, "pm-");
+        Directory.CreateDirectory(workspace);
+        var outside = Directory.CreateDirectory(Path.Combine(_root, "outside")).FullName;
+        File.WriteAllText(Path.Combine(outside, "keep"), "original");
+        Directory.CreateSymbolicLink(Path.Combine(workspace, "link"), outside);
+        ReviewAttemptTemp.Ensure(temp, workspace, mustBeNew: true);
+        Directory.CreateSymbolicLink(Path.Combine(temp, "link"), outside);
+        File.WriteAllText(Path.Combine(checkout, ".post-merge-journal.json"),
+            JsonSerializer.Serialize(fixture.Journal, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        using var http = new HttpClient(new Handler(_ => Task.FromResult(Json(PostMergeProjectState.Empty("demo")))))
+            { BaseAddress = new Uri("http://test/") };
+        var worker = new PostMergeRunCommand(new("demo", checkout, "http://test/", "develop", "origin", "unused",
+            "window", 1, TimeSpan.Zero, 1, [], false) { StateProjectId = "PROJ-002" }, TextWriter.Null,
+            new FixedClock(), http);
+        Assert.Equal(0, await worker.ExecuteAsync(default, recoveryOnly: true));
+        Assert.False(Directory.Exists(workspace));
+        Assert.False(Directory.Exists(temp));
+        Assert.True(File.Exists(Path.Combine(checkout, ".post-merge-evidence", fixture.Journal.Owner + ".json")));
+        Assert.Equal("original", File.ReadAllText(Path.Combine(outside, "keep")));
+    }
+
+    [Fact]
+    public async Task StalledDigestTimesOutAndReleasesCheckout()
+    {
+        var fixture = DurableFixture();
+        using var http = fixture.Http;
+        var clock = new FakeTimeProvider(Now);
+        var executed = new List<string>();
+        var output = new StringWriter();
+        using var release = new ManualResetEventSlim();
+        using var returned = new ManualResetEventSlim();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var marker = Path.Combine(_root, "durable", "marker");
+        File.WriteAllText(marker, "content");
+        var stalled = 0;
+        var sawNull = false;
+        var worker = DurableWorker(http, executed, clock: clock, output: output,
+            beforeDigestEntry: (entry, _) =>
+            {
+                if (entry != marker || Interlocked.Increment(ref stalled) != 2) return;
+                entered.SetResult();
+                release.Wait();
+                returned.Set();
+            },
+            executor: (command, _) =>
+            {
+                if (command == "suite")
+                {
+                    using var saved = JsonDocument.Parse(File.ReadAllText(Path.Combine(_root, "durable", ".post-merge-journal.json")));
+                    sawNull = saved.RootElement.GetProperty("workspaceDigest").ValueKind == JsonValueKind.Null;
+                }
+                executed.Add(command);
+                return Task.FromResult((0, false, ""));
+            });
+        try
+        {
+            var pending = Task.Run(() => worker.ExecuteJournalAsync(fixture.Journal, default));
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            clock.Advance(TimeSpan.FromMinutes(2));
+            Assert.Equal(0, await pending.WaitAsync(TimeSpan.FromSeconds(15)));
+            Assert.True(sawNull);
+            Assert.Equal(["build", "suite"], executed);
+            Assert.Contains("checkpoint timed out at", output.ToString());
+            var nextOutput = new StringWriter();
+            Assert.Equal(0, await DurableWorker(http, new(), output: nextOutput).ExecuteAsync(default, recoveryOnly: true));
+            Assert.DoesNotContain("checkout already claimed", nextOutput.ToString());
+        }
+        finally
+        {
+            release.Set();
+            returned.Wait(TimeSpan.FromSeconds(5));
+        }
+    }
+
     private PostMergeRunCommand DurableWorker(HttpClient http, List<string> executed,
         Func<CancellationToken, Task>? afterCheckpoint = null, Func<CancellationToken, Task>? afterTerminal = null,
         Func<string, CancellationToken, Task<(int ExitCode, bool TimedOut, string Output)>>? executor = null,
-        TimeProvider? clock = null)
+        TimeProvider? clock = null, TextWriter? output = null, Action<string, CancellationToken>? beforeDigestEntry = null)
         => new(new("demo", Path.Combine(_root, "durable"), "http://test/", "develop", "origin", "unused",
-            "window", 1, TimeSpan.Zero, 1, [], false), TextWriter.Null, clock ?? new FixedClock(), http, () => new(0, 0))
+            "window", 1, TimeSpan.Zero, 1, [], false), output ?? TextWriter.Null, clock ?? new FixedClock(), http, () => new(0, 0))
         {
             CommandExecutor = executor ?? ((command, _) => { executed.Add(command); return Task.FromResult((0, false, "")); }),
-            AfterCheckpoint = afterCheckpoint, AfterTerminalPrepared = afterTerminal,
+            AfterCheckpoint = afterCheckpoint, AfterTerminalPrepared = afterTerminal, BeforeDigestEntry = beforeDigestEntry,
             ReceiptDelay = (_, _) => Task.CompletedTask,
         };
 
