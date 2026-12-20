@@ -2316,7 +2316,11 @@ unreported claim expires with its lease and is queued again.
   `DOTNET_CLI_USE_MSBUILD_SERVER=0`, which every build the agent starts inherits;
   this is the only fence point, because the agent writes its own `dotnet`
   command lines. `ReviewBuildServerIsolation` remains the stricter per-attempt
-  fence on top of it. (2) Worker teardown kills the worker cgroup
+  fence on top of it. Linux coding attempts have a random persisted
+  compiler ID (AGT-5219), reused across builds in the worker. The worker reaps
+  that exact compiler before writing its result, and cancellation and slot
+  cleanup also reap it on hosts without delegation. Old specs without an ID
+  disable shared compilation. (2) Worker teardown kills the worker cgroup
   (`cgroup.kill`), so a fixture cannot survive the run, and the count lands on
   the `worker-envelope` line. (3) Daemon start moves everything that is not
   itself out of the unit cgroup into a `strays/` leaf before asking for

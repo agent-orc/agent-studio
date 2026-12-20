@@ -4,13 +4,14 @@ using System.Runtime.InteropServices;
 namespace AgentStudio.TaskServer.Contracts;
 
 /// <summary>Reaps a command's Roslyn server, including on hosts without delegated cgroups.</summary>
-internal static class CommandCompilerServer
+public static class CommandCompilerServer
 {
     [DllImport("libc", EntryPoint = "getuid")]
     private static extern uint GetUid();
 
-    internal static void Stop(string id, Action<string>? log)
+    public static void Stop(string id, Action<string>? log)
     {
+        if (!OperatingSystem.IsLinux() || !Guid.TryParseExact(id, "N", out _)) return;
         var uid = GetUid().ToString(System.Globalization.CultureInfo.InvariantCulture);
         foreach (var directory in Directory.EnumerateDirectories("/proc"))
         {

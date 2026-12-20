@@ -222,10 +222,14 @@ older than 72 hours are swept hourly (`ReviewWorkspaceRetention`).
 ## 2a. Coding workers: private temp and compiler CPU accounting (AGT-4745)
 
 With SDK 10.0.301 on Linux, builds with distinct `TMPDIR` values can still
-connect to the same `VBCSCompiler` pipe. The coding worker and its CLI receive
-`UseSharedCompilation=false`, so each build starts its own compiler process
-inside the worker's cgroup. Coding teardown skips the shared compiler endpoint
-when it asks the SDK to stop build servers.
+connect to the same `VBCSCompiler` pipe. AGT-5219 assigns each Linux coding
+attempt a random `SharedCompilationId` and sets `UseSharedCompilation=true`
+at both the worker and CLI boundaries. The first build starts the compiler
+inside that worker's cgroup, where subsequent builds reuse it. Older specs
+without an ID and non-Linux workers disable shared compilation. The runner
+reaps only the compiler with the attempt's exact pipe name and user before
+writing the result, with slot cleanup covering interrupted workers. SDK
+shutdown still skips the shared default compiler endpoint.
 
 The runner starts each coding worker with `TMPDIR=/tmp/cw-<12 hex>`, a short
 path based on the worker directory digest that leaves room for Unix socket
