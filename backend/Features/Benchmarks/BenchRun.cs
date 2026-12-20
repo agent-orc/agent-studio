@@ -21,6 +21,8 @@ public sealed record BenchRun(Guid Id, BenchKit Kit, string KitCommit, string Te
     public DateTimeOffset? FinishedAt => EndedAt;
     public string? Brief { get; init; }
     public string? InitialPlanner { get; init; }
+    public string? UsageReaderSponsorId { get; init; }
+    public string? StudioHostname { get; init; }
 }
 
 internal static class BenchRunStates

@@ -65,6 +65,7 @@ internal static class BenchRunRegistration
         registrations.AddSingleton<BenchRunStore>();
         registrations.AddSingleton<BenchKitReader>();
         registrations.AddSingleton<BenchRunService>();
+        registrations.AddSingleton<BenchUsageReader>();
         registrations.AddSingleton<BenchLimitEnforcer>();
         registrations.AddSingleton<BenchPhaseService>();
         registrations.AddSingleton<IBenchPhaseEffects, BenchPhaseEffects>();

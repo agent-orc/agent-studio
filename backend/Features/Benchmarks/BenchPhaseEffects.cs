@@ -254,7 +254,11 @@ internal sealed class BenchPhaseEffects(ProjectRegistry projects, TaskScannerSer
     internal static string DeploymentInstructions(BenchRun run, BenchPhase phase) =>
         $"\n\nBenchmark {phase.Id} ({phase.Gate}): deploy the accepted version at https://{Hostname(run, phase)}/. "
         + $"Keep the phase hostnames available. Declare the current version as a separate named lifecycle environment (with an explicit order) and a separate stage environment at {run.ProjectName}.{run.BaseDomain}; "
-        + "the benchmark harness promotes the accepted version to Stage after its gate. Tag related cards phase-" + phase.Id.ToLowerInvariant() + ".";
+        + "the benchmark harness promotes the accepted version to Stage after its gate. Tag related cards phase-" + phase.Id.ToLowerInvariant() + "."
+        + (run.StudioHostname is { } studio && run.ProjectId is { } project
+            ? $" Declare STUDIO_USAGE_TOKEN as a secret in each benchmark application environment and set STUDIO_USAGE_URL to https://{studio}/api/projects/{Uri.EscapeDataString(project)}/token-usage/by-phase. "
+                + "Studio binds the credential automatically. For edge hosting, enable runtimeIdentity and resolve the secret on the application server using Studio hosted-app identity."
+            : "");
 
     private static string CardId(BenchRun run, BenchPhase phase) => $"bench-{run.Id:N}-{phase.Id.ToLowerInvariant()}-round-{phase.Rounds}";
     private static string Hostname(BenchRun run, BenchPhase phase) => $"{run.ProjectName}-{phase.Version}.{run.BaseDomain}";

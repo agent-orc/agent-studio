@@ -1,6 +1,11 @@
 extern alias Runner;
 
 using AgentStudio.Secrets;
+using AgentStudio.Benchmarks;
+using AgentStudio.Bus;
+using AgentStudio.Registry;
+using AgentStudio.Tasks;
+using AgentStudio.TaskServer.Contracts.RunnerWire;
 using System.Buffers.Text;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
@@ -209,6 +214,186 @@ public sealed class WorkloadIdentityEndpointTests : IDisposable
             entry => entry.Raw.Contains(token, StringComparison.Ordinal) || entry.Raw.Contains(firstValue, StringComparison.Ordinal));
         var secretAudit = JsonSerializer.Serialize(factory.Services.GetRequiredService<SecretAuditLog>().Read(null, 100));
         Assert.False(secretAudit.Contains(token, StringComparison.Ordinal) || secretAudit.Contains(firstValue, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Benchmark_deploys_resolve_the_same_run_usage_reader_without_manual_bindings()
+    {
+        var id = Guid.NewGuid();
+        var name = $"bench-{id:N}";
+        var path = Path.Combine(Workspace, "projects", name);
+        var declarationsPath = Path.Combine(path, "docs", "deployments", "environments");
+        Directory.CreateDirectory(declarationsPath);
+        GitServiceTestBuilder.RunFixtureGit(path, "init", "-b", "main");
+        var usageLog = new UsageReaderLog();
+        using var factory = Factory(publicHost: "studio.example", extra: new()
+        {
+            ["WatchPaths:0:Name"] = name, ["WatchPaths:0:Path"] = path,
+            ["WatchPaths:0:RootPath"] = path, ["WatchPaths:0:RepositoryPath"] = path,
+        }).WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddSingleton<ILogger<BenchUsageReader>>(usageLog)));
+        using var client = Client(factory);
+        var services = factory.Services;
+        var registry = services.GetRequiredService<ProjectRegistry>();
+        var project = registry.EnsureProjectForStorage(path, name, DefaultWorkspace.Id, _clock);
+        var security = services.GetRequiredService<AccessSecurityStore>();
+        var enrolled = security.EnrollRunner(security.CreateEnrollment(new RunnerEnrollmentRequest("bench-host", [RunnerScopes.Deploy], null, null, [project.Id])).Code);
+        var host = enrolled.Runner.Id;
+        const string sponsor = "fixture-sponsor";
+        var now = _clock.GetUtcNow();
+        var run = new BenchRun(id, new("kit", "main", "v1", new string('a', 64)), "commit", "static-web",
+            new("pilot", "team", new Dictionary<string, BenchMemberSettings>()), 1000, 6, name,
+            BenchRunStates.Running, now, now, ProjectId: project.Id, Phases: BenchPhasePolicy.Create(), BaseDomain: "example.com")
+        { UsageReaderSponsorId = sponsor, StudioHostname = "studio.example" };
+        var store = services.GetRequiredService<BenchRunStore>();
+        store.Write(run with { State = BenchRunStates.Created, StartedAt = null });
+        var usage = services.GetRequiredService<BenchUsageReader>();
+        await usage.IssueAsync(run, default);
+        store.Write(run);
+        var issued = Assert.Single(security.ListUsageReaderTokens());
+        Assert.Equal(now.AddHours(6).AddDays(7).UtcDateTime, issued.ExpiresAt);
+        Assert.Equal(sponsor, issued.CreatedBy);
+
+        void Declare(string environment, string kind, string domain, bool secret, bool identity)
+        {
+            File.WriteAllText(Path.Combine(declarationsPath, environment + ".json"), JsonSerializer.Serialize(new
+            {
+                id = environment, name = environment, kind, targetHostId = host, address = "https://" + domain,
+                template = "container", destination = "edge", healthUrl = "https://" + domain + "/health", domains = new[] { domain },
+                secretRefs = secret ? new[] { BenchUsageReader.SecretName } : Array.Empty<string>(), runtimeIdentity = identity,
+            }));
+        }
+        var stageDomain = name + ".example.com";
+        var versionDomain = name + "-v1.example.com";
+        Declare("team-stage", "stage", stageDomain, true, true);
+        Declare("team-version", "other", versionDomain, true, false);
+        Declare("unrelated", "other", "other.example.com", true, true);
+        Declare("no-secret", "other", name + "-v2.example.com", false, true);
+        services.GetRequiredService<ProjectSettingsService>().SetRunTargetDomainSuffixes(name,
+            [stageDomain, versionDomain, "other.example.com", name + "-v2.example.com"]);
+        var environments = services.GetRequiredService<ProjectEnvironmentService>();
+        var artifact = "registry.example/app@sha256:" + new string('a', 64);
+        var state = new ProjectEnvironmentService.State();
+        foreach (var declaration in environments.Declarations(name)!)
+            state.Jobs.Add(new DeployJob(Guid.NewGuid().ToString("N"), name, declaration.Id, host, artifact,
+                "container", "edge", null, declaration.SecretRefs, declaration.ContainerPort, null, "queued", now.UtcDateTime,
+                Hosting: declaration.Hosting, EnvironmentKind: declaration.Kind));
+        var stateDirectory = Directory.CreateDirectory(Path.Combine(Workspace, "deployments"));
+        File.WriteAllText(Path.Combine(stateDirectory.FullName, name + ".json"), JsonSerializer.Serialize(state, JsonSerializerOptions.Web));
+
+        using var hostClient = Client(factory);
+        hostClient.DefaultRequestHeaders.Authorization = new("Bearer", enrolled.Secret);
+        var desired = await hostClient.GetFromJsonAsync<RunTargetDesiredState>($"/api/deploy/run-targets/{host}/desired-state");
+        Assert.NotNull(desired);
+        var stage = Assert.Single(desired.Environments, spec => spec.EnvironmentId == "team-stage");
+        var version = Assert.Single(desired.Environments, spec => spec.EnvironmentId == "team-version");
+        Assert.NotNull(stage.JobId);
+        Assert.NotNull(version.JobId);
+        var bindings = services.GetRequiredService<ProjectSecretBindings>();
+        var stageBinding = Assert.Single(bindings.List(project.Id, stage.EnvironmentId));
+        var versionBinding = Assert.Single(bindings.List(project.Id, version.EnvironmentId));
+        Assert.Equal(sponsor, stageBinding.ApprovedBy);
+        Assert.Equal(sponsor, versionBinding.ApprovedBy);
+        Assert.Equal($"secret://{project.Id}/team-version/{BenchUsageReader.SecretName}", versionBinding.Reference);
+        Assert.Empty(bindings.List(project.Id, "unrelated"));
+        Assert.Empty(bindings.List(project.Id, "no-secret"));
+
+        // The leased deploy job and runtime-identity app resolve through the existing secret endpoints.
+        using var deployRead = await PostApp(client, SecretEndpoints.ResolvePath, enrolled.Secret, new
+        {
+            reference = versionBinding.Reference, purpose = "deploy:version",
+            workload = new { kind = "deploy-job", project = name, version.JobId, version.LeaseToken }
+        });
+        Assert.Equal(HttpStatusCode.OK, deployRead.StatusCode);
+        var secret = (await deployRead.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("value").GetString()!;
+        using var recipient = RSA.Create(2048);
+        using var appIssue = await PostApp(client, HostedAppIdentityProtocol.IssuePath, enrolled.Secret,
+            new HostedAppIdentityRequest(name, stage.EnvironmentId, artifact, Convert.ToBase64String(recipient.ExportSubjectPublicKeyInfo())));
+        Assert.Equal(HttpStatusCode.OK, appIssue.StatusCode);
+        var appToken = (await appIssue.Content.ReadFromJsonAsync<HostedAppIdentityEnvelope>())!.Open(recipient);
+        using var appRead = await PostApp(client, HostedAppIdentityProtocol.ResolvePath, appToken, new { name = BenchUsageReader.SecretName });
+        Assert.Equal(HttpStatusCode.OK, appRead.StatusCode);
+        Assert.True(secret == (await appRead.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("value").GetString());
+        Assert.True(environments.Report(name, stage.JobId!, new(stage.LeaseToken!, true, "health-ok")));
+        Assert.True(environments.Report(name, version.JobId!, new(version.LeaseToken!, true, "health-ok")));
+
+        await services.GetRequiredService<AgentMessageBusStore>().AppendAsync(Workspace, new AgentMessage
+        {
+            Id = Guid.NewGuid().ToString("N"), CreatedAt = project.CreatedAt.AddSeconds(1), ParticipantId = "agent:codex", Role = "actor",
+            Kind = "token-usage", Project = name, JobId = "fixture", Topic = "token",
+            Tokens = new AgentMessageTokens(Input: 100, Output: 20, Model: "gpt-5.6-sol"),
+        });
+        services.GetRequiredService<TaskIndexCache>().ForceRefresh();
+        using var app = Client(factory);
+        app.DefaultRequestHeaders.Authorization = new("Bearer", secret);
+        var url = $"/api/projects/{project.Id}/token-usage/by-phase";
+        using var read = await app.GetAsync(url);
+        Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+        var row = Assert.Single((await read.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("rows").EnumerateArray());
+        Assert.Equal(100, row.GetProperty("inputTokens").GetInt64());
+        var other = registry.EnsureProjectForStorage(Directory.CreateDirectory(Path.Combine(Workspace, "other")).FullName,
+            "other-project", DefaultWorkspace.Id, _clock);
+        Assert.Equal(HttpStatusCode.Forbidden, (await app.GetAsync($"/api/projects/{other.Id}/token-usage/by-phase")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await app.GetAsync($"/api/projects/{project.Id}/token-usage/summary")).StatusCode);
+        Assert.Single(security.ListUsageReaderTokens());
+        var source = new SecretReference(SecretScope.Workspace, SecretAccessPolicy.BenchUsageReaderPrefix + id.ToString("N"));
+        await Assert.ThrowsAsync<SecretAccessDeniedException>(() => services.GetRequiredService<ISecretProvider>().GetForWorkloadAsync(
+            source, new SecretWorkload(SecretWorkload.DeployJob, host, project.Id, stage.EnvironmentId, [source.Name]), "deploy:stage"));
+        Assert.DoesNotContain(secret, File.ReadAllText(Path.Combine(store.RunDirectory(id), "run.json")));
+        Assert.DoesNotContain(secret, JsonSerializer.Serialize(desired));
+        foreach (var phase in run.Phases!)
+        {
+            var instructions = BenchPhaseEffects.DeploymentInstructions(run, phase);
+            Assert.Contains("STUDIO_USAGE_TOKEN", instructions);
+            Assert.Contains("STUDIO_USAGE_URL", instructions);
+            Assert.Contains("https://studio.example" + url, instructions);
+            Assert.DoesNotContain(secret, instructions);
+        }
+        Assert.DoesNotContain(secret, JsonSerializer.Serialize(services.GetRequiredService<SecretAuditLog>().Read(null, 100)));
+        Assert.DoesNotContain(services.GetRequiredService<ControlPlaneAuditLog>().Read(1, 100), entry => entry.Raw.Contains(secret, StringComparison.Ordinal));
+        Assert.Contains(usageLog.Messages, message => message.Contains("Issued benchmark usage reader", StringComparison.Ordinal));
+        Assert.Equal(2, usageLog.Messages.Count(message => message.Contains("Bound benchmark usage reader", StringComparison.Ordinal)));
+        Assert.All(usageLog.Messages, message => Assert.False(message.Contains(secret, StringComparison.Ordinal)));
+
+        store.Write(run with { State = BenchRunStates.Finished });
+        await services.GetRequiredService<BenchRunService>().SweepAsync(default);
+        Assert.Equal(HttpStatusCode.OK, (await app.GetAsync(url)).StatusCode);
+        _clock.Advance(TimeSpan.FromHours(6).Add(TimeSpan.FromDays(7)));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await app.GetAsync(url)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Interrupted_benchmark_setup_revokes_the_token_even_before_the_value_is_stored()
+    {
+        using var factory = Factory();
+        var services = factory.Services;
+        var id = Guid.NewGuid();
+        var now = _clock.GetUtcNow();
+        var run = new BenchRun(id, new("kit", "main", "v1", new string('a', 64)), "commit", "static-web",
+            new("pilot", "team", new Dictionary<string, BenchMemberSettings>()), 1000, 6, $"bench-{id:N}",
+            BenchRunStates.Created, now, ProjectId: "fixture-project") { UsageReaderSponsorId = "fixture-sponsor" };
+        var store = services.GetRequiredService<BenchRunStore>();
+        store.Write(run);
+        var security = services.GetRequiredService<AccessSecurityStore>();
+        var (_, secret) = security.CreateUsageReaderToken(run.ProjectId!, run.ProjectName, now.AddDays(7).UtcDateTime, run.UsageReaderSponsorId, id);
+        Assert.NotNull(security.AuthenticateUsageReader(secret));
+        await services.GetRequiredService<BenchRunService>().SweepAsync(default);
+        Assert.Equal(BenchRunStates.Failed, store.Read(id)!.State);
+        Assert.Equal("bench-setup-interrupted", store.Read(id)!.Failure);
+        Assert.Null(security.AuthenticateUsageReader(secret));
+        Assert.NotNull(Assert.Single(security.ListUsageReaderTokens()).RevokedAt);
+        Assert.Throws<SecurityOperationException>(() => security.CreateUsageReaderToken(run.ProjectId!, run.ProjectName,
+            now.AddDays(7).UtcDateTime, run.UsageReaderSponsorId, id));
+        Assert.DoesNotContain(secret, File.ReadAllText(Path.Combine(store.RunDirectory(id), "run.json")));
+    }
+
+    private sealed class UsageReaderLog : ILogger<BenchUsageReader>
+    {
+        public List<string> Messages { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Messages.Add(formatter(state, exception));
     }
 
     private static async Task<HttpResponseMessage> PostApp(HttpClient client, string path, string bearer, object body)

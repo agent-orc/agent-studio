@@ -124,6 +124,28 @@ order, declare only its version hostname and remain available after the gate.
 Benchmark release creation automatically deploys the active version. Stage
 depends on that version and waits for the benchmark gate.
 
+
+Each new run receives one usage reader token scoped to its stable project ID.
+Studio issues it under the run's Owner sponsor during setup, before enabling
+pickup. It expires at `startedAt + timeLimitHours + 7 days`, and remains valid
+through a finished or limit-stopped run until expiry or Owner revocation.
+Setup failure, including interrupted setup, revokes the token using the run
+ID, even if the value was never stored. The source value is held only in the
+secret provider as a platform-only workspace secret. No run record, card or
+log contains it.
+
+The phase instructions provide `STUDIO_USAGE_URL` with the full HTTPS URL
+`https://<ReleaseChecks:StudioHostname>/api/projects/<projectId>/token-usage/by-phase`
+and the secret name `STUDIO_USAGE_TOKEN`. Before a deploy job is handed to
+its host, Studio copies the same value to each claimed environment that
+both declares the name and has exactly its benchmark Stage or version
+hostname. The binding is `secret://<projectId>/<environmentId>/STUDIO_USAGE_TOKEN`,
+approved by the recorded sponsor. Environment IDs are chosen by the team.
+Undeclared names and unrelated hostnames receive no automatic binding.
+Edge-hosted apps should enable `runtimeIdentity` and resolve the binding on
+the application server through the existing hosted-app identity workflow.
+See [Application usage reader](../domains/tokens.md#application-usage-reader).
+
 ## Run record and limit behaviour
 
 | Field | Meaning |
@@ -138,6 +160,7 @@ depends on that version and waits for the benchmark gate.
 | `state` | `created`, `running`, `budget-reached`, `time-reached`, `finished` or `failed`. |
 | `createdAt`, `startedAt`, `endedAt`, `finishedAt` | UTC times. `finishedAt` mirrors `endedAt`. Start and end are null until reached. |
 | `requestedBy`, `failure` | Actor requesting the run and nullable failure code. |
+| `usageReaderSponsorId`, `studioHostname` | Optional Owner sponsor and Studio hostname for automatic usage reader provisioning. Older records may omit them and retain the previous manual workflow. |
 | `pendingLimit`, `limitReachedAt` | Durable pending stop reason and observation time while Ready card holds are being applied. Otherwise null. |
 
 Studio starts the clock after team publication and enables project pickup.

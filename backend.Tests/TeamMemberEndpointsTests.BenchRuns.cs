@@ -11,6 +11,7 @@ using AgentStudio.Cli;
 using AgentStudio.Quota;
 using AgentStudio.Registry;
 using AgentStudio.Security;
+using AgentStudio.Secrets;
 using AgentStudio.Runner;
 using AgentStudio.Shared;
 using AgentStudio.Tasks;
@@ -148,6 +149,11 @@ public sealed partial class TeamMemberEndpointsTests
 
         var first = await Start();
         Assert.Equal(BenchRunStates.Running, first.State);
+        var usageSecurity = services.GetRequiredService<AccessSecurityStore>();
+        var reader = Assert.Single(usageSecurity.ListUsageReaderTokens());
+        Assert.Equal(first.ProjectId, reader.Project);
+        Assert.Equal(first.UsageReaderSponsorId, reader.CreatedBy);
+        Assert.Equal(first.StartedAt!.Value.AddHours(first.TimeLimitHours).AddDays(7).UtcDateTime, reader.ExpiresAt);
         Assert.Equal(checksum, first.Kit.Checksum);
         Assert.Equal(kitFiles["brief.md"], first.Brief);
         Assert.Null(first.InitialPlanner);
@@ -228,7 +234,13 @@ public sealed partial class TeamMemberEndpointsTests
         var followup = services.GetRequiredService<TaskScannerService>().FindJob($"bench-{first.Id:N}-p3-round-1", project.StorageLocation);
         Assert.NotNull(followup);
         Assert.Equal(TaskStates.Ready, followup.State);
-        Assert.Contains("progress: Learning progress is missing on Stage.", File.ReadAllText(Path.Combine(followup.FolderPath, "prompt.md")));
+        var followupPrompt = File.ReadAllText(Path.Combine(followup.FolderPath, "prompt.md"));
+        Assert.Contains("progress: Learning progress is missing on Stage.", followupPrompt);
+        Assert.Contains("STUDIO_USAGE_TOKEN", followupPrompt);
+        Assert.Contains($"STUDIO_USAGE_URL to https://robert.omgai.dev/api/projects/{project.Id}/token-usage/by-phase", followupPrompt);
+        var usageSource = new SecretReference(SecretScope.Workspace, SecretAccessPolicy.BenchUsageReaderPrefix + first.Id.ToString("N"));
+        var runSecret = await services.GetRequiredService<ISecretProvider>().GetForPlatformAsync(usageSource, "bench:test");
+        Assert.DoesNotContain(runSecret.Value, followupPrompt);
         Assert.Equal("running", store.Read(first.Id)!.Phases![2].State);
 
         string Card(ProjectRecord target, string state)
@@ -271,6 +283,7 @@ public sealed partial class TeamMemberEndpointsTests
         _clock.Advance(TimeSpan.FromHours(1));
         await runs.SweepAsync(default);
         Assert.Equal(BenchRunStates.TimeReached, store.Read(second.Id)!.State);
+        Assert.Equal(2, usageSecurity.ListUsageReaderTokens().Count(token => token.RevokedAt is null));
         Assert.Equal("bench-time-reached", scanner.FindJob(secondCard, secondProject.StorageLocation)!.OperatorPark!.Reason);
         await runs.DrainAsync();
     }
