@@ -14,7 +14,7 @@ green waves in AGT-5035. Nothing here changes AGT-PROD.
 
 | Part | Value | Source |
 |---|---|---|
-| Namespace | `studio-dev` (agent Jobs later in `studio-dev-jobs`) | [`deploy/k8s/cluster/dev`](../../../deploy/k8s/cluster/dev/kustomization.yaml) |
+| Namespace | `studio-dev` (DEV fixture Jobs in `studio-dev-jobs`) | [`deploy/k8s/cluster/dev`](../../../deploy/k8s/cluster/dev/kustomization.yaml) |
 | Origin | `https://studio-dev.kori.internal`, Traefik ingress, TLS Secret `studio-dev-tls` | [`deploy/k8s/overlays/dev`](../../../deploy/k8s/overlays/dev/kustomization.yaml) |
 | State | PersistentVolumeClaims `studio-data` (50 GiB, Studio state) and `runner-state` (100 GiB, runner slots), class `local-path` | `settings.yaml`, `runners.yaml` of the overlay |
 | Cap | ResourceQuota `studio-dev-pilot-cap`: 8 cores and 16 GiB for requests and limits (AGT-4893 D3) | `resource-quota.yaml` |
@@ -281,6 +281,138 @@ deploy/k8s/scripts/check-dev-isolation --inventory dev-isolation.json
 
 Exit 0 and five `ok` lines mean DEV is isolated. Keep the inventory and the
 output with the deploy record of the release.
+
+### 12. Run the DEV Kubernetes fixture
+
+AGT-5039 adds an explicit fixture command to the standalone Task Server.
+Run it on an operator-controlled Linux machine with the current KORI k3s
+context, the built `task-server` binary (or the .NET SDK and this checkout),
+`regctl`, and a private IPv4 address reachable from the Kata Pod. Allow TCP
+5085 from the fixture Pod network to that address. Choose a quiet DEV window
+with one core and 1 GiB of physical headroom for the fixture quota, including
+Kata overhead, inside the existing DEV capacity reservation. The fixture
+neither claims Studio tasks nor needs Git or model credentials.
+
+Apply the namespace from step 4, then the separate DEV Jobs overlay as the
+operator. The normal Flux applier in `studio-dev` has no access to this
+namespace. Verify the restricted identity and quota:
+
+```sh
+kubectl apply -k deploy/k8s/cluster/dev
+kubectl apply -k deploy/k8s/overlays/dev/jobs
+kubectl get runtimeclass kata
+kubectl -n studio-dev-jobs get resourcequota studio-dev-fixture-cap
+kubectl auth can-i create jobs.batch -n studio-dev-jobs --as=system:serviceaccount:studio-dev-jobs:studio-job-runner
+kubectl auth can-i get nodes --as=system:serviceaccount:studio-dev-jobs:studio-job-runner
+kubectl auth can-i get secrets -n studio-dev-jobs --as=system:serviceaccount:studio-dev-jobs:studio-job-runner
+```
+
+Expect `yes`, `no`, `no` for the three authorization checks. The quota caps
+one Job and one Pod and bounds requests and limits. Retain the output with
+the fixture record.
+
+Set `CALLBACK_IP` to the operator machine's reachable private IPv4 address.
+The overlay denies ingress and egress by default. Allow only start-grant
+callback traffic to the chosen address and port for this fixture:
+
+```sh
+: "${CALLBACK_IP:?Set CALLBACK_IP to the operator machine private IPv4 address}"
+kubectl apply -f - <<EOF
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fixture-start-callback
+  namespace: studio-dev-jobs
+spec:
+  podSelector:
+    matchExpressions:
+      - key: studio.agent/attempt-id
+        operator: Exists
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: ${CALLBACK_IP}/32
+      ports:
+        - protocol: TCP
+          port: 5085
+EOF
+```
+
+Create a protected, persistent fixture directory with a distinct attempt ID
+for this run. Resolve the public curl fixture image to an immutable digest
+once, and retain the digest for any restart. Obtain a short-lived token of
+`studio-job-runner` and the API's CA from the operator context. The token is
+used only by the controller; the Pod has no Kubernetes access token.
+
+```sh
+umask 077
+ATTEMPT_ID=dev-fixture-001
+FIXTURE_STATE="$HOME/.local/state/studio-dev-jobs/$ATTEMPT_ID"
+mkdir -p "$FIXTURE_STATE"
+if [ ! -s "$FIXTURE_STATE/image" ]; then
+  FIXTURE_DIGEST=$(regctl image digest docker.io/curlimages/curl:8.12.1) &&
+    printf 'docker.io/curlimages/curl@%s\n' "$FIXTURE_DIGEST" > "$FIXTURE_STATE/image"
+fi
+kubectl -n studio-dev-jobs create token studio-job-runner --duration=15m > "$FIXTURE_STATE/api-token"
+kubectl config view --minify --flatten --raw -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d > "$FIXTURE_STATE/api-ca.crt"
+KUBERNETES_API=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
+```
+
+Run the fixture controller from the repository root. It opens only the
+fixture's start-grant listener, submits one Job, waits for its result, writes
+the result and acknowledgement to the ledger, and verifies foreground
+cleanup. The private callback carries only the one-use fixture grant, which
+is bound to the observed Pod UID. Keep the listener inside the DEV network.
+
+```sh
+SSL_CERT_FILE="$FIXTURE_STATE/api-ca.crt" dotnet run --no-launch-profile --project task-server -- kubernetes-fixture \
+  "$FIXTURE_STATE" "$ATTEMPT_ID" "$(cat "$FIXTURE_STATE/image")" \
+  "$KUBERNETES_API" "$FIXTURE_STATE/api-token" "http://$CALLBACK_IP:5085/start" "http://0.0.0.0:5085"
+```
+
+Exit 0 and two lines of this form prove the fixture's successful result and
+verified cleanup (UID, Job name and digest vary):
+
+```text
+studio-fixture-ok:<pod-uid>
+fixture state=Acknowledged job=studio-fixture-<name-hash> digest=sha256:<result-digest> cleanup=verified
+```
+
+Verify the Job and Pod are gone, and retain the result file and redacted
+ledger state with the operator evidence:
+
+```sh
+kubectl -n studio-dev-jobs get jobs,pods -l "studio.agent/attempt-id=$ATTEMPT_ID"
+```
+
+Expect `No resources found in studio-dev-jobs namespace.` The ledger has
+state `Acknowledged`, `cleanupComplete` true and the same result digest.
+The `.result` file contains the granted Pod UID. The ledger also contains
+an attempt-scoped grant token, so redact `grantToken` from exported evidence.
+The directory itself stays protected.
+
+Exit 1 with `fixture state=Lost` means the fixture reached a typed
+infrastructure failure and cleanup was verified. Exit 2 with
+`fixture incomplete` means reconciliation or cleanup is unfinished. Retain
+the state directory and repeat the same command with the same attempt ID,
+image and callback URL after API recovery (refresh the token if needed).
+The controller looks up by attempt label and adopts the same Job. It never
+creates a second Job for a recorded completed or lost fence. For cancellation,
+stop the foreground controller and repeat the command with `--cancel` as the
+last argument. Expect `fixture state=Cancelled` for an active fixture, or its
+existing terminal state. A cancellation whose create or delete is still
+uncertain returns exit 2 until reconciliation confirms foreground cleanup.
+Use a new attempt ID for a separately admitted operator fixture after a
+terminal outcome.
+
+After the final verified result or cancellation, remove the temporary
+callback policy and token file:
+
+```sh
+kubectl -n studio-dev-jobs delete networkpolicy fixture-start-callback
+rm "$FIXTURE_STATE/api-token"
+```
 
 ## Isolation check
 
