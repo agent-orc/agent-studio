@@ -247,6 +247,10 @@ public class TaskFolderAccessIsolationTest
             // developer checkout.
             ["backend/Features/Git/IntegrationWorktreeProvider.cs"] =
                 "Deletes only the derived, Studio-owned integration worktree slot, never task storage.",
+            ["backend/Features/Projects/HostedGit/HostedGitRepository.cs"] =
+                "Atomically publishes and cleans a Studio-owned bare Git repository outside task storage.",
+            ["backend/Features/Projects/HostedGit/HostedGitEndpoints.cs"] =
+                "Atomically publishes and cleans the managed server checkout outside task storage.",
             ["backend/Features/Registry/NetworkedRepositoryCheckout.cs"] =
                 "Deletes only the server-owned Git checkout beside projects, never a task folder.",
 

@@ -18,7 +18,8 @@ and the data repository are unchanged.
 | `agent-role` | role ID | descriptor revision |
 | `goal` | `<project>:<goal key>` | goal file revision |
 | `prompt` | template name, or `team-member-occurrence:<instance>` for the assembled team member instructions | effective prompt version, or SHA-256 of the instructions |
-| `skill`, `agent-doc`, `charter` | instructions catalog ID | commit the catalog resolves for the file |
+| `skill` | qualified skill ID (for example `studio/design`) | `sha256:<hex>` of the delivered text, including declared delivery files. Legacy instructions catalog IDs retain their commit versions. |
+| `agent-doc`, `charter` | instructions catalog ID | commit the catalog resolves for the file |
 | `document` | document key or source reference | revision of the read source |
 | `model` | model | `<provider>:<model>:<thinking level>` |
 | `platform` | `studio` | commit of the running Studio build, as in the deploy release record |
@@ -28,6 +29,14 @@ call and engine decision call stores the versions it knows when it starts,
 including the team version, under its run ID. It adds the revisions of
 the sources it reads and the model it uses as it proceeds. The set is
 stored, not put into the prompt. A restarted run keeps its first capture.
+Developer runs capture the selected skill bundle, with the semantic version in
+each skill entry's optional `number` field, and the pinned Developer role
+revision. The selected bundle content and run version set commit together.
+A repeated remote claim retains the first capture for that attempt.
+When the design skill is delivered, the run also records the source
+revision of the Studio design rules. Visual review captures the rule source
+it reads. The version API retains the exact delivered skill text and its
+existing sequential history number.
 
 A decider entry with `runId` contributes that run's complete set to the
 record's `versions`. The writer never looks up the team version again, so a

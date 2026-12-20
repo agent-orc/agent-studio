@@ -153,6 +153,9 @@ public sealed partial class RemoteReviewPlanBuilder
                 changedFiles, immutableResultRef, changedFilesAtTarget, review, ct);
         if (review.PlanReaderHold is not null && plan.PublishedPlanWaitReason is not null)
             throw new ReviewPlanInputUnconfirmedException();
+        if (task is not null && plan.Commands.FirstOrDefault(command => command.Aspect == "visual-review") is { } visual)
+            _aspects.CaptureVisualReviewVersions(task.ProjectName, task.Id, review.AttemptId, repositoryPath,
+                review.Subject.ExpectedResultSha, visual.CliType, visual.Model, visual.ThinkingLevel);
         return plan;
     }
 
@@ -533,6 +536,29 @@ public sealed partial class RemoteReviewPlanBuilder
             return selected;
         }
 
+        StagedVerifyPlan KeepRoutineTests(string repository, VerifyPlan declared, StagedVerifyPlan selection)
+        {
+            // A repository with a fixed review inventory has opted into a bounded
+            // review and post-merge routine coverage. Other repositories need a
+            // runnable test command even when class or package selection is empty.
+            if (inventory is not null || docsOnly
+                || selection.Commands.Any(command => command.Kind == VerifyCommandKind.Test)
+                || !declared.Commands.Any(command => command.Kind == VerifyCommandKind.Test))
+                return selection;
+
+            var full = TestSelectionPlanner.Plan(repository, declared, changedPaths,
+                projectSettings!.TestExecution, TaskStates.AutoReview, TestExecutionLevels.Full);
+            return DeterministicTestScope.WithDigest(full with
+            {
+                Commands = selection.Commands.Concat(full.Commands.Where(command =>
+                    command.Kind == VerifyCommandKind.Test)).ToArray(),
+                Audit = full.Audit with
+                {
+                    Reasons = [.. selection.Audit.Reasons, "Review found no matching test command; runs the full declared test inventory."],
+                },
+            });
+        }
+
         Contract.ReviewPlanDto ConfirmFixedChecks(Contract.ReviewPlanDto plan)
         {
             if ((resumingHold && requiredTests is null) || (requiredTests is not null && requiredTests.Any(required =>
@@ -667,7 +693,8 @@ public sealed partial class RemoteReviewPlanBuilder
                 string.Join(" | ", selection.Audit.Reasons));
             if (!selection.Audit.FullSuiteRequired || usesSharedSelection)
             {
-                if (!usesSharedSelection && TestingStrategies.Resolve(projectSettings) == TestingStrategies.Fast)
+                if (!usesSharedSelection && (inventory is not null || docsOnly)
+                    && TestingStrategies.Resolve(projectSettings) == TestingStrategies.Fast)
                 {
                     // A folder mapping can select a declared .NET command verbatim,
                     // even when that command targets a specific class or trait.
@@ -691,6 +718,7 @@ public sealed partial class RemoteReviewPlanBuilder
                 }
                 if (UsesFixedReviewChecks(projectSettings))
                     selection = SelectFixedChecks(repositoryPath, verify, selection);
+                selection = KeepRoutineTests(repositoryPath, verify, selection);
                 toolPlan = V1ReviewPlaneEndpoints.FallbackPlan(repositoryPath, projectSettings.BuildProfile,
                     integrationRef, changedPaths, verify with { Commands = selection.Commands }, DotNetReviewReasons(selection),
                     snapshotPlan) with
@@ -702,8 +730,8 @@ public sealed partial class RemoteReviewPlanBuilder
                 perCardApplied = true;
             }
         }
-        // Fast never turns an unmapped T1 selection into a full pre-merge suite.
-        // The merge window owns that coverage; keep build and lint here.
+        // Try fixed and changed-test checks before falling back to the full
+        // routine inventory for a repository without a fixed review declaration.
         if (!deferBuildTest && !noChange && conceptDossier is null
             && task is not null && !TaskModes.IsReportOnly(task.Mode)
             && projectSettings is not null
@@ -717,6 +745,7 @@ public sealed partial class RemoteReviewPlanBuilder
                     repositoryPath, verify, changedPaths, projectSettings.TestExecution,
                     TaskStates.AutoReview, TestExecutionLevels.BuildOnly));
                 selection = SelectFixedChecks(repositoryPath, verify, selection);
+                selection = KeepRoutineTests(repositoryPath, verify, selection);
                 toolPlan = V1ReviewPlaneEndpoints.FallbackPlan(repositoryPath, projectSettings.BuildProfile,
                     integrationRef, changedPaths, verify with { Commands = selection.Commands }, DotNetReviewReasons(selection),
                     snapshotPlan) with
@@ -1220,7 +1249,7 @@ public sealed partial class RemoteReviewPlanBuilder
             var useBudget = _configuration.GetValue<bool>("RemoteReview:UseBudgetedDotNetScope");
             selection = PerCardVerifyPlanner.WithDotNetReviewSelection(repositoryPath, verify, selection,
                 deliveryBase is null ? null : changedPaths,
-                reference, useBudget);
+                reference, useBudget, keepWholeProjects: inventory is null);
             var reasons = DotNetReviewReasons(selection);
             if (reasons.Length > 0)
                 _logger?.LogInformation(

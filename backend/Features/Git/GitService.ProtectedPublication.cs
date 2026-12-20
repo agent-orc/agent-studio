@@ -16,6 +16,7 @@ public partial class GitService
         string repoRoot, string branch, string? target, string candidate, CancellationToken ct,
         bool hasGateSubject, Func<IReadOnlyList<GatedDeliveryRange>> deliveries, Func<bool>? mutationFenceCurrent = null)
     {
+        using var integrationCredential = GitHubAppGitRouting.ForIntegration();
         var refName = $"refs/heads/{branch}";
         var configuredRepository = PlatformPublicationRepository(repoRoot);
         if (configuredRepository is null || branch is not ("develop" or "main"))

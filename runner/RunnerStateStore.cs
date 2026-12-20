@@ -60,7 +60,9 @@ public sealed record PersistedRunnerSlot(
     RemoteRunCompletionRequest? PendingCompletion = null,
     bool CompletionAcknowledged = false,
     string? ProjectDefinitionRefusal = null,
-    IReadOnlyList<AgentStudio.TaskServer.Contracts.RunSkillCandidate>? SkillExtension = null);
+    IReadOnlyList<AgentStudio.TaskServer.Contracts.RunSkillCandidate>? SkillExtension = null,
+    bool WorkflowFeedbackIssued = false,
+    string? WorkflowDeliveryBlocker = null);
 
 /// <summary>Atomic JSON persistence under RUNNER_STATE_DIR.</summary>
 public sealed class RunnerStateStore

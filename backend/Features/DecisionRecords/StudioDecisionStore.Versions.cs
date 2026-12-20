@@ -7,6 +7,8 @@ namespace AgentStudio.DecisionRecords;
 /// <summary>A version whose content the Studio database keeps, with its sequential number per object.</summary>
 public sealed record StudioKeptVersion(string Kind, string Id, string Version, int Number, DateTime AtUtc, string? Content);
 
+internal sealed record StudioVersionMaterial(StudioDecisionVersion Entry, string? Content);
+
 /// <summary>
 /// AGT-4975: the version set of every run and the versions of database objects. Both live
 /// in the Studio API's own database beside the decision records; only the Studio API reads
@@ -43,7 +45,8 @@ public sealed partial class StudioDecisionStore
     /// Stores the versions a run knows when it starts. A repeated start after a restart keeps
     /// the first capture, so a team version published later never enters this run (E33).
     /// </summary>
-    internal void StartRun(string run, IEnumerable<StudioDecisionVersion> versions, DateTime at)
+    internal void StartRun(string run, IEnumerable<StudioDecisionVersion> versions, DateTime at,
+        IReadOnlyList<StudioVersionMaterial>? materials = null)
     {
         if (_versionsPath is null) return;
         using var connection = OpenVersions();
@@ -53,7 +56,13 @@ public sealed partial class StudioDecisionStore
             ON CONFLICT(run) DO NOTHING
             """, ("$run", run), ("$at", at.ToString("O", CultureInfo.InvariantCulture)),
             ("$body", Serialize(StudioVersionIdentity.Union(versions))));
-        insert.ExecuteNonQuery();
+        if (insert.ExecuteNonQuery() == 0) return;
+        // A selected bundle and its run receipt commit together. A failed
+        // content write rolls back the receipt and every kept bundle entry.
+        foreach (var material in materials ?? [])
+            if (material.Content is { } content)
+                InsertVersion(connection, transaction, material.Entry.Kind, material.Entry.Id,
+                    material.Entry.Version, null, at, content);
         KeepRules(connection, transaction, versions, at);
         IndexReads(connection, transaction, run, versions, at);
         transaction.Commit();
@@ -187,6 +196,18 @@ public sealed partial class StudioDecisionStore
             ("$number", number), ("$digest", digest), ("$at", at.ToString("O", CultureInfo.InvariantCulture)),
             ("$content", content));
         var inserted = insert.ExecuteNonQuery() == 1;
+        if (!inserted && content is not null)
+        {
+            // Earlier captures could retain an identity before its text was
+            // available. Fill that gap without rewriting retained content or
+            // manufacturing another change record.
+            using var backfill = Command(connection, transaction, """
+                UPDATE object_versions SET content = $content
+                WHERE kind = $kind AND id = $id AND version = $version AND content IS NULL
+                """, ("$kind", kind), ("$id", id),
+                ("$version", version ?? number.ToString(CultureInfo.InvariantCulture)), ("$content", content));
+            backfill.ExecuteNonQuery();
+        }
         QueueChange(connection, transaction, kind, id, version ?? number.ToString(CultureInfo.InvariantCulture), number,
             at, inserted, actor, current);
         return number;

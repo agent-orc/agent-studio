@@ -96,6 +96,7 @@ public static class OperatorOperationIds
     public const string StageDeploy = "stage.deploy";
     public const string ProductionPromote = "production.promote";
     public const string RunnerCapacityTrial = "runner-capacity-trial";
+    public const string HostedGitCreate = "project.hosted-git.create";
     public const string ProjectTestingSet = "project.testing.set";
     public const string SecretsChange = "secrets.change";
     public const string ExposureChange = "exposure.change";
@@ -299,6 +300,7 @@ public static class OperatorOperationCatalog
         new(OperatorOperationIds.RouteRequestApply, OperatorTier.T2, OperatorScopeKinds.Project, "Confirm one scoped route operation"),
         new(OperatorOperationIds.TeamMemberChangeRequest, OperatorTier.T2, OperatorScopeKinds.Workspace, "Confirm a team member change"),
         new(OperatorOperationIds.RunnerCapacityTrial, OperatorTier.T2, OperatorScopeKinds.Project, "Confirm a runner capacity trial"),
+        new(OperatorOperationIds.HostedGitCreate, OperatorTier.T1, OperatorScopeKinds.Project, "Create hosted repository"),
         new(OperatorOperationIds.ProjectTestingSet, OperatorTier.T2, OperatorScopeKinds.Project, "Set the testing strategy"),
         new(OperatorOperationIds.SecretsChange, OperatorTier.T2, OperatorScopeKinds.Project, "Change secrets"),
         new(OperatorOperationIds.ExposureChange, OperatorTier.T2, OperatorScopeKinds.Project, "Change firewall or exposure"),
@@ -429,6 +431,7 @@ public static class OperatorOperationCatalog
         new("POST", "/api/projects/{}/operator-admission/route-change/requests/{}/{}", OperatorOperationIds.RouteRequestApply),
         new("POST", "/api/projects/{}/operator-admission/{}/permits/{}/confirm-capacity-trial", OperatorOperationIds.RunnerCapacityTrial),
         new("POST", "/api/projects/{}/operator-admission/{}/permits/{}/restore-capacity-trial", OperatorOperationIds.RunnerCapacityTrial),
+        new("POST", "/api/projects/{}/hosted-repository", OperatorOperationIds.HostedGitCreate),
         new("PUT", "/api/projects/{}/testing", OperatorOperationIds.ProjectTestingSet),
         new("W", "/api/secrets/**", OperatorOperationIds.SecretsChange),
         new("W", "/api/projects/{}/secrets/**", OperatorOperationIds.SecretsChange),

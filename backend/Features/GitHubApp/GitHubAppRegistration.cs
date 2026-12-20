@@ -15,12 +15,16 @@ internal static class GitHubAppRegistration
                 sp.GetRequiredService<ISecretProvider>(), sp.GetRequiredService<AccessSecurityStore>().SecurityFolder));
         registrations.AddSingleton<AgentStudio.TaskServer.Contracts.GitHubApp.IRegisteredRepositoryCatalog,
             ProjectRegistryRepositoryCatalog>();
+        registrations.AddSingleton(sp => new AgentStudio.TaskServer.Contracts.GitHubApp.HostedRepositoryCredentials(
+            sp.GetRequiredService<IConfiguration>()["HostedGit:BaseUrl"],
+            sp.GetRequiredService<IConfiguration>()["HostedGit:KeyFile"], sp.GetRequiredService<TimeProvider>(), createKey: true));
         registrations.AddSingleton(sp => new AgentStudio.TaskServer.Contracts.GitHubApp.GitHubAppBroker(
             new AgentStudio.TaskServer.Contracts.GitHubApp.GitHubAppClient(
                 sp.GetRequiredService<IHttpClientFactory>().CreateClient("github-app"), sp.GetRequiredService<TimeProvider>()),
             sp.GetRequiredService<AgentStudio.TaskServer.Contracts.GitHubApp.IGitHubAppVault>(),
             sp.GetRequiredService<AgentStudio.TaskServer.Contracts.GitHubApp.IRegisteredRepositoryCatalog>(),
-            sp.GetRequiredService<TimeProvider>()));
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<AgentStudio.TaskServer.Contracts.GitHubApp.HostedRepositoryCredentials>()));
         registrations.AddSingleton(sp => new GitHubAppHostKeys(
             sp.GetRequiredService<AccessSecurityStore>().SecurityFolder));
         registrations.AddSingleton<ICredentialLifecycleNotifier, CredentialLifecycleNotifier>();

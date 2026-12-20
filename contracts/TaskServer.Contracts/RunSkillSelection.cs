@@ -10,11 +10,17 @@ public sealed record RunSkillReceipt(
     int Revision, IReadOnlyList<RunSkillCandidate> Candidates);
 
 public sealed record RunSkillPackage(
-    string SkillId, string? Text, IReadOnlyList<string> Modes, IReadOnlyList<string> Paths);
+    string SkillId, string? Text, IReadOnlyList<string> Modes, IReadOnlyList<string> Paths)
+{
+    public string? RuleVersion { get; init; }
+    public string? RuleContent { get; init; }
+}
 
 /// <summary>Frozen instruction bundle for a single Developer selection and its delivery check.</summary>
 public sealed record RunSkillSelection(RunSkillReceipt Receipt, IReadOnlyList<RunSkillPackage> Packages)
 {
+    public string? RoleContent { get; init; }
+
     public const string Included = "included";
     public const string Extension = "extension";
     public const string OmittedBudget = "omitted-budget";

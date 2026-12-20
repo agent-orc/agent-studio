@@ -325,7 +325,7 @@ public static class ProjectOperatorDashboardEndpoints
                 project => RunnerProjectBinding.Allows(context, project, projects), jobId: request.JobId,
                 runbookCapability: request.RunbookCapability, hostBinary: request.HostBinary,
                 sshCredentialCapability: request.SshCredentialCapability,
-                federatedDeployCapability: request.FederatedDeployCapability);
+                federatedDeployCapability: request.FederatedDeployCapability, previewOnly: request.PreviewOnly);
             runHosts.RecordContact(RunnerCredential(context, configuration, security),
                 job is null ? DeployHostContact.Poll : DeployHostContact.Claim);
             var endpoint = TelemetryEndpoints.RequestEndpoint(context);

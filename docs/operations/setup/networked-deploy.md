@@ -814,6 +814,57 @@ trust domain stable when bringing up a replacement backend.
 See the [workload identity HTTP contract](../security/overview.md#workload-identity-issuer-wi-2)
 for the request fields, refusal codes and audit behavior.
 
+## Enable card previews on a run-target host
+
+Set `Preview:BaseDomain` on Studio to the configured hosting domain (`omgai.dev`
+for the benchmark installation) and `Preview:HostId` to the enrolled run-target host's
+`RUNNER_ID`. The .NET environment variable names are `Preview__BaseDomain` and
+`Preview__HostId`. Set the same `Preview__BaseDomain` in the run-target service
+with `RUNNER_ROLE=run-target`. The preview claim loop is enabled only on this
+role when the base domain is explicitly configured. Upgrade Studio and the
+run-target binary together before enabling it. The host must have deploy
+scope and project access. Studio refuses previews on a Production host.
+
+New card preview addresses have one DNS label per project/card pair. Benchmark
+deployments use `<run>-v<n>` as their hostname label and `<run>` for the stage
+hostname. These names are covered by `*.omgai.dev` in the benchmark installation.
+Arrange DNS and edge forwarding for
+that wildcard to the run-target Caddy listener. Set `RUN_TARGET_PREVIEW_EDGE`
+to `cloudflare` (the default) for Cloudflare-proxied names, or `acme` for
+public DNS with Caddy-managed certificates. In Cloudflare Full (strict) mode,
+set `RUN_TARGET_CLOUDFLARE_CERT_DIR` to the absolute directory holding
+`origin.pem` and `origin.key` with certificate coverage for the wildcard.
+Caddy mounts these files read-only. Without this directory the Cloudflare
+edge uses its internal CA, suitable for Cloudflare Full mode. The preview
+hostname must resolve and be reachable from the host and `rt-edge` container.
+See [the run-target host contract](../../system/domains/runner.md#run-target-host-app-hosting-ip-1)
+for the edge listener and state directory settings.
+
+Benchmark apps and Studio share the same site when both use `omgai.dev`.
+Keep Studio's `__Host-agentstudio-session` and `__Host-agentstudio-csrf` cookies
+host-only and Secure, and require the double-submit CSRF token and origin
+validation for browser mutations. Never configure a cookie with
+`Domain=omgai.dev` or allow `*.omgai.dev` in Studio's CORS or CSP origins.
+
+Install Git and Docker with Compose on the run-target host. Provision read
+access to the source repository and its immutable delivery refs for the host
+service account. Build commands run in a disposable, bounded container with
+only the checked-out source mounted. The default pinned toolchain is Node 22.
+Set `RUN_TARGET_PREVIEW_BUILD_IMAGE` to a digest-pinned image with the project's
+required SDKs and `sh` if it needs another toolchain. Static artifacts are
+served by a Caddy image, and container previews build the declared Dockerfile.
+Each preview has an internal app network, one CPU, 512 MiB of memory and a
+256-process limit. Preview jobs containing secret references are refused.
+
+For screenshots, install the host's `playwright` CLI and its Chromium browser
+under the service account. After the HTTPS address passes the edge health
+check, the CLI captures a 1400 by 1000 PNG. If capture is unavailable, the job
+reports `screenshot-unavailable` and the healthy preview remains accessible.
+Studio's existing integration, rejection and seven-day expiry sweep queues
+cleanup. The host removes the route, Compose project, network, image tag and
+preview files before it confirms removal. Keep the preview service settings
+in place until its pending removals have completed.
+
 ## Enable runtime identity for an edge app
 
 Upgrade Studio and the run-target host before enabling this opt-in. Enable the

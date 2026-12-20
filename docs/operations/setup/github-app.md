@@ -401,6 +401,11 @@ accepted fast-forward in the hosted rehearsal as well.
 
 ### Authorize a workflow delivery
 
+Coding runs now propose workflow changes as an Owner step in their card
+results. The Owner or operator applies that unified diff manually. The
+publication and recovery procedures below cover previously retained workflow
+deliveries and the separately authorized platform release path.
+
 Set `RepositorySecurity:PlatformRepository` to the canonical product repository
 URL and `RepositorySecurity:PlatformGitCommand` to the absolute path of the
 trusted installed [release Git helper](../../../scripts/release/release-git.sh).
