@@ -40,6 +40,13 @@ describe('OrchestratorSideSheetComponent · navigation context + pin', () => {
     return TestBed.createComponent(OrchestratorSideSheetComponent);
   }
 
+  // CH-6: opening a context and every turn end read its follow-up queue.
+  function flushFollowUps(http: HttpTestingController) {
+    for (const request of http.match(request => request.url.endsWith('/orchestrator-chat/follow-ups'))) {
+      request.flush({ contextKey: '', items: [], runningTurnId: null });
+    }
+  }
+
   // AGT-2970: the chat usage header reads the project's chat-metadata default.
   // Whether the header has rendered yet depends on scheduling, so flush any
   // pending read without requiring one. A read for an earlier project can only
@@ -181,6 +188,7 @@ describe('OrchestratorSideSheetComponent · navigation context + pin', () => {
       sessions.flush({ sessions: [] });
     }
     flushChatMetadataDefault(http, 'Quality Studio');
+    flushFollowUps(http);
     http.verify();
   });
 
@@ -217,6 +225,7 @@ describe('OrchestratorSideSheetComponent · navigation context + pin', () => {
     });
 
     expect(c.contextSessions().map(session => session.contextKey)).toContain(contextKey);
+    flushFollowUps(http);
     http.verify();
   });
 
@@ -333,6 +342,7 @@ describe('OrchestratorSideSheetComponent · navigation context + pin', () => {
     expect(c.turns().map((t) => t.text)).toEqual(['task thread']);
     expect(c.contextSessions().map((session) => session.contextKey))
       .toContain('task:demo-project/AGT-1916');
+    flushFollowUps(http);
     http.verify();
   });
 
@@ -351,6 +361,7 @@ describe('OrchestratorSideSheetComponent · navigation context + pin', () => {
     const sessions = http.expectOne('/api/v1/studio/orchestrator/sessions');
     expect(sessions.request.method).toBe('GET');
     sessions.flush({ sessions: [] });
+    flushFollowUps(http);
     http.verify();
   });
 });

@@ -70,6 +70,9 @@ import type {
   OrchestratorChatTurn,
   OrchestratorChatTurnAccepted,
   OrchestratorChatTurnEventPage,
+  OrchestratorChatFollowUpList,
+  OrchestratorChatFollowUpQueued,
+  OrchestratorChatSendNowAccepted,
 } from '../features/orchestrator';
 import type {
   ProjectTokenUsageSummary,
@@ -3428,6 +3431,43 @@ export class TaskService {
       `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/turns/${encodeURIComponent(turnId)}/stop`,
       {},
     );
+  }
+
+  /** Queued follow-ups of a context, oldest first, and its running turn (CH-6). */
+  listOrchestratorChatFollowUps(contextKey: string) {
+    return this.http.get<OrchestratorChatFollowUpList>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/follow-ups`);
+  }
+
+  /**
+   * Queue a message typed while a turn runs (CH-6). Takes the same body as
+   * {@link sendOrchestratorChatByContext}. When no turn runs any more the
+   * queue goes out at once and the answer names the started turn.
+   */
+  queueOrchestratorChatFollowUp(contextKey: string, body: Parameters<TaskService['sendOrchestratorChatByContext']>[1]) {
+    return this.http.post<OrchestratorChatFollowUpQueued>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/follow-ups`, body);
+  }
+
+  editOrchestratorChatFollowUp(contextKey: string, id: string, text: string) {
+    return this.http.put<unknown>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/follow-ups/${encodeURIComponent(id)}`,
+      { text });
+  }
+
+  removeOrchestratorChatFollowUp(contextKey: string, id: string) {
+    return this.http.delete<void>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/follow-ups/${encodeURIComponent(id)}`);
+  }
+
+  /**
+   * Send now (CH-6): stop the running turn and start one turn with its
+   * partial answer, finished steps, the other queued messages and this one.
+   */
+  sendOrchestratorChatFollowUpNow(contextKey: string, id: string) {
+    return this.http.post<OrchestratorChatSendNowAccepted>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/follow-ups/${encodeURIComponent(id)}/send-now`,
+      {});
   }
 
   /**

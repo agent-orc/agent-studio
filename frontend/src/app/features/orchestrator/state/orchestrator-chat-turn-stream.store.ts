@@ -196,7 +196,8 @@ export class OrchestratorChatTurnStreamStore implements OnDestroy {
   }
 
   private end(turn: LiveChatTurn): void {
-    this.activity.finish(turn.contextKey);
+    // Send now starts the next turn before the stopped one reports its end.
+    if (!this.running(turn.contextKey)) this.activity.finish(turn.contextKey);
     this._ended.next(turn);
   }
 
