@@ -188,6 +188,19 @@ public sealed class RunTargetDatabaseBackups(
             return Result(false, "The run host has no such database.");
         switch (operation.Kind)
         {
+            case "benchmark-seed":
+            case "benchmark-incident":
+                // The verified kit SQL and marker are applied in one transaction. Replayed host operations are harmless.
+                if (operation.BenchmarkSql is not { Length: > 0 and <= 32000 } seed
+                    || seed.Contains("$bench$", StringComparison.Ordinal) || seed.Contains("$seed$", StringComparison.Ordinal)
+                    || !Guid.TryParseExact(operation.Id, "N", out _) || database.Status != "running")
+                    return Result(false, "Invalid benchmark SQL operation.");
+                var sql = $"CREATE TABLE IF NOT EXISTS studio_bench_seed (id text PRIMARY KEY); "
+                    + $"DO $bench$ BEGIN PERFORM pg_advisory_xact_lock(9001); "
+                    + $"IF NOT EXISTS (SELECT 1 FROM studio_bench_seed WHERE id = '{operation.Id}') THEN "
+                    + $"EXECUTE $seed${seed}$seed$; INSERT INTO studio_bench_seed VALUES ('{operation.Id}'); END IF; END; $bench$;";
+                var seeded = await docker.ExecAsync(databaseKey, Psql(RunTargetNames.DatabaseUser, database.Name, sql), ct);
+                return Result(seeded.Ok, seeded.Ok ? "Benchmark SQL applied." : "Benchmark SQL failed.");
             case "backup":
                 if (!RunTargetBackupSchedule.HoldsLiveData(database))
                     return Result(false, $"The database is {database.Status}, so it cannot be dumped.");

@@ -15,6 +15,7 @@ internal sealed class GateReleaseCheckRunner(IConfiguration configuration) : IRe
     internal const string LoadImage = "grafana/k6@sha256:c787d14a57c77391fe7ba129b6b0dc7e443ff4fbf0f20846e998200b6f9fd722";
     internal const string ScanImage = "ghcr.io/zaproxy/zaproxy@sha256:5ca82326d46caeb263d64ace43af453219ba1c86375017d079b315680e24e2d7";
     internal const string BrowserImage = "mcr.microsoft.com/playwright@sha256:8fb7af3bb488c51364d6554876a8eddf377736608327dbdf4177b4901faf7bc9";
+    private readonly SemaphoreSlim _remoteGate = new(1, 1);
     private const int MaxEvidenceCharacters = 512 * 1024;
     private static string Quote(string value) => RemoteGateTransport.Quote(value);
 
@@ -64,38 +65,49 @@ internal sealed class GateReleaseCheckRunner(IConfiguration configuration) : IRe
             report.RootElement.GetProperty("sessionPreserved").GetBoolean());
     }
 
-    private async Task<string> ExecuteAsync(string? script, string? file, string command, int timeoutSeconds,
-        CancellationToken ct, bool scanner = false)
+    internal async Task<string> BenchmarkBrowserAsync(string script, int maxCharacters, CancellationToken ct)
     {
-        var options = RemoteGateOptions.Read(configuration);
-        var name = "studio-release-check-" + Guid.NewGuid().ToString("N");
-        var writeScript = script is null ? "" : $"printf '%s' {Quote(script)} > \"$work/{file}\"\n";
-        var mount = scanner ? "-v \"$work:/zap/wrk:rw\"" : "-v \"$work:/work:rw\"";
-        var acceptedExit = scanner ? "[ \"$code\" -le 2 ] || exit \"$code\"" : "[ \"$code\" -eq 0 ] || exit \"$code\"";
-        var shell = $$"""
-            set -eu
-            exec 9>/tmp/agentstudio-release-check.lock
-            flock -n 9
-            work=$(mktemp -d)
-            cleanup() { docker rm -f {{name}} >/dev/null 2>&1 || true; rm -rf "$work"; }
-            trap cleanup EXIT
-            trap 'exit 1' HUP INT TERM
-            {{writeScript}}
-            code=0
-            # The private mount belongs to the SSH user. Container root needs DAC_OVERRIDE for its files.
-            timeout --kill-after=10s {{timeoutSeconds}}s docker run --rm --name {{name}} --user 0:0 --cap-drop ALL --cap-add DAC_OVERRIDE \
-              --security-opt no-new-privileges --memory 2g --cpus 2 --pids-limit 512 {{mount}} {{command}} >&2 || code=$?
-            {{acceptedExit}}
-            test -s "$work/result.json"
-            head -c {{MaxEvidenceCharacters + 1}} "$work/result.json"
-            """;
-        var output = new System.Text.StringBuilder();
-        await RemoteGateProcess.RunAsync("ssh", RemoteGateTransport.SshArguments(options.Host, "bash -c " + Quote(shell)),
-            Path.GetTempPath(), TimeSpan.FromSeconds(timeoutSeconds + 40), ct, line =>
-            {
-                if (output.Length <= MaxEvidenceCharacters) output.AppendLine(line);
-            });
-        if (output.Length > MaxEvidenceCharacters) throw new IOException("Release check evidence exceeds its budget.");
-        return output.ToString();
+        var command = $"{BrowserImage} bash -c {Quote("npm install --prefix /tmp/probe --no-audit --no-fund --ignore-scripts playwright@1.57.0 >/dev/null && node /work/bench.cjs")}";
+        return await ExecuteAsync(script, "bench.cjs", command, 180, ct, maxCharacters: maxCharacters);
+    }
+
+    private async Task<string> ExecuteAsync(string? script, string? file, string command, int timeoutSeconds,
+        CancellationToken ct, bool scanner = false, int maxCharacters = MaxEvidenceCharacters)
+    {
+        await _remoteGate.WaitAsync(ct);
+        try
+        {
+            var options = RemoteGateOptions.Read(configuration);
+            var name = "studio-release-check-" + Guid.NewGuid().ToString("N");
+            var writeScript = script is null ? "" : $"printf '%s' {Quote(script)} > \"$work/{file}\"\n";
+            var mount = scanner ? "-v \"$work:/zap/wrk:rw\"" : "-v \"$work:/work:rw\"";
+            var acceptedExit = scanner ? "[ \"$code\" -le 2 ] || exit \"$code\"" : "[ \"$code\" -eq 0 ] || exit \"$code\"";
+            var shell = $$"""
+                set -eu
+                exec 9>/tmp/agentstudio-release-check.lock
+                flock -n 9
+                work=$(mktemp -d)
+                cleanup() { docker rm -f {{name}} >/dev/null 2>&1 || true; rm -rf "$work"; }
+                trap cleanup EXIT
+                trap 'exit 1' HUP INT TERM
+                {{writeScript}}
+                code=0
+                # The private mount belongs to the SSH user. Container root needs DAC_OVERRIDE for its files.
+                timeout --kill-after=10s {{timeoutSeconds}}s docker run --rm --name {{name}} --user 0:0 --cap-drop ALL --cap-add DAC_OVERRIDE \
+                  --security-opt no-new-privileges --memory 2g --cpus 2 --pids-limit 512 {{mount}} {{command}} >&2 || code=$?
+                {{acceptedExit}}
+                test -s "$work/result.json"
+                head -c {{maxCharacters + 1}} "$work/result.json"
+                """;
+            var output = new System.Text.StringBuilder();
+            await RemoteGateProcess.RunAsync("ssh", RemoteGateTransport.SshArguments(options.Host, "bash -c " + Quote(shell)),
+                Path.GetTempPath(), TimeSpan.FromSeconds(timeoutSeconds + 40), ct, line =>
+                {
+                    if (output.Length <= maxCharacters) output.AppendLine(line);
+                });
+            if (output.Length > maxCharacters) throw new IOException("Release check evidence exceeds its budget.");
+            return output.ToString();
+        }
+        finally { _remoteGate.Release(); }
     }
 }

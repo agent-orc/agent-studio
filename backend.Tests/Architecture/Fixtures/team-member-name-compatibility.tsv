@@ -69,7 +69,7 @@ backend/Features/TeamMembers/TeamMemberOccurrence.cs	ParticipantId = "persona:" 
 backend/Features/TeamMembers/TeamMemberOccurrence.cs	ParticipantId = "persona:" + teamMemberId, Role = "system", Kind = "lifecycle",
 backend/Features/TeamMembers/TeamMemberProposalLifecycle.cs	"persona-proposal:" + item.Id);
 backend/Features/TeamMembers/TeamMemberResearchCard.cs	private const string Source = "persona-research-card:";
-backend/Features/Tokens/Ledger/ProjectTokenLedger.cs	ParticipantId = "persona:" + receipt.TeamMemberId,
+backend/Features/Tokens/Ledger/ProjectTokenLedger.cs	private const string TeamMemberParticipantPrefix = "persona:";
 backend/Shared/Models/ProjectSettings.cs	/// <c>docs/dispatcher-personas/index.html</c>): which cards the pick-gate
 contracts/TaskServer.Contracts/TeamMemberDataNames.cs	"Persona" => "TeamMember",
 contracts/TaskServer.Contracts/TeamMemberDataNames.cs	"TeamMember" => "Persona",

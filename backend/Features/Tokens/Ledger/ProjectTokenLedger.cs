@@ -22,7 +22,12 @@ public sealed class ProjectTokenLedger
     // snapshot generation: token numbers then lag by at most one generation
     // (mutation, watcher event, or the index safety TTL), which is acceptable
     // because receipts already lag the live bus.
+    private const string TeamMemberParticipantPrefix = "persona:";
     public const int SnapshotTtlSeconds = 60;
+
+    internal static string? TeamMemberRecordKey(string participant)
+        => participant.StartsWith(TeamMemberParticipantPrefix, StringComparison.Ordinal)
+            ? participant[TeamMemberParticipantPrefix.Length..] : null;
     private static readonly TimeSpan SnapshotTtl = TimeSpan.FromSeconds(SnapshotTtlSeconds);
 
     private readonly AgentMessageBusStore _store;
@@ -135,7 +140,7 @@ public sealed class ProjectTokenLedger
                 Topic = OrchestratorLogTopics.General,
                 Summary = "Team member occurrence token usage",
                 JobId = receipt.Key,
-                ParticipantId = "persona:" + receipt.TeamMemberId,
+                ParticipantId = TeamMemberParticipantPrefix + receipt.TeamMemberId,
                 TokenUsage = new OrchestratorTokenUsage
                 {
                     InputTokens = (int)Math.Min(int.MaxValue, receipt.InputTokens),

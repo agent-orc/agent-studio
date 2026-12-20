@@ -2289,6 +2289,9 @@ public partial class GitService : IApiBudgetedCache
     internal static RevisionFiles ReadTextFilesAtRevision(string repoRoot, string revision, IReadOnlyList<string> paths)
         => ReadFilesAtRevision(repoRoot, revision, paths, DecodeRevisionText);
 
+    internal RevisionFiles ReadFileBytesAtRevision(string repoRoot, string revision, IReadOnlyList<string> paths)
+        => ReadFilesAtRevision(repoRoot, revision, paths, bytes => Convert.ToBase64String(bytes));
+
     internal RevisionFiles ReadFileDigestsAtRevision(string repoRoot, string revision, IReadOnlyList<string> paths)
         => ReadFilesAtRevision(repoRoot, revision, paths,
             bytes => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes)));

@@ -400,6 +400,7 @@ public sealed class IntegrationReleaseService
 
     private bool HasLifecycle(string project, IReadOnlyList<EnvironmentDeclaration> declarations)
     {
+        if (_deploy.BenchmarkHasLifecycle(project, declarations) is { } benchmark) return benchmark;
         var environments = DeployService.MapEnvironments(project, declarations);
         return environments.Any(item => item.Kind == EnvironmentKinds.Production)
             && (_deploy.DeploySettings(project)?.DeployClass is DeployClasses.K1 or DeployClasses.K3

@@ -94,7 +94,7 @@ public sealed record RunTargetBackupPolicy(int IntervalHours, int RetentionDays,
 /// is approved; the host answers once with a <see cref="RunTargetDatabaseOperationResult"/>.
 /// </summary>
 public sealed record RunTargetDatabaseOperation(string Id, string Project, string EnvironmentId, string Name,
-    string Kind, string? BackupId, string? TargetName);
+    string Kind, string? BackupId, string? TargetName, string? BenchmarkSql = null);
 
 /// <summary>One dump the host keeps for a database, outside its volume.</summary>
 public sealed record RunTargetBackupRecord(string Id, DateTime TakenAt, long Bytes, string Kind,
