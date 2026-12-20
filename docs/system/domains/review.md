@@ -1779,13 +1779,14 @@ time inside the attempt's slot.
   repeats, report retries, evidence and checkpoints run while the step holds
   the attempt's single turn, as in the serial loop.
 - **Combined test runs.** Marked focused runs of one test project that differ
-  only in `--filter "..."` and wait for the same other steps run once with
-  `(filter A)|(filter B)` and a VSTest report. A step takes that result only
+  only in `--filter "..."`, each use a single provable `FullyQualifiedName~X`
+  or `FullyQualifiedName=X` predicate, and wait for the same other steps run
+  once with `(filter A)|(filter B)` and a VSTest report. A step takes that result only
   when the run passed cleanly and a passing case in the report proves the
   step's full filter. A simple `FullyQualifiedName` predicate can be verified
   from the TRX test definition and receives `mergedTestRun` evidence. Steps
-  with other filters or without a proven match run on their own, as do all
-  steps in a failed combined run.
+  with other filters run individually from the start. Steps without a proven
+  match in the report run on their own, as do all steps in a failed combined run.
 - **Failure.** The first exception stops the phase like the serial loop: no
   further step starts, running steps are cancelled, and that exception is the
   one reported. `RUNNER_REVIEW_TOOL_STEP_PARALLELISM=1` restores the serial
