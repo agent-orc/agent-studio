@@ -67,6 +67,45 @@ describe('DeployRunDrawerComponent', () => {
     expect(stepTone('deploy-run-step-health')).toBe('danger');
   });
 
+  it('shows measured release check evidence and the sibling probe result', async () => {
+    const common = { hostname: 'run-v1.omgai.dev', startedAtUtc: '2026-10-18T22:05:00Z',
+      finishedAtUtc: '2026-10-18T22:08:00Z', image: 'pinned-image' };
+    await render({ ...run('run-a-production'), deployedHostnames: [common.hostname], releaseChecks: [
+      { ...common, kind: 'load-test', outcome: 'passed', load: { limits: { virtualUsers: 25, requestsPerSecond: 50,
+        durationSeconds: 180 }, p95Milliseconds: 432, errorRate: 0.002, requests: 9000, droppedIterations: 0 } },
+      { ...common, kind: 'security-scan', outcome: 'failed', security: { high: 1, medium: 0, low: 0, informational: 0,
+        findings: [{ severity: 'high', name: 'Unsafe response header' }],
+        siblingProbe: { cookiesRejected: true, mutationRejected: true, sessionPreserved: true } } },
+    ] });
+    const checks = host().querySelectorAll('[data-testid="deploy-release-check"]');
+    expect(checks).toHaveLength(2);
+    expect(checks[0].textContent).toContain('432 ms');
+    expect(checks[0].textContent).toContain('0.2%');
+    expect(checks[1].textContent).toContain('1 high');
+    expect(checks[1].textContent).toContain('Preserved');
+  });
+
+  it('keeps finding rows stable across reordered snapshots and counts duplicate findings', async () => {
+    const high = { severity: 'high', name: 'Unsafe response header' };
+    const low = { severity: 'low', name: 'Missing cache control' };
+    const hostname = 'run-v1.omgai.dev';
+    const check = { hostname, kind: 'security-scan' as const, outcome: 'failed' as const,
+      startedAtUtc: '2026-10-18T22:05:00Z', finishedAtUtc: '2026-10-18T22:08:00Z', image: 'pinned-image' };
+    const scan = { high: 2, medium: 0, low: 1, informational: 0 };
+    const value = { ...run('run-a-production'), deployedHostnames: [hostname] };
+    await render(value);
+    expect(host().textContent).toContain('Run a release check for a deployed hostname');
+    await render({ ...value, releaseChecks: [{ ...check, security: { ...scan, findings: [high, low, high] } }] });
+    const findings = () => [...host().querySelectorAll('[data-testid="deploy-release-finding"]')];
+    const [highRow, lowRow] = findings();
+    expect(findings()).toHaveLength(2);
+    expect(highRow.textContent).toContain('2 findings');
+    await render({ ...value, releaseChecks: [{ ...check, security: { ...scan, findings: [low, high, high] } }] });
+    expect(findings()).toHaveLength(2);
+    expect(findings()[0]).toBe(lowRow);
+    expect(findings()[1]).toBe(highRow);
+  });
+
   it('shows who approved a Production run', async () => {
     await render(run('run-a-production'));
 

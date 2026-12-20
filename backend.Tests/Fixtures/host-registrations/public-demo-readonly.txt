@@ -69,6 +69,7 @@ AgentStudio.Deploy.DeploySecretReadiness | Singleton | AgentStudio.Deploy.Deploy
 AgentStudio.Deploy.DeployService | Singleton | AgentStudio.Deploy.DeployService
 AgentStudio.Deploy.DeployStore | Singleton | AgentStudio.Deploy.DeployStore
 AgentStudio.Deploy.IDeployResponsibleMembers | Singleton | AgentStudio.TeamMembers.ReleaseManagerResponsibility
+AgentStudio.Deploy.IReleaseCheckRunner | Singleton | AgentStudio.Deploy.GateReleaseCheckRunner
 AgentStudio.Deploy.InstanceDeployService | Singleton | AgentStudio.Deploy.InstanceDeployService
 AgentStudio.Deploy.InstanceDeployStore | Singleton | AgentStudio.Deploy.InstanceDeployStore
 AgentStudio.Deploy.IntegrationReleaseService | Singleton | AgentStudio.Deploy.IntegrationReleaseService
@@ -79,6 +80,7 @@ AgentStudio.Deploy.ReleaseCandidateEvidence | Singleton | AgentStudio.Deploy.Rel
 AgentStudio.Deploy.ReleaseCandidateGate | Singleton | AgentStudio.Deploy.ReleaseCandidateGate
 AgentStudio.Deploy.ReleaseCardAttributionSource | Singleton | AgentStudio.Deploy.ReleaseCardAttributionSource
 AgentStudio.Deploy.ReleaseChangeIndex | Singleton | AgentStudio.Deploy.ReleaseChangeIndex
+AgentStudio.Deploy.ReleaseCheckService | Singleton | AgentStudio.Deploy.ReleaseCheckService
 AgentStudio.Deploy.ReleaseKnowledgeService | Singleton | AgentStudio.Deploy.ReleaseKnowledgeService
 AgentStudio.Deploy.ReleasePageService | Singleton | AgentStudio.Deploy.ReleasePageService
 AgentStudio.Deploy.RunHostDirectory | Singleton | AgentStudio.Deploy.RunHostDirectory
@@ -422,6 +424,7 @@ AgentStudio.Projects.EnvironmentHealthService | Singleton | AgentStudio.Projects
 AgentStudio.Projects.HealthAlerts | Singleton | AgentStudio.Projects.HealthAlerts
 AgentStudio.Projects.HealthCheckConnector | Singleton | factory -> AgentStudio.Projects.HealthCheckConnector
 AgentStudio.Projects.HealthCheckStore | Singleton | AgentStudio.Projects.HealthCheckStore
+AgentStudio.Projects.HostedGit.HostedGitRepository | Singleton | AgentStudio.Projects.HostedGit.HostedGitRepository
 AgentStudio.Projects.HostedVolumeBackupService | Singleton | AgentStudio.Projects.HostedVolumeBackupService
 AgentStudio.Projects.IHealthCheckProbe | Singleton | AgentStudio.Projects.NetworkHealthCheckProbe
 AgentStudio.Projects.IHealthIncidentContext | Singleton | AgentStudio.Projects.HealthIncidentContextReader
@@ -726,6 +729,7 @@ AgentStudio.TaskAccess.ITaskAccessHost | Singleton | factory -> AgentStudio.Task
 AgentStudio.TaskAccess.TaskAccessService | Singleton | AgentStudio.TaskAccess.TaskAccessService
 AgentStudio.TaskServer.Contracts.DeviceLoginSessions | Singleton | factory -> AgentStudio.TaskServer.Contracts.DeviceLoginSessions
 AgentStudio.TaskServer.Contracts.GitHubApp.GitHubAppBroker | Singleton | factory -> AgentStudio.TaskServer.Contracts.GitHubApp.GitHubAppBroker
+AgentStudio.TaskServer.Contracts.GitHubApp.HostedRepositoryCredentials | Singleton | factory -> AgentStudio.TaskServer.Contracts.GitHubApp.HostedRepositoryCredentials
 AgentStudio.TaskServer.Contracts.GitHubApp.IGitHubAppVault | Singleton | factory -> AgentStudio.TaskServer.Contracts.GitHubApp.IGitHubAppVault
 AgentStudio.TaskServer.Contracts.GitHubApp.IRegisteredRepositoryCatalog | Singleton | AgentStudio.GitHubApp.ProjectRegistryRepositoryCatalog
 AgentStudio.TaskServer.Contracts.HostQuotaCoordinator | Singleton | AgentStudio.TaskServer.Contracts.HostQuotaCoordinator

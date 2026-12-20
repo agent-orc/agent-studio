@@ -304,7 +304,8 @@ public static class RoutePermissionCatalog
         Add("R", IamPermissions.WorkspaceRead, "/api/deploy/matrix", "/api/deploy/cards");
         // AGT-4785: the product-state read names its project in the query and checks access to it.
         AddProjectChecked("R", IamPermissions.ProjectRead, "/api/product-state");
-        Add("POST", IamPermissions.ProjectRunsOperate, "/api/projects/{}/deploy/records");
+        Add("POST", IamPermissions.ProjectRunsOperate, "/api/projects/{}/deploy/records",
+            "/api/projects/{}/deploy/deployments/{}/release-checks/{}");
         const string records = AgentStudio.Deploy.DeployRecordEndpoints.Path;
         Add("GET", IamPermissions.WorkspaceOperate, records);
         foreach (var path in new[] { records, records + "/import" })
@@ -315,7 +316,8 @@ public static class RoutePermissionCatalog
         Add("POST", IamPermissions.Anonymous, "/api/instance/deploy/runs", "/api/instance/deploy/runs/{}/finish");
         Add("PUT", IamPermissions.Anonymous, "/api/instance/deploy/runs/{}/steps/{}");
         Add("*", IamPermissions.WorkspaceAdminister, "/api/instance/deploy/reporter-tokens",
-            "/api/instance/deploy/reporter-tokens/{}");
+            "/api/instance/deploy/reporter-tokens/{}", "/api/usage-reader-tokens", "/api/usage-reader-tokens/{}");
+        Add("GET", IamPermissions.ProjectRead, "/api/projects/{}/token-usage/by-phase");
         // F4: run host reachability across projects, for the Hosts view.
         Add("GET", IamPermissions.WorkspaceOperate, "/api/deploy/run-hosts");
         Environment("POST", IamPermissions.EnvironmentProductionDeploy,

@@ -665,3 +665,39 @@ the ledger backup. Quiesce publishers during project erasure, apply the
 matching card or account policy to the source systems, and retire backup
 copies containing erased material. For offline physical cleanup, checkpoint
 and compact on the encrypted volume under the deployment's storage policy.
+
+### Application usage reader
+
+The Owner issues and revokes usage reader tokens under Administration, Users,
+Usage reader tokens. `GET /api/usage-reader-tokens` lists metadata only,
+`POST /api/usage-reader-tokens` accepts `project` (the stable project ID),
+`name`, and optional `expiresAt`, and returns `{ token, secret }` once.
+`DELETE /api/usage-reader-tokens/{tokenId}` revokes the token. The secret is
+stored as a hash; the token expires at its optional expiry or on revocation.
+
+A deployed application server sends `Authorization: Bearer <secret>` to
+`GET /api/projects/{projectId}/token-usage/by-phase`. This is the only method
+and endpoint the credential permits. Other projects and routes return 403;
+invalid, expired or revoked usage reader credentials return 401. Normal
+sessions can read the endpoint under project read permission. A project may also
+be addressed by its display name. Names that cannot isolate the historical
+ledger (shared, reused, reserved, or path-shaped names) return 403. Usage
+recorded before the project registry entry was created is excluded, so a
+new project cannot inherit a deleted project's historical bus usage.
+
+The response contains `project`, `rows`, `freshness`, and `disclaimer`.
+Each row has `phaseTag`, `teamMember`, `inputTokens`, `outputTokens`,
+`cacheReadTokens`, `cacheWriteTokens`, `costUsd`, and `unpricedCalls`.
+The first task tag beginning with `phase-` (or legacy `phase:`) assigns
+each call to one phase; missing tags use `untagged`. Team member attribution
+uses the ledger participant, with coding and orchestration roles and review
+step IDs grouped across runs. Unknown pricing is counted separately and
+excluded from the USD subtotal. The ledger includes archived task receipts.
+
+To bind a credential to an environment, copy the once-shown value into the
+existing environment secret named `STUDIO_USAGE_TOKEN` and bind
+`secret://<projectId>/<environment>/STUDIO_USAGE_TOKEN` using the
+[managed database and secret binding workflow](../../operations/managed-databases/README.md).
+The application server resolves the bound secret, refreshes the usage at most
+every five minutes, and sends only the usage figures to the browser. The
+deployment base domain is configured independently of the usage credential.

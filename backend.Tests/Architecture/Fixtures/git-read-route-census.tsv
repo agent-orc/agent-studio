@@ -384,6 +384,7 @@
 /api/projects/{projectName}/testing	free	-	-	-
 /api/projects/{projectName}/throughput	free	-	-	-
 /api/projects/{projectName}/token-usage/analysis/cards/{jobId}	free	-	-	-
+/api/projects/{projectName}/token-usage/by-phase	free	-	-	-
 /api/projects/{projectName}/token-usage/expensive	free	-	-	-
 /api/projects/{projectName}/token-usage/heatmap	free	-	-	-
 /api/projects/{projectName}/token-usage/integration-conflict-rounds	free	-	-	-
@@ -570,6 +571,7 @@
 /api/token-pricing/route-models	free	-	-	-
 /api/token-pricing/unpriced-models	free	-	-	-
 /api/update-service/token	free	-	-	-
+/api/usage-reader-tokens/	free	-	-	-
 /api/usage/cockpit	free	-	-	-
 /api/v1/gates/subjects/{subjectId}	free	-	-	-
 /api/v1/management/backups	free	-	-	-
@@ -666,6 +668,7 @@
 /api/workspaces/{workspaceId}/quota	free	-	-	-
 /api/workspaces/{workspaceId}/quota/admission	free	-	-	-
 /api/workspaces/{workspaceId}/quota/audit	free	-	-	-
+/git/{workspace}/{project}.git/info/refs	free	-	-	-
 /healthz	free	-	-	-
 /healthz/container	free	-	-	-
 /healthz/drain	free	-	-	-

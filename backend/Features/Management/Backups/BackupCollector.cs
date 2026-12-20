@@ -3,6 +3,7 @@ using System.Formats.Tar;
 using AgentStudio.Secrets;
 using AgentStudio.Pipeline;
 using AgentStudio.StudioData;
+using AgentStudio.TaskServer.Contracts.GitHubApp;
 
 namespace AgentStudio.Management;
 
@@ -278,7 +279,39 @@ public sealed class BackupCollector(BackupCatalog catalog, BackupWritePause paus
                 var full = child.FullName;
                 var relative = Relative(full);
                 if (excluded.Contains(full) || IsExcluded(relative, excludes)) continue;
+                if (relative.StartsWith(HostedRepositoryCredentials.DirectoryName + "/", StringComparison.Ordinal)
+                    && child.Name.Contains(".git.creating-", StringComparison.Ordinal)) continue;
                 if (checkouts.Any(checkout => PathComparer.Equals(checkout.Root, full))) continue;
+                if (archiveRoot is null && source.Name == BackupOptions.WorkspaceSource
+                    && relative.StartsWith(HostedRepositoryCredentials.DirectoryName + "/", StringComparison.Ordinal)
+                    && relative.EndsWith(".git", StringComparison.Ordinal)
+                    && File.Exists(Path.Combine(full, "HEAD")))
+                {
+                    var snapshot = Path.Combine(catalog.StagingDirectory, "hosted-git-" + Guid.NewGuid().ToString("N"));
+                    try
+                    {
+                        var cloned = BackupCheckouts.Git(directory,
+                            ["clone", "--mirror", "--no-local", "--", full, snapshot]);
+                        if (!cloned.Success)
+                            throw new BackupException("backup-hosted-git-failed", cloned.StandardError.Trim());
+                        File.Copy(Path.Combine(full, "config"), Path.Combine(snapshot, "config"), overwrite: true);
+                        File.Copy(Path.Combine(full, "hooks", "pre-receive"),
+                            Path.Combine(snapshot, "hooks", "pre-receive"), overwrite: true);
+                        if (!OperatingSystem.IsWindows())
+                            File.SetUnixFileMode(Path.Combine(snapshot, "hooks", "pre-receive"),
+                                File.GetUnixFileMode(Path.Combine(full, "hooks", "pre-receive")));
+                        Walk(writer, request, source, snapshot, checkouts, contents, stats,
+                            releaseWhenOverdue, cancellationToken, relative);
+                        if (stats.Unsettled.Any(member => member.StartsWith(source.Name + "/" + relative + "/", StringComparison.Ordinal))
+                            || stats.Unreadable.Any(member => member.Path.StartsWith(source.Name + "/" + relative + "/", StringComparison.Ordinal)))
+                            throw new BackupException("backup-hosted-git-incomplete", "A hosted Git repository could not be captured completely.");
+                    }
+                    finally
+                    {
+                        if (Directory.Exists(snapshot)) Directory.Delete(snapshot, recursive: true);
+                    }
+                    continue;
+                }
                 if (archiveRoot is null && !source.Projects && child.Name == ".git")
                 {
                     var snapshot = Path.Combine(catalog.StagingDirectory, "git-" + Guid.NewGuid().ToString("N"));

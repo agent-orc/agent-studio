@@ -1,4 +1,4 @@
-import { DatePipe } from '@angular/common';
+import { DatePipe, DecimalPipe, PercentPipe, TitleCasePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterNextRender, computed, effect, inject, input, output, signal } from '@angular/core';
 import { ModalStackService } from '@studio/ui/services/modal-stack.service';
 import { SidesheetComponent } from '@studio/ui/components/sidesheet/sidesheet.component';
@@ -37,7 +37,7 @@ const ACTION_LABEL: Record<DeployRunAction, string> = {
 @Component({
   selector: 'app-deploy-run-drawer',
   standalone: true,
-  imports: [PrincipalNamePipe, DatePipe, SidesheetComponent, StatusIndicatorComponent, RollbackOfferComponent, DeploySecretGapsComponent],
+  imports: [PrincipalNamePipe, DatePipe, DecimalPipe, PercentPipe, TitleCasePipe, SidesheetComponent, StatusIndicatorComponent, RollbackOfferComponent, DeploySecretGapsComponent],
   templateUrl: './deploy-run-drawer.html',
   styleUrl: './deploy-run-drawer.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -78,6 +78,17 @@ export class DeployRunDrawerComponent {
     const log = this.log();
     return log.status === 'error' ? log.message : null;
   });
+  readonly releaseChecks = computed(() => (this.run().releaseChecks ?? []).map(check => {
+    // The scanner can report the same finding on several sites. Group identical
+    // findings by their evidence fields so refreshed snapshots preserve row identity.
+    const findings = new Map<string, { key: string; severity: string; name: string; count: number }>();
+    for (const finding of check.security?.findings ?? []) {
+      const key = `${finding.severity}:${finding.name}`;
+      const count = (findings.get(key)?.count ?? 0) + 1;
+      findings.set(key, { ...finding, key, count });
+    }
+    return { ...check, findings: [...findings.values()] };
+  }));
   readonly steps = computed(() => {
     const log = this.log();
     return groupStepLog(this.run().steps, log.status === 'ready' ? log.value : []);

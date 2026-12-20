@@ -107,4 +107,5 @@ public sealed record ProjectReadinessFact(
     string? ConfiguredIntegrationBranch,
     RepositoryRefsFact Refs,
     DataFolderFact Checkout,
-    IReadOnlyList<GitLockFact> Locks);
+    IReadOnlyList<GitLockFact> Locks,
+    bool? HostedRepositoryExists = null, bool HostedRepositoryReachable = false);

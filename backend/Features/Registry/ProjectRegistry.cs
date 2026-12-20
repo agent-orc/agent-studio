@@ -599,6 +599,48 @@ public sealed partial class ProjectRegistry
     }
 
     /// <summary>
+    /// Attaches a newly provisioned Studio repository after the dedicated create
+    /// permission was checked. This boundary cannot change an existing origin
+    /// or select an arbitrary checkout on behalf of an operator.
+    /// </summary>
+    internal void AttachHostedRepository(ProjectRecord expected, string url, string checkout, string actorId, string actorName,
+        Action configureSettings)
+    {
+        ValidateRepositoryUrl(url);
+        ValidateRepositoryPath(checkout);
+        EnsureLoaded();
+        lock (UrlOperationGate(expected.Id))
+        lock (_gate)
+        {
+            var index = _state.Projects.FindIndex(project => project.Id == expected.Id);
+            if (index < 0) throw new KeyNotFoundException("The project no longer exists.");
+            var current = _state.Projects[index];
+            var origin = RemoteProjectRepositoryResolver.ResolveRepositoryUrl(current);
+            if (current.Archived || current.WorkspaceId != expected.WorkspaceId || current.DisplayName != expected.DisplayName
+                || origin is null && current.RootPath is not null
+                || origin is not null && origin != url
+                || current.RepositoryPath is not null && current.RepositoryPath != checkout)
+                throw new InvalidOperationException("The project repository registration changed during creation.");
+            // Settings are durable before the registration becomes visible to claimers.
+            // If registry persistence fails, a retry reuses the repository and checkout.
+            configureSettings();
+            if (origin == url && current.RepositoryPath == checkout) return;
+            var updated = current with { RepositoryPath = checkout, Urls = ApplyRepositoryUrl(current.Urls, url) };
+            var next = _state.Projects.ToList();
+            next[index] = updated;
+            var audit = _state.RepositoryAudit.ToList();
+            audit.Add(new ProjectRepositoryAuditEvent(_clock.GetUtcNow().UtcDateTime,
+                current.Id, actorId, actorName, origin, url)
+            {
+                CandidatesBefore = RepositoryCandidates(current),
+                CandidatesAfter = RepositoryCandidates(updated),
+            });
+            ReplaceStateAndPersistLocked(_state with { Projects = next, RepositoryAudit = audit });
+            _logger.LogInformation("project-hosted-repository-attached id={Id} actor={Actor}", current.Id, actorId);
+        }
+    }
+
+    /// <summary>
     /// Best-effort compensation used when the separate project-settings write
     /// fails after a registry update committed. The expected record reference
     /// prevents this request from overwriting a concurrent later mutation.

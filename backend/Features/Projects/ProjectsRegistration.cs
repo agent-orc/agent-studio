@@ -78,6 +78,7 @@ internal static class ProjectsRegistration
             registrationOrder.Add(440, () => registrations.AddHostedService<EnvironmentHealthWorker>());
         registrations.AddSingleton<ProjectDeploymentCompiler>();
         registrations.AddSingleton<ProjectSettingsService>();
+        registrations.AddSingleton<HostedGit.HostedGitRepository>();
         registrations.AddSingleton<ProjectRepositoryVisibility>();
         registrations.AddSingleton<ProjectRepositoryVisibilitySync>();
         registrationOrder.Add(1010, () => registrations.AddHostedService(sp => sp.GetRequiredService<ProjectRepositoryVisibilitySync>()));

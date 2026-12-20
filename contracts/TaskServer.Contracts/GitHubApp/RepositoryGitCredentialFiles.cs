@@ -23,10 +23,13 @@ public static class RepositoryGitCredentialFiles
         var text = new StringBuilder();
         foreach (var credential in credentials)
         {
-            if (GitHubRepositoryName.TryParse(credential.RepositoryUrl) is not { } repository) continue;
             var secret = Uri.EscapeDataString(credential.Username) + ":" + Uri.EscapeDataString(credential.Token);
-            foreach (var path in Spellings(repository))
-                text.Append("https://").Append(secret).Append('@').Append(GitHubRepositoryName.Host).Append('/').Append(path).Append('\n');
+            foreach (var url in CredentialUrls(credential.RepositoryUrl))
+            {
+                var uri = new Uri(url);
+                text.Append(uri.Scheme).Append("://").Append(secret).Append('@')
+                    .Append(uri.Authority).Append(uri.AbsolutePath).Append('\n');
+            }
         }
         return text.ToString();
     }
@@ -43,10 +46,9 @@ public static class RepositoryGitCredentialFiles
         var text = new StringBuilder();
         foreach (var credential in credentials)
         {
-            if (GitHubRepositoryName.TryParse(credential.RepositoryUrl) is not { } repository) continue;
-            foreach (var path in Spellings(repository))
+            foreach (var url in CredentialUrls(credential.RepositoryUrl))
             {
-                text.Append("[credential \"https://").Append(GitHubRepositoryName.Host).Append('/').Append(path).Append("\"]\n");
+                text.Append("[credential \"").Append(url).Append("\"]\n");
                 text.Append("\tuseHttpPath = true\n");
                 text.Append("\thelper =\n");
                 text.Append("\thelper = ").Append(helper).Append('\n');
@@ -61,10 +63,14 @@ public static class RepositoryGitCredentialFiles
         var text = new StringBuilder();
         foreach (var credential in credentials)
         {
-            if (GitHubRepositoryName.TryParse(credential.RepositoryUrl) is not { } repository) continue;
-            text.Append("https://").Append(Uri.EscapeDataString(credential.Username)).Append(':')
-                .Append(Uri.EscapeDataString(credential.Token)).Append('@').Append(GitHubRepositoryName.Host)
-                .Append('/').Append(repository.Owner).Append('/').Append(repository.Name).Append('\n');
+            var url = GitHubRepositoryName.TryParse(credential.RepositoryUrl) is { } repository
+                ? $"https://{GitHubRepositoryName.Host}/{repository.Owner}/{repository.Name}"
+                : HostedRepositoryCredentials.IsRepositoryUrl(credential.RepositoryUrl) ? credential.RepositoryUrl : null;
+            if (url is null) continue;
+            var uri = new Uri(url);
+            text.Append(uri.Scheme).Append("://").Append(Uri.EscapeDataString(credential.Username)).Append(':')
+                .Append(Uri.EscapeDataString(credential.Token)).Append('@').Append(uri.Authority)
+                .Append(uri.AbsolutePath).Append('\n');
         }
         return text.ToString();
     }
@@ -116,6 +122,17 @@ public static class RepositoryGitCredentialFiles
         {
             if (File.Exists(temporary)) File.Delete(temporary);
         }
+    }
+
+    private static IEnumerable<string> CredentialUrls(string url)
+    {
+        if (GitHubRepositoryName.TryParse(url) is { } repository)
+        {
+            foreach (var path in Spellings(repository))
+                yield return $"https://{GitHubRepositoryName.Host}/{path}";
+        }
+        else if (HostedRepositoryCredentials.IsRepositoryUrl(url))
+            yield return url;
     }
 
     private static IEnumerable<string> Spellings(GitHubRepositoryName repository)

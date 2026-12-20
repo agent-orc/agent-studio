@@ -29,6 +29,14 @@ public sealed partial record RunTargetOptions(
             => Value(name) is { } text ? int.TryParse(text, out var port) && port is >= 1 and <= 65535
                 ? port : throw new ArgumentException($"{name} must be a TCP port.") : fallback;
 
+        var bind = Value("RUN_TARGET_EDGE_BIND");
+        if (bind is not null && bind != "127.0.0.1" && bind != "0.0.0.0")
+            throw new ArgumentException("RUN_TARGET_EDGE_BIND must be 127.0.0.1 or 0.0.0.0.");
+        var tlsMode = Value("RUN_TARGET_EDGE_TLS_MODE") ?? "direct";
+        if (tlsMode is not ("direct" or "upstream"))
+            throw new ArgumentException("RUN_TARGET_EDGE_TLS_MODE must be direct or upstream.");
+        if (tlsMode == "upstream" && bind != "127.0.0.1")
+            throw new ArgumentException("Upstream TLS requires RUN_TARGET_EDGE_BIND=127.0.0.1.");
         var email = Value("RUN_TARGET_ACME_EMAIL");
         if (email is not null && !Email().IsMatch(email))
             throw new ArgumentException("RUN_TARGET_ACME_EMAIL is not an e-mail address.");
@@ -83,11 +91,11 @@ public sealed partial record RunTargetOptions(
             TimeSpan.FromSeconds(poll),
             new RunTargetReconcilerSettings(
                 edgeImage,
-                new RunTargetEdgeSettings(email, certificates is not null, proxies),
+                new RunTargetEdgeSettings(email, certificates is not null, proxies, tlsMode == "upstream"),
                 certificates,
                 Port("RUN_TARGET_HTTP_PORT", 80),
                 Port("RUN_TARGET_HTTPS_PORT", 443),
-                BackupDirectory: backupDirectory), preview);
+                BackupDirectory: backupDirectory, EdgeBind: bind), preview);
     }
 }
 

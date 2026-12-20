@@ -57,6 +57,7 @@ interface DeployMocks {
   deployments: Answer;
   pipelineDefinition: Answer;
   health?: Answer;
+  quotaAvailable?: boolean;
   /** POST approve, reject, or cancel; records each call. */
   act?: (action: string, deploymentId: string, body?: unknown, csrf?: string) => Answer;
   /** POST the lifecycle rollback route of an environment (F13). */
@@ -106,7 +107,8 @@ async function mockApp(page: Page, deploy: DeployMocks, missingCheckout = false)
   await page.route('**/api/environment', route => route.fulfill(json({ isDev: false, devTools: {} })));
   await page.route('**/api/v1/studio/runner/status**', route => route.fulfill(json({ projects: {} })));
   await page.route(/\/workbenches(\?|$)/, route => route.fulfill(json({ items: [] })));
-  await page.route('**/api/usage/cockpit**', route => route.fulfill(json({}, 503)));
+  await page.route('**/api/usage/cockpit**', route => route.fulfill(deploy.quotaAvailable
+    ? json({ workspaceId: 'ws', clis: [], cost: null }) : json({}, 503)));
   await page.route('**/api/cli/quota**', route => route.fulfill(json({ ttlSeconds: 600, snapshots: [] })));
   await page.route('**/api/cli/usage**', route => route.fulfill(json({ sessions: [] })));
   await page.route(url => url.pathname === '/api/v1/operations/structure', route => route.fulfill(json({ nodes: [], links: [] })));
@@ -127,7 +129,9 @@ async function mockApp(page: Page, deploy: DeployMocks, missingCheckout = false)
     status: 'ok', intervalMs: 1000, maxDelayMs: 0, alarmThresholdMs: 1000, alarmWindowMinutes: 5, recent: [],
   })));
   await page.route('**/api/security/posture', route => route.fulfill(json({ error: 'permission-denied' }, 403)));
-  await page.route('**/api/workspaces/*/quota/admission', route => route.fulfill(json({ error: 'unavailable' }, 503)));
+  if (!deploy.quotaAvailable) {
+    await page.route('**/api/workspaces/*/quota/admission', route => route.fulfill(json({ error: 'unavailable' }, 503)));
+  }
   const project = {
     sourceType: 'local-folder', id: 'PROJ-WEB', displayName: PROJECT, shortCode: 'WEB', workspaceId: 'ws',
     color: null, cliDefault: null, modelDefault: null, sortOrder: 0, storageLocation: STORAGE,
@@ -481,6 +485,61 @@ test.describe('Project Deploy area (mocked)', () => {
     await capture(page, 'runbooks-tab-light');
     await setTheme(page, 'dark');
     await capture(page, 'runbooks-tab-dark');
+  });
+
+  test('shows release check evidence on the deploy run', async ({ page }) => {
+    const pageErrors: string[] = [];
+    const consoleErrors: string[] = [];
+    page.on('pageerror', error => pageErrors.push(error.message));
+    page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
+    const deployments = deployDeploymentsFixture();
+    const run = deployments.find(item => item.id === 'run-a-production')!;
+    run.deployedHostnames = ['run-v1.omgai.dev'];
+    const common = { hostname: 'run-v1.omgai.dev', startedAtUtc: '2026-10-18T22:05:00Z',
+      finishedAtUtc: '2026-10-18T22:08:00Z', image: 'pinned-image' };
+    run.releaseChecks = [
+      { ...common, kind: 'load-test', outcome: 'passed', load: { limits: { virtualUsers: 25, requestsPerSecond: 50,
+        durationSeconds: 180 }, p95Milliseconds: 432, errorRate: 0.002, requests: 9000, droppedIterations: 0 } },
+      { ...common, kind: 'security-scan', outcome: 'failed', security: { high: 2, medium: 0, low: 1, informational: 0,
+        findings: [{ severity: 'high', name: 'Unsafe response header' },
+          { severity: 'low', name: 'Missing cache control on the deployed application response' },
+          { severity: 'high', name: 'Unsafe response header' }],
+        siblingProbe: { cookiesRejected: true, mutationRejected: true, sessionPreserved: true } } },
+    ];
+    await openDeploy(page, fullMocks({ deployments, quotaAvailable: true }));
+    await page.getByTestId('deploy-tab-history').click();
+    await page.getByTestId('deploy-run-open-run-a-production').click();
+    const drawer = page.getByTestId('deploy-run-drawer');
+    const checks = drawer.getByTestId('deploy-release-check');
+    await expect(checks).toHaveCount(2);
+    await expect(checks.first()).toContainText('432 ms');
+    await expect(checks.first()).toContainText('0.2%');
+    await expect(checks.last()).toContainText('2 high');
+    await expect(checks.last()).toContainText('1 low');
+    await expect(checks.last().getByTestId('deploy-release-finding')).toHaveCount(2);
+    await expect(checks.last().getByTestId('deploy-release-finding').first()).toContainText('2 findings');
+    await expect(checks.last()).toContainText('Preserved');
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        const overflow = await checks.evaluateAll(elements => elements.flatMap(element => {
+          const box = element.getBoundingClientRect();
+          return [...element.querySelectorAll('*')].filter(child => {
+            const rect = child.getBoundingClientRect();
+            return rect.width > 0 && (rect.left < box.left - 1 || rect.right > box.right + 1);
+          }).map(child => child.tagName);
+        }));
+        expect(overflow).toEqual([]);
+        await drawer.getByTestId('sidesheet-close').scrollIntoViewIfNeeded();
+        await checks.first().scrollIntoViewIfNeeded();
+        await page.screenshot({ path: path.join(results, `release-checks-${width}-${theme}.png`) });
+        await checks.last().scrollIntoViewIfNeeded();
+        await page.screenshot({ path: path.join(results, `release-security-${width}-${theme}.png`) });
+      }
+    }
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
   });
 
   test('names people in deploy history, the run drawer, and runbooks by display name (the playthrough)', async ({ page }) => {
