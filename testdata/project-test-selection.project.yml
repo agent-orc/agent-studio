@@ -7,8 +7,8 @@ commands:
   prepare: .agent-studio/prepare
   build:
     - dotnet build agent-taskboard.sln --no-restore
-    - bash scripts/check-release-build.sh
     - bash scripts/npm-frontend.sh run build
+    - bash scripts/check-release-build.sh
   test:
     - node tools/studio-op/tools-contract.mjs
     - dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter Category!=MachineBound
@@ -51,8 +51,6 @@ testSuites:
   - id: backend-routine
     category: routine
     expectedDurationSeconds: 1440
-    # Measured on the gate host, see "Sharded test suites in the gate" in docs/system/domains/pipeline.md.
-    shards: 4
     command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter Category!=MachineBound
   - id: backend-isolated-routine
     category: routine
@@ -140,11 +138,9 @@ testSelection:
     suites: [tools-contract]
   - paths: [frontend/]
     suites: [frontend-unit]
-    build: [2]
+    build: [1]
     lint: [0]
     prepare: [bash scripts/npm-frontend.sh ci --prefer-offline]
-  - paths: [deploy/k8s/]
-    suites: [k8s-package]
   - paths: [scripts/lint-repository.mjs]
     suites: [tools-contract]
     lint: [1]
@@ -152,19 +148,19 @@ testSelection:
     suites: [k8s-package]
   - paths: [backend/, backend.Tests/, backend.Isolated.Tests/]
     suites: [backend-routine, backend-isolated-routine]
-    build: [0, 1]
+    build: [0, 2]
     prepare: [dotnet restore agent-taskboard.sln --locked-mode]
   - paths: [runner/, runner.Tests/]
     suites: [backend-routine, backend-isolated-routine, runner-routine, task-server-routine, orchestrator-engine-routine]
-    build: [0, 1]
+    build: [0, 2]
     prepare: [dotnet restore agent-taskboard.sln --locked-mode]
   - paths: [task-server/, task-server.Tests/]
     suites: [backend-routine, backend-isolated-routine, task-server-routine, orchestrator-engine-routine]
-    build: [0, 1]
+    build: [0, 2]
     prepare: [dotnet restore agent-taskboard.sln --locked-mode]
   - paths: [orchestrator-engine/, orchestrator-engine.Tests/]
     suites: [backend-routine, backend-isolated-routine, orchestrator-engine-routine]
-    build: [0, 1]
+    build: [0, 2]
     prepare: [dotnet restore agent-taskboard.sln --locked-mode]
   - paths: [docs/, README.md, ROADMAP.md, CHANGELOG.md, AGENTS.md, CLAUDE.md, GEMINI.md]
     suites: [docs-check]
@@ -182,24 +178,28 @@ testSelection:
 stages:
   - id: solution-build
     kind: build
+    parallelGroup: build
     command: dotnet build agent-taskboard.sln --no-restore
-    memory: 1 GiB
-  - id: release-build
-    kind: build
-    command: bash scripts/check-release-build.sh
-    memory: 1 GiB
+    memory: 6 GiB
   - id: frontend-build
     kind: build
+    parallelGroup: build
     command: bash scripts/npm-frontend.sh run build
     memory: 16 GiB
     environment:
       GOMEMLIMIT: 8GiB
+  - id: release-build
+    kind: build
+    command: bash scripts/check-release-build.sh
+    memory: 1 GiB
   - id: tools-contract
     kind: test
+    parallelGroup: suites
     command: node tools/studio-op/tools-contract.mjs
     memory: 1 GiB
   - id: backend-tests
     kind: test
+    parallelGroup: suites
     command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter Category!=MachineBound
     memory: 16 GiB
     measuredFloor: 4 GiB
@@ -207,6 +207,7 @@ stages:
     measurementGroup: backend-routine
   - id: backend-isolated-tests
     kind: test
+    parallelGroup: suites
     command: dotnet test backend.Isolated.Tests/OrchestratorApi.Isolated.Tests.csproj --no-build --filter Category!=MachineBound
     memory: 16 GiB
     measuredFloor: 4 GiB
@@ -214,6 +215,7 @@ stages:
     measurementGroup: backend-isolated-routine
   - id: runner-tests
     kind: test
+    parallelGroup: suites
     command: dotnet test runner.Tests/AgentRunner.Tests.csproj --no-build --filter Category!=MachineBound
     memory: 16 GiB
     measuredFloor: 4 GiB
@@ -221,6 +223,7 @@ stages:
     measurementGroup: runner-routine
   - id: task-server-tests
     kind: test
+    parallelGroup: suites
     command: dotnet test task-server.Tests/TaskServer.Tests.csproj --no-build --filter Category!=MachineBound
     memory: 16 GiB
     measuredFloor: 4 GiB
@@ -228,6 +231,7 @@ stages:
     measurementGroup: task-server-routine
   - id: orchestrator-engine-tests
     kind: test
+    parallelGroup: suites
     command: dotnet test orchestrator-engine.Tests/OrchestratorEngine.Tests.csproj --no-build --filter Category!=MachineBound
     memory: 16 GiB
     measuredFloor: 4 GiB
@@ -235,18 +239,22 @@ stages:
     measurementGroup: orchestrator-engine-routine
   - id: frontend-tests
     kind: test
+    parallelGroup: suites
     command: bash scripts/npm-frontend.sh run test:ci
     memory: 1 GiB
   - id: k8s-package-tests
     kind: test
+    parallelGroup: suites
     command: bash deploy/k8s/tests/k8s-package.test.sh
     memory: 1 GiB
   - id: frontend-lint
     kind: lint
+    parallelGroup: lint
     command: bash scripts/npm-frontend.sh run lint
     memory: 2 GiB
   - id: repository-lint
     kind: lint
+    parallelGroup: lint
     command: node scripts/lint-repository.mjs
     memory: 1 GiB
 cachePaths:

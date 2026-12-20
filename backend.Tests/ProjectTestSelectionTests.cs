@@ -52,7 +52,7 @@ public sealed class ProjectTestSelectionTests : IDisposable
             Assert.Single(result.Commands.Where(command => command.Kind == VerifyCommandKind.Test)).Command);
         if (suite == "frontend-unit")
         {
-            Assert.Equal([Definition.Commands.Build[2]], result.Commands.Where(command => command.Kind == VerifyCommandKind.Build)
+            Assert.Equal(["bash scripts/npm-frontend.sh run build"], result.Commands.Where(command => command.Kind == VerifyCommandKind.Build)
                 .Select(command => command.Command));
             Assert.Equal([Definition.Commands.Lint[0]], result.Commands.Where(command => command.Kind == VerifyCommandKind.Lint)
                 .Select(command => command.Command));
@@ -83,7 +83,7 @@ public sealed class ProjectTestSelectionTests : IDisposable
         Assert.Equal(expected, result.Audit.SelectedSuites);
         Assert.Equal(Definition.TestSuites.Where(suite => expected.Contains(suite.Id)).Select(suite => suite.Command),
             result.Commands.Where(command => command.Kind == VerifyCommandKind.Test).Select(command => command.Command));
-        Assert.Equal(Definition.Commands.Build.Take(2), result.Commands.Where(command => command.Kind == VerifyCommandKind.Build)
+        Assert.Equal(new[] { "dotnet build agent-taskboard.sln --no-restore", "bash scripts/check-release-build.sh" }, result.Commands.Where(command => command.Kind == VerifyCommandKind.Build)
             .Select(command => command.Command));
         Assert.Equal(["dotnet restore agent-taskboard.sln --locked-mode"], result.PreparationCommands);
         Assert.DoesNotContain(result.Commands, command => command.Kind == VerifyCommandKind.Lint);
@@ -169,7 +169,7 @@ public sealed class ProjectTestSelectionTests : IDisposable
         Assert.Equal(verify.Commands.Select(command => command.Command), full.Commands.Select(command => command.Command));
         var compile = DeterministicTestScope.Plan(Root, verify, ["frontend/src/app/app.ts"], null, null,
             "integration", TestExecutionLevels.CompileOnly);
-        Assert.Equal([Definition.Commands.Build[2]], compile.Commands.Select(command => command.Command));
+        Assert.Equal(["bash scripts/npm-frontend.sh run build"], compile.Commands.Select(command => command.Command));
         Assert.Contains("frontend-unit", compile.Audit.OmittedSuites);
     }
 

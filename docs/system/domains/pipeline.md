@@ -2671,8 +2671,9 @@ Projects that declare parallel groups can run independent full suites beside
 each other. Grouped full test commands include their architecture and guard
 tests under the original test filters. Projects without `parallelGroup`
 retain their existing command order, guard-first steps and shard plans.
-Studio's declaration retains that ordering and its four backend shards
-until a separate declaration change is deployed after the gate code.
+Studio's declaration groups the solution and frontend builds, the lint commands,
+and the full test suites. The release build check follows both builds as a
+barrier, and the backend routine suite runs as a single process.
 
 ## Sharded test suites in the gate (AGT-3232)
 
@@ -2698,8 +2699,9 @@ as before.
   tests, took 20 minutes in four parallel processes with 6 processors each and a
   hash partition, next to a running batch gate, without a failure. One process
   with 12 processors took 33 minutes. Most of the time is spent waiting, so the
-  host load stayed between 10 and 21. `backend-routine` declares `shards: 4` since
-  then, with `RemoteGate:ProcessorCount` 6 so that four lanes fit on the host.
+  host load stayed between 10 and 21. At that time, `backend-routine` declared
+  `shards: 4`, with `RemoteGate:ProcessorCount` 6 so that four lanes fit on the
+  host. AGT-5213 removed this opt-in when Studio enabled parallel full suites.
 - **Count.** `shards: N` (1 to 16; 1 keeps the suite in one process) sets the
   count. `shards: auto` derives it from the measured serial duration of the
   last complete sharded run, or else `expectedDurationSeconds`, at 360 seconds
