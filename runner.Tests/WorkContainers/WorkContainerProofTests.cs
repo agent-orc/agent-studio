@@ -136,14 +136,17 @@ public sealed class WorkContainerProofTests : IDisposable
             lines.AddRange(WorkContainerLaunchPlanner.SeedNames.Select(key => Line($"AGENT_CACHE {key} {(warm ? "hit" : "miss")}")));
             lines.Add(Line("AGENT_ALLOCATED_BYTES checkout 1000"));
         }
-        if (container.Contains("-project-", StringComparison.Ordinal))
+        var project = container.Contains("-project-", StringComparison.Ordinal);
+        if (project)
         {
             lines.Add(Line("AGENT_PHASE prepare", 1));
             lines.Add(Line("AGENT_PHASE prepare-finished", warm ? 11 : 21));
             lines.Add(Line("AGENT_ALLOCATED_BYTES prepared 2000"));
             lines.Add(Line("AGENT_ALLOCATED_BYTES dependency-cache 1000"));
         }
-        lines.Add(Line("AGENT_PHASE first-command", 25));
+        // A checkout without preparation enters the command at once: the process baseline is a real
+        // git clone, so a fixed container checkout time would make the 1.5x materialization check host-speed dependent.
+        lines.Add(Line("AGENT_PHASE first-command", empty || project ? 25 : 0));
         lines.Add(Line("PILOT git-ns 2000000", 27));
         lines.Add(Line("PILOT dotnet-ns 5000000", 32));
         lines.Add(Line("AGENT_PHASE exit 0", 33));
