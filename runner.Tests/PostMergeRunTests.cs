@@ -49,7 +49,7 @@ public sealed class PostMergeRunTests
         Assert.DoesNotContain(mixed, command => command.Contains("runner.Tests"));
 
         var taskServer = PostMergeRunPlan.Build(definition, "window", ["task-server/TaskServerStore.cs"]);
-        Assert.Equal(["dotnet restore agent-taskboard.sln --locked-mode", .. definition.Commands.Build.Take(2),
+        Assert.Equal(["dotnet restore agent-taskboard.sln --locked-mode", "dotnet build agent-taskboard.sln --no-restore", "bash scripts/check-release-build.sh",
                 .. definition.TestSuites.Where(suite => suite.Id is "backend-routine" or "backend-isolated-routine"
                     or "task-server-routine" or "orchestrator-engine-routine").Select(suite => suite.Command)],
             taskServer);
@@ -72,7 +72,7 @@ public sealed class PostMergeRunTests
         var frontendAfter = PostMergeRunPlan.Plan(definition, "window", frontendPaths, null, frontendChecks);
         Assert.Equal(frontendBefore.Order(), frontendAfter.Commands.Order());
         var frontendCommands = frontendAfter.Commands.ToList();
-        Assert.True(frontendCommands.IndexOf(unit.Command) > frontendCommands.IndexOf(definition.Commands.Build[2]));
+        Assert.True(frontendCommands.IndexOf(unit.Command) > frontendCommands.IndexOf("bash scripts/npm-frontend.sh run build"));
         Assert.True(frontendCommands.IndexOf(unit.Command) < frontendCommands.IndexOf(definition.Commands.Lint[0]));
 
         var backendPaths = new[] { "backend/Features/Gates/VerifyCommandPlanner.cs" };
