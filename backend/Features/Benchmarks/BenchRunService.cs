@@ -1,3 +1,4 @@
+using AgentStudio.Projects.HostedGit;
 using AgentStudio.TeamMembers;
 using AgentStudio.TaskServer.Contracts;
 
@@ -5,6 +6,7 @@ namespace AgentStudio.Benchmarks;
 
 internal sealed class BenchRunService(BenchRunStore store, BenchKitReader kitReader, ProjectCreationService creation,
     TeamTemplateCatalog templates, WorkspaceRegistry workspaces, ProjectRegistry projects, AccessSecurityStore security,
+    HostedGitRepository hostedRepositories,
     IConfiguration configuration, TimeProvider clock, BenchLimitEnforcer limits, BenchPhaseService phases, ProjectSettingsService settings, ILogger<BenchRunService> logger)
 {
     // A long repository build must not delay enforcement for another run.
@@ -25,13 +27,16 @@ internal sealed class BenchRunService(BenchRunStore store, BenchKitReader kitRea
         var workspaceId = configuration["Bench:WorkspaceId"] ?? DefaultWorkspace.Id;
         if (workspaces.Find(workspaceId) is null)
             throw Refuse(400, "bench-workspace-unavailable", "Configure an existing benchmark workspace.");
+        var repositoryHost = configuration["Bench:RepositoryHost"] ?? "studio";
         var repositoryOwner = configuration["Bench:RepositoryOwner"]
             ?? configuration.GetSection("ProjectOnboarding:AllowedOwners").GetChildren().Select(item => item.Value).FirstOrDefault();
         var id = Guid.NewGuid();
         var name = $"bench-{id:N}";
-        var repository = new CreateRepositoryRequest(repositoryOwner ?? "", name, "private", request.TemplateRepository);
+        var repository = new CreateRepositoryRequest(repositoryOwner ?? "", name, "private", request.TemplateRepository, repositoryHost);
         if (ProjectRepositoryTemplates.Validate(repository) is { } validation)
             throw Refuse(400, "invalid-bench-repository", validation);
+        if (repositoryHost == "studio" && !hostedRepositories.Configured)
+            throw Refuse(503, "bench-hosted-repository-unavailable", HostedGitRepository.ConfigurationError);
 
         var domain = configuration["ReleaseChecks:BaseDomain"];
         var studioHost = configuration["ReleaseChecks:StudioHostname"];
