@@ -18,6 +18,7 @@ public sealed class RuntimeAssetReadGuardTests
         ["QualityAnalysisPolicy"] = RuntimeAssetContracts.Quality,
         ["TeamMemberCatalogue"] = RuntimeAssetContracts.TeamMember,
         ["BenchKitReader"] = RuntimeAssetContracts.BenchKitManifest,
+        ["BenchProbe"] = RuntimeAssetContracts.BenchReviewedFile,
     };
 
     private static readonly Regex Reads = new(

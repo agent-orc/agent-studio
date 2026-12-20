@@ -120,6 +120,24 @@ public sealed partial class TeamMemberEndpointsTests
         Assert.Equal(0, github.Requests);
         GitServiceTestBuilder.RunFixtureGit(kit, "revert", "--no-edit", "HEAD");
 
+        // A checksum-valid kit with incompatible check fields must be refused
+        // before any project or team is provisioned.
+        var probesPath = Path.Combine(kit, "kit", "v1", "checks", "probes.json");
+        File.WriteAllText(probesPath, """[{"id":"report","file":"INCIDENT.md","target":"stage"}]""");
+        File.WriteAllLines(manifest, kitFiles.Keys.Select(path => Convert.ToHexStringLower(
+            SHA256.HashData(File.ReadAllBytes(Path.Combine(kit, "kit", "v1", path)))) + "  " + path));
+        GitServiceTestBuilder.RunFixtureGit(kit, "commit", "-qam", "invalid probe combination");
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        using var invalidProbes = await owner.PostAsJsonAsync("/api/bench/runs", request with
+        { Kit = request.Kit with { Checksum = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(manifest))) } });
+        Assert.Equal(HttpStatusCode.BadRequest, invalidProbes.StatusCode);
+        using (var body = System.Text.Json.JsonDocument.Parse(await invalidProbes.Content.ReadAsStringAsync()))
+            Assert.Equal("invalid-kit-probes", body.RootElement.GetProperty("error").GetString());
+        Assert.Equal(initialProjects, registry.List().Count);
+        Assert.Equal(initialMembers, activationStore.Instances(workspace.Id).Count);
+        Assert.Equal(0, github.Requests);
+        GitServiceTestBuilder.RunFixtureGit(kit, "revert", "--no-edit", "HEAD");
+
         async Task<BenchRun> Start()
         {
             await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
@@ -192,7 +210,26 @@ public sealed partial class TeamMemberEndpointsTests
         Assert.NotEqual(first.ProjectId, second.ProjectId);
         Assert.NotEqual(first.ProjectName, second.ProjectName);
         var listing = await owner.GetFromJsonAsync<BenchRun[]>("/api/bench/runs");
-        Assert.Equal(4, listing!.Length);
+        Assert.Equal(5, listing!.Length);
+
+        // Exercise the real follow-up card writer with the findings persisted by
+        // a failed Stage check in P3.
+        var p3 = first.Phases!.Select(phase => phase.Id switch
+        {
+            "P1" or "P2" => phase with { State = "passed" },
+            "P3" => phase with { State = "retrying", GateFinishedAt = _clock.GetUtcNow(),
+                Checks = [new("home", true, "HTTP 200"), new("progress", false, "Learning progress is missing on Stage.")] },
+            _ => phase,
+        }).ToArray();
+        store.Update(first.Id, current => current with { Phases = p3 });
+        var phaseService = services.GetRequiredService<BenchPhaseService>();
+        await phaseService.AdvanceAsync(store.Read(first.Id)!, default);
+        await phaseService.AdvanceAsync(store.Read(first.Id)!, default);
+        var followup = services.GetRequiredService<TaskScannerService>().FindJob($"bench-{first.Id:N}-p3-round-1", project.StorageLocation);
+        Assert.NotNull(followup);
+        Assert.Equal(TaskStates.Ready, followup.State);
+        Assert.Contains("progress: Learning progress is missing on Stage.", File.ReadAllText(Path.Combine(followup.FolderPath, "prompt.md")));
+        Assert.Equal("running", store.Read(first.Id)!.Phases![2].State);
 
         string Card(ProjectRecord target, string state)
         {

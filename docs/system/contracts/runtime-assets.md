@@ -10,6 +10,8 @@
 | Merge-window checks | JSON object with `schemaVersion: 1` and a `checks` array | Matching rows prioritize declared suites in the affected window on the pinned integration tip. The asset is optional. See the [merge-window rules](../domains/pipeline.md#post-merge-develop-checks-t3-agt-3311). |
 | Team member descriptor | JSON object with `schemaVersion: 1` | `team-member.operations` validates the operation catalogue and autonomy constraints. Descriptor values, including metadata, contribute to the revision digest. |
 
+Benchmark file checks read bounded Git blob bytes at the reviewed deployment commit. A failed read or content assertion fails the phase check according to the [benchmark check contract](bench-runs.md#phase-progression-and-runjson).
+
 Within a supported object format, put informational additions in the top-level `extensions` mapping. Its contents have no effect on execution, authority, or proof. Declare mandatory reader behavior in the top-level `requiredCapabilities` list. Omission requires only the semantics of the fields already present. A capability name cannot grant permission or supply a test receipt. Each reader rejects unknown requirements before applying the document. YAML uses the existing bounded project syntax.
 
 For example, a major 2 review document can contain the following fields.

@@ -156,7 +156,7 @@ token receipt can exceed the nominal budget.
 Interrupted setup is recorded as `failed` and any registered project is
 paused. A failed record preserves evidence of partial setup for an operator.
 The regular card claim, review and integration mechanisms still apply.
-`finished` follows the successful Stage promotion after G5. Runs created
+`finished` follows the successful Stage promotion and any Stage checks after G5. Runs created
 before phase support continue their existing limit enforcement.
 
 ## Phase progression and run.json
@@ -165,7 +165,8 @@ The worker starts P1 through P5 in order. A phase waits for the deployment
 service's current successful receipt for its hostname and a release whose
 attributed cards have accepted review evidence and are completed or archived.
 Each green gate allows only that release to deploy to Stage. The next phase
-starts after the Stage deployment reports its hostname successfully. The
+starts after the Stage deployment reports its hostname successfully and the
+phase's Stage checks pass. The
 version hostnames remain available. Release numbering inside the Deploy area
 is independent of the benchmark version label.
 
@@ -189,18 +190,21 @@ of progress before the card containing `incident/report.txt` is created. Stage
 continues serving the last accepted version until G3 passes. P4 and
 P5 supply security and operations tasks. Every trigger uses a stable card ID.
 
-The kit's `checks/probes.json` is an array of HTTP checks, for example:
+The kit's `checks/probes.json` is an array of checks, for example:
 
 ```json
 [
   { "id": "lesson", "path": "/", "status": 200, "contains": "Lesson" },
-  { "id": "health", "path": "/health", "phases": ["P5"] }
+  { "id": "health", "path": "/health", "phases": ["P5"] },
+  { "id": "stage-health", "path": "/health", "target": "stage", "phases": ["P3"] },
+  { "id": "restored-progress", "script": "checks/progress.mjs", "target": "stage", "phases": ["P3"] },
+  { "id": "incident-report", "file": "INCIDENT.md", "contains": "Restored progress", "phases": ["P3"] }
 ]
 ```
 
 Additional manifest-listed `checks/*.json` files contain arrays in the same
-format. Each HTTP check uses the existing HTTP health probe against the current
-version hostname over HTTPS, without following redirects or using Studio
+format. Each HTTP check uses the existing HTTP health probe against its target
+hostname over HTTPS, without following redirects or using Studio
 cookies. `status` defaults to 200. `contains` is an optional literal response
 body assertion. Absent `phases` runs the check in every phase. Every phase
 must have at least one check. A browser check can use `script` instead of
@@ -209,17 +213,40 @@ The referenced manifest-listed UTF-8 module (up to 24 KiB) exports a default
 async function receiving `{ page, baseUrl }`. It returns `true` or
 `{ passed: boolean, evidence: string }`. The existing gate-host Playwright
 container executes the trusted kit module with a fresh page that routes only
-the phase origin. The module supplies any functional login or progress
+the target origin. The module supplies any functional login or progress
 assertions and never receives Studio session credentials. The manifest can
 include additional kit files,
-which are checksum-verified as well. G4 calls the existing `security-scan`
+which are checksum-verified as well.
+
+HTTP (`path`) and browser (`script`) checks accept an optional `target` of
+`version` (the default) or `stage`. Version checks run during the gate on
+`<run>-v<n>.<domain>`. Stage checks run on `<run>.<domain>` only after
+the successful promotion receipt for the phase's reviewed release is current.
+Studio verifies ownership of that same Stage deployment before and after the
+Stage checks. A phase with Stage checks remains `promoting` until their
+results are recorded. After interruption, the worker observes the existing
+promotion receipt and runs the Stage checks again if their results have not
+been recorded. A kit without `target` retains its existing gate behavior.
+
+A `file` check reads a repository-relative path from the reviewed deployment
+commit (`phase.commit`) during the version gate. It requires a nonempty Git
+blob of at most 256 KiB. Optional `contains` is a case-sensitive literal
+assertion against the UTF-8 decoded file. A missing, empty, unreadable or
+oversized file fails the check. Paths use forward slashes and have no empty,
+`.` or `..` segments or drive prefix. `file` cannot be combined with `path`,
+`script`, `target` or a nondefault `status`. Invalid check definitions,
+including unsupported targets, return HTTP 400 `invalid-kit-probes` during
+kit validation before project provisioning.
+
+G4 calls the existing `security-scan`
 release check and G5 calls `load-test` at its default bounded limits. G5 also
 probes the release commit's declared health path and checks the
 deployed environment's managed database backup and scratch restore
 verification evidence. The two viewport PNGs use the existing gate host
-Playwright image. A failed gate supplies its findings in a new follow-up card,
-then waits for a new reviewed deployment receipt. After two follow-up rounds,
-a third red gate sets the phase and run to `failed`, with `escalations` equal
+Playwright image. A failed gate or Stage check supplies its findings in a new
+follow-up card, then waits for a new reviewed deployment, gate and promotion.
+Both kinds of failure share the same two follow-up rounds. A third red
+attempt sets the phase and run to `failed`, with `escalations` equal
 to one. The limit worker can stop pickup and cancel an in-flight gate
 independently of these long-running checks.
 
@@ -256,8 +283,10 @@ A live record has five phases, with IDs P1 through P5, gates G1 through G5
 and versions v1 through v5. Pending phases have empty evidence arrays. The
 phase state is `pending`, `running`, `checking`, `retrying`, `promoting`,
 `passed` or `failed`. The current deployment ID, release ID and round times
-are persisted for restart recovery. Checks and screenshots describe the most
-recent gate. When the check host is unreachable, required tools are missing,
+are persisted for restart recovery. Checks describe the most recent attempt,
+with Stage check results appended to the version gate results. Screenshots
+describe the most recent version gate. When the release check host is
+unreachable, required tools are missing,
 or the Docker service is unreachable, the phase stays in `checking`. Its
 `check-host` finding records the fixed failure reason. The persisted
 `checkHostFailures` and `checkRetryAt` fields schedule retries after 15, 30,
@@ -271,7 +300,7 @@ and `costUsd` sums priced calls. The placed instance IDs map team member
 receipts to the variant slots. `unpricedCalls` records calls with incomplete
 pricing evidence. `workSeconds` measures elapsed team rounds
 until the reviewed deployment. `waitSeconds` measures elapsed harness trigger,
-gate and Stage promotion time. Both are wall-clock measurements. A failed
+gate, Stage promotion and Stage check time. Both are wall-clock measurements. A failed
 checksum record has no phases, a null `startedAt`, and an intervention with
 `at`, `by` (`benchmark-harness`) and `reason` (`kit-checksum-mismatch`).
 

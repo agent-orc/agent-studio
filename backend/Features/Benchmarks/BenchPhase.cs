@@ -61,16 +61,33 @@ internal static class BenchPhasePolicy
     internal static BenchPhase CompleteGate(BenchPhase phase, IReadOnlyList<BenchCheck> checks,
         IReadOnlyList<BenchScreenshot> screenshots, IReadOnlyList<BenchTokens> tokens, DateTimeOffset now)
     {
-        var passed = checks.Count > 0 && checks.All(check => check.Passed)
+        var passed = checks.All(check => check.Passed)
             && screenshots.Select(image => image.Width).Order().SequenceEqual([390, 1400]);
         return phase with
         {
             Checks = checks, Screenshots = screenshots, Tokens = tokens,
             CheckHostFailures = 0, CheckRetryAt = null,
-            State = passed ? "promoting" : phase.Rounds == 2 ? "failed" : "retrying",
+            State = passed ? "promoting" : FailureState(phase),
             Escalations = !passed && phase.Rounds == 2 ? 1 : phase.Escalations,
             WaitSeconds = phase.WaitSeconds + Math.Max(0, (now - phase.GateStartedAt!.Value).TotalSeconds),
             GateFinishedAt = now, FinishedAt = !passed && phase.Rounds == 2 ? now : null,
         };
     }
+
+    internal static BenchPhase CompletePromotion(BenchPhase phase, IReadOnlyList<BenchCheck> checks,
+        IReadOnlyList<BenchTokens> tokens, DateTimeOffset now)
+    {
+        var passed = checks.All(check => check.Passed);
+        return phase with
+        {
+            Checks = phase.Checks!.Concat(checks).ToArray(), Tokens = tokens,
+            State = passed ? "passed" : FailureState(phase),
+            Escalations = !passed && phase.Rounds == 2 ? 1 : phase.Escalations,
+            WaitSeconds = phase.WaitSeconds + Math.Max(0, (now - phase.GateFinishedAt!.Value).TotalSeconds),
+            GateFinishedAt = passed ? phase.GateFinishedAt : now,
+            FinishedAt = passed || phase.Rounds == 2 ? now : null,
+        };
+    }
+
+    private static string FailureState(BenchPhase phase) => phase.Rounds == 2 ? "failed" : "retrying";
 }

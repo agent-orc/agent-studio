@@ -10,7 +10,9 @@ internal interface IBenchPhaseEffects
     Task<bool> TriggerAsync(BenchRun run, BenchPhase phase, VerifiedBenchKit kit, CancellationToken ct);
     BenchDeployment? Observe(BenchRun run, BenchPhase phase);
     Task<BenchGateResult> GateAsync(BenchRun run, BenchPhase phase, VerifiedBenchKit kit, CancellationToken ct);
-    Task<bool> PromoteAsync(BenchRun run, BenchPhase phase, CancellationToken ct);
+    Task<string?> PromoteAsync(BenchRun run, BenchPhase phase, CancellationToken ct);
+    Task<IReadOnlyList<BenchCheck>> CheckStageAsync(BenchRun run, BenchPhase phase, VerifiedBenchKit kit,
+        string deploymentId, CancellationToken ct);
     IReadOnlyList<BenchTokens> Usage(BenchRun run, BenchPhase phase, DateTimeOffset now);
 }
 
@@ -72,11 +74,14 @@ internal sealed class BenchPhaseService(BenchRunStore store, IBenchPhaseEffects 
             Save(run, phase);
             return;
         }
-        if (phase.State == "promoting" && await effects.PromoteAsync(run, phase, ct))
+        if (phase.State == "promoting" && await effects.PromoteAsync(run, phase, ct) is { } deploymentId)
         {
+            // The promotion receipt is durable. Until the checks are recorded, a restart
+            // observes that receipt again and resumes the checks for the same release.
+            var checks = await effects.CheckStageAsync(run, phase, store.ReadKit(run.Id), deploymentId, ct);
+            ct.ThrowIfCancellationRequested();
             now = clock.GetUtcNow();
-            Save(run, phase with { State = "passed", FinishedAt = now, Tokens = effects.Usage(run, phase, now),
-                WaitSeconds = phase.WaitSeconds + Math.Max(0, (now - phase.GateFinishedAt!.Value).TotalSeconds) });
+            Save(run, BenchPhasePolicy.CompletePromotion(phase, checks, effects.Usage(run, phase, now), now));
         }
     }
 

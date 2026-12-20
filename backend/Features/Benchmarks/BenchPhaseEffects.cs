@@ -12,7 +12,7 @@ namespace AgentStudio.Benchmarks;
 internal sealed class BenchPhaseEffects(ProjectRegistry projects, TaskScannerService scanner, TaskMutationService mutations,
     DeployService deploy, ProjectEnvironmentService environments, ReleaseCheckService releaseChecks, BenchBrowser browser, IHealthCheckProbe probeRunner,
     BenchRunStore store, BenchIncidentCommit incident, ProjectTokenLedger ledger, ITokenPricing pricing,
-    TeamMemberSchedulingService scheduling) : IBenchPhaseEffects
+    TeamMemberSchedulingService scheduling, GitService git) : IBenchPhaseEffects
 {
     private const string Harness = "benchmark-harness";
 
@@ -109,21 +109,10 @@ internal sealed class BenchPhaseEffects(ProjectRegistry projects, TaskScannerSer
     public async Task<BenchGateResult> GateAsync(BenchRun run, BenchPhase phase, VerifiedBenchKit kit, CancellationToken ct)
     {
         var hostname = phase.Hostname!;
-        var probes = BenchProbe.Validate(kit.Files)
-            .Where(probe => probe.Phases is null || probe.Phases.Contains(phase.Id)).ToArray();
-        var checks = new List<BenchCheck>();
+        var probes = BenchProbe.ForPhase(kit, phase.Id, stage: false);
         var screenshots = new List<BenchScreenshot>();
         if (!Current(run, phase)) return new([new("deployment-ownership", false, "The phase hostname no longer serves the reviewed deployment.")], []);
-        foreach (var probe in probes)
-        {
-            try
-            {
-                if (probe.Script is { } script) checks.Add(await browser.CheckScriptAsync(hostname, probe, kit.Files[script], ct));
-                else checks.AddRange(await BenchProbe.RunAsync(probeRunner, hostname, [probe], ct));
-            }
-            catch (Exception error) when (IsGateFailure(error, ct))
-            { checks.Add(new(probe.Id, false, "The check runner could not complete the probe.")); }
-        }
+        var checks = await RunProbesAsync(run, phase, kit, hostname, probes, ct);
         if (phase.Id is "P4" or "P5")
         {
             var kind = phase.Id == "P4" ? ReleaseCheckPolicy.SecurityScan : ReleaseCheckPolicy.LoadTest;
@@ -163,25 +152,60 @@ internal sealed class BenchPhaseEffects(ProjectRegistry projects, TaskScannerSer
         return new(checks, screenshots);
     }
 
-    public Task<bool> PromoteAsync(BenchRun run, BenchPhase phase, CancellationToken ct)
+    public Task<string?> PromoteAsync(BenchRun run, BenchPhase phase, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (!Current(run, phase)) throw new BenchPhaseFailure("bench-promotion-target-changed");
         var stage = Stage(run);
-        if (stage is null) return Task.FromResult(false);
+        if (stage is null) return Task.FromResult<string?>(null);
         var deployments = deploy.Deployments(run.ProjectName, stage.Id) ?? [];
         var stageRun = deployments.FirstOrDefault(item => item.ReleaseId == phase.ReleaseId && item.CreatedAtUtc >= phase.GateStartedAt?.UtcDateTime);
         if (stageRun is not null)
         {
             if (stageRun.State is DeploymentStates.Failed or DeploymentStates.Cancelled)
                 throw new BenchPhaseFailure("bench-stage-promotion-failed");
-            return Task.FromResult(stageRun.State == DeploymentStates.Succeeded && stageRun.DeployedHostnames.Contains($"{run.ProjectName}.{run.BaseDomain}")
-                && deploy.IsCurrentReleaseCheckTarget(run.ProjectName, stageRun.Id, $"{run.ProjectName}.{run.BaseDomain}"));
+            return Task.FromResult(stageRun.State == DeploymentStates.Succeeded && stageRun.DeployedHostnames.Contains(StageHostname(run))
+                && deploy.IsCurrentReleaseCheckTarget(run.ProjectName, stageRun.Id, StageHostname(run)) ? stageRun.Id : null);
         }
         var requested = deploy.RequestDeployment(run.ProjectName, phase.ReleaseId!, new(stage.Id, Approve: true), new(Harness, true));
         if (requested.Kind is DeployOutcomeKind.Invalid or DeployOutcomeKind.Forbidden or DeployOutcomeKind.NotFound)
             throw new BenchPhaseFailure("bench-stage-promotion-refused");
-        return Task.FromResult(false);
+        return Task.FromResult<string?>(null);
+    }
+
+    public async Task<IReadOnlyList<BenchCheck>> CheckStageAsync(BenchRun run, BenchPhase phase, VerifiedBenchKit kit,
+        string deploymentId, CancellationToken ct)
+    {
+        var probes = BenchProbe.ForPhase(kit, phase.Id, stage: true);
+        if (probes.Count == 0) return [];
+        var hostname = StageHostname(run);
+        if (!deploy.IsCurrentReleaseCheckTarget(run.ProjectName, deploymentId, hostname))
+            return [new("deployment-ownership", false, "Stage no longer serves the promoted deployment.")];
+        var checks = await RunProbesAsync(run, phase, kit, hostname, probes, ct);
+        if (!deploy.IsCurrentReleaseCheckTarget(run.ProjectName, deploymentId, hostname))
+            checks.Add(new("deployment-ownership", false, "Stage changed during the checks."));
+        return checks;
+    }
+
+    private async Task<List<BenchCheck>> RunProbesAsync(BenchRun run, BenchPhase phase, VerifiedBenchKit kit,
+        string hostname, IReadOnlyList<BenchProbe> probes, CancellationToken ct)
+    {
+        var checks = new List<BenchCheck>();
+        foreach (var probe in probes)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                if (probe.File is not null)
+                    checks.Add(probe.CheckFile(git, git.ResolveRepoRootForProject(run.ProjectName) ?? "", phase.Commit!));
+                else if (probe.Script is { } script)
+                    checks.Add(await browser.CheckScriptAsync(hostname, probe, kit.Files[script], ct));
+                else checks.AddRange(await BenchProbe.RunAsync(probeRunner, hostname, [probe], ct));
+            }
+            catch (Exception error) when (IsGateFailure(error, ct))
+            { checks.Add(new(probe.Id, false, "The check runner could not complete the probe.")); }
+        }
+        return checks;
     }
 
     public IReadOnlyList<BenchTokens> Usage(BenchRun run, BenchPhase phase, DateTimeOffset now)
@@ -223,7 +247,7 @@ internal sealed class BenchPhaseEffects(ProjectRegistry projects, TaskScannerSer
     private ProjectRecord RequireProject(BenchRun run) => projects.FindById(run.ProjectId!) is { Archived: false } project
         ? project : throw new BenchPhaseFailure("bench-project-unavailable");
     private EnvironmentDeclaration? Stage(BenchRun run) => environments.Declarations(run.ProjectName)?.SingleOrDefault(item =>
-        item.Kind == "stage" && item.Hosting?.Domains.Contains($"{run.ProjectName}.{run.BaseDomain}") == true);
+        item.Kind == "stage" && item.Hosting?.Domains.Contains(StageHostname(run)) == true);
     internal static string InitialBrief(VerifiedBenchKit kit) => kit.Files["brief.md"]
         + "\n\nUse this content specification and plan the implementation cards as a team:\n\n" + kit.Files["content.json"];
 
@@ -234,6 +258,7 @@ internal sealed class BenchPhaseEffects(ProjectRegistry projects, TaskScannerSer
 
     private static string CardId(BenchRun run, BenchPhase phase) => $"bench-{run.Id:N}-{phase.Id.ToLowerInvariant()}-round-{phase.Rounds}";
     private static string Hostname(BenchRun run, BenchPhase phase) => $"{run.ProjectName}-{phase.Version}.{run.BaseDomain}";
+    private static string StageHostname(BenchRun run) => $"{run.ProjectName}.{run.BaseDomain}";
     private bool Current(BenchRun run, BenchPhase phase) => deploy.IsCurrentReleaseCheckTarget(run.ProjectName, phase.DeploymentId!, phase.Hostname!);
     private static bool IsGateFailure(Exception error, CancellationToken ct) => !ct.IsCancellationRequested && error is not ReleaseCheckHostException && error is
         IOException or UnauthorizedAccessException or InvalidOperationException or KeyNotFoundException or JsonException or TimeoutException
