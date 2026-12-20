@@ -96,8 +96,14 @@ after creation begins.
 ## Installation settings
 
 - `Bench:WorkspaceId` selects the workspace (defaults to the default workspace).
-- `Bench:RepositoryOwner` selects the owner of the new private repository from
+- `Bench:RepositoryHost` selects `studio` (default) or `github` for the private
+  repository of each run. Studio-hosted runs require `HostedGit:BaseUrl` and
+  `HostedGit:KeyFile`. Missing hosted configuration returns HTTP 503 with
+  `bench-hosted-repository-unavailable` before recording the run or creating a
+  project. The selected project template seeds `main` and `develop`.
+- For `github`, `Bench:RepositoryOwner` selects the owner from
   `ProjectOnboarding:AllowedOwners` (defaults to the first configured owner).
+  Studio-hosted runs require no GitHub owner or provisioning credentials.
 - `Bench:ExecutionRunner` selects the remote execution runner through normal
   project onboarding. Use a runner assignment for networked execution.
 - `Bench:OperatorSponsorId` is the active Owner's user ID authorizing

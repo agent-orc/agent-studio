@@ -1,3 +1,4 @@
+using AgentStudio.Projects.HostedGit;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.QualityStudio;
 
@@ -8,6 +9,7 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
     TaskRunnerService runners, ProjectSettingsService projectSettings,
     ClientIdentityStore clients, WikiContentCache wikiContentCache,
     ProjectDefinitionProposalService definitionProposals, IProjectRepositoryProvisioner repositoryProvisioner,
+    HostedGitRepository hostedRepositories,
     BuildProfileValidationService profileValidation, TaskMutationService taskMutations,
     QualityStudioRegistrationReconciler qualityReconciler, ILoggerFactory loggerFactory, IConfiguration configuration)
 {
@@ -47,10 +49,14 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
         if (allProjects.Any(p => string.Equals(p.ShortCode, shortCode, StringComparison.OrdinalIgnoreCase)))
             return Results.Conflict(new { error = $"shortCode '{shortCode}' is already used." });
 
+        var hosted = body.CreateRepository?.Host == "studio";
+        const string integrationBranch = "develop";
         if (body.CreateRepository is { } createRepository)
         {
             var repositoryError = ProjectRepositoryTemplates.Validate(createRepository);
             if (repositoryError is not null) return Results.BadRequest(new { error = repositoryError });
+            if (hosted && !hostedRepositories.Configured)
+                return Results.Problem(HostedGitRepository.ConfigurationError, statusCode: 503);
             if (!string.IsNullOrWhiteSpace(body.RepositoryPath) || !string.IsNullOrWhiteSpace(body.RepositoryUrl)
                 || !string.IsNullOrWhiteSpace(body.RootPath))
                 return Results.BadRequest(new { error = "Do not supply an existing repository path or URL when creating a repository." });
@@ -101,7 +107,12 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
         {
             try
             {
-                provisioned = await repositoryProvisioner.CreateAsync(newRepository, cancellationToken);
+                provisioned = hosted
+                    ? await hostedRepositories.CreateNewAsync(new ProjectRecord
+                    {
+                        Id = id, WorkspaceId = body.WorkspaceId.Trim(), StorageLocation = storage.Entry!.Path,
+                    }, newRepository.Template, integrationBranch, cancellationToken)
+                    : await repositoryProvisioner.CreateAsync(newRepository, cancellationToken);
                 repositoryUrl = provisioned.Url;
                 repositoryPath = provisioned.CheckoutPath;
                 rootPath = provisioned.CheckoutPath;
@@ -180,10 +191,14 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
         var appended = false;
         try
         {
-            if (benchmark)
-                projectSettings.SetExecutionSettings(record.DisplayName, PickupModes.Paused,
-                    executionRunner ?? ExecutionLocations.Local, executionRunner is not null);
-            created = projects.Append(record, creatingActor);
+            cancellationToken.ThrowIfCancellationRequested();
+            created = projects.Append(record, creatingActor, () =>
+            {
+                if (benchmark)
+                    projectSettings.SetExecutionSettings(record.DisplayName, PickupModes.Paused,
+                        executionRunner ?? ExecutionLocations.Local, executionRunner is not null);
+                if (hosted) projectSettings.ConfigureHostedRepository(record.DisplayName, integrationBranch);
+            });
             appended = true;
             if (!benchmark && executionRunner != null)
             {
@@ -200,46 +215,19 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
                     PickupModes.Paused, ExecutionLocations.Local, false);
             }
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex)
         {
-            CleanupFailedCreate(record, appended, projects, workspaceManagement, loggerFactory);
-            if (clonedCheckout) NetworkedRepositoryCheckout.RemoveIfOwned(record);
-            if (provisioned is not null)
-                await DeleteProvisionedRepositoryAsync(repositoryProvisioner, provisioned, loggerFactory);
-            return Results.Conflict(new { error = ex.Message });
-        }
-        catch (ArgumentException ex)
-        {
-            CleanupFailedCreate(record, appended, projects, workspaceManagement, loggerFactory);
-            if (clonedCheckout) NetworkedRepositoryCheckout.RemoveIfOwned(record);
-            if (provisioned is not null)
-                await DeleteProvisionedRepositoryAsync(repositoryProvisioner, provisioned, loggerFactory);
-            return Results.BadRequest(new { error = ex.Message });
-        }
-        catch (UnauthorizedAccessException)
-        {
-            CleanupFailedCreate(record, appended, projects, workspaceManagement, loggerFactory);
-            if (clonedCheckout) NetworkedRepositoryCheckout.RemoveIfOwned(record);
-            if (provisioned is not null)
-                await DeleteProvisionedRepositoryAsync(repositoryProvisioner, provisioned, loggerFactory);
-            return Results.Json(new { error = "owner-required" }, statusCode: StatusCodes.Status403Forbidden);
-        }
-        catch (ProjectPersistenceException ex)
-        {
-            // Append restores its in-memory snapshot when its own write
-            // fails. A later settings failure leaves the record live and
-            // must therefore be compensated before deleting its folder.
-            var liveRecord = projects.FindById(record.Id);
-            CleanupFailedCreate(
-                record,
-                appended && ReferenceEquals(liveRecord, record),
-                projects,
-                workspaceManagement,
-                loggerFactory);
-            if (clonedCheckout) NetworkedRepositoryCheckout.RemoveIfOwned(record);
-            if (provisioned is not null)
-                await DeleteProvisionedRepositoryAsync(repositoryProvisioner, provisioned, loggerFactory);
-            return Results.Problem(ex.Message, statusCode: StatusCodes.Status500InternalServerError);
+            await RollbackAsync();
+            if (ex is OperationCanceledException) throw;
+            loggerFactory.CreateLogger("ProjectCreate").LogWarning(ex, "Project registration failed for {ProjectId}", record.Id);
+            return ex switch
+            {
+                InvalidOperationException => Results.Conflict(new { error = ex.Message }),
+                ArgumentException => Results.BadRequest(new { error = ex.Message }),
+                UnauthorizedAccessException => Results.Json(new { error = "owner-required" }, statusCode: 403),
+                ProjectPersistenceException => Results.Problem(ex.Message, statusCode: 500),
+                _ => Results.Problem("Project registration did not finish. Check the Studio host and retry.", statusCode: 500),
+            };
         }
 
         if (provisioned is not null)
@@ -255,12 +243,12 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
                     created.DisplayName, provisioned.CheckoutPath, cancellationToken);
                 if (!validation.Green)
                     throw new InvalidOperationException($"Template build failed: {validation.Summary}");
+                cancellationToken.ThrowIfCancellationRequested();
             }
             catch (Exception ex)
             {
-                projectSettings.SetBuildProfile(created.DisplayName, null);
-                CleanupFailedCreate(record, true, projects, workspaceManagement, loggerFactory);
-                await DeleteProvisionedRepositoryAsync(repositoryProvisioner, provisioned, loggerFactory);
+                try { projectSettings.SetBuildProfile(created.DisplayName, null); }
+                finally { await RollbackAsync(); }
                 if (ex is OperationCanceledException) throw;
                 return Results.Problem("Repository setup did not finish. Check the template build validation and retry.", statusCode: 500);
             }
@@ -300,6 +288,23 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
         // The hosted reconciler performs remote work after creation returns.
         qualityReconciler.Queue(created.Id);
         return Results.Created($"/api/projects/{created.Id}", ProjectSummary.From(created));
+
+        async Task RollbackAsync()
+        {
+            if (!CleanupFailedCreate(record, appended, projects, workspaceManagement, loggerFactory)) return;
+            if (clonedCheckout) NetworkedRepositoryCheckout.RemoveIfOwned(record);
+            if (provisioned is null) return;
+            if (hosted)
+            {
+                try { hostedRepositories.DeleteNew(record, provisioned); }
+                catch (Exception ex)
+                {
+                    loggerFactory.CreateLogger("ProjectCreate").LogCritical(ex,
+                        "Hosted repository rollback failed for {ProjectId}", record.Id);
+                }
+            }
+            else await DeleteProvisionedRepositoryAsync(repositoryProvisioner, provisioned, loggerFactory);
+        }
     }
 
     private static async Task DeleteProvisionedRepositoryAsync(
@@ -315,7 +320,7 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
         }
     }
 
-    private static void CleanupFailedCreate(
+    private static bool CleanupFailedCreate(
         ProjectRecord record,
         bool appended,
         ProjectRegistry projects,
@@ -331,15 +336,23 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
                 logger.LogCritical(ex,
                     "project-create-registry-compensation-failed id={Id} storage={Storage}",
                     record.Id, record.StorageLocation);
+                return false;
             }
         }
 
-        var cleanup = workspaceManagement.DeleteProjectStorage(record.StorageLocation);
-        if (cleanup.Outcome != WorkspaceManagementOutcome.Ok)
+        try
         {
-            logger.LogCritical(
-                "project-create-storage-cleanup-failed id={Id} storage={Storage} error={Error}",
-                record.Id, record.StorageLocation, cleanup.Error);
+            var cleanup = workspaceManagement.DeleteProjectStorage(record.StorageLocation);
+            if (cleanup.Outcome != WorkspaceManagementOutcome.Ok)
+                logger.LogCritical(
+                    "project-create-storage-cleanup-failed id={Id} storage={Storage} error={Error}",
+                    record.Id, record.StorageLocation, cleanup.Error);
         }
+        catch (Exception ex)
+        {
+            logger.LogCritical(ex, "project-create-storage-cleanup-failed id={Id} storage={Storage}",
+                record.Id, record.StorageLocation);
+        }
+        return true;
     }
 }
