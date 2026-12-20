@@ -6,5 +6,5 @@ for project in \
   backend/OrchestratorApi.csproj \
   runner/AgentRunner.csproj \
   task-server/TaskServer.csproj; do
-  dotnet build "$project" --configuration Release --no-restore -p:UseSharedCompilation=false
+  dotnet build "$project" --configuration Release --no-restore
 done

@@ -25,7 +25,7 @@ internal static partial class ReviewTestRunMerge
     /// The pending tool steps as scheduling units in plan order. Steps join
     /// the unit of an earlier step only when both are marked focused runs of
     /// the same test project with the same command apart from the filter, and
-    /// both wait for exactly the same other steps.
+    /// both wait for exactly the same other steps and have provable filters.
     /// </summary>
     public static IReadOnlyList<IReadOnlyList<ReviewCommandDto>> Units(
         IReadOnlyList<ReviewCommandDto> pending,
@@ -49,8 +49,8 @@ internal static partial class ReviewTestRunMerge
 
     /// <summary>
     /// The combined command for <paramref name="steps"/>, or null when they
-    /// differ in anything but their <c>--filter "..."</c>, or a filter holds a
-    /// character the shell would expand.
+    /// differ in anything but their <c>--filter "..."</c>, or a filter cannot
+    /// be proven from the report.
     /// </summary>
     public static ReviewCommandDto? Combine(IReadOnlyList<ReviewCommandDto> steps)
     {
@@ -66,7 +66,7 @@ internal static partial class ReviewTestRunMerge
             var matches = ReviewRequiredTestPolicy.FilterMatches(shell);
             if (matches.Count != 1) return null;
             var filter = matches[0].Groups[1];
-            if (filter.Value.IndexOfAny(['$', '`', '\\', '"', '\'']) >= 0) return null;
+            if (ProvableFilter(step) is null) return null;
             var rest = shell[..filter.Index] + '\0' + shell[(filter.Index + filter.Length)..];
             if (template is null) template = rest;
             else if (!string.Equals(template, rest, StringComparison.Ordinal)) return null;
@@ -101,9 +101,7 @@ internal static partial class ReviewTestRunMerge
     /// </summary>
     public static bool Evidenced(ReviewCommandDto step, ReviewTestRunEvidenceDto run)
     {
-        if (ReviewRequiredTestPolicy.Filter(step.Arguments) is not { } filter) return false;
-        var match = FullNameFilter().Match(filter);
-        if (!match.Success) return false;
+        if (ProvableFilter(step) is not { } match) return false;
 
         var value = match.Groups["value"].Value;
         var contains = match.Groups["operator"].Value == "~";
@@ -112,6 +110,12 @@ internal static partial class ReviewTestRunMerge
             && (contains ? name.Contains(value, StringComparison.OrdinalIgnoreCase)
                 : name.Equals(value, StringComparison.OrdinalIgnoreCase)));
     }
+
+    private static Match? ProvableFilter(ReviewCommandDto step)
+        => ReviewRequiredTestPolicy.Filter(step.Arguments) is { } filter
+           && FullNameFilter().Match(filter) is { Success: true } match
+            ? match
+            : null;
 
     private static string? Project(ReviewCommandDto command, Func<ReviewCommandDto, bool> reused)
         => command.DependsOn is not null && command.RequiredTests is null && !reused(command)

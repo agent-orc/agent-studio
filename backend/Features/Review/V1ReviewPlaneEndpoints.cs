@@ -3855,15 +3855,20 @@ public static class V1ReviewPlaneEndpoints
             Summary = decision.Reason,
         };
 
-    private static Contract.ReviewReportRequest OversizeReviewReport(
+    internal static Contract.ReviewReportRequest OversizeReviewReport(
         Contract.ReviewReportRequest request, ILogger logger, string attemptId)
     {
         logger.LogWarning("review-report-oversize attempt={AttemptId} originalOutcome={Outcome}",
             attemptId, request.Outcome);
+        var failures = request.Commands.Where(command => command.ExitCode != 0 || command.Signal is not null)
+            .Select(command => command.StepId + " (" + command.FileName + ")").Distinct(StringComparer.Ordinal);
+        var summary = "The review report exceeded the 512 KiB settlement journal limit after compaction. "
+            + $"Original outcome: {request.Outcome}. Original failure classification: {RemoteReviewSettlementJournal.BoundText(request.FailureClassification ?? "none")}. "
+            + $"Failed commands: {RemoteReviewSettlementJournal.BoundText(string.Join(", ", failures))}.";
         return new Contract.ReviewReportRequest(
             request.ExecutorId, request.InstanceId, request.LeaseId, request.Fence, request.IdempotencyKey,
             "ReviewInfra", "ReviewReportOversize",
-            "The review report exceeded the 512 KiB settlement journal limit after compaction.",
+            summary,
             request.Workspace with
             {
                 TreeHash = ReviewSubjectStore.IsValidResultSha(request.Workspace.TreeHash)

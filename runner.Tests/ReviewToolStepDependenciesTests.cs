@@ -59,10 +59,15 @@ public sealed class ReviewToolStepDependenciesTests
            "--logger \"trx;LogFilePrefix=review-timing\" --blame-hang-timeout 10m --blame-hang-dump-type none " +
            $"{project} --no-build --filter \"{filter}\"";
 
-    [Fact]
-    public void Repository_plan_runs_frontend_and_lint_beside_the_dotnet_build_and_tests_after_it()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Repository_plan_runs_frontend_and_lint_beside_the_dotnet_build_and_tests_after_it(bool legacy)
     {
-        var marked = ReviewToolStepDependencies.Mark(RepositoryPlan(), Scripts.GetValueOrDefault);
+        var marked = ReviewToolStepDependencies.Mark(RepositoryPlan(), name =>
+            !legacy && name == "scripts/check-release-build.sh"
+                ? ReleaseScript.Replace(" -p:UseSharedCompilation=false", "")
+                : Scripts.GetValueOrDefault(name));
         var dependsOn = marked.Where(command => command.DependsOn is not null)
             .ToDictionary(command => command.StepId, command => command.DependsOn!);
 

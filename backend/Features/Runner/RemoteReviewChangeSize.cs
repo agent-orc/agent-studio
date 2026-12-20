@@ -137,15 +137,16 @@ public sealed class RemoteReviewChangeSizeMeter
             : mergeBase is null && !hasReviewedTip ? "base-unknown"
             : !repositoryKnown ? RemoteReviewChangeSize.RepositoryUnknownReason
             : RemoteReviewChangeSize.GitDiffUnavailableReason;
-        if (report.Workspace.DeliveryChangedPaths is { Count: > 0 } delivered)
+        if (report.Workspace.DeliveryChangedPaths is { } delivered
+            && (report.Workspace.OriginalDeliveryChangedPathCount ?? delivered.Count) > 0)
             return new RemoteReviewChangeSize
             {
-                ChangedPathCount = delivered.Count,
+                ChangedPathCount = report.Workspace.OriginalDeliveryChangedPathCount ?? delivered.Count,
                 ResultSha = result,
                 Source = RemoteReviewChangeSize.ReportPathsSource,
                 Reason = reason,
                 MeasuredAtUtc = now,
-                DocsOnly = DocsOnlyDeliveryPolicy.IsDocsOnly(delivered),
+                DocsOnly = report.Workspace.PathsShortened ? null : DocsOnlyDeliveryPolicy.IsDocsOnly(delivered),
             };
         return Unavailable(result, reason, now);
     }

@@ -13,3 +13,7 @@ writing release produced them.
   the 58a576eab `ReviewReportRequest` like a 58a576eab review host sends it,
   with outcome `Pass`, every verdict `pass`, and an `IntegrationSettled`
   delivery record. It has no `outputTail` member.
+
+- `format-3-before-path-compaction.json`: synthetic fixed wire fixture using
+  the pre-compaction format 3 hash rules and equal diagnosis and delivery path
+  lists. Its stored hashes verify independently of the current writer.

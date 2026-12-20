@@ -35,6 +35,28 @@ public sealed class TestEnvelopeTests
     }
 
     [Fact]
+    public void Project_declarations_cannot_select_a_shared_compiler_server()
+    {
+        var declared = new Dictionary<string, string>
+        {
+            ["usesharedcompilation"] = "true",
+            ["sharedcompilationid"] = "foreign",
+        };
+        var environment = TestEnvelope.BuildEnvironment(declared, "/owned/home", "/owned/temp", _ => null);
+        Assert.Equal("false", environment["UseSharedCompilation"]);
+        Assert.Contains("UseSharedCompilation", environment.Keys);
+        Assert.DoesNotContain("SharedCompilationId", environment.Keys);
+        using var first = new TestCommandEnvelope(declared);
+        using var second = new TestCommandEnvelope(declared);
+        if (OperatingSystem.IsLinux())
+        {
+            Assert.Equal("true", first.Environment["UseSharedCompilation"]);
+            Assert.True(Guid.TryParseExact(first.Environment["SharedCompilationId"], "N", out _));
+            Assert.NotEqual(first.Environment["SharedCompilationId"], second.Environment["SharedCompilationId"]);
+        }
+    }
+
+    [Fact]
     public void Declared_daemon_configuration_fails_the_canary_without_exposing_values()
     {
         var environment = TestEnvelope.BuildEnvironment(new Dictionary<string, string>

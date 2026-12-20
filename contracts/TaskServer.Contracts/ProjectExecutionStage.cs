@@ -12,6 +12,8 @@ public sealed record ProjectExecutionStage(string Id, ProjectStageKind Kind, str
     ProjectStageResources? Resources = null, int? TimeoutSeconds = null)
 {
     public IReadOnlyDictionary<string, string> Environment { get; init; } = TestEnvelope.EmptyEnvironment;
+    /// <summary>Adjacent commands in the same full-gate phase may run concurrently.</summary>
+    public string? ParallelGroup { get; init; }
 }
 
 public static class ProjectExecutionStagePolicy
@@ -22,7 +24,7 @@ public static class ProjectExecutionStagePolicy
     private static readonly Regex EnvironmentName = new(@"\A[A-Za-z_][A-Za-z0-9_]{0,63}\z", RegexOptions.CultureInvariant);
     private static readonly HashSet<string> Reserved = new(
         TestEnvelope.BuildEnvironment(TestEnvelope.EmptyEnvironment, "home", "temp", _ => null).Keys
-            .Concat(["PATH", "DOTNET_ROOT", "DOTNET_ROOT_X64", "DOTNET_ROOT_ARM64", "NPM_CONFIG_CACHE",
+            .Concat([TestEnvelope.CompilationId, "PATH", "DOTNET_ROOT", "DOTNET_ROOT_X64", "DOTNET_ROOT_ARM64", "NPM_CONFIG_CACHE",
                 "NUGET_PACKAGES", "NUGET_HTTP_CACHE_PATH", "BASH_ENV", "ENV", "SystemRoot", "windir"]),
         StringComparer.OrdinalIgnoreCase);
 
@@ -83,6 +85,8 @@ public static class ProjectExecutionStagePolicy
             if (string.IsNullOrWhiteSpace(stage.Command) || !bindings.Add((stage.Kind, stage.Command.Trim()))
                 || declared.Count(command => string.Equals(command?.Trim(), stage.Command.Trim(), StringComparison.Ordinal)) != 1)
                 Error("command", "Each stage must bind a distinct command from its declared command list.");
+            if (stage.ParallelGroup is { } parallelGroup && !Id.IsMatch(parallelGroup))
+                Error("parallelGroup", "Parallel groups must use the stage ID format.");
             if (stage.TimeoutSeconds is < 1 or > 43200)
                 Error("timeoutSeconds", "Stage timeout must be between 1 and 43200 seconds.");
             if (stage.Resources is { } resources)
@@ -165,6 +169,7 @@ public static partial class ProjectDefinitionReader
                 fields.GetValueOrDefault("command") ?? "", resources, Integer("timeoutSeconds"))
             {
                 Environment = new Dictionary<string, string>(environment, StringComparer.OrdinalIgnoreCase),
+                ParallelGroup = fields.GetValueOrDefault("parallelGroup"),
             });
             fields.Clear();
             environment.Clear();
@@ -199,7 +204,7 @@ public static partial class ProjectDefinitionReader
 
             var (key, value) = KeyValue(startsRow ? line.Text[2..] : line.Text);
             if (key is not ("id" or "kind" or "command" or "memory" or "maxPerHost" or "timeoutSeconds"
-                or "measuredFloor" or "peakMarginPercent" or "measurementGroup" or "environment")
+                or "measuredFloor" or "peakMarginPercent" or "measurementGroup" or "environment" or "parallelGroup")
                 || !fields.TryAdd(key, Value(value)))
                 Error(key, $"Unsupported or duplicate stage field '{key}'.", line.Number);
             if (key == "environment")

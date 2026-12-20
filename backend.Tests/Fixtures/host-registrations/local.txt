@@ -8,6 +8,7 @@ AgentStudio.Benchmarks.BenchLimitEnforcer | Singleton | AgentStudio.Benchmarks.B
 AgentStudio.Benchmarks.BenchPhaseService | Singleton | AgentStudio.Benchmarks.BenchPhaseService
 AgentStudio.Benchmarks.BenchRunService | Singleton | AgentStudio.Benchmarks.BenchRunService
 AgentStudio.Benchmarks.BenchRunStore | Singleton | AgentStudio.Benchmarks.BenchRunStore
+AgentStudio.Benchmarks.BenchUsageReader | Singleton | AgentStudio.Benchmarks.BenchUsageReader
 AgentStudio.Benchmarks.IBenchPhaseEffects | Singleton | AgentStudio.Benchmarks.BenchPhaseEffects
 AgentStudio.Bus.AgentMessageBusBridge | Singleton | AgentStudio.Bus.AgentMessageBusBridge
 AgentStudio.Bus.AgentMessageBusStore | Singleton | AgentStudio.Bus.AgentMessageBusStore

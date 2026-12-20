@@ -39,7 +39,7 @@ public sealed class ContinueRoundBaseEndpointTests : IDisposable
     {
         await using var factory = BuildFactory();
         using var client = Client(factory);
-        var (repair, branch, resolution) = SeedOwnedRepair(factory);
+        var (repair, branch, resolution) = SeedOwnedConflict(factory);
         var leases = factory.Services.GetRequiredService<RunLeaseService>();
         Assert.NotNull(leases.ConflictHold(repair, branch));
 
@@ -61,12 +61,80 @@ public sealed class ContinueRoundBaseEndpointTests : IDisposable
         Assert.Contains("the recorded conflict resolution", recorded.Summary);
 
         Assert.Null(leases.ConflictHold(repair, branch));
-        var claim = ClaimRepair(leases, repair, branch, "next-runner");
+        var claim = ClaimCard(leases, repair, branch, "next-runner");
         Assert.True(claim.Granted, claim.Message);
         Assert.NotNull(factory.Services.GetRequiredService<IntegrationConflictOwnership>()
             .Owned(repair, claim.Lease!.AttemptId!, claim.Lease.FencingToken, branch));
         Assert.Equal(saved, ContinuationBaseStore.ConsumeForClaim(repair.FolderPath));
         Assert.Equal(saved, ContinuationBaseStore.Read(repair.FolderPath));
+    }
+
+    [Theory]
+    [InlineData("continue")]
+    [InlineData("steer")]
+    [InlineData("extend")]
+    public async Task Original_round_defaults_to_its_recorded_resolution_and_can_claim_it(string mode)
+    {
+        await using var factory = BuildFactory();
+        using var client = Client(factory);
+        var (original, branch, resolution) = SeedOwnedConflict(factory, originalOwns: true);
+        var leases = factory.Services.GetRequiredService<RunLeaseService>();
+        var previous = ContinuationBaseStore.Read(original.FolderPath);
+        Assert.NotEqual(resolution.CommitSha, previous!.CommitSha);
+        Assert.Contains("does not match the recorded resolution", leases.ConflictHold(original, branch));
+
+        var response = await client.PostAsJsonAsync(Route(original.Id, "continue"),
+            new { mode, prompt = "Redeliver the resolution." });
+
+        Assert.True(response.StatusCode == HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+        var selected = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("base");
+        Assert.Equal(resolution.Ref, selected.GetProperty("ref").GetString());
+        Assert.Equal(resolution.CommitSha, selected.GetProperty("sha").GetString());
+        Assert.Equal("conflict-resolution", selected.GetProperty("source").GetString());
+        var saved = ContinuationBaseStore.Read(original.FolderPath);
+        Assert.Equal(resolution.Ref, saved?.Ref);
+        Assert.Equal(resolution.CommitSha, saved?.CommitSha);
+        Assert.Equal(resolution.AttemptId, saved?.AttemptId);
+        Assert.True(saved?.RetainUntilIntegrated);
+
+        Assert.Null(leases.ConflictHold(original, branch));
+        var claim = ClaimCard(leases, original, branch, "next-runner");
+        Assert.True(claim.Granted, claim.Message);
+        Assert.NotNull(factory.Services.GetRequiredService<IntegrationConflictOwnership>()
+            .Owned(original, claim.Lease!.AttemptId!, claim.Lease.FencingToken, branch));
+        Assert.Equal(saved, ContinuationBaseStore.ConsumeForClaim(original.FolderPath));
+    }
+
+    [Fact]
+    public async Task Original_round_does_not_use_the_resolution_owned_by_the_repair_card()
+    {
+        await using var factory = BuildFactory();
+        var (repair, branch, _) = SeedOwnedConflict(factory);
+        var original = factory.Services.GetRequiredService<TaskScannerService>().FindJob("AGT-ORIGINAL", WatchPath)!;
+        var previous = ContinuationBaseStore.Read(repair.FolderPath)!;
+        Assert.True(ContinuationBaseStore.Save(original.FolderPath, previous));
+
+        var ownership = factory.Services.GetRequiredService<IntegrationConflictOwnership>();
+        Assert.NotNull(ownership.ResolutionForContinue(repair, branch, previous));
+        Assert.Null(ownership.ResolutionForContinue(original, branch, previous));
+    }
+
+    [Fact]
+    public async Task Original_round_does_not_use_a_published_resolution()
+    {
+        await using var factory = BuildFactory();
+        var (original, branch, resolution) = SeedOwnedConflict(factory, originalOwns: true);
+        var previous = ContinuationBaseStore.Read(original.FolderPath)!;
+        var ownership = factory.Services.GetRequiredService<IntegrationConflictOwnership>();
+        Assert.Equal(resolution, ownership.ResolutionForContinue(original, branch, previous));
+        var subject = ReviewSubjectStore.Read(original.FolderPath)!;
+        var conflict = ownership.Owned(original, subject.RunAttemptId, subject.FencingToken, branch)!.Value.Conflict;
+        var publication = new ConflictPublication(resolution.CommitSha, "gate", "Exact tree passed.");
+        Assert.True(ownership.Approve(original, conflict, publication));
+        Assert.True(ownership.Confirm(original, conflict, publication));
+        Assert.Equal(publication, ownership.ReadPublication(original, branch));
+
+        Assert.Null(ownership.ResolutionForContinue(original, branch, previous));
     }
 
     [Fact]
@@ -75,7 +143,7 @@ public sealed class ContinueRoundBaseEndpointTests : IDisposable
         const string explicitRef = "refs/heads/salvage/repair";
         await using var factory = BuildFactory();
         using var client = Client(factory);
-        var (repair, _, resolution) = SeedOwnedRepair(factory, explicitRef);
+        var (repair, _, resolution) = SeedOwnedConflict(factory, explicitRef);
 
         var response = await client.PostAsJsonAsync(Route(repair.Id, "continue"),
             new { prompt = "Continue on the salvage branch.", baseRef = explicitRef });
@@ -302,12 +370,12 @@ public sealed class ContinueRoundBaseEndpointTests : IDisposable
         return body;
     }
 
-    private (TaskInfo Repair, string Branch, ContinuationBaseRecord Resolution) SeedOwnedRepair(
-        WebApplicationFactory<Program> factory, string? legacyRef = null)
+    private (TaskInfo Card, string Branch, ContinuationBaseRecord Resolution) SeedOwnedConflict(
+        WebApplicationFactory<Program> factory, string? legacyRef = null, bool originalOwns = false)
     {
         const string originalId = "AGT-ORIGINAL";
         const string repairId = "AGT-REPAIR";
-        SeedReviewedCard(originalId, TaskStates.AutoReview);
+        SeedReviewedCard(originalId, originalOwns ? TaskStates.Ready : TaskStates.AutoReview);
         var index = factory.Services.GetRequiredService<TaskIndexCache>();
         index.ForceRefresh();
         var scanner = factory.Services.GetRequiredService<TaskScannerService>();
@@ -317,36 +385,40 @@ public sealed class ContinueRoundBaseEndpointTests : IDisposable
         settings.SetExecutionRunner(Project, "repair-runner", remoteExecutionEnabled: true);
         var branch = settings.Get(Project).IntegrationBranch;
         var source = IntegrationConflictOwnership.SourceFor(original, branch);
-        SeedReviewedCard(repairId, TaskStates.Ready, creationSource: source);
-        index.ForceRefresh();
-        var repair = scanner.FindJob(repairId, WatchPath)!;
-        File.Delete(ReviewSubjectStore.PathFor(repair.FolderPath));
-        IntegrationConflictOwnership.LinkRepair(repair, original);
+        var card = original;
+        if (!originalOwns)
+        {
+            SeedReviewedCard(repairId, TaskStates.Ready, creationSource: source);
+            index.ForceRefresh();
+            card = scanner.FindJob(repairId, WatchPath)!;
+            File.Delete(ReviewSubjectStore.PathFor(card.FolderPath));
+            IntegrationConflictOwnership.LinkRepair(card, original);
+        }
         IntegrationConflictOwnership.WriteQuarantine(original, new QuarantinedIntegrationDelivery(
             1, "repair-recorded", delivery, MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Conflict)
                 with { PreviousIntegrationSha = new string('a', 40) },
-            branch, ["shared.txt"], repair.Id, source, null));
-        Assert.True(ContinuationBaseStore.Save(repair.FolderPath,
+            branch, ["shared.txt"], originalOwns ? null : card.Id, source, null));
+        Assert.True(ContinuationBaseStore.Save(card.FolderPath,
             new ContinuationBaseRecord(delivery.ImmutableResultRef!, delivery.ResultSha, ContinueRoundBasePolicy.Reason,
                 delivery.RunAttemptId, Reviewed.UtcDateTime, RetainUntilIntegrated: true)));
         var leases = factory.Services.GetRequiredService<RunLeaseService>();
-        var claim = ClaimRepair(leases, repair, branch, "repair-runner");
+        var claim = ClaimCard(leases, card, branch, "repair-runner");
         Assert.True(claim.Granted, claim.Message);
         var lease = claim.Lease!;
         leases.Release(new RunLeaseReleaseRequest(lease.TaskKey, lease.LeaseId, lease.FencingToken,
             lease.RunnerId, lease.AttemptId, lease.AuthorityEpoch, "repair-release"));
         var resolution = IntegrationConflictOwnershipTests.SeedRecordedResolution(original, lease);
-        ReviewSubjectStore.Write(repair.FolderPath, delivery with
+        ReviewSubjectStore.Write(card.FolderPath, delivery with
         {
-            TaskKey = repair.TaskKey, RunAttemptId = resolution.AttemptId, FencingToken = lease.FencingToken,
+            TaskKey = card.TaskKey, RunAttemptId = resolution.AttemptId, FencingToken = lease.FencingToken,
             ImmutableResultRef = resolution.Ref, ResultSha = resolution.CommitSha, ResultRef = legacyRef,
         });
-        return (repair, branch, resolution);
+        return (card, branch, resolution);
     }
 
-    private static RunLeaseResponse ClaimRepair(RunLeaseService leases, TaskInfo repair, string branch, string runner)
-        => leases.GuardClaim(repair, branch, () => leases.TryAcquire(new RunLeaseAcquireRequest(
-            repair.TaskKey, runner, runner, "fixture-host", 7, "remote-runner")));
+    private static RunLeaseResponse ClaimCard(RunLeaseService leases, TaskInfo card, string branch, string runner)
+        => leases.GuardClaim(card, branch, () => leases.TryAcquire(new RunLeaseAcquireRequest(
+            card.TaskKey, runner, runner, "fixture-host", 7, "remote-runner")));
 
     private (string Ref, string Sha) SeedReviewedCard(string id, string state, string? legacyRef = null,
         string creationSource = "human")

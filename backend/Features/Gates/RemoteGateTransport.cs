@@ -269,6 +269,7 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
                     OnMachineGateSlotWaiting = null,
                     OnBatchLaneWaiting = null,
                     DurationClass = estimate.Class,
+                    EstimatedDurationSeconds = budgetEstimate.Median?.TotalSeconds,
                 }, changedFiles, profile, mode, checked((int)Math.Ceiling(timeout.TotalSeconds)), overallSeconds)
             { CachePath = cache, SourceFromCache = warm,
                 GateSlots = options.GateSlots, ProcessorCount = options.ProcessorCount,
@@ -388,7 +389,7 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
                 stages["sourceValidation"] = stages.GetValueOrDefault("sourceValidation") + validationMs;
             return AcceptResponse(response, runId, digest, options.Host, request.Executor,
                 bundleBytes, transfer.Elapsed, readySeconds, includeReady: true)
-                with { GrantedCores = options.ProcessorCount, StageDurationsMs = stages };
+                with { GrantedCores = response.Result.GrantedCores ?? options.ProcessorCount, StageDurationsMs = stages };
         }
         finally
         {
@@ -1010,27 +1011,30 @@ internal sealed record RemoteGateOptions(string Host, string WorkerPath, string 
             processors = current.ProcessorsPerGate;
             slots = current.Slots;
         }
-        if (host is null || !Regex.IsMatch(host, "^[a-zA-Z0-9][a-zA-Z0-9_.@-]{0,254}$")
-            || host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
-            || host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase)
-            || host.Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase)
+        if (!IsApprovedHost(host)
             || !SafeRemotePath(worker) || !SafeRemotePath(root)
             || root.Split('/', StringSplitOptions.RemoveEmptyEntries).Length < 2
             || processors is < 1 or > 64 || slots is < 1 or > 64)
             throw new InvalidOperationException(
                 "Remote gate transport requires RemoteGate:SshHost and an absolute RemoteGate:WorkerPath on an approved remote host; local execution is disabled.");
-        if (pinnedHost is not null && !host.Equals(pinnedHost, StringComparison.OrdinalIgnoreCase))
+        if (pinnedHost is not null && !host!.Equals(pinnedHost, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException(
                 $"Remote gate section {section} no longer names the reserved host; the relocated gate is refused.");
         var pruneAge = Count("CachePruneAgeHours", 0);
         var startGrace = Count("DetachedWorkerStartGraceSeconds", DefaultDetachedWorkerStartGraceSeconds);
-        return new(host, worker!, root, processors, slots)
+        return new(host!, worker!, root, processors, slots)
         {
             CachePruneAgeHours = pruneAge is >= 0 and <= 24 * 90 ? pruneAge : 0,
             DetachedWorkerStartGrace = TimeSpan.FromSeconds(startGrace < 0
                 ? DefaultDetachedWorkerStartGraceSeconds : Math.Clamp(startGrace, 15, 3600)),
         };
     }
+
+    internal static bool IsApprovedHost(string? host) => host is not null
+        && Regex.IsMatch(host, "^[a-zA-Z0-9][a-zA-Z0-9_.@-]{0,254}$")
+        && !host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+        && !host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase)
+        && !host.Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase);
 
     private static bool SafeRemotePath(string? value) => value is not null
         && Regex.IsMatch(value, "^/[a-zA-Z0-9_./-]+$")
@@ -1066,8 +1070,8 @@ internal static class RemoteGateProcess
         => RunCoreAsync(fileName, args, cwd, timeout, ct, output, throwOnFailure: true);
 
     internal static Task<int> RunForExitCodeAsync(string fileName, IReadOnlyList<string> args, string cwd,
-        TimeSpan timeout, CancellationToken ct)
-        => RunCoreAsync(fileName, args, cwd, timeout, ct, null, throwOnFailure: false);
+        TimeSpan timeout, CancellationToken ct, Action<string>? output = null)
+        => RunCoreAsync(fileName, args, cwd, timeout, ct, output, throwOnFailure: false);
 
     private static async Task<int> RunCoreAsync(string fileName, IReadOnlyList<string> args, string cwd,
         TimeSpan timeout, CancellationToken ct, Action<string>? output, bool throwOnFailure)

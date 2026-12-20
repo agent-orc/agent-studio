@@ -74,12 +74,54 @@ public sealed class ReviewToolStepSchedulerTests
         var tests = lanes.TryAcquire(startable: 1)!;
         Assert.Equal(2, tests.Cores);
 
+        var three = Lanes(parallelism: 3, cores: 3);
+        var first = three.TryAcquire(startable: 3)!;
+        var second = three.TryAcquire(startable: 2)!;
+        Assert.Equal(2, first.Cores);
+        Assert.Equal(1, second.Cores);
+        Assert.Null(three.TryAcquire(startable: 1));
+        three.Release(second);
+        var third = three.TryAcquire(startable: 1)!;
+        Assert.Equal(1, third.Cores);
+        three.Release(third);
+        three.Release(first);
+        Assert.Equal(3, three.FreeCores);
+
         // A build alone gets the whole envelope instead of the frozen cap of 2.
         var alone = Lanes(parallelism: 1, cores: 3);
         var only = alone.TryAcquire(startable: 1)!;
         Assert.Equal(3, only.Cores);
         Assert.Equal(ReviewToolStepLanes.AttemptPortCount, only.PortCount);
         Assert.Equal("/tmp/rv-test/c0", only.TempPath);
+    }
+
+    [Fact]
+    public async Task Three_independent_steps_share_three_cores_and_all_complete()
+    {
+        var lanes = Lanes(parallelism: 3, cores: 3);
+        var gate = new object();
+        var heldCores = 0;
+        var shares = new int[3];
+
+        await ReviewToolStepScheduler.RunAsync([0, 1, 2], [[], [], []], lanes,
+            async (unit, lane, _) =>
+            {
+                lock (gate)
+                {
+                    shares[unit] = lane.Cores;
+                    heldCores += lane.Cores;
+                    Assert.InRange(heldCores, 1, 3);
+                }
+                await Task.Yield();
+                lock (gate) heldCores -= lane.Cores;
+            }, CancellationToken.None);
+
+        Assert.Equal(2, shares[0]);
+        Assert.Equal(1, shares[1]);
+        Assert.InRange(shares[2], 1, 3);
+        Assert.Equal(0, heldCores);
+        Assert.Equal(3, lanes.FreeCores);
+        Assert.Equal(3, lanes.FreeLanes);
     }
 
     [Fact]
@@ -155,7 +197,7 @@ public sealed class ReviewToolStepSchedulerTests
     }
 
     [Fact]
-    public void Focused_runs_of_one_project_form_one_unit_with_a_combined_filter()
+    public void Repository_plan_filters_stay_in_single_units()
     {
         var plan = ReviewToolStepDependencies.Mark(ReviewToolStepDependenciesTests.RepositoryPlan(), _ => null)
             .Where(command => command.ExecutionKind == ReviewCommandKinds.Tool).ToArray();
@@ -163,23 +205,32 @@ public sealed class ReviewToolStepSchedulerTests
 
         var units = ReviewTestRunMerge.Units(plan, dependencies, _ => false);
 
-        var backend = Assert.Single(units, unit => unit.Count > 1);
-        Assert.Equal(["verify-5", "verify-7"], backend.Select(command => command.StepId));
-        var combined = ReviewTestRunMerge.Combine(backend)!;
-        Assert.Equal("verify-5+verify-7", combined.StepId);
-        var filter = ReviewRequiredTestPolicy.Filter(combined.Arguments);
-        Assert.Equal(
-            "((Category!=MachineBound)&(FullyQualifiedName~.Architecture.|Category=Guard|Category=ReviewBase))|" +
-            "(((Category!=MachineBound)&(FullyQualifiedName~TeamMemberEndpointsTests))&(Category!=Guard&FullyQualifiedName!~.Architecture.&Category!=ReviewBase))",
-            filter);
-        Assert.Equal(filter, combined.RequiredTests!.Filter);
-        Assert.Contains("backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter", combined.Arguments[1]);
+        Assert.All(units, unit => Assert.Single(unit));
+        Assert.Equal(plan.Select(command => command.StepId), units.Select(unit => unit[0].StepId));
+        Assert.Null(ReviewTestRunMerge.Combine(plan.Where(command => command.StepId is "verify-5" or "verify-7").ToArray()));
+    }
 
-        // A step reused from an earlier attempt, or an unmarked plan, is never combined.
-        Assert.All(ReviewTestRunMerge.Units(plan, dependencies, command => command.StepId == "verify-7"),
+    [Fact]
+    public void Simple_filters_of_one_project_form_one_unit_with_a_combined_filter()
+    {
+        var plan = new[]
+        {
+            ReviewToolStepDependenciesTests.Shell("a", "build-tests",
+                ReviewToolStepDependenciesTests.Test("Api.Tests.csproj", "FullyQualifiedName~A")) with { DependsOn = [] },
+            ReviewToolStepDependenciesTests.Shell("b", "build-tests",
+                ReviewToolStepDependenciesTests.Test("Api.Tests.csproj", "FullyQualifiedName=B.Works")) with { DependsOn = [] },
+        };
+        var dependencies = ReviewToolStepDependencies.Resolve(plan);
+
+        var unit = Assert.Single(ReviewTestRunMerge.Units(plan, dependencies, _ => false));
+        var combined = ReviewTestRunMerge.Combine(unit)!;
+        Assert.Equal("a+b", combined.StepId);
+        const string filter = "(FullyQualifiedName~A)|(FullyQualifiedName=B.Works)";
+        Assert.Equal(filter, ReviewRequiredTestPolicy.Filter(combined.Arguments));
+        Assert.Equal(filter, combined.RequiredTests!.Filter);
+        Assert.All(ReviewTestRunMerge.Units(plan, dependencies, command => command.StepId == "b"),
             unit => Assert.Single(unit));
-        var unmarked = ReviewToolStepDependenciesTests.RepositoryPlan()
-            .Where(command => command.ExecutionKind == ReviewCommandKinds.Tool).ToArray();
+        var unmarked = plan.Select(command => command with { DependsOn = null }).ToArray();
         Assert.All(ReviewTestRunMerge.Units(unmarked, ReviewToolStepDependencies.Resolve(unmarked), _ => false),
             unit => Assert.Single(unit));
     }

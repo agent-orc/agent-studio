@@ -174,6 +174,7 @@ public sealed class RunnerStateStore
 
     public void Delete(PersistedRunnerSlot slot)
     {
+        DurableAgentProcess.StopCompiler(DurableAgentProcess.TryReadSpec(slot.WorkerDirectory));
         lock (_gate)
         {
             var path = StatePath(slot.TaskKey);

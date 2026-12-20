@@ -168,23 +168,34 @@ public partial class GitService
     {
         var (message, _, code) = RunGitArgs(repoRoot, "show", "-s", "--format=%B", commit);
         if (code != 0) return null;
+        if (!TryReadNetChangeReference(message, out var reference) || reference is null) return null;
+        if (reference.Length == 40)
+            return CommitExists(repoRoot, reference) ? reference : null;
+        var (resolved, _, resolveCode) = RunGitArgs(repoRoot, "rev-parse", "--verify", reference + "^{commit}");
+        var full = resolved.Trim();
+        return resolveCode == 0 && ReviewSubjectStore.IsValidResultSha(full) ? full : null;
+    }
+
+    private static bool TryReadNetChangeReference(string message, out string? reference)
+    {
         const string trailer = "Agent-Studio-Net-Change-Of: ";
         var source = message.Split('\n', StringSplitOptions.TrimEntries)
             .LastOrDefault(line => line.StartsWith(trailer, StringComparison.Ordinal));
         if (source is not null)
         {
             var sha = source[trailer.Length..];
-            return ReviewSubjectStore.IsValidResultSha(sha) && CommitExists(repoRoot, sha) ? sha : null;
+            reference = ReviewSubjectStore.IsValidResultSha(sha) ? sha : null;
+            return true;
         }
 
         const string legacySubject = "Integrate net change from ";
         var subject = message.Split('\n', 2)[0].Trim();
-        if (!subject.StartsWith(legacySubject, StringComparison.Ordinal)) return null;
+        reference = null;
+        if (!subject.StartsWith(legacySubject, StringComparison.Ordinal)) return false;
         var abbreviated = subject[legacySubject.Length..];
-        if (abbreviated.Length is < 7 or > 40 || !abbreviated.All(Uri.IsHexDigit)) return null;
-        var (resolved, _, resolveCode) = RunGitArgs(repoRoot, "rev-parse", "--verify", abbreviated + "^{commit}");
-        var full = resolved.Trim();
-        return resolveCode == 0 && ReviewSubjectStore.IsValidResultSha(full) ? full : null;
+        if (abbreviated.Length is >= 7 and <= 40 && abbreviated.All(Uri.IsHexDigit))
+            reference = abbreviated;
+        return true;
     }
 
     /// <summary>The source delivery named by a net-change publication.</summary>

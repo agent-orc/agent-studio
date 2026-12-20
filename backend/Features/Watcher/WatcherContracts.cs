@@ -75,6 +75,8 @@ public sealed record WatcherSignalObservation
     public int BlockedCount { get; init; }
     public string? SuggestedAction { get; init; }
     public bool RepairOwned { get; init; }
+    /// <summary>The finding waits for a human decision and is ineligible for a repair proposal.</summary>
+    public bool WaitingForHumanDecision { get; init; }
 }
 
 /// <summary>

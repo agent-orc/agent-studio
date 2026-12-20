@@ -6,6 +6,10 @@
       "suites": ["backend-project-definition", "runner-project-definition"]
     },
     {
+      "paths": ["task-server/TaskServerEndpoints.cs", "task-server.Tests/Fixtures/naming-baseline/task-server-routes.json"],
+      "suites": ["task-server-route-baseline"]
+    },
+    {
       "paths": ["frontend/"],
       "suites": ["frontend-unit"]
     },

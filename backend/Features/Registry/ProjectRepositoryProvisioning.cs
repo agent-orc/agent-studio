@@ -10,7 +10,7 @@ using AgentStudio.TaskServer.Contracts.GitHubApp;
 
 namespace AgentStudio.Registry;
 
-public sealed record CreateRepositoryRequest(string Owner, string Name, string Visibility, string Template);
+public sealed record CreateRepositoryRequest(string Owner, string Name, string Visibility, string Template, string Host = "github");
 public sealed record ProvisionedRepository(string Url, string CheckoutPath)
 {
     internal RepositoryCreationAttempt Attempt { get; init; } = null!;
@@ -52,12 +52,13 @@ public static partial class ProjectRepositoryTemplates
 
     public static string? Validate(CreateRepositoryRequest request)
     {
-        if (string.IsNullOrWhiteSpace(request.Owner) || !OwnerPattern().IsMatch(request.Owner))
+        if (request.Host is not ("github" or "studio")) return "Choose github or studio as the repository host.";
+        if (request.Host == "github" && (string.IsNullOrWhiteSpace(request.Owner) || !OwnerPattern().IsMatch(request.Owner)))
             return "Choose a valid GitHub user or organisation.";
         if (string.IsNullOrWhiteSpace(request.Name) || !RepositoryPattern().IsMatch(request.Name)
             || request.Name is "." or "..")
             return "Use a repository name with letters, numbers, dots, underscores or hyphens.";
-        if (request.Visibility is not ("public" or "private")) return "Choose public or private visibility.";
+        if (request.Host == "github" && request.Visibility is not ("public" or "private")) return "Choose public or private visibility.";
         if (!Ids.Contains(request.Template, StringComparer.Ordinal)) return "Choose an available project template.";
         return null;
     }
@@ -93,6 +94,7 @@ public sealed class GitHubProjectRepositoryProvisioner(
     {
         var validation = ProjectRepositoryTemplates.Validate(request);
         if (validation is not null) throw new RepositoryProvisioningException("invalid-request", validation);
+        if (request.Host != "github") throw new RepositoryProvisioningException("invalid-request", "Choose github for GitHub provisioning.");
         RequireAllowedOwner(request.Owner);
 
         try { return await CreateCoreAsync(request, ct); }

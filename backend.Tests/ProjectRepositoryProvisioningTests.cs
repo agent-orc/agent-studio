@@ -1,3 +1,4 @@
+using AgentStudio.Projects.HostedGit;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -29,6 +30,19 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
 
     private static readonly string TemplateRoot =
         Path.Combine(AgentStudio.TestSupport.RepositoryRoot.Find(), "project-templates");
+
+    [Theory]
+    [InlineData("studio", "", "", true)]
+    [InlineData("studio", "", "public", true)]
+    [InlineData("github", "me", "private", true)]
+    [InlineData("github", "", "private", false)]
+    [InlineData("github", "me", "", false)]
+    [InlineData("unknown", "me", "private", false)]
+    public void Repository_request_validates_host_specific_fields(string host, string owner, string visibility, bool valid)
+    {
+        var request = new CreateRepositoryRequest(owner, "new-app", visibility, "static-web", host);
+        Assert.Equal(valid, ProjectRepositoryTemplates.Validate(request) is null);
+    }
 
     [Theory]
     [InlineData("static-web")]
@@ -320,7 +334,7 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
             {
                 displayName = "Rollback Project",
                 workspaceId = DefaultWorkspace.Id,
-                createRepository = Request(),
+                createRepository = new { owner = "me", name = "new-app", visibility = "private", template = "static-web" },
             });
 
             if (appAdopted)
@@ -345,6 +359,72 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
         {
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Category", "MachineBound")]
+    public async Task Studio_repository_creation_refuses_missing_configuration_or_rolls_back_and_retries(bool configured)
+    {
+        Directory.CreateDirectory(_root);
+        var runner = new FailingBuildRunner();
+        var handler = new FakeGitHubHandler();
+        await using var factory = new TestHostFactory().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Test");
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["TaskRepository"] = _root,
+                ["Logging:BackendFile:LogDirectory"] = Path.Combine(_root, "logs"),
+                ["HostedGit:BaseUrl"] = configured ? "https://studio.test" : null,
+                ["HostedGit:KeyFile"] = configured ? Path.Combine(_root, ".security", "hosted-git.key") : null,
+                ["ProjectOnboarding:TemplateRoot"] = TemplateRoot,
+            }));
+            builder.ConfigureTestServices(services =>
+            {
+                TestHostFactory.RemoveBackgroundHostedServices(services);
+                services.RemoveAll<IBuildCommandRunner>();
+                services.AddSingleton<IBuildCommandRunner>(runner);
+                services.AddHttpClient("github-project-provisioning").ConfigurePrimaryHttpMessageHandler(() => handler);
+            });
+        });
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        var request = new
+        {
+            displayName = "Hosted rollback", workspaceId = DefaultWorkspace.Id,
+            createRepository = new { host = "studio", name = "new-app", template = "static-web" },
+        };
+        using var refused = await client.PostAsJsonAsync("/api/projects", request);
+        Assert.Equal(configured ? HttpStatusCode.InternalServerError : HttpStatusCode.ServiceUnavailable, refused.StatusCode);
+        if (configured) Assert.Contains("bash -- '.agent-studio/prepare'", runner.Commands);
+        else
+        {
+            Assert.Empty(runner.Commands);
+            Assert.Contains("HostedGit:BaseUrl", await refused.Content.ReadAsStringAsync());
+        }
+        var registry = factory.Services.GetRequiredService<ProjectRegistry>();
+        Assert.Empty(registry.List());
+        var reloaded = new ProjectRegistry(factory.Services.GetRequiredService<IConfiguration>(), NullLogger<ProjectRegistry>.Instance);
+        Assert.Empty(reloaded.List());
+        var repositories = factory.Services.GetRequiredService<HostedGitRepository>();
+        var checkoutRoot = Path.Combine(_root, "repository-checkouts");
+        Assert.False(Directory.Exists(repositories.RootPath) && Directory.EnumerateDirectories(repositories.RootPath, "*.git", SearchOption.AllDirectories).Any());
+        Assert.False(Directory.Exists(checkoutRoot) && Directory.EnumerateFileSystemEntries(checkoutRoot).Any());
+        var storageRoot = Path.Combine(_root, "projects");
+        Assert.False(Directory.Exists(storageRoot) && Directory.EnumerateFileSystemEntries(storageRoot).Any());
+        Assert.Empty(handler.Routes);
+        if (!configured) return;
+
+        runner.Fail = false;
+        using var created = await client.PostAsJsonAsync("/api/projects", request);
+        Assert.True(created.StatusCode == HttpStatusCode.Created, await created.Content.ReadAsStringAsync());
+        var project = Assert.Single(registry.List());
+        Assert.True(repositories.Exists(project));
+        Assert.True(File.Exists(Path.Combine(project.RepositoryPath!, "index.html")));
+        Assert.Equal("develop", factory.Services.GetRequiredService<ProjectSettingsService>().Get(project.DisplayName).IntegrationBranch);
+        Assert.Empty(handler.Routes);
     }
 
     [Fact]
@@ -512,10 +592,11 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
     private sealed class FailingBuildRunner : IBuildCommandRunner
     {
         public List<string> Commands { get; } = [];
+        public bool Fail { get; set; } = true;
         public Task<BuildCommandResult> RunAsync(string workingDir, string command, CancellationToken ct)
         {
             Commands.Add(command);
-            return Task.FromResult(new BuildCommandResult(1, "deliberate validation failure"));
+            return Task.FromResult(new BuildCommandResult(Fail ? 1 : 0, "deliberate validation failure"));
         }
     }
 

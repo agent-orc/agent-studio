@@ -709,7 +709,7 @@ public sealed class VerifyCommandPlannerTests : IDisposable
                  })
             Assert.Contains(project, script, StringComparison.Ordinal);
         Assert.Contains("--configuration Release --no-restore", script, StringComparison.Ordinal);
-        Assert.Contains("-p:UseSharedCompilation=false", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("UseSharedCompilation", script, StringComparison.Ordinal);
         var preCheck = BatchPreCheckPlanner.Plan(repoRoot!, plan, ["backend/OrchestratorApi.csproj"],
             "batch-pre-check");
         Assert.Contains(release, preCheck.Commands);
