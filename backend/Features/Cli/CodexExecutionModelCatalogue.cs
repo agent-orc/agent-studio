@@ -132,6 +132,9 @@ internal static class CodexExecutionModelCatalogue
             && !(host.ProviderAuthorizationVetoes?.Contains(cli, StringComparer.OrdinalIgnoreCase) ?? false)
             && AcceptsModel(host, cli, model, now);
 
+    internal static bool SupportsCardPlanning(RunnerCapabilitySnapshotDto host, DateTime now) =>
+        host.Capabilities.Any(item => item.Key == TeamMemberLeaseProtocol.CardPlanningExecutor && Ready(item, now));
+
     private static bool AcceptsModel(RunnerCapabilitySnapshotDto host, string cli, string model, DateTime now)
     {
         if (host.Status != "active" || host.LastSeenAt <= now.AddMinutes(-3))

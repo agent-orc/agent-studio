@@ -8,7 +8,7 @@ public sealed record TeamMemberLeaseWire(string Key, string ClaimToken, string W
     string TeamMemberId, string RoleId, string Prompt, string Model, string Thinking,
     int TimeoutSeconds, int MaxInputTokens, int MaxOutputTokens, bool Investigation,
     string? SessionId, IReadOnlyList<string>? RepositoryPaths, bool EvidenceOnly = false, string? UsageGrant = null, string? CliType = null,
-    bool HistorySupported = false, IReadOnlyList<OneShotJobImage>? Images = null);
+    bool HistorySupported = false, IReadOnlyList<OneShotJobImage>? Images = null, bool CardPlanning = false);
 public sealed record TeamMemberLeaseCompletionWire(string RunnerId, string WorkspaceId, string Key,
     string ClaimToken, bool Success, string? Response, long InputTokens, long OutputTokens,
     string? Model, string? Error, long CacheReadTokens = 0, long CacheWriteTokens = 0, bool? UsageMetered = null);
@@ -71,7 +71,9 @@ internal sealed class TeamMemberLeaseRunner(RunnerOptions options, TaskServerCli
             lease.Key, lease.ClaimToken, false, null, 0, 0, lease.Model, "team-member-call-failed");
         try
         {
-            if (lease.MaxInputTokens > 12_000 || lease.MaxOutputTokens > 2_500 ||
+            var inputLimit = lease.CardPlanning ? TeamMemberLeaseProtocol.CardPlanningMaxInputTokens : 12_000;
+            var outputLimit = lease.CardPlanning ? TeamMemberLeaseProtocol.CardPlanningMaxOutputTokens : 2_500;
+            if (lease.MaxInputTokens > inputLimit || lease.MaxOutputTokens > outputLimit ||
                 PromptOverrun(lease.Prompt, lease.MaxInputTokens))
                 throw new InvalidDataException("team-member-ground-cap-exceeded");
             var seconds = Math.Min(lease.Investigation ? 900 : 300,
@@ -82,7 +84,7 @@ internal sealed class TeamMemberLeaseRunner(RunnerOptions options, TaskServerCli
                 throw new InvalidDataException("team-member-provider-unsupported");
             var request = new OneShotJobRequest(cli, lease.Model, lease.Prompt, lease.Thinking, seconds, 65_536,
                 Images: lease.Images,
-                ClaudeMaxOutputTokens: lease.EvidenceOnly || lease.Images is not null ? lease.MaxOutputTokens : null);
+                ClaudeMaxOutputTokens: lease.EvidenceOnly || lease.Images is not null || lease.CardPlanning ? lease.MaxOutputTokens : null);
             var readOnlyTools = lease.Investigation && !lease.EvidenceOnly;
             var workingDirectory = readOnlyTools
                 ? await PrepareInvestigationAsync(lease.RepositoryPaths ?? [], directory, timeout.Token)

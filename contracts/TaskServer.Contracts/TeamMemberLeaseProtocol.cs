@@ -5,6 +5,9 @@ public static class TeamMemberLeaseProtocol
 {
     public const string RoutedExecutor = "executor:persona-routed";
     public const string LegacyProvider = "claude";
+    public const string CardPlanningExecutor = "executor:card-planning";
+    public const int CardPlanningMaxInputTokens = 48_000;
+    public const int CardPlanningMaxOutputTokens = 8_000;
 
     public static bool Supports(string provider, bool providerAware)
         => provider == LegacyProvider || providerAware && provider == "codex";

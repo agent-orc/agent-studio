@@ -41,7 +41,7 @@ internal sealed class BenchRunService(BenchRunStore store, BenchKitReader kitRea
         {
             var run = new BenchRun(id, request.Kit with { Checksum = verified.Checksum }, verified.Commit,
                 request.TemplateRepository, request.Variant, request.BudgetTokens, request.TimeLimitHours, name,
-                BenchRunStates.Created, clock.GetUtcNow(), RequestedBy: actor.User.Id);
+                BenchRunStates.Created, clock.GetUtcNow(), RequestedBy: actor.User.Id) { Brief = verified.Brief };
             // Journal the run before the first provisioning effect. An interrupted setup is visible and recoverable.
             store.Write(run);
             try

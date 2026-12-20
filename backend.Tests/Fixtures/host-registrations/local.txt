@@ -882,6 +882,7 @@ AgentStudio.TeamMembers.TeamEvaluationService | Singleton | AgentStudio.TeamMemb
 AgentStudio.TeamMembers.TeamHandover | Singleton | AgentStudio.TeamMembers.TeamHandover
 AgentStudio.TeamMembers.TeamHiring | Singleton | AgentStudio.TeamMembers.TeamHiring
 AgentStudio.TeamMembers.TeamMemberActivationStore | Singleton | AgentStudio.TeamMembers.TeamMemberActivationStore
+AgentStudio.TeamMembers.TeamMemberCardPlanning | Singleton | factory -> AgentStudio.TeamMembers.TeamMemberCardPlanning
 AgentStudio.TeamMembers.TeamMemberCatalogue | Singleton | factory -> AgentStudio.TeamMembers.TeamMemberCatalogue
 AgentStudio.TeamMembers.TeamMemberGoalDecisionStore | Singleton | AgentStudio.TeamMembers.TeamMemberGoalDecisionStore
 AgentStudio.TeamMembers.TeamMemberGoals | Singleton | AgentStudio.TeamMembers.TeamMemberGoals

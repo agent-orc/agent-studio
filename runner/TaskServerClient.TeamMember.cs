@@ -15,7 +15,7 @@ public sealed partial class TaskServerClient
         {
             return await SendJsonAsync<object, TeamMemberLeaseWire>(HttpMethod.Post, url,
                 new { runnerId, instanceId = RunnerInstanceId, fleetDiagnosisSupported = true,
-                    routedProviderSupported = true, slotAvailable = true, historySupported = true, designWalkSupported = true },
+                    routedProviderSupported = true, slotAvailable = true, historySupported = true, designWalkSupported = true, cardPlanningSupported = true },
                 ct, allowEmptyResponse: true);
         }
         catch (TaskServerException ex) when (ex.StatusCode == (int)HttpStatusCode.NotFound)
