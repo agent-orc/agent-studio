@@ -63,8 +63,8 @@ log and capability detail.
 With free coding capacity the server can grant execution custody. When coding
 capacity is unavailable and a connected post-merge gate is available, Studio
 can issue `placementOnly: true` so the owner can observe and queue work.
-A runner already handling a suite can explicitly request `placementOnly: true`
-for another project, even when no gate is connected. Receipts and closures from
+A runner can explicitly request `placementOnly: true` when coding admission
+is unavailable or it is already handling a suite, even when no gate is connected. Receipts and closures from
 that grant receive `409`. When placement returns `run`, a placement-only holder
 releases the grant and defers execution to a later claim with execution
 permission. Older stored grants without `placementOnly` load with their
@@ -86,7 +86,7 @@ the coding role's claim protocol for scheduled execution.
 
 | Method and suffix | Runner scope | Request and response |
 |---|---|---|
-| `POST /{project}/window` | `runner.completion` | `{tipSha, openedAtUtc, observedAtUtc, windowMinutes, admissionReason}`. The opening time and admission reason can be null. `204` records the observation, `400` rejects invalid values. |
+| `POST /{project}/window` | `runner.completion` | `{tipSha, openedAtUtc, observedAtUtc, windowMinutes, admissionReason, ownerRunId?}`. The opening time and admission reason can be null. `ownerRunId` optionally identifies the live checkout owner and allows a progress observation on the active run’s exact tip. Older observations omit it. `204` records the observation, `400` rejects invalid values. |
 | `POST /{project}/placement?kind=window` | `runner.completion` | Same observation body. `kind` is `window` by default or `nightly`. `200` returns `{executor, reason, subjectId}`. The executor is `gate` for a queued or existing gate subject, `run` for coding fallback, or `closed` for a closed obligation. The subject ID is set for gate placement. Invalid tip or kind returns `400`. |
 | `POST /{project}/close-window` | `runner.completion` | `{tipSha, closedAtUtc, reason}`. `204` closes the matching pending tip. A stale tip or invalid reason returns `409`. |
 | `POST /{project}/escalation-check` | `runner.completion` | No body. `204` acknowledges the overdue-window check. |
@@ -111,3 +111,23 @@ historical stop recovery.
 `inconclusiveReason` value `Run had no reference envelope.` when it is the
 recorded reason. A planning tick clears a stored stop whose supporting
 incidents have only this evidence, so the tip can be measured again.
+
+## Bounded coding execution
+
+The checkout owner reports its run, step and elapsed age in the admission
+reason while it holds custody. Requests have a two-minute limit, Git operations
+five minutes, reference admission five minutes, and test commands two hours.
+The window execution limit is three hours and the nightly limit is twelve hours.
+An expired step interrupts execution, cancels its child processes and records an
+inconclusive receipt through the existing journal when a run has started. Before
+start, a deadline records an admission reason on the pending window. Receipt
+delivery has a separate two-minute settlement budget and a failed delivery stays
+in the journal for recovery. Grant release has a ten-second request limit and
+falls back to the existing lease expiry. A due window waiting for coding capacity
+requests placement and reserves the next local coding admission opportunity when
+placement returns `run`. After six hours, the pending observation includes the
+age and refusal. Coding share and memory admission continue to apply.
+
+The existing project coverage attention fact includes elapsed age and the latest
+available admission or receipt reason once unmeasured develop history exceeds
+24 hours. An exact-tip measurement clears the overdue coverage warning.

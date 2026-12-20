@@ -304,6 +304,8 @@ public sealed record PostMergeProjectTarget(string ProjectId, string Project, st
 public sealed record PostMergeWindowObservation(string TipSha, DateTimeOffset? OpenedAtUtc,
     DateTimeOffset ObservedAtUtc, int WindowMinutes, string? AdmissionReason)
 {
+    /// <summary>Optional checkout owner for a live progress observation.</summary>
+    public string? OwnerRunId { get; init; }
     public bool Starved => OpenedAtUtc is { } opened && AdmissionReason is not null
         && (ObservedAtUtc - opened).TotalMinutes > WindowMinutes;
 }

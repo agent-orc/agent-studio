@@ -174,6 +174,40 @@ public sealed class TestingStrategyTests : IDisposable
         Assert.NotEqual(fact.Key, second.Key);
     }
 
+    [Fact]
+    public void OverdueMeasurementHasOneAttentionFactWithAgeAndReasonUntilMeasured()
+    {
+        var (service, git, runs, record) = Service(TestingStrategies.Fast);
+        git.TipSha = Tip;
+        git.Uncovered = true;
+        var now = _clock.GetUtcNow();
+        git.OldestUncoveredAt = now.AddHours(-23);
+        runs.ObserveWindow(record.Id, new(Tip, git.OldestUncoveredAt, now, 30, "coding slots occupied"));
+        var facts = new OperatorPostMergeCoverageFactSource(service.Missing);
+        service.Evaluate(ProjectName);
+        var earlier = Assert.Single(facts.Collect(now.UtcDateTime));
+        Assert.DoesNotContain("Develop measurement overdue", earlier.Reason);
+        _clock.Advance(TimeSpan.FromHours(2));
+        now = _clock.GetUtcNow();
+        service.Evaluate(ProjectName);
+        var fact = Assert.Single(facts.Collect(now.UtcDateTime));
+        Assert.Equal(earlier.Key, fact.Key);
+        Assert.Contains("25 hours", fact.Reason);
+        Assert.Contains("coding slots occupied", fact.Reason);
+        var started = Run("current", Tip, "running", now, null) with { Commands = ["dotnet test"] };
+        Assert.NotNull(runs.Record(record.Id, started));
+        runs.ObserveWindow(record.Id, new(Tip, now.AddHours(-25), now, 30, "post-merge run current, step test command 1, age 00.00:01:00")
+        { OwnerRunId = started.Id });
+        Assert.Equal(started.Id, runs.Read(record.Id).PendingWindow?.OwnerRunId);
+        Assert.NotNull(runs.Record(record.Id, started with
+        { Status = "green", FinishedAtUtc = now, Verdicts = [new("dotnet test", 0, false)] }));
+        Assert.Null(runs.Read(record.Id).PendingWindow);
+        runs.ObserveWindow(record.Id, new(Tip, now.AddHours(-25), now, 30, "late checkout progress") { OwnerRunId = started.Id });
+        Assert.Null(runs.Read(record.Id).PendingWindow);
+        service.Evaluate(ProjectName);
+        Assert.Empty(facts.Collect(now.UtcDateTime));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -224,13 +258,13 @@ public sealed class TestingStrategyTests : IDisposable
         service.RefreshAll();
         Assert.Equal(PostMergeCoverageStates.Missing, service.Read(ProjectName)!.State);
         Assert.Single(service.Missing());
-        Assert.Equal(1, git.Walks);
+        Assert.Equal(2, git.Walks);
 
         // Strict answers at once and the stale missing entry no longer counts.
         _settings!.SetTestingStrategy(ProjectName, TestingStrategies.Strict);
         Assert.Equal(PostMergeCoverageStates.NotExpected, service.Read(ProjectName)!.State);
         Assert.Empty(service.Missing());
-        Assert.Equal(1, git.Walks);
+        Assert.Equal(2, git.Walks);
     }
 
     [Fact]
@@ -248,7 +282,7 @@ public sealed class TestingStrategyTests : IDisposable
         _clock.Advance(TimeSpan.FromMinutes(2));
         Assert.Equal(PostMergeCoverageStates.Missing, service.Evaluate(ProjectName)!.State);
         Assert.Equal(PostMergeCoverageStates.Missing, service.Evaluate(ProjectName)!.State);
-        Assert.Equal(2, git.Walks);
+        Assert.Equal(3, git.Walks);
     }
 
     [Fact]
@@ -355,6 +389,7 @@ public sealed class TestingStrategyTests : IDisposable
     {
         public string? TipSha { get; set; }
         public bool? Uncovered { get; set; }
+        public DateTimeOffset? OldestUncoveredAt { get; set; }
         public int Walks { get; private set; }
         public string? LastCovered { get; private set; }
 
@@ -364,7 +399,7 @@ public sealed class TestingStrategyTests : IDisposable
         {
             Walks++;
             LastCovered = coveredTip;
-            return Uncovered;
+            return OldestUncoveredAt is { } oldest ? oldest <= before : Uncovered;
         }
     }
 }
