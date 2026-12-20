@@ -99,6 +99,162 @@ public sealed class BenchPhaseServiceTests : IDisposable
         Assert.Throws<AgentStudio.Security.SecurityOperationException>(() => BenchProbe.Validate(files));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task P3_waits_for_stage_and_retries_red_checks_after_promotion(bool stageGreen)
+    {
+        var store = new BenchRunStore(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            { ["TaskRepository"] = _root }).Build(), new AtomicJsonFileWriter());
+        var id = Guid.NewGuid();
+        var phases = BenchPhasePolicy.Create().Select(phase => phase.Id is "P1" or "P2"
+            ? phase with { State = "passed", FinishedAt = _clock.GetUtcNow() } : phase).ToArray();
+        var run = new BenchRun(id, new("kit", "main", "v1", new string('a', 64)), "commit", "static-web",
+            new("pilot", "team", new Dictionary<string, BenchMemberSettings>()), 30, 1, $"bench-{id:N}",
+            BenchRunStates.Running, _clock.GetUtcNow(), _clock.GetUtcNow(), Phases: phases, BaseDomain: "omgai.dev");
+        store.Write(run);
+        store.WriteKit(id, new("commit", run.Kit.Checksum, new Dictionary<string, string>
+        {
+            ["checks/probes.json"] = """
+                [{"id":"home","path":"/","contains":"lesson"},
+                 {"id":"progress","path":"/","target":"stage","contains":"lesson","phases":["P3"]}]
+                """,
+            ["incident/report.txt"] = "Incident report",
+        }));
+        var app = new FakeHostedApp(store, _clock, green: true) { StageReady = false, StageGreen = stageGreen };
+        async Task Tick()
+        {
+            _clock.Advance(TimeSpan.FromSeconds(10));
+            await new BenchPhaseService(store, app, _clock).AdvanceAsync(store.Read(id)!, default);
+        }
+        for (var tick = 0; tick < 5; tick++) await Tick();
+        var promoting = store.Read(id)!.Phases![2];
+        Assert.Equal("promoting", promoting.State);
+        Assert.True(Assert.Single(promoting.Checks!).Passed);
+        Assert.Empty(app.StageChecks);
+
+        // The Stage receipt arrives while the coordinator is down. Its replacement
+        // reads the persisted promoting state and runs the checks for that receipt.
+        app.StageReady = true;
+        app.InterruptStageChecks = true;
+        await Assert.ThrowsAsync<OperationCanceledException>(Tick);
+        Assert.Equal("promoting", store.Read(id)!.Phases![2].State);
+        Assert.Empty(app.StageChecks);
+        app.InterruptStageChecks = false;
+        await Tick();
+        var checkedPhase = store.Read(id)!.Phases![2];
+        Assert.Equal(stageGreen ? "passed" : "retrying", checkedPhase.State);
+        Assert.Equal(["home", "progress"], checkedPhase.Checks!.Select(check => check.Id));
+        Assert.Equal(stageGreen, checkedPhase.Checks![1].Passed);
+        Assert.Equal(["P3:0"], app.StageChecks);
+        if (stageGreen)
+        {
+            Assert.NotNull(checkedPhase.FinishedAt);
+            return;
+        }
+
+        // Both follow-ups run a fresh version gate and promotion. A third red
+        // Stage check fails the run with the same limit as a red version gate.
+        for (var tick = 0; tick < 20 && store.Read(id)!.State == BenchRunStates.Running; tick++) await Tick();
+        var final = store.Read(id)!;
+        Assert.Equal(BenchRunStates.Failed, final.State);
+        Assert.Equal("failed", final.Phases![2].State);
+        Assert.Equal(2, final.Phases[2].Rounds);
+        Assert.Equal(1, final.Phases[2].Escalations);
+        Assert.Equal(["P3:0", "P3:1", "P3:2"], app.Triggers);
+        Assert.Equal(["P3:0", "P3:1", "P3:2"], app.StageChecks);
+        Assert.Equal(["P3", "P3", "P3"], app.Promotions);
+        Assert.All(app.FollowupFindings, findings => Assert.Equal("progress", Assert.Single(findings).Id));
+        Assert.Equal(2, app.FollowupFindings.Count);
+    }
+
+    [Theory]
+    [InlineData("""{"path":"/","target":"other"}""")]
+    [InlineData("""{"file":"INCIDENT.md","target":"version"}""")]
+    [InlineData("""{"file":"INCIDENT.md","target":"stage"}""")]
+    [InlineData("""{"file":"INCIDENT.md","path":"/"}""")]
+    [InlineData("""{"file":"INCIDENT.md","script":"checks/login.mjs"}""")]
+    [InlineData("""{"file":"INCIDENT.md","status":404}""")]
+    [InlineData("""{"file":"../INCIDENT.md"}""")]
+    [InlineData("""{"file":"docs/../INCIDENT.md"}""")]
+    [InlineData("""{"file":"/INCIDENT.md"}""")]
+    [InlineData("""{"file":"C:/INCIDENT.md"}""")]
+    public void Invalid_check_combinations_are_refused(string fields)
+    {
+        var files = new Dictionary<string, string>
+        {
+            ["checks/probes.json"] = "[{\"id\":\"invalid\"," + fields[1..] + "]",
+            ["checks/login.mjs"] = "export default async () => true;",
+        };
+        var error = Assert.Throws<AgentStudio.Security.SecurityOperationException>(() => BenchProbe.Validate(files));
+        Assert.Equal("invalid-kit-probes", error.Code);
+        Assert.Equal(400, error.Status);
+    }
+
+    [Fact]
+    public void Checks_select_the_version_or_stage_for_the_phase()
+    {
+        var kit = new VerifiedBenchKit("commit", "checksum", new Dictionary<string, string>
+        {
+            ["checks/probes.json"] = """
+                [{"id":"home","path":"/"}, {"id":"version","path":"/","target":"version"},
+                 {"id":"progress","script":"checks/login.mjs","target":"stage","phases":["P3"]},
+                 {"id":"incident","file":"INCIDENT.md","phases":["P3"]}]
+                """,
+            ["checks/login.mjs"] = "export default async () => true;",
+        });
+        Assert.Equal(["home", "version", "incident"], BenchProbe.ForPhase(kit, "P3", stage: false).Select(check => check.Id));
+        Assert.Equal("progress", Assert.Single(BenchProbe.ForPhase(kit, "P3", stage: true)).Id);
+        Assert.Empty(BenchProbe.ForPhase(kit, "P2", stage: true));
+    }
+
+    [Fact]
+    public void A_stage_only_suite_can_promote_after_the_gate_screenshots()
+    {
+        var kit = new VerifiedBenchKit("commit", "checksum", new Dictionary<string, string>
+        {
+            ["checks/probes.json"] = """[{"id":"home","path":"/","target":"stage"}]""",
+        });
+        Assert.Empty(BenchProbe.ForPhase(kit, "P3", stage: false));
+        Assert.Single(BenchProbe.ForPhase(kit, "P3", stage: true));
+        var now = _clock.GetUtcNow();
+        var phase = BenchPhasePolicy.Create()[2] with { State = "checking", GateStartedAt = now };
+        var promoting = BenchPhasePolicy.CompleteGate(phase, [], [new(390, "phone"), new(1400, "desktop")], [], now);
+        Assert.Equal("promoting", promoting.State);
+        Assert.Equal("passed", BenchPhasePolicy.CompletePromotion(promoting, [new("home", true, "OK")], [], now).State);
+        Assert.Equal("retrying", BenchPhasePolicy.CompleteGate(phase, [], [], [], now).State);
+    }
+
+    [Fact]
+    public void File_checks_read_only_the_reviewed_commit_and_enforce_the_byte_limit()
+    {
+        using var builder = new GitServiceTestBuilder();
+        var repo = builder.CreateRepository();
+        var git = builder.Build();
+        File.WriteAllText(Path.Combine(repo, "INCIDENT.md"), "Restored progress");
+        File.WriteAllText(Path.Combine(repo, "empty.md"), "");
+        File.WriteAllText(Path.Combine(repo, "limit.md"), new string('a', 256 * 1024));
+        File.WriteAllText(Path.Combine(repo, "large.md"), new string('a', 256 * 1024 + 1));
+        GitServiceTestBuilder.RunFixtureGit(repo, "add", ".");
+        GitServiceTestBuilder.RunFixtureGit(repo, "commit", "-qm", "reviewed");
+        var reviewed = GitServiceTestBuilder.RunFixtureGit(repo, "rev-parse", "HEAD").Trim();
+        File.WriteAllText(Path.Combine(repo, "SECURITY.md"), "Only in a later commit");
+        File.WriteAllText(Path.Combine(repo, "INCIDENT.md"), "Replaced later");
+        GitServiceTestBuilder.RunFixtureGit(repo, "add", ".");
+        GitServiceTestBuilder.RunFixtureGit(repo, "commit", "-qm", "later");
+
+        BenchCheck Check(string file, string? contains = null) =>
+            new BenchProbe("report", File: file, Contains: contains).CheckFile(git, repo, reviewed);
+        Assert.True(Check("INCIDENT.md", "Restored progress").Passed);
+        Assert.True(Check("INCIDENT.md").Passed);
+        Assert.False(Check("INCIDENT.md", "Replaced later").Passed);
+        Assert.False(Check("RUNBOOK.md").Passed);
+        Assert.False(Check("SECURITY.md").Passed);
+        Assert.False(Check("empty.md").Passed);
+        Assert.True(Check("limit.md").Passed);
+        Assert.False(Check("large.md").Passed);
+    }
+
     [Fact]
     public void A_pending_limit_and_a_replayed_phase_write_do_not_advance_the_run()
     {
@@ -121,13 +277,19 @@ public sealed class BenchPhaseServiceTests : IDisposable
     {
         public List<string> Triggers { get; } = [];
         public List<string> Promotions { get; } = [];
+        public List<string> StageChecks { get; } = [];
+        public List<BenchCheck[]> FollowupFindings { get; } = [];
+        public bool StageReady { get; set; } = true;
+        public bool StageGreen { get; set; } = true;
+        public bool InterruptStageChecks { get; set; }
+        private readonly HashSet<string> _promotedDeployments = [];
 
         public Task<bool> TriggerAsync(BenchRun run, BenchPhase phase, VerifiedBenchKit kit, CancellationToken ct)
         {
             Triggers.Add($"{phase.Id}:{phase.Rounds}");
             if (phase.Id == "P2") Assert.Equal("Change request", kit.Files["change-request.md"]);
             if (phase.Id == "P3") Assert.Equal("Incident report", kit.Files["incident/report.txt"]);
-            if (phase.Rounds > 0) Assert.Contains(phase.Checks!, check => !check.Passed);
+            if (phase.Rounds > 0) FollowupFindings.Add(phase.Checks!.Where(check => !check.Passed).ToArray());
             return Task.FromResult(true);
         }
 
@@ -139,7 +301,7 @@ public sealed class BenchPhaseServiceTests : IDisposable
         {
             var target = new FakeHttpTarget(phase.Hostname!, green);
             var runner = new NetworkHealthCheckProbe(target, new HealthCheckConnector(), clock);
-            var checks = (await BenchProbe.RunAsync(runner, phase.Hostname!, BenchProbe.Validate(kit.Files), ct)).ToList();
+            var checks = (await BenchProbe.RunAsync(runner, phase.Hostname!, BenchProbe.ForPhase(kit, phase.Id, stage: false), ct)).ToList();
             Assert.Equal(1, target.Calls);
             if (phase.Id == "P4") checks.Add(new("security-scan", green, "Fake scan"));
             if (phase.Id == "P5") checks.Add(new("load-test", green, "Fake load"));
@@ -147,11 +309,27 @@ public sealed class BenchPhaseServiceTests : IDisposable
             return new(checks, screenshots);
         }
 
-        public Task<bool> PromoteAsync(BenchRun run, BenchPhase phase, CancellationToken ct)
+        public Task<string?> PromoteAsync(BenchRun run, BenchPhase phase, CancellationToken ct)
         {
             Assert.True(BenchPhasePolicy.AllowsDeploy(run, phase.ReleaseId!, "stage", [$"{run.ProjectName}.{run.BaseDomain}"]));
-            Promotions.Add(phase.Id);
-            return Task.FromResult(true);
+            if (!StageReady) return Task.FromResult<string?>(null);
+            var deploymentId = "stage-" + phase.DeploymentId;
+            if (_promotedDeployments.Add(deploymentId)) Promotions.Add(phase.Id);
+            return Task.FromResult<string?>(deploymentId);
+        }
+
+        public async Task<IReadOnlyList<BenchCheck>> CheckStageAsync(BenchRun run, BenchPhase phase, VerifiedBenchKit kit,
+            string deploymentId, CancellationToken ct)
+        {
+            Assert.True(StageReady);
+            Assert.Equal("stage-" + phase.DeploymentId, deploymentId);
+            if (InterruptStageChecks) throw new OperationCanceledException();
+            var probes = BenchProbe.ForPhase(kit, phase.Id, stage: true);
+            if (probes.Count == 0) return [];
+            StageChecks.Add($"{phase.Id}:{phase.Rounds}");
+            var hostname = $"{run.ProjectName}.{run.BaseDomain}";
+            var runner = new NetworkHealthCheckProbe(new FakeHttpTarget(hostname, StageGreen), new HealthCheckConnector(), clock);
+            return await BenchProbe.RunAsync(runner, hostname, probes, ct);
         }
 
         public IReadOnlyList<BenchTokens> Usage(BenchRun run, BenchPhase phase, DateTimeOffset now) => [new("developer", 12, 4, 2, 0.01m)];
