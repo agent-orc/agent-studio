@@ -111,6 +111,7 @@ public sealed record DeployRecord : DeployRecordReport
     internal DeployRecord(DeployRecordReport report) : base(report) { }
 
     public string[]? CardsInRange { get; init; }
+    public int CardRangeVersion { get; init; }
     public string[]? CardsShipped => Outcome switch
     {
         "succeeded" => CardsInRange,

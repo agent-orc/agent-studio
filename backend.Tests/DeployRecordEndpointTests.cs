@@ -380,6 +380,99 @@ public sealed class DeployRecordEndpointTests : IDisposable
         Assert.Null(Assert.Single((await Page(client)).Items).CardsShipped);
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [Trait("Category", "MachineBound")]
+    public async Task Net_change_cards_are_resolved_in_range_order(bool trailer, bool mergeTip)
+    {
+        using var repo = new CheckoutFileFixture("deploy-net-change");
+        string Git(params string[] args) => CheckoutFileFixture.Git(repo.Root, args);
+        string Commit(string message)
+        {
+            Git("commit", "--allow-empty", "-qm", message);
+            return Git("rev-parse", "HEAD").Trim();
+        }
+
+        // A task trailer on develop must not be attributed to the delivery.
+        var from = Commit("base\n\nAgent-Studio-Task: DEMO-1");
+        Git("checkout", "-qb", "delivery");
+        Commit("own work\n\nAgent-Studio-Task: DEMO-3");
+        Git("checkout", "-q", "main");
+        Commit("Integrate DEMO-2: normal delivery");
+        Commit("develop work\n\nAgent-Studio-Task: DEMO-99");
+        Git("checkout", "-q", "delivery");
+        if (mergeTip) Git("merge", "--no-ff", "-m", "Merge develop", "main");
+        var source = Git("rev-parse", "HEAD").Trim();
+        Git("checkout", "-q", "main");
+        var message = $"Integrate net change from {source[..8]}";
+        if (trailer) message += $"\n\nAgent-Studio-Net-Change-Of: {source}";
+        var to = Commit(message);
+
+        await using var host = Factory(repository: repo.Root);
+        using var client = LocalClient(host);
+        var report = Open with { FromCommit = from, ToCommit = to, EndedAtUtc = _clock.GetUtcNow(), Outcome = "succeeded" };
+        // Seed the exact legacy format, with the original incomplete card list.
+        Directory.CreateDirectory(Path.GetDirectoryName(HistoryPath)!);
+        await File.WriteAllTextAsync(HistoryPath, JsonSerializer.Serialize(new[]
+        {
+            new { report.Id, report.StartedAtUtc, report.EndedAtUtc, report.FromCommit, report.ToCommit, report.Outcome, CardsInRange = new[] { "DEMO-2" } },
+        }, JsonSerializerOptions.Web));
+        using var response = await client.PostAsJsonAsync(Route, report);
+        response.EnsureSuccessStatusCode();
+        var row = Assert.Single((await Page(client)).Items);
+        Assert.Equal(["DEMO-2", "DEMO-3"], row.CardsInRange);
+        Assert.Equal(row.CardsInRange, row.CardsShipped);
+        Assert.Null(row.CardRangeDetail);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Unresolvable_net_changes_keep_other_cards_and_retry_when_source_arrives()
+    {
+        using var repo = new CheckoutFileFixture("deploy-net-missing");
+        using var sourceRepo = new CheckoutFileFixture("deploy-source");
+        string Git(params string[] args) => CheckoutFileFixture.Git(repo.Root, args);
+        string Commit(string message)
+        {
+            Git("commit", "--allow-empty", "-qm", message);
+            return Git("rev-parse", "HEAD").Trim();
+        }
+        var from = Commit("base\n\nAgent-Studio-Task: DEMO-1");
+        Git("checkout", "-qb", "unlabelled");
+        var unlabelled = Commit("work without a card");
+        Git("checkout", "-q", "main");
+        Commit("Integrate DEMO-2: normal delivery");
+        CheckoutFileFixture.Git(sourceRepo.Root, "fetch", repo.Root, from);
+        CheckoutFileFixture.Git(sourceRepo.Root, "checkout", "-qb", "delivery", "FETCH_HEAD");
+        CheckoutFileFixture.Git(sourceRepo.Root, "commit", "--allow-empty", "-qm", "work\n\nAgent-Studio-Task: DEMO-3");
+        var source = CheckoutFileFixture.Git(sourceRepo.Root, "rev-parse", "HEAD").Trim();
+        var missing = Commit($"Integrate net change from {source[..8]}\n\nAgent-Studio-Net-Change-Of: {source}");
+        var noKey = Commit($"Integrate net change from {unlabelled[..8]}");
+        var to = Commit("Integrate DEMO-4: later delivery");
+
+        await using var host = Factory(repository: repo.Root);
+        using var client = LocalClient(host);
+        var report = Open with { FromCommit = from, ToCommit = to, EndedAtUtc = _clock.GetUtcNow(), Outcome = "succeeded" };
+        using var response = await client.PostAsJsonAsync(Route, report);
+        response.EnsureSuccessStatusCode();
+        var row = Assert.Single((await Page(client)).Items);
+        Assert.Equal(["DEMO-2", "DEMO-4"], row.CardsInRange);
+        Assert.Contains("2 net change", row.CardRangeDetail);
+        Assert.Contains(missing[..8], row.CardRangeDetail);
+        Assert.Contains(noKey[..8], row.CardRangeDetail);
+
+        Git("fetch", sourceRepo.Root, source);
+        using var replay = await client.PostAsJsonAsync(Route, report);
+        replay.EnsureSuccessStatusCode();
+        row = Assert.Single((await Page(client)).Items);
+        Assert.Equal(["DEMO-2", "DEMO-3", "DEMO-4"], row.CardsInRange);
+        Assert.Contains("1 net change", row.CardRangeDetail);
+        Assert.Contains(noKey[..8], row.CardRangeDetail);
+        Assert.DoesNotContain(missing[..8], row.CardRangeDetail);
+    }
+
     [Fact]
     public async Task Missing_running_version_warning_appears_after_thirty_minutes_and_clears()
     {
