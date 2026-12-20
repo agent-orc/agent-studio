@@ -1319,11 +1319,15 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         CancellationToken ct)
     {
         var fingerprint = DiagnosticFingerprint(original, workspaceRoot, _preparationCacheRoot);
-        var confirmed = ConfirmedTargetedFailure(original);
-        var baselineSha = confirmed ? null : await ResolveDiagnosticBaselineAsync(
+        var confirmedChecks = ConfirmedTargetedChecks(original);
+        var confirmed = confirmedChecks.Count > 0;
+        var baselineSha = await ResolveDiagnosticBaselineAsync(
             repositoryPath, request.ExpectedSha, request.IntegrationRef,
             infrastructureTimeout, ct).ConfigureAwait(false);
-        var baseline = baselineSha is null ? null : await ReadOrRunDiagnosticBaselineAsync(
+        var baseline = baselineSha is null ? null : confirmed
+            ? await RunDiagnosticSideAsync(repositoryPath, baselineSha, profile, changedFiles, request,
+                timeout, infrastructureTimeout, "baseline", ct, confirmedChecks).ConfigureAwait(false)
+            : await ReadOrRunDiagnosticBaselineAsync(
             repositoryPath, baselineSha, profile, changedFiles, request,
             timeout, infrastructureTimeout, ct).ConfigureAwait(false);
         var baselineOom = baseline?.TerminationSignal == GateEnvironmentKinds.OomKilled;
@@ -1332,7 +1336,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             timeout, infrastructureTimeout, "clean-repeat", ct).ConfigureAwait(false);
 
         var oom = baselineOom ? baseline : clean;
-        if (oom?.TerminationSignal == GateEnvironmentKinds.OomKilled)
+        if (!confirmed && oom?.TerminationSignal == GateEnvironmentKinds.OomKilled)
             return WithFailure(original with
             {
                 Reason = oom.Reason,
@@ -1369,8 +1373,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         }
 
         var diagnosis = confirmed
-            ? new DeliveryFailureDiagnosisResult(DeliveryFailureDiagnosis.Product, 1,
-                ["targeted repeat confirmed the same failed test", "clean-repeat=unnecessary"])
+            ? DiagnoseConfirmedTests(confirmedChecks, baselineSha, baseline)
             : DeliveryFailureDiagnosis.Classify(new(
             historyAvailable ? fingerprint : null,
             baseline is null ? null : baseline.Verdict == BuildTestGateVerdict.Ok,
@@ -1412,11 +1415,12 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             }
         }
 
-        if (baseline is { Verdict: BuildTestGateVerdict.Fail })
+        if (baseline is not null && (baseline.Verdict == BuildTestGateVerdict.Fail
+            || diagnosis.Evidence.Contains("baseline=red", StringComparer.Ordinal)))
             _logger.LogWarning(
                 "build_test_gate_baseline_red job_id={JobId} baseline_sha={BaselineSha} fingerprint={Fingerprint}",
                 request.JobId, baselineSha, DiagnosticFingerprint(baseline, null, _preparationCacheRoot));
-        if (diagnosis.Classification == DeliveryFailureDiagnosis.Environment)
+        if (!confirmed && diagnosis.Classification == DeliveryFailureDiagnosis.Environment)
             EvacuateGateFailureState(original, request);
 
         return original with
@@ -1425,15 +1429,19 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             FailureKind = diagnosis.ChargesCard
                 ? BuildTestGateFailureKind.Code : BuildTestGateFailureKind.Environment,
             FailureFingerprint = fingerprint,
-            Reason = original.Reason + "; diagnosis=" + diagnosis.Classification +
+            Reason = (confirmed ? "targeted test repeat failed" : original.Reason) + "; diagnosis=" + diagnosis.Classification +
                      $" confidence={diagnosis.Confidence:0.00}; " + string.Join("; ", diagnosis.Evidence),
         };
     }
 
     internal static bool ConfirmedTargetedFailure(BuildTestGateResult result)
-    {
-        if (result.FailureKind != BuildTestGateFailureKind.Code || !result.RetryPerformed) return false;
+        => ConfirmedTargetedChecks(result).Count > 0;
 
+    private static IReadOnlyList<GateNarrowCheck> ConfirmedTargetedChecks(BuildTestGateResult result)
+    {
+        if (result.FailureKind != BuildTestGateFailureKind.Code || !result.RetryPerformed) return [];
+
+        var checks = new List<GateNarrowCheck>();
         // Both normal and sharded execution append each targeted repeat directly
         // after its original process, before any synthetic suite record.
         for (var index = 1; index < result.Processes.Count; index++)
@@ -1443,21 +1451,77 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             if (repeat.Phase != FlakyRerunPhase || original.Phase is not ("verification" or TestShardPhase))
                 continue;
             if (!CompletedRed(original) || !CompletedRed(repeat)) continue;
-            var repeatedNames = FailedNames(original).Intersect(FailedNames(repeat), StringComparer.Ordinal);
-            if (repeatedNames.Except(result.QuarantinedFailures.Select(hit => hit.Test), StringComparer.Ordinal).Any())
-                return true;
+            var repeatedNames = FailedNames(original).Intersect(FailedNames(repeat), StringComparer.Ordinal)
+                .Except(result.QuarantinedFailures.Select(hit => hit.Test), StringComparer.Ordinal).ToArray();
+            if (repeatedNames.Length == 0) continue;
+            // The synthetic verification record holds the suite command without
+            // the temporary shard runsettings path.
+            var command = original.Phase == TestShardPhase
+                ? result.Processes.Skip(index + 1).FirstOrDefault(process => process.Phase == "verification")?.Command
+                : original.Command;
+            checks.Add(new GateNarrowCheck(GateNarrowCheckKinds.FailedTests, repeatedNames, command));
         }
-        return false;
+        return checks.GroupBy(check => check.Command is null ? null : GateFlakyRerunPolicy.TargetCommand(check.Command, []), StringComparer.Ordinal)
+            .Select(group => new GateNarrowCheck(GateNarrowCheckKinds.FailedTests,
+                group.SelectMany(check => check.Tests).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(),
+                group.First().Command)).ToArray();
+    }
 
-        static bool CompletedRed(BuildTestGateProcessEvidence process) =>
-            CompletedNormally(process) && process.ExitCode != 0
-            && ClassifyFailure(process) == BuildTestGateFailureKind.Code
-            && GateShardRunChecks.Abort(process.TestReport, process.StandardOutput + "\n" + process.StandardError) is null;
+    private static bool CompletedRed(BuildTestGateProcessEvidence process) =>
+        CompletedNormally(process) && process.ExitCode != 0
+        && ClassifyFailure(process) == BuildTestGateFailureKind.Code
+        && GateShardRunChecks.Abort(process.TestReport, process.StandardOutput + "\n" + process.StandardError) is null;
 
-        static IReadOnlyList<string> FailedNames(BuildTestGateProcessEvidence process) =>
-            process.TestReport?.FailedTests is { Count: > 0 } names
-                ? names
-                : GateFlakyRerunPolicy.ParseFailedTests(process.StandardOutput + "\n" + process.StandardError);
+    private static IReadOnlyList<string> FailedNames(BuildTestGateProcessEvidence process) =>
+        process.TestReport?.FailedTests is { Count: > 0 } names
+            ? names
+            : GateFlakyRerunPolicy.ParseFailedTests(process.StandardOutput + "\n" + process.StandardError);
+
+    private static DeliveryFailureDiagnosisResult DiagnoseConfirmedTests(
+        IReadOnlyList<GateNarrowCheck> checks, string? baselineSha, BuildTestGateResult? baseline)
+    {
+        var names = checks.SelectMany(check => check.Tests).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        var evidence = new List<string>
+        {
+            "targeted repeat confirmed the same failed test",
+            "clean-repeat=unnecessary",
+            $"baseline-sha={baselineSha ?? "unavailable"}",
+        };
+        if (baseline is null || baseline.FailureKind != BuildTestGateFailureKind.None)
+        {
+            evidence.Add("baseline=unavailable; cause=" + (baselineSha is null ? "merge base could not be resolved"
+                : baseline?.Reason ?? "narrow baseline could not be prepared or matched to a test command"));
+        }
+        else
+        {
+            var cardNames = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var check in checks)
+            {
+                var target = GateFlakyRerunPolicy.TargetCommand(check.Command!, check.Tests);
+                var process = baseline.Processes.FirstOrDefault(process => process.Command == target
+                    && process.CommandKind == VerifyCommandKind.Test);
+                if (process is null || (process.ExitCode != 0
+                    && FailedNames(process).Except(check.Tests, StringComparer.Ordinal).Any()))
+                {
+                    evidence.Add("baseline=unavailable; cause=narrow run did not return the requested test results");
+                    evidence.Add("diagnosed-failed-tests=" + string.Join(",", names));
+                    return new(DeliveryFailureDiagnosis.Product, 1, evidence);
+                }
+                cardNames.UnionWith(check.Tests.Except(
+                    CompletedRed(process) ? FailedNames(process) : [], StringComparer.Ordinal));
+            }
+            names = cardNames.Order(StringComparer.Ordinal).ToArray();
+            if (names.Length == 0)
+            {
+                evidence.Add("baseline=red");
+                evidence.Add("diagnosed-failed-tests=" + string.Join(",", checks.SelectMany(check => check.Tests)
+                    .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)));
+                return new(DeliveryFailureDiagnosis.Environment, 1, evidence);
+            }
+            evidence.Add("baseline=green");
+        }
+        evidence.Add("diagnosed-failed-tests=" + string.Join(",", names));
+        return new(DeliveryFailureDiagnosis.Product, 1, evidence);
     }
 
     internal static DeliveryFailureDiagnosisResult ConfirmParsedTestDiagnosis(
@@ -1550,7 +1614,8 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
     private async Task<BuildTestGateResult?> RunDiagnosticSideAsync(
         string repositoryPath, string sha, BuildProfile? profile,
         IReadOnlyList<string>? changedFiles, BuildTestGateRequest request,
-        TimeSpan timeout, TimeSpan infrastructureTimeout, string role, CancellationToken ct)
+        TimeSpan timeout, TimeSpan infrastructureTimeout, string role, CancellationToken ct,
+        IReadOnlyList<GateNarrowCheck>? confirmedChecks = null)
     {
         ExactWorkspaceLease? lease = null;
         string? clonePath = null;
@@ -1601,6 +1666,30 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                         BuildTestGateFailureKind.Environment);
             }
             var commands = selected.Commands.Where(command => ShouldRunForChange(command, changedFiles)).ToArray();
+            if (confirmedChecks is not null)
+            {
+                var narrowed = new List<VerifyCommand>();
+                foreach (var check in confirmedChecks)
+                {
+                    if (check.Command is null || !check.Tests.All(GateFlakyRerunPolicy.IsFilterable)) return null;
+                    var target = GateFlakyRerunPolicy.TargetCommand(check.Command, check.Tests);
+                    var matches = commands.Where(command => command.Kind == VerifyCommandKind.Test
+                        && !GuardFirstGatePlan.IsGuardStep(command)
+                        && GateFlakyRerunPolicy.IsTargetableDotNetTest(command.Command)
+                        && GateFlakyRerunPolicy.TargetCommand(command.Command, check.Tests) == target).ToArray();
+                    if (matches.Length == 0 || matches.Select(command => command.WorkingSubdir)
+                        .Distinct(StringComparer.Ordinal).Count() != 1) return null;
+                    // Base and routine scopes may target the same project with
+                    // different filters. Prefer the original command's stage.
+                    var match = matches.FirstOrDefault(command => command.Command == check.Command) ?? matches[0];
+                    var narrowedPlan = GateNarrowCheckPlan.Apply(
+                        [.. commands.Where(command => command.Kind == VerifyCommandKind.Build), match],
+                        check with { Command = match.Command });
+                    if (narrowedPlan is null) return null;
+                    narrowed.AddRange(narrowedPlan);
+                }
+                commands = narrowed.Distinct().OrderBy(command => command.Kind == VerifyCommandKind.Build ? 0 : 1).ToArray();
+            }
             if (commands.Length == 0) return null;
             IReadOnlyList<GatePreparationCommand> prepCommands = preparation?.Configured == true
                 ? [] : selected.PreparationCommands is { } selectedPreparation
@@ -1609,8 +1698,10 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                     : GatePreparationPlanner.Plan(workspacePath, profile, commands);
             return await RunCommandsAsync(
                 workspacePath, prepCommands, commands, $"diagnostic-{role}",
-                PostStepMode.Fail, timeout, [], preparation, ct, ShardContext(request),
-                serverQuarantines: request.Quarantines, stageContext: StageContext(request, plan)).ConfigureAwait(false);
+                PostStepMode.Fail, timeout, [], preparation, ct,
+                confirmedChecks is null ? ShardContext(request) : null,
+                guardFirst: confirmedChecks is null, serverQuarantines: request.Quarantines,
+                stageContext: StageContext(request, plan), compareFailedTests: confirmedChecks is not null).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -1754,7 +1845,8 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         bool guardFirst = true,
         IReadOnlyList<ProjectTestQuarantine>? serverQuarantines = null,
         GateStageContext? stageContext = null,
-        bool accelerateFullSuite = false)
+        bool accelerateFullSuite = false,
+        bool compareFailedTests = false)
     {
         var sw = Stopwatch.StartNew();
         var budget = new GateContentionBudget(timeout) { Stages = stageContext, AllowExtension = !accelerateFullSuite };
@@ -1968,7 +2060,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             {
                 return await RunVerificationStepAsync(repositoryPath, command, mode, budget, sw,
                     projectPreparation, ct, sharding, shardSuites, quarantine, quarantineDay,
-                    stageContext, priorFindings).ConfigureAwait(false);
+                    stageContext, priorFindings, compareFailedTests).ConfigureAwait(false);
             }
             finally
             {
@@ -1977,9 +2069,11 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         }
 
         sw.Stop();
-        var passedReason = findings.Count == 0
-            ? $"verify gate passed ({planSource})"
-            : $"work-package gate passed with {findings.Count} separate non-blocking finding(s)";
+        var passedReason = compareFailedTests
+            ? "narrow baseline test comparison completed"
+            : findings.Count == 0
+                ? $"verify gate passed ({planSource})"
+                : $"work-package gate passed with {findings.Count} separate non-blocking finding(s)";
         return new BuildTestGateResult(
             findings.Count == 0 ? BuildTestGateVerdict.Ok : BuildTestGateVerdict.Warn,
             0, sw.ElapsedMilliseconds, output.Text,
@@ -2003,7 +2097,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         GateContentionBudget budget, Stopwatch sw, ProjectPreparationResult? projectPreparation,
         CancellationToken ct, GateShardContext? sharding, IReadOnlyList<ProjectTestSuite> shardSuites,
         TestQuarantineReadResult quarantine, DateOnly quarantineDay, GateStageContext? stageContext,
-        bool priorFindings)
+        bool priorFindings, bool compareFailedTests = false)
     {
         var output = new RingOutput(MaxOutputLines);
         var evidence = new List<BuildTestGateProcessEvidence>();
@@ -2076,6 +2170,31 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         }
         process = process with { CommandKind = command.Kind, CommandEcosystem = command.Ecosystem };
         evidence.Add(process);
+        // A diagnostic comparison observes the named tests once. Completed
+        // red tests are findings so other named test commands can still run.
+        if (compareFailedTests && command.Kind == VerifyCommandKind.Test)
+        {
+            var testOutput = process.StandardOutput + "\n" + process.StandardError;
+            if (CompletedNormally(process) && process.ExitCode == 0 && FailedNames(process).Count == 0
+                && !process.FailedTestsObserved
+                && GateShardRunChecks.Abort(process.TestReport, testOutput) is null
+                && (process.TestReport is { Counts.Failed: 0 }
+                    || testOutput.Contains("Passed!", StringComparison.OrdinalIgnoreCase)
+                    || testOutput.Contains("Test Run Successful", StringComparison.OrdinalIgnoreCase)
+                    || testOutput.Contains("No test matches", StringComparison.OrdinalIgnoreCase)))
+                return PassedStep();
+            if (CompletedRed(process) && FailedNames(process).Count > 0)
+            {
+                findings.Add(new BuildTestGateFinding("diagnostic-baseline-test-failure", command.TestScope,
+                    command.Command, "named baseline tests failed", process.ExitCode, LastEvidence(process)));
+                return PassedStep();
+            }
+            return WithFailure(new BuildTestGateResult(BuildTestGateVerdict.Fail, process.ExitCode,
+                sw.ElapsedMilliseconds, output.Text, FailureReason(Describe(command), process), ranBackend, ranFrontend)
+            {
+                Processes = evidence,
+            }, BuildTestGateFailureKind.Environment);
+        }
         // A sharded step is settled by its shards; its synthetic exit code can be 0 for a crashed shard.
         if (shardedKind is { } settled
                 ? settled != BuildTestGateFailureKind.None
