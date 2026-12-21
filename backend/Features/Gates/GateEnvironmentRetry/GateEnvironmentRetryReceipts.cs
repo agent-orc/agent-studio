@@ -26,7 +26,7 @@ public static class GateEnvironmentRetrySources
     public const string HandoffHold = "handoff-hold";
 
     /// <summary>Sources that replay without spending a rung of the bounded ladder.</summary>
-    public static bool SpendsNoRung(string? source) => source is Shutdown or HandoffHold;
+    public static bool SpendsNoRung(string? source) => source is Shutdown or HandoffHold or GateEnvironmentRetryReasons.HostRecovered;
 
     /// <summary>
     /// AGT-3792: the replay of a card the gate transport escalated, once the
