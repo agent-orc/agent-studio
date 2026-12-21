@@ -28,8 +28,10 @@ public sealed partial class TeamMemberEndpointsTests
         var skills = JsonSerializer.Deserialize<SkillLibraryEntry[]>(
             (await ReadOk(owner.GetAsync($"/api/workspaces/{workspace}/skills"))).GetRawText(), SkillJson)!;
 
-        Assert.Equal(["studio/angular", "studio/design", "studio/dotnet"], skills.Select(skill => skill.Id));
+        Assert.Equal(["studio/angular", "studio/design", "studio/dotnet", "studio/operator", "studio/task-api"], skills.Select(skill => skill.Id));
         Assert.All(skills, skill => Assert.Null(skill.Error));
+        Assert.All(skills.Where(skill => skill.Id is "studio/operator" or "studio/task-api"), skill =>
+            Assert.Equal("1.0.0", skill.Version));
         var dotnet = skills.Single(skill => skill.Id == "studio/dotnet");
         Assert.Equal(("studio-dotnet", "area-best-practice", "1.0.0", "quality-lead"),
             (dotnet.Package, dotnet.Kind, dotnet.Version, dotnet.OwnerRoleId));
