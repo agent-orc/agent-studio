@@ -3368,6 +3368,8 @@ export class TaskService {
       model?: string | null;
       thinkingLevel?: string | null;
       selectionSource?: 'explicit' | 'inherited';
+      /** CH-9: the structured answer to an earlier question this message carries. */
+      answer?: import('../features/orchestrator').ChatQuestionAnswer | null;
     },
   ) {
     return this.http.post<OrchestratorChatTurnAccepted>(

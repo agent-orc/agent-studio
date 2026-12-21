@@ -151,6 +151,15 @@ public sealed record OrchestratorChatHandoverDto(
 
 public sealed record OrchestratorChatDecisionDto(string Id, string Mode, string? LeadHandle, string? Question);
 
+/// <summary>A structured question a reply asked (CH-9), with 2 to 6 options.</summary>
+public sealed record OrchestratorChatQuestionDto(
+    string Id, string Question, IReadOnlyList<OrchestratorChatQuestionOptionDto> Options, bool AllowOther);
+
+public sealed record OrchestratorChatQuestionOptionDto(string Id, string Label, string? Detail, bool Recommended);
+
+/// <summary>The answer a user turn gave to a question (CH-9): an option id or free text.</summary>
+public sealed record OrchestratorChatQuestionAnswerDto(string QuestionId, string? OptionId, string? Text);
+
 public sealed record OrchestratorContextTurnDto(
     string TurnId,
     DateTime CreatedAt,
@@ -182,6 +191,10 @@ public sealed record OrchestratorContextTurnDto(
     public IReadOnlyList<OrchestratorChatDecisionDto>? Decisions { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public OrchestratorChatNotesReceiptDto? Noted { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public OrchestratorChatQuestionDto? Question { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public OrchestratorChatQuestionAnswerDto? Answer { get; init; }
 }
 
 public sealed record OrchestratorChatNotesReceiptDto(

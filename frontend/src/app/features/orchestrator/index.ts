@@ -20,6 +20,7 @@ export type {
   OrchestratorContextDigestSource,
   OrchestratorContextDigestSourceName,
   OrchestratorChatTurn,
+  ChatQuestionAnswer,
   ChatActionResponse,
   OrchestratorChatTurnAccepted,
   OrchestratorChatTurnEventPage,
