@@ -44,6 +44,8 @@ export interface LiveChatTurn {
   error: string | null;
   endedAt: string | null;
   stopRequested: boolean;
+  /** True once the turn reports a CLI session that takes steered messages (TM-12). */
+  canSteer?: boolean;
 }
 
 /** Finished turns kept per context so their collapsed step row stays visible. */
@@ -72,6 +74,10 @@ export class OrchestratorChatTurnStreamStore implements OnDestroy {
   private readonly _ended = new Subject<LiveChatTurn>();
   /** Emits once per turn when it reaches `completed`, `stopped` or `failed`. */
   readonly ended = this._ended.asObservable();
+
+  private readonly _followUpUpdated = new Subject<string>();
+  /** Emits the context key when a follow-up handed to its running turn changed state (TM-12). */
+  readonly followUpUpdated = this._followUpUpdated.asObservable();
 
   private readonly replaying = new Map<string, boolean>();
   private readonly detachEvents = this.hub.onOrchestratorChatTurnEvent<OrchestratorChatTurnStreamEvent>(
@@ -178,6 +184,7 @@ export class OrchestratorChatTurnStreamStore implements OnDestroy {
   private applyInOrder(turn: LiveChatTurn, event: OrchestratorChatTurnStreamEvent): void {
     const next = reduceTurnEvent(turn, event);
     this.update(turn.contextKey, turn.turnId, () => next);
+    if (event.type === 'follow-up.updated') this._followUpUpdated.next(turn.contextKey);
     if (next.status !== 'running') this.end(next);
   }
 
@@ -252,6 +259,8 @@ export function reduceTurnEvent(turn: LiveChatTurn, event: OrchestratorChatTurnS
           : step),
       };
     }
+    case 'turn.session':
+      return { ...base, canSteer: event.status === 'steer' };
     case 'text.delta':
       return { ...base, draft: turn.draft + (event.text ?? ''), textAt: turn.textAt ?? event.at };
     case 'text.completed':

@@ -310,6 +310,14 @@ export interface OrchestratorChatTurnAccepted {
 }
 
 /**
+ * Server delivery state of a follow-up (TM-12): `queued` waits for the next
+ * turn, `in-turn` was handed to the running turn's CLI session, and
+ * `not-delivered` could not reach it. A delivered message leaves the list
+ * and appears in the transcript.
+ */
+type OrchestratorChatFollowUpDelivery = 'queued' | 'in-turn' | 'not-delivered';
+
+/**
  * One message queued while a turn of its context runs (CH-6). `request` is
  * the send body as the composer posted it.
  */
@@ -317,6 +325,9 @@ export interface OrchestratorChatFollowUp {
   id: string;
   queuedAt: string;
   request: { text: string };
+  /** Absent in records written before steering; counts as `queued`. */
+  delivery?: OrchestratorChatFollowUpDelivery | null;
+  deliveryReason?: string | null;
 }
 
 /** Answer of `GET /api/runner/{contextKey}/orchestrator-chat/follow-ups`. */
@@ -325,6 +336,8 @@ export interface OrchestratorChatFollowUpList {
   items: OrchestratorChatFollowUp[];
   /** The context's running turn, so a reloaded browser can follow it. */
   runningTurnId?: string | null;
+  /** True while that turn runs in a CLI session that takes steered messages (TM-12). */
+  steer?: boolean;
 }
 
 /** Answer of `POST .../follow-ups`; `startedTurnId` is set when no turn ran and the queue went out at once. */
@@ -349,7 +362,11 @@ export interface OrchestratorChatSendNowAccepted {
  */
 export interface OrchestratorChatTurnStreamEvent {
   type: 'step.started' | 'step.completed' | 'text.delta' | 'text.completed'
-    | 'turn.finished' | 'turn.stopped' | 'turn.failed';
+    | 'turn.finished' | 'turn.stopped' | 'turn.failed'
+    /** The turn runs in a CLI session; `status` is `steer` or `queue` (TM-12). */
+    | 'turn.session'
+    /** A follow-up handed to the turn changed state; `stepId` is its id, `status` the state. */
+    | 'follow-up.updated';
   contextKey: string;
   turnId: string;
   seq: number;

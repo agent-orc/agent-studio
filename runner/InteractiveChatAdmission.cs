@@ -17,7 +17,8 @@ internal sealed class InteractiveChatAdmission
     private readonly Func<RemoteChatWorkItem, CancellationToken, ChatExecution> _execute;
     private readonly ConcurrentDictionary<string, ActiveChat> _active = new();
 
-    public InteractiveChatAdmission(RunnerOptions options, TaskServerClient client, Action<string> log)
+    public InteractiveChatAdmission(RunnerOptions options, TaskServerClient client, Action<string> log,
+        RunnerChatSessions? sessions = null)
     {
         _log = log;
         _claim = ct => client.ClaimProjectChatWorkAsync(
@@ -25,7 +26,7 @@ internal sealed class InteractiveChatAdmission
                 options.RunnerId, options.RunnerName, options.Hostname), ct);
         _execute = (work, ct) =>
         {
-            var runner = new RemoteProjectChatRunner(options, client, log);
+            var runner = new RemoteProjectChatRunner(options, client, log, sessions);
             return new ChatExecution(runner.RunAsync(work, ct), () => runner.IsCpuHeavy);
         };
     }

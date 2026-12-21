@@ -45,7 +45,7 @@ public sealed class RemoteChatWorkBroker
         string? configuredCliType = null,
         string? configuredModel = null,
         string? quotaFallbackReason = null, ModelInvocationContext? invocation = null,
-        OrchestratorChatTurnStream? stream = null)
+        OrchestratorChatTurnStream? stream = null, RemoteChatSessionTurn? session = null)
     {
         var pending = PendingRemoteChatWork.Create(
             RemoteChatWorkKinds.Turn,
@@ -58,6 +58,7 @@ public sealed class RemoteChatWorkBroker
             configuredModel,
             quotaFallbackReason, invocation);
         pending.Stream = stream;
+        pending.Session = session;
         lock (_gate)
         {
             _work.Add(pending);
@@ -93,10 +94,10 @@ public sealed class RemoteChatWorkBroker
             {
                 // A request cancelled before pickup must not become surprise
                 // work on the host later. Once claimed, completion fencing owns
-                // cleanup and the host is allowed to finish the already-started
-                // CLI process.
+                // cleanup; the next renew asks the host to interrupt the turn.
                 if (pending.State == PendingRemoteChatWorkState.Pending)
                     _work.Remove(pending);
+                pending.StopRequested = true;
                 pending.Stream = null;
             }
             throw;
@@ -270,21 +271,67 @@ public sealed class RemoteChatWorkBroker
                         ? _modelCalls?.Grant(request.RunnerId, request.Hostname, item.CliType, item.Model,
                             item.ThinkingLevel, item.Invocation ?? new("project-chat", null, item.Route.ProjectId,
                                 null, item.Id), prompt, assembledOnly: true)
-                        : null));
+                        : null,
+                    item.Session));
         }
     }
 
-    public bool Renew(RemoteChatWorkRenewRequest request)
+    /// <summary>
+    /// Extend a claim. For a session turn the Runner reports its steer capability
+    /// and follow-up deliveries, and the answer carries a requested stop and the
+    /// messages to steer into the turn. Null when the claim is stale.
+    /// </summary>
+    public RemoteChatWorkRenewResponse? Renew(RemoteChatWorkRenewRequest request)
     {
+        OrchestratorChatTurnStream? stream;
+        RemoteChatWorkRenewResponse response;
         lock (_gate)
         {
             var item = FindClaimLocked(request.WorkId, request.ClaimToken, request.RunnerId);
-            if (item == null) return false;
+            if (item == null) return null;
             item.ClaimExpiresAt = DateTime.UtcNow + ClaimTtl;
             item.Heavy = request.Heavy;
             item.CpuPercent = request.CpuPercent;
-            return true;
+            stream = item.Stream;
+            if (request.Session is { } session && stream is not null && item.Control is null)
+            {
+                item.Control = new RemoteTurnControl(this, item, session.Steer);
+                stream.AttachControl(item.Control);
+            }
+            var steers = item.Steers.ToArray();
+            item.Steers.Clear();
+            response = new RemoteChatWorkRenewResponse(true, item.StopRequested, steers.Length == 0 ? null : steers);
         }
+        Report(stream, request.Session?.Deliveries);
+        return response;
+    }
+
+    /// <summary>Queue a steered message for the Runner's next renew. Null when the turn no longer takes input.</summary>
+    private ChatFollowUpReport? QueueSteer(PendingRemoteChatWork item, string id, string text)
+    {
+        lock (_gate)
+        {
+            if (item.State != PendingRemoteChatWorkState.Claimed || item.StopRequested || item.Stream is null)
+                return null;
+            item.Steers.Add(new RemoteChatFollowUpSignal(id, text));
+            return new ChatFollowUpReport(id, ChatFollowUpDeliveryStates.InTurn, "sent-to-runner");
+        }
+    }
+
+    private static void Report(OrchestratorChatTurnStream? stream, IEnumerable<ChatFollowUpReport>? reports)
+    {
+        if (stream is null || reports is null) return;
+        foreach (var report in reports)
+            stream.ReportFollowUp(report);
+    }
+
+    private sealed class RemoteTurnControl(RemoteChatWorkBroker owner, PendingRemoteChatWork item, bool steer)
+        : IChatTurnControl
+    {
+        public bool CanSteer => steer;
+
+        public Task<ChatFollowUpReport?> SteerAsync(string id, string text, CancellationToken ct)
+            => Task.FromResult(steer ? owner.QueueSteer(item, id, text) : null);
     }
 
     internal static bool ValidProgress(RemoteChatWorkProgressRequest request)
@@ -312,7 +359,7 @@ public sealed class RemoteChatWorkBroker
             // live output as history rather than joining two answers in one draft.
             if (!item.ProgressFromExpiredClaim)
                 foreach (var progress in request.Events)
-                    item.Stream?.ObserveRemoteProgress(progress);
+                    item.Stream?.ObserveProgress(progress);
             item.LastProgressBatch = request.Batch;
             return true;
         }
@@ -321,11 +368,14 @@ public sealed class RemoteChatWorkBroker
     public bool Complete(RemoteChatWorkCompletionRequest request)
     {
         PendingRemoteChatWork? item;
+        RemoteChatFollowUpSignal[] unsent;
         lock (_gate)
         {
             item = FindClaimLocked(request.WorkId, request.ClaimToken, request.RunnerId);
             if (item == null) return false;
             item.State = PendingRemoteChatWorkState.Completed;
+            unsent = item.Steers.ToArray();
+            item.Steers.Clear();
             if (item.Kind == RemoteChatWorkKinds.Turn && request.TokenUsage is { } usage)
             {
                 var key = (item.ClaimedHost ?? item.Route.RunnerId, item.Route.ProjectName);
@@ -348,6 +398,11 @@ public sealed class RemoteChatWorkBroker
             _work.Remove(item);
         }
 
+        // Deliveries land before the answer, so the transcript keeps their order.
+        // Messages the Runner never picked up wait for the next turn.
+        Report(item.Stream, request.Session?.Deliveries);
+        Report(item.Stream, unsent.Select(signal => new ChatFollowUpReport(signal.Id,
+            ChatFollowUpDeliveryStates.Queued, "The turn ended before the Runner took the message.")));
         var result = new RemoteChatWorkResult(
             request.Success,
             request.ReplyText ?? "",
@@ -447,6 +502,10 @@ public sealed class RemoteChatWorkBroker
         public DateTime? ClaimExpiresAt { get; set; }
         public DateTime? ClaimedAt { get; set; }
         public OrchestratorChatTurnStream? Stream { get; set; }
+        public RemoteChatSessionTurn? Session { get; set; }
+        public IChatTurnControl? Control { get; set; }
+        public List<RemoteChatFollowUpSignal> Steers { get; } = [];
+        public bool StopRequested { get; set; }
         public long LastProgressBatch { get; set; }
         public bool ProgressFromExpiredClaim { get; set; }
         public bool Heavy { get; set; }

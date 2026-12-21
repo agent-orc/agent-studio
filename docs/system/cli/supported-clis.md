@@ -308,7 +308,7 @@ The old Studio-local `WindowsHandleScrubSpawner` no longer exists. CAR owns npm-
 
 | Aspect | Status |
 |--------|--------|
-| Execution engine | CodingAgentRunner 0.8.0, using the `agy` descriptor only |
+| Execution engine | CodingAgentRunner 0.9.0: the `agy` print-mode descriptor for card runs and one-shot calls; workstation chat sessions (AGT-5167) use the `antigravity` descriptor over `agy acp` |
 | Process lifecycle | `agy -p= --input-format stream-json --output-format stream-json`. CAR writes the prompt as a user event on stdin and adds the permission flags for the run mode. |
 | Session model | Studio captures the conversation UUID from CAR's `SessionStarted` event. CAR resumes with `--conversation <uuid>`. |
 | Model selection | agy default or an explicit agy model ID. Studio model discovery is pending. |
@@ -320,7 +320,7 @@ The old Studio-local `WindowsHandleScrubSpawner` no longer exists. CAR owns npm-
 
 Put `agy` on PATH or set `AntigravityCli:Path` to its executable. The default executable name is `agy`. `agentapi` is no longer supported since CodingAgentRunner 0.8.0. Replace any configured path to the old executable. Studio ignores the retired `GeminiCli:Path` setting and logs one warning at startup when it is configured.
 
-The stored CLI type remains `gemini`. Existing UUIDs remain valid resume inputs. The normal session-loss recovery applies if agy cannot open an old conversation. Replace any stored model tier such as `flash`, `pro`, or `flash_lite` with an agy model ID, or clear the setting to use the agy default.
+The stored CLI type remains `gemini`. CodingAgentRunner 0.9.0 removed its `gemini` id, so Studio keeps the id and the 0.8.0 selection and normalization rules in [`StudioCliTypes`](../../../backend/Features/Cli/StudioCliTypes.cs) behind the project-wide `CliTypes` alias. Existing UUIDs remain valid resume inputs. The normal session-loss recovery applies if agy cannot open an old conversation. Replace any stored model tier such as `flash`, `pro`, or `flash_lite` with an agy model ID, or clear the setting to use the agy default.
 
 [`CarCliTypeFor`](../../../backend/Features/Cli/Execution/BackendCarExecution.cs) selects the descriptor for local card runs. [`AntigravityCarLaunchTests`](../../../backend.Tests/AntigravityCarLaunchTests.cs) covers new and resumed argv, stdin transport, session capture, and availability reporting. Remote execution host support is tracked by AGT-5064.
 

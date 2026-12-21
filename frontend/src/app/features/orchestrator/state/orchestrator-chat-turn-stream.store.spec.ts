@@ -182,6 +182,13 @@ describe('reduceTurnEvent', () => {
     expect(done).toEqual(expect.objectContaining({ draft: '', messages: ['Five'], textAt: '2026-12-14T08:00:01Z' }));
   });
 
+  it('records whether the turn runs in a CLI session that steers (TM-12)', () => {
+    expect(reduceTurnEvent(turn, event(1, 'turn.session', { status: 'steer' })).canSteer).toBe(true);
+    expect(reduceTurnEvent(turn, event(1, 'turn.session', { status: 'queue' })).canSteer).toBe(false);
+    const update = reduceTurnEvent(turn, event(1, 'follow-up.updated', { stepId: 'fu-1', status: 'delivered' }));
+    expect(update).toEqual({ ...turn, lastSeq: 1 });
+  });
+
   it('settles running steps as failed when the turn failed', () => {
     const running = reduceTurnEvent(turn, event(1, 'step.started', { stepId: 'item_1' }));
     const failed = reduceTurnEvent(running, event(2, 'turn.failed', { status: 'failed', error: 'CLI error' }));

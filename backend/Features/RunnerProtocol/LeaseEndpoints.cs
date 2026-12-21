@@ -606,8 +606,8 @@ public static partial class LeaseEndpoints
             {
                 if (!RunnerMatches(context, req.RunnerId))
                     return Results.Unauthorized();
-                return broker.Renew(req)
-                    ? Results.Ok(new { renewed = true })
+                return broker.Renew(req) is { } renewed
+                    ? Results.Ok(renewed)
                     : Results.Conflict(new { renewed = false, error = "stale project-chat claim" });
             }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
 

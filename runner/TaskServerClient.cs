@@ -1704,19 +1704,23 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             $"/api/v1/runners/{Uri.EscapeDataString(_deviceLoginRunnerId)}/device-login/{Uri.EscapeDataString(handle)}/completion",
             completion, ct);
 
-    public async Task<bool> RenewProjectChatWorkAsync(
+    /// <summary>
+    /// Renew a chat claim. The answer can ask to stop the turn and carry messages
+    /// to steer into it; an older backend answers only <c>renewed</c>. Null when
+    /// the claim is stale.
+    /// </summary>
+    public async Task<RemoteChatWorkRenewResponse?> RenewProjectChatWorkAsync(
         RemoteChatWorkRenewRequest request,
         CancellationToken ct)
     {
         try
         {
-            _ = await PostJsonAsync<RemoteChatWorkRenewRequest, object>(
-                "/api/runner/project-chat/renew", request, ct);
-            return true;
+            return await PostJsonAsync<RemoteChatWorkRenewRequest, RemoteChatWorkRenewResponse>(
+                "/api/runner/project-chat/renew", request, ct) ?? new RemoteChatWorkRenewResponse(true);
         }
         catch (TaskServerException ex) when (ex.StatusCode == (int)HttpStatusCode.Conflict)
         {
-            return false;
+            return null;
         }
     }
 

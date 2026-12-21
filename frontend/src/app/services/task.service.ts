@@ -3474,6 +3474,16 @@ export class TaskService {
       `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/follow-ups`, body);
   }
 
+  /**
+   * Enter while a turn runs (TM-12): the running turn's CLI session takes the
+   * message when it can steer; otherwise it joins the queue like
+   * {@link queueOrchestratorChatFollowUp}. The item carries the delivery state.
+   */
+  steerOrchestratorChatFollowUp(contextKey: string, body: Parameters<TaskService['sendOrchestratorChatByContext']>[1]) {
+    return this.http.post<OrchestratorChatFollowUpQueued>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/follow-ups/steer`, body);
+  }
+
   editOrchestratorChatFollowUp(contextKey: string, id: string, text: string) {
     return this.http.put<unknown>(
       `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/follow-ups/${encodeURIComponent(id)}`,
@@ -3488,6 +3498,8 @@ export class TaskService {
   /**
    * Send now (CH-6): stop the running turn and start one turn with its
    * partial answer, finished steps, the other queued messages and this one.
+   * When the running turn's CLI session steers (TM-12), the message goes into
+   * that turn without a stop and `turnId` names the running turn.
    */
   sendOrchestratorChatFollowUpNow(contextKey: string, id: string) {
     return this.http.post<OrchestratorChatSendNowAccepted>(

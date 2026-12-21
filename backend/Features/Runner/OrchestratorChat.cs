@@ -527,7 +527,7 @@ public class OrchestratorChatService
     private readonly ITokenPricing _pricing;
     private readonly OrchestratorChat _chat;
     private readonly OrchestratorRunner _runner;
-    private readonly CodexAppServerChatRuntime? _chatSessions;
+    private readonly ChatSessionRuntime? _chatSessions;
     private readonly GlobalOrchestratorBootstrap _bootstrap;
     private readonly TaskScannerService _scanner;
     private readonly ILogger<OrchestratorChatService> _logger;
@@ -596,7 +596,7 @@ public class OrchestratorChatService
         ChatActionService? actions = null,
         ChatRecipientResolver? recipients = null,
         ChatMemberGrounds? memberGrounds = null,
-        CodexAppServerChatRuntime? chatSessions = null,
+        ChatSessionRuntime? chatSessions = null,
         ChatMemberProposals? memberProposals = null)
     {
         _pricing = pricing;
@@ -723,6 +723,20 @@ public class OrchestratorChatService
         // also validates repository paths before the user turn is persisted.
         _ = OrchestratorContextEnvelopePolicy.Snapshot(projectName, context, req, capturedAt);
     }
+
+    /// <summary>
+    /// Store a follow-up the running turn's CLI read (TM-12) as a user turn, so
+    /// the transcript and the next turn's continuity show what the answer covers.
+    /// </summary>
+    internal Task AppendDeliveredFollowUpAsync(string projectName, string watchPath, OrchestratorContextKey? context,
+        SendOrchestratorChatRequest req, CancellationToken ct)
+        => AppendTurnAsync(projectName, watchPath, context, new OrchestratorChatTurn
+        {
+            Role = OrchestratorChatRoles.User,
+            Text = req.Text,
+            Attachments = req.Attachments,
+            Answer = ChatQuestionParser.NormalizeAnswer(req.Answer).Answer,
+        }, ct);
 
     internal async Task<ChatRecipientResponse> PreviewRecipientAsync(
         string projectName, string watchPath, OrchestratorContextKey context, string text, CancellationToken ct)
@@ -897,7 +911,9 @@ public class OrchestratorChatService
                                 requestedCli,
                                 requestedModel,
                                 quotaPlan?.IsFallback == true ? quotaPlan.Reason : null,
-                                invocation with { SelectionId = quotaPlan?.SelectionEventId }, timing).ConfigureAwait(false);
+                                invocation with { SelectionId = quotaPlan?.SelectionEventId }, timing,
+                                RemoteSessionTurn(stream, contextReceipt.ContextKey, promptComposition, req.Text.TrimEnd()))
+                                .ConfigureAwait(false);
                             remoteResult = remote;
                             timing.RecordOutputTimes(remote.FirstEventAt, remote.FirstTextAt, authoritative: true);
                             result = new OrchestratorDecisionResult(
@@ -1225,6 +1241,23 @@ public class OrchestratorChatService
         _ => cli,
     };
 
+    /// <summary>
+    /// The session form of a streamed remote turn (E1): the Runner keeps one CLI
+    /// session per conversation, that is per context and team member. Synchronous
+    /// sends and an installation with the session runtime off stay one-shot.
+    /// </summary>
+    private RemoteChatSessionTurn? RemoteSessionTurn(OrchestratorChatTurnStream? stream, string contextKey,
+        OrchestratorChatPromptComposition composition, string userText)
+    {
+        if (stream is null || !ChatSessionPolicy.Enabled(_config["Orchestrator:ChatSessionRuntime"])) return null;
+        var member = composition.Member;
+        return new RemoteChatSessionTurn(
+            member is null ? contextKey : $"{contextKey}#{member.InstanceId}",
+            ChatSessionPrompts.ContextHash(composition.Grounds, member?.Instructions),
+            ChatSessionPrompts.Refresh(composition.Grounds, member?.Instructions, userText),
+            userText);
+    }
+
     internal const string RemoteAgyUnsupportedMessage =
         "The project's Runner cannot run agy chat turns yet. Choose a Claude or Codex model for this chat.";
 
@@ -1235,7 +1268,7 @@ public class OrchestratorChatService
         string workingDirectory, string projectName, string watchPath,
         CancellationToken ct, Action<QuotaAdmissionPlan>? recordDecision = null,
         Action<string, string, string?>? recordSelectedModel = null,
-        ChatRuntimeTurn? chatTurn = null, CodexAppServerChatRuntime? sessions = null, ChatSessionSender? sender = null)
+        ChatRuntimeTurn? chatTurn = null, ChatSessionRuntime? sessions = null, ChatSessionSender? sender = null)
     {
         var plan = selection?.Select(ModelSelectionCall.FromAdmission(
             new QuotaAdmissionRequest(requestedCli, requestedModel, thinkingLevel,

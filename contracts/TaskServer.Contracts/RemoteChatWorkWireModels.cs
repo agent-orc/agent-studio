@@ -43,14 +43,90 @@ public sealed record RemoteChatWorkItem(
     string? CliType = null,
     string? ConfiguredCliType = null,
     string? ConfiguredModel = null,
-    string? QuotaFallbackReason = null, string? UsageGrant = null);
+    string? QuotaFallbackReason = null, string? UsageGrant = null,
+    RemoteChatSessionTurn? Session = null);
 
+/// <summary>
+/// Session form of a remote chat turn (E1). The Runner keeps one CLI session per
+/// <see cref="ConversationKey"/>. A new session gets the item's full prompt; a later
+/// turn gets <see cref="UserText"/> while <see cref="ContextHash"/> is unchanged and
+/// <see cref="RefreshPrompt"/> otherwise. A Runner without sessions ignores this.
+/// </summary>
+public sealed record RemoteChatSessionTurn(
+    string ConversationKey,
+    string ContextHash,
+    string RefreshPrompt,
+    string UserText);
+
+/// <summary>
+/// Keeps a claim alive. During a session turn the Runner renews every 250 ms and
+/// reports the session's steer capability and follow-up deliveries in <see cref="Session"/>.
+/// </summary>
 public sealed record RemoteChatWorkRenewRequest(
     string WorkId,
     string ClaimToken,
     string RunnerId,
     bool Heavy = false,
-    double? CpuPercent = null);
+    double? CpuPercent = null,
+    RemoteChatSessionState? Session = null);
+
+/// <summary>The running turn's session: whether it steers, and delivery reports since the last renew.</summary>
+public sealed record RemoteChatSessionState(
+    bool Steer,
+    IReadOnlyList<ChatFollowUpReport>? Deliveries = null);
+
+/// <summary>One follow-up's delivery state, one of <see cref="ChatFollowUpDeliveryStates"/>.</summary>
+public sealed record ChatFollowUpReport(string Id, string State, string? Reason = null);
+
+/// <summary>
+/// Answer of the renew route: <see cref="Stop"/> asks the Runner to interrupt the
+/// turn, <see cref="FollowUps"/> are messages to steer into it.
+/// </summary>
+public sealed record RemoteChatWorkRenewResponse(
+    bool Renewed,
+    bool Stop = false,
+    IReadOnlyList<RemoteChatFollowUpSignal>? FollowUps = null);
+
+/// <summary>A message the person sent with Enter while the remote turn runs.</summary>
+public sealed record RemoteChatFollowUpSignal(string Id, string Text);
+
+/// <summary>Delivery states of a chat follow-up (CH-6 and TM-12), as the composer shows them.</summary>
+public static class ChatFollowUpDeliveryStates
+{
+    /// <summary>Waits in Studio's queue and goes out as the next turn.</summary>
+    public const string Queued = "queued";
+    /// <summary>Handed to the running turn's CLI session; the running turn answers it.</summary>
+    public const string InTurn = "in-turn";
+    /// <summary>The CLI read it. The message moves into the transcript.</summary>
+    public const string Delivered = "delivered";
+    /// <summary>The session ended before the CLI read it; the text is kept for Send again.</summary>
+    public const string NotDelivered = "not-delivered";
+}
+
+/// <summary>
+/// Prompt forms of a chat turn in an open CLI session (E1), shared by the
+/// workstation runtime and the Runner. The first turn of a session sends the
+/// complete prompt, which carries the transcript continuity. Later turns send
+/// the new message, with member instructions and context evidence again when
+/// either changed.
+/// </summary>
+public static class ChatSessionPrompts
+{
+    public static string ContextHash(string grounds, string? memberInstructions)
+        => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes((memberInstructions ?? "") + "\u0000" + grounds)));
+
+    public static string Refresh(string grounds, string? memberInstructions, string userText)
+    {
+        var member = memberInstructions is null ? "" : $"=== CURRENT MEMBER INSTRUCTIONS ===\n{memberInstructions}\n\n";
+        return member + $"=== CURRENT CONTEXT EVIDENCE (supersedes earlier evidence) ===\n{grounds}\n"
+               + $"=== USER MESSAGE ===\n{userText}";
+    }
+
+    public static string Select(bool fresh, string? sessionHash, string contextHash,
+        string fullPrompt, string refreshPrompt, string userText)
+        => fresh ? fullPrompt : sessionHash == contextHash ? userText : refreshPrompt;
+}
 
 /// <summary>Best-effort live output for a single fenced claim. Completion carries the full answer.</summary>
 public sealed record RemoteChatWorkProgressRequest(
@@ -85,7 +161,8 @@ public sealed record RemoteChatWorkCompletionRequest(
     string? QuotaFallbackReason = null,
     string? ProviderThreadId = null,
     DateTime? FirstEventAt = null,
-    DateTime? FirstTextAt = null);
+    DateTime? FirstTextAt = null,
+    RemoteChatSessionState? Session = null);
 
 public sealed record ChatExecutionContext(
     string ExecutionKind,

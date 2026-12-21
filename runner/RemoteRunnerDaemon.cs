@@ -494,7 +494,9 @@ public sealed class RemoteRunnerDaemon
                 active.Count,
                 loadGateThresholdSource), decision.Throttle ? memory with { Reason = null } : memory);
         }
-        var interactiveChat = new InteractiveChatAdmission(_options, _client, _log);
+        // Chat sessions close with the daemon, after the chat drain below.
+        await using var chatSessions = new RunnerChatSessions(_options, _log);
+        var interactiveChat = new InteractiveChatAdmission(_options, _client, _log, chatSessions);
         var roleBudgetProbe = new ReviewPlaneBudgetProbe();
         var diskAdmission = new RunnerDiskAdmission(_options);
         var nextCapabilityAdvertisement = DateTime.MinValue;

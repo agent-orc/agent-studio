@@ -37,6 +37,7 @@
   <ItemGroup>
     <None Include="Fixtures\cli\claude\outcome-classifier\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\cli\codex\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Fixtures\cli\sessions\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\quota\claude\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\quota\codex\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\pipeline-health\**\*" CopyToOutputDirectory="PreserveNewest" />
@@ -81,10 +82,10 @@
   <!-- Block 6: same library-type aliases as the app, so tests resolve the adopted
        types to the CodingAgentRunner package too. -->
   <ItemGroup>
-    <Using Include="CodingAgentRunner.Model.CliTypes" Alias="CliTypes" />
+    <Using Include="AgentStudio.Cli.StudioCliTypes" Alias="CliTypes" />
     <Using Include="CodingAgentRunner.Model.CliPermissionModes" Alias="CliPermissionModes" />
-    <Using Include="CodingAgentRunner.Model.CliPermissionFlags" Alias="CliPermissionFlags" />
-    <Using Include="CodingAgentRunner.Model.CliContextModes" Alias="CliContextModes" />
+    <Using Include="AgentStudio.Cli.StudioCliPermissionFlags" Alias="CliPermissionFlags" />
+    <Using Include="AgentStudio.Cli.StudioCliContextModes" Alias="CliContextModes" />
     <Using Include="CodingAgentRunner.Model.CliThinkingLevels" Alias="CliThinkingLevels" />
     <Using Include="CodingAgentRunner.Model.CliOutputLine" Alias="CliOutputLine" />
     <Using Include="CodingAgentRunner.Model.CliModelInfo" Alias="CliModelInfo" />
@@ -98,7 +99,6 @@
     <Using Include="CodingAgentRunner.Events.PlanItemStatus" Alias="PlanItemStatus" />
     <Using Include="CodingAgentRunner.Adapters.ClaudeEventAdapter" Alias="ClaudeEventAdapter" />
     <Using Include="CodingAgentRunner.Adapters.CodexEventAdapter" Alias="CodexEventAdapter" />
-    <Using Include="CodingAgentRunner.Adapters.GeminiEventAdapter" Alias="GeminiEventAdapter" />
   </ItemGroup>
 
   <ItemGroup>

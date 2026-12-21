@@ -5,7 +5,9 @@ import {
   editFollowUp,
   removeFollowUp,
   setFollowUpDelivery,
+  type ChatFollowUpCapabilities,
   type ChatFollowUpEdit,
+  type ChatFollowUpSteer,
   type ChatQueuedFollowUp,
 } from 'coding-agent-chat/core';
 import { TaskService } from '../../../services/task.service';
@@ -34,6 +36,10 @@ export class OrchestratorChatFollowUpStore implements OnDestroy {
   private readonly _items = signal<ReadonlyMap<string, readonly ChatQueuedFollowUp[]>>(new Map());
   /** Bodies of messages the queue route has not accepted, by local id. */
   private readonly unsent = new Map<string, FollowUpSendBody>();
+  /** Bodies of listed server messages, so Send again can post an undelivered one once more. */
+  private readonly listed = new Map<string, FollowUpSendBody>();
+  /** Contexts whose running turn takes steered messages, as the list route last said (TM-12). */
+  private readonly _steerable = signal<ReadonlySet<string>>(new Set());
 
   /** Followed turns whose question the transcript has not shown yet. */
   private readonly unread = new Set<string>();
@@ -56,9 +62,12 @@ export class OrchestratorChatFollowUpStore implements OnDestroy {
 
   // A turn end is when the backend sends the queue: read which turn it started.
   private readonly ended = this.turnStream.ended.subscribe(turn => this.load(turn.contextKey));
+  // A steered message was read, queued again or not delivered: show its new state.
+  private readonly deliveries = this.turnStream.followUpUpdated.subscribe(contextKey => this.load(contextKey));
 
   ngOnDestroy(): void {
     this.ended.unsubscribe();
+    this.deliveries.unsubscribe();
     this.watchUnread.destroy();
   }
 
@@ -66,12 +75,36 @@ export class OrchestratorChatFollowUpStore implements OnDestroy {
     return contextKey ? (this._items().get(contextKey) ?? []) : [];
   }
 
+  /** True when the context's running turn takes a message into the turn (Enter steers). */
+  canSteer(contextKey: string | null): boolean {
+    return !!contextKey && (this._steerable().has(contextKey) || this.turnStream.running(contextKey)?.canSteer === true);
+  }
+
+  /** TM-12: Enter steers the running turn when its CLI session can; Tab always queues; Stop interrupts. */
+  capabilities(contextKey: string | null, sending: boolean): ChatFollowUpCapabilities {
+    return {
+      steer: this.canSteer(contextKey),
+      queue: true,
+      interrupt: sending && this.turnStream.running(contextKey) !== null,
+    };
+  }
+
   /** Read the stored queue and follow the context's running turn, if any. */
   load(contextKey: string): void {
     this.tasks.listOrchestratorChatFollowUps(contextKey).subscribe({
       next: list => {
         const local = this.itemsFor(contextKey).filter(item => this.unsent.has(item.id));
+        for (const item of list.items) this.listed.set(item.id, item.request as FollowUpSendBody);
         this.set(contextKey, [...list.items.map(toQueued), ...local]);
+        const steerable = !!list.steer && !!list.runningTurnId;
+        if (steerable !== this._steerable().has(contextKey)) {
+          this._steerable.update(current => {
+            const next = new Set(current);
+            if (steerable) next.add(contextKey);
+            else next.delete(contextKey);
+            return next;
+          });
+        }
         if (list.runningTurnId) this.follow(contextKey, list.runningTurnId);
       },
       // Keep what is shown; the next turn end or panel poll reads again.
@@ -87,9 +120,38 @@ export class OrchestratorChatFollowUpStore implements OnDestroy {
     this.post(contextKey, item.id);
   }
 
-  /** `followUpRetry`: post a message the queue route refused once more. */
+  /**
+   * `followUpSteer` (Enter while a turn runs, TM-12): the running turn's CLI
+   * session takes the message into the turn. When it cannot, the backend
+   * queues the message instead, and the item says so.
+   */
+  steer(contextKey: string, item: ChatFollowUpSteer, body: FollowUpSendBody): void {
+    this.unsent.set(item.id, body);
+    const waiting: ChatQueuedFollowUp = { id: item.id, text: body.text, delivery: 'waiting' };
+    this.set(contextKey, [...this.itemsFor(contextKey).filter(current => current.id !== item.id), waiting]);
+    this.post(contextKey, item.id, true);
+  }
+
+  /**
+   * `followUpRetry`: post a message the queue route refused once more, or one
+   * the running turn's session could not deliver.
+   */
   retry(contextKey: string | null, id: string): void {
-    if (!contextKey || !this.unsent.has(id)) return;
+    if (!contextKey) return;
+    const undelivered = this.listed.get(id);
+    if (!this.unsent.has(id) && undelivered) {
+      this.unsent.set(id, undelivered);
+      this.set(contextKey, setFollowUpDelivery(this.itemsFor(contextKey), id, 'waiting'));
+      this.tasks.removeOrchestratorChatFollowUp(contextKey, id).subscribe({
+        next: () => this.post(contextKey, id),
+        error: () => {
+          this.unsent.delete(id);
+          this.load(contextKey);
+        },
+      });
+      return;
+    }
+    if (!this.unsent.has(id)) return;
     this.set(contextKey, setFollowUpDelivery(this.itemsFor(contextKey), id, 'waiting'));
     this.post(contextKey, id);
   }
@@ -133,15 +195,20 @@ export class OrchestratorChatFollowUpStore implements OnDestroy {
       next: accepted => {
         this.set(contextKey, this.itemsFor(contextKey).filter(item => this.unsent.has(item.id)));
         this.follow(contextKey, accepted.turnId);
+        // A steering session took the message into the running turn: show its state.
+        if (accepted.stoppedTurnId === null && accepted.status === 'running') this.load(contextKey);
       },
       error: () => this.load(contextKey),
     });
   }
 
-  private post(contextKey: string, id: string): void {
+  private post(contextKey: string, id: string, steer = false): void {
     const body = this.unsent.get(id);
     if (!body) return;
-    this.tasks.queueOrchestratorChatFollowUp(contextKey, body).subscribe({
+    const request = steer
+      ? this.tasks.steerOrchestratorChatFollowUp(contextKey, body)
+      : this.tasks.queueOrchestratorChatFollowUp(contextKey, body);
+    request.subscribe({
       next: queued => {
         this.unsent.delete(id);
         if (queued.startedTurnId) {
@@ -150,6 +217,7 @@ export class OrchestratorChatFollowUpStore implements OnDestroy {
           this.follow(contextKey, queued.startedTurnId);
           return;
         }
+        this.listed.set(queued.item.id, body);
         this.set(contextKey, this.itemsFor(contextKey).map(item => item.id === id ? toQueued(queued.item) : item));
       },
       error: (error: unknown) => {
@@ -178,7 +246,10 @@ export class OrchestratorChatFollowUpStore implements OnDestroy {
 }
 
 function toQueued(item: OrchestratorChatFollowUp): ChatQueuedFollowUp {
-  return { id: item.id, text: item.request.text, queuedAt: item.queuedAt, delivery: 'queued' };
+  return {
+    id: item.id, text: item.request.text, queuedAt: item.queuedAt, delivery: item.delivery ?? 'queued',
+    ...(item.deliveryReason ? { reason: item.deliveryReason } : {}),
+  };
 }
 
 function refusalReason(error: unknown): string {

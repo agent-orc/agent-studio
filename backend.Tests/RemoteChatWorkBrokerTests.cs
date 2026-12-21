@@ -40,6 +40,69 @@ public sealed class RemoteChatWorkBrokerTests
     }
 
     [Fact]
+    public async Task Session_turn_steers_and_reports_deliveries_through_the_renew()
+    {
+        var broker = new RemoteChatWorkBroker(TokenTestServices.Pricing(), NullLogger<RemoteChatWorkBroker>.Instance);
+        var stream = new OrchestratorChatTurnStream("project:sample", "turn-1", Route.ProjectName);
+        var reports = new List<ChatFollowUpReport>();
+        stream.FollowUpReported = reports.Add;
+        var session = new RemoteChatSessionTurn("project:sample", "hash", "refresh", "hello");
+        var pending = broker.EnqueueTurnAsync(Route, "hello", "claude-opus-5", null, CancellationToken.None,
+            stream: stream, session: session);
+        var work = broker.TryClaim(new(Route.RunnerId, Route.RunnerId, "host")).Work!;
+        Assert.Equal(session, work.Session);
+        var renew = new RemoteChatWorkRenewRequest(work.WorkId, work.ClaimToken, Route.RunnerId);
+
+        // Before the Runner reports its session, the turn takes no steered message.
+        Assert.Null(stream.Control);
+        Assert.Equal(new RemoteChatWorkRenewResponse(true), broker.Renew(renew));
+        Assert.Null(stream.Control);
+        broker.Renew(renew with { Session = new RemoteChatSessionState(Steer: true) });
+        var control = Assert.IsAssignableFrom<IChatTurnControl>(stream.Control);
+        Assert.True(control.CanSteer);
+        Assert.Contains(stream.Page(0).Events, item => item.Type == "turn.session" && item.Status == "steer");
+
+        var handed = await control.SteerAsync("follow-1", "Also this", CancellationToken.None);
+        Assert.Equal(ChatFollowUpDeliveryStates.InTurn, handed!.State);
+        var signal = broker.Renew(renew with { Session = new RemoteChatSessionState(true) })!;
+        Assert.Equal(new RemoteChatFollowUpSignal("follow-1", "Also this"), Assert.Single(signal.FollowUps!));
+        Assert.Null(broker.Renew(renew with { Session = new RemoteChatSessionState(true) })!.FollowUps);
+
+        broker.Renew(renew with
+        {
+            Session = new RemoteChatSessionState(true, [new("follow-1", ChatFollowUpDeliveryStates.Delivered)]),
+        });
+        Assert.Equal("follow-1", Assert.Single(reports).Id);
+        Assert.Null(broker.Renew(renew with { ClaimToken = "stale" }));
+
+        // A message the Runner never took goes back to the queue when the turn completes.
+        Assert.NotNull(await control.SteerAsync("follow-2", "Too late", CancellationToken.None));
+        Assert.True(broker.Complete(new(work.WorkId, work.ClaimToken, Route.RunnerId, true, "Answer", "claude-opus-5",
+            null, null, null)));
+        Assert.Equal(new ChatFollowUpReport("follow-2", ChatFollowUpDeliveryStates.Queued,
+            "The turn ended before the Runner took the message."), reports[^1]);
+        Assert.Null(await control.SteerAsync("follow-3", "After the end", CancellationToken.None));
+        Assert.Equal("Answer", (await pending).ReplyText);
+    }
+
+    [Fact]
+    public async Task Stop_of_a_claimed_turn_reaches_the_runner_on_its_next_renew()
+    {
+        var broker = new RemoteChatWorkBroker(TokenTestServices.Pricing(), NullLogger<RemoteChatWorkBroker>.Instance);
+        using var stop = new CancellationTokenSource();
+        var pending = broker.EnqueueTurnAsync(Route, "hello", "claude-opus-5", null, stop.Token);
+        var work = broker.TryClaim(new(Route.RunnerId, Route.RunnerId, "host")).Work!;
+        var renew = new RemoteChatWorkRenewRequest(work.WorkId, work.ClaimToken, Route.RunnerId);
+        Assert.False(broker.Renew(renew)!.Stop);
+
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+        Assert.True(broker.Renew(renew)!.Stop);
+        Assert.True(broker.Complete(new(work.WorkId, work.ClaimToken, Route.RunnerId, false, "", "claude-opus-5",
+            null, "stopped", null)));
+    }
+
+    [Fact]
     public async Task Assigned_runner_claims_turn_and_completion_preserves_exact_host_checkout()
     {
         var broker = new RemoteChatWorkBroker(TokenTestServices.Pricing(), NullLogger<RemoteChatWorkBroker>.Instance);
@@ -252,7 +315,7 @@ public sealed class RemoteChatWorkBrokerTests
         Assert.Equal(0, light.HeavyTurns);
 
         Assert.True(broker.Renew(new RemoteChatWorkRenewRequest(
-            work.WorkId, work.ClaimToken, "runner-01", Heavy: true, CpuPercent: 54)));
+            work.WorkId, work.ClaimToken, "runner-01", Heavy: true, CpuPercent: 54))?.Renewed);
         var heavy = Assert.Single(broker.GetUsage());
         Assert.Equal(1, heavy.HeavyTurns);
         Assert.Equal(54, heavy.CpuPercent);

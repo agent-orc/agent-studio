@@ -205,10 +205,8 @@
                Three rows at most: context chips when present, the textarea,
                and the footer. No toolbar row (no `toolbarStart` /
                `routingLabel` / `contextLabel`) and no `composerContext`
-               breadcrumb - the sheet header and the automatic chip already
-               say where the operator is. While a turn runs the composer
-               stays usable: a message joins the context's server-side
-               follow-up queue (CH-6). -->
+               breadcrumb - the sheet header and the automatic chip already say where the operator is.
+               While a turn runs, a message joins the server-side queue (CH-6) or steers the session (TM-12). -->
           <cac-chat
             class="sheet__composer" [appGraphMentions]="effectiveProject()" #referenceMentions="graphMentions"
             variant="embedded"
@@ -219,6 +217,7 @@
             [disabled]="sending() || loading() || executionReadiness()?.ready === false"
             [allowInputWhilePending]="true"
             [queuedFollowUps]="queuedFollowUps()"
+            [followUpCapabilities]="followUpCapabilities()"
             [allowAttachments]="false"
             [contextAttachments]="cacContextAttachments()"
             [placeholder]="composerPlaceholder()"
@@ -227,7 +226,8 @@
             (contextAttachmentRemoved)="onContextAttachmentRemoved($event)"
             (submitMessage)="referenceMentions.reset(); onSubmit($event)"
             (stopRequested)="turnStream.stop(contextKey())"
-            (followUpQueued)="referenceMentions.reset(); onFollowUpQueued($event)"
+            (followUpQueued)="referenceMentions.reset(); onFollowUp($event)"
+            (followUpSteer)="referenceMentions.reset(); onFollowUp($event, true)"
             (followUpEdited)="followUps.edit(contextKey(), $event)"
             (followUpRemoved)="followUps.remove(contextKey(), $event.id)"
             (followUpSendNow)="followUps.sendNow(contextKey(), $event.id)"

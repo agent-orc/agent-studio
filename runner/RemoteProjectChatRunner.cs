@@ -1,4 +1,6 @@
+using AgentStudio.ChatSessions;
 using AgentStudio.CliHosting;
+using System.Collections.Concurrent;
 using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
 
@@ -12,9 +14,12 @@ namespace AgentRunner;
 /// </summary>
 public sealed class RemoteProjectChatRunner
 {
+    private static readonly TimeSpan SessionRenewInterval = TimeSpan.FromMilliseconds(250);
+    private static readonly TimeSpan InterruptLimit = TimeSpan.FromSeconds(5);
     private readonly RunnerOptions _options;
     private readonly TaskServerClient _client;
     private readonly Action<string> _log;
+    private readonly RunnerChatSessions? _sessions;
     private int _processId;
     private DateTime _startedAt;
     private DateTime? _lastCpuSampleAt;
@@ -23,25 +28,40 @@ public sealed class RemoteProjectChatRunner
 
     internal bool IsCpuHeavy => Volatile.Read(ref _highCpuSamples) >= 2;
 
-    public RemoteProjectChatRunner(
+    public RemoteProjectChatRunner(RunnerOptions options, TaskServerClient client, Action<string> log)
+        : this(options, client, log, null)
+    {
+    }
+
+    internal RemoteProjectChatRunner(
         RunnerOptions options,
         TaskServerClient client,
-        Action<string> log)
+        Action<string> log,
+        RunnerChatSessions? sessions)
     {
         _options = options;
         _client = client;
         _log = log;
+        _sessions = sessions;
     }
 
     public async Task<int> RunAsync(RemoteChatWorkItem work, CancellationToken shutdown)
     {
         _startedAt = DateTime.UtcNow;
+        if (work.Kind == RemoteChatWorkKinds.Turn && work.Session is { } sessionTurn && _sessions is not null
+            && _options.ChatSessions && RunnerChatSessions.Supports(CliTypeOf(work))
+            && !string.IsNullOrWhiteSpace(work.Prompt) && !string.IsNullOrWhiteSpace(work.Model)
+            && await RunInSessionAsync(work, sessionTurn, _sessions, shutdown) is { } exitCode)
+            return exitCode;
+
         ChatExecutionContext? executionContext = null;
         ProjectChatWorkspace? workspace = null;
         ModelInvocationCapture? capture = null;
         var timing = new RemoteChatOutputTiming();
         using var renewStop = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
-        var renewTask = RenewUntilStoppedAsync(work, renewStop.Token);
+        // A stop in Studio ends the one-shot process like its time limit does.
+        using var stopRequested = new CancellationTokenSource();
+        var renewTask = RenewUntilStoppedAsync(work, renewStop.Token, stopRequested);
         try
         {
             workspace = new ProjectChatWorkspace(
@@ -70,21 +90,10 @@ public sealed class RemoteProjectChatRunner
             if (string.IsNullOrWhiteSpace(work.Prompt) || string.IsNullOrWhiteSpace(work.Model))
                 throw new InvalidOperationException("Claimed project-chat turn has no prompt or model.");
 
-            var contextPrompt = $"""
-                === EXECUTION CONTEXT ===
-                This project chat is executing on remote host "{_options.Hostname}".
-                Repository checkout: {checkout.RepoPath}
-                Branch context: {checkout.Branch}
-                HEAD: {checkout.HeadSha}
-                Tool calls run from that exact checkout. When the user asks where you are executing, use these values.
-
-                {work.Prompt}
-                """;
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
+            var contextPrompt = ExecutionContextBlock(checkout) + work.Prompt;
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(shutdown, stopRequested.Token);
             timeout.CancelAfter(TimeSpan.FromSeconds(_options.RunTimeoutSeconds));
-            var cliType = string.IsNullOrWhiteSpace(work.CliType)
-                ? "codex"
-                : work.CliType.Trim().ToLowerInvariant();
+            var cliType = CliTypeOf(work);
             _log($"project-chat-agent-start engine=car cli={cliType} path={checkout.RepoPath} model={work.Model} thinking={work.ThinkingLevel ?? "default"}");
             // T1c (AGT-2370): this CLI start path runs through CAR with
             // PermissionMode=read-only. AGT-2751 selects the driver from the
@@ -138,6 +147,196 @@ public sealed class RemoteProjectChatRunner
         }
     }
 
+    private static string CliTypeOf(RemoteChatWorkItem work)
+        => string.IsNullOrWhiteSpace(work.CliType) ? "codex" : work.CliType.Trim().ToLowerInvariant();
+
+    private string ExecutionContextBlock(ProjectChatCheckout checkout) => $"""
+        === EXECUTION CONTEXT ===
+        This project chat is executing on remote host "{_options.Hostname}".
+        Repository checkout: {checkout.RepoPath}
+        Branch context: {checkout.Branch}
+        HEAD: {checkout.HeadSha}
+        Tool calls run from that exact checkout. When the user asks where you are executing, use these values.
+
+
+        """;
+
+    /// <summary>
+    /// One turn in the conversation's CLI session (E1). The session keeps its
+    /// own checkout, prepared again before each turn. While the turn runs, the
+    /// claim renews every 250 ms: the renew reports the session's steer
+    /// capability and follow-up deliveries and receives a stop or messages to
+    /// steer. Returns null when no session could take the turn before any
+    /// output, so the caller runs it one-shot.
+    /// </summary>
+    private async Task<int?> RunInSessionAsync(RemoteChatWorkItem work, RemoteChatSessionTurn turn,
+        RunnerChatSessions sessions, CancellationToken shutdown)
+    {
+        var cliType = CliTypeOf(work);
+        ProjectChatCheckout? opened = null;
+        PooledChatSession? session;
+        try
+        {
+            session = await sessions.Pool.AcquireAsync($"{work.ProjectId}\n{turn.ConversationKey}",
+                new ChatSessionSpec(cliType, work.Model, work.ThinkingLevel, work.RepositoryUrl + "\n" + work.DefaultBranch),
+                async token =>
+                {
+                    var workspace = new ProjectChatWorkspace(
+                        _options, work.ProjectId, work.RepositoryUrl, work.DefaultBranch, _log);
+                    try
+                    {
+                        opened = await workspace.PrepareAsync(token);
+                        var cli = await sessions.Factory.OpenAsync(new ChatCliSessionRequest(cliType, work.Model,
+                            opened.RepoPath, RunnerChatSessions.IdleLimit + TimeSpan.FromMinutes(1)), token);
+                        return (cli, new SessionCheckout(workspace));
+                    }
+                    catch
+                    {
+                        workspace.Release();
+                        throw;
+                    }
+                }, shutdown);
+        }
+        catch (Exception ex) when (!shutdown.IsCancellationRequested)
+        {
+            _log($"project-chat-session-unavailable workId={work.WorkId} cli={cliType} reason={ex.GetType().Name}: {ex.Message}; running one-shot");
+            return null;
+        }
+        if (session is null)
+        {
+            _log($"project-chat-session-unavailable workId={work.WorkId} cli={cliType} reason=no free session; running one-shot");
+            return null;
+        }
+
+        var retire = false;
+        ChatExecutionContext? executionContext = null;
+        ModelInvocationCapture? capture = null;
+        var deliveries = new ConcurrentQueue<ChatFollowUpReport>();
+        var progress = new RemoteChatProgressPump(work, _options.RunnerId, _client, _log, shutdown);
+        try
+        {
+            var checkout = (SessionCheckout)session.Resource!;
+            var prepared = opened ?? await checkout.Workspace.PrepareAsync(shutdown);
+            executionContext = new ChatExecutionContext("remote", _options.Hostname, prepared.RepoPath,
+                prepared.Branch, prepared.HeadSha, "ready", DateTime.UtcNow);
+            var context = ExecutionContextBlock(prepared);
+            var prompt = ChatSessionPrompts.Select(session.Fresh, session.ContextHash, turn.ContextHash,
+                context + work.Prompt, turn.RefreshPrompt, turn.UserText);
+            if (!session.Fresh && checkout.Head != prepared.HeadSha) prompt = context + prompt;
+
+            var environment = ReadOnlyCarTurn.OutputCapEnvironment(cliType, null) ?? new Dictionary<string, string>();
+            CarWorkerExecution.ApplyThinkingEnvironment(environment, cliType, work.Model, work.ThinkingLevel);
+            var observer = new ChatSessionTurn(session.Session, cliType, work.Model, work.ThinkingLevel,
+                item => progress.Enqueue([item]), deliveries.Enqueue, sessions.Logger,
+                WorkerEdgeCredentialBoundary.BlankedOver(environment));
+            session.Active = observer;
+            _log($"project-chat-agent-start engine=car-session cli={cliType} path={prepared.RepoPath} model={work.Model} fresh={session.Fresh}");
+            if (!await observer.StartAsync(prompt))
+            {
+                retire = true;
+                return null;
+            }
+            // The session reports usage per turn, not as raw frames: the record keeps timing and outcome.
+            capture = ClaimedInvocationCapture.Create(_options, work.UsageGrant, cliType, _log);
+            capture?.Started();
+
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
+            using var renewing = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
+            var renew = RenewSessionTurnAsync(work, session, observer, deliveries, stop, renewing.Token);
+            var outcome = await observer.WaitAsync(stop.Token, TimeSpan.FromSeconds(_options.RunTimeoutSeconds),
+                InterruptLimit);
+            await renewing.CancelAsync();
+            try { await renew; }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { _log($"project-chat-session-renew-ended error={ex.Message}"); }
+            await progress.FinishAsync();
+            retire = !outcome.Settled;
+            if (outcome.StartFailed)
+            {
+                retire = true;
+                capture?.Finish("failed");
+                _log($"project-chat-session-start-failed workId={work.WorkId} cli={cliType}; running one-shot");
+                return null;
+            }
+
+            session.Fresh = false;
+            session.ContextHash = turn.ContextHash;
+            checkout.Head = prepared.HeadSha;
+            var result = observer.Result();
+            var error = outcome.Stopped ? "The chat turn was stopped."
+                : outcome.TimedOut ? "The chat turn did not finish in time." : result.Error;
+            capture?.Finish(outcome.Stopped ? "cancelled" : error is null && result.Success ? "completed" : "failed");
+            return await CompleteAsync(work, result.Success && !outcome.TimedOut && !outcome.Stopped, result.Reply,
+                error, work.Model, result.Usage, executionContext, shutdown, result.ProviderThreadId,
+                firstEventAt: observer.FirstEventAt, firstTextAt: observer.FirstTextAt,
+                session: new RemoteChatSessionState(observer.CanSteer, Drain(deliveries)));
+        }
+        catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
+        {
+            retire = true;
+            throw;
+        }
+        catch (Exception ex)
+        {
+            retire = true;
+            capture?.Finish("failed");
+            await progress.FinishAsync();
+            _log($"project-chat-work-failed workId={work.WorkId} error={ex.GetType().Name}: {ex.Message}");
+            return await CompleteAsync(work, success: false, replyText: "", error: ex.Message, work.Model,
+                tokenUsage: null, executionContext, CancellationToken.None,
+                session: new RemoteChatSessionState(false, Drain(deliveries)));
+        }
+        finally
+        {
+            capture?.Dispose();
+            await progress.FinishAsync();
+            await sessions.Pool.ReleaseAsync(session, retire);
+        }
+    }
+
+    private async Task RenewSessionTurnAsync(RemoteChatWorkItem work, PooledChatSession session,
+        ChatSessionTurn observer, ConcurrentQueue<ChatFollowUpReport> deliveries, CancellationTokenSource stop,
+        CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            await Task.Delay(SessionRenewInterval, ct);
+            _processId = session.ProcessId ?? 0;
+            var now = DateTime.UtcNow;
+            var reported = Drain(deliveries);
+            var renewed = await _client.RenewProjectChatWorkAsync(
+                new RemoteChatWorkRenewRequest(
+                    work.WorkId, work.ClaimToken, _options.RunnerId,
+                    InteractiveChatAdmission.IsHeavy(_startedAt, now, IsCpuHeavy),
+                    SampleCpuPercent(now),
+                    new RemoteChatSessionState(observer.CanSteer, reported)),
+                ct);
+            if (renewed is null)
+            {
+                // The claim is gone: nobody waits for this answer any more.
+                _log($"project-chat-session-claim-stale workId={work.WorkId}");
+                await stop.CancelAsync();
+                return;
+            }
+            if (renewed.Stop)
+            {
+                await stop.CancelAsync();
+                return;
+            }
+            foreach (var followUp in renewed.FollowUps ?? [])
+                deliveries.Enqueue(await observer.SteerAsync(followUp.Id, followUp.Text, ct)
+                    ?? new ChatFollowUpReport(followUp.Id, ChatFollowUpDeliveryStates.Queued,
+                        "The turn ended before the CLI took the message."));
+        }
+    }
+
+    private static IReadOnlyList<ChatFollowUpReport>? Drain(ConcurrentQueue<ChatFollowUpReport> queue)
+    {
+        var items = new List<ChatFollowUpReport>();
+        while (queue.TryDequeue(out var item)) items.Add(item);
+        return items.Count == 0 ? null : items;
+    }
+
     /// <summary>
     /// One chat turn through the quota-resolved CAR driver. The read-only
     /// sandbox, shared provider configuration, disabled delegation, and prompt
@@ -165,7 +364,8 @@ public sealed class RemoteProjectChatRunner
         OrchestratorTokenUsage? tokenUsage,
         ChatExecutionContext? executionContext,
         CancellationToken ct,
-        string? providerThreadId = null, RemoteChatOutputTiming? timing = null)
+        string? providerThreadId = null, RemoteChatOutputTiming? timing = null,
+        DateTime? firstEventAt = null, DateTime? firstTextAt = null, RemoteChatSessionState? session = null)
     {
         var accepted = await _client.CompleteProjectChatWorkAsync(
             new RemoteChatWorkCompletionRequest(
@@ -182,7 +382,7 @@ public sealed class RemoteProjectChatRunner
                 work.ConfiguredCliType,
                 work.ConfiguredModel,
                 work.QuotaFallbackReason,
-                providerThreadId, timing?.FirstEventAt, timing?.FirstTextAt),
+                providerThreadId, timing?.FirstEventAt ?? firstEventAt, timing?.FirstTextAt ?? firstTextAt, session),
             ct);
         if (!accepted)
         {
@@ -192,7 +392,8 @@ public sealed class RemoteProjectChatRunner
         return success ? 0 : 1;
     }
 
-    private async Task RenewUntilStoppedAsync(RemoteChatWorkItem work, CancellationToken ct)
+    private async Task RenewUntilStoppedAsync(RemoteChatWorkItem work, CancellationToken ct,
+        CancellationTokenSource stopRequested)
     {
         while (!ct.IsCancellationRequested)
         {
@@ -205,8 +406,14 @@ public sealed class RemoteProjectChatRunner
                     InteractiveChatAdmission.IsHeavy(_startedAt, now, IsCpuHeavy),
                     cpuPercent),
                 ct);
-            if (!renewed)
+            if (renewed is null)
                 throw new InvalidOperationException($"Project-chat claim '{work.WorkId}' became stale.");
+            if (renewed.Stop)
+            {
+                _log($"project-chat-stop-requested workId={work.WorkId}");
+                await stopRequested.CancelAsync();
+                return;
+            }
         }
     }
 
@@ -482,9 +689,13 @@ internal sealed class ProjectChatWorkspace
     // disk usage bounded by peak chat concurrency rather than turn count.
     private string RepoPath => Path.Combine(ProjectCachePath, $"project-chat-{_slot}");
 
+    /// <summary>
+    /// Fetch and reset the checkout to the project branch. A workspace that already
+    /// holds a checkout, such as a chat session's, prepares the same one again.
+    /// </summary>
     public async Task<ProjectChatCheckout> PrepareAsync(CancellationToken ct)
     {
-        _slot = _pool.Rent();
+        _slot ??= _pool.Rent();
         Directory.CreateDirectory(ProjectCachePath);
         var gate = await GitWorkspace.EnterRepositoryAsync(SharedRepoPath, _gitDeadlines, ct);
         try

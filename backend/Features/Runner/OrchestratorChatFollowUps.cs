@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Orchestrator;
 
@@ -8,17 +9,34 @@ namespace AgentStudio.Runner;
 /// One message queued while a chat turn of its context runs (CH-6, decision
 /// CH-D6 option A). <see cref="Request"/> is the send body as the composer
 /// posted it, so model, thinking level, navigation context, context envelope
-/// and attachments travel with the queued text.
+/// and attachments travel with the queued text. <see cref="Delivery"/> is one
+/// of <see cref="ChatFollowUpDeliveryStates"/>; records written
+/// before steering (TM-12) carry none and count as queued.
 /// </summary>
-public sealed record OrchestratorChatFollowUp(string Id, DateTime QueuedAt, SendOrchestratorChatRequest Request);
+public sealed record OrchestratorChatFollowUp(string Id, DateTime QueuedAt, SendOrchestratorChatRequest Request)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Delivery { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DeliveryReason { get; init; }
+
+    /// <summary>Who queued the message; it decides whose CLI sign-in may run the turn it starts.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ChatSessionSender? Sender { get; init; }
+
+    [JsonIgnore]
+    internal bool IsQueued => Delivery is null or ChatFollowUpDeliveryStates.Queued;
+}
 
 /// <summary>
 /// Answer of the list route. <see cref="RunningTurnId"/> names the context's
 /// running turn, so a browser that did not start it (a reload, or a follow-up
-/// turn the queue started on its own) can follow it.
+/// turn the queue started on its own) can follow it. <see cref="Steer"/> is
+/// true while that turn runs in a CLI session that takes steered messages.
 /// </summary>
 public sealed record OrchestratorChatFollowUpList(
-    string ContextKey, IReadOnlyList<OrchestratorChatFollowUp> Items, string? RunningTurnId = null);
+    string ContextKey, IReadOnlyList<OrchestratorChatFollowUp> Items, string? RunningTurnId = null, bool Steer = false);
 
 /// <summary>Body of the edit route: the replacement text of one queued message.</summary>
 public sealed record EditOrchestratorChatFollowUpRequest(string Text);
@@ -53,21 +71,29 @@ public sealed class OrchestratorChatFollowUpStore(ILogger<OrchestratorChatFollow
         lock (_gate) return Read(PathFor(watchPath, context));
     }
 
-    public OrchestratorChatFollowUp Add(string watchPath, OrchestratorContextKey context, SendOrchestratorChatRequest request)
+    public OrchestratorChatFollowUp Add(string watchPath, OrchestratorContextKey context, SendOrchestratorChatRequest request,
+        string? delivery = null, ChatSessionSender? sender = null)
     {
         lock (_gate)
         {
             var path = PathFor(watchPath, context);
             var items = Read(path).ToList();
             if (items.Count >= MaxQueued) throw new OrchestratorChatFollowUpQueueFullException();
-            var item = new OrchestratorChatFollowUp(Guid.NewGuid().ToString("N"), DateTime.UtcNow, request);
+            var item = new OrchestratorChatFollowUp(Guid.NewGuid().ToString("N"), DateTime.UtcNow, request)
+            {
+                Delivery = delivery,
+                Sender = sender,
+            };
             items.Add(item);
             Write(path, items);
             return item;
         }
     }
 
-    /// <summary>Replace the text of one queued message. Null when it is no longer queued.</summary>
+    /// <summary>
+    /// Replace the text of one queued message. Null when it is no longer queued
+    /// or was handed to a running turn, which already has its text.
+    /// </summary>
     public OrchestratorChatFollowUp? Edit(string watchPath, OrchestratorContextKey context, string id, string text)
     {
         lock (_gate)
@@ -75,35 +101,79 @@ public sealed class OrchestratorChatFollowUpStore(ILogger<OrchestratorChatFollow
             var path = PathFor(watchPath, context);
             var items = Read(path).ToList();
             var index = items.FindIndex(item => item.Id == id);
-            if (index < 0) return null;
+            if (index < 0 || items[index].Delivery == ChatFollowUpDeliveryStates.InTurn) return null;
             items[index] = items[index] with { Request = items[index].Request with { Text = text } };
             Write(path, items);
             return items[index];
         }
     }
 
-    /// <summary>Remove one queued message. False when it is no longer queued.</summary>
+    /// <summary>
+    /// Remove one queued or undelivered message. False when it is no longer
+    /// queued or was handed to a running turn, which then delivers it.
+    /// </summary>
     public bool Remove(string watchPath, OrchestratorContextKey context, string id)
     {
         lock (_gate)
         {
             var path = PathFor(watchPath, context);
             var items = Read(path).ToList();
-            if (items.RemoveAll(item => item.Id == id) == 0) return false;
+            if (items.RemoveAll(item => item.Id == id
+                    && item.Delivery != ChatFollowUpDeliveryStates.InTurn) == 0) return false;
             Write(path, items);
             return true;
         }
     }
 
-    /// <summary>Take every queued message of the context, oldest first, and leave the queue empty.</summary>
+    /// <summary>
+    /// Take every queued message of the context, oldest first. Messages handed
+    /// to a running turn and undelivered ones stay.
+    /// </summary>
     public IReadOnlyList<OrchestratorChatFollowUp> TakeAll(string watchPath, OrchestratorContextKey context)
     {
         lock (_gate)
         {
             var path = PathFor(watchPath, context);
             var items = Read(path);
-            if (items.Count > 0) Write(path, []);
-            return items;
+            var taken = items.Where(item => item.IsQueued).ToList();
+            if (taken.Count > 0) Write(path, items.Where(item => !item.IsQueued).ToList());
+            return taken;
+        }
+    }
+
+    /// <summary>
+    /// Record the delivery state of one message. A delivered message leaves the
+    /// list and is returned, so the caller can add it to the transcript. Null
+    /// when the message is no longer listed.
+    /// </summary>
+    public OrchestratorChatFollowUp? SetDelivery(string watchPath, OrchestratorContextKey context, string id,
+        string state, string? reason)
+    {
+        lock (_gate)
+        {
+            var path = PathFor(watchPath, context);
+            var items = Read(path).ToList();
+            var index = items.FindIndex(item => item.Id == id);
+            if (index < 0) return null;
+            var item = items[index] with { Delivery = state, DeliveryReason = reason };
+            if (state == ChatFollowUpDeliveryStates.Delivered) items.RemoveAt(index);
+            else items[index] = item;
+            Write(path, items);
+            return item;
+        }
+    }
+
+    /// <summary>Mark messages still handed to a turn that ended as not delivered.</summary>
+    public void SettleInTurn(string watchPath, OrchestratorContextKey context, string reason)
+    {
+        lock (_gate)
+        {
+            var path = PathFor(watchPath, context);
+            var items = Read(path);
+            if (items.All(item => item.Delivery != ChatFollowUpDeliveryStates.InTurn)) return;
+            Write(path, items.Select(item => item.Delivery == ChatFollowUpDeliveryStates.InTurn
+                ? item with { Delivery = ChatFollowUpDeliveryStates.NotDelivered, DeliveryReason = reason }
+                : item).ToList());
         }
     }
 
@@ -207,6 +277,18 @@ internal static class OrchestratorChatFollowUpPrompt
             Attachments = CombinedAttachments(all),
             Answer = LatestAnswer(all),
         };
+    }
+
+    /// <summary>
+    /// The text a steered follow-up hands to the running turn: the message and
+    /// the attachment references the full prompt would list.
+    /// </summary>
+    internal static string SteerText(SendOrchestratorChatRequest request)
+    {
+        var text = request.Text.Trim();
+        if (request.Attachments is not { Count: > 0 } attachments) return text;
+        return text + "\n\nAttachments:\n" + string.Join('\n', attachments.Select(item =>
+            $"- {item.Alt} ({item.RelativePath})"));
     }
 
     private static ChatQuestionAnswer? LatestAnswer(IReadOnlyList<OrchestratorChatFollowUp> items)

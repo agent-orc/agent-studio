@@ -35,10 +35,7 @@ public partial class GenericCliExecutionService
     /// Maps Studio's persisted CLI type to the CAR descriptor that launches it.
     /// Studio keeps <c>gemini</c> as Antigravity's persisted identity.
     /// </summary>
-    internal static string CarCliTypeFor(string studioCliType)
-        => string.Equals(studioCliType, CliTypes.Gemini, StringComparison.OrdinalIgnoreCase)
-            ? CliTypes.Agy
-            : studioCliType;
+    internal static string CarCliTypeFor(string studioCliType) => CliTypes.CarDescriptor(studioCliType)!;
 
     private async Task<(CliExecution? Execution, string? Error)> StartCarAsync(
         string jobId,

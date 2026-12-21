@@ -332,6 +332,16 @@ events carry `status` and, when a reply was stored, `replyTurnId`.
 | stop requested before the answer | `turn.stopped` |
 | CLI error, timeout or refused admission | `turn.failed` |
 
+A turn that runs in a CLI session (AGT-5167) adds two event types. The
+`label` and `kind` are informational; neither counts as first output.
+
+- `turn.session`: the turn runs in an open CLI session. `status` is `steer`
+  when Enter can hand a message into the running turn, otherwise `queue`.
+- `follow-up.updated`: a follow-up handed to the running turn changed its
+  delivery state. `stepId` is the follow-up id, `status` its new state
+  (`in-turn`, `delivered`, `not-delivered` or `queued`) and `text` the
+  session's reason, when it gave one.
+
 Kinds are `command`, `read`, `search`, `file_change`, `web_search`,
 `tool_call`, `reasoning`, `plan`, `error` and `other`. Codex reports file
 reads and searches as shell commands; the program of the unwrapped command
@@ -370,9 +380,13 @@ with their stdout arrival timestamps. The completion still supplies the stored
 answer, usage and first-output timestamps. A lost progress connection or an
 older runner or server can leave the live view incomplete until the stored
 reply arrives. Stopping a remote turn before a Runner claims it removes the
-queued work. After the claim, the Runner finishes its CLI process and the
-result is discarded. Local turns routed to a CLI other than Codex still emit
-only their terminal event.
+queued work. After the claim, the next claim renew answers `stop: true`
+(AGT-5167): a session turn interrupts its CLI within one renew interval
+(250 ms), and a one-shot turn ends its process within five seconds. The
+stored reply is the partial answer the stop wrote; the Runner's completion
+is acknowledged and discarded. Local one-shot turns routed to a CLI other
+than Codex still emit only their terminal event; local session turns stream
+text and steps for Claude Code, Codex and agy.
 
 ### Side sheet rendering (CH-3)
 
@@ -421,15 +435,21 @@ change), so queued messages survive a page reload and a backend restart.
 A context keeps at most 20 queued messages. Each item is
 `{ id, queuedAt, request }`, where `request` is the send body the composer
 posted (`text`, `attachments`, `navigationContext`, `model`,
-`thinkingLevel`, `selectionSource`, `contextEnvelope`).
+`thinkingLevel`, `selectionSource`, `contextEnvelope`). Since AGT-5167 an
+item can also carry `delivery` (`queued`, `in-turn` or `not-delivered`),
+`deliveryReason` and `sender` (`clientId`, `authenticatedUserId`,
+`isOwner`). Items written before AGT-5167 have none of these fields and
+count as `queued`.
 
 Routes, for the same `{contextKey}` forms as the turn routes:
 
 - `GET /api/runner/{contextKey}/orchestrator-chat/follow-ups` answers
-  `{ contextKey, items, runningTurnId }`, items oldest first.
+  `{ contextKey, items, runningTurnId, steer }`, items oldest first.
   `runningTurnId` names the context's running turn or is `null`, so a
   browser that did not start that turn (a reload, or a next turn the queue
   started on its own) can follow it through the turn's events route.
+  `steer` is `true` while that turn runs in a CLI session that takes
+  steered messages.
 - `POST /api/runner/{contextKey}/orchestrator-chat/follow-ups` takes the
   turn send body and validates it like `POST .../turns` (public-demo
   admission, envelope scope). It answers `200` with
@@ -441,11 +461,35 @@ Routes, for the same `{contextKey}` forms as the turn routes:
   `{ text }` and answers the edited item.
 - `DELETE /api/runner/{contextKey}/orchestrator-chat/follow-ups/{id}`
   removes a message before it is sent and answers `204`.
+- `POST /api/runner/{contextKey}/orchestrator-chat/follow-ups/steer`
+  (AGT-5167) takes the turn send body, validates it like the queue route
+  and answers `200` with `{ contextKey, item, startedTurnId }`. While the
+  context's turn runs in a session that steers, the message is handed into
+  that turn and `item.delivery` is `in-turn` (or `delivered` when the CLI
+  already read it). Otherwise, or when the turn ends before the session
+  takes the message, it is queued exactly like `POST .../follow-ups`.
 - `POST /api/runner/{contextKey}/orchestrator-chat/follow-ups/{id}/send-now`
   answers `202` with `{ contextKey, turnId, status, stoppedTurnId }`.
 
 Edit, remove and Send now answer `404` when the message was already sent
-or removed.
+or removed. A message handed to the running turn (`in-turn`) cannot be
+edited or removed: the CLI already has it.
+
+Steering (TM-12, AGT-5167). When the running turn's session steers, Send
+now hands the chosen message into the running turn instead of stopping it,
+and answers with the running turn's id and `stoppedTurnId: null`. The
+session reports each handed message: when the CLI read it, the message
+leaves the list and is stored as a user turn in the transcript before the
+answer that covers it; when the session dropped it (a stop, a crash, an
+idle close), it stays listed as `not-delivered` with the reason. A message
+the turn never confirmed is marked `not-delivered` when the turn ends.
+Send now on a `not-delivered` message sends it again like a queued one.
+The next turn after a turn end takes only `queued` messages.
+
+Queued messages keep their sender. The next turn runs as that sender when
+every message in it comes from the same sender; a mixed batch runs
+one-shot. Send now runs as the person who clicked it when every message in
+the batch is theirs.
 
 When a turn ends with `turn.finished` or `turn.stopped`,
 `OrchestratorChatTurnService` takes every queued message of the context and
@@ -469,7 +513,14 @@ sends the queue with the chosen message last.
 The side sheet wires this through `coding-agent-chat` 0.7.0 (0.6.0 added
 the follow-up API; 0.7.0 keeps it unchanged and adds delivery states and
 Send again). `<cac-chat>` sets `allowInputWhilePending`, so while a turn
-runs Enter or Queue emits `followUpQueued` instead of a send. The sheet
+runs Enter or Queue emits `followUpQueued` instead of a send. Since
+AGT-5167 the sheet binds `[followUpCapabilities]`: `steer` is true while
+the running turn reported `turn.session` with `steer` (or the list said
+`steer: true`). Then Enter emits `followUpSteer`, which posts to
+`.../follow-ups/steer`, and Tab or Queue still emits `followUpQueued`. The
+list shows each item's server delivery state; a `follow-up.updated` event
+reads the list again. Send again on a server-side `not-delivered` message
+removes it and queues its stored body once more. The sheet
 posts that message with the same body a send carries (model, thinking
 level, navigation context, context envelope and the sources picked in the
 context picker, which stays usable during the turn). `followUpEdited`,
@@ -535,7 +586,17 @@ A replacement claim can finish normally. If the expired claim already delivered
 progress, its live events remain as history until the full reply arrives.
 The Runner sends batches at most once per 250 ms, gives progress a short
 deadline, and stops progress delivery on the first failure. Completion works
-independently of progress, which older Runners can omit. Interactive
+independently of progress, which older Runners can omit.
+`POST /api/runner/project-chat/renew` takes the same fence plus `heavy`,
+`cpuPercent` and, during a session turn (AGT-5167), `session: { steer,
+deliveries }`: whether the turn's session steers and the delivery reports
+(`{ id, state, reason }`) of follow-ups since the last renew. It answers
+`{ renewed: true, stop, followUps }`: `stop` asks the Runner to interrupt
+the turn, and `followUps` (`{ id, text }`) are messages the person steered
+into it. A session turn renews every 250 ms, a one-shot turn every 5 s; an
+older Runner reads only the status code. The completion may carry the final
+`session` deliveries; steered messages the Runner never took go back to the
+queue for the next turn. A stale claim answers `409` on renew. Interactive
 claims are polled independently of coding admission: a full coding host does
 not delay chat pickup. Several remote turns may run at once in separate
 checkouts. A turn that runs beyond 30 seconds, or consumes over 30% of one CPU
@@ -618,47 +679,75 @@ identifiers, mapping evidence, confidence, and mapping version only. It does
 not include filesystem paths or secrets. A low-confidence or conflicting route
 instructs the orchestrator to ask before proposing or creating a task.
 
-## Codex session runtime (TM-11)
+## CLI session runtime (E1, AGT-5167)
 
-`Orchestrator:ChatSessionRuntime` defaults to `off`. The
-`codex-app-server` setting makes streamed workstation turns eligible after
-model routing. Eligibility requires a provider-terms allow-list decision for the
-resolved CLI, runtime, model and Studio profile, plus a credential binding
-that the sender owns. Until that integration supplies a binding, the existing
-one-shot runtime runs the turn. Synchronous sends and remote routes keep
-one-shot execution. See [TM-D8 and TM-D10](../team-member-chat/index.html#open-decisions).
+The owner decided on 19 December 2026 (E1) that a chat turn runs in a CLI
+session: the CLI process stays open per conversation, its start cost is paid
+once, text streams, and a follow-up can steer the running turn. One process
+per turn remains the fallback. The runtime is `ChatSessionRuntime` on the
+workstation and `RunnerChatSessions` on a Runner. Both use one shared core,
+compiled from `cli-hosting/ChatSessions/` into the backend and the Runner
+(the two hosts that reference CodingAgentRunner): `ChatSessionPool`,
+`ChatSessionTurn` and `CarChatCliSessionFactory`. The factory opens sessions
+through CodingAgentRunner 0.9.0 (`CliRunner.OpenSessionAsync`): Claude Code
+over stream-json (Studio adds `--include-partial-messages`, so answer tokens
+stream), Codex over `codex app-server`, and agy over `agy acp`.
 
-Studio owns one stdio app-server per active sign-in binding. It opens a thread
-per context and member instance, when present. New threads use the scoped
-preamble, member instructions and current evidence. Later turns send changed
-evidence in the next input. Uploaded images and inline image data are sent as
-image inputs. The server runs with a read-only sandbox and denies approvals.
+`Orchestrator:ChatSessionRuntime` defaults to `cli-session`; `off` keeps every
+turn one-shot, and the retired value `codex-app-server` selects the session
+runtime. Test hosts default to `off` unless a test selects the runtime,
+because a session starts the machine's real CLI. On a Runner,
+`RUNNER_CHAT_SESSIONS=0` keeps one process per turn and
+`RUNNER_CHAT_MAX_OPEN_SESSIONS` (default 8) caps the open sessions.
 
-`Orchestrator:ChatMaxOpenSessions` defaults to 8, with a minimum of 1.
-Studio unsubscribes idle threads after 15 minutes. When the pool is full, it
-unsubscribes the least recently used idle thread before opening another and
-waits when every slot is busy. Codex unloads an unsubscribed thread after its
-own grace period. Studio can retire a process once its last thread closes.
-Studio keeps the opaque thread pointer in machine-local state
-under `agentstudio/chat-sessions/`, keyed by workspace, credential binding,
-context and member. The next send resumes the provider thread after an idle
-close or process restart. If Codex reports the thread history missing, Studio
-starts a thread with recent transcript continuity.
+A workstation turn runs in a session when all of these hold
+(`ChatSessionPolicy`): the setting is on, the profile is local, the turn is
+streamed (the turns route), the sender is known, and the CLI is Claude,
+Codex or agy. It runs on the sender's sign-in when the provider-terms
+admission (`IChatSessionAdmission`) approves one for a Codex turn (TM-D10 A).
+Otherwise only the owner's turns run in a session, on the host's own
+sign-in: a signed-in owner, or the workstation's user when nobody is signed
+in. Every other turn stays one-shot. A remote turn carries a `session` block
+in its work item (`conversationKey`, `contextHash`, `refreshPrompt`,
+`userText`) when the setting is on and the turn is streamed; the Runner runs
+it on its own sign-in, as it runs one-shot turns.
 
-The existing turn API emits `text.delta` for answer chunks and the shared
-Codex renderer supplies step labels. `POST .../turns/{turnId}/stop` sends
-`turn/interrupt`. Studio retires the app-server process tree if the turn
-fails to settle within five seconds. A process disconnect fails its active
-turns, and the next send starts a fresh process. Stop still stores a partial
-reply through the transcript writer before emitting `turn.stopped` with that
-reply's id. The stored reply has `metadata.status: "stopped"`. Older turns
-without this optional field retain their existing representation.
+A conversation is a context plus team member instance, and on the
+workstation also the sign-in binding. It has at most one session. The
+session's first turn sends the complete prompt, which carries the
+transcript continuity. Later turns send only the new message, or the member
+instructions and context evidence again (`=== CURRENT CONTEXT EVIDENCE ===`)
+when their hash changed (`ChatSessionPrompts`). A conversation that changes
+CLI, model, effort, checkout or sign-in gets a new session. Every Codex
+session gets its own clean home with a linked `auth.json` (CAR-37), so no two
+concurrent Codex processes share one credential file. On a Runner each
+session keeps its own read-only checkout, fetched and reset before every
+turn; a new HEAD is announced with the next message.
 
-`GET /api/diagnostics/memory-footprint` adds a live `chatSessions` snapshot
-with `openSessions`, `appServerProcesses` and `appServerTreeRssBytes`.
-The RSS field sums the working set of the app-server processes and their
-descendants on Linux and Windows. It is zero when no processes are alive
-and null when the host cannot sample the process tree.
+Sessions close after 15 idle minutes. `Orchestrator:ChatMaxOpenSessions`
+(default 8, minimum 1) caps the open sessions per host; the least recently
+used idle session closes to make room. When every session runs a turn, or
+the session cannot open or start (the CLI is missing, Codex is older than
+0.99.0 and has no app-server, the session refuses the turn), the turn runs
+one-shot and the reason is logged. An idle-closed or crashed session is
+not resumed: the next turn opens a new session with the complete prompt.
+
+Stop interrupts the running turn (Claude `interrupt` control request, Codex
+`turn/interrupt`, agy `session/cancel`) and drops messages waiting in the
+session; the process stays open for the next turn. A session that does not
+settle within five seconds is closed. The stored reply of a stopped turn
+keeps `metadata.status: "stopped"`. Steering uses the session's native path:
+Claude `priority: "next"` (Claude Code 2.1.327 or later), Codex `turn/steer`,
+agy a second `session/prompt` (agy 1.5.31 or later). When a steered message
+reaches the CLI after its turn ended, the session sends it as a turn of its
+own, and that turn still belongs to the Studio turn that accepted it.
+
+`GET /api/diagnostics/memory-footprint` reports a live `chatSessions`
+snapshot with `openSessions`, `appServerProcesses` and
+`appServerTreeRssBytes`. The process fields keep their names for existing
+readers and count the CLI processes of all open sessions and their
+descendants. RSS is zero when no process is alive and null when the host
+cannot sample the process tree.
 
 ## Chats Sidebar Panel
 

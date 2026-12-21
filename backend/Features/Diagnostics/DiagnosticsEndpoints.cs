@@ -60,7 +60,7 @@ public static class DiagnosticsEndpoints
         // latest periodic census, or takes one when none has run yet or
         // ?fresh=true is given.
         group.MapGet("/memory-footprint", async (MemoryFootprintCensusService service,
-            AgentStudio.Runner.CodexAppServerChatRuntime chatSessions, bool? fresh, CancellationToken ct) =>
+            AgentStudio.Runner.ChatSessionRuntime chatSessions, bool? fresh, CancellationToken ct) =>
         {
             var report = fresh == true || service.Latest is null ? service.LogCensus() : service.Latest;
             return Results.Ok(report with { ChatSessions = await chatSessions.DiagnosticsAsync(ct) });

@@ -299,6 +299,15 @@ public sealed class RunnerOptions
 
     /// <summary>Hard cap on a single CLI run before the runner gives up and reports a blocked completion.</summary>
     public int RunTimeoutSeconds { get; init; }
+
+    /// <summary>
+    /// Project chat turns run in one open CLI session per conversation (E1,
+    /// AGT-5167). <c>RUNNER_CHAT_SESSIONS=0</c> keeps one process per turn.
+    /// </summary>
+    public bool ChatSessions { get; init; } = true;
+
+    /// <summary>Chat sessions this host keeps open at most (<c>RUNNER_CHAT_MAX_OPEN_SESSIONS</c>).</summary>
+    public int ChatMaxOpenSessions { get; init; } = 8;
     public int ModelAcceptanceProbeTimeoutSeconds { get; init; } = RunnerModelAcceptanceProbe.DefaultTimeoutSeconds;
 
     /// <summary>
@@ -687,6 +696,8 @@ public sealed class RunnerOptions
                 ? drainTimeoutValue
                 : EnvInt("RUNNER_DRAIN_TIMEOUT_SECONDS", 3600),
             RunTimeoutSeconds = EnvInt("RUNNER_RUN_TIMEOUT_SECONDS", AgentStudio.TaskServer.Contracts.CodingEmergencyLimit.DefaultSeconds),
+            ChatSessions = OptOut(Val("chat-sessions", "RUNNER_CHAT_SESSIONS")),
+            ChatMaxOpenSessions = EnvInt("RUNNER_CHAT_MAX_OPEN_SESSIONS", 8),
             ModelAcceptanceProbeTimeoutSeconds = Math.Min(600, EnvInt("RUNNER_MODEL_ACCEPTANCE_PROBE_TIMEOUT_SECONDS",
                 RunnerModelAcceptanceProbe.DefaultTimeoutSeconds)),
             HostMaxParallelism = hostMaxParallelism,

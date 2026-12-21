@@ -76,7 +76,13 @@
        deployables must run the same CAR (car-migration-plan.md par.6; T4 adds
        the guard test). -->
   <ItemGroup>
-    <PackageReference Include="CodingAgentRunner" Version="[0.8.0]" />
+    <PackageReference Include="CodingAgentRunner" Version="[0.9.0]" />
+  </ItemGroup>
+
+  <!-- The chat session runtime shared with the Runner (E1, AGT-5167). It needs
+       CodingAgentRunner, which cli-hosting must not reference. -->
+  <ItemGroup>
+    <Compile Include="../cli-hosting/ChatSessions/*.cs" Link="Features/Runner/ChatSessions/Shared/%(Filename)%(Extension)" />
   </ItemGroup>
 
   <!-- TokenEconomy owns the shared historical model-price catalog and cost API.
@@ -89,10 +95,10 @@
        already uses, so call-sites resolve to the library after the duplicated
        app type is deleted. Each alias = one type now sourced from the package. -->
   <ItemGroup>
-    <Using Include="CodingAgentRunner.Model.CliTypes" Alias="CliTypes" />
+    <Using Include="AgentStudio.Cli.StudioCliTypes" Alias="CliTypes" />
     <Using Include="CodingAgentRunner.Model.CliPermissionModes" Alias="CliPermissionModes" />
-    <Using Include="CodingAgentRunner.Model.CliPermissionFlags" Alias="CliPermissionFlags" />
-    <Using Include="CodingAgentRunner.Model.CliContextModes" Alias="CliContextModes" />
+    <Using Include="AgentStudio.Cli.StudioCliPermissionFlags" Alias="CliPermissionFlags" />
+    <Using Include="AgentStudio.Cli.StudioCliContextModes" Alias="CliContextModes" />
     <Using Include="CodingAgentRunner.Model.CliThinkingLevels" Alias="CliThinkingLevels" />
     <Using Include="CodingAgentRunner.Model.CliOutputLine" Alias="CliOutputLine" />
     <Using Include="CodingAgentRunner.Model.CliModelInfo" Alias="CliModelInfo" />

@@ -85,6 +85,59 @@ public sealed class OrchestratorChatFollowUpQueueTests : IDisposable
     }
 
     [SkippableFact]
+    public async Task Enter_on_a_one_shot_turn_queues_the_message_for_the_next_turn()
+    {
+        Skip.If(OperatingSystem.IsWindows(), "The fake codex is a POSIX shell script.");
+        var (service, chat, _) = CreateService();
+        service.Start(Project, _watchPath, new SendOrchestratorChatRequest("First question", null), null, ProjectContext());
+        await WaitForAsync(() => File.Exists(PromptFile(0)));
+        Assert.False(service.CanSteer(ProjectContext()));
+
+        var sender = new ChatSessionSender("local-default", null);
+        var steered = await service.SteerFollowUpAsync(Project, _watchPath,
+            new SendOrchestratorChatRequest("Steer if you can.", null), null, ProjectContext(), CancellationToken.None, sender);
+        Assert.Null(steered.StartedTurnId);
+        Assert.True(steered.Item.IsQueued);
+        Assert.Equal(sender, Assert.Single(service.FollowUps(_watchPath, ProjectContext())).Sender);
+
+        File.WriteAllText(_release, "");
+        await WaitForAsync(() => chat.Read(_watchPath, ProjectContext()).Count == 4);
+        Assert.Equal("Steer if you can.", chat.Read(_watchPath, ProjectContext())[2].Text);
+        await AssertNoFurtherTurnAsync(chat, 4);
+    }
+
+    [Fact]
+    public void Messages_handed_to_a_turn_stay_out_of_the_next_turn_until_they_are_settled()
+    {
+        var store = new OrchestratorChatFollowUpStore(NullLogger<OrchestratorChatFollowUpStore>.Instance);
+        var context = ProjectContext();
+        // A record written before steering has no delivery state and counts as queued.
+        // clock-independent: the stored queuedAt is a fixture value and is never compared with now.
+        var legacy = OrchestratorChatFollowUpStore.PathFor(_watchPath, context);
+        Directory.CreateDirectory(Path.GetDirectoryName(legacy)!);
+        File.WriteAllText(legacy, "[{\"id\":\"legacy\",\"queuedAt\":\"2026-12-01T10:00:00Z\",\"request\":{\"text\":\"Old\"}}]");
+        var handed = store.Add(_watchPath, context, new SendOrchestratorChatRequest("In the turn", null),
+            ChatFollowUpDeliveryStates.InTurn);
+        var lost = store.Add(_watchPath, context, new SendOrchestratorChatRequest("Lost", null),
+            ChatFollowUpDeliveryStates.InTurn);
+        Assert.Null(store.Edit(_watchPath, context, handed.Id, "Changed"));
+        Assert.False(store.Remove(_watchPath, context, handed.Id));
+
+        Assert.Equal(["legacy"], store.TakeAll(_watchPath, context).Select(item => item.Id));
+        Assert.Equal([handed.Id, lost.Id], store.List(_watchPath, context).Select(item => item.Id));
+
+        var delivered = store.SetDelivery(_watchPath, context, handed.Id, ChatFollowUpDeliveryStates.Delivered, null);
+        Assert.Equal("In the turn", delivered!.Request.Text);
+        Assert.Null(store.SetDelivery(_watchPath, context, handed.Id, ChatFollowUpDeliveryStates.InTurn, null));
+        store.SettleInTurn(_watchPath, context, "turn ended");
+        var undelivered = Assert.Single(store.List(_watchPath, context));
+        Assert.Equal((lost.Id, ChatFollowUpDeliveryStates.NotDelivered, "turn ended"),
+            (undelivered.Id, undelivered.Delivery, undelivered.DeliveryReason));
+        Assert.Empty(store.TakeAll(_watchPath, context));
+        Assert.True(store.Remove(_watchPath, context, lost.Id));
+    }
+
+    [SkippableFact]
     public async Task Edited_and_removed_messages_are_sent_as_they_stand_when_the_turn_ends()
     {
         Skip.If(OperatingSystem.IsWindows(), "The fake codex is a POSIX shell script.");

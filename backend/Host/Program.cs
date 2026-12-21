@@ -217,6 +217,9 @@ builder.Services.Configure<HostOptions>(o =>
 // migration corruption. Never fires in production (xunit is not loaded).
 if (underTestHost)
 {
+    // A chat session starts the machine's real Claude Code, Codex or agy.
+    // Test hosts keep chat one-shot unless a test selects the session runtime.
+    builder.Configuration["Orchestrator:ChatSessionRuntime"] = ChatSessionPolicy.Off;
     var configuredRepo = builder.Configuration["TaskRepository"];
     var tempRoot = Path.GetTempPath().Replace('\\', '/');
     var repoIsIsolated = string.IsNullOrWhiteSpace(configuredRepo)

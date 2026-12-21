@@ -57,15 +57,15 @@ The platform's mitigation: spawn every CLI in its **maximum-permission / no-prom
 
 The pure mapper `CliPermissionFlags.For(cliType, mode)` in `AgentTaskboard.Shared` renders these exact args on every spawn. A null/unknown mode normalises to **YOLO**, preserving each driver's pre-feature behaviour byte-for-byte.
 
-| Mode | Claude | Codex | Gemini |
+| Mode | Claude | Codex | agy (stored as `gemini`) |
 |---|---|---|---|
-| **YOLO** (default) | `--dangerously-skip-permissions` | `--sandbox danger-full-access` | `--skip-trust -y` |
-| **Workspace-Write** | `--permission-mode acceptEdits` | `--sandbox workspace-write` | `--skip-trust --approval-mode auto_edit` |
-| **Read-only** | `--permission-mode plan` | `--sandbox read-only` | `--skip-trust --approval-mode default` |
-| **Custom** | *(none)* | *(none)* | `--skip-trust` |
+| **YOLO** (default) | `--dangerously-skip-permissions` | `--sandbox danger-full-access` | `--dangerously-skip-permissions` |
+| **Workspace-Write** | `--permission-mode acceptEdits` | `--sandbox workspace-write` | `--mode auto --sandbox` |
+| **Read-only** | `--permission-mode plan` | `--sandbox read-only` | `--mode plan` |
+| **Custom** | *(none)* | *(none)* | *(none)* |
 
 Notes:
-- **Gemini always keeps `--skip-trust`** in every mode — without it the CLI blocks on the workspace-trust modal, which no unattended runner can answer. "Custom" therefore still injects `--skip-trust` and nothing else.
+- The stored `gemini` id runs agy print mode. Since CodingAgentRunner 0.9.0, which no longer knows `gemini`, Studio's `CliPermissionFlags` alias (`StudioCliPermissionFlags`) renders the `agy` descriptor's flags for it, the flags agy is launched with. The retired Gemini CLI's `--skip-trust` flags no longer apply.
 
 ## Effective-mode probe
 
