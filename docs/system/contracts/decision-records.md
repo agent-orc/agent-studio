@@ -107,6 +107,14 @@ AGT-4975 keep an empty array. A decider that a run made can also carry `runId`.
   through the read API and displays the short form for visible records.
   A missing or inaccessible record leaves the citation text visible.
 
+- A quota distribution round writes one installation record per recorded
+  round with steps `distribution-round`, `distribution-round-applied` and,
+  after an undo, `owner-override` or `distribution-round-undone`. Each step
+  carries `distributionRound` with the readings, window states, allowed,
+  chosen and refused moves, mode and rule revision. Every move the round
+  applies stores the record ID as its `decisionRecordId`. See
+  [Distribution rounds](model-selection-api.md#distribution-rounds-and-the-mode-switch-agt-5246).
+
 Existing entries can lack `decisionId`. Historical entries are retained
 without a migration.
 

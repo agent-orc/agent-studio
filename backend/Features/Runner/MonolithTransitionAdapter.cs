@@ -232,6 +232,19 @@ public static class MonolithTransitionAdapter
 
     public static string? DistributionCardGuard(DistributionCard card) => QuotaDistributionPolicy.CardGuard(card);
 
+    public static DistributionRoundPlan DistributionRound(string? mode, DistributionDecision decision)
+        => QuotaDistributionRoundPolicy.Plan(mode, decision);
+
+    public static bool DistributionRoundDue(DateTime? lastRoundAt, DateTime now, bool signalled)
+        => QuotaDistributionRoundPolicy.Due(lastRoundAt, now, signalled);
+
+    public static IReadOnlyList<DistributionWindowSignal> DistributionSignals(IReadOnlyList<DistributionWindow> windows,
+        IReadOnlyList<DistributionWindowSignal> previous, DateTime now)
+        => QuotaDistributionRoundPolicy.Signals(windows, previous, now);
+
+    public static (IReadOnlyList<QuotaOrderHint> Hints, IReadOnlyList<QuotaHold> Holds) DistributionDispatchTerms(
+        DistributionRoundTermsFacts facts) => QuotaDistributionRoundPolicy.DispatchTerms(facts);
+
     /// <summary>AGT-5281: a Ready card of a paused Outcome is held; running cards finish.</summary>
     public static GoalPickupDecision GoalPickup(GoalPickupFacts facts) => GoalPausePickupPolicy.Decide(facts);
 

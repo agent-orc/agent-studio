@@ -21,5 +21,21 @@ public static class CardMoveEndpoints
             .RequirePermission(IamPermissions.WorkspaceOperate);
         app.MapGet("/api/quota-distribution/allowances", (CardMoveStore store) => Results.Ok(store.ReadAllowances()))
             .RequirePermission(IamPermissions.WorkspaceOperate);
+        // AGT-5246: distribution rounds, newest first, and the undo of every applied move of one round.
+        app.MapGet("/api/quota-distribution/rounds", (int? limit, DistributionRoundService rounds) =>
+            Results.Ok(rounds.Rounds(Math.Clamp(limit ?? 50, 1, 200))))
+            .RequirePermission(IamPermissions.WorkspaceOperate);
+        app.MapPost("/api/quota-distribution/rounds/{id}/undo", (string id, HttpContext context,
+            DistributionRoundService rounds, AccessSecurityStore security) =>
+        {
+            var owner = AgentStudio.DecisionRecords.StudioDecisionContext.Owner(context, security);
+            var result = rounds.Undo(id, TaskCrudEndpoints.OperatorActor(context), owner?.User.Id);
+            return result.Error switch
+            {
+                null => Results.Ok(result.Round),
+                "round-not-found" => Results.NotFound(new { error = result.Error }),
+                _ => Results.Conflict(new { error = result.Error, round = result.Round }),
+            };
+        }).RequirePermission(IamPermissions.WorkspaceOperate);
     }
 }

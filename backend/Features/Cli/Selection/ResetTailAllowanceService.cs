@@ -124,6 +124,45 @@ internal sealed class ResetTailAllowanceService(CardMoveStore store, QuotaChange
         }
     }
 
+    /// <summary>
+    /// Undoes an active allowance before the reset, for a round undo (AGT-5246): restores the cap change
+    /// through the quota change adapter and ends the allowance as restored. A refused restore keeps the
+    /// allowance active and returns the adapter's code; a retry reuses the same restore request.
+    /// </summary>
+    public (TailAllowance? Allowance, string? Refusal) Undo(string id, string actor)
+    {
+        lock (_gate)
+        {
+            var allowance = store.ReadAllowances().FirstOrDefault(row => row.Id == id);
+            if (allowance is null) return (null, "allowance-not-found");
+            if (allowance.Status == Active && !allowance.Applied) allowance = Confirm(allowance);
+            if (allowance.Status == Active && Now >= allowance.Until) allowance = End(allowance, Restored, "window-reset");
+            string? refusal = null;
+            if (allowance.Status == Active)
+            {
+                try
+                {
+                    var receipt = adapter.PreviewRestore(allowance.ChangeId,
+                        new(RestoreId(allowance), $"quota-distribution undo of tail allowance {allowance.Id}"), actor, early: true);
+                    if (receipt.Request.Plan.Restores == allowance.ChangeId && receipt.Request.Applied is null)
+                        adapter.Acknowledge(receipt.Request.Plan.Id, new(receipt.Request.ApprovalDigest), actor);
+                    var original = adapter.Read(allowance.ChangeId);
+                    if (original.RestoredBy is not null) allowance = End(allowance, Restored, "undone");
+                    else refusal = original.RestoreRequest?.Reason ?? "quota-restore-refused";
+                }
+                catch (OperatorAdmissionException error)
+                {
+                    refusal = error.Code;
+                }
+            }
+            return (RecordEvents(allowance), refusal);
+        }
+    }
+
+    /// <summary>One restore request id per allowance, so a retried undo reuses its request.</summary>
+    private static Guid RestoreId(TailAllowance allowance) =>
+        new(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("undo:" + allowance.Id))[..16]);
+
     private static string ChangeReason(TailAllowance allowance)
     {
         var reason = $"quota-distribution tail allowance {allowance.Id}: round {allowance.RoundId}, "
@@ -172,7 +211,9 @@ internal sealed class ResetTailAllowanceService(CardMoveStore store, QuotaChange
                 + $"{allowance.ResetAt:u}; the coding reserve does not apply until then.", context))
             allowance = Update(allowance, current => current with { ApplyRecorded = true });
         if (allowance.Status == Active || allowance.EndRecorded) return allowance;
-        var summary = allowance.Status == Restored
+        var summary = allowance.Status == Restored && allowance.EndReason == "undone"
+            ? $"Quota distribution allowance for {subject} was undone; the cap is restored."
+            : allowance.Status == Restored
             ? $"Quota distribution allowance for {subject} ended at the reset; the cap is restored."
             : $"Quota distribution could not raise the cap of {subject} ({allowance.EndReason}).";
         if (feed.Record(allowance.Project, OrchestratorLogTopics.DistributionAllowance, $"{allowance.Id}:{allowance.Status}",

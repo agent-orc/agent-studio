@@ -35,6 +35,7 @@
     "PUT /api/cli/quota/wait-policy -> workspace.settings.write",
     "PUT /api/model-selection/policy/consumers/{consumer} -> workspace.settings.write",
     "PUT /api/model-selection/policy/provider-preference -> workspace.operate",
+    "PUT /api/model-selection/policy/quota-distribution -> workspace.settings.write",
     "PUT /api/model-selection/policy/reserve -> workspace.settings.write"
   ],
   "DossierAuthoringEndpoints": [

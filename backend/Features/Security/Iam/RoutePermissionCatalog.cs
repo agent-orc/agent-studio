@@ -451,9 +451,10 @@ public static class RoutePermissionCatalog
         // installation setting; the operator sets and ends it, running cards are never re-routed.
         Add("R", IamPermissions.WorkspaceRead, "/api/model-selection/policy/provider-preference");
         Add("W", IamPermissions.WorkspaceOperate, "/api/model-selection/policy/provider-preference");
-        Add("POST", IamPermissions.WorkspaceOperate, "/api/quota-distribution/moves", "/api/quota-distribution/moves/{}/undo");
+        Add("POST", IamPermissions.WorkspaceOperate, "/api/quota-distribution/moves", "/api/quota-distribution/moves/{}/undo",
+            "/api/quota-distribution/rounds/{}/undo");
         Add("R", IamPermissions.WorkspaceOperate, "/api/quota-distribution/active",
-            "/api/quota-distribution/step-moves", "/api/quota-distribution/allowances");
+            "/api/quota-distribution/step-moves", "/api/quota-distribution/allowances", "/api/quota-distribution/rounds");
         Add("R", IamPermissions.WorkspaceSettingsWrite, "/api/cli/quota/changes/**");
         Add("POST", IamPermissions.WorkspaceSettingsWrite, "/api/cli/quota/changes/**");
         Add("W", IamPermissions.WorkspaceSettingsWrite,
@@ -462,6 +463,7 @@ public static class RoutePermissionCatalog
             "/api/cli/quota/wait-policy", "/api/cli/maintenance-model", "/api/cli/model-routing/**",
             "/api/model-selection/policy/consumers/{}",
             "/api/model-selection/policy/reserve", "/api/model-selection/policy/pace/{}/{}",
+            "/api/model-selection/policy/quota-distribution",
             "/api/clients/{}/defaults", "/api/clients/{}/runner-capacity", "/api/git/branch-sweep/settings",
             "/api/orchestration/rollout/**");
         Add("POST", IamPermissions.WorkspaceRead, "/api/token-pricing/calculate", "/api/token-pricing/what-if", "/api/component-routing/resolve");

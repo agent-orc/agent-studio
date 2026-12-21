@@ -1042,8 +1042,8 @@ cards during slot admission with reason `quota-near-limit` and a named
 provider window reset. Quota and forecast holds share the existing cap of
 25 percent of Ready, at most 24 hours per hold and one renewal. Quota holds
 end by the reset at the latest. Absent quota terms preserve the existing
-dispatch behavior. Applied distribution rounds will supply these terms in
-AGT-5246. Edges stay in the plan with
+dispatch behavior. Applied distribution rounds supply these terms
+(AGT-5246, see Quota distribution rounds below). Edges stay in the plan with
 the dispatcher origin; they never rewrite owner or Dossier edges. Exclusive
 marks survive reevaluation while their cards remain Ready or in flight.
 
@@ -1553,3 +1553,26 @@ window. The bounded plan reserves headroom and the move count for active
 actions. Metered targets also require an explicit Owner cost budget and an
 estimated cost within the remaining budget. Applying and restoring actions
 belongs to the subsequent applier slices.
+
+### Quota distribution rounds (AGT-5246)
+
+`QuotaDistributionRoundPolicy` holds the round rules of QD-D1 C and QD-D8 B.
+`Plan(mode, decision)` returns whether a round records, whether it applies and
+the chosen moves. `off` (also an unknown stored mode) records nothing.
+A decision that refuses the round with `single-provider` skips it without a
+record. `shadow` records the default plan without applying it. `rules` applies
+the default plan with chooser `rules`. `team` also applies the default plan,
+with chooser `rules-default`, until the Quota steward chooses within the
+allowed moves (AGT-5247). `Due` runs a round 15 minutes after the previous one
+or at once when a signal was raised. `Signals` turns window states into
+`quota.reset-headroom` (state `use-before-reset`) and `quota.near-limit`
+(states `near-limit` and `blocked`). An occurrence stays current while its
+state holds and for at least one hour after it was raised. A provider window
+therefore raises at most one event per hour. Its key carries the hour it was
+raised in, so a restart within that hour reproduces the published key.
+`DispatchTerms` turns the order and hold actions of the latest recorded round
+into `QuotaOrderHint` and `QuotaHold` terms. Only an applied round that was not
+undone contributes, while the mode is `rules` or `team`. A later shadow round,
+an undo, the mode `off` or `shadow`, and the action's expiry or window reset
+end them. The rule revision `quota-distribution-rules.2026.12.1` is recorded
+with each round. Hosts call these rules through `MonolithTransitionAdapter`.
