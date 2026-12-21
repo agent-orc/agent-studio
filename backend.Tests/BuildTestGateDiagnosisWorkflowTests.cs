@@ -64,12 +64,17 @@ public sealed class BuildTestGateDiagnosisWorkflowTests : IDisposable
     [InlineData("red", "both", GateFailureClasses.Environment)]
     [InlineData("green", "both", GateFailureClasses.Environment)]
     [InlineData("green", "clean-only", GateFailureClasses.Environment)]
+    [InlineData("green", "clean-only-after-test", GateFailureClasses.Environment)]
+    [InlineData("green", "test-name", GateFailureClasses.Product)]
+    [InlineData("green", "test-assertion-tail", GateFailureClasses.Product)]
+    [InlineData("red", "test-assertion", GateFailureClasses.IntegrationBranch)]
+    [InlineData("unavailable", "test-assertion", GateFailureClasses.Undecidable)]
     [Trait("Category", "MachineBound")]
     public async Task Repeated_command_failure_compares_develop_and_preserves_crash_attribution(
         string baselineState, string crashMode, string expectedClass)
     {
         if (OperatingSystem.IsWindows()) return;
-        var crash = crashMode != "none";
+        var crash = crashMode is "both" or "clean-only" or "clean-only-after-test";
         Write("packages.lock.json", "{\"version\":1,\"dependencies\":{}}");
         const string definition = """
             schemaVersion: 1
@@ -103,6 +108,14 @@ public sealed class BuildTestGateDiagnosisWorkflowTests : IDisposable
         {
             "both" => compilerCrash,
             "clean-only" => "case \"$NUGET_PACKAGES\" in *diagnostics*)\n" + compilerCrash + ";;\nesac\n" + codeFailure,
+            "clean-only-after-test" => "case \"$NUGET_PACKAGES\" in *diagnostics*)\n" + compilerCrash + ";;\nesac\n" +
+                "echo '  Failed Product.Tests.ReportsCrash [12 ms]'\nexit 1\n",
+            "test-name" => "echo '  Failed Product.Tests.ReportsCrash(message: csc exited with code 139) [12 ms]'\nexit 1\n",
+            "test-assertion" => "echo '  Failed Product.Tests.ReportsCrash [12 ms]'\n" +
+                "echo 'Expected: System.ExecutionEngineException; JavaScript heap out of memory' >&2\nexit 1\n",
+            "test-assertion-tail" => "echo '  Failed Product.Tests.ReportsCrash [12 ms]'\n" +
+                "i=0; while [ \"$i\" -lt 310 ]; do echo 'assertion detail'; i=$((i + 1)); done\n" +
+                "echo 'Expected: System.ExecutionEngineException'\nexit 1\n",
             _ => codeFailure,
         };
         Write(".agent-studio/base-check", verify + "exit 0\n");
@@ -163,7 +176,10 @@ public sealed class BuildTestGateDiagnosisWorkflowTests : IDisposable
         Assert.Equal(crash ? MergeIntoIntegrationOutcome.GateEnvironmentFailure : MergeIntoIntegrationOutcome.Error,
             blocked.Outcome);
         if (!crash) Assert.Equal(AcceptedIntegrationFailureCodes.BuildGateFailed, blocked.FailureCode);
-        if (crashMode == "clean-only") Assert.Contains("clean-repeat-crash-reason=", result.Reason);
+        if (crashMode is "clean-only" or "clean-only-after-test")
+            Assert.Contains("clean-repeat-crash-reason=", result.Reason);
+        if (crashMode == "test-assertion-tail")
+            Assert.DoesNotContain("Failed Product.Tests.ReportsCrash", result.Output);
         if (baselineState == "green" && !crash)
         {
             var replay = await runner.RunAsync(request, null, null, PostStepMode.Fail, TimeSpan.FromMinutes(1), CancellationToken.None);

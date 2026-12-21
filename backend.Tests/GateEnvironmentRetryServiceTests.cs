@@ -878,8 +878,10 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
         Assert.Equal(0, stack.Gate.Invocations);
     }
 
-    [Fact]
-    public async Task Repeated_non_test_command_failure_does_not_spend_a_host_repair_attempt()
+    [Theory]
+    [InlineData("repository lint failed")]
+    [InlineData("  Failed Product.Tests.ReportsCrash(message: csc exited with code 139) [12 ms]")]
+    public async Task Repeated_product_failure_does_not_spend_a_host_repair_attempt(string output)
     {
         if (OperatingSystem.IsWindows()) return;
         var definition = Directory.CreateDirectory(Path.Combine(_repo, ".agent-studio")).FullName;
@@ -894,7 +896,7 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
             """);
         File.WriteAllText(Path.Combine(definition, "prepare"), "#!/bin/sh\nexit 0\n");
         File.WriteAllText(Path.Combine(definition, "check"),
-            "#!/bin/sh\nif test -f product.txt; then echo 'repository lint failed' >&2; exit 1; fi\n");
+            $"#!/bin/sh\nif test -f product.txt; then printf '%s\\n' '{output}' >&2; exit 1; fi\n");
         Git(_repo, "add", "-A");
         Git(_repo, "commit", "-m", "gate fixture");
         var baseline = Git(_repo, "rev-parse", "HEAD");

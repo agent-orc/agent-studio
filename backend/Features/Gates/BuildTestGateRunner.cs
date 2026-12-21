@@ -1586,10 +1586,16 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
     {
         if (result?.Verdict != BuildTestGateVerdict.Fail) return null;
         var failed = result.Processes.LastOrDefault(process => process.ExitCode != 0 || process.TimedOut || process.LaunchError is not null);
+        if (failed?.OomKilled == true) return GateEnvironmentKinds.OomKilled;
+        if (failed?.StageStall is not null) return GateEnvironmentKinds.StageStalled;
         var output = failed is null ? result.Output : failed.StandardOutput + "\n" + failed.StandardError;
         var exitCode = result.ExitCode == 137 && (result.ViolatedBudget is not null || failed?.TimedOut == true || failed?.Cancelled == true)
             ? null : result.ExitCode;
-        return GateFailureTriagePolicy.CrashKind(exitCode, result.Reason + "\n" + output);
+        var failedTestsObserved = failed?.FailedTestsObserved == true
+            || failed?.TestReport?.FailedTests.Count > 0
+            || GateFailureTriagePolicy.HasFailedTests(output);
+        return GateFailureTriagePolicy.CrashKind(exitCode, result.Reason, output,
+            result.FailureKind == BuildTestGateFailureKind.Environment, failedTestsObserved);
     }
 
     private static bool? DiagnosticCommandPassed(BuildTestGateResult? baseline, DiagnosticCommand command)

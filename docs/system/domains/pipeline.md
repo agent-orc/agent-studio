@@ -238,7 +238,10 @@ or compiler errors. A baseline cache hit must prove the same command ran
 successfully. Crash evidence takes precedence over a reproduced failure,
 including compiler exit 139, `System.ExecutionEngineException`, the CAC-18
 toolchain startup signatures, memory kills and stage stalls. Those retain the
-applicable environment kind and existing retry policy.
+applicable environment kind and existing retry policy. When a command reports
+failed tests, crash text in test names or assertion messages alone does not
+establish a toolchain fault. Recorded process termination and a crash found by
+the clean diagnostic repeat retain precedence.
 
 ### Shared affected-suite selection (AGT-4031)
 

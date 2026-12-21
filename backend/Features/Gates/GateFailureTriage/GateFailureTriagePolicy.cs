@@ -139,10 +139,41 @@ public static partial class GateFailureTriagePolicy
             entry.Kind == GateEnvironmentKinds.Transport
             && evidence.Contains(entry.Marker, StringComparison.OrdinalIgnoreCase));
 
+    internal static bool HasFailedTests(string output)
+        => GateTestTiming.HasFailedTests(string.Join('\n', output.Split('\n').Select(CleanOutputLine)));
+
+    private static bool RecordedOomKill(string reason)
+    {
+        const string guardPrefix = "guard step failed without a failing guard test (";
+        const string guardSeparator = "), full suite not run: ";
+        if (reason.StartsWith(guardPrefix, StringComparison.Ordinal))
+        {
+            var start = reason.IndexOf(guardSeparator, StringComparison.Ordinal);
+            if (start >= 0) reason = reason[(start + guardSeparator.Length)..];
+        }
+        return reason.StartsWith(GateEnvironmentKinds.OomReasonPrefix, StringComparison.Ordinal);
+    }
+
     // Shared by the runner's experiment and the durable log reader. A crash
     // remains an environment fault even when it repeats on a fresh checkout.
-    internal static string? CrashKind(int? exitCode, string evidence)
+    internal static string? CrashKind(
+        int? exitCode, string reason, string output, bool environmentFailure, bool failedTestsObserved)
     {
+        // The gate's own termination reason and exit status are evidence even
+        // when some tests failed before the process was stopped.
+        if (environmentFailure && RecordedOomKill(reason))
+            return GateEnvironmentKinds.OomKilled;
+        if (environmentFailure && reason.StartsWith(GateEnvironmentKinds.StageStalled + ":", StringComparison.Ordinal))
+            return GateEnvironmentKinds.StageStalled;
+
+        // Test names and assertion messages can quote every textual crash
+        // signature below. A reported test failure is evidence that the
+        // toolchain reached test execution, so text alone cannot establish
+        // a toolchain crash in that command.
+        if (failedTestsObserved)
+            return exitCode is 139 or 137 ? GateEnvironmentKinds.Toolchain : null;
+
+        var evidence = reason + "\n" + output;
         if (GateEnvironmentKinds.NamesOomKill(evidence)) return GateEnvironmentKinds.OomKilled;
         if (evidence.Contains("stage-stalled:", StringComparison.OrdinalIgnoreCase)
             || evidence.Contains("violated stage-stalled budget", StringComparison.OrdinalIgnoreCase))
@@ -194,19 +225,37 @@ public static partial class GateFailureTriagePolicy
         if (ProjectDefinitionIssueText.IsInvalidReason(log.Reason))
             return Definition(log.Reason);
 
-        if (string.Equals(log.FailureKind, nameof(BuildTestGateFailureKind.Environment), StringComparison.Ordinal)
-            && GateEnvironmentKinds.NamesOomKill(log.Reason))
+        var environmentFailure = string.Equals(log.FailureKind, nameof(BuildTestGateFailureKind.Environment), StringComparison.Ordinal);
+        var reason = log.Reason.StartsWith("reason=", StringComparison.Ordinal) ? log.Reason["reason=".Length..] : log.Reason;
+        var commandOutput = LastCommandOutput(log.Output);
+        var compilerError = FirstFrontendCompilerError(commandOutput);
+        IReadOnlyList<string> items = compilerError is null ? FailingItems(log.Output) : [compilerError];
+        var diagnosedTests = DiagnosedFailedTests().Match(log.Reason);
+        var failedTestsObserved = diagnosedTests.Success
+            || HasFailedTests(commandOutput)
+            || IntegrationGateReceipts.LastProcessObservedFailedTests(gateLog);
+        if (environmentFailure && (RecordedOomKill(reason)
+            || !failedTestsObserved && GateEnvironmentKinds.NamesOomKill(reason)))
             return Environment(GateEnvironmentKinds.OomKilled, log.Reason, [GateEnvironmentKinds.OomKilled]);
 
-        var commandOutput = LastCommandOutput(log.Output);
+        var diagnosis = Diagnosis(log.Reason);
         // The gate itself can kill a process at its budget. Its resulting
         // SIGKILL exit does not establish an independent memory crash.
         var crashExit = log.ExitCode == 137 && log.Budget is not ("" or "none") ? null : log.ExitCode;
-        var crash = CrashKind(crashExit, log.Reason + "\n" + commandOutput);
+        var crash = log.Budget == GateEnvironmentKinds.StageStalled ? GateEnvironmentKinds.StageStalled
+            : CrashKind(crashExit, reason, commandOutput, environmentFailure, failedTestsObserved);
         // A diagnostic repeat can discover a crash even if the original
         // command's output did not contain its signature.
-        var diagnosticCrash = DiagnosticCrash().Match(log.Reason);
-        if (diagnosticCrash.Success) crash = diagnosticCrash.Groups["value"].Value;
+        var diagnosisStart = log.Reason.LastIndexOf("; diagnosis=", StringComparison.Ordinal);
+        var diagnosisSuffix = diagnosisStart < 0 ? "" : log.Reason[diagnosisStart..];
+        var diagnosticCrash = DiagnosticCrash().Match(diagnosisSuffix);
+        // A crash marker from an older receipt can itself have been derived
+        // from test text. Keep a marker with independent termination evidence
+        // or a crash recorded by the diagnostic repeat.
+        if (environmentFailure && diagnosis.Classification == DeliveryFailureDiagnosis.Environment && diagnosticCrash.Success
+            && (!failedTestsObserved || crash is not null
+                || diagnosisSuffix.Contains("; clean-repeat-crash-reason=", StringComparison.Ordinal)))
+            crash = diagnosticCrash.Groups["value"].Value;
         if (crash is not null)
         {
             var crashMarkers = EnvironmentMarkers.Where(entry => entry.Kind == crash
@@ -217,17 +266,13 @@ public static partial class GateFailureTriagePolicy
             return Environment(crash, EnvironmentSentence(crash, crashMarkers[0]), crashMarkers);
         }
 
-        var compilerError = FirstFrontendCompilerError(commandOutput);
-        IReadOnlyList<string> items = compilerError is null ? FailingItems(log.Output) : [compilerError];
         var flakeClaim = GateFlakeLabelPolicy.Check(log.RetryPerformed, log.FlakyClassification, log.FlakyQuarantined);
         if (!flakeClaim.Allowed)
             return Undecidable(items, flakeClaim.Reason, ["flake-label-without-rerun"]);
 
         // AGT-2916: an experiment beats a text match.
-        var diagnosis = Diagnosis(log.Reason);
         // A targeted comparison records the tests assigned to its verdict.
         // Old receipts continue to get their failing items from the output tail.
-        var diagnosedTests = DiagnosedFailedTests().Match(log.Reason);
         if (diagnosedTests.Success)
         {
             var names = diagnosedTests.Groups["value"].Value.Split(',', StringSplitOptions.RemoveEmptyEntries);
@@ -264,6 +309,7 @@ public static partial class GateFailureTriagePolicy
             return Product(items, ["diagnosis=product"]);
 
         var environment = EnvironmentMarkers
+            .Where(entry => !failedTestsObserved || entry.Kind is not (GateEnvironmentKinds.WorkerCrash or GateEnvironmentKinds.StageStalled))
             .Where(entry => log.Reason.Contains(entry.Marker, StringComparison.OrdinalIgnoreCase)
                 || log.Output.Contains(entry.Marker, StringComparison.OrdinalIgnoreCase))
             .ToList();
@@ -284,8 +330,7 @@ public static partial class GateFailureTriagePolicy
             return Environment(first.Kind, EnvironmentSentence(first.Kind, first.Marker), markers);
         }
 
-        if (string.Equals(log.FailureKind, nameof(BuildTestGateFailureKind.Environment), StringComparison.Ordinal)
-            && items.Count == 0)
+        if (environmentFailure && items.Count == 0 && !failedTestsObserved)
         {
             return Environment(
                 GateEnvironmentKinds.Toolchain,
