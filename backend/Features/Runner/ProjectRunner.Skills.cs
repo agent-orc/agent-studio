@@ -59,11 +59,17 @@ public partial class ProjectRunner
         var entries = MonolithTransitionAdapter.CheckSkillDelivery(selection, paths);
         if (entries.Count == 0) return (false, null, execution);
 
-        var failure = AiOperatorDecisionGateway.AdmitSkillContext(entries);
+        var failure = AiOperatorDecisionGateway.AdmitSkillContext(selection, entries);
         if (failure is not null)
         {
-            if (!completingExtension) selection.WriteReceipt(TaskPaths.ResultsDir(task.FolderPath), selection.Revise(entries));
+            selection.WriteReceipt(TaskPaths.ResultsDir(task.FolderPath), selection.Revise(
+                entries.Where(entry => entry.Reason != RunSkillSelection.Extension).ToArray()));
             return (false, failure, execution);
+        }
+        if (!entries.Any(entry => entry.Reason == RunSkillSelection.Extension))
+        {
+            selection.WriteReceipt(TaskPaths.ResultsDir(task.FolderPath), selection.Revise(entries));
+            return (false, null, execution);
         }
         if (completingExtension) return (false, "The skill extension changed paths requiring another skill.", execution);
 
