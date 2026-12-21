@@ -37,7 +37,13 @@ The design rule tests in frontend lint check the generated section. Run
 3. Add a row to the table above.
 4. If the skill ships scripts: put them under `scripts/` and reference them
    from `SKILL.md`.
-5. Add a pointer in [`AGENTS.md`](../../AGENTS.md) when the skill is
+5. To install the package in the backend catalogue, add a valid `skill.json`
+   following the [sidecar contract](../../docs/system/contracts/role-skills.md#package-sidecar).
+   Use a unique skill id and include every additional instructional file in
+   `deliveryFiles`. The backend embeds package files automatically, excluding
+   `scripts/` and `tests/` subtrees. Packages without a sidecar are absent
+   from the Skill library. Duplicate ids produce error rows and cannot be selected.
+6. Add a pointer in [`AGENTS.md`](../../AGENTS.md) when the skill is
    load-bearing for a category of work agents already do.
 
 ## How agents find this

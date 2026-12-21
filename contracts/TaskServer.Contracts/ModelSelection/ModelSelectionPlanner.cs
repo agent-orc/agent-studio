@@ -342,7 +342,7 @@ public static class ModelSelectionPlanner
             : pins.CliType!.Trim().ToLowerInvariant();
         var reserve = SelectionWorkClasses.UsesReserve(request.WorkClass ?? SelectionWorkClasses.ForConsumer(request.Consumer))
             ? 0 : Math.Clamp(facts.ShortStepReservePoints, 0, 50);
-        IQuotaCapTable caps = reserve == 0 ? facts.Caps : new ReservedCaps(facts.Caps, reserve);
+        IQuotaCapTable caps = reserve == 0 ? facts.Caps : new ReservedCaps(facts.Caps, reserve, facts.ReserveLifted);
         var nowUtc = facts.NowUtc;
         QuotaSnapshot? SnapshotForModel(string? provider, string? model)
             => SelectionQuotaMath.ForModel(facts.SnapshotFor(provider), model);
@@ -729,15 +729,19 @@ public static class ModelSelectionPlanner
         };
     }
 
-    private sealed class ReservedCaps(IQuotaCapTable caps, int reserve) : IQuotaCapTable
+    private sealed class ReservedCaps(IQuotaCapTable caps, int reserve,
+        Func<string, string, string?, DateTime?, bool>? lifted = null) : IQuotaCapTable
     {
         public int GetCap(string cliType, string windowLabel) => GetCap(cliType, windowLabel, null);
 
         public int GetCap(string cliType, string windowLabel, string? subscriptionKey) =>
             SelectionQuotaMath.EffectiveCap(caps.GetCap(cliType, windowLabel, subscriptionKey), reserve);
 
+        // A reset-tail allowance names one observed window, so only a reading with its reset lifts the reserve.
         public int GetCap(string cliType, string windowLabel, string? subscriptionKey, DateTime? resetAt) =>
-            SelectionQuotaMath.EffectiveCap(caps.GetCap(cliType, windowLabel, subscriptionKey, resetAt), reserve);
+            lifted?.Invoke(cliType, windowLabel, subscriptionKey, resetAt) == true
+                ? caps.GetCap(cliType, windowLabel, subscriptionKey, resetAt)
+                : SelectionQuotaMath.EffectiveCap(caps.GetCap(cliType, windowLabel, subscriptionKey, resetAt), reserve);
     }
 
     private static SelectionRoute PrimaryRoute(

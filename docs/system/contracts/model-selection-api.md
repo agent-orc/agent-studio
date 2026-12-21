@@ -198,3 +198,83 @@ execution events.
 The usage cockpit response (`GET /api/usage/cockpit`) adds `shortStepReservePoints` and `routingUsage`, an array of `{ "provider": string, "executions": number, "switchExecutions": number }`. It counts `executed` receipts for the current usage-calendar week in visible projects; unscoped receipts require permission to see unattributed usage. A switched execution has different `from.cliType` and `to.cliType`. Return receipts use the returned route as `from`, so they do not count as switches. Historical calls without execution receipts are not inferred.
 
 The monolith stores events as daily JSONL under `<TaskRepository>/.runtime/model-selection/`. Event files are retained for 90 days; daily count summaries by provider, rule, and consumer are retained for 400 days. The active projection is rebuilt from the last 14 days at startup.
+
+## Temporary card distribution moves (AGT-5243)
+
+The backend owns `.runtime/quota-distribution/card-moves.json` in the task
+repository. A move has a stable ID, project and card key, target CLI, model and
+thinking level, UTC expiry, optional usage-percent ceiling, round and decision
+record references, reason, actor and creation time. Ended records retain their
+end reason and timestamp. Card route fields remain untouched.
+
+All three operations require `workspace.operate`. The two writes use operator
+operation `routing.distribution.apply` (T1, free confirmation level).
+
+- `POST /api/quota-distribution/moves` accepts an array of objects with
+  `cardKey`, `project`, `targetCli`, `model`, `thinkingLevel`, `until`,
+  optional `endsAtUsedPct`, `roundId`, `decisionRecordId` and `reason`.
+  Each item is checked against current distribution facts. Returns an array
+  of `{move, reason}` with HTTP 200 if all apply, or HTTP 409 if any item is
+  refused. Successful items in a mixed response are durable. A refusal has
+  a null move and a policy reason code. Expiry cannot exceed the allowed reset.
+- `GET /api/quota-distribution/active` returns the currently active move records,
+  reconciling expired and guarded moves as it reads.
+- `POST /api/quota-distribution/moves/{id}/undo` takes the ID returned on apply.
+  Returns the ended record (including for repeated undo), or HTTP 404 for an
+  unknown ID.
+
+The selection service considers active moves for fresh coding selections only.
+It rechecks claimed, hard-pin and Owner-route guards and uses the existing
+operator-switch planner. A successful move must match the complete target
+route. The ledger records rule `team-distribution` with `distributionMoveId`,
+without creating an enduring fallback hysteresis entry. A planner refusal
+retains normal selection and records the refused move ID and reason.
+Apply, expiry and undo emit `distribution_move` timeline entries with move
+and decision record IDs, from and to routes, operation and reason. A periodic
+backend reconciliation also ends expired moves without a selection call.
+
+## Review step moves and the reset-tail allowance (AGT-5244)
+
+Distribution rounds apply these two time-boxed changes in process through
+`StepMoveService.Apply` and `ResetTailAllowanceService.Apply`. Each request
+carries the round's `QuotaDistributionPolicy` decision. A change is written
+only when that decision lists it under `allowedMoves`. Otherwise the refusal
+reason the decision gives for it is returned, for example `metered-cap`, or
+`not-allowed`. Records live next to the card moves in
+`.runtime/quota-distribution/step-moves.json` and `allowances.json`. They
+carry id, project, round and decision record ids, reason, actor, set time,
+`until` and a status: `active`, `restored`, `superseded` or `failed`.
+
+- A step move writes the step route through the step-route writer of
+  `POST /api/projects/{project}/step-routes`, with pin mode `preference` and
+  a reason naming the move, round and decision record. It keeps the returned
+  change id and calls the writer's undo at `until`, which is at most the
+  allowed reset. A `target-changed` undo ends the move as `superseded` and
+  leaves the later write in place. A step whose setting, step selection,
+  pipeline type selection or consumer selection carries pin mode `hard` is
+  refused with `hard-pin`. A second active move of the same step is refused
+  with `active-move`. An undo made through the step-route endpoint ends the
+  move as `restored` with reason `undone`.
+- A tail allowance needs an account (`subscriptionKey`) and a weekly window
+  with at most 6 hours to its reset. It writes a cap change (field `cap`,
+  points from the decision's ceiling, 98) through the quota change adapter,
+  with deadline and approved window at the reset, and acknowledges it at once.
+  The cap applies only to that reset, so the reset restores the baseline. The
+  adapter then raises no restore request for it. While the allowance is active,
+  coding admission does not subtract the short-step reserve for that window.
+  The 5-hour window keeps its cap. Refusals: `allowance-active` (one active
+  allowance per provider window), `not-weekly`, `outside-tail`,
+  `account-required`, and `account-cap-configured` (a label-wide account cap
+  exists, which the reset-scoped cap would replace). A cap change refused by
+  the adapter ends the allowance as `failed` with the adapter's code.
+
+The card move reconciliation timer also restores both kinds every minute and
+once at backend start. It confirms writes interrupted by a restart: a step
+move without a change id or an allowance without an acknowledged change. The
+writer's ledger or the quota change record decides whether the write landed.
+Apply, restore, supersede and failure append operator feed entries with topic
+`distribution_step_move` or `distribution_allowance`. Each entry has receipt
+id `<topic>:<id>:<apply|restored|superseded|failed>`, and failures are alerts.
+`GET /api/quota-distribution/step-moves` and
+`GET /api/quota-distribution/allowances` (`workspace.operate`) return all
+records of each kind.

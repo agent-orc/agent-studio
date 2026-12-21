@@ -13,6 +13,8 @@ AgentStudio.Benchmarks.IBenchPhaseEffects | Singleton | AgentStudio.Benchmarks.B
 AgentStudio.Bus.AgentMessageBusBridge | Singleton | AgentStudio.Bus.AgentMessageBusBridge
 AgentStudio.Bus.AgentMessageBusStore | Singleton | AgentStudio.Bus.AgentMessageBusStore
 AgentStudio.Bus.BusAggregationCache | Singleton | AgentStudio.Bus.BusAggregationCache
+AgentStudio.Cli.CardMoveService | Singleton | AgentStudio.Cli.CardMoveService
+AgentStudio.Cli.CardMoveStore | Singleton | AgentStudio.Cli.CardMoveStore
 AgentStudio.Cli.ClaudeModelDiscovery | Singleton | AgentStudio.Cli.ClaudeModelDiscovery
 AgentStudio.Cli.ClaudeOneShot | Singleton | AgentStudio.Cli.ClaudeOneShot
 AgentStudio.Cli.ClaudeSessionInspector | Singleton | AgentStudio.Cli.ClaudeSessionInspector
@@ -28,6 +30,7 @@ AgentStudio.Cli.CliVersionTracker | Singleton | AgentStudio.Cli.CliVersionTracke
 AgentStudio.Cli.CodexModelDiscovery | Singleton | AgentStudio.Cli.CodexModelDiscovery
 AgentStudio.Cli.CodexOneShot | Singleton | AgentStudio.Cli.CodexOneShot
 AgentStudio.Cli.CombinedOneShotJobs | Singleton | AgentStudio.Cli.CombinedOneShotJobs
+AgentStudio.Cli.DistributionFeed | Singleton | AgentStudio.Cli.DistributionFeed
 AgentStudio.Cli.GenericCliExecutionService [key: claude] | Singleton | factory -> AgentStudio.Cli.GenericCliExecutionService
 AgentStudio.Cli.GenericCliExecutionService [key: codex] | Singleton | factory -> AgentStudio.Cli.GenericCliExecutionService
 AgentStudio.Cli.GenericCliExecutionService [key: gemini] | Singleton | factory -> AgentStudio.Cli.GenericCliExecutionService
@@ -56,8 +59,10 @@ AgentStudio.Cli.QuotaAdmissionService | Singleton | factory -> AgentStudio.Cli.Q
 AgentStudio.Cli.QuotaCacheStore | Singleton | AgentStudio.Cli.QuotaCacheStore
 AgentStudio.Cli.QuotaHistoryStore | Singleton | AgentStudio.Cli.QuotaHistoryStore
 AgentStudio.Cli.QuotaService | Singleton | AgentStudio.Cli.QuotaService
+AgentStudio.Cli.ResetTailAllowanceService | Singleton | AgentStudio.Cli.ResetTailAllowanceService
 AgentStudio.Cli.SessionRegistry | Singleton | AgentStudio.Cli.SessionRegistry
 AgentStudio.Cli.SessionToTaskIndex | Singleton | AgentStudio.Cli.SessionToTaskIndex
+AgentStudio.Cli.StepMoveService | Singleton | AgentStudio.Cli.StepMoveService
 AgentStudio.Cli.StepPromptLog | Singleton | AgentStudio.Cli.StepPromptLog
 AgentStudio.CliHosting.RuntimeAssets.RuntimeAssetPublication | Singleton | factory -> AgentStudio.CliHosting.RuntimeAssets.RuntimeAssetPublication
 AgentStudio.Clients.ApiHostDiskService | Singleton | AgentStudio.Clients.ApiHostDiskService
@@ -466,6 +471,7 @@ AgentStudio.Projects.ProjectThroughputService | Singleton | AgentStudio.Projects
 AgentStudio.Projects.ProjectVisualEvidenceService | Singleton | AgentStudio.Projects.ProjectVisualEvidenceService
 AgentStudio.Projects.RunTimeRecorder | Singleton | AgentStudio.Projects.RunTimeRecorder
 AgentStudio.Projects.RunTimeStore | Singleton | factory -> AgentStudio.Projects.RunTimeStore
+AgentStudio.Projects.StepRouteWriter | Singleton | factory -> AgentStudio.Projects.StepRouteWriter
 AgentStudio.Projects.TelemetryAlertReader | Singleton | AgentStudio.Projects.TelemetryAlertReader
 AgentStudio.Prompts.PromptAdminService | Singleton | AgentStudio.Prompts.PromptAdminService
 AgentStudio.Prompts.PromptCallTelemetryService | Singleton | AgentStudio.Prompts.PromptCallTelemetryService
@@ -1258,6 +1264,7 @@ System.Diagnostics.DiagnosticListener | Singleton | factory -> System.Diagnostic
 System.Diagnostics.DiagnosticSource | Singleton | factory -> System.Diagnostics.DiagnosticSource
 System.Diagnostics.DistributedContextPropagator | Singleton | System.Diagnostics.W3CPropagator
 System.Diagnostics.Metrics.IMeterFactory | Singleton | Microsoft.Extensions.Diagnostics.Metrics.DefaultMeterFactory
+System.Func`1<AgentStudio.Cli.CardMoveService> | Singleton | factory -> System.Func`1<AgentStudio.Cli.CardMoveService>
 System.Net.Http.HttpClient | Transient | factory -> System.Net.Http.HttpClient
 System.Net.Http.IHttpClientFactory | Singleton | factory -> System.Net.Http.IHttpClientFactory
 System.Net.Http.IHttpMessageHandlerFactory | Singleton | factory -> System.Net.Http.IHttpMessageHandlerFactory

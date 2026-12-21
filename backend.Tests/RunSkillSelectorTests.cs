@@ -26,9 +26,9 @@ public sealed class RunSkillSelectorTests : IDisposable
         Assert.Equal(expected.Split('|', StringSplitOptions.RemoveEmptyEntries),
             selection.Receipt.Candidates.Where(entry => entry.Reason == RunSkillSelection.Included)
                 .Select(entry => entry.SkillId));
-        Assert.Equal(5, selection.Receipt.Candidates.Count);
-        Assert.Equal(["studio/operator", "studio/task-api"], selection.Receipt.Candidates
-            .Where(entry => entry.Reason == "not-in-role").Select(entry => entry.SkillId).Order(StringComparer.Ordinal));
+        Assert.Equal(3, selection.Receipt.Candidates.Count);
+        Assert.Equal(new[] { "studio/angular", "studio/design", "studio/dotnet" },
+            selection.Packages.Select(package => package.SkillId));
     }
 
     [Fact]
@@ -39,10 +39,15 @@ public sealed class RunSkillSelectorTests : IDisposable
 
         foreach (var id in new[] { "studio/operator", "studio/task-api" })
         {
-            var package = selection.Packages.Single(package => package.SkillId == id);
+            var installed = Assert.Single(RunSkillSelector.InstalledPackages(), package => package.Sidecar?.Id == id);
+            Assert.Null(installed.Error);
+            var sidecar = installed.Sidecar!;
+            var package = new RunSkillPackage(id, installed.Bundle, sidecar.Triggers.Modes,
+                sidecar.Triggers.AnyOf.SelectMany(selector => selector.Paths).ToArray());
             Assert.True(RunSkillPolicy.Matches(package, "coding", paths));
             Assert.False(string.IsNullOrWhiteSpace(package.Text));
-            Assert.Equal("not-in-role", selection.Receipt.Candidates.Single(entry => entry.SkillId == id).Reason);
+            Assert.DoesNotContain(selection.Packages, entry => entry.SkillId == id);
+            Assert.DoesNotContain(selection.Receipt.Candidates, entry => entry.SkillId == id);
         }
         Assert.Empty(selection.PromptText);
         Assert.Empty(RunSkillPolicy.Delivery(selection, paths));
@@ -79,9 +84,7 @@ public sealed class RunSkillSelectorTests : IDisposable
         Assert.Equal("cited", receipt.GetProperty("forecastConfidence").GetString());
         Assert.All(receipt.GetProperty("candidates").EnumerateArray(), entry =>
         {
-            var id = entry.GetProperty("skillId").GetString();
-            Assert.Equal(id is "studio/operator" or "studio/task-api" ? "not-in-role" : "included",
-                entry.GetProperty("reason").GetString());
+            Assert.Equal("included", entry.GetProperty("reason").GetString());
             Assert.Equal("1.0.0", entry.GetProperty("version").GetString());
             Assert.Equal(64, entry.GetProperty("contentDigest").GetString()!.Length);
             Assert.True(entry.GetProperty("tokenCount").GetInt32() > 0);
@@ -103,7 +106,7 @@ public sealed class RunSkillSelectorTests : IDisposable
         Assert.Equal(first.Receipt.SelectionId, fix.Receipt.SelectionId);
         Assert.Equal("review-fix", fix.Receipt.AttemptId);
         Assert.Equal(first.PromptText, fix.PromptText);
-        Assert.Equal(new[] { "included", "excluded-trigger", "excluded-trigger", "not-in-role", "not-in-role" },
+        Assert.Equal(new[] { "included", "excluded-trigger", "excluded-trigger" },
             fix.Receipt.Candidates.Select(entry => entry.Reason));
     }
 

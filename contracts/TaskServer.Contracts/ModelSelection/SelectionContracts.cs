@@ -185,6 +185,11 @@ public sealed record SelectionFacts
     public required IQuotaCapTable Caps { get; init; }
     public Func<string, string, QuotaPace> PaceFor { get; init; } = (_, _) => QuotaPace.Steady;
     public int ShortStepReservePoints { get; init; }
+    /// <summary>
+    /// True for a window (CLI, label, subscription, reset) whose reset-tail allowance lifts the
+    /// short-step reserve (AGT-5244); null when no allowance is active.
+    /// </summary>
+    public Func<string, string, string?, DateTime?, bool>? ReserveLifted { get; init; }
     public Func<string, string?> ProviderUnavailable { get; init; } = _ => null;
     public Func<string, string?> AccountQuotaUnavailable { get; init; } = _ => null;
     /// <summary>Cached quota snapshot per CLI; null when none was probed.</summary>
@@ -259,6 +264,7 @@ public sealed record SelectionLedgerEntry(
     DateTime? ReturnToPrimaryAt)
 {
     public string? ClosesId { get; init; }
+    public string? DistributionMoveId { get; init; }
     public string? ExecutorId { get; init; }
     public bool NearbyResetWait { get; init; }
     public decimal? FromPricePerMTok { get; init; }

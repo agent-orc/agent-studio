@@ -143,7 +143,7 @@ public static class QuotaDistributionPolicy
         window.Evidence == "fresh" && window.UsedPct is >= 0 and <= 100 && window.ResetAt > now &&
         window.HoursToReset is > 0;
 
-    private static string? CardGuard(DistributionCard card) =>
+    public static string? CardGuard(DistributionCard card) =>
         card.Claimed || card.Lane != TaskStates.Ready || card.Continuation ? "claimed"
         : card.PinMode == SelectionPinMode.Hard ? "hard-pin"
         : card.LatestRouteChangedActor is { } actor &&
