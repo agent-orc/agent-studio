@@ -3152,7 +3152,7 @@ public partial class ProjectRunner
             }
             if (preparedPromptEnrichment?.Skills is { } skills)
             {
-                var failure = AiOperatorDecisionGateway.AdmitSkillContext(skills.Receipt.Candidates);
+                var failure = AiOperatorDecisionGateway.AdmitSkillContext(skills, skills.Receipt.Candidates);
                 var selection = RunSkillSelector.Bind(info, skills, skillAttemptId ?? Guid.NewGuid().ToString("N"),
                     pin: failure is null);
                 if (failure is not null)
@@ -3622,7 +3622,8 @@ public partial class ProjectRunner
                         SelectionId: admissionPlan.SelectionEventId));
                     StartCodingRunVersions(info, jobId, plan.PromptTemplate, cli.CliType, runModel, runThinkingLevel,
                         preparedPromptEnrichment?.Skills?.Receipt.AttemptId ?? consumedIntent?.IntentId ?? activeRunForSpawn?.SelectionEventId,
-                        preparedPromptEnrichment?.Skills);
+                        preparedPromptEnrichment?.Skills, activeRunForSpawn?.WorkerHeadShaBefore,
+                        preparedPromptEnrichment?.SkillPlatformRules);
                     startResult = await cli.StartAsync(
                         jobId, GetJobKey(jobId), prompt, runWorkingDir,
                         effSessionToResume, effResumeFlag, runModel, runThinkingLevel,

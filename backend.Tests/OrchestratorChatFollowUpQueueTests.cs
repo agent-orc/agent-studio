@@ -290,7 +290,7 @@ public sealed class OrchestratorChatFollowUpQueueTests : IDisposable
 
     private (OrchestratorChatTurnService Service, OrchestratorChat Chat, OrchestratorChatFollowUpStore Store) CreateService()
     {
-        var config = new ConfigurationBuilder().AddInMemoryCollection(Settings(WriteFakeCodex())).Build();
+        var config = new ConfigurationBuilder().AddInMemoryCollection(Settings(WriteFakeCodex())).AddInMemoryCollection(ChatModelTestSettings.GptOnly).Build();
         var sessionStore = new GlobalOrchestratorSessionStore(config, NullLogger<GlobalOrchestratorSessionStore>.Instance);
         var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance,
             new AgentStudio.Review.SummaryGenerationService(

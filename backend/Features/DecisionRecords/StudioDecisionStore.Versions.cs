@@ -24,6 +24,9 @@ public sealed partial class StudioDecisionStore
         CREATE TABLE IF NOT EXISTS run_versions (
             run TEXT PRIMARY KEY, started_at TEXT NOT NULL, body TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS coding_inputs (
+            run TEXT PRIMARY KEY, body TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS object_versions (
             kind TEXT NOT NULL, id TEXT NOT NULL, version TEXT NOT NULL, number INTEGER NOT NULL,
             digest TEXT, at TEXT NOT NULL, content TEXT, PRIMARY KEY(kind, id, version)
@@ -46,7 +49,7 @@ public sealed partial class StudioDecisionStore
     /// the first capture, so a team version published later never enters this run (E33).
     /// </summary>
     internal void StartRun(string run, IEnumerable<StudioDecisionVersion> versions, DateTime at,
-        IReadOnlyList<StudioVersionMaterial>? materials = null)
+        IReadOnlyList<StudioVersionMaterial>? materials = null, StudioCodingInput? codingInput = null)
     {
         if (_versionsPath is null) return;
         using var connection = OpenVersions();
@@ -63,6 +66,15 @@ public sealed partial class StudioDecisionStore
             if (material.Content is { } content)
                 InsertVersion(connection, transaction, material.Entry.Kind, material.Entry.Id,
                     material.Entry.Version, null, at, content);
+        if (codingInput is not null)
+        {
+            var body = Serialize(codingInput);
+            if (System.Text.Encoding.UTF8.GetByteCount(body) >= 16 * 1024)
+                throw new InvalidOperationException("Coding input references exceed the 16 KB limit.");
+            using var input = Command(connection, transaction,
+                "INSERT INTO coding_inputs (run, body) VALUES ($run, $body)", ("$run", run), ("$body", body));
+            input.ExecuteNonQuery();
+        }
         KeepRules(connection, transaction, versions, at);
         IndexReads(connection, transaction, run, versions, at);
         transaction.Commit();
@@ -104,6 +116,27 @@ public sealed partial class StudioDecisionStore
         if (_versionsPath is null || !File.Exists(_versionsPath)) return [];
         using var connection = OpenVersions();
         return RunVersions(connection, null, run) ?? [];
+    }
+
+    public StudioCodingInput? CodingInput(string run)
+    {
+        if (_versionsPath is null || !File.Exists(_versionsPath)) return null;
+        using var connection = OpenVersions();
+        using var query = Command(connection, null, "SELECT body FROM coding_inputs WHERE run = $run", ("$run", run));
+        return query.ExecuteScalar() is string body ? JsonSerializer.Deserialize<StudioCodingInput>(body, Json) : null;
+    }
+
+    // Remote preparation resolves the checkout after the claim. Fill its base once, under the launch lease.
+    internal void SetCodingBase(string run, string baseCommit)
+    {
+        if (_versionsPath is null || !File.Exists(_versionsPath)) return;
+        using var connection = OpenVersions();
+        using var update = Command(connection, null, """
+            UPDATE coding_inputs SET body = json_set(body, '$.baseCommit', $base)
+            WHERE run = $run AND json_extract(body, '$.baseCommit') IS NULL
+                AND length(CAST(json_set(body, '$.baseCommit', $base) AS BLOB)) < 16384
+            """, ("$run", run), ("$base", baseCommit));
+        update.ExecuteNonQuery();
     }
 
     private static IReadOnlyList<StudioDecisionVersion>? RunVersions(SqliteConnection connection,

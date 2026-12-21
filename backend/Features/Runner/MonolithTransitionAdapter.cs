@@ -10,14 +10,14 @@ namespace AgentStudio.Runner;
 /// <summary>Host boundary for the shared decision library. No transition rules belong here.</summary>
 public static class MonolithTransitionAdapter
 {
-    internal static string? SkillContextAdmission(IEnumerable<RunSkillCandidate> candidates)
-        => RunSkillPolicy.AdmissionFailure(candidates);
+    internal static string? SkillContextAdmission(RunSkillSelection selection, IEnumerable<RunSkillCandidate> candidates)
+        => RunSkillPolicy.AdmissionFailure(selection, candidates);
 
     internal static bool MatchesSkill(RunSkillPackage package, string mode, IEnumerable<string> paths)
         => RunSkillPolicy.Matches(package, mode, paths);
 
-    internal static IReadOnlyList<RunSkillCandidate> BudgetSkills(IEnumerable<RunSkillCandidate> candidates)
-        => RunSkillPolicy.ApplyBudget(candidates);
+    internal static IReadOnlyList<RunSkillCandidate> BudgetSkills(RunSkillSelection selection)
+        => RunSkillPolicy.ApplyBudget(selection);
 
     internal static IReadOnlyList<RunSkillCandidate> CheckSkillDelivery(
         RunSkillSelection selection, IReadOnlyList<string> paths) => RunSkillPolicy.Delivery(selection, paths);
@@ -227,6 +227,13 @@ public static class MonolithTransitionAdapter
     public static DispatchPickupDecision DispatchPickup(DispatchPlan? plan, string card, DateTimeOffset now,
         bool authority, IReadOnlySet<string> satisfied)
         => DispatchPickupPolicy.Decide(plan, card, now, authority, satisfied);
+
+    public static ProviderFitTable ProviderFitTableOrFallback(ProviderFitTable? table, out string? error)
+        => ProviderFitPolicy.AcceptTable(table, out error);
+
+    public static ProviderFitResult ProviderFit(ProviderFitTable table, string cardKey,
+        IReadOnlyList<string> declaredScope, DispatchForecast forecast, string taskType, string title)
+        => ProviderFitPolicy.Classify(table, cardKey, declaredScope, forecast, taskType, title);
 
     public static DispatchPlan DispatchPlan(DispatchFacts facts, DispatchStrategy strategy)
         => DispatchPlanPolicy.Plan(facts, strategy);

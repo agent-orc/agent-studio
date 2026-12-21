@@ -127,6 +127,31 @@ after the copy, or that fails the goal schema, is kept in the project and raises
 one installation Activity item; merge it into the data repository by hand and
 remove it from the project.
 
+## Milestones
+
+Owner decision E2 of 21 December 2026 (AGT-5024) places forward-looking
+milestones on an Outcome. Schema version 1 accepts an optional `milestones`
+array with up to 20 entries. Existing files without the field stay valid.
+Guardrail files must omit the field.
+
+| Field | Contract |
+|---|---|
+| `id` | `M<n>`, a positive decimal number without leading zeros, unique within the goal. |
+| `title` | A non-blank single line of 1 to 200 characters. |
+| `due` | Calendar date in `yyyy-MM-dd` format. |
+| `criteria` | Array of up to 20 checklist entries, each with a unique `C<n>` id (positive decimal number without leading zeros), non-blank single-line `text` of 1 to 300 characters, and boolean `done`. Optional `evidenceRef` and `checkedBy` are single lines, and `checkedAt` is an ISO 8601 timestamp. |
+| `state` | `planned`, `reached`, or `missed`. A reached milestone requires all criteria to be done and `reachedAt` to be present. |
+| `moves` | Array of date changes, each with ISO 8601 timestamp `at`, single-line `actor`, calendar dates `fromDue` and `toDue`, and a non-blank single-line `reason`. |
+| `reachedAt`, `reachedBy`, `chronicleMilestoneId` | Optional ISO 8601 timestamp, single-line actor, and single-line retrospective chronicle milestone reference respectively. |
+
+Both goal GET routes return `milestones` sorted by ascending `due`, or an empty
+array for a goal without milestones. Each returned milestone has a derived
+`displayState`. Reached and missed milestones retain their stored state.
+A planned milestone whose due date is earlier than today's UTC date is
+`overdue`. Otherwise it is `moved` if it has any moves, or `planned`.
+The due date itself is included in the planned period. The stored state
+remains independent of this derived display value.
+
 ## States
 
 Outcome:

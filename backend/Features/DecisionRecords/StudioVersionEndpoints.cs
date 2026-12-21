@@ -28,6 +28,18 @@ internal static class StudioVersionEndpoints
             return reader.VersionHistory(kind, id) is { } history ? Results.Ok(history) : Results.NotFound();
         }).RequirePermission(IamPermissions.ProjectRead);
 
+        app.MapGet(Prefix + "/runs/{**run}", (string run, HttpContext context,
+            StudioDecisionStore store, ProjectRegistry projects) =>
+        {
+            var parts = run.Split(':', 4);
+            if (parts.Length != 4 || parts[0] != "coding" || string.IsNullOrWhiteSpace(parts[1])
+                || !StudioDecisionEndpoints.CanReadProject(context, store.ProjectKey(parts[1]), projects))
+                return Results.NotFound();
+            var versions = store.RunVersions(run);
+            return versions.Count == 0 ? Results.NotFound()
+                : Results.Ok(new StudioRunVersionsResponse(run, versions, store.CodingInput(run)));
+        }).RequirePermission(IamPermissions.ProjectRead);
+
         // The id may hold slashes (an instruction path); the version never does.
         app.MapGet(Prefix + "/{kind}/{**rest}", (string kind, string rest, HttpContext context,
             StudioVersionReader reader, ProjectRegistry projects) =>

@@ -766,7 +766,7 @@ public sealed partial class GoalService
     private static JsonObject Ordered(JsonObject source, string key, string state, string? createdAt)
     {
         string[] order = ["schemaVersion", "key", "type", "title", "state", "owner", "contributors", "humanOwner", "team", "teamLeadRole",
-            "measure", "targetDate", "health", "heldAs",
+            "measure", "targetDate", "health", "heldAs", "milestones",
             "rank", "hardLimit", "check", "threshold", "consequence", "reviewDate", "continuesOutcome",
             "createdAt", "history"];
         var copy = (JsonObject)source.DeepClone();
@@ -843,6 +843,8 @@ public sealed partial class GoalService
         IReadOnlyList<TeamMemberActivationV1> teamMembers, ProjectRecord? project, StudioDataSnapshot snapshot)
     {
         var goal = loaded.Goal;
+        var today = DateOnly.FromDateTime(_clock.GetUtcNow().UtcDateTime);
+        var milestones = (goal["milestones"] as JsonArray ?? []).Select(item => ProjectMilestone(item!.AsObject(), today));
         var history = (goal["history"] as JsonArray ?? [])
             .OfType<JsonObject>()
             .Select(entry => new GoalHistoryEntry(
@@ -885,12 +887,28 @@ public sealed partial class GoalService
             Rank = goal["rank"]?.GetValue<int>(),
             HardLimit = goal["hardLimit"]?.GetValue<bool>() ?? false,
             ContinuesOutcome = Text(goal["continuesOutcome"]),
+            Milestones = milestones.OrderBy(milestone => milestone.Due, StringComparer.Ordinal)
+                .ToArray(),
             History = history,
             LastStateChange = history.LastOrDefault(entry => entry.Field == null),
             Documents = documents.TryGetValue(loaded.Key, out var links) ? [.. links] : [],
             Path = loaded.RelPath,
             Revision = loaded.Revision,
         };
+    }
+
+    private static GoalMilestone ProjectMilestone(JsonObject milestone, DateOnly today)
+    {
+        var criteria = milestone["criteria"]!.AsArray().Select(entry => new GoalMilestoneCriterion(
+            Text(entry!["id"])!, Text(entry["text"])!, entry["done"]!.GetValue<bool>(),
+            Text(entry["evidenceRef"]), Text(entry["checkedBy"]), Text(entry["checkedAt"]))).ToArray();
+        var moves = milestone["moves"]!.AsArray().Select(entry => new GoalMilestoneMove(
+            Text(entry!["at"])!, Text(entry["actor"])!, Text(entry["fromDue"])!,
+            Text(entry["toDue"])!, Text(entry["reason"])!)).ToArray();
+        var result = new GoalMilestone(Text(milestone["id"])!, Text(milestone["title"])!, Text(milestone["due"])!,
+            criteria, Text(milestone["state"])!, moves, Text(milestone["reachedAt"]),
+            Text(milestone["reachedBy"]), Text(milestone["chronicleMilestoneId"]));
+        return result with { DisplayState = result.DisplayStateOn(today) };
     }
 
     /// <summary>Guardrails first by rank, then Outcomes by key number.</summary>

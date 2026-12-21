@@ -49,11 +49,17 @@ public sealed partial class RemoteTaskRunner
         var entries = RunSkillPolicy.Delivery(selection, paths);
         if (entries.Count == 0) return (null, result);
 
-        var failure = RunSkillPolicy.AdmissionFailure(entries);
+        var failure = RunSkillPolicy.AdmissionFailure(selection, entries);
         if (failure is not null)
         {
-            if (slot.SkillExtension is null) selection.WriteReceipt(results, selection.Revise(entries));
+            selection.WriteReceipt(results, selection.Revise(
+                entries.Where(entry => entry.Reason != RunSkillSelection.Extension).ToArray()));
             return (null, BlockSkillDelivery(result, failure));
+        }
+        if (!entries.Any(entry => entry.Reason == RunSkillSelection.Extension))
+        {
+            selection.WriteReceipt(results, selection.Revise(entries));
+            return (null, result);
         }
         if (slot.SkillExtension is not null)
             return (null, BlockSkillDelivery(result, "skill-extension-changed-scope"));
@@ -104,7 +110,7 @@ public sealed partial class RemoteTaskRunner
             Phase = "running",
         });
         _inventory.AttachProcess(extension.RunId ?? extension.AttemptId, process.ProcessId);
-        shipper.Add("system", $"[runner] same-session Developer skill extension for {string.Join(", ", entries.Select(entry => entry.SkillId))}");
+        shipper.Add("system", $"[runner] same-session Developer skill extension for {string.Join(", ", entries.Where(entry => entry.Reason == RunSkillSelection.Extension).Select(entry => entry.SkillId))}");
         return (extension, result);
     }
 
