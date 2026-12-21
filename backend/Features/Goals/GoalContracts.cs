@@ -32,7 +32,7 @@ public static partial class GoalContracts
     [GeneratedRegex(@"\AC[1-9][0-9]*\z", RegexOptions.CultureInvariant)]
     private static partial Regex CriterionIdPattern();
 
-    public static readonly IReadOnlyList<string> OutcomeStates = ["proposed", "active", "achieved", "closed", "dropped"];
+    public static readonly IReadOnlyList<string> OutcomeStates = ["proposed", "active", "paused", "achieved", "closed", "dropped"];
     public static readonly IReadOnlyList<string> GuardrailStates = ["defined", "healthy", "at-risk", "breached"];
     public static readonly IReadOnlyList<string> OutcomeHealth = ["on-track", "at-risk", "off-track"];
 
@@ -40,7 +40,8 @@ public static partial class GoalContracts
     private static readonly Dictionary<string, string[]> OutcomeMoves = new(StringComparer.Ordinal)
     {
         ["proposed"] = ["active", "dropped"],
-        ["active"] = ["achieved", "dropped"],
+        ["active"] = ["achieved", "paused", "dropped"],
+        ["paused"] = ["active", "dropped"],
         ["achieved"] = ["closed"],
         ["closed"] = [],
         ["dropped"] = [],
@@ -149,6 +150,9 @@ public static partial class GoalContracts
         if (string.IsNullOrWhiteSpace(goal["title"]?.GetValue<string>())) throw new InvalidDataException("title is required.");
         if (!IsState(type!, goal["state"]?.GetValue<string>()))
             throw new InvalidDataException($"state is not a {type} state.");
+        if (goal["pausedUntil"] is { } pausedUntil
+            && (Text(goal["state"]) != "paused" || Text(pausedUntil) is not { } date || !IsDate(date)))
+            throw new InvalidDataException("pausedUntil must be a date yyyy-MM-dd on a paused Outcome.");
         if (!IsTeamMemberReference(Text(goal["owner"])))
             throw new InvalidDataException("owner must be one team member handle or legacy role id.");
         if (goal["contributors"] is not (null or JsonArray) || Strings(goal["contributors"]).Any(id => !IsTeamMemberReference(id)))
@@ -349,6 +353,7 @@ public sealed record GoalView
     public string? Measure { get; init; }
     public string? TargetDate { get; init; }
     public string? Health { get; init; }
+    public string? PausedUntil { get; init; }
     public string? HeldAs { get; init; }
     public GoalCheck? Check { get; init; }
     public GoalThreshold? Threshold { get; init; }
@@ -424,6 +429,7 @@ public sealed record SetGoalFieldsRequest
 public sealed record MoveGoalRequest
 {
     public string? To { get; init; }
+    public string? PausedUntil { get; init; }
     public string? Reason { get; init; }
     public string? Actor { get; init; }
     public string? ExpectedRevision { get; init; }
