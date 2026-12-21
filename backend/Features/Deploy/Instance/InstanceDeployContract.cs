@@ -134,7 +134,10 @@ public sealed record InstanceReleaseView(string Id, string Version, string Commi
 /// <summary><c>GET /api/projects/{project}/deploy/instance</c>: what is live, what the next deploy brings, the latest run.</summary>
 public sealed record InstanceDeployView(string ProjectId, string EnvironmentId, string EnvironmentName,
     InstanceReleaseView? Live, InstanceDeployRunView? LatestRun, IReadOnlyList<InstanceCardView> NotLiveYet,
-    string? DevelopRef, string? DevelopCommit, DateTime? FactsComputedAtUtc, int StalledAfterMinutes);
+    string? DevelopRef, string? DevelopCommit, DateTime? FactsComputedAtUtc, int StalledAfterMinutes)
+{
+    public ProdPromotionView? Promotion { get; init; }
+}
 
 /// <summary>Git-derived facts, refreshed in the background so read requests never start git.</summary>
 public sealed record InstanceDeployFacts(string Project, string? DevelopRef, string? DevelopCommit,

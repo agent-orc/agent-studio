@@ -3,8 +3,10 @@ namespace AgentStudio.Deploy;
 /// <summary>
 /// Maps today's Studio accounts onto the P1 approval roles. Owner is the
 /// Studio owner role. Maintainer is an account holding the per-project
-/// production approval grant (<see cref="StudioUser.ProductionApprovalProjects"/>);
-/// the Studio has no separate Maintainer role yet. Approval needs a signed-in
+/// production approval grant (<see cref="StudioUser.ProductionApprovalProjects"/>)
+/// for ordinary project deployments. The Studio installation source project
+/// uses the exact-plan promotion decision path; its account grant cannot approve.
+/// The Studio has no separate Maintainer role yet. Account approval needs a signed-in
 /// person in every profile: a caller without a Studio session, such as a
 /// coding agent on the local API, is the local operator and never approves.
 /// Neither does a session that still has to change its temporary password.
@@ -13,12 +15,12 @@ public static class DeployApprovalAuthority
 {
     public const string LocalOperator = "local-operator";
 
-    public static DeployActor Resolve(StudioUser? user, string project)
+    public static DeployActor Resolve(StudioUser? user, string project, bool instancePromotion = false)
     {
         if (user is null) return new(LocalOperator, false);
         var active = !user.Disabled && !user.MustChangePassword;
         var role = !active ? null : user.Role == StudioRoles.Owner ? "Owner"
-            : user.ProductionApprovalProjects.Any(grant => string.Equals(grant, project, StringComparison.OrdinalIgnoreCase))
+            : !instancePromotion && user.ProductionApprovalProjects.Any(grant => string.Equals(grant, project, StringComparison.OrdinalIgnoreCase))
                 ? "Maintainer" : null;
         return new(user.Id, role is not null, role);
     }

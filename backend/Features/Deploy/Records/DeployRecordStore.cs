@@ -63,6 +63,35 @@ public sealed class DeployRecordStore(IConfiguration configuration, IAtomicJsonF
         }
     }
 
+    internal string? PromotionOutcome(string decisionId) => Read(RecordsPath())
+        .Where(row => row.Rollout?.PromotionDecisionId == decisionId)
+        .OrderByDescending(row => row.StartedAtUtc).FirstOrDefault()?.At(clock.GetUtcNow()).Outcome;
+
+    internal DeployOutcome<DeployRecord> RecordPromotion(DeployRecordReport report, string actor)
+    {
+        lock (_gate)
+        {
+            var rows = Read(RecordsPath());
+            var previous = rows.Find(row => row.Id == report.Id);
+            if (previous is null && report.EndedAtUtc is null && rows.Any(row =>
+                    row.Rollout?.PromotionDecisionId is not null && (row.EndedAtUtc is null
+                        || row.Rollout.PromotionDecisionId == report.Rollout?.PromotionDecisionId && row.Outcome == "succeeded")))
+                return DeployOutcome<DeployRecord>.Conflict("Another promotion is active or this plan already succeeded.");
+            if (previous is null && report.EndedAtUtc is not null && report.Outcome != "stopped-before-switch")
+                return DeployOutcome<DeployRecord>.Conflict("The promotion has no recorded start.");
+            if (previous is not null && (previous.StartedAtUtc != report.StartedAtUtc || previous.ToCommit != report.ToCommit
+                    || previous.Rollout?.PromotionDecisionId != report.Rollout?.PromotionDecisionId
+                    || previous.Project != report.Project || previous.EnvironmentId != report.EnvironmentId))
+                return DeployOutcome<DeployRecord>.Conflict("The promotion record has a different identity.");
+            if (previous?.Outcome is { } outcome && report.Outcome != outcome
+                && !(outcome == "partial" && report.Outcome == "rolled-back"))
+                return DeployOutcome<DeployRecord>.Conflict("A closed promotion can only record its confirmed recovery.");
+            if (previous?.EndedAtUtc is not null && previous.Outcome == report.Outcome)
+                return DeployOutcome<DeployRecord>.Ok(previous);
+            return Upsert(report, actor);
+        }
+    }
+
     internal void RecordFinished(DeployRecordReport report, string actor)
     {
         var result = Upsert(report, actor, automatic: true);

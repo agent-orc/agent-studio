@@ -12,6 +12,7 @@ namespace AgentStudio.TeamMembers;
 internal static class ReleaseManagerRole
 {
     internal const string Id = "release-manager";
+    internal const string PromoteProd = ProdPromotionPolicy.Kind;
     internal const string KnowledgeArea = "deploy.knowledge";
     internal const string KnowledgeSourceKind = "deploy-knowledge";
 

@@ -239,6 +239,9 @@ def remote(config, host, action, fields):
     request = {"action": action, "host": host, "fields": fields,
                "settings": {key: config[key] for key in ("images", "hosts", "workerRollout", "artifactRegistry")
                             if key in config}}
+    if config.get("prodPromotion"):
+        # Remote helpers need the fenced image-switch behavior, never the local authority credential or evidence paths.
+        request["settings"]["prodPromotion"] = True
     command = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ForwardAgent=no", "--", target,
                shlex.join(["python3", "-c", REMOTE_BOOTSTRAP, base64.b64encode(script).decode("ascii"), digest])]
     result = subprocess.run(command, input=json.dumps(request), text=True, capture_output=True)

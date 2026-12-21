@@ -14,7 +14,7 @@ interface DecisionSource {
 }
 
 interface DecisionDecider {
-  kind: 'owner' | 'team-member' | 'engine' | 'operator';
+  kind: 'owner' | 'team-member' | 'engine' | 'operator' | 'policy';
   identity: string;
   verdict: string;
   atUtc: string;

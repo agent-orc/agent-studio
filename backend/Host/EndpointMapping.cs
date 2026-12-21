@@ -201,6 +201,7 @@ public static class EndpointMapping
         app.MapDeployEndpoints();
         app.MapDeployRecordEndpoints();
         app.MapInstanceDeployEndpoints();
+        app.MapProdPromotionEndpoints();
         app.MapStudioReleasesEndpoints();
         app.MapProductStateEndpoints();
         app.MapProjectPipelineDefinitionEndpoints();

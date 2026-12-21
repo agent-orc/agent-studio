@@ -18,6 +18,8 @@ internal static class DeployRegistration
         registrations.AddSingleton<DeployRecordStore>();
         registrations.AddSingleton<InstanceDeployStore>();
         registrations.AddSingleton<InstanceDeployService>();
+        registrations.AddSingleton<ProdPromotionService>();
+        registrations.AddSingleton<ProdPromotionVerdictRunner>();
         if (!publicDemoExecutionProfile && !hostEnvironment.IsEnvironment("Test") && !hostEnvironment.IsEnvironment("Testing"))
             registrationOrder.Add(370, () => registrations.AddHostedService<InstanceDeployWorker>());
         registrations.AddSingleton<DeployService>();

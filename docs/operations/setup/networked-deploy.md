@@ -427,7 +427,6 @@ this record.
 bash deploy/networked/deploy.sh observe "$commit" --manifest "$manifest" --journal "$journal"
 ```
 
-
 ### Rolling worker generations
 
 AGT-4549 implements the AGT-4527 D5 recommendation. Enable it for a known
@@ -547,7 +546,6 @@ identities. The live server must still prove ownership of the same switch.
 bash deploy/networked/deploy.sh resume-workers "$commit" --manifest "$manifest" \
   --journal "$journal" --plan-file "$plan" --approval "$approval"
 ```
-
 
 ## Runtime compatibility catalog
 
@@ -1125,3 +1123,17 @@ To revoke a deploy or host certificate, use the target ID and the
 `POST /api/hosts/<host-id>/certificates/<certificate-id>/revoke`. Confirm the
 Operations Agent has installed the new KRL. Revocation blocks new
 authentication. Connections already authenticated keep their existing lifetime.
+
+## AGT-PROD exact DEV promotion
+
+For `targetEnvironment: "agt-prod"`, follow the
+[PROD promotion and rollback playbook](../agt-prod/promotion-and-rollback.md).
+The private manifest binds the target-specific promotion authority and
+readiness receipt. The `propose` operation validates the fresh exact
+DEV qualification and PROD plan and requests the decision, without deploying.
+A gated deploy reuses retained artifacts, checks the decision before the
+switch and subsequent mutations, verifies edge and fleet evidence, and
+records the outcome. A failed gated rollout can recover the captured
+compatible server release even if API readiness had already passed, subject
+to the original fenced recovery authority. Keep admission drained while
+reconciling partial worker recovery.
