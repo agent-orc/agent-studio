@@ -252,7 +252,7 @@ public sealed partial class GoalService
         if (GoalContracts.LineError(reason, "reason", 500) is { } reasonError) return Validation(reasonError);
         var draft = new JsonObject { ["schemaVersion"] = GoalContracts.SchemaVersion, ["type"] = type };
         var error = (type == GoalContracts.Outcome
-                ? ApplyOutcome(draft, body.Measure, body.TargetDate, health: null)
+                ? ApplyOutcome(draft, body.Measure, body.TargetDate)
                 : CreateGuardrailFields(draft, body.CheckWhat, body.CheckFrequency, body.Threshold,
                     body.Consequence, body.ReviewDate, body.Rank, body.HardLimit));
         if (error != null) return Validation(error);
@@ -299,9 +299,10 @@ public sealed partial class GoalService
                 if (body.CheckWhat != null || body.CheckFrequency != null || body.Threshold != null
                     || body.Consequence != null || body.ReviewDate != null)
                     return Refusal("validation", "check, threshold, consequence and review date apply to Guardrails.");
-                if (body.Health != null && goal["state"]?.GetValue<string>() != "active")
-                    return Refusal("validation", "health applies only while the Outcome is active.");
-                return ApplyOutcome(goal, body.Measure, body.TargetDate, body.Health) is { } outcome
+                // Owner decision E3 (21 December 2026): the Studio computes the state; a stored health stays readable.
+                if (body.Health != null)
+                    return Refusal("validation", "health is computed");
+                return ApplyOutcome(goal, body.Measure, body.TargetDate) is { } outcome
                     ? Refusal("validation", outcome) : null;
             }
             if (body.Measure != null || body.TargetDate != null || body.Health != null)
@@ -714,7 +715,7 @@ public sealed partial class GoalService
         return projects.Length == 1 && Get(projects[0].Id, goalKey)?.TeamLeadInstance == memberHandle;
     }
 
-    private static string? ApplyOutcome(JsonObject goal, string? measure, string? targetDate, string? health)
+    private static string? ApplyOutcome(JsonObject goal, string? measure, string? targetDate)
     {
         if (measure != null)
         {
@@ -727,11 +728,6 @@ public sealed partial class GoalService
             if (targetDate.Trim().Length == 0) goal.Remove("targetDate");
             else if (!GoalContracts.IsDate(targetDate.Trim())) return "targetDate must be a date yyyy-MM-dd.";
             else goal["targetDate"] = targetDate.Trim();
-        }
-        if (health != null)
-        {
-            if (!GoalContracts.OutcomeHealth.Contains(health)) return "health must be on-track, at-risk or off-track.";
-            goal["health"] = health;
         }
         return null;
     }

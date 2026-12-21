@@ -247,6 +247,7 @@ AgentStudio.Goals.GoalJournal | Singleton | AgentStudio.Goals.GoalJournal
 AgentStudio.Goals.GoalJournalStore | Singleton | AgentStudio.Goals.GoalJournalStore
 AgentStudio.Goals.GoalPauseReader | Singleton | AgentStudio.Goals.GoalPauseReader
 AgentStudio.Goals.GoalService | Singleton | factory -> AgentStudio.Goals.GoalService
+AgentStudio.Goals.GoalStateService | Singleton | factory -> AgentStudio.Goals.GoalStateService
 AgentStudio.Host.GitStateHubBroadcaster | Singleton | AgentStudio.Host.GitStateHubBroadcaster
 AgentStudio.Host.OrchestratorContextHubBroadcaster | Singleton | AgentStudio.Host.OrchestratorContextHubBroadcaster
 AgentStudio.Host.StructureHubBroadcaster | Singleton | AgentStudio.Host.StructureHubBroadcaster
