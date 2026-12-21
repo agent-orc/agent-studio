@@ -223,13 +223,14 @@ authority generation, reader inventory, workload and restore receipts pass.
 
 ### Rehearsal log
 
-Environment required for operational rehearsal: DEV on KORI, with the
-compatible predecessor and lower-schema release specified by the DEV
-receipt runbook. No DEV credentials, cluster context or released images are
-available in the assigned author worktree. The commands below exercise the
-disposable DEV controller and rehearsal fixtures locally. They do not
-establish observed KORI evidence. The operational rehearsal remains held
-until the operator supplies the DEV journal and captured receipts for:
+Live rehearsal status: pending under AGT-5037 (Cut over to the DEV-to-PROD
+release path). At 02:20 UTC on 21 December 2026, KORI had k3s with only the
+default namespaces. The Owner accepted the fixture rehearsal for AGT-5036
+and moved the live rehearsal to AGT-5037. Once DEV is installed on KORI,
+the operator runs the following drills as the first step of the first
+staffed window, using the compatible predecessor and lower-schema release
+specified by the DEV receipt runbook. Retain the live DEV journal and
+observed receipts for:
 
 - A compatible retained-image rollback using DEV delivery's `rollback`
   action, including a partial worker recovery and return to the exact
@@ -249,8 +250,9 @@ repository and synthetic observations:
 | `test_dev_rehearsal.py` | 8 tests passed. The real receipt validator checked W3's same-schema rollback and verified restore observations and refused the injected incompatible downgrade with the expected schema diagnostic. |
 | `deploy/networked/tests/deploy.test.sh` | Passed. Failed server health triggered fenced restore; a switch owned by another operation refused rollback. |
 
-Operational DEV restore and partial worker recovery have no observed live
-receipts in this run. Keep the corresponding gate held.
+Live rollback, downgrade refusal, restore and partial worker recovery
+receipts are pending AGT-5037. Keep the operational promotion gate held
+until those receipts pass.
 
 ```sh
 python3 -I deploy/k8s/tests/test_prod_promotion.py
