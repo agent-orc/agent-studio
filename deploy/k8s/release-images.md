@@ -43,7 +43,7 @@ names four images and is refused; run `record` again for that release, whose
 | Field | Rule |
 |---|---|
 | `schemaVersion` | `1`. |
-| `release` | Release id `v<major>.<minor>.<patch>`, or `unreleased` for the checked-in record. |
+| `release` | Release id `v<major>.<minor>.<patch>`, exact-SHA DEV candidate `v<major>.<minor>.<patch>-dev.sha<full commit SHA>`, or `unreleased` for the checked-in record. A DEV candidate suffix must equal `commit`. |
 | `commit` | Full lowercase commit SHA of the release; `null` only when unreleased. |
 | `images` | Exactly the five images that the release builds and a cluster runs: API (`backend/Dockerfile`), web (`frontend/Dockerfile`), Operations Server, Operations Agent of the networked stack, and the runner `agent-host` (`runner/Dockerfile`) of the DEV runner roles (AGT-5033; on k3s a worker release is this image by digest). The Compose edge image (Caddy) is not a release image; the cluster's ingress controller replaces it. |
 | `images.<key>.repository` | The fixed repository of that image; the manifests use the same names. |
@@ -56,3 +56,10 @@ serves that digest, so a deploy that misses the release digests fails at image
 pull instead of running another image. `release_images.py check --released`
 and `release_images.py environment` refuse the unreleased record, and the
 package test keeps the manifests equal to this file.
+
+The continuous DEV controller (AGT-5035) builds the five images directly from
+a durable green develop SHA, reserving its unique DEV candidate release tag,
+and writes the same version-1 record with the exact source commit. Its
+immutable candidate manifest also records source, recipe and artifact
+digests. See the [continuous DEV delivery contract](../../docs/operations/agt-dev/continuous-delivery.md).
+Existing tagged release records retain their original format.

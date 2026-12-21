@@ -1,0 +1,61 @@
+# Applied by the KORI operator. The controller reads the two Flux revisions
+# and DEV pod identities under this dedicated namespace-scoped identity.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: studio-dev-delivery-observer
+  namespace: flux-system
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: studio-dev-delivery-flux
+  namespace: flux-system
+rules:
+  - apiGroups: ["kustomize.toolkit.fluxcd.io"]
+    resources: ["kustomizations"]
+    resourceNames: ["flux-system", "studio-dev"]
+    verbs: ["get"]
+  - apiGroups: ["source.toolkit.fluxcd.io"]
+    resources: ["gitrepositories"]
+    resourceNames: ["studio-dev"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: studio-dev-delivery-flux
+  namespace: flux-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: studio-dev-delivery-flux
+subjects:
+  - kind: ServiceAccount
+    name: studio-dev-delivery-observer
+    namespace: flux-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: studio-dev-delivery-pods
+  namespace: studio-dev
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: studio-dev-delivery-pods
+  namespace: studio-dev
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: studio-dev-delivery-pods
+subjects:
+  - kind: ServiceAccount
+    name: studio-dev-delivery-observer
+    namespace: flux-system

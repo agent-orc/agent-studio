@@ -243,6 +243,15 @@ class WriteEnvTests(ScriptTestCase):
         self.assertIn("nothing to deploy", again.stdout)
         self.assertEqual("2", self.git("--git-dir", str(origin), "rev-list", "--count", "main", cwd=self.scratch))
 
+    def test_expected_head_refuses_a_moved_environment(self):
+        origin, checkout = self.environment_repository()
+        self.credential("STUDIO_ENV_REPO_KEY_FILE", "env-repo-key")
+        result = self.script("write-env", "--release", "v1.2.3", "--env", "dev", "--repository", str(checkout),
+                             "--expected-head", "f" * 40)
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertIn("head changed", result.stderr)
+        self.assertEqual("1", self.git("--git-dir", str(origin), "rev-list", "--count", "main", cwd=self.scratch))
+
     def test_a_refused_push_undoes_the_deploy_commit(self):
         _, checkout = self.environment_repository(refuse_pushes=True)
         before = self.git("rev-parse", "HEAD", cwd=checkout)

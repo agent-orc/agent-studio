@@ -13,3 +13,5 @@ python3 -I "$here/test_release_images.py"
 python3 -I "$here/test_k8s_package.py"
 python3 -I "$here/test_dev_scripts.py"
 python3 -I "$here/test_dev_rehearsal.py"
+
+python3 -I "$here/test_dev_delivery.py"

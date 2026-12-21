@@ -5872,6 +5872,22 @@ Ready repair guarantee applies to the current flat task store. The manual recove
 response keeps its legacy display ref; the worktree pin, prompt and session delta
 use the immutable ref and exact SHA.
 
+## Exact green wave delivery to DEV (AGT-5035)
+
+The DEV-only delivery controller consumes the durable post-merge project
+read summaries and develop disposition. It verifies the actual fetched
+develop SHA before admitting a switch and builds one immutable digest-pinned
+candidate per collected green wave. Historical green evidence can stage a
+candidate. Only a terminal green for the current remote tip, matching
+last-green SHA and an open develop line authorizes a switch. The controller
+rechecks these facts before the environment repository commit. A push,
+stale receipt, red verdict or duplicate grants no extra switch. The
+controller serializes DEV switches, continues collection and builds during a
+booked 24-hour soak, and explicitly records superseded undelivered ancestors
+after the covering descendant converges. See the
+[controller runbook and receipt contract](../../operations/agt-dev/continuous-delivery.md)
+for the host installation and recovery boundaries.
+
 ## Integration stage timings and warm compile checks (AGT-4141)
 
 The integration lane persists measured stage durations with its existing

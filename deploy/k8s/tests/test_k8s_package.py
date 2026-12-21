@@ -329,6 +329,29 @@ class KubernetesPackageTests(unittest.TestCase):
                     self.assertEqual("Role", binding["roleRef"]["kind"])
                     self.assertEqual(f"studio-{environment}", binding["metadata"]["namespace"])
 
+    def test_delivery_observer_can_only_read_dev_flux_and_pods(self):
+        text = (PACKAGE / "controller/observer.yaml").read_text()
+        result = kubeconform(text)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        docs = documents(text)
+        self.assertEqual({"ServiceAccount", "Role", "RoleBinding"}, {doc["kind"] for doc in docs})
+        roles = by_kind(docs, "Role")
+        self.assertEqual([{"apiGroups": ["kustomize.toolkit.fluxcd.io"], "resources": ["kustomizations"],
+                           "resourceNames": ["flux-system", "studio-dev"], "verbs": ["get"]},
+                          {"apiGroups": ["source.toolkit.fluxcd.io"], "resources": ["gitrepositories"],
+                           "resourceNames": ["studio-dev"], "verbs": ["get"]}],
+                         roles["studio-dev-delivery-flux"]["rules"])
+        self.assertEqual("flux-system", roles["studio-dev-delivery-flux"]["metadata"]["namespace"])
+        self.assertEqual([{"apiGroups": [""], "resources": ["pods"], "verbs": ["list"]}],
+                         roles["studio-dev-delivery-pods"]["rules"])
+        self.assertEqual("studio-dev", roles["studio-dev-delivery-pods"]["metadata"]["namespace"])
+        for binding in by_kind(docs, "RoleBinding").values():
+            self.assertEqual("Role", binding["roleRef"]["kind"])
+            self.assertEqual(roles[binding["roleRef"]["name"]]["metadata"]["namespace"], binding["metadata"]["namespace"])
+            self.assertEqual([{"kind": "ServiceAccount", "name": "studio-dev-delivery-observer", "namespace": "flux-system"}],
+                             binding["subjects"])
+        self.assertFalse(by_kind(docs, "ServiceAccount")["studio-dev-delivery-observer"]["automountServiceAccountToken"])
+
     def test_dev_fixture_rights_and_quota_are_namespace_scoped(self):
         docs = self.docs["overlays/dev/jobs"]
         namespace = by_kind(self.docs["cluster/dev"], "Namespace")["studio-dev-jobs"]

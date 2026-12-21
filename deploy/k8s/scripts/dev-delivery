@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Collect, build and deliver exact green Studio waves to KORI DEV."""
+
+import argparse
+import json
+import os
+import re
+from pathlib import Path
+import sys
+from urllib.parse import urlsplit
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import dev_delivery as delivery  # noqa: E402
+from deploy_tools import RecordError, ScriptError  # noqa: E402
+import rehearsal_receipts as proof  # noqa: E402
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, required=True)
+    parser.add_argument("--journal", type=Path, required=True, help="private persistent controller directory")
+    parser.add_argument("action", choices=("collect", "build", "deliver", "status", "pin", "rollback",
+                                           "retry", "hold", "resume", "qualify"))
+    parser.add_argument("--qualification", type=Path, help="completed dev-rehearsal journal for qualify")
+    args = parser.parse_args()
+    os.umask(0o077)
+    config = proof.read(args.config)
+    proof.require(config["environment"] == "dev" and config["platform"] in ("linux/amd64", "linux/arm64"),
+                  "controller works only for DEV on a supported platform")
+    remote = config["environmentRepository"]
+    url = urlsplit(remote)
+    proof.require((url.scheme == "ssh" and url.hostname and not url.password and url.path and not url.query and not url.fragment)
+                  or re.fullmatch(r"[^@/:\s]+@[^:/\s]+:[^\s]+", remote),
+                  "environment repository must use SSH with the DEV deploy key")
+    proof.require(proof.sha(config["bootstrapCommit"]), "bootstrap must be the full installed source SHA")
+    proof.require(type(config["convergenceTimeoutSeconds"]) is int and config["convergenceTimeoutSeconds"] > 0,
+                  "positive convergence deadline required")
+    # Bind this journal to its installation and independent repository inputs.
+    binding = {key: config[key] for key in ("environment", "integrationOrigin", "integrationProject", "sourceUrl",
+                                            "sourceRepository", "environmentRepository", "environmentBranch",
+                                            "kubeContext", "fluxRoot", "fluxProductUrl", "bootstrapCommit", "platform")}
+    journal = args.journal.resolve()
+    proof.require(not journal.is_relative_to(Path(config["sourceRepository"]).resolve()),
+                  "journal must be outside the source checkout")
+    controller = delivery.Delivery(config, journal)
+    try:
+        with delivery.lease(controller.directory, "binding"):
+            path = controller.directory / "binding.json"
+            if path.exists():
+                proof.require(proof.read(path) == binding, "journal belongs to another installation or source")
+            else:
+                proof.write(path, binding)
+        if args.action == "collect":
+            controller.collect()
+        elif args.action == "build":
+            controller.build()
+        elif args.action == "status":
+            state = controller.state()
+            collection = controller.directory / "collection.json"
+            state["collection"] = proof.read(collection) if collection.exists() else None
+            state["waves"] = []
+            for path in sorted(controller.waves.glob("*/wave.json")):
+                row = proof.read(path)
+                row["candidate"] = controller.candidate(row["commit"])
+                progress = path.parent / "build.json"
+                row["build"] = proof.read(progress) if progress.exists() else None
+                state["waves"].append(row)
+            print(json.dumps(state, indent=2))
+        else:
+            with delivery.lease(controller.directory, "delivery"):
+                state = controller.state()
+                if args.action == "deliver":
+                    controller.tick(state)
+                elif args.action == "pin":
+                    controller.pin(state)
+                elif args.action == "rollback":
+                    controller.rollback(state)
+                    controller.tick(state)
+                elif args.action == "retry":
+                    controller.retry(state)
+                elif args.action == "hold":
+                    state["held"] = True
+                    controller.save(state)
+                elif args.action == "resume":
+                    proof.require(state["pending"] is None, "settle the pending deployment first")
+                    state["held"] = False
+                    controller.save(state)
+                elif args.action == "qualify":
+                    proof.require(args.qualification is not None, "qualify requires --qualification")
+                    controller.attach_qualification(state, args.qualification)
+    except BlockingIOError:
+        # Timers may overlap their own previous run. A held lease grants no work.
+        if args.action not in ("collect", "build", "deliver"):
+            raise ScriptError("controller lease is busy; retry the operation")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (RecordError, ScriptError, OSError, ValueError, KeyError, TypeError) as failure:
+        print(f"dev-delivery: {failure}", file=sys.stderr)
+        sys.exit(1)
