@@ -899,6 +899,10 @@ public sealed partial class GoalService
             Rank = goal["rank"]?.GetValue<int>(),
             HardLimit = goal["hardLimit"]?.GetValue<bool>() ?? false,
             ContinuesOutcome = Text(goal["continuesOutcome"]),
+            Limits = goal["limits"] is JsonObject limits
+                ? new GoalLimits(Strings(limits["ownerOnly"]).OfType<string>().ToArray(),
+                    Strings(limits["forbidden"]).OfType<string>().ToArray())
+                : null,
             Milestones = milestones.OrderBy(milestone => milestone.Due, StringComparer.Ordinal)
                 .ToArray(),
             History = history,
