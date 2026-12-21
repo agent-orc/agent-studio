@@ -153,6 +153,8 @@ public static partial class GoalContracts
             throw new InvalidDataException("owner must be one team member handle or legacy role id.");
         if (goal["contributors"] is not (null or JsonArray) || Strings(goal["contributors"]).Any(id => !IsTeamMemberReference(id)))
             throw new InvalidDataException("contributors must be an array of team member references.");
+        if (OutcomeTeamError(goal) is { } teamError)
+            throw new InvalidDataException(teamError);
         if (type == Guardrail && Text(goal["state"]) is not (Draft or Rejected))
         {
             if (goal["rank"]?.GetValue<int>() is not (>= 1 and <= MaxRank))
@@ -260,6 +262,19 @@ public static partial class GoalContracts
         throw new InvalidDataException($"{field} must be an ISO 8601 timestamp.");
     }
 
+    internal static string? OutcomeTeamError(JsonObject goal)
+    {
+        if (Text(goal["type"]) != Outcome && new[] { "humanOwner", "team", "teamLeadRole" }.Any(field => goal[field] is not null))
+            return "humanOwner, team and teamLeadRole apply to Outcomes.";
+        if (goal["humanOwner"] is not null && LineError(Text(goal["humanOwner"]), "humanOwner", 200) is { } error)
+            return error;
+        if (goal["team"] is not null && Text(goal["team"]) is not ("workspace" or "project"))
+            return "team must be workspace or project.";
+        if (goal["teamLeadRole"] is not null && (!IsTeamMemberId(Text(goal["teamLeadRole"])) || Text(goal["team"]) is null))
+            return "teamLeadRole must be a role id in the named team.";
+        return null;
+    }
+
     private static bool IsTeamMemberReference(string? value) => IsTeamMemberId(value) || IsTeamMemberHandle(value);
 
     private static IEnumerable<string?> Strings(JsonNode? node) =>
@@ -327,6 +342,10 @@ public sealed record GoalView
     internal string? OwnerInstanceId { get; init; }
     internal string? OwnerRoleId { get; init; }
     public string[] Contributors { get; init; } = [];
+    public string? HumanOwner { get; init; }
+    public string? Team { get; init; }
+    public string? TeamLeadRole { get; init; }
+    public string? TeamLeadInstance { get; init; }
     public string? Measure { get; init; }
     public string? TargetDate { get; init; }
     public string? Health { get; init; }
@@ -366,6 +385,9 @@ public sealed record CreateGoalRequest
     public string? Title { get; init; }
     public string? Owner { get; init; }
     public List<string>? Contributors { get; init; }
+    public string? HumanOwner { get; init; }
+    public string? Team { get; init; }
+    public string? TeamLeadRole { get; init; }
     public string? Measure { get; init; }
     public string? TargetDate { get; init; }
     public string? CheckWhat { get; init; }
@@ -386,6 +408,9 @@ public sealed record SetGoalFieldsRequest
     public string? Title { get; init; }
     public string? Owner { get; init; }
     public List<string>? Contributors { get; init; }
+    public string? HumanOwner { get; init; }
+    public string? Team { get; init; }
+    public string? TeamLeadRole { get; init; }
     public string? Measure { get; init; }
     public string? TargetDate { get; init; }
     public string? Health { get; init; }

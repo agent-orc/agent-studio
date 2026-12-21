@@ -90,9 +90,10 @@ public sealed partial class GoalService
     private GoalList ListFromSource(string projectName, ProjectRecord project, string? legacyRoot, bool includeReports,
         IReadOnlyList<WorkbenchListItem>? catalogueItems = null)
     {
+        StudioProjectView view;
         List<LoadedGoal> goals;
         List<GoalFileError> invalid;
-        try { (goals, invalid) = ReadGoals(_data.View(project), legacyRoot); }
+        try { view = _data.View(project); (goals, invalid) = ReadGoals(view, legacyRoot); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             _logger?.LogWarning(ex, "Goals of {Project} could not be read from the Studio data repository.", project.Id);
@@ -105,7 +106,7 @@ public sealed partial class GoalService
         var recentReports = includeReports ? LatestReports(project) : null;
         var items = goals.Select(loaded =>
         {
-            var goal = Project(loaded, documents, teamMembers, project);
+            var goal = Project(loaded, documents, teamMembers, project, view.Snapshot);
             return includeReports ? WithReport(goal, loaded, recentReports?[(goal.Key, goal.OwnerInstanceId ?? goal.Owner)].FirstOrDefault()) : goal;
         }).OrderBy(SortKey).ToList();
         return new GoalList(projectName, Folder, items.Count, items, invalid);
@@ -222,9 +223,7 @@ public sealed partial class GoalService
         var reason = string.IsNullOrWhiteSpace(body.Reason) ? "Created." : body.Reason.Trim();
         if (GoalContracts.LineError(reason, "reason", 500) is { } reasonError) return Validation(reasonError);
         var draft = new JsonObject { ["schemaVersion"] = GoalContracts.SchemaVersion, ["type"] = type };
-        var project = ProjectWikiSourceResolver.ResolveProject(projectName, _scanner, _registry);
-        var error = ApplyCommon(draft, body.Title, body.Owner, body.Contributors, creating: true, project)
-            ?? (type == GoalContracts.Outcome
+        var error = (type == GoalContracts.Outcome
                 ? ApplyOutcome(draft, body.Measure, body.TargetDate, health: null)
                 : CreateGuardrailFields(draft, body.CheckWhat, body.CheckFrequency, body.Threshold,
                     body.Consequence, body.ReviewDate, body.Rank, body.HardLimit));
@@ -237,6 +236,10 @@ public sealed partial class GoalService
 
         return WithFolder(projectName, Author(user), context =>
         {
+            if (ApplyTeamFields(draft, body.HumanOwner, body.Team, body.TeamLeadRole, context, out var lead) is { } teamError)
+                return Validation(teamError);
+            if (ApplyCommon(draft, body.Title, lead ?? body.Owner, body.Contributors, creating: true, context.Project) is { } common)
+                return Validation(common);
             if (type == GoalContracts.Guardrail && RankTaken(context, draft["rank"]!.GetValue<int>(), exceptKey: null) is { } holder)
                 return GoalWriteResult.Failure("rank-taken", $"Rank {draft["rank"]} is held by {holder}.");
             var key = IssueKey(context);
@@ -256,9 +259,12 @@ public sealed partial class GoalService
         {
             var type = goal["type"]!.GetValue<string>();
             if (body is { Title: null, Owner: null, Contributors: null, Measure: null, TargetDate: null, Health: null,
-                CheckWhat: null, CheckFrequency: null, Threshold: null, Consequence: null, ReviewDate: null })
+                CheckWhat: null, CheckFrequency: null, Threshold: null, Consequence: null, ReviewDate: null,
+                HumanOwner: null, Team: null, TeamLeadRole: null })
                 return Refusal("validation", "Nothing to change.");
-            if (ApplyCommon(goal, body.Title, body.Owner, body.Contributors, creating: false, context.Project) is { } common)
+            if (ApplyTeamFields(goal, body.HumanOwner, body.Team, body.TeamLeadRole, context, out var lead) is { } teamError)
+                return Refusal("validation", teamError);
+            if (ApplyCommon(goal, body.Title, lead ?? body.Owner, body.Contributors, creating: false, context.Project) is { } common)
                 return Refusal("validation", common);
             if (type == GoalContracts.Outcome)
             {
@@ -545,7 +551,7 @@ public sealed partial class GoalService
         var view = StudioProjectData.View(_data.Data.Published ?? context.Snapshot, context.Scope.WorkspaceId, context.Scope.ProjectId);
         var loaded = view.Goals.TryGetValue(key, out var file) ? Loaded(file) : context.Goals.GetValueOrDefault(key);
         if (loaded == null) return GoalWriteResult.Failure("write-failed", $"{key} could not be read back after the write.");
-        var goal = Project(loaded, Documents(projectName), GoalTeamMembers(context.Project), context.Project);
+        var goal = Project(loaded, Documents(projectName), GoalTeamMembers(context.Project), context.Project, view.Snapshot);
         return new GoalWriteResult(true, null, null,
             WithReport(goal, loaded, LatestReports(context.Project)?[(key, goal.OwnerInstanceId ?? goal.Owner)].FirstOrDefault()));
     }
@@ -621,6 +627,53 @@ public sealed partial class GoalService
             : teamMembers.Where(teamMember => teamMember.RoleId == reference && teamMember.State != TeamMemberStates.Retired)
                 .OrderByDescending(teamMember => teamMember.Place?.Id == project?.Id)
                 .ThenBy(teamMember => teamMember.ActivatedAt).FirstOrDefault();
+
+    private string? ApplyTeamFields(JsonObject goal, string? humanOwner, string? team, string? role, FolderContext context, out string? leadHandle)
+    {
+        leadHandle = null;
+        foreach (var (field, value) in new[] { ("humanOwner", humanOwner), ("team", team), ("teamLeadRole", role) })
+            if (value is not null) goal[field] = value.Trim();
+        if (GoalContracts.OutcomeTeamError(goal) is { } error) return error;
+        if (Text(goal["teamLeadRole"]) is not { } roleId) return null;
+        var members = GoalTeamMembers(context.Project);
+        var candidates = TeamLeadCandidates(goal, members, context.Project, context.Snapshot);
+        if ((team is not null || role is not null) && candidates.Count == 0)
+            return $"Role '{roleId}' is not a member of the named team.";
+        leadHandle = ResolveTeamLead(roleId, candidates, context.Project)?.Handle;
+        return null;
+    }
+
+    private IReadOnlyList<TeamMemberActivationV1> TeamLeadCandidates(JsonObject goal,
+        IReadOnlyList<TeamMemberActivationV1> members, ProjectRecord? project, StudioDataSnapshot snapshot)
+    {
+        if (project is null || Text(goal["teamLeadRole"]) is not { } role || _teamMembers.Find(role) is null)
+            return [];
+        var scope = Text(goal["team"]) switch
+        {
+            "workspace" => new TeamScope(project.WorkspaceId),
+            "project" => new TeamScope(project.WorkspaceId, project.Id),
+            _ => null,
+        };
+        if (scope is null || !snapshot.Files.TryGetValue(scope.Path, out var content)) return [];
+        var team = TeamDefinition.Parse(content);
+        var place = scope.ProjectId is { } projectId
+            ? new TeamMemberPlace(TeamMemberPlaces.Project, projectId)
+            : new TeamMemberPlace(TeamMemberPlaces.Workspace, scope.WorkspaceId);
+        return members.Where(member => member.RoleId == role && member.Place == place
+            && member.InstanceId is { } id && team.Members.Contains(id)).ToArray();
+    }
+
+    private static TeamMemberActivationV1? ResolveTeamLead(string role,
+        IReadOnlyList<TeamMemberActivationV1> candidates, ProjectRecord? project) =>
+        ResolveTeamMember(role, candidates.Where(member => member.State != TeamMemberStates.Inactive).ToArray(), project);
+
+    /// <summary>Goal-specific authority, evaluated against current team membership and instance identity.</summary>
+    public bool HoldsPursue(string goalKey, string memberHandle)
+    {
+        if (!GoalContracts.IsKey(goalKey) || !GoalContracts.IsTeamMemberHandle(memberHandle)) return false;
+        var projects = _registry.List().Where(project => GoalContracts.TryKeyNumber(goalKey, project.ShortCode, out _)).ToArray();
+        return projects.Length == 1 && Get(projects[0].Id, goalKey)?.TeamLeadInstance == memberHandle;
+    }
 
     private static string? ApplyOutcome(JsonObject goal, string? measure, string? targetDate, string? health)
     {
@@ -712,7 +765,7 @@ public sealed partial class GoalService
     /// <summary>Rewrites a goal in the documented key order; unknown keys a later schema adds stay behind them.</summary>
     private static JsonObject Ordered(JsonObject source, string key, string state, string? createdAt)
     {
-        string[] order = ["schemaVersion", "key", "type", "title", "state", "owner", "contributors",
+        string[] order = ["schemaVersion", "key", "type", "title", "state", "owner", "contributors", "humanOwner", "team", "teamLeadRole",
             "measure", "targetDate", "health", "heldAs", "milestones",
             "rank", "hardLimit", "check", "threshold", "consequence", "reviewDate", "continuesOutcome",
             "createdAt", "history"];
@@ -787,7 +840,7 @@ public sealed partial class GoalService
     }
 
     private GoalView Project(LoadedGoal loaded, IReadOnlyDictionary<string, List<GoalDocumentLink>> documents,
-        IReadOnlyList<TeamMemberActivationV1> teamMembers, ProjectRecord? project)
+        IReadOnlyList<TeamMemberActivationV1> teamMembers, ProjectRecord? project, StudioDataSnapshot snapshot)
     {
         var goal = loaded.Goal;
         var today = DateOnly.FromDateTime(_clock.GetUtcNow().UtcDateTime);
@@ -801,7 +854,9 @@ public sealed partial class GoalService
         var check = goal["check"] as JsonObject;
         var threshold = goal["threshold"] as JsonObject;
         var owner = Text(goal["owner"])!;
-        var resolvedOwner = ResolveTeamMember(owner, teamMembers, project);
+        var lead = Text(goal["teamLeadRole"]) is { } role
+            ? ResolveTeamLead(role, TeamLeadCandidates(goal, teamMembers, project, snapshot), project) : null;
+        var resolvedOwner = lead ?? ResolveTeamMember(owner, teamMembers, project);
         var contributors = Strings(goal["contributors"]).OfType<string>().ToArray();
         var resolvedContributors = contributors.Select(id => ResolveTeamMember(id, teamMembers, project)).ToArray();
         return new GoalView
@@ -816,6 +871,10 @@ public sealed partial class GoalService
             OwnerRoleId = resolvedOwner?.RoleId,
             Contributors = contributors.Select((id, i) => resolvedContributors[i]?.Handle ?? id).ToArray(),
             ContributorNames = contributors.Select((id, i) => resolvedContributors[i]?.DisplayName ?? id).ToArray(),
+            HumanOwner = Text(goal["humanOwner"]),
+            Team = Text(goal["team"]),
+            TeamLeadRole = Text(goal["teamLeadRole"]),
+            TeamLeadInstance = lead?.Handle,
             Measure = Text(goal["measure"]),
             TargetDate = Text(goal["targetDate"]),
             Health = Text(goal["health"]),

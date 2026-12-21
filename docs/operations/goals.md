@@ -31,6 +31,21 @@ workspace instance that covers the project. If the role has no instance there,
 the role id stays visible. Existing callers can still send role ids. Studio
 writes the current handle when it can resolve the instance.
 
+Outcomes may additionally carry `humanOwner` (Studio user id), `team`
+(`workspace` or `project`, selecting that scope's `team.json`) and
+`teamLeadRole` (catalogue role id). The Owner can set these on creation or
+field update. Omitted fields on update retain their values. A team lead role
+requires membership in the named team; an invalid assignment returns
+`400 validation`. These fields apply only to Outcomes. Existing files require
+no migration.
+
+When an instance of the lead role resolves in the named scope, Studio writes
+its current handle to `owner` on create and field update, and reads project it
+as the answering team member. The read field `teamLeadInstance` contains that
+handle. If no instance resolves, Studio retains the existing owner reference
+and returns `teamLeadInstance: null`. A create without a resolved lead still
+requires an owner.
+
 ## Team member drafts and Owner decisions
 
 The Owner sets goals. An active Team member with the scoped `goal.draft` operation
@@ -273,6 +288,7 @@ publication from measured team member evidence.
 | Read goals | `project.read` |
 | Create, change goal fields, continue as Guardrail, review Drafts | The Owner only. Draft review requires a human Owner session. |
 | Move a regular goal or set the goals of a Dossier | The operator role: permission `project.cards.write`, operator catalogue operation `goal.change`, tier T1 |
+| Pursue one Outcome as its team lead | Goal-specific `goal.pursue`, tier T1, project scope. `GoalService.HoldsPursue(goalKey, memberHandle)` checks the currently resolved lead handle for that goal. |
 | Change the rank or hard limit of an existing Guardrail, confirm a threshold (governance route) | The Owner only. Other callers get 403. |
 
 ## API
@@ -305,7 +321,7 @@ no `errorCode`. A request body that is not JSON gets 400 without
 | GET | `/api/projects/{p}/goals` | All goals: Guardrails by rank, then Outcomes by key number, and files that do not parse (`invalid`). |
 | GET | `/api/projects/{p}/goals/{key}` | One goal with history, `documents` and `revision`. |
 | POST | `/api/projects/{p}/goals` | Create a goal. An Outcome starts `proposed`, a Guardrail `defined`. |
-| PUT | `/api/projects/{p}/goals/{key}` | Change fields: title, owner, contributors, measure, target date, health, check, threshold, consequence, review date. |
+| PUT | `/api/projects/{p}/goals/{key}` | Change fields: title, owner, contributors, human owner, team, team lead role, measure, target date, health, check, threshold, consequence, review date. |
 | POST | `/api/projects/{p}/goals/{key}/move` | Change the state with a reason. |
 | POST | `/api/projects/{p}/goals/{key}/continue-as-guardrail` | An achieved Outcome continues as a new Guardrail. |
 | POST | `/api/projects/{p}/goals/{key}/draft-decision` | Adopt, change and adopt, or reject a Draft with a reason and revision. Human Owner only. |
