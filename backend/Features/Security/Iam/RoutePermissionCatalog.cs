@@ -481,7 +481,7 @@ public static class RoutePermissionCatalog
         // These return configuration or cached data without reading sessions.
         Add("R", IamPermissions.WorkspaceRead,
             "/api/cli/{}/models", "/api/cli/maintenance-model", "/api/cli/{}/effective-mode",
-            "/api/cli/quota", "/api/cli/quota/caps", "/api/cli/quota/wait-policy",
+            "/api/cli/quota", "/api/cli/quota/outlook", "/api/cli/quota/caps", "/api/cli/quota/wait-policy",
             "/api/cli/quota/model-routes");
         Add("R", IamPermissions.WorkspaceOperate, "/api/cli/**");
         // These collections expose installation-wide prompts, runner identity,

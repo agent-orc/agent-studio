@@ -78,6 +78,7 @@
 /api/cli/quota/changes/{id:guid}	free	-	-	-
 /api/cli/quota/history	free	-	-	-
 /api/cli/quota/model-routes	free	-	-	-
+/api/cli/quota/outlook	free	-	-	-
 /api/cli/quota/wait-policy	free	-	-	-
 /api/cli/types	free	-	-	-
 /api/cli/usage	free	-	-	-
