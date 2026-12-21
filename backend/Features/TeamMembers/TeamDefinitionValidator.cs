@@ -201,7 +201,9 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
                     issues.Add(ValidationError("team-top-required", "Only the team top can hold a team hiring or editing grant.", id));
                 return;
             }
-            if (member is null || !CanDelegate(entry.DecisionKind))
+            if (entry.DecisionKind == ReleaseManagerRole.PromoteProd && (member is null || !ReleaseManagerRole.Is(member)))
+                issues.Add(ValidationError("role-limit", $"Only the Release manager may hold '{entry.DecisionKind}'.", id));
+            else if (member is null || !CanDelegate(entry.DecisionKind))
                 issues.Add(ValidationError("owner-only-operation", $"'{entry.Holder}' cannot hold '{entry.Right}' for the owner-only operation '{entry.DecisionKind}'.", id));
             else if (entry.Right is TeamDecisionRight.Alone or TeamDecisionRight.WithSecondOpinion
                 && !Grantable(member).Contains(entry.DecisionKind))
@@ -215,8 +217,10 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
     internal static IReadOnlyList<string> Grantable(TeamMemberActivationV1 member)
     {
         var operations = TeamMemberAutonomy.Grantable(member.Descriptor, member.Attributes.Autonomy);
-        return operations.Contains(OperatorOperationIds.TeamMemberDecisionRequest)
-            ? [.. operations, OperatorOperationIds.CardAcceptance] : operations;
+        if (!operations.Contains(OperatorOperationIds.TeamMemberDecisionRequest)) return operations;
+        return ReleaseManagerRole.Is(member)
+            ? [.. operations, OperatorOperationIds.CardAcceptance, ReleaseManagerRole.PromoteProd]
+            : [.. operations, OperatorOperationIds.CardAcceptance];
     }
 
     internal static bool IsError(TeamDefinitionIssue issue) => issue.Severity == "error";
@@ -228,7 +232,7 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
     internal static bool CanDelegate(string kind) =>
         (TeamMemberAutonomy.AllOperations.Contains(kind) || OperatorOperationCatalog.ScopedTeamMemberOperations.Contains(kind))
             && OperatorOperationCatalog.Find(kind) is { Tier: OperatorTier.T0 or OperatorTier.T1 }
-        || kind == "dispatch.shadow.record";
+        || kind is "dispatch.shadow.record" or ReleaseManagerRole.PromoteProd;
 
     private static void CheckCycles(IReadOnlyList<TeamRelation> relations, string kind, List<TeamDefinitionIssue> issues)
     {

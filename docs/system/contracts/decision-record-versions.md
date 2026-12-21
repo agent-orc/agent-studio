@@ -85,3 +85,13 @@ digest in a tooltip, and opens kept content inline.
 
 A new version of a watched object also writes one change record; see
 [Change records](decision-record-changes.md) (AGT-4976).
+
+For `deploy.promote-prod`, the initial `prod-promotion-grounds` step
+carries `prodPromotion` with the project, deployment revision, release id,
+source commit, complete image digest map, qualification and readiness hashes,
+plan SHA-256 and expiry, soak boundaries, and schema/recovery scope. The team
+coordinator pins its ordinary team plan and records its member verdicts.
+Policy decisions name `prod-promotion-28-clean-days` as a policy decider.
+The Owner overrides through the existing expected-step-count override route.
+An independent `prod-promotion-hold` record with choices `hold` and
+`lift` persists the environment hold across candidates.

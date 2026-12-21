@@ -142,3 +142,40 @@ The server restarts during its own switch. Report `server_switch succeeded`
 after the new server answers its health check; the call then reaches the new
 server, which keeps the records under the task repository
 (`deployments/instance/state.json`).
+
+## PROD promotion decisions (AGT-5036)
+
+On installations with the dedicated `ProdPromotion:ReporterTokenId`
+configured, the source project instance view includes optional `promotion`
+with `holdDecisionId`, `held`, `decisionId`, `releaseId`, `choice`,
+`mode`, `reason`, `expired`, `rolloutOutcome` and `canManageHold`. Existing instance
+views without promotion remain valid.
+
+The trusted PROD controller calls `POST /api/instance/deploy/promotions/propose`
+and `/check` with the exact qualified plan summary documented in the
+[playbook](agt-prod/promotion-and-rollback.md). The request fields are
+`project` (the configured source project), `deployment` (DEV environment
+commit), `releaseId`, `commit`, `digests`, `qualificationSha256`,
+`planSha256`, `readinessSha256`, `soakStartedAt`, `soakFinishedAt`,
+`planExpiresAt`, `schemaCompatible` and `rollbackApproved`. Times use
+UTC ISO-8601. Both routes require the configured dedicated reporter bearer
+token (401 otherwise) and the configured source project (404 otherwise). They return `decisionId`, `planSha256`,
+`approved`, and `reason`. A held or stale plan returns `approved: false`;
+`check` never creates a candidate decision. The controller rejects an
+unavailable response and requires a matching approval before effects.
+`POST /api/instance/deploy/promotions/record/{decisionId}` accepts a
+promotion's existing deploy-record report shape for the same source commit
+and instance scope, with `rollout.promotionDecisionId` on start and terminal reports.
+It rejects changes to a recorded identity, a terminal report without a
+recorded start (except stopped-before-switch), or reopening a completed
+deploy with 409. A concurrent promotion or a second start of a successfully
+completed plan is refused. A partial rollout can record its confirmed
+rollback. The policy's eligibility is checked again when the controller
+checks its approval, so an intervening rollback revokes automatic approval.
+
+The Owner can initialize the hold control with
+`POST /api/projects/{projectName}/deploy/prod-hold` (empty JSON body), which
+returns the existing or new hold decision record. The ordinary decision
+override route records the actual hold or lift. The instance approval path
+no longer treats an ordinary project maintainer account grant as PROD
+promotion authority for this Studio source project.

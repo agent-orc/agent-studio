@@ -45,6 +45,19 @@ describe('ProjectInstanceDeployComponent', () => {
     expect(opened).toEqual(['AGT-3794', 'AGT-3879']);
   });
 
+  it('shows the owner hold even when the candidate was approved', async () => {
+    const fixture = await render({ status: 'ready', value: {
+      ...instanceDeployFixture(), promotion: {
+        held: true, holdDecisionId: 'DEC-AGT-1', decisionId: 'DEC-AGT-2', releaseId: 'v1.2.3',
+        choice: 'promote', mode: 'team-member', reason: 'Release qualified.', canManageHold: true, expired: false,
+      },
+    } });
+    expect(text(fixture, 'prod-promotion')).toContain('Owner hold');
+    expect(text(fixture, 'prod-promotion')).toContain('v1.2.3');
+    const link = (fixture.nativeElement as HTMLElement).querySelector('[data-testid="prod-promotion-hold"]');
+    expect(link?.getAttribute('href')).toBe('#/decisions/DEC-AGT-1');
+  });
+
   it('names the step a failed or stalled run stopped at', async () => {
     const failed = await render({ status: 'ready', value: instanceDeployFixture('failed') });
     expect(text(failed, 'instance-deploy-run-state')).toContain('Deploy failed at host:runner-1');
