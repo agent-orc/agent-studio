@@ -11,7 +11,11 @@
       "AgentStudio.Tests.ReviewClaimCapabilityRegistrationTests",
       "AgentStudio.Tests.QuotaFallbackCrossPathTests",
       "AgentStudio.Tests.PrivateRepositoryReviewClaimTests",
-      "AgentStudio.Tests.MonolithOrchestrationEndpointTests"
+      "AgentStudio.Tests.MonolithOrchestrationEndpointTests",
+      "AgentStudio.Tests.PublicDemoExecutionProfileTests",
+      "AgentStudio.Tests.NamingContractRouteBaselineTests",
+      "AgentStudio.Tests.V1ReviewPlaneRouteSnapshotTests",
+      "AgentStudio.Tests.NetworkedCutoverContractTests"
     ]
   },
   {

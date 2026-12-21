@@ -18,6 +18,7 @@ using Xunit.Abstractions;
 
 namespace AgentStudio.Tests;
 
+[Trait("Category", "Guard")]
 public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared, ITestOutputHelper output) : IClassFixture<PublicDemoHostFixture>, IDisposable
 {
     private readonly string _workspace = Path.Combine(
