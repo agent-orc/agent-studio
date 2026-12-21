@@ -4620,6 +4620,13 @@
           <td>Three attempts from 15 December remained charged despite later successful gates on the same host. The repair card could not reach the gate host from its coding host.</td>
           <td>A fresh executed gate pass releases every spent or quarantined entry for its executor host, advances the repair generation, and wakes each current held delivery once with retained review. The system archives the open repair card with the proving delivery and time. The next fault starts at rung one.</td>
         </tr>
+        <tr id="case-agt-5251-reproduced-gate-command-failure">
+          <td>2026-12-21</td>
+          <td><code>AGT-5130</code> (fix <code>AGT-5251</code>)</td>
+          <td>Repository lint exited 1 on kori-gate and in its clean repeat. Develop contained a stale documentation-index entry.</td>
+          <td>The unavailable baseline caused an environment verdict, and triage used the toolchain fallback. Retry integration reached <code>gate-host-quarantined</code>, requiring a new delivery.</td>
+          <td>A reproduced command failure without crash evidence enters product triage. The develop comparison assigns the cause or records an undecidable product failure. Crash signatures retain their environment kind.</td>
+        </tr>
       </tbody>
     </table>
 

@@ -1318,17 +1318,26 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         TimeSpan infrastructureTimeout,
         CancellationToken ct)
     {
+        if (original.VerdictSource == GateVerdictSource.CacheHit)
+        {
+            // Cached red command evidence belongs to the original workspace.
+            // Compare it with the current baseline and replace its old diagnosis
+            // suffix so receipt readers see the newly measured attribution.
+            workspaceRoot = original.Workspace ?? workspaceRoot;
+            original = original with { Reason = original.Reason.Split("; diagnosis=", 2, StringSplitOptions.None)[0] };
+        }
         var fingerprint = DiagnosticFingerprint(original, workspaceRoot, _preparationCacheRoot);
         var confirmedChecks = ConfirmedTargetedChecks(original);
         var confirmed = confirmedChecks.Count > 0;
+        var failedCommand = DiagnosticRedCommand(original, workspaceRoot);
         var baselineSha = await ResolveDiagnosticBaselineAsync(
-            repositoryPath, request.ExpectedSha, request.IntegrationRef,
+            repositoryPath, request.ExpectedSha, request.IntegrationRef ?? request.DiffBaseSha,
             infrastructureTimeout, ct).ConfigureAwait(false);
         var baseline = baselineSha is null ? null : confirmed
             ? await RunDiagnosticSideAsync(repositoryPath, baselineSha, profile, changedFiles, request,
                 timeout, infrastructureTimeout, "baseline", ct, confirmedChecks).ConfigureAwait(false)
             : await ReadOrRunDiagnosticBaselineAsync(
-            repositoryPath, baselineSha, profile, changedFiles, request,
+                repositoryPath, baselineSha, profile, changedFiles, request, failedCommand,
             timeout, infrastructureTimeout, ct).ConfigureAwait(false);
         var baselineOom = baseline?.TerminationSignal == GateEnvironmentKinds.OomKilled;
         var clean = confirmed || baselineOom || string.IsNullOrWhiteSpace(request.ExpectedSha) ? null : await RunDiagnosticSideAsync(
@@ -1372,14 +1381,24 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             _logger.LogWarning(exception, "build_test_gate_fingerprint_history_unavailable job_id={JobId}", request.JobId);
         }
 
+        var originalCrash = DiagnosticCrashKind(original);
+        var crash = originalCrash ?? DiagnosticCrashKind(clean);
+        var repeated = !confirmed && crash is null && failedCommand is not null
+            && failedCommand == DiagnosticRedCommand(clean, clean?.Workspace);
+        var baselinePassed = repeated ? DiagnosticCommandPassed(baseline, failedCommand!)
+            : baseline is null ? (bool?)null : baseline.Verdict == BuildTestGateVerdict.Ok;
+        var parsedRepeat = !confirmed && BatchGateProbeClassifier.RepeatedCardTestRed(original, baseline, clean);
+        var cleanPassed = clean?.Verdict == BuildTestGateVerdict.Ok ? true
+            : repeated || parsedRepeat || (crash is not null && clean?.Verdict == BuildTestGateVerdict.Fail) ? false : (bool?)null;
+
         var diagnosis = confirmed
             ? DiagnoseConfirmedTests(confirmedChecks, baselineSha, baseline)
             : DeliveryFailureDiagnosis.Classify(new(
             historyAvailable ? fingerprint : null,
-            baseline is null ? null : baseline.Verdict == BuildTestGateVerdict.Ok,
+            baselinePassed,
             baseline is { Verdict: BuildTestGateVerdict.Fail }
                 ? DiagnosticFingerprint(baseline, null, _preparationCacheRoot) : null,
-            clean is null ? null : clean.Verdict == BuildTestGateVerdict.Ok,
+            cleanPassed,
             clean is { Verdict: BuildTestGateVerdict.Fail }
                 ? DiagnosticFingerprint(clean, null, _preparationCacheRoot) : null,
             otherCards,
@@ -1388,6 +1407,18 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         // the integration baseline passes is direct card evidence. History may
         // be unavailable, leaving the generic fingerprint decision unclassified.
         if (!confirmed) diagnosis = ConfirmParsedTestDiagnosis(diagnosis, original, baseline, clean);
+        if (repeated)
+            diagnosis = new(baselinePassed switch
+            {
+                true => DeliveryFailureDiagnosis.Product,
+                false => GateFailureClasses.IntegrationBranch,
+                null => GateFailureClasses.Undecidable,
+            }, 1, diagnosis.Evidence.Concat(["completed command failed again on clean candidate"]).ToArray());
+        if (crash is not null)
+            diagnosis = new(DeliveryFailureDiagnosis.Environment, 1,
+                diagnosis.Evidence.Concat([$"diagnostic-crash={crash}"]).ToArray());
+        if (originalCrash is null && crash is not null && clean is not null)
+            diagnosis = diagnosis with { Evidence = diagnosis.Evidence.Append($"clean-repeat-crash-reason={clean.Reason}").ToArray() };
         if (!confirmed) diagnosis = diagnosis with
         {
             Evidence = diagnosis.Evidence.Concat(
@@ -1426,7 +1457,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         return original with
         {
             Diagnosis = diagnosis,
-            FailureKind = diagnosis.ChargesCard
+            FailureKind = diagnosis.ChargesCard || repeated
                 ? BuildTestGateFailureKind.Code : BuildTestGateFailureKind.Environment,
             FailureFingerprint = fingerprint,
             Reason = (confirmed ? "targeted test repeat failed" : original.Reason) + "; diagnosis=" + diagnosis.Classification +
@@ -1532,11 +1563,52 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 diagnosis.Evidence.Concat(["completed parsed test failures repeated on clean candidate"]).ToArray())
             : diagnosis;
 
+    private sealed record DiagnosticCommand(string Phase, string Command, string WorkingSubdir);
+
+    private static DiagnosticCommand CommandIdentity(BuildTestGateProcessEvidence process, string? workspace)
+        => new(process.Phase, process.Command, workspace is null || string.IsNullOrEmpty(process.WorkingDirectory)
+            ? "" : Path.GetRelativePath(workspace, process.WorkingDirectory));
+
+    private static DiagnosticCommand? DiagnosticRedCommand(BuildTestGateResult? result, string? workspace)
+    {
+        if (result?.Verdict != BuildTestGateVerdict.Fail
+            || DiagnosticCrashKind(result) is not null) return null;
+        var command = result.Processes.LastOrDefault(process => process.Phase == "verification");
+        return command is not null && CompletedDiagnosticRed(command) ? CommandIdentity(command, workspace) : null;
+    }
+
+    private static bool CompletedDiagnosticRed(BuildTestGateProcessEvidence process)
+        => CompletedNormally(process) && process.ExitCode != 0 && process.AdmissionError is null
+           && process.StageStall is null && process.ShardHang is null
+           && GateShardRunChecks.Abort(process.TestReport, process.StandardOutput + "\n" + process.StandardError) is null;
+
+    private static string? DiagnosticCrashKind(BuildTestGateResult? result)
+    {
+        if (result?.Verdict != BuildTestGateVerdict.Fail) return null;
+        var failed = result.Processes.LastOrDefault(process => process.ExitCode != 0 || process.TimedOut || process.LaunchError is not null);
+        var output = failed is null ? result.Output : failed.StandardOutput + "\n" + failed.StandardError;
+        var exitCode = result.ExitCode == 137 && (result.ViolatedBudget is not null || failed?.TimedOut == true || failed?.Cancelled == true)
+            ? null : result.ExitCode;
+        return GateFailureTriagePolicy.CrashKind(exitCode, result.Reason + "\n" + output);
+    }
+
+    private static bool? DiagnosticCommandPassed(BuildTestGateResult? baseline, DiagnosticCommand command)
+    {
+        if (baseline is null || DiagnosticCrashKind(baseline) is not null) return null;
+        // The cache key includes the command, and only a baseline that ran it
+        // successfully can populate that cache entry.
+        if (baseline.Output == "# baseline cache hit") return true;
+        var process = baseline.Processes.LastOrDefault(process => CommandIdentity(process, baseline.Workspace) == command);
+        if (process is null || !CompletedNormally(process)) return null;
+        if (process.ExitCode == 0) return true;
+        return CompletedDiagnosticRed(process) ? false : null;
+    }
+
     private sealed record GateBaselineCacheEntry(string Key, DateTimeOffset RecordedAtUtc);
 
     private async Task<BuildTestGateResult?> ReadOrRunDiagnosticBaselineAsync(
         string repositoryPath, string sha, BuildProfile? profile,
-        IReadOnlyList<string>? changedFiles, BuildTestGateRequest request,
+        IReadOnlyList<string>? changedFiles, BuildTestGateRequest request, DiagnosticCommand? requiredCommand,
         TimeSpan timeout, TimeSpan infrastructureTimeout, CancellationToken ct)
     {
         var identity = JsonSerializer.Serialize(new
@@ -1549,6 +1621,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             request.RequiredTestLevel,
             request.Lane,
             request.Executor,
+            requiredCommand,
         });
         var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))).ToLowerInvariant();
         var path = Path.Combine(_preparationCacheRoot, "baseline-results", key + ".json");
@@ -1571,7 +1644,8 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         var result = await RunDiagnosticSideAsync(
             repositoryPath, sha, profile, changedFiles, request,
             timeout, infrastructureTimeout, "baseline", ct).ConfigureAwait(false);
-        if (result?.Verdict == BuildTestGateVerdict.Ok)
+        if (result?.Verdict == BuildTestGateVerdict.Ok
+            && (requiredCommand is null || DiagnosticCommandPassed(result, requiredCommand) == true))
         {
             try
             {
@@ -1696,12 +1770,13 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                     ? selectedPreparation.Select(command => new GatePreparationCommand(
                         VerifyEcosystem.Custom, "", command, VerifyCommandShell.Bash, [])).ToArray()
                     : GatePreparationPlanner.Plan(workspacePath, profile, commands);
-            return await RunCommandsAsync(
+            var result = await RunCommandsAsync(
                 workspacePath, prepCommands, commands, $"diagnostic-{role}",
                 PostStepMode.Fail, timeout, [], preparation, ct,
                 confirmedChecks is null ? ShardContext(request) : null,
                 guardFirst: confirmedChecks is null, serverQuarantines: request.Quarantines,
                 stageContext: StageContext(request, plan), compareFailedTests: confirmedChecks is not null).ConfigureAwait(false);
+            return result with { Workspace = workspacePath };
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {

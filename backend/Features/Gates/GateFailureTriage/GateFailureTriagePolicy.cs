@@ -110,9 +110,9 @@ public sealed record GateFailureTriage(
 /// decided it.
 /// </para>
 /// <para>
-/// Order of evidence: the AGT-2916 diagnosis suffix on the <c>reason=</c>
-/// line wins when present, because it is an experiment (merge base, clean
-/// repeat) rather than a text match. Without it, environment markers and
+/// Crash signatures take precedence. Otherwise the AGT-2916 diagnosis suffix
+/// on the <c>reason=</c> line wins when present, because it records a merge base
+/// and clean repeat experiment. Without it, environment markers and
 /// failing item names decide. When both appear, the log contradicts itself,
 /// and the verdict is <see cref="GateFailureClasses.Undecidable"/> rather
 /// than a guess.
@@ -138,6 +138,26 @@ public static partial class GateFailureTriagePolicy
         => !string.IsNullOrEmpty(evidence) && EnvironmentMarkers.Any(entry =>
             entry.Kind == GateEnvironmentKinds.Transport
             && evidence.Contains(entry.Marker, StringComparison.OrdinalIgnoreCase));
+
+    // Shared by the runner's experiment and the durable log reader. A crash
+    // remains an environment fault even when it repeats on a fresh checkout.
+    internal static string? CrashKind(int? exitCode, string evidence)
+    {
+        if (GateEnvironmentKinds.NamesOomKill(evidence)) return GateEnvironmentKinds.OomKilled;
+        if (evidence.Contains("stage-stalled:", StringComparison.OrdinalIgnoreCase)
+            || evidence.Contains("violated stage-stalled budget", StringComparison.OrdinalIgnoreCase))
+            return GateEnvironmentKinds.StageStalled;
+        if (evidence.Contains("Worker exited unexpectedly", StringComparison.OrdinalIgnoreCase)
+            || evidence.Contains("JavaScript heap out of memory", StringComparison.OrdinalIgnoreCase))
+            return GateEnvironmentKinds.WorkerCrash;
+        if (exitCode is 139 or 137 || CrashExit().IsMatch(evidence)
+            || evidence.Contains("System.ExecutionEngineException", StringComparison.OrdinalIgnoreCase)
+            || evidence.Contains("out of memory", StringComparison.OrdinalIgnoreCase)
+            || BuildTestGateRunner.IsGenuineToolchainStartupCrash(evidence)
+            || BuildTestGateRunner.IsPreparationCacheNuGetFailure(evidence))
+            return GateEnvironmentKinds.Toolchain;
+        return null;
+    }
 
     /// <summary>The verdict for a card whose gate process died before it wrote a verdict.</summary>
     public static GateFailureTriage Interrupted() => Environment(
@@ -178,7 +198,26 @@ public static partial class GateFailureTriagePolicy
             && GateEnvironmentKinds.NamesOomKill(log.Reason))
             return Environment(GateEnvironmentKinds.OomKilled, log.Reason, [GateEnvironmentKinds.OomKilled]);
 
-        var compilerError = FirstFrontendCompilerError(log.Output);
+        var commandOutput = LastCommandOutput(log.Output);
+        // The gate itself can kill a process at its budget. Its resulting
+        // SIGKILL exit does not establish an independent memory crash.
+        var crashExit = log.ExitCode == 137 && log.Budget is not ("" or "none") ? null : log.ExitCode;
+        var crash = CrashKind(crashExit, log.Reason + "\n" + commandOutput);
+        // A diagnostic repeat can discover a crash even if the original
+        // command's output did not contain its signature.
+        var diagnosticCrash = DiagnosticCrash().Match(log.Reason);
+        if (diagnosticCrash.Success) crash = diagnosticCrash.Groups["value"].Value;
+        if (crash is not null)
+        {
+            var crashMarkers = EnvironmentMarkers.Where(entry => entry.Kind == crash
+                && (log.Reason.Contains(entry.Marker, StringComparison.OrdinalIgnoreCase)
+                    || commandOutput.Contains(entry.Marker, StringComparison.OrdinalIgnoreCase)))
+                .Select(entry => entry.Marker).ToArray();
+            if (crashMarkers.Length == 0) crashMarkers = [crash];
+            return Environment(crash, EnvironmentSentence(crash, crashMarkers[0]), crashMarkers);
+        }
+
+        var compilerError = FirstFrontendCompilerError(commandOutput);
         IReadOnlyList<string> items = compilerError is null ? FailingItems(log.Output) : [compilerError];
         var flakeClaim = GateFlakeLabelPolicy.Check(log.RetryPerformed, log.FlakyClassification, log.FlakyQuarantined);
         if (!flakeClaim.Allowed)
@@ -195,19 +234,24 @@ public static partial class GateFailureTriagePolicy
             if (names.Length > 0 && names.All(GateFlakyRerunPolicy.IsFilterable))
                 items = names.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
         }
+        if (diagnosis.CleanRepeat == "red")
+        {
+            var markers = new[] { "clean-repeat=red", $"baseline={diagnosis.Baseline ?? "unavailable"}" };
+            // Non-test commands need not print a compiler error or a test name.
+            // Their original failure reason is sufficient to identify the red command.
+            if (items.Count == 0)
+                items = [log.Reason.Split("; diagnosis=", 2, StringSplitOptions.None)[0].TrimEnd('.')];
+            if (diagnosis.Baseline == "green") return Product(items, markers);
+            if (diagnosis.Baseline == "red")
+                return IntegrationBranch(items, markers);
+            return Undecidable(items, "the product failure repeated on the same tree and a develop baseline for the command is unavailable", markers);
+        }
         if (diagnosis.Baseline == "red")
         {
             var markers = new[] { "baseline=red" };
             return items.Count == 0
                 ? Undecidable([], "the integration merge base is red, but the gate log names no failing item to attach a cause to", markers, GateUndecidableKinds.MissingItems)
-                : new GateFailureTriage(
-                    GateFailureClasses.IntegrationBranch,
-                    null,
-                    ItemFingerprint(items),
-                    items,
-                    $"The integration branch already fails without this delivery: {Describe(items)}.",
-                    null,
-                    markers);
+                : IntegrationBranch(items, markers);
         }
         if (diagnosis.Classification == DeliveryFailureDiagnosis.Intermittent && diagnosis.CleanRepeat == "green")
         {
@@ -256,14 +300,18 @@ public static partial class GateFailureTriagePolicy
             [], GateUndecidableKinds.MissingItems);
     }
 
-    private static string? FirstFrontendCompilerError(string output)
+    private static string LastCommandOutput(string output)
     {
         var lines = output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
         // The runner echoes each invocation without a stream prefix. Earlier
         // commands may have printed diagnostics before completing successfully.
         var start = Array.FindLastIndex(lines, line => line.StartsWith("> ", StringComparison.Ordinal)) + 1;
-        var commandOutput = lines.AsSpan(start);
-        foreach (var raw in commandOutput)
+        return string.Join('\n', lines.AsSpan(start));
+    }
+
+    private static string? FirstFrontendCompilerError(string commandOutput)
+    {
+        foreach (var raw in commandOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
             var line = CleanOutputLine(raw).Trim();
             var error = FrontendCompilerError().Match(line);
@@ -273,9 +321,7 @@ public static partial class GateFailureTriagePolicy
             // Angular prints esbuild service failures with the same error prefix.
             if (diagnostic.StartsWith("The service was stopped", StringComparison.OrdinalIgnoreCase))
                 continue;
-            return BuildTestGateRunner.IsGenuineToolchainStartupCrash(string.Join('\n', commandOutput))
-                ? null
-                : diagnostic;
+            return diagnostic;
         }
         return null;
     }
@@ -320,6 +366,10 @@ public static partial class GateFailureTriagePolicy
             $"The merge gate failed on {Describe(items).TrimEnd('.')}.",
             null,
             markers);
+
+    private static GateFailureTriage IntegrationBranch(IReadOnlyList<string> items, IReadOnlyList<string> markers)
+        => new(GateFailureClasses.IntegrationBranch, null, ItemFingerprint(items), items,
+            $"The integration branch already fails without this delivery: {Describe(items)}.", null, markers);
 
     /// <summary>
     /// Fallback for old gate logs that carry no structured issue codes.
@@ -367,6 +417,7 @@ public static partial class GateFailureTriagePolicy
         GateEnvironmentKinds.WorkerCrash => $"A test worker crashed under the gate host ({marker}).",
         GateEnvironmentKinds.RunBudget => "The merge gate ran out of its gate-run budget before it reached a verdict.",
         GateEnvironmentKinds.StageStalled => "A merge gate stage made no progress and was stopped before it reached a verdict.",
+        GateEnvironmentKinds.Toolchain => "The gate toolchain failed before it reached test discovery.",
         _ => $"The merge gate hit an environment fault ({marker}).",
     };
 
@@ -392,6 +443,7 @@ public static partial class GateFailureTriagePolicy
     /// <summary>The header fields and the output tail of one gate evidence log.</summary>
     private sealed record GateLog(
         string? Verdict,
+        int? ExitCode,
         string? FailureKind,
         string Reason,
         string Budget,
@@ -416,6 +468,7 @@ public static partial class GateFailureTriagePolicy
             var quarantined = Header(flaky, "flakyQuarantined=", toEnd: true);
             return new GateLog(
                 Header(first, "verdict="),
+                int.TryParse(Header(first, "exit="), out var exitCode) ? exitCode : null,
                 Header(first, "failureKind="),
                 Line("reason="),
                 Header(Line("budget="), "budget=") ?? string.Empty,
@@ -472,6 +525,12 @@ public static partial class GateFailureTriagePolicy
 
     [GeneratedRegex(@"clean-repeat=(?<value>red|green|unavailable)")]
     private static partial Regex DiagnosisCleanRepeat();
+
+    [GeneratedRegex(@"\bexit(?:ed)?(?: with)?(?: code)?\s+['"" ]?139\b", RegexOptions.IgnoreCase)]
+    private static partial Regex CrashExit();
+
+    [GeneratedRegex(@"(?:^|[;\s])diagnostic-crash=(?<value>toolchain|worker-crash|oom-killed|stage-stalled)\b")]
+    private static partial Regex DiagnosticCrash();
 }
 
 /// <summary>

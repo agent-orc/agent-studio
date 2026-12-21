@@ -98,6 +98,58 @@ public sealed class GateFailureTriagePolicyTests
             {output}
             """);
 
+    [Theory]
+    [InlineData("green", GateFailureClasses.Product)]
+    [InlineData("red", GateFailureClasses.IntegrationBranch)]
+    [InlineData("unavailable", GateFailureClasses.Undecidable)]
+    public void Reproduced_non_test_failure_in_an_old_receipt_is_attributed_by_its_baseline(
+        string baseline, string expectedClass)
+    {
+        var triage = GateFailureTriagePolicy.Classify(RepeatedCommandLog(baseline, "stale document index entry"));
+
+        Assert.Equal(expectedClass, triage.Class);
+        Assert.False(triage.IsEnvironment);
+        Assert.Contains("clean-repeat=red", triage.Markers);
+        Assert.Contains("node scripts/lint-repository.mjs", Assert.Single(triage.FailingItems));
+    }
+
+    [Theory]
+    [InlineData("csc exited with code 139", GateEnvironmentKinds.Toolchain)]
+    [InlineData("System.ExecutionEngineException", GateEnvironmentKinds.Toolchain)]
+    [InlineData("at testCaseInsensitiveFS (/repo/node_modules/vite/dist/node/chunks/config.js:1911:42)", GateEnvironmentKinds.Toolchain)]
+    [InlineData("JavaScript heap out of memory", GateEnvironmentKinds.WorkerCrash)]
+    [InlineData("stage-stalled: build made no progress", GateEnvironmentKinds.StageStalled)]
+    public void Crash_signature_outranks_a_reproduced_red_and_a_red_baseline(string output, string kind)
+    {
+        var triage = GateFailureTriagePolicy.Classify(RepeatedCommandLog("red", output));
+
+        Assert.Equal(GateFailureClasses.Environment, triage.Class);
+        Assert.Equal(kind, triage.Kind);
+        Assert.Equal("gate-environment:" + kind, triage.Fingerprint);
+    }
+
+    private static string RepeatedCommandLog(string baseline, string output) => $"""
+        verdict=Fail exit=1 failureKind=Environment
+        reason=`node scripts/lint-repository.mjs` exit 1; diagnosis=unclassified-first-occurrence confidence=0.20; baseline={baseline}; clean-repeat=red
+        --- last-300-lines ---
+        > node scripts/lint-repository.mjs
+        [stderr] {output}
+        """;
+
+    [Fact]
+    public void Gate_budget_killing_a_command_does_not_invent_an_oom_crash()
+    {
+        var triage = GateFailureTriagePolicy.Classify("""
+            verdict=Fail exit=137 failureKind=Environment
+            reason=build exceeded its gate-run budget
+            budget=gate-run limitMs=20000 consumedMs=20050
+            --- last-300-lines ---
+            [stderr] The service was stopped: signal: killed
+            """);
+
+        Assert.Equal(GateEnvironmentKinds.RunBudget, triage.Kind);
+    }
+
     [Fact]
     public void SameFailingItemOnTwoCards_IsOneFingerprint()
     {
