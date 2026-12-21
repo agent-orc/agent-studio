@@ -109,7 +109,8 @@ public sealed class PublicDemoExecutionProfileTests
         // AGT-4404 adds post-work containment on PostStep.
         // AGT-4459 adds Author Check routing on PostStep.
         // AGT-5038 adds the executor choice of coding, review and verification attempts (Start).
-        Assert.Equal(88, routes.Count);
+        // AGT-5130 adds the one-shot capacity update on Continue.
+        Assert.Equal(89, routes.Count);
         foreach (var path in new[]
         {
             "/api/v1/runs/{runId}/execution-choice",
@@ -143,6 +144,7 @@ public sealed class PublicDemoExecutionProfileTests
         {
             ("/api/v1/one-shot-jobs", ExecutionAdmissionPath.Start),
             ("/api/v1/one-shot-jobs/claim", ExecutionAdmissionPath.Claim),
+            ("/api/v1/one-shot-jobs/capacity", ExecutionAdmissionPath.Continue),
             ("/api/v1/one-shot-jobs/complete", ExecutionAdmissionPath.Continue),
         })
         {
@@ -247,7 +249,7 @@ public sealed class PublicDemoExecutionProfileTests
             {
                 [ExecutionAdmissionPath.Claim] = 9,
                 [ExecutionAdmissionPath.Start] = 11,
-                [ExecutionAdmissionPath.Continue] = 21,
+                [ExecutionAdmissionPath.Continue] = 22,
                 [ExecutionAdmissionPath.Review] = 6,
                 // Includes the Studio workbench orchestrator turn (AGT-2983).
                 [ExecutionAdmissionPath.Chat] = 5,

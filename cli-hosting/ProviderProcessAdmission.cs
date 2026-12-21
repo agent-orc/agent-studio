@@ -87,11 +87,13 @@ public sealed class ProviderProcessAdmission(string codexHome, string claudeHome
         }).ToArray();
 
     public async Task<ProviderProcessLease> AcquireAsync(string provider, bool heavy,
-        Action<string>? waiting, CancellationToken cancellationToken)
+        Action<string>? waiting, CancellationToken cancellationToken,
+        Func<string, CancellationToken, Task>? renewWait = null)
     {
         if (provider == "codex" && !heavy) return new(EntryOne, null);
         if (provider is not ("codex" or "claude")) return new(null, null);
         string? reported = null;
+        var nextRenewal = DateTimeOffset.MinValue;
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -104,6 +106,12 @@ public sealed class ProviderProcessAdmission(string codexHome, string claudeHome
             {
                 waiting?.Invoke(reason);
                 reported = reason;
+                nextRenewal = DateTimeOffset.MinValue;
+            }
+            if (renewWait is not null && DateTimeOffset.UtcNow >= nextRenewal)
+            {
+                await renewWait(reason, cancellationToken);
+                nextRenewal = DateTimeOffset.UtcNow.AddSeconds(5);
             }
             await Task.Delay(TimeSpan.FromMilliseconds(250), cancellationToken);
         }

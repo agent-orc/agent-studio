@@ -1538,6 +1538,7 @@ public sealed class AccessSecurityMiddleware
         if (HttpMethods.IsPost(method) && path.Equals("/api/v1/one-shot-jobs/claim", StringComparison.OrdinalIgnoreCase))
             return RunnerScopes.Claim;
         if (HttpMethods.IsPost(method) && (path.Equals("/api/v1/one-shot-jobs/complete", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/api/v1/one-shot-jobs/capacity", StringComparison.OrdinalIgnoreCase)
             || path.Equals("/api/v1/one-shot-jobs/usage", StringComparison.OrdinalIgnoreCase)))
             return RunnerScopes.Completion;
         // Keep the versioned client surface explicit. A service credential must

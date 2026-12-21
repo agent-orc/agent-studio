@@ -8,7 +8,7 @@ namespace AgentRunner;
 
 internal sealed class OneShotJobAdmission(RunnerOptions options, TaskServerClient client, Action<string> log,
     Func<TimeSpan, CancellationToken, Task>? delay = null, OneShotClaimRouteObservation? route = null,
-    Func<DateTime>? clock = null)
+    Func<DateTime>? clock = null, ProviderProcessAdmission? processAdmission = null)
 {
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan RouteBackoff = TimeSpan.FromMinutes(5);
@@ -127,12 +127,27 @@ internal sealed class OneShotJobAdmission(RunnerOptions options, TaskServerClien
                 || request.Images is { Count: > 4 }
                 || (request.Images?.Sum(image => (long)image.Base64.Length) ?? 0) > 5_600_000)
                 throw new InvalidDataException("one-shot job exceeds its bounded request envelope");
+            var heavy = request.Heavy || SelectionConsumers.IsReview(request.Ledger?.Consumer);
+            var waited = false;
+            async Task UpdateCapacityAsync(string? reason, CancellationToken ct)
+            {
+                if (!await client.UpdateOneShotJobCapacityAsync(new(options.RunnerId, client.RunnerInstanceId,
+                        work.JobId, work.ClaimToken, reason), ct))
+                    throw new InvalidOperationException("One-shot capacity update rejected by claim authority.");
+            }
+            using var admission = heavy
+                ? await (processAdmission ?? ProviderProcessAdmission.ForHost()).AcquireAsync(request.Cli, true,
+                    reason => { waited = true; log($"one-shot-job-capacity-wait job={work.JobId} reason={reason}"); },
+                    shutdown, (reason, ct) => UpdateCapacityAsync(reason, ct))
+                : null;
+            if (waited) await UpdateCapacityAsync(null, shutdown);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
             timeout.CancelAfter(TimeSpan.FromSeconds(request.TimeoutSeconds));
             registered = work.CaptureUsage && Persist(Evidence("interrupted"));
             var process = await RunBoundedTurnAsync(request, directory, timeout.Token,
                 onStarted: () => { started = true; claimedCapture?.Started(); },
-                observeStdout: capture is not null ? Observe : claimedCapture is null ? null : claimedCapture.Observe);
+                observeStdout: capture is not null ? Observe : claimedCapture is null ? null : claimedCapture.Observe,
+                reservedAdmission: admission);
             var parsed = request.Cli == "claude"
                 ? RemoteProjectChatRunner.ParseClaude(process, request.Model, request.ClaudeMaxOutputTokens != null)
                 : RemoteProjectChatRunner.ParseCodex(process, request.Model);
@@ -182,10 +197,14 @@ internal sealed class OneShotJobAdmission(RunnerOptions options, TaskServerClien
 
     internal async Task<ProcessResult> RunBoundedTurnAsync(OneShotJobRequest request, string directory,
         CancellationToken ct, bool readOnlyTools = false, bool teamMemberIsolation = false,
-        Action? onStarted = null, Action<ReadOnlyMemory<byte>>? observeStdout = null)
+        Action? onStarted = null, Action<ReadOnlyMemory<byte>>? observeStdout = null,
+        ProviderProcessLease? reservedAdmission = null)
     {
-        var heavy = request.Ledger?.Consumer is { } consumer && SelectionConsumers.IsReview(consumer);
-        using var admission = await ProviderProcessAdmission.ForHost().AcquireAsync(request.Cli, heavy, null, ct);
+        var heavy = request.Heavy || SelectionConsumers.IsReview(request.Ledger?.Consumer);
+        using var admission = reservedAdmission is null
+            ? await (processAdmission ?? ProviderProcessAdmission.ForHost()).AcquireAsync(request.Cli, heavy,
+                heavy ? reason => log($"one-shot-job-capacity-wait reason={reason}") : null, ct)
+            : null;
         var start = new ProcessStartInfo
         {
             FileName = request.Cli == "claude" ? options.ClaudeCliBin : options.CodexCliBin,
@@ -196,7 +215,7 @@ internal sealed class OneShotJobAdmission(RunnerOptions options, TaskServerClien
             UseShellExecute = false,
             CreateNoWindow = true,
         };
-        if (request.Cli == "codex" && admission.SourceHome is { } sourceHome)
+        if (request.Cli == "codex" && (reservedAdmission ?? admission)?.SourceHome is { } sourceHome)
             start.Environment["CODEX_HOME"] = sourceHome;
         var effortEnvironment = new Dictionary<string, string>();
         CarWorkerExecution.ApplyThinkingEnvironment(effortEnvironment, request.Cli, request.Model, request.ThinkingLevel);

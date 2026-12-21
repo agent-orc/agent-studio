@@ -42,6 +42,13 @@ public static class TaskServerEndpoints
                 context.TaskServerPrincipal()?.PrincipalId ?? "local"));
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Claim)
             .RequireAnyTaskServerScope(TaskServerScopes.RunsClaim, TaskServerScopes.ReviewsClaim);
+        api.MapPost("/one-shot-jobs/capacity", async (HttpContext context, OneShotJobCapacityUpdate request,
+            TaskServerStore store, CancellationToken ct) =>
+        {
+            if (RunnerIdentityMismatch(context, request.RunnerId) is { } mismatch) return mismatch;
+            return await InvokeAsync(() => store.UpdateOneShotJobCapacityAsync(request, ct));
+        }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue)
+            .RequireAnyTaskServerScope(TaskServerScopes.RunsWrite, TaskServerScopes.ReviewsWrite);
         api.MapPost("/one-shot-jobs/complete", async (HttpContext context, OneShotJobCompletion request,
             TaskServerStore store, CancellationToken ct) =>
         {

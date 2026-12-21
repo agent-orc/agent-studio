@@ -58,6 +58,9 @@ public sealed class CombinedOneShotJobs
     public async Task<OneShotJobWork?> ClaimAsync(OneShotJobClaimRequest request, CancellationToken ct)
         => await (await ReadyAsync(ct)).ClaimOneShotJobAsync(request, ct, relayUsage: true);
 
+    public async Task<bool> UpdateCapacityAsync(OneShotJobCapacityUpdate request, CancellationToken ct)
+        => await (await ReadyAsync(ct)).UpdateOneShotJobCapacityAsync(request, ct);
+
     public async Task<bool> CompleteAsync(OneShotJobCompletion request, CancellationToken ct)
         => await (await ReadyAsync(ct)).CompleteOneShotJobAsync(request, ct);
 }
@@ -96,6 +99,12 @@ public static class CombinedOneShotJobEndpoints
                 Request = job with { Ledger = null },
             });
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Claim);
+        api.MapPost("/capacity", async (HttpContext context, OneShotJobCapacityUpdate request,
+            CombinedOneShotJobs jobs, CancellationToken ct) =>
+        {
+            if (!RunnerMatches(context, request.RunnerId)) return RunnerIdentityMismatch();
+            return Results.Json(await jobs.UpdateCapacityAsync(request, ct));
+        }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
         api.MapPost("/complete", async (HttpContext context, OneShotJobCompletion request,
             CombinedOneShotJobs jobs, CancellationToken ct) =>
         {

@@ -204,6 +204,47 @@ public sealed class OneShotJobStoreTests
     }
 
     [Fact]
+    public async Task Heavy_capacity_wait_renews_fence_and_restores_full_run_budget()
+    {
+        using var temp = new TempDirectory();
+        var clock = new ManualTimeProvider(Start);
+        var store = await StoreAsync(temp.Path, clock);
+        await RegisterAsync(store, clock);
+        var queued = await store.CreateOneShotJobAsync(Request() with
+        {
+            Ledger = new("aspect-code-quality", null, null, null, null, SelectionConsumers.ReviewAspect),
+        }, default);
+        var claim = (await store.ClaimOneShotJobAsync(new("runner-a", "instance-a"), default))!;
+        Assert.True(claim.Request.Heavy);
+        Assert.Null(claim.Request.Ledger);
+        var wait = new OneShotJobCapacityUpdate("runner-a", "instance-a", claim.JobId, claim.ClaimToken,
+            "codex-sign-in-busy");
+        Assert.False(await store.UpdateOneShotJobCapacityAsync(wait with { ClaimToken = "wrong" }, default));
+        Assert.False(await store.UpdateOneShotJobCapacityAsync(wait with { Reason = "claude-parallel-cap" }, default));
+        for (var index = 0; index < 3; index++)
+        {
+            clock.Advance(TimeSpan.FromSeconds(40));
+            Assert.True(await store.UpdateOneShotJobCapacityAsync(wait, default));
+            var current = await store.GetOneShotJobAsync(queued.JobId, default);
+            Assert.Equal("claimed", current?.Status);
+            Assert.Equal("codex-sign-in-busy", current?.Error);
+            Assert.Null(await store.ClaimOneShotJobAsync(new("runner-a", "instance-a"), default));
+        }
+        clock.Advance(TimeSpan.FromSeconds(40));
+        Assert.True(await store.UpdateOneShotJobCapacityAsync(wait with { Reason = null }, default));
+        Assert.Null((await store.GetOneShotJobAsync(queued.JobId, default))?.Error);
+        var authority = await store.AuthorizeOneShotLedgerAsync(new("runner-a", "instance-a", claim.JobId,
+            claim.ClaimToken, clock.GetUtcNow().ToUnixTimeMilliseconds(), "completed", true, null, []), "local", default);
+        Assert.NotNull(authority);
+        Assert.Equal(clock.GetUtcNow().AddSeconds(50).ToUnixTimeMilliseconds(), authority.DeadlineMs);
+        clock.Advance(TimeSpan.FromSeconds(30));
+        Assert.True(await store.CompleteOneShotJobAsync(new("runner-a", "instance-a",
+            claim.JobId, claim.ClaimToken, true, "finished", null, null), default));
+        Assert.Equal("completed", (await store.GetOneShotJobAsync(queued.JobId, default))?.Status);
+        Assert.False(await store.UpdateOneShotJobCapacityAsync(wait, default));
+    }
+
+    [Fact]
     public async Task Refuses_unbounded_request_before_a_job_is_created()
     {
         using var temp = new TempDirectory();

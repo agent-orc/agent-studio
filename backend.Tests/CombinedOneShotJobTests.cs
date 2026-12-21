@@ -56,7 +56,7 @@ public sealed class CombinedOneShotJobTests : IDisposable
         using var http = factory.CreateClient();
         http.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
         var request = new OneShotJobRequest("codex", "gpt-6-sol", "Review the report.", "medium", 30, 128,
-            Ledger: new OneShotLedgerContext("summary", null, null, null, "summary-v1", null));
+            Ledger: new OneShotLedgerContext("summary", null, null, null, "summary-v1", null), Heavy: true);
         var waiting = await PostJobAsync(http, request);
         Assert.Equal("waiting", waiting.Status);
         Assert.Equal("waiting for a host with model-acceptance:codex:gpt-6-sol", waiting.Error);
@@ -96,6 +96,18 @@ public sealed class CombinedOneShotJobTests : IDisposable
         Assert.NotNull(work);
         Assert.Equal("Review the report.", work.Request.Prompt);
         Assert.Null(work.Request.Ledger);
+        Assert.True(work.Request.Heavy);
+        var capacity = new OneShotJobCapacityUpdate("runner-a", "instance-a", work.JobId, work.ClaimToken,
+            "codex-sign-in-busy");
+        using var wrongCapacity = await http.PostAsJsonAsync("/api/v1/one-shot-jobs/capacity",
+            capacity with { RunnerId = "runner-b" });
+        Assert.Equal(System.Net.HttpStatusCode.Forbidden, wrongCapacity.StatusCode);
+        using var wait = await http.PostAsJsonAsync("/api/v1/one-shot-jobs/capacity", capacity);
+        Assert.True(await wait.Content.ReadFromJsonAsync<bool>());
+        Assert.Equal(capacity.Reason, (await http.GetFromJsonAsync<OneShotJobDto>(
+            $"/api/v1/one-shot-jobs/{queued.JobId}"))?.Error);
+        using var resume = await http.PostAsJsonAsync("/api/v1/one-shot-jobs/capacity", capacity with { Reason = null });
+        Assert.True(await resume.Content.ReadFromJsonAsync<bool>());
         Assert.Equal(!relay, work.CaptureUsage);
         if (relay)
         {
@@ -149,6 +161,7 @@ public sealed class CombinedOneShotJobTests : IDisposable
             app.Use(async (context, nextMiddleware) =>
             {
                 if (context.Request.Path.StartsWithSegments("/api/v1/one-shot-jobs/claim")
+                    || context.Request.Path.StartsWithSegments("/api/v1/one-shot-jobs/capacity")
                     || context.Request.Path.StartsWithSegments("/api/v1/one-shot-jobs/complete")
                     || context.Request.Path.StartsWithSegments("/api/runner/model-calls/invocations"))
                     context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] = new RunnerPrincipal(

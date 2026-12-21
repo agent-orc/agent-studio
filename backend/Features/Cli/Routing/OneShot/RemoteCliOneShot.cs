@@ -42,15 +42,17 @@ public sealed class RemoteCliOneShot(string cliType, IHttpClientFactory clients,
             context = new("local-one-shot", request.WorkspaceId, request.Project, request.JobId,
                 Guid.NewGuid().ToString("N"), Actor: request.ActorId ?? initiator?.User.Id, ManifestId: request.TemplateRef);
         var invocation = context is null ? null : modelCalls?.Canonicalize(context);
+        var consumer = CliOneShotRegistry.SelectionCallFor(request, step).Request.Consumer;
         var ledger = standalone || invocation is not null ? new OneShotLedgerContext(step,
             invocation?.Project ?? request.Project, invocation?.Task ?? request.JobId,
             request.CreationCorrelationId, request.TemplateRef,
-            CliOneShotRegistry.SelectionCallFor(request, step).Request.Consumer, invocation?.Workspace ?? request.WorkspaceId,
+            consumer, invocation?.Workspace ?? request.WorkspaceId,
             invocation?.Actor ?? request.ActorId ?? initiator?.User.Id, request.CardClass, request.CardMode, invocation) : null;
+        var heavy = request.RequiresHeavyProcess || SelectionConsumers.IsReview(consumer);
         var jobRequest = new OneShotJobRequest(request.CliType, request.Model, request.Prompt,
             request.ThinkingLevel, timeout, 65_536,
             request.InlineImages?.Select(image => new OneShotJobImage(image.Base64, image.MediaType)).ToArray(),
-            request.CliType == "claude" ? request.ClaudeMaxOutputTokens : null, ledger);
+            request.CliType == "claude" ? request.ClaudeMaxOutputTokens : null, ledger, heavy);
         try
         {
             var client = standalone ? clients.CreateClient(TaskServerPlaneProxy.ClientName) : null;
@@ -85,7 +87,12 @@ public sealed class RemoteCliOneShot(string cliType, IHttpClientFactory clients,
                 }
                 else current = await combinedJobs!.GetAsync(job.JobId, deadline.Token);
                 if (current is null) return Failed("Task Server lost the one-shot job.");
-                if (current.Status == "claimed" && !running)
+                if (current.Status == "claimed" && current.Error is not null)
+                {
+                    runBudget.CancelAfter(Timeout.InfiniteTimeSpan);
+                    running = false;
+                }
+                else if (current.Status == "claimed" && !running)
                 {
                     // Queue time belongs to admission. The provider gets its full
                     // requested run budget after the host claims the job.

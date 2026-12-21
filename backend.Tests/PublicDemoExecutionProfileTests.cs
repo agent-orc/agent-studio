@@ -264,7 +264,8 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
         // CH-6 adds twelve queued-chat mutations on Chat across three contexts.
         // AGT-5170 adds benchmark provisioning on Start.
         // AGT-5171 adds deployed release checks on Start.
-        Assert.Equal(212, routes.Count);
+        // AGT-5130 adds the one-shot capacity update on Continue.
+        Assert.Equal(213, routes.Count);
         Assert.Contains(routes, route => route.RoutePattern.RawText == "/api/bench/runs/"
             && route.Metadata.GetMetadata<IHttpMethodMetadata>()!.HttpMethods.Contains("POST")
             && route.Metadata.GetMetadata<ExecutionRouteMetadata>()?.Path == ExecutionAdmissionPath.Start);
@@ -361,6 +362,7 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             ("/api/runner/team-members/history", ExecutionAdmissionPath.Continue),
             ("/api/v1/one-shot-jobs", ExecutionAdmissionPath.Start),
             ("/api/v1/one-shot-jobs/claim", ExecutionAdmissionPath.Claim),
+            ("/api/v1/one-shot-jobs/capacity", ExecutionAdmissionPath.Continue),
             ("/api/v1/one-shot-jobs/complete", ExecutionAdmissionPath.Continue),
             ("/api/runner/project:{projectId}/orchestrator-chat/recipient", ExecutionAdmissionPath.Chat),
             ("/api/runner/task:{projectId}/{taskKey}/orchestrator-chat/recipient", ExecutionAdmissionPath.Chat),
@@ -418,7 +420,7 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             {
                 [ExecutionAdmissionPath.Claim] = 15,
                 [ExecutionAdmissionPath.Start] = 51,
-                [ExecutionAdmissionPath.Continue] = 44,
+                [ExecutionAdmissionPath.Continue] = 45,
                 [ExecutionAdmissionPath.Review] = 11,
                 [ExecutionAdmissionPath.Chat] = 30,
                 [ExecutionAdmissionPath.Preview] = 34,
