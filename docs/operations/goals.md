@@ -31,6 +31,21 @@ workspace instance that covers the project. If the role has no instance there,
 the role id stays visible. Existing callers can still send role ids. Studio
 writes the current handle when it can resolve the instance.
 
+Outcomes may additionally carry `humanOwner` (Studio user id), `team`
+(`workspace` or `project`, selecting that scope's `team.json`) and
+`teamLeadRole` (catalogue role id). The Owner can set these on creation or
+field update. Omitted fields on update retain their values. A team lead role
+requires membership in the named team; an invalid assignment returns
+`400 validation`. These fields apply only to Outcomes. Existing files require
+no migration.
+
+When an instance of the lead role resolves in the named scope, Studio writes
+its current handle to `owner` on create and field update, and reads project it
+as the answering team member. The read field `teamLeadInstance` contains that
+handle. If no instance resolves, Studio retains the existing owner reference
+and returns `teamLeadInstance: null`. A create without a resolved lead still
+requires an owner.
+
 ## Team member drafts and Owner decisions
 
 The Owner sets goals. An active Team member with the scoped `goal.draft` operation
@@ -111,6 +126,31 @@ the project with one managed, path-scoped commit. A legacy file that changed
 after the copy, or that fails the goal schema, is kept in the project and raises
 one installation Activity item; merge it into the data repository by hand and
 remove it from the project.
+
+## Milestones
+
+Owner decision E2 of 21 December 2026 (AGT-5024) places forward-looking
+milestones on an Outcome. Schema version 1 accepts an optional `milestones`
+array with up to 20 entries. Existing files without the field stay valid.
+Guardrail files must omit the field.
+
+| Field | Contract |
+|---|---|
+| `id` | `M<n>`, a positive decimal number without leading zeros, unique within the goal. |
+| `title` | A non-blank single line of 1 to 200 characters. |
+| `due` | Calendar date in `yyyy-MM-dd` format. |
+| `criteria` | Array of up to 20 checklist entries, each with a unique `C<n>` id (positive decimal number without leading zeros), non-blank single-line `text` of 1 to 300 characters, and boolean `done`. Optional `evidenceRef` and `checkedBy` are single lines, and `checkedAt` is an ISO 8601 timestamp. |
+| `state` | `planned`, `reached`, or `missed`. A reached milestone requires all criteria to be done and `reachedAt` to be present. |
+| `moves` | Array of date changes, each with ISO 8601 timestamp `at`, single-line `actor`, calendar dates `fromDue` and `toDue`, and a non-blank single-line `reason`. |
+| `reachedAt`, `reachedBy`, `chronicleMilestoneId` | Optional ISO 8601 timestamp, single-line actor, and single-line retrospective chronicle milestone reference respectively. |
+
+Both goal GET routes return `milestones` sorted by ascending `due`, or an empty
+array for a goal without milestones. Each returned milestone has a derived
+`displayState`. Reached and missed milestones retain their stored state.
+A planned milestone whose due date is earlier than today's UTC date is
+`overdue`. Otherwise it is `moved` if it has any moves, or `planned`.
+The due date itself is included in the planned period. The stored state
+remains independent of this derived display value.
 
 ## States
 
@@ -248,6 +288,7 @@ publication from measured team member evidence.
 | Read goals | `project.read` |
 | Create, change goal fields, continue as Guardrail, review Drafts | The Owner only. Draft review requires a human Owner session. |
 | Move a regular goal or set the goals of a Dossier | The operator role: permission `project.cards.write`, operator catalogue operation `goal.change`, tier T1 |
+| Pursue one Outcome as its team lead | Goal-specific `goal.pursue`, tier T1, project scope. `GoalService.HoldsPursue(goalKey, memberHandle)` checks the currently resolved lead handle for that goal. |
 | Change the rank or hard limit of an existing Guardrail, confirm a threshold (governance route) | The Owner only. Other callers get 403. |
 
 ## API
@@ -280,7 +321,7 @@ no `errorCode`. A request body that is not JSON gets 400 without
 | GET | `/api/projects/{p}/goals` | All goals: Guardrails by rank, then Outcomes by key number, and files that do not parse (`invalid`). |
 | GET | `/api/projects/{p}/goals/{key}` | One goal with history, `documents` and `revision`. |
 | POST | `/api/projects/{p}/goals` | Create a goal. An Outcome starts `proposed`, a Guardrail `defined`. |
-| PUT | `/api/projects/{p}/goals/{key}` | Change fields: title, owner, contributors, measure, target date, health, check, threshold, consequence, review date. |
+| PUT | `/api/projects/{p}/goals/{key}` | Change fields: title, owner, contributors, human owner, team, team lead role, measure, target date, health, check, threshold, consequence, review date. |
 | POST | `/api/projects/{p}/goals/{key}/move` | Change the state with a reason. |
 | POST | `/api/projects/{p}/goals/{key}/continue-as-guardrail` | An achieved Outcome continues as a new Guardrail. |
 | POST | `/api/projects/{p}/goals/{key}/draft-decision` | Adopt, change and adopt, or reject a Draft with a reason and revision. Human Owner only. |

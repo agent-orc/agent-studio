@@ -228,6 +228,13 @@ public static class MonolithTransitionAdapter
         bool authority, IReadOnlySet<string> satisfied)
         => DispatchPickupPolicy.Decide(plan, card, now, authority, satisfied);
 
+    public static ProviderFitTable ProviderFitTableOrFallback(ProviderFitTable? table, out string? error)
+        => ProviderFitPolicy.AcceptTable(table, out error);
+
+    public static ProviderFitResult ProviderFit(ProviderFitTable table, string cardKey,
+        IReadOnlyList<string> declaredScope, DispatchForecast forecast, string taskType, string title)
+        => ProviderFitPolicy.Classify(table, cardKey, declaredScope, forecast, taskType, title);
+
     public static DispatchPlan DispatchPlan(DispatchFacts facts, DispatchStrategy strategy)
         => DispatchPlanPolicy.Plan(facts, strategy);
 

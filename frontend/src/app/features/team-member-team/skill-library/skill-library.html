@@ -87,7 +87,11 @@
                     <ul class="usage" data-testid="skill-usage">
                       @for (card of data.usage; track card.projectId + card.cardKey) {
                         <li>
-                          <div class="usage-card"><strong>{{ card.cardKey }}</strong><span>{{ card.title ?? 'Card no longer on the board' }}</span></div>
+                          @if (cardHref(card); as href) {
+                            <a class="usage-card usage-card--link" [href]="href" [attr.data-testid]="'skill-usage-card-' + card.cardKey"><strong>{{ card.cardKey }}</strong><span>{{ card.title }}</span></a>
+                          } @else {
+                            <div class="usage-card"><strong>{{ card.cardKey }}</strong><span>Card no longer on the board</span></div>
+                          }
                           <div class="usage-meta muted">
                             <span>{{ card.projectName }}</span>
                             @if (card.state) { <span>{{ laneName(card.state) }}</span> }

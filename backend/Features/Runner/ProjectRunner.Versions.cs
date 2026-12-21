@@ -16,7 +16,7 @@ public partial class ProjectRunner
     /// template, model and platform) under its own run id. The set is not put into the prompt.
     /// </summary>
     private void StartCodingRunVersions(TaskInfo info, string jobId, string? template, string? cliType,
-        string? model, string? thinking, string? runKey, RunSkillSelection? skills)
+        string? model, string? thinking, string? runKey, RunSkillSelection? skills, string? baseCommit, string? platformRules)
     {
         if (_versions?.Capture is not { } capture) return;
         var now = DateTime.UtcNow;
@@ -24,7 +24,8 @@ public partial class ProjectRunner
         {
             capture.StartCodingRun(info.ProjectName ?? ProjectName, jobId,
                 runKey ?? now.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
-                template, cliType, model, thinking, skills, now);
+                template, cliType, model, thinking, skills, now,
+                AgentStudio.Tasks.BriefVersionStore.ReadCurrent(info.FolderPath), info.Mode, baseCommit, platformRules);
         }
         catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException)
         {
