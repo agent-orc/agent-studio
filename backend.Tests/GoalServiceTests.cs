@@ -13,6 +13,7 @@ using AgentStudio.TeamMembers;
 using AgentStudio.Security;
 using AgentStudio.TestSupport;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -68,6 +69,70 @@ public sealed class GoalServiceTests : IDisposable
         Assert.Equal(["AGT-G1", "AGT-G2"], list.Items.Where(goal => goal.HardLimit).Select(goal => goal.Key));
         Assert.Equal("security-officer", list.Items[0].Owner);
         Assert.Equal(["operations-warden", "quality-lead"], list.Items[0].Contributors);
+    }
+
+    [Fact]
+    public void Outcome_team_lead_is_resolved_and_only_holds_pursue_for_its_goal()
+    {
+        var clock = new FakeTimeProvider(Now);
+        var (registry, catalogue, scanner, git) = Core();
+        var project = registry.FindByIdOrDisplayName("Project")!;
+        var membersRoot = Path.Combine(_root, "members");
+        Directory.CreateDirectory(membersRoot);
+        var lead = Activation("quality-lead") with
+        {
+            InstanceId = "quality-instance", Name = "Quinn", DisplayName = "Quinn", Handle = "@quinn-project",
+            Place = new TeamMemberPlace(TeamMemberPlaces.Project, project.Id),
+        };
+        var unavailable = Activation("design-lead") with
+        {
+            InstanceId = "design-instance", Name = "Dana", DisplayName = "Dana", Handle = "@dana-project",
+            Place = lead.Place, State = TeamMemberStates.Inactive,
+        };
+        File.WriteAllText(Path.Combine(membersRoot, project.WorkspaceId + ".json"),
+            JsonSerializer.Serialize(new TeamMemberWorkspaceStateV1(1, project.WorkspaceId, [lead, unavailable], []),
+                new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        var activations = new TeamMemberActivationStore(membersRoot, new TeamMemberCatalogue(),
+            new AccessSecurityStore(Config(), NullLogger<AccessSecurityStore>.Instance, clock),
+            id => id == project.WorkspaceId ? id : null, clock, registry.FindById);
+        var docs = new ProjectDocsService(scanner, registry, NullLogger<ProjectDocsService>.Instance, git, catalogue);
+        using var services = new ServiceCollection().AddSingleton(activations).BuildServiceProvider();
+        var data = ProjectData(registry, scanner, git, new TeamDefinitionValidator(services));
+        var goals = new GoalService(scanner, registry, docs, new TeamMemberCatalogue(), data, clock, activations: activations);
+        var other = CreateOutcome(goals);
+        var scope = new TeamScope(project.WorkspaceId, project.Id);
+        data.Data.Write(data.Snapshot().CommitSha, new Dictionary<string, string?>
+        {
+            [scope.Path] = JsonSerializer.Serialize(new TeamDefinition(1, [lead.InstanceId!, unavailable.InstanceId!], [new(TeamRelation.ReportsTo, unavailable.InstanceId!, lead.InstanceId!)], []), TeamDefinition.Json),
+        }, StudioDataAuthor.Studio, "Define project team");
+
+        var request = new CreateGoalRequest
+        {
+            Type = "outcome", Title = "Quality improves", Owner = "product-manager",
+            HumanOwner = "human-1", Team = "project", TeamLeadRole = "quality-lead",
+        };
+        var created = goals.Create("Project", request);
+        Assert.True(created.Success, created.Error);
+        var key = created.Goal!.Key;
+        var read = goals.Get("Project", key)!;
+        Assert.Equal(("human-1", "project", "quality-lead", lead.Handle),
+            (read.HumanOwner, read.Team, read.TeamLeadRole, read.TeamLeadInstance));
+        Assert.Equal(lead.Handle, read.Owner);
+        Assert.Equal(lead.Handle, JsonNode.Parse(DataFile(key)!)!["owner"]!.GetValue<string>());
+        Assert.True(goals.HoldsPursue(key, lead.Handle!));
+        Assert.False(goals.HoldsPursue(other, lead.Handle!));
+        Assert.False(goals.HoldsPursue(key, "@someone-else"));
+
+        Assert.Equal("validation", goals.Create("Project", request with { TeamLeadRole = "product-manager" }).ErrorCode);
+        var before = DataFile(key);
+        Assert.Equal("validation", goals.Set("Project", key, new SetGoalFieldsRequest { Team = "workspace" }).ErrorCode);
+        Assert.Equal(before, DataFile(key));
+
+        var changed = goals.Set("Project", key, new SetGoalFieldsRequest { TeamLeadRole = "design-lead" });
+        Assert.True(changed.Success, changed.Error);
+        Assert.Null(changed.Goal!.TeamLeadInstance);
+        Assert.Equal(lead.Handle, changed.Goal.Owner);
+        Assert.False(goals.HoldsPursue(key, lead.Handle!));
     }
 
     [Fact]
@@ -529,11 +594,11 @@ public sealed class GoalServiceTests : IDisposable
     private StudioDataRepository? _data;
 
     /// <summary>AGT-4983: the installation data repository that holds the goal files.</summary>
-    private StudioProjectData ProjectData(ProjectRegistry registry, TaskScannerService scanner, GitService git)
+    private StudioProjectData ProjectData(ProjectRegistry registry, TaskScannerService scanner, GitService git, params IStudioDataValidator[] additionalValidators)
     {
         var config = Config();
         _data = new StudioDataRepository(config,
-            [new GoalDataValidator(), new RuleDataValidator(), new GoalsAndRulesMigrationValidator()],
+            [new GoalDataValidator(), new RuleDataValidator(), new GoalsAndRulesMigrationValidator(), .. additionalValidators],
             new WorkspaceArtifactPushQueue(config),
             new AgentMessageBusBridge(_feed, config, NullLogger<AgentMessageBusBridge>.Instance), registry, scanner,
             NullLogger<StudioDataRepository>.Instance);
