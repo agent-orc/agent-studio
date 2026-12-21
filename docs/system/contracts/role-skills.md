@@ -104,6 +104,7 @@ estimated tokens across initial selection and extensions. An optional matched
 skill above 5,000 estimated tokens records `omitted-size`. Any candidate
 that exceeds the remaining allowance records `omitted-budget`. Only required
 budget omissions fail admission or delivery with `skill-context-overflow`.
+A project pin replaces the package text of a skill; see [Pins](#pins).
 
 `GET /api/tasks/{jobId}/details/skills?project=<project>` (AGT-5262) returns
 the card's receipts in the task detail resource envelope. `data.receipts` lists
@@ -140,6 +141,55 @@ fields. Workers read these alongside mode framing. An absent selection keeps
 the existing prompt and delivery behavior for an older claim. The worker must
 support both fields to perform a delivery extension.
 
+## Pins
+
+A project pin (AGT-5258) fixes the text one skill delivers to new runs of a
+project, independent of the package text of the running build. Studio keeps
+pins in `skill-pins.sqlite` beside the version store in the installation's
+`.metadata` folder. Each pin holds the project ID, skill ID, semantic version,
+content digest, the actor who set it and the UTC time. Only Studio launch
+preparation reads pins; workers receive the result in the frozen
+`RunSpec.SkillSelection`.
+
+| Route | Permission | Result |
+|---|---|---|
+| `GET /api/projects/{projectId}/skill-pins/{namespace}/{name}` | `project.read` | `projectId`, `skillId`, `version`, `digest`, `setBy`, `setAtUtc`; 404 `no-skill-pin` without a pin |
+| `PUT /api/projects/{projectId}/skill-pins/{namespace}/{name}` | `project.settings.write` | Body `{ "version", "digest" }`; stores or replaces the pin and returns it |
+| `DELETE /api/projects/{projectId}/skill-pins/{namespace}/{name}` | `project.settings.write` | 204, also when the project has no pin |
+
+`{projectId}` accepts the project ID or display name; an unknown project answers
+404 `unknown-project`. The digest is the receipt `contentDigest`: 64 lowercase
+hexadecimal characters of SHA-256 over the delivered UTF-8 text. The version
+store form `sha256:<hex>` is accepted and stored without the prefix. `PUT`
+answers 400 with:
+
+- `unknown-skill-digest` when the digest is malformed or the
+  [version store](decision-record-versions.md) keeps no text of that skill ID
+  whose SHA-256 matches it. Run selection retains the text of every delivered
+  version, and Studio keeps the texts of its installed packages at startup.
+- `version-out-of-range` when the version is not a concrete Semantic Versioning
+  2.0.0 version, the Developer role does not declare the skill, or the version
+  lies outside the declared range. Ranges follow npm semver: `^`, `~`,
+  X-ranges, hyphen ranges and `||`, with a prerelease version only inside a
+  comparator set that names a prerelease of the same major, minor and patch.
+
+During run selection, a pinned skill that is installed and declared by the
+role uses the pinned text, version and digest, and takes its token count from
+that text. The candidate otherwise follows the same kind, mode, trigger and
+budget rules. Studio verifies the kept text against the digest at selection;
+when no matching text is kept, the candidate records `source-missing` with the
+pinned version and digest and a null token count. A required skill in that
+state fails admission with `skill-pin-missing` before any budget refusal; an
+optional one is only omitted. Refused admissions write `failed` delivery
+evidence with the refusal code and freeze no selection.
+
+A pin applies to selections made after it is set. A card's frozen selection
+in `intake/developer-skill-selection-<mode>.json`, including its retries and
+fix rounds, keeps the text it froze, whether the pin was set or removed later.
+After `DELETE`, the next new selection delivers the current package text. The
+design rule revision of the build is attached to a pinned `studio/design`
+text only when that text equals the package text of the build.
+
 ## Skill library
 
 The Skill library (AGT-5076) shows the skill packages this installation
@@ -158,7 +208,7 @@ a sidecar have no row. Valid rows come first, ordered
 by `id`, then error rows by `package`.
 
 `GET /api/workspaces/{workspaceId}/skills/{namespace}/{name}` returns `skill`,
-the row of the skill id `<namespace>/<name>`, and `usage`. An id without a valid, unique installed package answers 404 with `unknown-skill`. `usage` holds one
+the row of the skill id `<namespace>/<name>`, `usage` and `pins`. An id without a valid, unique installed package answers 404 with `unknown-skill`. `usage` holds one
 entry per card whose coding or review runs recorded the skill in their
 [version set](decision-record-versions.md), newest use first: `projectId`,
 `projectName`, `cardKey`, `title`, `state`, `lastUsedUtc`, `runs` and
@@ -168,6 +218,12 @@ the caller may read count. A card that no longer exists keeps its job id as
 row to `#/tasks/<cardKey>`. Team member, engine and brief check
 runs have no card and do not appear. The detail reads the newest 2,000 runs
 that recorded the skill. An empty `usage` shows as "Not used yet".
+`pins` lists the [pins](#pins) of the skill in readable projects of the
+workspace, ordered by project name: `projectId`, `projectName`, `version`,
+`digest`, `setBy` and `setAtUtc`. The detail shows them read only under
+"Project pins" with the version, the first 12 digest characters (the full
+digest as a tooltip), the actor and the time. Without pins it reads "No project
+pins this skill".
 
 ## Skill delivery events
 

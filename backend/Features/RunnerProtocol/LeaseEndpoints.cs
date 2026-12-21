@@ -1785,12 +1785,15 @@ public static partial class LeaseEndpoints
                             AiOperatorDecisionGateway.FactsSubjectKey(skillFailure, taskKey,
                                 new { preparedSkills.Receipt.ForecastId, preparedSkills.Receipt.Candidates }), pin: false);
                         context.RequestServices.GetService<AgentStudio.DecisionRecords.StudioDecisionStore>()?.TryImportSkillReceipts(candidate);
-                        RecordRejection(candidate, skillFailure, "The required Developer skills exceed 6,000 estimated tokens.");
+                        var skillMessage = skillFailure == AgentStudio.TaskServer.Contracts.RunSkillSelection.PinMissing
+                            ? "The version store no longer keeps the text of a required pinned Developer skill."
+                            : "The required Developer skills exceed 6,000 estimated tokens.";
+                        RecordRejection(candidate, skillFailure, skillMessage);
                         await humanReviewEscalation.EscalateAsync(candidate.Id, candidate.WatchPath,
                             candidate.ProjectName, HumanReviewEscalationCategories.AgentBlocked, skillFailure, ct,
                             expectedSourceState: candidate.State);
                         return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
-                            Message: "The required Developer skills exceed 6,000 estimated tokens.",
+                            Message: skillMessage,
                             AdmissionReason: skillFailure)));
                     }
                     runSpec = AddPromptEnrichment(runSpec, enrichmentPreparation?.ContextMarkdown);

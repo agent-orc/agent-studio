@@ -111,6 +111,51 @@ public sealed class RunSkillSelectorTests : IDisposable
     }
 
     [Fact]
+    public void Pin_without_retained_text_records_source_missing_and_refuses_a_required_skill()
+    {
+        var digest = new string('c', 64);
+        var pinned = new Dictionary<string, AgentStudio.TeamMembers.PinnedSkillText>
+        {
+            ["studio/dotnet"] = new("1.0.0", digest, null),
+        };
+        var selection = RunSkillSelector.Select("T-1", "coding", Forecast(["backend/Features/Tasks/Y.cs"]), [],
+            pinned: pinned);
+
+        var entry = selection.Receipt.Candidates.Single(candidate => candidate.SkillId == "studio/dotnet");
+        Assert.Equal(("1.0.0", digest, (int?)null, RunSkillSelection.SourceMissing),
+            (entry.Version, entry.ContentDigest, entry.TokenCount, entry.Reason));
+        Assert.Null(selection.Packages.Single(package => package.SkillId == "studio/dotnet").Text);
+        Assert.Equal(RunSkillSelection.PinMissing,
+            AiOperatorDecisionGateway.AdmitSkillContext(selection, selection.Receipt.Candidates));
+
+        var task = Card();
+        RunSkillSelector.Bind(task, selection, "refused", pin: false);
+        Assert.Null(RunSkillSelector.ReadPin(task));
+        var evidence = Assert.Single(Directory.GetFiles(Path.Combine(_folder, "results"), "skill-delivery-*-failed.json"));
+        using var json = JsonDocument.Parse(File.ReadAllText(evidence));
+        Assert.Equal(RunSkillSelection.PinMissing, json.RootElement.GetProperty("reason").GetString());
+
+        // Without the pin the same missing source is not a pin refusal.
+        Assert.Null(RunSkillPolicy.AdmissionFailure(selection with { PinnedSkillIds = [] }, selection.Receipt.Candidates));
+    }
+
+    [Fact]
+    public void Missing_pinned_text_of_an_optional_skill_does_not_refuse_admission()
+    {
+        var selection = Selection(("procedure", "task-procedure", 100), ("dotnet", "area-best-practice", 100));
+        selection = selection with
+        {
+            PinnedSkillIds = ["procedure"],
+            Receipt = selection.Receipt with
+            {
+                Candidates = [selection.Receipt.Candidates[0] with { Reason = RunSkillSelection.SourceMissing, TokenCount = null },
+                    selection.Receipt.Candidates[1]],
+            },
+        };
+        Assert.Null(RunSkillPolicy.AdmissionFailure(selection, selection.Receipt.Candidates));
+    }
+
+    [Fact]
     public void Three_required_skills_fit_in_priority_order()
     {
         var selection = Selection(

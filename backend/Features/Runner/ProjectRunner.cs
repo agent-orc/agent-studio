@@ -3162,7 +3162,7 @@ public partial class ProjectRunner
                 {
                     await FailSkillRunAsync(info, failure);
                     ReleaseRun(jobId);
-                    return RunOutcome.Reject(new RunRejection(RunRejectReason.SkillContextOverflow, failure));
+                    return RunOutcome.Reject(new RunRejection(RunRejectReason.SkillAdmissionRefused, failure));
                 }
                 preparedPromptEnrichment = preparedPromptEnrichment with { Skills = selection };
             }

@@ -873,6 +873,8 @@ AgentStudio.TeamMembers.OrganisationChangeWatch | Singleton | AgentStudio.TeamMe
 AgentStudio.TeamMembers.OrganisationDepartment | Singleton | AgentStudio.TeamMembers.OrganisationDepartment
 AgentStudio.TeamMembers.PeoplePartner | Singleton | AgentStudio.TeamMembers.PeoplePartner
 AgentStudio.TeamMembers.PeoplePartnerReviews | Singleton | AgentStudio.TeamMembers.PeoplePartnerReviews
+AgentStudio.TeamMembers.ProjectSkillPinService | Singleton | AgentStudio.TeamMembers.ProjectSkillPinService
+AgentStudio.TeamMembers.ProjectSkillPinStore | Singleton | AgentStudio.TeamMembers.ProjectSkillPinStore
 AgentStudio.TeamMembers.SkillLibraryService | Singleton | AgentStudio.TeamMembers.SkillLibraryService
 AgentStudio.TeamMembers.SteeringCaseCards | Singleton | AgentStudio.TeamMembers.SteeringCaseCards
 AgentStudio.TeamMembers.SteeringCaseLedger | Singleton | AgentStudio.TeamMembers.SteeringCaseLedger

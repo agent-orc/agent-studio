@@ -26,9 +26,20 @@ export interface SkillUsageCard {
   versions: string[];
 }
 
+/** A project pin of the skill (AGT-5258): runs of that project deliver the retained text of `digest`. */
+interface SkillLibraryPin {
+  projectId: string;
+  projectName: string;
+  version: string;
+  digest: string;
+  setBy: string;
+  setAtUtc: string;
+}
+
 export interface SkillLibraryDetail {
   skill: SkillLibraryEntry;
   usage: SkillUsageCard[];
+  pins: SkillLibraryPin[];
 }
 
 export const skillLibraryPath = (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/skills`;

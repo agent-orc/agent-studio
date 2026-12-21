@@ -15,7 +15,9 @@ public sealed record SkillLibraryEntry(string Package, string? Id, string? Kind,
 public sealed record SkillUsageCard(string ProjectId, string ProjectName, string CardKey, string? Title, string? State,
     DateTime LastUsedUtc, int Runs, IReadOnlyList<string> Versions);
 
-public sealed record SkillLibraryDetail(SkillLibraryEntry Skill, IReadOnlyList<SkillUsageCard> Usage);
+/// <summary>The skill, its cards and the pins of readable projects in the workspace (AGT-5258).</summary>
+public sealed record SkillLibraryDetail(SkillLibraryEntry Skill, IReadOnlyList<SkillUsageCard> Usage,
+    IReadOnlyList<SkillLibraryPin> Pins);
 
 /// <summary>A run that recorded a skill, reduced to the card it ran for.</summary>
 internal sealed record SkillCardRun(string Project, string Job, DateTime AtUtc, string? Version);

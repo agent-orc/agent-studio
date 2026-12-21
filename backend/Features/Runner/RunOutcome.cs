@@ -28,7 +28,9 @@ public enum RunRejectReason
     UiIterationCapReached,
     /// <summary>The orchestrator cannot run coding work locally.</summary>
     RemoteExecutionRequired,
-    SkillContextOverflow
+    /// <summary>Developer skill admission refused the run; the message is the refusal code,
+    /// <c>skill-context-overflow</c> or <c>skill-pin-missing</c>.</summary>
+    SkillAdmissionRefused
 }
 
 /// <summary>

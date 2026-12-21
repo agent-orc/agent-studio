@@ -93,8 +93,13 @@ public static class RunSkillPolicy
     public static string? AdmissionFailure(RunSkillSelection selection, IEnumerable<RunSkillCandidate> candidates)
     {
         var optionalIds = OptionalSkillIds(selection);
-        return candidates.Any(candidate => candidate.Reason == RunSkillSelection.OmittedBudget
-            && !optionalIds.Contains(candidate.SkillId)) ? RunSkillSelection.Overflow : null;
+        var required = candidates.Where(candidate => !optionalIds.Contains(candidate.SkillId)).ToArray();
+        // A project pin names exact text; a required skill never falls back to the package text.
+        if (required.Any(candidate => candidate.Reason == RunSkillSelection.SourceMissing
+                && selection.PinnedSkillIds.Contains(candidate.SkillId, StringComparer.Ordinal)))
+            return RunSkillSelection.PinMissing;
+        return required.Any(candidate => candidate.Reason == RunSkillSelection.OmittedBudget)
+            ? RunSkillSelection.Overflow : null;
     }
 
     // Selection validates the sidecar kind against the role declaration before
