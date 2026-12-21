@@ -4,7 +4,8 @@ import { GraphPreviewDirective } from '../../../focus-graph/references/graph-pre
 import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 import { goalsRoute } from '../../../team-member-team';
 
-interface GoalTitles { projectName: string; titles: ReadonlyMap<string, string> }
+/** `requested` holds every key a finished load for the project covered, so a key the list lacks is asked for only once. */
+interface GoalTitles { projectName: string; titles: ReadonlyMap<string, string>; requested: ReadonlySet<string> }
 
 /** The goals a Dossier contributes to, as key chips that open the project's Goals page. */
 @Component({ selector: 'app-dossier-goal-links', standalone: true, imports: [GraphPreviewDirective],
@@ -15,7 +16,6 @@ export class DossierGoalLinksComponent {
   private readonly http = inject(HttpClient);
   private readonly tabs = inject(StudioTabStateService);
   private readonly loaded = signal<GoalTitles | null>(null);
-  private readonly hasGoals = computed(() => (this.goals()?.length ?? 0) > 0);
   readonly links = computed(() => {
     const loaded = this.loaded();
     const titles = loaded?.projectName === this.projectName() ? loaded.titles : null;
@@ -25,12 +25,16 @@ export class DossierGoalLinksComponent {
   constructor() {
     effect(onCleanup => {
       const project = this.projectName();
-      if (!this.hasGoals() || untracked(this.loaded)?.projectName === project) return;
+      const keys = this.goals() ?? [];
+      const loaded = untracked(this.loaded);
+      const current = loaded?.projectName === project ? loaded : null;
+      if (keys.length === 0 || (current && keys.every(key => current.titles.has(key) || current.requested.has(key)))) return;
+      const requested = new Set([...(current?.requested ?? []), ...keys]);
       const request = this.http.get<{ items: { key: string; title: string }[] }>(`/api/projects/${encodeURIComponent(project)}/goals`)
         .subscribe({
-          next: list => this.loaded.set({ projectName: project, titles: new Map(list.items.map(goal => [goal.key, goal.title])) }),
+          next: list => this.loaded.set({ projectName: project, titles: new Map(list.items.map(goal => [goal.key, goal.title])), requested }),
           // Keys stay readable without titles; the Goals page reports the failure itself.
-          error: () => this.loaded.set({ projectName: project, titles: new Map() }),
+          error: () => this.loaded.set({ projectName: project, titles: current?.titles ?? new Map(), requested }),
         });
       onCleanup(() => request.unsubscribe());
     });

@@ -23,6 +23,14 @@ public static partial class GoalContracts
     public const string DefaultActor = "Operator";
     public const int MaxContributors = 20;
     public const int MaxRank = 999;
+    public const int MaxMilestones = 20;
+    public const int MaxMilestoneCriteria = 20;
+
+    [GeneratedRegex(@"\AM[1-9][0-9]*\z", RegexOptions.CultureInvariant)]
+    private static partial Regex MilestoneIdPattern();
+
+    [GeneratedRegex(@"\AC[1-9][0-9]*\z", RegexOptions.CultureInvariant)]
+    private static partial Regex CriterionIdPattern();
 
     public static readonly IReadOnlyList<string> OutcomeStates = ["proposed", "active", "paused", "achieved", "closed", "dropped"];
     public static readonly IReadOnlyList<string> GuardrailStates = ["defined", "healthy", "at-risk", "breached"];
@@ -164,6 +172,96 @@ public static partial class GoalContracts
         if (goal["rank"] is { } rankNode && (rankNode is not JsonValue rankValue || !rankValue.TryGetValue<int>(out _)))
             throw new InvalidDataException("rank must be a whole number.");
         if (goal["history"] is not (null or JsonArray)) throw new InvalidDataException("history must be an array.");
+        if (goal.ContainsKey("milestones"))
+        {
+            if (type != Outcome) throw new InvalidDataException("Only Outcomes may have milestones.");
+            ValidateMilestones(goal["milestones"]);
+        }
+    }
+
+    private static void ValidateMilestones(JsonNode? node)
+    {
+        if (node is not JsonArray milestones || milestones.Count > MaxMilestones)
+            throw new InvalidDataException($"milestones must be an array of at most {MaxMilestones} items.");
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in milestones)
+        {
+            if (item is not JsonObject milestone)
+                throw new InvalidDataException("Each milestone must be an object.");
+            var id = Text(milestone["id"]);
+            if (id == null || !MilestoneIdPattern().IsMatch(id) || !ids.Add(id))
+                throw new InvalidDataException("Milestone ids must be unique and use the form M<number>.");
+            ValidateLine(milestone["title"], "milestone title", 200);
+            ValidateDate(milestone["due"], "milestone due");
+            var state = Text(milestone["state"]);
+            if (state is not ("planned" or "reached" or "missed"))
+                throw new InvalidDataException("Milestone state must be planned, reached or missed.");
+            if (milestone["criteria"] is not JsonArray criteria || criteria.Count > MaxMilestoneCriteria)
+                throw new InvalidDataException($"criteria must be an array of at most {MaxMilestoneCriteria} items.");
+            var criterionIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var entry in criteria)
+            {
+                if (entry is not JsonObject criterion)
+                    throw new InvalidDataException("Each milestone criterion must be an object.");
+                var criterionId = Text(criterion["id"]);
+                if (criterionId == null || !CriterionIdPattern().IsMatch(criterionId) || !criterionIds.Add(criterionId))
+                    throw new InvalidDataException("Criterion ids must be unique within a milestone and use the form C<number>.");
+                ValidateLine(criterion["text"], "criterion text", 300);
+                if (criterion["done"] is not JsonValue flag || !flag.TryGetValue<bool>(out var done))
+                    throw new InvalidDataException("Criterion done must be true or false.");
+                if (state == "reached" && !done)
+                    throw new InvalidDataException("A reached milestone needs all criteria done.");
+                ValidateOptionalLine(criterion["evidenceRef"], "criterion evidenceRef");
+                ValidateOptionalLine(criterion["checkedBy"], "criterion checkedBy");
+                ValidateTimestamp(criterion["checkedAt"], "criterion checkedAt");
+            }
+            if (milestone["moves"] is not JsonArray moves)
+                throw new InvalidDataException("Milestone moves must be an array.");
+            foreach (var entry in moves)
+            {
+                if (entry is not JsonObject move)
+                    throw new InvalidDataException("Each milestone move must be an object.");
+                ValidateTimestamp(move["at"], "move at", required: true);
+                ValidateLine(move["actor"], "move actor");
+                ValidateDate(move["fromDue"], "move fromDue");
+                ValidateDate(move["toDue"], "move toDue");
+                ValidateLine(move["reason"], "move reason");
+            }
+            ValidateTimestamp(milestone["reachedAt"], "milestone reachedAt", required: state == "reached");
+            ValidateOptionalLine(milestone["reachedBy"], "milestone reachedBy");
+            ValidateOptionalLine(milestone["chronicleMilestoneId"], "milestone chronicleMilestoneId");
+        }
+    }
+
+    private static void ValidateLine(JsonNode? node, string field, int? max = null)
+    {
+        var value = Text(node);
+        if (string.IsNullOrWhiteSpace(value) || value.Contains('\r') || value.Contains('\n'))
+            throw new InvalidDataException($"{field} must be a non-empty single line.");
+        if (value.Length > max)
+            throw new InvalidDataException($"{field} must be at most {max} characters.");
+    }
+
+    private static void ValidateOptionalLine(JsonNode? node, string field)
+    {
+        if (node != null) ValidateLine(node, field);
+    }
+
+    private static void ValidateDate(JsonNode? node, string field)
+    {
+        if (Text(node) is not { } date || !IsDate(date))
+            throw new InvalidDataException($"{field} must be a date yyyy-MM-dd.");
+    }
+
+    private static void ValidateTimestamp(JsonNode? node, string field, bool required = false)
+    {
+        if (node == null && !required) return;
+        if (Text(node) is { } timestamp && timestamp.Contains('T'))
+        {
+            using var document = JsonDocument.Parse(node!.ToJsonString());
+            if (document.RootElement.TryGetDateTimeOffset(out _)) return;
+        }
+        throw new InvalidDataException($"{field} must be an ISO 8601 timestamp.");
     }
 
     private static bool IsTeamMemberReference(string? value) => IsTeamMemberId(value) || IsTeamMemberHandle(value);
@@ -184,6 +282,24 @@ public static partial class GoalContracts
         if (trimmed.Contains('\n') || trimmed.Contains('\r')) return $"{field} must be one line.";
         return null;
     }
+}
+
+public sealed record GoalMilestoneCriterion(string Id, string Text, bool Done,
+    string? EvidenceRef = null, string? CheckedBy = null, string? CheckedAt = null);
+
+public sealed record GoalMilestoneMove(string At, string Actor, string FromDue, string ToDue, string Reason);
+
+public sealed record GoalMilestone(string Id, string Title, string Due, GoalMilestoneCriterion[] Criteria,
+    string State, GoalMilestoneMove[] Moves, string? ReachedAt = null, string? ReachedBy = null,
+    string? ChronicleMilestoneId = null)
+{
+    public string DisplayState { get; init; } = State;
+
+    public string DisplayStateOn(DateOnly utcToday) =>
+        State != "planned" ? State
+            : string.CompareOrdinal(Due, utcToday.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)) < 0
+                ? "overdue"
+                : Moves.Length > 0 ? "moved" : "planned";
 }
 
 public sealed record GoalCheck(string What, string Frequency);
@@ -227,6 +343,7 @@ public sealed record GoalView
     public int? Rank { get; init; }
     public bool HardLimit { get; init; }
     public string? ContinuesOutcome { get; init; }
+    public GoalMilestone[] Milestones { get; init; } = [];
     public GoalHistoryEntry[] History { get; init; } = [];
     public GoalHistoryEntry? LastStateChange { get; init; }
     public GoalReportView? LastReport { get; init; }

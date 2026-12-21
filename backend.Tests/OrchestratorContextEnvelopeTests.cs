@@ -49,7 +49,7 @@ public sealed class OrchestratorContextEnvelopeTests : IDisposable
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["TaskRepository"] = _root,
-        }).Build();
+        }).AddInMemoryCollection(ChatModelTestSettings.GptOnly).Build();
         new OperatorCoordinationStore(configuration, new FakeTimeProvider(new DateTimeOffset(2026, 11, 4, 12, 0, 0, TimeSpan.Zero))).Append("operator-agent:fixture",
             new OperatorLogRequest("project-a", "observed", "The batch is waiting.", ["A-1"], []));
         var persistence = new MemoryPersistence([]);
@@ -401,7 +401,7 @@ public sealed class OrchestratorContextEnvelopeTests : IDisposable
                 ["WatchPaths:0:Path"] = _watchPath,
                 ["WatchPaths:0:RootPath"] = _watchPath,
             })
-            .Build();
+            .AddInMemoryCollection(ChatModelTestSettings.GptOnly).Build();
         var summary = new SummaryGenerationService(
             NullLogger<SummaryGenerationService>.Instance,
             configuration);
@@ -460,7 +460,7 @@ public sealed class OrchestratorContextEnvelopeTests : IDisposable
                 ["WatchPaths:0:Path"] = _watchPath,
                 ["WatchPaths:0:RootPath"] = _watchPath,
             })
-            .Build();
+            .AddInMemoryCollection(ChatModelTestSettings.GptOnly).Build();
         var summary = new SummaryGenerationService(
             NullLogger<SummaryGenerationService>.Instance,
             configuration);
@@ -523,7 +523,7 @@ public sealed class OrchestratorContextEnvelopeTests : IDisposable
                 ["WatchPaths:0:Path"] = _watchPath,
                 ["WatchPaths:0:RootPath"] = _watchPath,
             })
-            .Build();
+            .AddInMemoryCollection(ChatModelTestSettings.GptOnly).Build();
         var sessionStore = new GlobalOrchestratorSessionStore(
             config, NullLogger<GlobalOrchestratorSessionStore>.Instance);
         var summary = new SummaryGenerationService(

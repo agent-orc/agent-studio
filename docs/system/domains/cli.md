@@ -213,6 +213,16 @@ launches a command is work, including when its script waits internally.
   displayed separately and excluded from provider-wide routing. The host's
   provider capability and actual provider response remain the launch signals.
   The local profile keeps its current direct probe behavior.
+- `GET /api/cli/quota/outlook` returns a cache-only array of windows, keyed by
+  `cliType`, `subscriptionKey` and `windowLabel`. It requires workspace read
+  permission and follows the quota endpoint's scoped redaction and public-demo
+  denial. It reports usage, reset and hours remaining, configured and coding
+  caps, headroom, projected usage and unused points at reset, projection warning
+  and evidence (fresh, stale, suspicious or missing). Projection uses the
+  trusted reading time and is suppressed for stale or suspicious readings.
+  Median points per card is a 14-day estimate from isolated finished coding
+  runs bracketed by same-account, same-reset readings within the quota TTL.
+  It is null with fewer than ten usable samples or ambiguous accounts.
 - `GET /api/cli/quota/history` (AGT-3001) is also store-only: it reads the
   14-day `QuotaHistoryStore` series that `QuotaService` appends after each
   trusted probe, and its rate and 100 % forecast come from the pure

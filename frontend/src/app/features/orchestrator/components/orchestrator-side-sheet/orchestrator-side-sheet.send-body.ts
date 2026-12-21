@@ -13,6 +13,7 @@ export interface ChatSendSnapshot {
   /** Null when project scope leaves the automatic context out once. */
   navigation: Omit<Parameters<typeof buildChatNavigationContext>[0], 'now'> | null;
   explicitReferences: OrchestratorContextReference[];
+  cliType: string | null;
   model: string | null;
   thinkingLevel: FollowUpSendBody['thinkingLevel'];
   selectionSource: FollowUpSendBody['selectionSource'];
@@ -31,6 +32,7 @@ export function buildChatSendBody(snapshot: ChatSendSnapshot): FollowUpSendBody 
     navigationContext,
     contextEnvelope: buildOrchestratorContextEnvelope(snapshot.contextKey, navigationContext,
       snapshot.explicitReferences, now),
+    cliType: snapshot.cliType,
     model: snapshot.model,
     thinkingLevel: snapshot.thinkingLevel,
     selectionSource: snapshot.selectionSource,

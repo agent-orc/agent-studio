@@ -72,9 +72,10 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch)
             taskKey, forecast.IndexRevision, forecast.PromptRevision, forecast.ComputedAt,
             forecast.IntegrationTip, forecast.Confidence, forecast.ForecastFiles, forecast.CitedFiles,
         }));
-        return new(new(Guid.NewGuid().ToString("N"), taskKey, "", mode, role.Id, role.Revision,
-            forecastId, forecast?.IntegrationTip, forecast?.Confidence, 1, MonolithTransitionAdapter.BudgetSkills(candidates)), packages)
+        var selection = new RunSkillSelection(new(Guid.NewGuid().ToString("N"), taskKey, "", mode, role.Id, role.Revision,
+            forecastId, forecast?.IntegrationTip, forecast?.Confidence, 1, candidates), packages)
             { RoleContent = JsonSerializer.Serialize(role, new JsonSerializerOptions(JsonSerializerDefaults.Web)) };
+        return selection with { Receipt = selection.Receipt with { Candidates = MonolithTransitionAdapter.BudgetSkills(selection) } };
     }
 
     private static string Reason(string roleId, RoleSkillDeclaration? declaration, string id, RunSkillPackage package,

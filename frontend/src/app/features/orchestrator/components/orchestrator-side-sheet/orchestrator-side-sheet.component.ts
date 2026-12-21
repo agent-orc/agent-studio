@@ -1055,7 +1055,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
         pageContext: this.pageContext(), observedSurface: this.chatLocation()?.surface ?? null,
       } : null,
       explicitReferences: this.contextAttachments().map(source => ({ ...source.reference })),
-      model: selection.model || null, thinkingLevel: selection.thinkingLevel,
+      cliType: selection.cliType || null, model: selection.model || null, thinkingLevel: selection.thinkingLevel,
       selectionSource: this.composerModel.selectionSource(),
     };
     const resetsInclusion = this.contextKind() === 'project' && !included;

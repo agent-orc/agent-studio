@@ -2,7 +2,7 @@ import { teamHref } from '../../../../core/navigation/studio-route';
 import type { OrchestratorChatTurn } from '../../../../features/orchestrator';
 import type { ChatEvent, ConversationEvent, RawLineRange, ToolFamily } from 'coding-agent-chat/core';
 import type { LiveChatTurn, LiveChatTurnStep } from '../../state/orchestrator-chat-turn-stream.store';
-import { adaptChatTurnMetadata, chatMetadataLibraryEnabled } from '../../chat-turn-metadata.adapter';
+import { adaptChatTurnMetadata, chatMetadataLibraryEnabled, chatTurnModelLabel } from '../../chat-turn-metadata.adapter';
 import { questionOptionsEvent } from '../../chat-question';
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 
@@ -191,7 +191,7 @@ export function buildOrchestratorConversationEvents(
       noted.noteIds.map(id => `- \`${id}\``).join('\n'),
     ].filter(Boolean).join('\n\n') : text;
     const libraryMetadata = metadataEnabled && chatMetadataLibraryEnabled()
-      ? adaptChatTurnMetadata(turn.metadata) : null;
+      ? adaptChatTurnMetadata(turn.metadata, turn.configuredModel) : null;
 
     projected.push({
       inputIndex: index,
@@ -200,7 +200,7 @@ export function buildOrchestratorConversationEvents(
         kind: turn.role === 'user' ? 'message.user' : 'message.orchestrator',
         timestamp: turn.ts,
         severity: error ? 'error' : undefined,
-        model: turn.model ?? turn.tokenUsage?.model ?? null,
+        model: chatTurnModelLabel(turn.model ?? turn.tokenUsage?.model, turn.configuredModel),
         thinkingLevel: turn.tokenUsage?.thinkingLevel ?? null,
         rawRange: rangeFor(source, index),
         body,
