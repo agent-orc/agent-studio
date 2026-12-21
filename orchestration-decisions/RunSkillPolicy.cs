@@ -25,7 +25,7 @@ public static class RunSkillPolicy
             && path.Split('/').All(segment => segment is not ("" or "." or "..")) ? path : null;
     }
 
-    private static Regex CompileGlob(string glob)
+    internal static Regex CompileGlob(string glob)
     {
         var segments = glob.Split('/');
         segments = segments.Where((segment, index) => segment != "**" || index == 0 || segments[index - 1] != "**")
