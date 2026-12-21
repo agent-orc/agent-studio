@@ -129,7 +129,7 @@ test('goal set sends the read revision and splits Owner-only fields into the gov
   const before = studio.requests.length;
   for (const args of [['DEMO-G1'], ['DEMO-G1', '--rank', '2'], ['DEMO-G1', '--title', 'T', '--reason', 'why'],
     ['DEMO-G1', '--hard-limit', '--no-hard-limit', '--reason', 'why'], ['DEMO-G1', '--contributor', 'a', '--clear-contributors'],
-    ['DEMO-G3', '--health', 'fine'], ['DEMO-G1', '--rank', 'first', '--reason', 'why']]) {
+    ['DEMO-G3', '--health', 'at-risk'], ['DEMO-G1', '--rank', 'first', '--reason', 'why']]) {
     const refused = await run(['goal', 'set', ...args]);
     assert.equal(refused.code, 2, `${args.join(' ')}: ${refused.stdout}`);
   }
