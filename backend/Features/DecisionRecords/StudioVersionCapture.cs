@@ -366,7 +366,8 @@ public sealed class StudioVersionCapture(IServiceProvider services)
     internal IReadOnlyList<StudioDecisionVersion> TeamMemberRun(string workspace, TeamMemberActivationV1 activation,
         string? provider, string model, string? thinking, string instructions,
         IReadOnlyList<TeamMemberGoalGround>? goals, IEnumerable<StudioDecisionSource> reads, DateTime at,
-        IReadOnlyList<string>? templates = null, string promptName = TeamMemberPrompt, string? projectId = null)
+        IReadOnlyList<string>? templates = null, string promptName = TeamMemberPrompt, string? projectId = null,
+        RunSkillSelection? skills = null)
     {
         var instance = activation.InstanceId ?? activation.TeamMemberId;
         var role = activation.RoleId ?? activation.Descriptor.Id;
@@ -393,6 +394,8 @@ public sealed class StudioVersionCapture(IServiceProvider services)
         entries.Add(StudioVersionIdentity.Model(provider, model, thinking));
         if (Platform() is { } platform) entries.Add(platform);
         entries.AddRange(reads.Select(StudioVersionIdentity.FromSource).OfType<StudioDecisionVersion>());
+        // AGT-5256: each delivered role skill as kind skill, its digest as version (and its rule source).
+        entries.AddRange(DeliveredSkills(skills, at));
         return StudioVersionIdentity.Union(entries);
     }
 

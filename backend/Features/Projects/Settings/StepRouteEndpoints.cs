@@ -1,7 +1,5 @@
 using System.Text.RegularExpressions;
-using AgentStudio.Git;
 using AgentStudio.Pipeline;
-using AgentStudio.Registry;
 using AgentStudio.Runner;
 using AgentStudio.Tasks;
 
@@ -45,14 +43,12 @@ public static class StepRouteEndpoints
             TaskScannerService scanner) =>
         {
             if (!Known(scanner, projectName)) return UnknownProject(projectName);
-            var changes = (settings.Get(projectName).StepRouteChanges ?? []).AsEnumerable().Reverse().ToArray();
-            return Results.Ok(new { project = projectName, changes });
+            return Results.Ok(new { project = projectName, changes = History(settings, projectName) });
         });
 
         app.MapPost("/api/projects/{projectName}/step-routes", async (string projectName, StepRouteSetRequest req,
-            HttpContext context, ProjectSettingsService settings, TaskScannerService scanner, ProjectRegistry projects,
-            GitService git, RemoteReviewPlanBuilder remoteReviewPlans, ReviewAttemptTaskLifecycleService reviewLifecycle,
-            ReviewCapabilityBlockerService blockers, IConfiguration configuration, TimeProvider clock, CancellationToken ct) =>
+            HttpContext context, ProjectSettingsService settings, StepRouteWriter writer, TaskScannerService scanner,
+            ReviewCapabilityBlockerService blockers, TimeProvider clock, CancellationToken ct) =>
         {
             if (!Known(scanner, projectName)) return UnknownProject(projectName);
             if (Validate(req) is { } invalid) return invalid;
@@ -100,10 +96,8 @@ public static class StepRouteEndpoints
                     steps = before.Select(step => StepLine(step.PipelineType, step.Step, step.Setting, route)).ToArray(),
                 });
 
-            var change = settings.ApplyStepRoutes(projectName, steps, route, TaskCrudEndpoints.OperatorActor(context),
+            var change = writer.Apply(projectName, steps, route, TaskCrudEndpoints.OperatorActor(context),
                 string.IsNullOrWhiteSpace(req.Reason) ? null : req.Reason.Trim(), clock.GetUtcNow());
-            if (!TaskServerPlaneProxy.IsConfigured(configuration))
-                ProjectSettingsEndpoints.ReplanQueuedReviewAttempts(projectName, settings, projects, git, remoteReviewPlans, reviewLifecycle);
             return Results.Ok(new
             {
                 id = change.Id, project = projectName, dryRun = false, route, modelAcceptanceWarnings = warnings,
@@ -112,12 +106,10 @@ public static class StepRouteEndpoints
         });
 
         app.MapPost("/api/projects/{projectName}/step-routes/{id}/undo", (string projectName, string id, HttpContext context,
-            ProjectSettingsService settings, TaskScannerService scanner, ProjectRegistry projects, GitService git,
-            RemoteReviewPlanBuilder remoteReviewPlans, ReviewAttemptTaskLifecycleService reviewLifecycle,
-            IConfiguration configuration, TimeProvider clock) =>
+            StepRouteWriter writer, TaskScannerService scanner, TimeProvider clock) =>
         {
             if (!Known(scanner, projectName)) return UnknownProject(projectName);
-            var undo = settings.UndoStepRoutes(projectName, id, TaskCrudEndpoints.OperatorActor(context), clock.GetUtcNow());
+            var undo = writer.Undo(projectName, id, TaskCrudEndpoints.OperatorActor(context), clock.GetUtcNow());
             switch (undo.Status)
             {
                 case StepRouteUndoStatus.NotFound:
@@ -130,8 +122,6 @@ public static class StepRouteEndpoints
                         steps = undo.Changed,
                     });
             }
-            if (undo.Status == StepRouteUndoStatus.Undone && !TaskServerPlaneProxy.IsConfigured(configuration))
-                ProjectSettingsEndpoints.ReplanQueuedReviewAttempts(projectName, settings, projects, git, remoteReviewPlans, reviewLifecycle);
             var change = undo.Change!;
             return Results.Ok(new
             {
@@ -145,6 +135,10 @@ public static class StepRouteEndpoints
             });
         });
     }
+
+    /// <summary>The step route changes of a project, newest first, with their undo state.</summary>
+    internal static IReadOnlyList<StepRouteChange> History(ProjectSettingsService settings, string projectName)
+        => (settings.Get(projectName).StepRouteChanges ?? []).AsEnumerable().Reverse().ToArray();
 
     private static IResult? Validate(StepRouteSetRequest? req)
     {
