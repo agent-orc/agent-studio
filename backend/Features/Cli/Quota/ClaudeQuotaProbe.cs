@@ -76,7 +76,6 @@ public sealed class ClaudeQuotaProbe : QuotaProbeBase
         var cliVersion = DetectCliVersion();
         try
         {
-            var trustPattern  = new Regex(@"trust\s*this\s*folder|Quick\s*safety\s*check", RegexOptions.IgnoreCase);
             var themePattern  = new Regex(@"Choose\s*the\s*text\s*style|text\s*style\s*that\s*looks\s*best|match\s*terminal", RegexOptions.IgnoreCase);
             var upsellPattern = new Regex(@"fullscreen\s*renderer|Flicker-?free|Try\s*the\s*new|What'?s\s*new|Not\s*now|Esc\s*to\s*cancel", RegexOptions.IgnoreCase);
             var readyPattern  = new Regex(@"\?\s*for\s*shortcuts|for\s*shortcuts|esc\s*to\s*interrupt", RegexOptions.IgnoreCase);
@@ -94,21 +93,19 @@ public sealed class ClaudeQuotaProbe : QuotaProbeBase
             // when that gate isn't showing) and only send /usage once the READY affordance
             // ("? for shortcuts", which no wizard renders) appears.
             //
-            //  - Trust / theme steps are SendKeysOnlyIfMatched: once accepted, Claude persists
+            //  - Trust is handled by the shared dialog driver; theme keys are guarded. Claude persists
             //    the choice (~/.claude.json) and the dialog never returns; blindly sending keys
             //    would leak them into the chat input and corrupt the following /usage.
             //  - Upsells are declined with <Esc> (never <Enter>: the highlighted default may be
             //    "Yes", and switching on the fullscreen/alt-screen renderer would break the PTY
             //    snapshot we scrape). Two passes because the CLI can stack more than one.
-            //  - send-usage is NOT guarded: if the ready-affordance text shifts in a future
-            //    release we still fire /usage after the wait rather than hang forever.
+            //  - Send /usage only after the ready affordance appears.
             var snap = await ProbeWithStepsAsync(
             [
-                new ProbeStep("await-trust",      WaitForPattern: trustPattern,  WaitTimeoutMs: 4000, SendKeys: "1<Enter>",      SettleTimeoutMs: 6000, SendKeysOnlyIfMatched: true),
                 new ProbeStep("dismiss-theme",    WaitForPattern: themePattern,  WaitTimeoutMs: 3500, SendKeys: "<Enter>",       SettleIdleMs: 1000, SettleTimeoutMs: 5000, SendKeysOnlyIfMatched: true),
                 new ProbeStep("dismiss-upsell-1", WaitForPattern: upsellPattern, WaitTimeoutMs: 3500, SendKeys: "<Esc>",         SettleIdleMs: 1000, SettleTimeoutMs: 5000, SendKeysOnlyIfMatched: true),
                 new ProbeStep("dismiss-upsell-2", WaitForPattern: upsellPattern, WaitTimeoutMs: 2500, SendKeys: "<Esc>",         SettleIdleMs: 1000, SettleTimeoutMs: 5000, SendKeysOnlyIfMatched: true),
-                new ProbeStep("send-usage",       WaitForPattern: readyPattern,  WaitTimeoutMs: 10000, SendKeys: "/usage<Enter>", SettleIdleMs: 1500, SettleTimeoutMs: 8000),
+                new ProbeStep("send-usage",       WaitForPattern: readyPattern,  WaitTimeoutMs: 10000, SendKeys: "/usage<Enter>", SettleIdleMs: 1500, SettleTimeoutMs: 8000, SendKeysOnlyIfMatched: true),
                 new ProbeStep("await-usage",      WaitForPattern: usagePattern,  WaitTimeoutMs: 8000,  SettleIdleMs: 1200, SettleTimeoutMs: 5000)
             ],
             initialIdleMs: 8000,

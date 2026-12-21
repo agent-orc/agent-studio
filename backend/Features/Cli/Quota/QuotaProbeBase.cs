@@ -1,3 +1,4 @@
+using AgentStudio.CliHosting;
 using System.Text.RegularExpressions;
 
 namespace AgentStudio.Cli;
@@ -135,6 +136,8 @@ public abstract class QuotaProbeBase : IQuotaProbe
             networked: _networked);
         await pty.WaitForIdleAsync(idleMs: 1500, timeoutMs: initialIdleMs, ct);
 
+        if (CliType == CliTypes.Claude) await pty.AcceptClaudeFolderTrustAsync(ct);
+
         foreach (var step in steps)
         {
             if (step.ClearBufferBefore) pty.ClearBuffer();
@@ -146,6 +149,7 @@ public abstract class QuotaProbeBase : IQuotaProbe
                 if (patternMatched) onPatternMatched?.Invoke(step);
                 if (match == null)
                 {
+                    if (CliType == CliTypes.Claude) ClaudeFolderTrust.ThrowIfExited(pty.ExitCode);
                     _logger.LogDebug("Probe step '{Step}' did not see expected pattern within {Ms}ms",
                         step.Name, step.WaitTimeoutMs);
                     if (step.RequirePattern) break; // give up; downstream parser will report best-effort failure

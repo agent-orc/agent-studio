@@ -524,7 +524,9 @@ public static class CliEndpoints
                         networked: false);
                     await pty.WaitForIdleAsync(idleMs: 1500, timeoutMs: 8000, ct);
                     // For Claude/Codex confirm trust prompt first.
-                    if (cliType is "claude" or "codex")
+                    if (cliType == "claude")
+                        await pty.AcceptClaudeFolderTrustAsync(ct);
+                    else if (cliType == "codex")
                     {
                         await pty.SendKeysAsync("1<Enter>", ct);
                         await pty.WaitForIdleAsync(idleMs: 1500, timeoutMs: 8000, ct);
