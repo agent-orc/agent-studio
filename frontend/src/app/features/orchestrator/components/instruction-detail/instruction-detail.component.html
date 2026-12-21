@@ -6,6 +6,12 @@
     @if (detail().item.path; as path) { <code>{{ path }}</code> }
   </header>
 
+  @if (detail().item.version?.source === 'package') {
+    <div>
+      <button type="button" class="btn" (click)="openSkillLibrary()">Open Skill library</button>
+    </div>
+  }
+
   <app-instruction-release-history [detail]="detail()" />
 
   @if (detail().item.type === 'skill') {
