@@ -20,6 +20,7 @@ namespace AgentStudio.Tests;
 /// <c>NAMING_BASELINE_CAPTURE=1</c> to rewrite the fixture after a deliberate
 /// contract change, and update docs/naming-glossary/contract-baseline.md with it.
 /// </summary>
+[Trait("Category", "Guard")]
 public sealed class NamingContractRouteBaselineTests : IDisposable
 {
     internal static readonly string[] Owners =

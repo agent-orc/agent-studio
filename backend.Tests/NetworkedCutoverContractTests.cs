@@ -4,6 +4,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
+[Trait("Category", "Guard")]
 public sealed class NetworkedCutoverContractTests
 {
     [Fact]
