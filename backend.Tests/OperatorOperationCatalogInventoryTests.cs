@@ -45,6 +45,7 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
         { OperatorOperationIds.CardPromptAppend, OperatorTier.T1 },
         { OperatorOperationIds.StepRouteSet, OperatorTier.T1 },
         { OperatorOperationIds.ProviderPreferenceSet, OperatorTier.T1 },
+        { OperatorOperationIds.DistributionApply, OperatorTier.T1 },
         { OperatorOperationIds.GoalChange, OperatorTier.T1 },
         { OperatorOperationIds.GoalPursue, OperatorTier.T1 },
         { OperatorOperationIds.GoalDraft, OperatorTier.T1 },

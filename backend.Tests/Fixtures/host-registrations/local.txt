@@ -13,6 +13,8 @@ AgentStudio.Benchmarks.IBenchPhaseEffects | Singleton | AgentStudio.Benchmarks.B
 AgentStudio.Bus.AgentMessageBusBridge | Singleton | AgentStudio.Bus.AgentMessageBusBridge
 AgentStudio.Bus.AgentMessageBusStore | Singleton | AgentStudio.Bus.AgentMessageBusStore
 AgentStudio.Bus.BusAggregationCache | Singleton | AgentStudio.Bus.BusAggregationCache
+AgentStudio.Cli.CardMoveService | Singleton | AgentStudio.Cli.CardMoveService
+AgentStudio.Cli.CardMoveStore | Singleton | AgentStudio.Cli.CardMoveStore
 AgentStudio.Cli.ClaudeModelDiscovery | Singleton | AgentStudio.Cli.ClaudeModelDiscovery
 AgentStudio.Cli.ClaudeOneShot | Singleton | AgentStudio.Cli.ClaudeOneShot
 AgentStudio.Cli.ClaudeSessionInspector | Singleton | AgentStudio.Cli.ClaudeSessionInspector
@@ -1351,6 +1353,7 @@ System.Diagnostics.DiagnosticListener | Singleton | factory -> System.Diagnostic
 System.Diagnostics.DiagnosticSource | Singleton | factory -> System.Diagnostics.DiagnosticSource
 System.Diagnostics.DistributedContextPropagator | Singleton | System.Diagnostics.W3CPropagator
 System.Diagnostics.Metrics.IMeterFactory | Singleton | Microsoft.Extensions.Diagnostics.Metrics.DefaultMeterFactory
+System.Func`1<AgentStudio.Cli.CardMoveService> | Singleton | factory -> System.Func`1<AgentStudio.Cli.CardMoveService>
 System.Net.Http.HttpClient | Transient | factory -> System.Net.Http.HttpClient
 System.Net.Http.IHttpClientFactory | Singleton | factory -> System.Net.Http.IHttpClientFactory
 System.Net.Http.IHttpMessageHandlerFactory | Singleton | factory -> System.Net.Http.IHttpMessageHandlerFactory
