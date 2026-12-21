@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "studio/operator",
+  "version": "1.0.0",
+  "kind": "task-procedure",
+  "ownerRoleId": "operations-warden",
+  "roles": [
+    "operations-warden"
+  ],
+  "triggers": {
+    "anyOf": [
+      {
+        "paths": [
+          "tools/studio-op/**",
+          "docs/operations/setup/studio-op.md",
+          "docs/system/contracts/operator-api.md"
+        ]
+      }
+    ],
+    "modes": [
+      "coding",
+      "concept"
+    ]
+  },
+  "deliveryFiles": []
+}

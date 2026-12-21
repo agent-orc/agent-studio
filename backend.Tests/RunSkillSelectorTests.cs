@@ -26,7 +26,30 @@ public sealed class RunSkillSelectorTests : IDisposable
         Assert.Equal(expected.Split('|', StringSplitOptions.RemoveEmptyEntries),
             selection.Receipt.Candidates.Where(entry => entry.Reason == RunSkillSelection.Included)
                 .Select(entry => entry.SkillId));
-        Assert.Equal(3, selection.Receipt.Candidates.Count);
+        Assert.Equal(5, selection.Receipt.Candidates.Count);
+        Assert.Equal(["studio/operator", "studio/task-api"], selection.Receipt.Candidates
+            .Where(entry => entry.Reason == "not-in-role").Select(entry => entry.SkillId));
+    }
+
+    [Fact]
+    public void Undeclared_packages_are_excluded_from_initial_selection_and_delivery_extension()
+    {
+        var paths = new[] { "tools/studio-op/tools-contract.mjs", "docs/system/domains/tasks.md" };
+        var selection = RunSkillSelector.Select("T-1", "coding", Forecast(paths), []);
+
+        foreach (var id in new[] { "studio/operator", "studio/task-api" })
+        {
+            var package = selection.Packages.Single(package => package.SkillId == id);
+            Assert.True(RunSkillPolicy.Matches(package, "coding", paths));
+            Assert.False(string.IsNullOrWhiteSpace(package.Text));
+            Assert.Equal("not-in-role", selection.Receipt.Candidates.Single(entry => entry.SkillId == id).Reason);
+        }
+        Assert.Empty(selection.PromptText);
+        Assert.Empty(RunSkillPolicy.Delivery(selection, paths));
+
+        // The same delivery check still extends a declared skill discovered in the diff.
+        var extension = Assert.Single(RunSkillPolicy.Delivery(selection, [.. paths, "backend/Features/Tasks/Y.cs"]));
+        Assert.Equal(("studio/dotnet", RunSkillSelection.Extension), (extension.SkillId, extension.Reason));
     }
 
     [Fact]
@@ -56,7 +79,9 @@ public sealed class RunSkillSelectorTests : IDisposable
         Assert.Equal("cited", receipt.GetProperty("forecastConfidence").GetString());
         Assert.All(receipt.GetProperty("candidates").EnumerateArray(), entry =>
         {
-            Assert.Equal("included", entry.GetProperty("reason").GetString());
+            var id = entry.GetProperty("skillId").GetString();
+            Assert.Equal(id is "studio/operator" or "studio/task-api" ? "not-in-role" : "included",
+                entry.GetProperty("reason").GetString());
             Assert.Equal("1.0.0", entry.GetProperty("version").GetString());
             Assert.Equal(64, entry.GetProperty("contentDigest").GetString()!.Length);
             Assert.True(entry.GetProperty("tokenCount").GetInt32() > 0);
@@ -78,7 +103,7 @@ public sealed class RunSkillSelectorTests : IDisposable
         Assert.Equal(first.Receipt.SelectionId, fix.Receipt.SelectionId);
         Assert.Equal("review-fix", fix.Receipt.AttemptId);
         Assert.Equal(first.PromptText, fix.PromptText);
-        Assert.Equal(new[] { "excluded-trigger", "included", "excluded-trigger" },
+        Assert.Equal(new[] { "excluded-trigger", "included", "excluded-trigger", "not-in-role", "not-in-role" },
             fix.Receipt.Candidates.Select(entry => entry.Reason));
     }
 
