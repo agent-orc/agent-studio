@@ -217,6 +217,14 @@ figure makes that total figure null, including a mean with no terminal cards.
 The window selects deliveries; outcomes use the current card and its available
 review history. Figures describe observed co-occurrence.
 
+The Skill library detail (AGT-5263) shows one table per version with a row per
+project and a total row. Each row adds the `delivered` count of the deliveries
+route for the same version, project and outcomes window; a version recorded as
+null cannot be filtered by version, so its deliveries read "Unknown", as does a
+failed count. The page recomputes each total from the visible rows by the rule
+above, so its project filter narrows the totals, and every null figure reads
+"Unknown".
+
 ## Live CLI probe
 
 From the repository root, run
