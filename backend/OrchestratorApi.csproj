@@ -174,6 +174,7 @@
     <EmbeddedResource Include="Policies/prompt-rules/*.md"
                       LogicalName="backend/Policies/prompt-rules/%(Filename)%(Extension)" />
     <EmbeddedResource Include="Policies\model-routing-policy.v1.json" />
+    <EmbeddedResource Include="Policies/provider-fit.v1.json" LogicalName="Policies.provider-fit.v1.json" />
     <EmbeddedResource Include="Policies\model-migration-catalog.v1.json" />
     <!-- AGT-4761: the one map of Dossier kinds, states and board columns. -->
     <EmbeddedResource Include="Policies\dossier-kinds.v1.json" LogicalName="Policies.dossier-kinds.v1.json" />

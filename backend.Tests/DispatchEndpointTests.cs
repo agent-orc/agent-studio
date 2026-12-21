@@ -47,6 +47,37 @@ public sealed class DispatchEndpointTests : IDisposable
     }
 
     [Fact]
+    public async Task Provider_fit_reports_waiting_cards_without_changing_routes()
+    {
+        await using var factory = Factory();
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        var services = factory.Services;
+        var mutations = services.GetRequiredService<TaskMutationService>();
+        var scanner = services.GetRequiredService<TaskScannerService>();
+        var readyId = mutations.CreateJob(new() { Title = "Frontend card", WatchPath = Watch, Agent = "codex", TargetState = TaskStates.Ready });
+        var backlogId = mutations.CreateJob(new() { Title = "Backend card", WatchPath = Watch, Agent = "codex", TargetState = TaskStates.Backlog });
+        var cards = new[] { "sample", readyId!, backlogId! }.Select(id => scanner.FindJob(id, Watch)!).ToArray();
+        var timeline = services.GetRequiredService<AgentStudio.Tasks.TimelineLog>();
+        var before = cards.Select(card => timeline.ReadAll(card.FolderPath).Count(e => e.Kind == TimelineEventKinds.RouteChanged)).ToArray();
+        var response = await client.GetAsync("/api/projects/Forecast%20Project/distribution/fit");
+        response.EnsureSuccessStatusCode();
+        var rows = await response.Content.ReadFromJsonAsync<ProviderFitResponse[]>();
+        Assert.NotNull(rows);
+        Assert.Equal(3, rows.Length);
+        Assert.Equal(cards.Select(c => c.Key ?? c.TaskKey).Order(), rows.Select(r => r.CardKey).Order());
+        Assert.All(rows, row => Assert.Equal("2026-12-21.1", row.TableRevision));
+        var ready = Assert.Single(rows, row => row.CardKey == (cards[1].Key ?? cards[1].TaskKey));
+        Assert.Equal("claude", ready.Fit);
+        Assert.Equal(new[] { "frontend" }, ready.RuleIds);
+        var backlog = Assert.Single(rows, row => row.Lane == TaskStates.Backlog);
+        Assert.Equal("codex", backlog.Fit);
+        Assert.Equal(new[] { "backend-infrastructure" }, backlog.RuleIds);
+        Assert.Equal(before, cards.Select(card => timeline.ReadAll(card.FolderPath).Count(e => e.Kind == TimelineEventKinds.RouteChanged)).ToArray());
+        Assert.Equal(cards.Select(c => c.Agent), cards.Select(c => scanner.FindJob(c.Id, Watch)!.Agent));
+    }
+
+    [Fact]
     public async Task Same_card_guard_persists_a_single_importance_70_fallback_and_recovers_its_feed()
     {
         var at = new DateTimeOffset(2026, 11, 20, 12, 0, 0, TimeSpan.Zero);

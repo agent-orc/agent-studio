@@ -8,6 +8,7 @@ public static class DispatchRegistration
     public static IServiceCollection AddDispatch(this IServiceCollection services)
     {
         services.AddSingleton<DispatchStore>();
+        services.AddSingleton<ProviderFitRegistry>();
         services.AddSingleton<DispatchWaveService>();
         services.AddSingleton<IDispatchRecutDrafting, DispatchRecutDrafting>();
         services.AddSingleton<DispatchRecutService>();
@@ -26,6 +27,7 @@ public static class DispatchRegistration
         app.MapDispatchRecutEndpoints();
         app.MapDispatchWaveEndpoints();
         app.MapDispatchReviewEndpoints();
+        app.MapProviderFitEndpoints();
         app.MapGet("/api/projects/{project}/dispatch/mode", (string project,
             TaskScannerService scanner, ProjectSettingsService settings, HttpContext context, ProjectRegistry projects) =>
         {
