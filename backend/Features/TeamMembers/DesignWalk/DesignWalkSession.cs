@@ -17,6 +17,8 @@ public sealed record DesignWalkGrounds(string Id, IReadOnlyList<string> Views, I
 internal static class DesignWalkSession
 {
     internal const string PromptTemplate = "design-walk.md";
+    internal const string DesignSkill = "studio/design";
+    internal const string DeliveredSkillNote = "Delivered above under Role skills.";
 
     internal static DesignWalkGrounds Grounds(string id, DesignWalkInput input, string? project,
         TeamMemberActivationV1 activation, IReadOnlyList<TeamMemberReportRecordV1> reports) =>
@@ -25,15 +27,19 @@ internal static class DesignWalkSession
                 && report.DesignWalk is { } walk && string.CompareOrdinal(walk.Id, id) < 0)
                 .Select(report => report.DesignWalk!).MaxBy(walk => walk.Id, StringComparer.Ordinal));
 
+    /// <summary>
+    /// When the role selection already delivers <see cref="DesignSkill"/>, the captured copy is
+    /// left out so the skill text reaches the model once and matches its recorded digest.
+    /// </summary>
     internal static string Prompt(RuntimePromptService prompts, DesignWalkGrounds grounds, DesignWalkInput input,
-        PromptCallContext? context = null) =>
+        PromptCallContext? context = null, bool skillDelivered = false) =>
         prompts.Render(PromptTemplate, new Dictionary<string, string?>
         {
             ["views_json"] = JsonSerializer.Serialize(grounds.Views),
             ["soft_rules_json"] = JsonSerializer.Serialize(input.SoftRules),
             ["previous_findings_json"] = JsonSerializer.Serialize(grounds.Previous?.Findings ?? [],
                 new JsonSerializerOptions(JsonSerializerDefaults.Web)),
-            ["design_skill"] = input.Skill,
+            ["design_skill"] = skillDelivered ? DeliveredSkillNote : input.Skill,
         }, context);
 
     internal static string? Prepare(TeamMemberOccurrenceResponseV1 response, DesignWalkGrounds grounds,
