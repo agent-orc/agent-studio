@@ -24,6 +24,7 @@ public sealed record GateStageEvidence(
     GateStageOutcome Outcome)
 {
     public long? CapacityBytes { get; init; }
+    public string? PeakMemoryMeasure { get; init; }
 }
 
 internal sealed record GateStageContext(

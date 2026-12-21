@@ -44,6 +44,37 @@ describe('DecisionRecordViewComponent', () => {
     http.verify();
   });
 
+  it('allows the Owner to decide a PROD promotion escalated by the coordinator', () => {
+    TestBed.configureTestingModule({
+      imports: [DecisionRecordViewComponent],
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    });
+    const fixture = TestBed.createComponent(DecisionRecordViewComponent);
+    const http = TestBed.inject(HttpTestingController);
+    const atUtc = '2026-12-21T10:00:00Z';
+    const record: DecisionRecord = {
+      id: 'DEC-AGT-5036', question: 'Promote v1.2.3 to PROD?', status: 'open',
+      choice: null, reasons: null, deciders: [],
+      options: [{ id: 'promote', label: 'Promote' }, { id: 'hold', label: 'Hold' }],
+      timeline: [
+        { atUtc, kind: 'prod-promotion-grounds' },
+        { atUtc, kind: 'team-outcome', teamDecision: {
+          flow: 'plan', role: 'outcome', decisionKind: 'deploy.promote-prod',
+          right: 'owner-only', teamVersion: null, shadow: false,
+        } },
+      ],
+    };
+    fixture.componentRef.setInput('id', record.id);
+    fixture.detectChanges();
+    const url = '/api/decision-records/' + record.id;
+    http.expectOne(url).flush(record);
+    http.expectOne(url + '/context').flush({ canOverride: true, workspace: null, articles: [] });
+    http.expectOne(url + '/cost').flush(null, { status: 503, statusText: 'Unavailable' });
+    fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).querySelector('form')).not.toBeNull();
+    http.verify();
+  });
+
   it('shows a revert proposal and lets the Owner revert or keep the change', () => {
     TestBed.configureTestingModule({
       imports: [DecisionRecordViewComponent],

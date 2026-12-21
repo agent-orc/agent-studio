@@ -36,6 +36,7 @@ export class InstructionReleaseHistoryComponent {
     if (!item.owner) return 'Unowned';
     const title = item.ownerTitle ?? item.owner;
     switch (item.ownerSource) {
+      case 'package': return `${title} (declared by the package)`;
       case 'inherited': return `${title} (owner of the overridden prompt)`;
       case 'override': return `${title} (recorded with the override)`;
       case 'type-default': return `${title} (default owner of this type)`;

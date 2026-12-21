@@ -49,6 +49,7 @@ public sealed class WorkbenchCatalogueService
         { "informational", "shaping", "testing", "decision-ready" };
     private static readonly HashSet<string> AllowedReviewVerdicts = new(StringComparer.Ordinal)
         { "current", "partially-superseded", "superseded", "historical" };
+    private static readonly JsonSerializerOptions ImplementationTaskJson = new(JsonSerializerDefaults.Web);
     private readonly int _reviewDueDays;
 
     private sealed record LegacyWorkbench(
@@ -660,9 +661,10 @@ public sealed class WorkbenchCatalogueService
                     ImplementationTasks = obj.TryGetProperty("implementationTasks", out var implementations)
                         && implementations.ValueKind == JsonValueKind.Array
                         ? implementations.EnumerateArray()
-                            .Where(entry => entry.ValueKind == JsonValueKind.Object)
-                            .Select(entry => JsonSerializer.Deserialize<ConceptImplementationTask>(
-                                entry.GetRawText(), new JsonSerializerOptions(JsonSerializerDefaults.Web))!)
+                            .Select((entry, index) => (entry, index))
+                            .Where(pair => pair.entry.ValueKind == JsonValueKind.Object)
+                            .Select(pair => ConceptImplementationTaskReader.Read(
+                                pair.entry, pair.index, ImplementationTaskJson))
                             .ToList()
                         : [],
                     ImplementationTaskKeys = obj.TryGetProperty("implementationTasks", out var keyEntries)

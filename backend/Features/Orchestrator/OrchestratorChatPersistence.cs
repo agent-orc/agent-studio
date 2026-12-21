@@ -477,6 +477,15 @@ public sealed class TaskServerOrchestratorChatPersistence(
             Decisions = turn.Decisions?.Select(item => new OrchestratorChatDecisionDto(
                 item.Id, item.Mode, item.LeadHandle, item.Question)).ToArray(),
             Noted = turn.Noted is { } noted ? new(noted.WorkspaceId, noted.InstanceId, noted.NoteIds) : null,
+            Question = turn.Question is { } question
+                ? new OrchestratorChatQuestionDto(question.Id, question.Question,
+                    question.Options.Select(option => new OrchestratorChatQuestionOptionDto(
+                        option.Id, option.Label, option.Detail, option.Recommended)).ToArray(),
+                    question.AllowOther)
+                : null,
+            Answer = turn.Answer is { } answer
+                ? new OrchestratorChatQuestionAnswerDto(answer.QuestionId, answer.OptionId, answer.Text)
+                : null,
         };
     }
 
@@ -538,6 +547,15 @@ public sealed class TaskServerOrchestratorChatPersistence(
             Decisions = turn.Decisions?.Select(item => new ChatDecisionResponse(
                 item.Id, item.Mode, item.LeadHandle, item.Question)).ToArray(),
             Noted = turn.Noted is { } noted ? new(noted.WorkspaceId, noted.InstanceId, noted.NoteIds) : null,
+            Question = turn.Question is { } question
+                ? new ChatQuestion(question.Id, question.Question,
+                    question.Options.Select(option => new ChatQuestionOption(
+                        option.Id, option.Label, option.Detail, option.Recommended)).ToArray(),
+                    question.AllowOther)
+                : null,
+            Answer = turn.Answer is { } answer
+                ? new ChatQuestionAnswer(answer.QuestionId, answer.OptionId, answer.Text)
+                : null,
             TokenUsage = usage,
             FirstEventAt = turn.Metadata?.FirstEventAt,
             FirstTextAt = turn.Metadata?.FirstTextAt,

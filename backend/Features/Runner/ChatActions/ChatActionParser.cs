@@ -36,7 +36,9 @@ public static class ChatActionParser
     private static readonly Regex ExtraBlankLines = new(@"\n{3,}", RegexOptions.CultureInvariant);
 
     private static readonly Regex UnclosedBlock = new(
-        @"^[ 	]*```[ 	]*studio-action(?:[ 	]*?$|[ 	]*?
+        @"^[ 	]*```[ 	]*studio-action(?:[ 	]*
+?$|[ 	]*
+?
 ).*\z",
         RegexOptions.Multiline | RegexOptions.Singleline | RegexOptions.CultureInvariant,
         TimeSpan.FromSeconds(1));
@@ -57,8 +59,9 @@ public static class ChatActionParser
         return text == reply ? new(reply, []) : new(Tidy(text), actions);
     }
 
-    /// <summary>The displayed text of a reply, for streamed text events.</summary>
-    public static string StripForDisplay(string? reply, bool memberTurn = false) => Parse(ChatMemberNotes.StripForDisplay(reply, memberTurn), memberTurn).Text;
+    /// <summary>The displayed text of a reply, for streamed text events. A valid CH-9 question block is hidden too.</summary>
+    public static string StripForDisplay(string? reply, bool memberTurn = false)
+        => ChatQuestionParser.Parse(Parse(ChatMemberNotes.StripForDisplay(reply, memberTurn), memberTurn).Text).Text;
 
     private static ParsedChatAction ParseBody(string body)
     {

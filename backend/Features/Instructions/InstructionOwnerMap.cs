@@ -96,4 +96,6 @@ public static class InstructionOwnerSources
     public const string Override = "override";
     /// <summary>An override without its own owner keeps the owner of the prompt it overrides.</summary>
     public const string Inherited = "inherited";
+    /// <summary>The owner role declared in an installed skill package.</summary>
+    public const string Package = "package";
 }

@@ -117,7 +117,8 @@ public sealed class AcceptanceTeamDecisions
             };
             var grounds = new StudioAcceptanceGrounds(revision, card.EnteredLaneAt,
                 resolution.Right.Mode != TeamDecisionRight.Act, card.Id, card.WatchPath,
-                holdReason, plan, resolution.TeamVersion, Evidence(card, evidence, holdReason));
+                holdReason, plan, resolution.TeamVersion,
+                Evidence(card, evidence, holdReason, transitions.ReadDocsOnlyEvidence(card)));
             id = records.Create(source, project.Id, $"Should held card {card.Key ?? card.Id} be accepted?",
                 [new(Accept, "Accept the delivery"), new(Reject, "Request another round")],
                 new StudioDecisionPlaces { CardKeys = [card.Key ?? card.Id] },
@@ -335,7 +336,9 @@ public sealed class AcceptanceTeamDecisions
     private static string VerdictReasons(StudioDecisionRecord record) => string.Join("\n",
         Verdicts(record).Select(step => $"{step.TeamDecision!.MemberId}: {step.Choice}. {step.Reasons}"));
 
-    private static string Evidence(TaskInfo card, AcceptanceReadinessItem readiness, string holdReason)
+    // AGT-5228: both reviewers see whether docs-only evidence stands in for build and test evidence.
+    internal static string Evidence(TaskInfo card, AcceptanceReadinessItem readiness, string holdReason,
+        DocsOnlyAcceptanceEvidence? docsOnly)
     {
         var deliverable = NamedDeliverableReader.Read(card).Path;
         var resultEvidence = deliverable?.StartsWith("results/", StringComparison.Ordinal) == true
@@ -349,6 +352,10 @@ public sealed class AcceptanceTeamDecisions
             ResultStatus = ReadText(card, "results/status.md"),
             card.Commits, Readiness = readiness, HoldReason = holdReason,
             Deliverable = deliverable, ResultEvidence = resultEvidence,
+            AcceptanceEvidence = docsOnly is null ? null : new
+            {
+                docsOnly.EvidenceClass, docsOnly.Satisfied, docsOnly.Reason, docsOnly.ReviewId, docsOnly.IntegrationSha,
+            },
         }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
     }
 

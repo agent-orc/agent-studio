@@ -8,6 +8,11 @@
  * tab and the escalation banner render, and returns every reason that
  * refuses the acceptance. The server still enforces its own acceptance rules
  * (integration proof) on the lane move.
+ *
+ * AGT-5228: a documentation-only delivery whose review plan has no applicable
+ * build/test gate carries the server's `docs-only` evidence class
+ * (projection.acceptanceEvidence) in place of build and test evidence. The
+ * server records the class on the card timeline when the acceptance lands.
  */
 const HUMAN_REVIEW = '5-human-review';
 const REMOTE_PASS = 'pass';
@@ -20,6 +25,7 @@ const OPEN_VERDICTS = new Set(['escalate', 'pending']);
 const DECISION_BLOCKERS = new Set(['human-decision-needed', 'agent-needs-input', 'needs-human-input', 'steer-unanswered']);
 // An escalation recorded on the timeline is disputed until the Owner resolves it.
 const ESCALATION_SOURCE = 'escalation-event';
+const DOCS_ONLY = 'docs-only';
 
 export function evaluateAcceptance(card, projection) {
   const reasons = [];
@@ -35,6 +41,7 @@ export function evaluateAcceptance(card, projection) {
 
   const attempts = projection?.attempts ?? [];
   const latest = attempts[0];
+  const docsOnly = docsOnlyEvidence(projection, latest);
   if (!latest) {
     refuse('evidence-missing', 'No review attempt is recorded for this card.');
   } else {
@@ -53,7 +60,7 @@ export function evaluateAcceptance(card, projection) {
     if (card.orchestratorVerdict === 'reissue')
       evidence.push('The orchestrator verdict is reissue.');
     if (evidence.length > 0) refuse('evidence-red', evidence.join(' '));
-    else if (latest.buildTestsResult !== 'passed' && !reasons.some(reason => reason.code === 'evidence-disputed'))
+    else if (latest.buildTestsResult !== 'passed' && !docsOnly && !reasons.some(reason => reason.code === 'evidence-disputed'))
       refuse('evidence-missing', `Build and test evidence is not proven in ${latest.attemptId}.`);
   }
 
@@ -65,10 +72,18 @@ export function evaluateAcceptance(card, projection) {
       plane: latest.plane,
       outcome: latest.outcome ?? null,
       buildTests: latest.buildTestsResult ?? null,
+      evidenceClass: docsOnly ? DOCS_ONLY : null,
       subjectSha: latest.subjectSha ?? null,
       reportRef: latest.reportRef ?? null,
     } : null,
   };
+}
+
+/** The server's docs-only class counts only for the review attempt it names. */
+function docsOnlyEvidence(projection, latest) {
+  const evidence = projection?.acceptanceEvidence;
+  return Boolean(latest && evidence?.satisfied === true && evidence.evidenceClass === DOCS_ONLY
+    && evidence.reviewId === latest.attemptId);
 }
 
 function openDecisions(card, projection) {

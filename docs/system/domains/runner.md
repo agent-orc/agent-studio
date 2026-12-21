@@ -3184,12 +3184,43 @@ unreported claim expires with its lease and is queued again.
   execution checkout after route and project validation. The UI exposes the
   resulting Task Server receipt through the Used context inspector instead of
   trusting browser-supplied source bodies.
-- Side-sheet Orchestrator chat is GPT-only. Its selected model and reasoning
-  level travel on every Board or Task context request. The backend may resolve
-  an omitted model to the detected Codex default, but it must never route this
-  mode to Claude. The composer therefore lists Claude and Gemini as disabled
-  host-policy choices with an explicit GPT-only reason; their presence does not
-  make them valid execution routes for this chat.
+- Side-sheet Orchestrator chat runs only the CLIs, models and efforts on the
+  chat model allow-list (CH-10, decision CH-D4). `ChatModelPolicy` reads
+  `Orchestrator:ChatModelAllowList` (one child per CLI with `Models` and
+  `ThinkingLevels`; a model ending in `*` allows that prefix, and `agy` names
+  the `gemini` CLI type) and `Orchestrator:ChatDefaultModel` (`CliType`,
+  `Model`, `ThinkingLevel`). `OrchestratorChatService.ValidateSend` refuses a
+  route outside the list with `400 chat-model-not-allowed` before any turn is
+  stored, and `GET /api/runner/orchestrator-chat/model-allow-list`
+  (`workspace.read`) gives the composer picker the same list, so a CLI that is
+  not listed shows the disabled reason "Not on the chat model allow-list". The
+  selected CLI, model and effort travel on every Board or Task context request
+  as `cliType`, `model` and `thinkingLevel`; a model without a CLI resolves to
+  the CLI whose list names it.
+- Without configuration the built-in list applies: `claude` with
+  `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5` and
+  `claude-fable-5-2`; `codex` with `gpt-6.2-sol`, `gpt-6.1-sol`, `gpt-6-astra`
+  and `gpt-6-luna`; both with efforts `low`, `medium` and `high`; `agy` with
+  `gemini-4-hydrogen-low`, `gemini-4-carbon-low` and `gemini-4-neon-low` and no
+  effort choice. The default chat model is `claude` / `claude-opus-5-5` /
+  `low`. A configured default outside the list falls back to the first listed
+  model. History of this default: the concept accepted on 13 December 2026
+  chose option A, GPT models only until the provider terms were checked,
+  because opening the chat to other providers before that check risked the
+  subscriptions. On 19 December 2026 the operator, in the owner's role and on
+  the owner's decisions E1 and E2 of that day, replaced option A with Claude,
+  Codex and agy: coding steps already run through the same CLIs and accounts,
+  and the provider terms check of 16 October 2026 allows `claude -p` with a
+  subscription for individual use. Configuring `codex` with `gpt-*` alone
+  restores the GPT-only mode. Further changes to the list belong in the card
+  "Record the provider-terms decision and extend the chat model allow-list".
+- Remote project-chat Runners run Claude and Codex turns. An agy turn on a
+  project with a Runner fails visibly with the reason; agy chat runs on the
+  workstation. In the networked profile the chat readiness check asks the
+  Runner for the default chat CLI.
+- A chat turn stores the configured model (`configuredModel`) beside the model
+  that ran it (`model`, `cliType`). When a quota fallback ran another model, the
+  turn row shows both, for example `claude-haiku-5-5 (configured gpt-6.2-sol)`.
 - Every coding run is worktree-isolated - single-slot resume/reissue included,
   not just parallel slots. The shared main checkout is read-only reference + the
   integration target; on a failed worktree prepare the run is deferred, never

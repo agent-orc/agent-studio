@@ -41,6 +41,7 @@ describe('operator attention model', () => {
     expect(attentionClassOf('batch-gate.stuck')).toBe('batch');
     expect(attentionClassOf('push.pending-overdue')).toBe('push');
     expect(attentionClassOf('push.blocked')).toBe('push-blocked');
+    expect(attentionClassOf('chain-head.holding-ready')).toBe('chain-head');
     expect(attentionClassOf('capacity.underused')).toBe('capacity');
     expect(attentionClassOf('quota.exhausted')).toBe('quota');
     expect(attentionClassOf('quota.fallback-active')).toBe('quota');
@@ -58,6 +59,14 @@ describe('operator attention model', () => {
     const quota = item('capacity.underused', { cardKey: null, cards: [] });
     expect(attentionTarget(quota, group.spec)).toBe('cli-usage');
     expect(attentionActionLabel(quota, group.spec)).toBe('Open CLI usage');
+  });
+
+  it('opens the blocking card of a chain head that holds Ready cards (AGT-5229)', () => {
+    const head = item('chain-head.holding-ready', { cardKey: 'AGT-3383', cards: ['AGT-3384', 'AGT-3390'] });
+    const [group] = groupAttention([head]);
+    expect(group.spec.key).toBe('chain-head');
+    expect(attentionTarget(head, group.spec)).toBe('card');
+    expect(attentionActionLabel(head, group.spec)).toBe('Open blocking card');
   });
 
   it('groups in class order and the group sizes add up to the rows (R3)', () => {

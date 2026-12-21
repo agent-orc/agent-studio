@@ -269,3 +269,10 @@ until the capped provider rehearsal is completed. The `qualify` operation
 imports the exact-release workload, canary and retirement receipts and
 retains the original qualification journal, including preflight and
 injection evidence.
+
+The [PROD promotion gate](../agt-prod/promotion-and-rollback.md) reads the
+retained exact release qualification journal and the continuous
+`promotionSamples` of the current deployment. The controller stores these
+samples only when the promotion telemetry collector is configured. The
+24-hour clock starts after the candidate canary and convergence; a deployment
+change or telemetry gap restarts qualification.

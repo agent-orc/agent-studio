@@ -84,6 +84,8 @@ AgentStudio.Deploy.InstanceDeployService | Singleton | AgentStudio.Deploy.Instan
 AgentStudio.Deploy.InstanceDeployStore | Singleton | AgentStudio.Deploy.InstanceDeployStore
 AgentStudio.Deploy.IntegrationReleaseService | Singleton | AgentStudio.Deploy.IntegrationReleaseService
 AgentStudio.Deploy.ObservedInstallation | Singleton | AgentStudio.Deploy.ObservedInstallation
+AgentStudio.Deploy.ProdPromotionService | Singleton | AgentStudio.Deploy.ProdPromotionService
+AgentStudio.Deploy.ProdPromotionVerdictRunner | Singleton | AgentStudio.Deploy.ProdPromotionVerdictRunner
 AgentStudio.Deploy.ProductStateService | Singleton | AgentStudio.Deploy.ProductStateService
 AgentStudio.Deploy.ReleaseArtifactRegistry | Singleton | AgentStudio.Deploy.ReleaseArtifactRegistry
 AgentStudio.Deploy.ReleaseCandidateEvidence | Singleton | AgentStudio.Deploy.ReleaseCandidateEvidence

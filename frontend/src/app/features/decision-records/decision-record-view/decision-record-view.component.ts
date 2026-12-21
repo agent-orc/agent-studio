@@ -63,7 +63,8 @@ export class DecisionRecordViewComponent {
   protected readonly isComparable = computed(() => this.record()?.timeline[0]?.kind === 'change'
     && ['prompt', 'skill'].includes(this.record()?.timeline[0]?.change?.objectKind ?? ''));
   protected readonly alternatives = computed(() => this.record()?.options.filter(option => option.id !== this.record()?.choice) ?? []);
-  protected readonly showOverride = computed(() => this.context()?.canOverride && this.record()?.status !== 'open'
+  protected readonly showOverride = computed(() => this.context()?.canOverride && (this.record()?.status !== 'open'
+    || this.record()?.timeline[0]?.kind === 'prod-promotion-grounds' && this.record()?.timeline.at(-1)?.teamDecision?.role === 'outcome')
     && !this.teamApproval() && !this.revertProposal() && (!this.teamChange() || this.record()?.status === 'decided')
     && (this.alternatives().length > 0 || !this.record()?.options.length));
   protected readonly visiblePlaces = computed(() => {

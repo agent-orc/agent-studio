@@ -91,11 +91,12 @@ internal sealed class CodexAppServerTurn(ChatRuntimeTurn turn)
     private static int Count(JsonElement item, string key)
         => item.TryGetProperty(key, out var value) && value.TryGetInt32(out var count) ? count : 0;
 
-    // Proposals follow the answer. Hold a possible opening fence until it is
-    // disambiguated, including when its text arrives across several deltas.
+    // Proposals (CH-7) and a question (CH-9) follow the answer. Hold a possible
+    // opening fence until it is disambiguated, including when its text arrives
+    // across several deltas.
     private sealed class Answer
     {
-        private const string Action = "studio-action";
+        private static readonly string[] HiddenFences = ["studio-action", "studio-question"];
         private readonly StringBuilder _linePrefix = new();
         private bool _inText;
         private bool _hide;
@@ -118,12 +119,12 @@ internal sealed class CodexAppServerTurn(ChatRuntimeTurn turn)
                 if (prefix.StartsWith("```", StringComparison.Ordinal))
                 {
                     prefix = prefix[3..].TrimStart(" \t".AsSpan());
-                    if (prefix.StartsWith(Action, StringComparison.Ordinal))
+                    if (StartsWithHiddenFence(prefix))
                     {
                         _hide = true;
                         break;
                     }
-                    if (Action.AsSpan().StartsWith(prefix, StringComparison.Ordinal)) continue;
+                    if (MayBecomeHiddenFence(prefix)) continue;
                 }
                 else if ("```".AsSpan().StartsWith(prefix, StringComparison.Ordinal)) continue;
 
@@ -132,6 +133,20 @@ internal sealed class CodexAppServerTurn(ChatRuntimeTurn turn)
                 _inText = character != '\n';
             }
             return visible.ToString();
+        }
+
+        private static bool StartsWithHiddenFence(ReadOnlySpan<char> prefix)
+        {
+            foreach (var fence in HiddenFences)
+                if (prefix.StartsWith(fence, StringComparison.Ordinal)) return true;
+            return false;
+        }
+
+        private static bool MayBecomeHiddenFence(ReadOnlySpan<char> prefix)
+        {
+            foreach (var fence in HiddenFences)
+                if (fence.AsSpan().StartsWith(prefix, StringComparison.Ordinal)) return true;
+            return false;
         }
     }
 }

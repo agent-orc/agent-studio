@@ -41,7 +41,7 @@ public sealed class QuotaAwareRemoteChatTests : IDisposable
                 ["WatchPaths:0:RootPath"] = repositoryPath,
                 ["WatchPaths:0:RepositoryPath"] = repositoryPath,
             })
-            .Build();
+            .AddInMemoryCollection(ChatModelTestSettings.GptOnly).Build();
         var settings = new ProjectSettingsService(
             NullLogger<ProjectSettingsService>.Instance, configuration);
         if (runnerConfigured)
@@ -154,7 +154,7 @@ public sealed class QuotaAwareRemoteChatTests : IDisposable
                 ["WatchPaths:0:RootPath"] = repositoryPath,
                 ["WatchPaths:0:RepositoryPath"] = repositoryPath,
             })
-            .Build();
+            .AddInMemoryCollection(ChatModelTestSettings.GptOnly).Build();
         var quotaStore = new QuotaCacheStore(
             configuration,
             NullLogger<QuotaCacheStore>.Instance);

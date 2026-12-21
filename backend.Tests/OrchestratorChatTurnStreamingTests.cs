@@ -467,7 +467,7 @@ public sealed class OrchestratorChatTurnStreamingTests : IDisposable
     private (TeamMemberActivationV1 Developer, TeamMemberActivationV1 Reviewer) SeedChatMembers()
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(
-            new Dictionary<string, string?> { ["TaskRepository"] = _root }).Build();
+            new Dictionary<string, string?> { ["TaskRepository"] = _root }).AddInMemoryCollection(ChatModelTestSettings.GptOnly).Build();
         var workspace = new WorkspaceRegistry(config, NullLogger<WorkspaceRegistry>.Instance).EnsureDefaultWorkspace();
         var project = new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance)
             .EnsureProjectForStorage(_watchPath, Project, workspace.Id);
@@ -736,7 +736,7 @@ public sealed class OrchestratorChatTurnStreamingTests : IDisposable
                 ["WatchPaths:0:Path"] = _watchPath,
                 ["WatchPaths:0:RootPath"] = _watchPath,
             })
-            .Build();
+            .AddInMemoryCollection(ChatModelTestSettings.GptOnly).Build();
         var sessionStore = new GlobalOrchestratorSessionStore(config, NullLogger<GlobalOrchestratorSessionStore>.Instance);
         var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance,
             new AgentStudio.Review.SummaryGenerationService(

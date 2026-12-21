@@ -396,8 +396,9 @@ class HostAdapterTests(unittest.TestCase):
     def test_example_manifest_uses_repository_adapter_for_every_host_action(self):
         example = json.loads((ROOT / "manifest.example.json").read_text())
         commands = example["commands"]
+        self.assertEqual(deploy.RUNTIME_READERS, commands["runtime_readers"])
         for name, value in commands.items():
-            if name in ("preflight", "plan"):
+            if name in ("preflight", "plan", "runtime_readers"):
                 continue
             entries = value.values() if isinstance(value, dict) else [value]
             for entry in entries:
@@ -419,6 +420,40 @@ class HostAdapterTests(unittest.TestCase):
         request = json.loads(called.call_args.kwargs["input"])
         self.assertEqual(request["host"], host)
         self.assertEqual(request["settings"], config)
+
+    def test_prod_remote_configuration_carries_only_the_gate_flag(self):
+        config = {"hosts": [], "images": {}, "prodPromotion": {"tokenFile": "/private/token",
+                                                               "devJournal": "/private/dev"}}
+        host = {"id": "server", "role": "server", "target": "fake"}
+        evidence = {"sha256": adapter.sha(ROOT / "remote_host.py"), "capability": adapter.REMOTE_CAPABILITY,
+                    "executable": "/usr/bin/python3", "version": "3.12"}
+        reply = json.dumps({"prepared": True, "remoteHelper": evidence})
+        with patch.object(adapter.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, reply, "")) as called:
+            adapter.remote(config, host, "prepare_images", [])
+        settings = json.loads(called.call_args.kwargs["input"])["settings"]
+        self.assertIs(settings["prodPromotion"], True)
+        self.assertNotIn("/private/token", json.dumps(settings))
+
+    def test_prod_prepares_all_four_exact_images_and_previous_digests(self):
+        keys = ("api", "web", *remote.OPERATIONS_SERVICES)
+        config = {"artifactRegistry": "registry.example", "prodPromotion": True,
+                  "images": {key: "registry.example/studio/" + key for key in keys}}
+        prior = {key + "Digest": "a" * 64 for key in keys}
+        prior.update({key + "ImageId": "sha256:" + "b" * 64 for key in keys})
+        spec = {"previous": prior, "commit": "d" * 40,
+                **{key: repo + "@sha256:" + "c" * 64 for key, repo in config["images"].items()}}
+        with patch.object(remote, "stage_image", return_value="b" * 64) as staged, \
+                patch.object(remote, "verify_image") as verified:
+            self.assertTrue(remote.prepare_images({"role": "server"}, config, spec)["prepared"])
+        self.assertEqual(4, verified.call_count)
+        self.assertEqual(8, staged.call_count)
+        fence = {"apiImage": spec["api"], "webImage": spec["web"],
+                 "operationsImages": {key: spec[key] for key in remote.OPERATIONS_SERVICES},
+                 "workerPath": "/worker", "owner": "deploy", "commit": spec["commit"]}
+        settings = remote.candidate_settings({"gateSshHost": "gate"}, fence)
+        self.assertEqual("c" * 64, settings["STUDIO_OPERATIONS_SERVER_DIGEST"])
+        self.assertEqual("c" * 64, settings["STUDIO_OPERATIONS_AGENT_DIGEST"])
+        self.assertEqual(config["images"]["operations-agent"], settings["STUDIO_OPERATIONS_AGENT_IMAGE_REPOSITORY"])
 
     def test_fake_ssh_executes_remote_adapter_without_a_host(self):
         with tempfile.TemporaryDirectory() as folder:

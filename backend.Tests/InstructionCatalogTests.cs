@@ -8,6 +8,9 @@ using AgentStudio.TeamMembers;
 using AgentStudio.Pipeline;
 using AgentStudio.Prompts;
 using AgentStudio.Registry;
+using AgentStudio.Runner;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
@@ -79,6 +82,60 @@ public sealed class InstructionCatalogTests
 
         Assert.All(catalog.Items, item => Assert.Null(item.ProductState));
         Assert.Contains(catalog.Owners, owner => owner.Id == "quality-lead");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Installed_packages_are_listed_once_with_embedded_content_and_version(bool checkout)
+    {
+        using var home = new InstructionTestHome();
+        var packages = RunSkillSelector.InstalledPackages();
+        if (checkout)
+        {
+            foreach (var package in packages)
+                home.WriteRepoFile($".agents/skills/{package.Package}/SKILL.md", "# Checkout copy");
+            home.WriteRepoFile(".agents/skills/demo/SKILL.md", "# Demo");
+        }
+        else
+        {
+            Directory.Delete(home.RepoRoot, recursive: true);
+        }
+
+        using var factory = home.CreateFactory();
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
+        using var response = await client.GetAsync("/api/admin/instructions");
+        response.EnsureSuccessStatusCode();
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var skills = doc.RootElement.GetProperty("items").EnumerateArray()
+            .Where(item => item.GetProperty("type").GetString() == "skill")
+            .ToDictionary(item => item.GetProperty("id").GetString()!);
+        Assert.Equal(packages.Count + (checkout ? 1 : 0), skills.Count);
+        foreach (var package in packages)
+        {
+            var metadata = SkillSidecarValidator.Parse(package.Sidecar!);
+            var id = $"skill:.agents/skills/{package.Package}/SKILL.md";
+            var item = skills[id];
+            var content = RunSkillSelector.ReadResource($"{package.Package}.SKILL.md")!;
+            var version = item.GetProperty("version");
+            Assert.Equal(metadata.Version, version.GetProperty("label").GetString());
+            Assert.Equal("package", version.GetProperty("source").GetString());
+            Assert.Equal("sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(content))),
+                version.GetProperty("id").GetString());
+            if (metadata.OwnerRoleId is { } owner && new TeamMemberCatalogue().Find(owner) is not null)
+            {
+                Assert.Equal(metadata.OwnerRoleId, item.GetProperty("owner").GetString());
+                Assert.Equal("package", item.GetProperty("ownerSource").GetString());
+            }
+            Assert.NotEqual("Checkout copy", item.GetProperty("title").GetString());
+        }
+
+        using var detail = await client.GetAsync("/api/admin/instructions/detail?id=" +
+            Uri.EscapeDataString("skill:.agents/skills/studio-angular/SKILL.md"));
+        detail.EnsureSuccessStatusCode();
+        using var detailDoc = JsonDocument.Parse(await detail.Content.ReadAsStringAsync());
+        Assert.Equal(RunSkillSelector.ReadResource("studio-angular.SKILL.md"), detailDoc.RootElement.GetProperty("content").GetString());
     }
 
     [Fact]
@@ -199,7 +256,10 @@ public sealed class InstructionCatalogTests
 
         var quality = catalog.GetTeamMemberInstructions("quality-lead")!;
 
-        Assert.Equal(["charter:quality-lead", "prompt:code-review-step.md"],
+        var ownedPackages = RunSkillSelector.InstalledPackages()
+            .Where(package => SkillSidecarValidator.Parse(package.Sidecar!).OwnerRoleId == "quality-lead")
+            .Select(package => $"skill:.agents/skills/{package.Package}/SKILL.md");
+        Assert.Equal(ownedPackages.Concat(["charter:quality-lead", "prompt:code-review-step.md"]).Order(StringComparer.Ordinal),
             quality.Owned.Select(item => item.Id).Order(StringComparer.Ordinal));
         Assert.Equal(
             ["charter:quality-lead", "prompt:runner-fresh-start.md", "prompt:mode-framing-readonly.md",

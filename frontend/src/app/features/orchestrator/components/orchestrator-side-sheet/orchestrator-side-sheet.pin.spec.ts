@@ -40,6 +40,13 @@ describe('OrchestratorSideSheetComponent · navigation context + pin', () => {
     return TestBed.createComponent(OrchestratorSideSheetComponent);
   }
 
+  // CH-10: the composer model service reads the chat model allow-list once.
+  function flushChatModelAllowList(http: HttpTestingController) {
+    for (const request of http.match('/api/runner/orchestrator-chat/model-allow-list')) {
+      request.flush({ entries: [], default: { cliType: 'claude', model: 'claude-opus-5-5', thinkingLevel: 'low' } });
+    }
+  }
+
   // CH-6: opening a context and every turn end read its follow-up queue.
   function flushFollowUps(http: HttpTestingController) {
     for (const request of http.match(request => request.url.endsWith('/orchestrator-chat/follow-ups'))) {
@@ -189,6 +196,7 @@ describe('OrchestratorSideSheetComponent · navigation context + pin', () => {
     }
     flushChatMetadataDefault(http, 'Quality Studio');
     flushFollowUps(http);
+    flushChatModelAllowList(http);
     http.verify();
   });
 
@@ -226,6 +234,7 @@ describe('OrchestratorSideSheetComponent · navigation context + pin', () => {
 
     expect(c.contextSessions().map(session => session.contextKey)).toContain(contextKey);
     flushFollowUps(http);
+    flushChatModelAllowList(http);
     http.verify();
   });
 
@@ -343,6 +352,7 @@ describe('OrchestratorSideSheetComponent · navigation context + pin', () => {
     expect(c.contextSessions().map((session) => session.contextKey))
       .toContain('task:demo-project/AGT-1916');
     flushFollowUps(http);
+    flushChatModelAllowList(http);
     http.verify();
   });
 
@@ -362,6 +372,7 @@ describe('OrchestratorSideSheetComponent · navigation context + pin', () => {
     expect(sessions.request.method).toBe('GET');
     sessions.flush({ sessions: [] });
     flushFollowUps(http);
+    flushChatModelAllowList(http);
     http.verify();
   });
 });
