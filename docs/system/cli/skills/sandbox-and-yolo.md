@@ -65,6 +65,7 @@ The pure mapper `CliPermissionFlags.For(cliType, mode)` in `AgentTaskboard.Share
 | **Custom** | *(none)* | *(none)* | `--skip-trust` |
 
 Notes:
+- **Chat artifact turns** narrow the chat's read-only posture to one scratch folder: Claude gets `--permission-mode default --add-dir <scratch> --allowedTools "Edit(/<scratch>/**)"` in place of `plan` (or the local one-shot's `--dangerously-skip-permissions`); Codex runs in the scratch folder with `--sandbox workspace-write`, no network and no temporary folders. See [Chat artifacts](../../contracts/studio-data-repository.md#chat-artifacts).
 - **Gemini always keeps `--skip-trust`** in every mode — without it the CLI blocks on the workspace-trust modal, which no unattended runner can answer. "Custom" therefore still injects `--skip-trust` and nothing else.
 
 ## Effective-mode probe

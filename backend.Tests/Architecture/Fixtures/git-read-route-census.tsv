@@ -252,6 +252,9 @@
 /api/projects/{projectName}/architecture/decisions/{id}	free	-	-	-
 /api/projects/{projectName}/areas	free	-	-	-
 /api/projects/{projectName}/areas/{areaId}/glossary	free	-	-	-
+/api/projects/{projectName}/artifacts	free	-	-	-
+/api/projects/{projectName}/artifacts/{name}/versions	free	-	-	-
+/api/projects/{projectName}/artifacts/{name}/versions/{version:int}	free	-	-	-
 /api/projects/{projectName}/autonomy	free	-	-	-
 /api/projects/{projectName}/batch-gate	free	-	-	-
 /api/projects/{projectName}/batch-gate/failed-tests	free	-	-	-

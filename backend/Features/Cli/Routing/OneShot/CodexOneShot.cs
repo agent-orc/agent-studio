@@ -168,6 +168,9 @@ public sealed class CodexOneShot : ICliOneShot
             psi.ArgumentList.Add(imagePath);
         }
         psi.ArgumentList.Add("-");
+        // AGT-5165: an artifact chat turn runs in its scratch folder, the only writable place.
+        if (request.ArtifactScratch is { } scratch)
+            AgentStudio.TaskServer.Contracts.ChatArtifactSandbox.Narrow(CliTypes.Codex, psi.ArgumentList, scratch, psi.WorkingDirectory);
         return psi;
     }
 

@@ -349,7 +349,9 @@ export interface OrchestratorChatSendNowAccepted {
  */
 export interface OrchestratorChatTurnStreamEvent {
   type: 'step.started' | 'step.completed' | 'text.delta' | 'text.completed'
-    | 'turn.finished' | 'turn.stopped' | 'turn.failed';
+    | 'turn.finished' | 'turn.stopped' | 'turn.failed'
+    /** AGT-5165: the turn stored an artifact version; the label reads "wrote <name>/v<N>". */
+    | 'artifact.version';
   contextKey: string;
   turnId: string;
   seq: number;

@@ -24,6 +24,8 @@ public static class OrchestratorChatTurnEventTypes
     public const string TurnFinished = "turn.finished";
     public const string TurnStopped = "turn.stopped";
     public const string TurnFailed = "turn.failed";
+    /// <summary>AGT-5165: the turn stored an artifact version, labelled "wrote &lt;name&gt;/v&lt;N&gt;".</summary>
+    public const string ArtifactVersion = "artifact.version";
 }
 
 /// <summary>
@@ -279,6 +281,11 @@ public sealed class OrchestratorChatTurnStream
     }
 
     internal void MarkStoppedReplyStored() => StoppedReplyStored = true;
+
+    /// <summary>AGT-5165: one stored artifact version, after its data commit succeeded.</summary>
+    internal void RecordArtifactVersion(string name, int version)
+        => Append(OrchestratorChatTurnEventTypes.ArtifactVersion, $"wrote {name}/v{version}", $"artifact:{name}/v{version}",
+            "artifact", OrchestratorChatTurnStatus.Completed, null);
 
     /// <summary>Record the terminal state once. Later calls are ignored.</summary>
     internal void Finish(string status, string? replyTurnId, string? error, OrchestratorChatTurn? memberReply = null)

@@ -108,13 +108,16 @@ public class OrchestratorRunner
         var configuredModel = string.IsNullOrWhiteSpace(model)
             ? ModelMetadataRegistry.DefaultForCli(cli) ?? ""
             : model.Trim();
+        // AGT-5165: a Codex artifact turn runs in its scratch folder; other CLIs keep their posture.
+        var artifactScratch = cli == CliTypes.Codex ? ChatArtifactScope.Current : null;
         var result = await oneShot.RunAsync(new CliOneShotRequest(
             CliType: cli,
             Model: configuredModel,
             Prompt: prompt)
         {
             ThinkingLevel = ModelMetadataRegistry.ResolveThinkingLevel(cli, configuredModel, thinkingLevel),
-            WorkingDirectory = workingDirectory,
+            WorkingDirectory = artifactScratch ?? workingDirectory,
+            ArtifactScratch = artifactScratch,
             Timeout = DefaultTimeout,
             Source = "orchestrator-session",
             Project = ProjectNameFromWorkingDirectory(workingDirectory),
@@ -175,13 +178,16 @@ public class OrchestratorRunner
     {
         var oneShot = _oneShotRegistry?.Get(CliTypes.Codex)
             ?? throw new InvalidOperationException("Codex one-shot execution is not registered.");
+        // AGT-5165: an artifact chat turn runs Codex in its scratch folder, the only writable place.
+        var artifactScratch = ChatArtifactScope.Current;
         var result = await oneShot.RunAsync(new CliOneShotRequest(
             CliType: CliTypes.Codex,
             Model: model,
             Prompt: prompt)
         {
             ThinkingLevel = thinkingLevel,
-            WorkingDirectory = workingDirectory,
+            WorkingDirectory = artifactScratch ?? workingDirectory,
+            ArtifactScratch = artifactScratch,
             Timeout = DefaultTimeout,
             Source = "orchestrator-chat",
             Project = string.IsNullOrWhiteSpace(projectName)
@@ -403,6 +409,8 @@ public class OrchestratorRunner
             {
                 ThinkingLevel = thinkingLevel,
                 WorkingDirectory = workingDirectory,
+                // AGT-5165: set only inside an artifact chat turn; Claude may then edit only there.
+                ArtifactScratch = ChatArtifactScope.Current,
                 Timeout = DefaultTimeout,
                 ExtraArgs = extras,
                 InlineImages = inlineImages,
