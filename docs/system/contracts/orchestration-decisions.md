@@ -1012,7 +1012,15 @@ not acquire a lease or pass a rollout gate; DS-7 owns those gates.
 expiry, dependency edges and slot decisions. Hosts pass the remaining routable
 pickup candidates so a skipped head cannot reserve capacity. A resumed card
 never overlaps itself. Owner pins, urgent, existing dependencies and project
-capacity remain the planner's hard constraints. Edges stay in the plan with
+capacity remain the planner's hard constraints. Optional quota order hints
+place unpinned, non-urgent cards ahead of other cards in their priority class
+until the hint or provider window expires. Optional quota holds skip those
+cards during slot admission with reason `quota-near-limit` and a named
+provider window reset. Quota and forecast holds share the existing cap of
+25 percent of Ready, at most 24 hours per hold and one renewal. Quota holds
+end by the reset at the latest. Absent quota terms preserve the existing
+dispatch behavior. Applied distribution rounds will supply these terms in
+AGT-5246. Edges stay in the plan with
 the dispatcher origin; they never rewrite owner or Dossier edges. Exclusive
 marks survive reevaluation while their cards remain Ready or in flight.
 
@@ -1505,3 +1513,20 @@ unknown project, 403 for denied access). Each row has `cardKey`, `lane`,
 `fit`, `ruleIds`, `tableRevision` and `evidence` (matched rule ID, field
 and value). The view has no routing or settings mutation. Table revisions
 change through recorded Owner decisions delivered as repository changes.
+
+### Quota distribution (AGT-5242)
+
+`QuotaDistributionPolicy.Decide(DistributionFacts)` computes the quota window
+states, bounded allowed actions, candidate refusals and a deterministic default
+plan. Callers supply account-specific outlooks, card fit, published equivalent
+routes with resolved tier and thinking ranks, fresh host acceptance, review
+steps, active moves, explicit move and cost limits, and the evaluation time.
+The policy implements QD-D2 B, QD-D3 A and QD-D4 B from the
+[quota distribution Dossier](../../quota-aware-distribution/index.html).
+Actions identify their account window and expire at its reset at the latest.
+The 98 percent weekly allowance is available only in the final six hours,
+with at least three projected points remaining and a fresh open five-hour
+window. The bounded plan reserves headroom and the move count for active
+actions. Metered targets also require an explicit Owner cost budget and an
+estimated cost within the remaining budget. Applying and restoring actions
+belongs to the subsequent applier slices.

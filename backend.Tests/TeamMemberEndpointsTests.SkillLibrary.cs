@@ -29,8 +29,11 @@ public sealed partial class TeamMemberEndpointsTests
         var skills = JsonSerializer.Deserialize<SkillLibraryEntry[]>(
             (await ReadOk(owner.GetAsync($"/api/workspaces/{workspace}/skills"))).GetRawText(), SkillJson)!;
 
-        Assert.Equal(["design/editorial", "design/playful", "studio/angular", "studio/design", "studio/dotnet"], skills.Select(skill => skill.Id));
+        Assert.Equal(["design/editorial", "design/playful", "studio/angular", "studio/design", "studio/dotnet",
+            "studio/operator", "studio/task-api"], skills.Select(skill => skill.Id));
         Assert.All(skills, skill => Assert.Null(skill.Error));
+        Assert.All(skills.Where(skill => skill.Id is "studio/operator" or "studio/task-api"), skill =>
+            Assert.Equal("1.0.0", skill.Version));
         var dotnet = skills.Single(skill => skill.Id == "studio/dotnet");
         Assert.Equal(("studio-dotnet", "area-best-practice", "1.0.0", "quality-lead"),
             (dotnet.Package, dotnet.Kind, dotnet.Version, dotnet.OwnerRoleId));
@@ -146,6 +149,104 @@ public sealed partial class TeamMemberEndpointsTests
         var hidden = await ReadOk(scoped.GetAsync(route + "?projectId=" + other.Id));
         Assert.Empty(hidden.GetProperty("events").EnumerateArray());
         Assert.Equal(0, hidden.GetProperty("delivered").GetInt32());
+        var outcomesRoute = route.Replace("/deliveries", "/outcomes", StringComparison.Ordinal);
+        var allOutcomes = await ReadOk(owner.GetAsync(outcomesRoute));
+        var allVersion = Assert.Single(allOutcomes.GetProperty("versions").EnumerateArray());
+        var projectRows = allVersion.GetProperty("projects").EnumerateArray().ToArray();
+        Assert.Equal(2, projectRows.Length);
+        Assert.Equal(projectRows.Sum(row => row.GetProperty("figures").GetProperty("cardsReached").GetInt32()),
+            allVersion.GetProperty("total").GetProperty("cardsReached").GetInt32());
+        var scopedOutcomes = await ReadOk(scoped.GetAsync(outcomesRoute));
+        var scopedVersion = Assert.Single(scopedOutcomes.GetProperty("versions").EnumerateArray());
+        var scopedProject = Assert.Single(scopedVersion.GetProperty("projects").EnumerateArray());
+        Assert.Equal(project.Id, scopedProject.GetProperty("projectId").GetString());
+        var hiddenOutcomes = await ReadOk(scoped.GetAsync(outcomesRoute + "?projectId=" + other.Id));
+        Assert.Empty(hiddenOutcomes.GetProperty("versions").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task Skill_outcomes_join_unique_delivered_cards_to_current_state_and_review_history()
+    {
+        using var factory = BuildFactory();
+        using var owner = await OwnerClientAsync(factory);
+        var project = RegisterAlpha(factory);
+        var store = factory.Services.GetRequiredService<StudioDecisionStore>();
+        var timeline = factory.Services.GetRequiredService<TimelineLog>();
+        var now = _clock.GetUtcNow();
+
+        void Deliver(string card, string attempt, string version = "1.0.0", string kind = "delivered",
+            DateTimeOffset? at = null)
+        {
+            var candidate = new RunSkillCandidate("studio/dotnet", version, "digest", 100, RunSkillSelection.Included);
+            var receipt = new RunSkillSelection(new("selection", card, attempt, "coding", "developer", "1",
+                null, null, null, 1, [candidate]), []).Receipt;
+            store.RecordSkillEvidence(project.Id, new(receipt, kind, null, at ?? now));
+        }
+
+        foreach (var (id, state, verdict, fixes) in new[]
+        {
+            ("accepted-card", TaskStates.Completed, "pass", 2),
+            ("rejected-card", TaskStates.Archive, "block", 0),
+            ("open-card", TaskStates.Backlog, "concerns", 0),
+            ("missing-review", TaskStates.Completed, "", 0),
+        })
+        {
+            var folder = Path.Combine(project.StorageLocation, state, id);
+            Directory.CreateDirectory(folder);
+            await File.WriteAllTextAsync(Path.Combine(folder, "task.json"), JsonSerializer.Serialize(new
+            {
+                id, title = id, state, createdAt = now.UtcDateTime,
+            }));
+            if (verdict.Length > 0)
+            {
+                await File.WriteAllTextAsync(Path.Combine(folder, "code-review-grade-fixture.md"),
+                    $"---\nverdict: {verdict}\nrunAt: {now:O}\n---\n");
+                for (var round = 0; round < fixes; round++)
+                    timeline.Append(folder, TimelineEventKinds.LaneChanged, "system", "Fix round",
+                        details: new() { ["from"] = TaskStates.AutoReview, ["to"] = TaskStates.Ready });
+                timeline.Append(folder, TimelineEventKinds.LaneChanged, "system", "Lane change",
+                    details: new() { ["from"] = TaskStates.HumanReview, ["to"] = state });
+            }
+            Deliver(id, id, id == "missing-review" ? "2.0.0" : "1.0.0");
+        }
+        Deliver("accepted-card", "duplicate-run");
+        Deliver("ignored-card", "failed-run", kind: "failed");
+        Deliver("outside-window", "old-run", at: now.AddDays(-2));
+        factory.Services.GetRequiredService<TaskIndexCache>().ForceRefresh();
+
+        var route = $"/api/workspaces/{project.WorkspaceId}/skills/studio/dotnet/outcomes";
+        var response = await ReadOk(owner.GetAsync(route + "?from=" + Uri.EscapeDataString(now.AddDays(-1).ToString("O"))));
+        Assert.Equal("observed-co-occurrence", response.GetProperty("interpretation").GetString());
+        var versions = response.GetProperty("versions").EnumerateArray().ToArray();
+        Assert.Equal(2, versions.Length);
+        var total = versions[0].GetProperty("total");
+        Assert.Equal(3, total.GetProperty("cardsReached").GetInt32());
+        Assert.Equal(1, total.GetProperty("cardsOpen").GetInt32());
+        Assert.Equal(2, total.GetProperty("terminalCards").GetInt32());
+        Assert.Equal(1, total.GetProperty("acceptedTerminalCards").GetInt32());
+        Assert.Equal(1, total.GetProperty("meanFixRounds").GetDouble());
+        Assert.Equal(2, total.GetProperty("cardsWithFindings").GetInt32());
+        var missing = versions[1].GetProperty("total");
+        Assert.Equal(JsonValueKind.Null, missing.GetProperty("meanFixRounds").ValueKind);
+        Assert.Equal(JsonValueKind.Null, missing.GetProperty("cardsWithFindings").ValueKind);
+        Assert.Equal(HttpStatusCode.BadRequest, (await owner.GetAsync(route + "?from=2026-12-22&to=2026-12-21")).StatusCode);
+    }
+
+    [Fact]
+    public void Skill_outcome_totals_sum_counts_and_weight_fix_rounds_by_terminal_cards()
+    {
+        var first = SkillOutcomes.Measure([new(true, true, 3, true), new(false, false, null, false)]);
+        var second = SkillOutcomes.Measure([new(true, true, 0, false), new(true, false, 1, true)]);
+        var total = SkillOutcomes.Total([first, second]);
+        Assert.Equal(new SkillOutcomeFigures(4, 1, 3, 2, 4.0 / 3, 2), total);
+        var unknown = SkillOutcomes.Measure([new(true, true, null, null)]);
+        Assert.Null(SkillOutcomes.Total([first, unknown]).MeanFixRounds);
+        Assert.Null(SkillOutcomes.Total([first, unknown]).CardsWithFindings);
+        var missing = SkillOutcomes.Measure([new(null, null, null, null)]);
+        Assert.Equal(1, missing.CardsReached);
+        Assert.Null(missing.TerminalCards);
+        Assert.Null(missing.CardsOpen);
+        Assert.Null(missing.AcceptedTerminalCards);
     }
 
     [Fact]

@@ -112,6 +112,14 @@ public sealed partial class GoalService
         return new GoalList(projectName, Folder, items.Count, items, invalid);
     }
 
+    internal bool ValidDecisionGoals(string projectName, IReadOnlyList<string>? keys)
+    {
+        if (keys is null || keys.Count == 0) return true;
+        if (keys.Any(key => !GoalContracts.IsKey(key))) return false;
+        var available = ListForOrdering(projectName)?.Items;
+        return available is not null && keys.All(key => available.Any(goal => goal.Key == key));
+    }
+
     public GoalView? Get(string projectName, string key) =>
         GoalContracts.IsKey(key) ? List(projectName)?.Items.FirstOrDefault(goal => goal.Key == key) : null;
 
@@ -294,6 +302,8 @@ public sealed partial class GoalService
             var from = goal["state"]!.GetValue<string>();
             if (!GoalContracts.IsState(type, to))
                 return Refusal("validation", $"'{to}' is not a {type} state.");
+            if ((to == "paused" || from == "paused") && user?.Role != StudioRoles.Owner)
+                return Refusal("owner-required", "Owner role is required.");
             if (!GoalContracts.CanMove(type, from, to))
             {
                 var next = GoalContracts.NextStates(type, from);
@@ -301,7 +311,16 @@ public sealed partial class GoalService
                     ? $"{key} is {from}; that state is final."
                     : $"{key} is {from}; it can move to {string.Join(" or ", next)}.");
             }
+            if (body.PausedUntil is { } date)
+            {
+                if (to != "paused") return Refusal("validation", "pausedUntil is only allowed when pausing an Outcome.");
+                var today = _clock.GetUtcNow().ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+                if (!GoalContracts.IsDate(date) || string.CompareOrdinal(date, today) <= 0)
+                    return Refusal("validation", "pausedUntil must be a future date yyyy-MM-dd.");
+            }
             goal["state"] = to;
+            if (to == "paused" && body.PausedUntil != null) goal["pausedUntil"] = body.PausedUntil;
+            else goal.Remove("pausedUntil");
             if (type == GoalContracts.Outcome)
             {
                 if (to == "active") goal["health"] ??= "on-track";
@@ -766,7 +785,7 @@ public sealed partial class GoalService
     private static JsonObject Ordered(JsonObject source, string key, string state, string? createdAt)
     {
         string[] order = ["schemaVersion", "key", "type", "title", "state", "owner", "contributors", "humanOwner", "team", "teamLeadRole",
-            "measure", "targetDate", "health", "heldAs", "milestones",
+            "measure", "targetDate", "health", "pausedUntil", "heldAs", "milestones",
             "rank", "hardLimit", "check", "threshold", "consequence", "reviewDate", "continuesOutcome",
             "createdAt", "history"];
         var copy = (JsonObject)source.DeepClone();
@@ -878,6 +897,7 @@ public sealed partial class GoalService
             Measure = Text(goal["measure"]),
             TargetDate = Text(goal["targetDate"]),
             Health = Text(goal["health"]),
+            PausedUntil = Text(goal["pausedUntil"]),
             HeldAs = Text(goal["heldAs"]),
             Check = check == null ? null : new GoalCheck(Text(check["what"]) ?? "", Text(check["frequency"]) ?? ""),
             Threshold = threshold == null ? null
@@ -887,6 +907,10 @@ public sealed partial class GoalService
             Rank = goal["rank"]?.GetValue<int>(),
             HardLimit = goal["hardLimit"]?.GetValue<bool>() ?? false,
             ContinuesOutcome = Text(goal["continuesOutcome"]),
+            Limits = goal["limits"] is JsonObject limits
+                ? new GoalLimits(Strings(limits["ownerOnly"]).OfType<string>().ToArray(),
+                    Strings(limits["forbidden"]).OfType<string>().ToArray())
+                : null,
             Milestones = milestones.OrderBy(milestone => milestone.Due, StringComparer.Ordinal)
                 .ToArray(),
             History = history,

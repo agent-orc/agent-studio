@@ -60,10 +60,13 @@ and reports missing delivery content as an error. When multiple packages
 declare the same valid skill id, each has the error `duplicate-skill-id` and
 none can be selected.
 
+Operator and task-api are installed for listing and versioning and are declared
+by no role.
+
 Developer candidates require both a declaration in the Developer role and
 `developer` in the package's `roles`. Packages enter selection in ordinal
-skill id order. The budget policy below determines receipt order. Angular and .NET apply in
-coding mode. Studio design applies in coding and concept modes for
+skill id order. The budget policy below determines receipt order. Angular and
+.NET apply in coding mode. Studio design applies in coding and concept modes for
 `frontend/**` and `docs/quality/design/**`. Planning and research receive
 none of these skills.
 
@@ -117,11 +120,12 @@ to `#/workspace/team/skills?skill=<id>`, which opens the Skill library on that
 skill.
 
 Before review, the runner compares changed repository paths with the same
-mode and triggers. Fitting missing skills add one turn in the original CLI
-session with an instruction to check the diff. Optional omissions alone
-write a revised receipt and allow delivery without a session extension. The runner
-uses the captured provider session from the durable worker log when the result
-stdout tail no longer contains it. If the session is unavailable, the
+mode and triggers of skills declared by the role. Fitting missing skills add
+one turn in the original CLI session with an instruction to check the diff.
+Optional omissions alone write a revised receipt and allow delivery without a
+session extension. The runner uses the captured provider session from the
+durable worker log when the result stdout tail no longer contains it. If the
+session is unavailable, the
 `skill-extension-session-missing` detail names the raw facts, slot input
 session and captured session as the checked sources. A completed
 extension writes `results/skill-selection-<attempt-hash>-r2.json` with
@@ -196,6 +200,35 @@ and `delivered` (distinct attempts with delivered or extended events across
 the filtered result, independent of pagination). Omitted and failed events
 contribute no deliveries. Estimated skill tokens are descriptive and are
 already included in input tokens; the token ledger requires no extra charge.
+
+## Skill outcomes
+
+`GET /api/workspaces/{workspaceId}/skills/{namespace}/{name}/outcomes` requires
+`workspace.read` and includes only readable projects in the workspace.
+Optional `projectId`, `from` and `to` filter the delivery events; the timestamps
+are inclusive ISO timestamps, and an omitted bound is unbounded. An inverted
+range returns 400 and an unknown workspace returns 404. The response includes
+`interpretation: "observed-co-occurrence"`, `from`, `to` and `versions`.
+Each version (null for an unknown recorded version) has `projects` containing
+`projectId` and `figures`, plus `total` with the same figure fields.
+
+- `cardsReached` counts unique cards with a delivered or extended event in the
+  window, regardless of the number of attempts. Other events contribute nothing.
+- `cardsOpen` and `terminalCards` describe current card state, with completed
+  and archived cards terminal. `acceptedTerminalCards` counts completed cards
+  and cards archived directly from completed; the terminal count is the
+  acceptance denominator. An archive with unknown prior state has unknown acceptance.
+- `meanFixRounds` divides observed returns from Auto Review or Human Review to
+  Ready or Progress by terminal cards, including terminal cards with zero such
+  returns. Review attempts and timeline history must be available.
+- `cardsWithFindings` counts cards with review evidence or a blocking or concerns
+  review verdict, including open cards. A missing review source yields null.
+
+A missing card leaves state-dependent figures unknown. A total sums project
+counts and weights the fix-round mean by terminal cards. Any null project
+figure makes that total figure null, including a mean with no terminal cards.
+The window selects deliveries; outcomes use the current card and its available
+review history. Figures describe observed co-occurrence.
 
 ## Live CLI probe
 

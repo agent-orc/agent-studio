@@ -16,7 +16,8 @@ public sealed class DispatcherShadowService(DispatchStore store, TeamMemberActiv
     DispatchLeaseScheduler? scheduler = null)
 {
     public DispatchShadowRecordV1? RecordPick(TaskInfo candidate, IReadOnlyList<RunningTask> running,
-        IReadOnlyList<InFlightTask> inFlight, string path, IReadOnlyList<string>? pickupCandidates = null, string? planningWave = null)
+        IReadOnlyList<InFlightTask> inFlight, string path, IReadOnlyList<string>? pickupCandidates = null, string? planningWave = null,
+        IReadOnlyList<QuotaOrderHint>? quotaOrderHints = null, IReadOnlyList<QuotaHold>? quotaHolds = null)
     {
         try
         {
@@ -94,7 +95,8 @@ public sealed class DispatcherShadowService(DispatchStore store, TeamMemberActiv
                 conflicts.SelectMany(c => c.PartnerCards.Select(partner => new DispatchCollidedPair(c.Card, partner))).ToArray(), []);
             var facts = new DispatchFacts(candidate.ProjectName, now, ready, flight,
                 Math.Max(0, ParallelSlotPolicy.ClampMax(config.MaxParallelism) - running.Count), ledger,
-                config.DispatchHubFiles ?? TouchForecast.DefaultHubFiles, PickupCandidates: pickupCandidates);
+                config.DispatchHubFiles ?? TouchForecast.DefaultHubFiles, PickupCandidates: pickupCandidates,
+                QuotaOrderHints: quotaOrderHints, QuotaHolds: quotaHolds);
             var present = ready.Select(c => c.Key).Concat(flight.Select(c => c.Key)).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var prior = config.DispatchMode == "live" ? store.ReadLive(candidate.ProjectName) : null;
             var expired = (prior?.ExpiredHolds ?? []).Concat(prior?.Record.Plan.Releases

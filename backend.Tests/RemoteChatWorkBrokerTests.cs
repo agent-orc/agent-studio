@@ -15,6 +15,31 @@ public sealed class RemoteChatWorkBrokerTests
         "develop");
 
     [Fact]
+    public async Task Progress_is_fenced_deduplicated_and_cannot_finish_the_turn()
+    {
+        var broker = new RemoteChatWorkBroker(TokenTestServices.Pricing(), NullLogger<RemoteChatWorkBroker>.Instance);
+        var stream = new OrchestratorChatTurnStream("project:sample", "turn-1", Route.ProjectName);
+        var pending = broker.EnqueueTurnAsync(Route, "hello", "claude-opus-5", null, CancellationToken.None, stream: stream);
+        var work = broker.TryClaim(new(Route.RunnerId, Route.RunnerId, "host")).Work!;
+        var at = DateTime.UnixEpoch;
+        var progress = new RemoteChatWorkProgressRequest(work.WorkId, work.ClaimToken, Route.RunnerId, 1,
+            [new("text.delta", at, "Answer", Text: "Hello")]);
+        Assert.False(broker.Progress(progress with { RunnerId = "wrong-runner" }));
+        Assert.False(broker.Progress(progress with { ClaimToken = "wrong-token" }));
+        Assert.False(broker.Progress(progress with { Events = [new("turn.finished", at, "Finished")] }));
+        Assert.True(broker.Progress(progress));
+        Assert.True(broker.Progress(progress));
+        Assert.Single(stream.Page(0).Events);
+        Assert.Equal("Hello", stream.PartialText);
+        Assert.False(pending.IsCompleted);
+
+        Assert.True(broker.Complete(new(work.WorkId, work.ClaimToken, Route.RunnerId, true,
+            "Hello world", "claude-opus-5", null, null, null)));
+        Assert.False(broker.Progress(progress with { Batch = 2 }));
+        Assert.Equal("Hello world", (await pending).ReplyText);
+    }
+
+    [Fact]
     public async Task Assigned_runner_claims_turn_and_completion_preserves_exact_host_checkout()
     {
         var broker = new RemoteChatWorkBroker(TokenTestServices.Pricing(), NullLogger<RemoteChatWorkBroker>.Instance);

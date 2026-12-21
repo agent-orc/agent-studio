@@ -783,6 +783,8 @@ export interface TaskInfo {
   kind?: TaskKind;
   /** One primary Dossier; other Dossiers remain ordinary reference links. */
   dossier?: TaskDossier | null;
+  /** AGT-5274: the goal this card serves; absent when the card has no goal link. */
+  goal?: TaskGoalLink | null;
   /**
    * Execution mode. Mirrors backend `TaskInfo.Mode` (default `coding`).
    * Older payloads may omit it, so callers treat absent as `coding`.
@@ -1940,6 +1942,12 @@ export interface PromoteAttachmentRef {
 }
 
 /** The one Dossier that owns a card, and the card's slice position in it. */
+/** Direct goal link of a card (AGT-5274): goal key and optional milestone id such as `M2`. */
+export interface TaskGoalLink {
+  key: string;
+  milestone?: string | null;
+}
+
 export interface TaskDossier {
   path: string;
   section?: string | null;

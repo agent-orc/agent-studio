@@ -32,6 +32,32 @@ public sealed class RunSkillSelectorTests : IDisposable
     }
 
     [Fact]
+    public void Undeclared_packages_are_excluded_from_initial_selection_and_delivery_extension()
+    {
+        var paths = new[] { "tools/studio-op/tools-contract.mjs", "docs/system/domains/tasks.md" };
+        var selection = RunSkillSelector.Select("T-1", "coding", Forecast(paths), []);
+
+        foreach (var id in new[] { "studio/operator", "studio/task-api" })
+        {
+            var installed = Assert.Single(RunSkillSelector.InstalledPackages(), package => package.Sidecar?.Id == id);
+            Assert.Null(installed.Error);
+            var sidecar = installed.Sidecar!;
+            var package = new RunSkillPackage(id, installed.Bundle, sidecar.Triggers.Modes,
+                sidecar.Triggers.AnyOf.SelectMany(selector => selector.Paths).ToArray());
+            Assert.True(RunSkillPolicy.Matches(package, "coding", paths));
+            Assert.False(string.IsNullOrWhiteSpace(package.Text));
+            Assert.DoesNotContain(selection.Packages, entry => entry.SkillId == id);
+            Assert.DoesNotContain(selection.Receipt.Candidates, entry => entry.SkillId == id);
+        }
+        Assert.Empty(selection.PromptText);
+        Assert.Empty(RunSkillPolicy.Delivery(selection, paths));
+
+        // The same delivery check still extends a declared skill discovered in the diff.
+        var extension = Assert.Single(RunSkillPolicy.Delivery(selection, [.. paths, "backend/Features/Tasks/Y.cs"]));
+        Assert.Equal(("studio/dotnet", RunSkillSelection.Extension), (extension.SkillId, extension.Reason));
+    }
+
+    [Fact]
     public void Brief_paths_and_forecast_produce_an_audited_prompt_in_platform_rule_order()
     {
         var task = Card();
