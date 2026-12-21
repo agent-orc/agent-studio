@@ -228,6 +228,9 @@ public static class MonolithTransitionAdapter
         bool authority, IReadOnlySet<string> satisfied)
         => DispatchPickupPolicy.Decide(plan, card, now, authority, satisfied);
 
+    /// <summary>AGT-5281: a Ready card of a paused Outcome is held; running cards finish.</summary>
+    public static GoalPickupDecision GoalPickup(GoalPickupFacts facts) => GoalPausePickupPolicy.Decide(facts);
+
     public static ProviderFitTable ProviderFitTableOrFallback(ProviderFitTable? table, out string? error)
         => ProviderFitPolicy.AcceptTable(table, out error);
 
