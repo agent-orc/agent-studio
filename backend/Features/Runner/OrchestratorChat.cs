@@ -464,7 +464,8 @@ public sealed record SendOrchestratorChatRequest(
     string? SelectionSource = null,
     OrchestratorContextEnvelope? ContextEnvelope = null,
     ChatQuestionAnswer? Answer = null,
-    string? CliType = null);
+    string? CliType = null,
+    ChatRecipientChoice? Recipient = null);
 
 /// <summary>
 /// Structured navigation context the frontend ships with every project-chat
@@ -722,11 +723,11 @@ public class OrchestratorChatService
     }
 
     private ChatRecipientSelection ResolveRecipient(string text, ChatRecipientContext? context,
-        IReadOnlyList<OrchestratorChatTurn> priorTurns)
+        IReadOnlyList<OrchestratorChatTurn> priorTurns, ChatRecipientChoice? choice = null)
     {
         var previousAnswer = priorTurns.LastOrDefault(turn =>
             turn.Role == OrchestratorChatRoles.Orchestrator && !string.IsNullOrWhiteSpace(turn.Text));
-        return _recipients?.Resolve(text, context, previousAnswer?.MemberInstanceId) ?? ChatRecipientSelection.Studio;
+        return _recipients?.Resolve(text, context, previousAnswer?.MemberInstanceId, choice) ?? ChatRecipientSelection.Studio;
     }
 
     /// <summary>
@@ -773,7 +774,7 @@ public class OrchestratorChatService
         {
             var priorTurns = await ReadAsync(projectName, watchPath, context, 12, ct).ConfigureAwait(false);
             var recipientContext = _recipients?.ReadContext(projectName, watchPath, context);
-            var recipient = ResolveRecipient(req.Text, recipientContext, priorTurns);
+            var recipient = ResolveRecipient(req.Text, recipientContext, priorTurns, req.Recipient);
             if (recipient.Refusal is { } refusal)
                 throw new OrchestratorContextEnvelopeException("chat-recipient-" + recipient.Response.Reason, refusal);
 

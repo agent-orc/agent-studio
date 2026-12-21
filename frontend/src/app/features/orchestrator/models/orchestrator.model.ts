@@ -222,6 +222,45 @@ export interface OrchestratorChatTurn {
   question?: ChatQuestion | null;
   /** The structured answer this user turn gave to an earlier question (CH-9). */
   answer?: ChatQuestionAnswer | null;
+  /** The team member that answered (AGT-5098); absent on user turns and Studio chat replies. */
+  memberInstanceId?: string | null;
+  /** The member's handle with its leading `@`. */
+  memberHandle?: string | null;
+  memberName?: string | null;
+  memberRole?: string | null;
+  /** Why the member was selected, as a {@link ChatRecipientResponse} reason. */
+  recipientReason?: string | null;
+}
+
+/** A team member in the recipient preview (backend `ChatRecipient`). `handle` keeps its leading `@`. */
+export interface ChatRecipientMember {
+  instanceId: string;
+  handle: string;
+  name: string;
+  role: string;
+}
+
+/**
+ * Answer of `POST /api/runner/{contextKey}/orchestrator-chat/recipient`
+ * (AGT-5098): who would answer the draft and why. `recipient` is null for
+ * the Studio chat. `candidates` are the members covering the context;
+ * `unavailable` are the project's other members with the reason they
+ * cannot answer here.
+ */
+export interface ChatRecipientResponse {
+  recipient: ChatRecipientMember | null;
+  /**
+   * `handle`, `alias`, `conversation`, `coverage`, `multiple`, `studio`,
+   * `chosen`, `retired`, `retired-successor`, `paused`, `inactive` or `out-of-scope`.
+   */
+  reason: string;
+  candidates: ChatRecipientMember[];
+  retired?: ChatRecipientMember | null;
+  successor?: ChatRecipientMember | null;
+  /** The member's current handle when the draft named a former one. */
+  aliasOf?: string | null;
+  /** Reason is `paused`, `retired`, `inactive`, `out-of-scope` or `not-covering`. */
+  unavailable?: { member: ChatRecipientMember; reason: string }[] | null;
 }
 
 /** A question with 2 to 6 option buttons (CH-9, backend `ChatQuestion`). */
