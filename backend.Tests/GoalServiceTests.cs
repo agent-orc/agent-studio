@@ -289,6 +289,29 @@ public sealed class GoalServiceTests : IDisposable
     [Fact]
     public void A_goal_link_write_is_refused_when_another_descriptor_writer_landed_since_its_snapshot()
     {
+        var (goals, _, _) = Services();
+        var key = CreateGuardrail(goals, rank: 1);
+        var (_, catalogue, _, git) = Core();
+        var links = new WorkbenchGoalService(catalogue, goals, git, writer: null, mutations: null,
+            afterSnapshot: () =>
+            {
+                var descriptor = JsonNode.Parse(File.ReadAllText(Descriptor()))!.AsObject();
+                descriptor["tags"] = new JsonArray("security");
+                File.WriteAllText(Descriptor(), descriptor.ToJsonString());
+            });
+
+        var result = links.Set("Project", "linked", new SetWorkbenchGoalsRequest { Goals = [key] });
+
+        Assert.False(result.Success);
+        Assert.Equal("stale-revision", result.ErrorCode);
+        using var persisted = JsonDocument.Parse(File.ReadAllText(Descriptor()));
+        Assert.Equal("security", Assert.Single(persisted.RootElement.GetProperty("tags").EnumerateArray()).GetString());
+        Assert.False(persisted.RootElement.TryGetProperty("goals", out _));
+    }
+
+    [Fact]
+    public void The_descriptor_fingerprint_detects_another_writer()
+    {
         var (_, catalogue) = Catalogue();
         var snapshot = catalogue.ResolveCanonicalForMutation("Project", "linked")!;
         Assert.True(WorkbenchGoalService.DescriptorUnchanged(snapshot));
