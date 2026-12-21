@@ -118,6 +118,15 @@ The checkout owner reports its run, step and elapsed age in the admission
 reason while it holds custody. Requests have a two-minute limit, Git operations
 five minutes, reference admission five minutes, and test commands two hours.
 The window execution limit is three hours and the nightly limit is twelve hours.
+A test command ends at most two minutes after its main process exits, also
+while a descendant still holds its output open (AGT-5237). The command keeps
+the main process's exit code. The runner ends descendants in the command's
+process group and cgroup and logs
+`post-merge test command N: main process exited with 0, a descendant held its output open for 120 s; output collection ended`.
+The command and run limits apply also when a step ignores cancellation. Such a
+step gets two minutes past the run limit. The run then ends as interrupted with
+the reason `exceeded its time limit of 3 hours: a step did not stop after cancellation`
+(12 hours for a nightly run). The checkout stays claimed until that step returns.
 Workspace checkpoints have a separate two-minute budget. They hash regular
 file contents and record the path, mode and kind of special Unix entries
 without reading their contents. An unavailable or timed-out digest is stored
@@ -135,6 +144,14 @@ falls back to the existing lease expiry. A due window waiting for coding capacit
 requests placement and reserves the next local coding admission opportunity when
 placement returns `run`. After six hours, the pending observation includes the
 age and refusal. Coding share and memory admission continue to apply.
+While the reservation holds coding slots, the coding runner reports the claim
+hold `post-merge-reservation` with the reason
+`Due post-merge window has reserved coding capacity.` (AGT-5237). A run
+releases its reservation when it starts executing and when it ends. An
+interrupted, failed or timed-out run always releases it. Each poll of a
+waiting window confirms the reservation. If no poll confirms it for three and
+a half hours (the window run limit plus 30 minutes), the runner releases it
+and logs `post-merge project=<id>: coding reservation released`.
 
 The existing project coverage attention fact includes elapsed age and the latest
 available admission or receipt reason once unmeasured develop history exceeds

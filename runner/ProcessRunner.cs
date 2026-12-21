@@ -13,6 +13,12 @@ public sealed record ProcessResult(
     internal string? RunnerFailureReason { get; init; }
     internal AgentStudio.TaskServer.Contracts.ReviewTestRunEvidenceDto? ReviewTestRun { get; init; }
     internal string? ReviewTestReportPath { get; init; }
+    /// <summary>
+    /// AGT-5237: the main process exited, but a descendant kept the redirected
+    /// output open past the caller's drain bound. The result carries the main
+    /// process's exit code and the output read until then.
+    /// </summary>
+    internal bool OutputDrainExpired { get; init; }
 }
 
 /// <summary>
@@ -48,7 +54,8 @@ public static class ProcessRunner
         CancellationToken ct = default,
         TimeSpan? terminationBudget = null,
         Action<Task>? onTerminationPending = null,
-        Stream? stdoutDestination = null)
+        Stream? stdoutDestination = null,
+        TimeSpan? outputDrainAfterExit = null)
     {
         ct.ThrowIfCancellationRequested();
         var psi = new ProcessStartInfo
@@ -85,15 +92,24 @@ public static class ProcessRunner
         process.OutputDataReceived += (_, e) =>
         {
             if (e.Data is null) return;
-            outBuf.Append(e.Data);
+            lock (outBuf) outBuf.Append(e.Data);
             onStdOut?.Invoke(e.Data);
         };
         process.ErrorDataReceived += (_, e) =>
         {
             if (e.Data is null) return;
-            errBuf.Append(e.Data);
+            lock (errBuf) errBuf.Append(e.Data);
             onStdErr?.Invoke(e.Data);
         };
+        // AGT-5237: the exit of the main process is observed apart from pipe EOF,
+        // which a descendant that inherited the output can hold open indefinitely.
+        var drain = stdoutDestination is null ? outputDrainAfterExit : null;
+        var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (drain is not null)
+        {
+            process.EnableRaisingEvents = true;
+            process.Exited += (_, _) => exited.TrySetResult();
+        }
 
         Task? copyStdout = null;
         try
@@ -124,6 +140,17 @@ public static class ProcessRunner
                 }
             }
 
+            if (drain is { } bound && !await WaitForOutputAsync(process, exited.Task, bound, ct))
+            {
+                // The command is over. End the descendants that still hold its output
+                // where the process group reaches them, and keep what was read.
+                TryKill(process, process.Id, isolateProcessGroup);
+                process.CancelOutputRead();
+                process.CancelErrorRead();
+                lock (outBuf) lock (errBuf)
+                    return new ProcessResult(process.ExitCode, outBuf.ToString(), errBuf.ToString())
+                    { OutputDrainExpired = true };
+            }
             await process.WaitForExitAsync(ct);
             if (copyStdout is not null) await copyStdout;
             return new ProcessResult(process.ExitCode, outBuf.ToString(), errBuf.ToString());
@@ -157,6 +184,28 @@ public static class ProcessRunner
         {
             if (disposeOnReturn) process.Dispose();
         }
+    }
+
+    /// <summary>
+    /// Waits for exit and output EOF, but at most <paramref name="drain"/> after the
+    /// main process has exited. False when that bound expired first.
+    /// </summary>
+    private static async Task<bool> WaitForOutputAsync(Process process, Task exited, TimeSpan drain, CancellationToken ct)
+    {
+        var complete = process.WaitForExitAsync(ct);
+        if (await Task.WhenAny(complete, exited) == complete) { await complete; return true; }
+        using var grace = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var bound = Task.Delay(drain, grace.Token);
+        if (await Task.WhenAny(complete, bound) == complete)
+        {
+            grace.Cancel();
+            await complete;
+            return true;
+        }
+        ct.ThrowIfCancellationRequested();
+        _ = complete.ContinueWith(task => _ = task.Exception, CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        return false;
     }
 
     internal static void IsolateLinuxProcessGroup(ProcessStartInfo start)
