@@ -19,6 +19,7 @@ namespace TaskServer.Tests;
 /// after a deliberate contract change, and update
 /// docs/naming-glossary/contract-baseline.md with it.
 /// </summary>
+[Trait("Category", "Guard")]
 public sealed class NamingContractRouteBaselineTests
 {
     private const string Owner = "TaskServerEndpoints";

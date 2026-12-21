@@ -1,0 +1,16 @@
+[Unit]
+Description=Studio DEV delivery (%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=studio-dev-delivery
+WorkingDirectory=/opt/studio-dev-delivery
+StateDirectory=studio-dev-delivery
+StateDirectoryMode=0700
+UMask=0077
+EnvironmentFile=-/etc/studio-dev-delivery/%i.env
+ExecStart=/opt/studio-dev-delivery/deploy/k8s/scripts/dev-delivery --config /etc/studio-dev-delivery/config.json --journal /var/lib/studio-dev-delivery/journal %i
+TimeoutStartSec=6h
+NoNewPrivileges=true

@@ -129,6 +129,13 @@ class ReleaseImageRecordTests(unittest.TestCase):
                 with self.assertRaises(release_images.RecordError):
                     release_images.validate(record)
 
+    def test_dev_candidate_release_id_is_bound_to_commit(self):
+        record = released_record("v1.2.3-dev.sha" + COMMIT)
+        self.assertEqual(record, release_images.validate(record, released=True))
+        record["release"] = "v1.2.3-dev.sha" + "f" * 40
+        with self.assertRaises(release_images.RecordError):
+            release_images.validate(record, released=True)
+
     def test_environment_writes_the_release_record_of_one_folder(self):
         source = self.scratch / "release-images.json"
         source.write_text(json.dumps(released_record()))

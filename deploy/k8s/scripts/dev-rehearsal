@@ -7,20 +7,19 @@ import json
 import os
 from pathlib import Path
 import re
-import stat
 import subprocess
 import sys
 import time
 import uuid
-from urllib import error, parse, request
+from urllib import parse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deploy_tools  # noqa: E402
 from deploy_tools import ScriptError, release_images  # noqa: E402
 import rehearsal_receipts as proof  # noqa: E402
 
-ORIGIN = "https://studio-dev.kori.internal"
-NAMESPACE = "studio-dev"
+from dev_observations import (DevApi, NAMESPACE, ORIGIN,
+                              check_health, fleet, task_path)  # noqa: E402
 PROJECTS = {
     "DFAST": ("DEV rehearsal fast", {"routine": "Set greeting.txt to 'hello DEV rehearsal' followed by a newline. Run the repository check."}),
     "DLONG": ("DEV rehearsal overlap", {
@@ -33,62 +32,7 @@ PROJECTS = {
         "overlap-publish": "Add a test command `grep -q DEV greeting.txt` to .agent-studio/project.yml. Run the checks and deliver through normal integration.",
         "unknown-publish": "Add a build command `test -s greeting.txt` to .agent-studio/project.yml. Deliver through normal integration."}),
 }
-WORKLOAD_IMAGES = {"api": "api", "frontend": "web", "operations-server": "operations-server",
-                   "operations-agent": "operations-agent", "runner-coding": "runner", "runner-review": "runner"}
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
-
-
-class NoRedirect(request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
-
-
-class ApiFailure(ScriptError):
-    def __init__(self, path, status):
-        super().__init__(f"DEV {path.split('?')[0]} returned HTTP {status}")
-        self.status = status
-
-
-class DevApi:
-    def __init__(self, token_file):
-        with Path(token_file).open() as token:
-            info = os.fstat(token.fileno())
-            proof.require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o077,
-                          "DEV token must be in an owner-only file")
-            self.token = token.read().strip()
-        proof.require(bool(self.token), "DEV token is empty")
-        self.opener = request.build_opener(request.ProxyHandler({}), NoRedirect())
-
-    def send(self, path, body=None):
-        proof.require(path.startswith("/api/") or path == "/healthz", "invalid DEV API route")
-        headers = {"Authorization": "Bearer " + self.token, "X-Client-Id": "local-default"}
-        data = None
-        if body is not None:
-            headers["Content-Type"] = "application/json"
-            data = json.dumps(body).encode()
-        try:
-            with self.opener.open(request.Request(ORIGIN + path, data, headers), timeout=30) as response:
-                return response.status, response.headers, json.load(response)
-        except error.HTTPError as failure:
-            raise ApiFailure(path, failure.code) from None
-        except (OSError, ValueError):
-            raise ScriptError(f"DEV {path.split('?')[0]} unavailable or invalid response") from None
-
-    def get(self, path):
-        return self.send(path)[2]
-
-    def post(self, path, body):
-        return self.send(path, body)[2]
-
-    def find_task(self, project_id, task_id):
-        try:
-            status, _, body = self.send(task_path(project_id, task_id))
-            proof.require(status == 200 and isinstance(body.get("info"), dict), "task detail is not ready")
-            return body["info"]
-        except ApiFailure as failure:
-            if failure.status != 404:
-                raise
-            return None
 
 
 def config(path):
@@ -130,50 +74,6 @@ def export_repositories(output):
         prepare.chmod(0o755)
         (root / ".agent-studio/project.yml").write_text("schemaVersion: 1\nstack: [custom]\ncommands:\n  prepare: .agent-studio/prepare\n  build:\n    - sh check.sh\n  test:\n    - sh check.sh\n", encoding="utf-8")
     print(f"Wrote {len(PROJECTS)} rehearsal work trees to {output}")
-
-
-def check_health(api, sample_id):
-    started = time.monotonic()
-    try:
-        status, headers, _ = api.send("/healthz")
-        version = api.get("/api/system/version")
-        proof.require(version.get("dirty") is False and version.get("legacy") is False,
-                      "DEV API has no released build identity")
-        # The frontend proxy may strip health headers. The version endpoint
-        # reports the immutable manifest captured at process startup.
-        proof.require(headers.get("X-Agent-Studio-Commit", version["commit"]) == version["commit"]
-                      and headers.get("X-Agent-Studio-Tag", version["tag"]) == version["tag"],
-                      "DEV health and version identities disagree")
-        return {"id": sample_id, "at": proof.now(), "status": status,
-                "commit": version["commit"], "releaseId": version["tag"],
-                "milliseconds": round((time.monotonic() - started) * 1000)}
-    except (ScriptError, KeyError, TypeError):
-        return {"id": sample_id, "at": proof.now(), "status": 0, "commit": None, "releaseId": None,
-                "milliseconds": round((time.monotonic() - started) * 1000)}
-
-
-def fleet(configuration):
-    # Read only. The operator supplies a context with namespace-scoped pod read permission.
-    command = ["kubectl", "--context", configuration["kubeContext"], "-n", NAMESPACE, "get", "pods", "-o", "json", "--request-timeout=20s"]
-    result = subprocess.run(command, capture_output=True, text=True, timeout=30, check=True)
-    rows = []
-    for pod in json.loads(result.stdout)["items"]:
-        workload = pod["metadata"].get("labels", {}).get("app.kubernetes.io/name")
-        if workload not in WORKLOAD_IMAGES:
-            continue
-        statuses = {row["name"]: row for row in pod.get("status", {}).get("containerStatuses", [])}
-        name = "runner" if workload.startswith("runner-") else workload
-        container = next(row for row in pod["spec"]["containers"] if row["name"] == name)
-        status = statuses.get(name, {})
-        rows.append({"workload": workload, "imageKey": WORKLOAD_IMAGES[workload], "uid": pod["metadata"]["uid"],
-                     "image": container["image"], "imageId": status.get("imageID", ""),
-                     "ready": status.get("ready", False), "terminating": bool(pod["metadata"].get("deletionTimestamp"))})
-    return rows
-
-
-def task_path(project_id, task_id=None):
-    suffix = "/" + parse.quote(task_id, safe="") if task_id else "/"
-    return "/api/tasks" + suffix + "?" + parse.urlencode({"project": project_id})
 
 
 def seed(api, configuration, run_id):
@@ -357,13 +257,11 @@ def capture_schema(args, journal, configuration):
     result = subprocess.run(command, capture_output=True, text=True, timeout=30, check=True)
     active = int(result.stdout.strip())
     older = release_images.load(args.downgrade_record, released=True)
-    command = ["git", "-C", str(deploy_tools.REPOSITORY), "show", older["commit"] + ":backend/Features/Review/AttemptAuthorityService.cs"]
-    result = subprocess.run(command, capture_output=True, text=True, timeout=30, check=True)
-    match = re.search(r"private const int CurrentSchemaVersion = (\d+);", result.stdout)
-    proof.require(match and 0 < int(match[1]) < active, "selected older release does not have a lower attempt authority schema")
+    supported = deploy_tools.source_schema(deploy_tools.REPOSITORY, older["commit"])
+    proof.require(supported < active, "selected older release does not have a lower attempt authority schema")
     proof.write(args.output, {**candidate, "runId": journal["runId"], "startedAt": started, "finishedAt": proof.now(),
-                              "currentSchema": active, "targetSchema": int(match[1]), "target": proof.identity(older)})
-    print(f"Observed attempt authority schema {active}; target supports {match[1]}")
+                              "currentSchema": active, "targetSchema": supported, "target": proof.identity(older)})
+    print(f"Observed attempt authority schema {active}; target supports {supported}")
 
 
 def stress(args, journal):

@@ -160,6 +160,7 @@
               variant="embedded"
               [events]="conversationEvents()"
               [isRunning]="sending() || loading()"
+              [queuedFollowUp]="queuedFollowUps()"
               [showHeader]="false"
               (openVerboseDebug)="onOpenVerboseDebug()" />
           </div>
@@ -191,7 +192,7 @@
             [automaticIncluded]="automaticContextIncluded()"
             [currentSource]="currentTabSource()"
             [selectedIds]="selectedContextAttachmentIds()"
-            [disabled]="sending() || loading() || executionReadiness()?.ready === false"
+            [disabled]="loading() || executionReadiness()?.ready === false"
             (automaticIncludedChange)="setNextMessageContextIncluded($event)"
             (attachmentAdded)="addContextAttachment($event)" />
 
@@ -204,7 +205,9 @@
                and the footer. No toolbar row (no `toolbarStart` /
                `routingLabel` / `contextLabel`) and no `composerContext`
                breadcrumb - the sheet header and the automatic chip already
-               say where the operator is. -->
+               say where the operator is. While a turn runs the composer
+               stays usable: a message joins the context's server-side
+               follow-up queue (CH-6). -->
           <cac-chat
             class="sheet__composer" [appGraphMentions]="effectiveProject()" #referenceMentions="graphMentions"
             variant="embedded"
@@ -213,6 +216,8 @@
             [stoppable]="sending() && turnStream.running(contextKey()) !== null"
             [stopLabel]="turnStream.running(contextKey())?.stopRequested ? 'Stopping…' : 'Stop'"
             [disabled]="sending() || loading() || executionReadiness()?.ready === false"
+            [allowInputWhilePending]="true"
+            [queuedFollowUps]="queuedFollowUps()"
             [allowAttachments]="false"
             [contextAttachments]="cacContextAttachments()"
             [placeholder]="composerPlaceholder()"
@@ -221,6 +226,11 @@
             (contextAttachmentRemoved)="onContextAttachmentRemoved($event)"
             (submitMessage)="referenceMentions.reset(); onSubmit($event)"
             (stopRequested)="turnStream.stop(contextKey())"
+            (followUpQueued)="referenceMentions.reset(); onFollowUpQueued($event)"
+            (followUpEdited)="followUps.edit(contextKey(), $event)"
+            (followUpRemoved)="followUps.remove(contextKey(), $event.id)"
+            (followUpSendNow)="followUps.sendNow(contextKey(), $event.id)"
+            (followUpRetry)="followUps.retry(contextKey(), $event.id)"
             (modelCommit)="onModelCommit($event)"
             (modelCatalogRequested)="composerModel.requestCatalog()"
             (modelRefreshRequested)="composerModel.requestCatalog(true)">

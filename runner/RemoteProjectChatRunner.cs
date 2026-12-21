@@ -39,6 +39,7 @@ public sealed class RemoteProjectChatRunner
         ChatExecutionContext? executionContext = null;
         ProjectChatWorkspace? workspace = null;
         ModelInvocationCapture? capture = null;
+        var timing = new RemoteChatOutputTiming();
         using var renewStop = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
         var renewTask = RenewUntilStoppedAsync(work, renewStop.Token);
         try
@@ -90,7 +91,7 @@ public sealed class RemoteProjectChatRunner
             // server-resolved CLI family while preserving the same posture.
             capture = ClaimedInvocationCapture.Create(_options, work.UsageGrant, cliType, _log);
             var process = await RunAgentThroughCarAsync(
-                work, cliType, checkout, contextPrompt, timeout.Token, shutdown, capture);
+                work, cliType, checkout, contextPrompt, timeout.Token, shutdown, capture, timing.Observe);
             var parsed = string.Equals(cliType, "claude", StringComparison.OrdinalIgnoreCase)
                 ? ParseClaude(process, work.Model!)
                 : ParseCodex(process, work.Model!);
@@ -98,7 +99,7 @@ public sealed class RemoteProjectChatRunner
             return await CompleteAsync(
                 work, parsed.Success, parsed.ReplyText, parsed.ErrorMessage,
                 parsed.TokenUsage?.Model ?? work.Model, parsed.TokenUsage, executionContext, shutdown,
-                parsed.ProviderThreadId);
+                parsed.ProviderThreadId, timing);
         }
         catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
         {
@@ -111,7 +112,7 @@ public sealed class RemoteProjectChatRunner
             _log($"project-chat-work-failed workId={work.WorkId} error={ex.GetType().Name}: {ex.Message}");
             return await CompleteAsync(
                 work, success: false, replyText: "", error: ex.Message,
-                work.Model, tokenUsage: null, executionContext, CancellationToken.None);
+                work.Model, tokenUsage: null, executionContext, CancellationToken.None, timing: timing);
         }
         finally
         {
@@ -136,11 +137,11 @@ public sealed class RemoteProjectChatRunner
         ProjectChatCheckout checkout,
         string contextPrompt,
         CancellationToken timeoutToken,
-        CancellationToken shutdown, ModelInvocationCapture? capture)
+        CancellationToken shutdown, ModelInvocationCapture? capture, Action<string> observeOutput)
         => ReadOnlyCarTurn.RunAsync(
             _options, work.WorkId, cliType, contextPrompt, checkout.RepoPath, work.Model,
             work.ThinkingLevel, "agent-chat-car", "project-chat", processId => _processId = processId,
-            _log, timeoutToken, shutdown, capture: capture);
+            _log, timeoutToken, shutdown, capture: capture, observeOutput: observeOutput);
 
     private async Task<int> CompleteAsync(
         RemoteChatWorkItem work,
@@ -151,7 +152,7 @@ public sealed class RemoteProjectChatRunner
         OrchestratorTokenUsage? tokenUsage,
         ChatExecutionContext? executionContext,
         CancellationToken ct,
-        string? providerThreadId = null)
+        string? providerThreadId = null, RemoteChatOutputTiming? timing = null)
     {
         var accepted = await _client.CompleteProjectChatWorkAsync(
             new RemoteChatWorkCompletionRequest(
@@ -168,7 +169,7 @@ public sealed class RemoteProjectChatRunner
                 work.ConfiguredCliType,
                 work.ConfiguredModel,
                 work.QuotaFallbackReason,
-                providerThreadId),
+                providerThreadId, timing?.FirstEventAt, timing?.FirstTextAt),
             ct);
         if (!accepted)
         {
@@ -386,6 +387,52 @@ public sealed class RemoteProjectChatRunner
             : 0;
 
     private static int SafeInt(long value) => (int)Math.Clamp(value, 0, int.MaxValue);
+}
+
+internal sealed class RemoteChatOutputTiming
+{
+    private readonly object _gate = new();
+    public DateTime? FirstEventAt { get; private set; }
+    public DateTime? FirstTextAt { get; private set; }
+
+    internal void Observe(string line)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(line);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("type", out var type)
+                || type.ValueKind != JsonValueKind.String) return;
+            lock (_gate)
+            {
+                var at = DateTime.UtcNow;
+                FirstEventAt ??= at;
+                if (FirstTextAt is null && HasAnswer(root, type.GetString()))
+                    FirstTextAt = at;
+            }
+        }
+        catch (JsonException) { }
+    }
+
+    private static bool HasAnswer(JsonElement root, string? type)
+    {
+        if (type == "item.completed" && root.TryGetProperty("item", out var item)
+            && item.ValueKind == JsonValueKind.Object && item.TryGetProperty("type", out var kind)
+            && kind.ValueKind == JsonValueKind.String && kind.GetString() == "agent_message")
+            return HasText(item, "text");
+        if (type == "result")
+            return !(root.TryGetProperty("is_error", out var error) && error.ValueKind == JsonValueKind.True)
+                && HasText(root, "result");
+        if (type == "assistant" && root.TryGetProperty("message", out var message)
+            && message.ValueKind == JsonValueKind.Object && message.TryGetProperty("content", out var content)
+            && content.ValueKind == JsonValueKind.Array)
+            return content.EnumerateArray().Any(block => block.ValueKind == JsonValueKind.Object && HasText(block, "text"));
+        return false;
+    }
+
+    private static bool HasText(JsonElement element, string property)
+        => element.TryGetProperty(property, out var text) && text.ValueKind == JsonValueKind.String
+            && !string.IsNullOrWhiteSpace(text.GetString());
 }
 
 internal sealed class ProjectChatWorkspace

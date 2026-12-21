@@ -27,6 +27,7 @@ namespace AgentStudio.Tests;
 /// rewrite <c>Fixtures/v1-review-plane-routes/routes.json</c> after a
 /// deliberate contract change.
 /// </summary>
+[Trait("Category", "Guard")]
 public sealed class V1ReviewPlaneRouteSnapshotTests : IDisposable
 {
     private const string CapabilitiesPattern = "/api/v1/runners/{runnerId}/capabilities";

@@ -24,6 +24,12 @@ the DEV deploy identity. A rollback reverts that commit. Flux applies the Studio
 the recorded commit with the recorded digests, as the namespace-scoped
 ServiceAccount `studio-<env>-applier`.
 
+The [continuous DEV delivery controller](../../../../docs/operations/agt-dev/continuous-delivery.md)
+uses this same switch path with an expected environment head. The bootstrap
+Kustomization applies the environment commit. The product Kustomization
+`studio-dev` applies the pinned product SHA and digest set. Both current
+Ready revisions are recorded before convergence passes.
+
 ## Infrastructure proposals
 
 Platform may propose changes under `clusters/<env>/infrastructure/` through

@@ -37,6 +37,9 @@ public sealed class OrchestratorChatUsageLedgerTests : IDisposable
         });
 
         Assert.Equal("remote reply", reply.Text);
+        Assert.NotNull(reply.FirstEventAt);
+        Assert.NotNull(reply.FirstTextAt);
+        Assert.True(reply.FirstEventAt <= reply.FirstTextAt);
         // A fresh store reads the day files from disk, so this sees only rows
         // that were fully written before SendAsync completed.
         var rows = new AgentMessageBusStore().Query(
@@ -51,6 +54,8 @@ public sealed class OrchestratorChatUsageLedgerTests : IDisposable
         Assert.Equal("medium", row.Tokens.ThinkingLevel);
         Assert.Equal(2_000, row.Tokens.Input);
         Assert.Equal(1_000, row.Tokens.CacheRead);
+        Assert.Equal(reply.FirstEventAt, row.Tokens.FirstEventAt);
+        Assert.Equal(reply.FirstTextAt, row.Tokens.FirstTextAt);
         Assert.Empty(harness.Logger.Warnings);
     }
 
@@ -71,6 +76,9 @@ public sealed class OrchestratorChatUsageLedgerTests : IDisposable
         });
 
         Assert.Equal("remote reply", reply.Text);
+        Assert.NotNull(reply.FirstEventAt);
+        Assert.NotNull(reply.FirstTextAt);
+        Assert.True(reply.FirstEventAt <= reply.FirstTextAt);
         var persisted = Assert.Single(ChatUsageFallbackReceipts.Read(_root, ProjectName).Entries);
         Assert.Equal(RunnerId, persisted.TokenUsage?.Host);
         Assert.Equal(ModelIds.Gpt56Sol, persisted.TokenUsage?.Model);
@@ -109,6 +117,8 @@ public sealed class OrchestratorChatUsageLedgerTests : IDisposable
         }, success: false);
 
         Assert.NotNull(reply.ErrorMessage);
+        Assert.NotNull(reply.FirstEventAt);
+        Assert.Null(reply.FirstTextAt);
         var rows = new AgentMessageBusStore().Query(
             _root, ProjectName, new AgentMessageQuery(Kind: "token-usage"));
         var row = Assert.Single(rows);
@@ -129,6 +139,9 @@ public sealed class OrchestratorChatUsageLedgerTests : IDisposable
         });
 
         Assert.Equal("remote reply", reply.Text);
+        Assert.NotNull(reply.FirstEventAt);
+        Assert.NotNull(reply.FirstTextAt);
+        Assert.True(reply.FirstEventAt <= reply.FirstTextAt);
         var receipt = Assert.Single(ChatUsageFallbackReceipts.Read(_root, ProjectName).Entries);
         Assert.Equal(RunnerId, receipt.TokenUsage?.Host);
         Assert.Equal(120, receipt.TokenUsage?.InputTokens);
@@ -231,13 +244,15 @@ public sealed class OrchestratorChatUsageLedgerTests : IDisposable
 
             Assert.True(Broker.Complete(new RemoteChatWorkCompletionRequest(
                 claim.Work!.WorkId, claim.Work.ClaimToken, RunnerId,
-                success, "remote reply", claim.Work.Model, usage,
+                success, success ? "remote reply" : "", claim.Work.Model, usage,
                 success ? null : "Remote model call failed.",
                 new ChatExecutionContext(
                     "remote", "host-02", "/runner/repo", "main", "abc", "ready",
                     // clock-independent: context timestamp is provenance data, never compared with now.
                     new DateTime(2026, 9, 28, 12, 0, 0, DateTimeKind.Utc)),
-                CliType: claim.Work.CliType)));
+                CliType: claim.Work.CliType,
+                FirstEventAt: claim.Work.CreatedAt.AddMilliseconds(1),
+                FirstTextAt: success ? claim.Work.CreatedAt.AddMilliseconds(2) : null)));
             return await send;
         }
     }

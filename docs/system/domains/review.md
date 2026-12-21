@@ -77,6 +77,14 @@ selected name or linked test sources outside the indexed directory, keep the
 selector. The fixed guard and review-base commands retain their coverage.
 Machine-bound tests follow the declared suite's filter.
 
+The required backend classes include the public-demo execution route inventory,
+naming route baseline, versioned review-plane route snapshot and networked edge
+route contract (AGT-5188). These classes and the Task Server naming and
+public-demo inventories also run in guard-only verification, alongside the
+existing host registration, route classification,
+Git read census and route permission guards. An added execution endpoint is
+therefore checked even when the affected-class selection misses its inventory.
+
 A successful VSTest command that explicitly reports no match records
 `EmptyTestSelection` as not applicable. The verdict includes the full filter
 even when VSTest abbreviates it in the console. A silent exit still needs a

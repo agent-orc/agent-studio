@@ -66,8 +66,7 @@ def installation_identity(inventory, matrix):
     if dev.get("namespace") != "studio-dev":
         problems.append(f"DEV runs in namespace {dev.get('namespace')!r}, not studio-dev")
     release = dev.get("release") or {}
-    if not (release_images.RELEASE.fullmatch(str(release.get("release")))
-            and release_images.COMMIT.fullmatch(str(release.get("commit")))):
+    if not release_images.valid_release_identity(release.get("release"), release.get("commit")):
         problems.append(f"Flux has not applied a released record to DEV ({release})")
     return problems
 

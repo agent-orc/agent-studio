@@ -284,6 +284,39 @@ export interface OrchestratorChatTurnAccepted {
 }
 
 /**
+ * One message queued while a turn of its context runs (CH-6). `request` is
+ * the send body as the composer posted it.
+ */
+export interface OrchestratorChatFollowUp {
+  id: string;
+  queuedAt: string;
+  request: { text: string };
+}
+
+/** Answer of `GET /api/runner/{contextKey}/orchestrator-chat/follow-ups`. */
+export interface OrchestratorChatFollowUpList {
+  contextKey: string;
+  items: OrchestratorChatFollowUp[];
+  /** The context's running turn, so a reloaded browser can follow it. */
+  runningTurnId?: string | null;
+}
+
+/** Answer of `POST .../follow-ups`; `startedTurnId` is set when no turn ran and the queue went out at once. */
+export interface OrchestratorChatFollowUpQueued {
+  contextKey: string;
+  item: OrchestratorChatFollowUp;
+  startedTurnId: string | null;
+}
+
+/** `202` answer of `POST .../follow-ups/{id}/send-now`. */
+export interface OrchestratorChatSendNowAccepted {
+  contextKey: string;
+  turnId: string;
+  status: OrchestratorChatTurnStatus;
+  stoppedTurnId: string | null;
+}
+
+/**
  * One streamed chat turn event (CH-1, `OrchestratorChatTurnEvent`). It reaches
  * the browser as the hub's `orchestratorChatTurnEvent` and through the replay
  * route; `seq` starts at 1 and grows by one per event of the turn.

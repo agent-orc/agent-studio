@@ -39,13 +39,19 @@ IMAGES = {
 UNRELEASED = "unreleased"
 UNRELEASED_DIGEST = "sha256:" + "0" * 64
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
-RELEASE = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
+RELEASE = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-dev\.sha[0-9a-f]{40})?")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 ENVIRONMENTS = ("dev", "prod")
 
 
 class RecordError(Exception):
     pass
+
+
+def valid_release_identity(release, commit):
+    return (isinstance(release, str) and RELEASE.fullmatch(release) is not None
+            and isinstance(commit, str) and COMMIT.fullmatch(commit) is not None
+            and ("-dev.sha" not in release or release.split("-dev.sha", 1)[1] == commit))
 
 
 def validate(record, released=False):
@@ -61,9 +67,11 @@ def validate(record, released=False):
         if commit is not None:
             raise RecordError("the unreleased record has no commit")
     elif not (isinstance(release, str) and RELEASE.fullmatch(release)):
-        raise RecordError("release must be v<major>.<minor>.<patch> or 'unreleased'")
+        raise RecordError("release must be a version, an exact-SHA DEV candidate, or 'unreleased'")
     elif not (isinstance(commit, str) and COMMIT.fullmatch(commit)):
         raise RecordError("commit must be the full lowercase SHA of the release")
+    elif not valid_release_identity(release, commit):
+        raise RecordError("DEV candidate release id must end in its exact commit SHA")
     if not isinstance(images, dict) or set(images) != set(IMAGES):
         raise RecordError(f"images must name exactly {', '.join(sorted(IMAGES))}")
     for key, (repository, _) in IMAGES.items():
@@ -95,7 +103,15 @@ def write_atomically(path, text):
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
             stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
         os.replace(temporary, path)
+        if hasattr(os, "O_DIRECTORY"):
+            parent = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(parent)
+            finally:
+                os.close(parent)
     finally:
         Path(temporary).unlink(missing_ok=True)
 
@@ -134,7 +150,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     record_command = commands.add_parser("record", help="resolve and write the digests of a release")
-    record_command.add_argument("--release", required=True, help="release id, v<major>.<minor>.<patch>")
+    record_command.add_argument("--release", required=True, help="release id or exact-SHA DEV candidate id")
     record_command.add_argument("--commit", required=True, help="full commit SHA of the release")
     record_command.add_argument("--output", required=True)
     check_command = commands.add_parser("check", help="validate a release-images.json")
@@ -147,8 +163,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.command == "record":
-            if not RELEASE.fullmatch(args.release) or not COMMIT.fullmatch(args.commit):
-                raise RecordError("record needs a release id v<major>.<minor>.<patch> and a full lowercase commit SHA")
+            if not valid_release_identity(args.release, args.commit):
+                raise RecordError("record needs a valid release id and its full lowercase commit SHA")
             write_atomically(args.output, json.dumps(record(args.release, args.commit), indent=2) + "\n")
             print(f"Recorded the {len(IMAGES)} release image digests of {args.release} in {args.output}.")
         elif args.command == "check":

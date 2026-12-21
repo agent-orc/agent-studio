@@ -324,6 +324,55 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
     }
 
     [Fact]
+    public void Fast_review_of_new_execution_route_requires_route_inventory_tests()
+    {
+        var root = RepositoryRoot.Find();
+        Write(".agent-studio/project.yml", File.ReadAllText(Path.Combine(root,
+            "testdata/project-test-selection.project.yml")));
+        foreach (var path in new[] { ".agent-studio/review-base.json", ".nvmrc", "global.json",
+                     "backend/packages.lock.json", "frontend/package-lock.json" })
+            Write(path, File.ReadAllText(Path.Combine(root, path)));
+        Git("add", ".");
+        Git("commit", "-qm", "production review inventory");
+
+        const string changed = "backend/FreshExecutionEndpoints.cs";
+        Git("switch", "-qc", "agent-studio/results/task");
+        Write(changed, """
+            public static class FreshExecutionEndpoints
+            {
+                public static void Register(WebApplication app)
+                    => app.MapPost("/fresh-execution", () => Results.Ok())
+                        .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Start);
+            }
+            """);
+        Git("add", ".");
+        Git("commit", "-qm", "add execution route without changing inventory");
+        var sha = Git("rev-parse", "HEAD").Trim();
+        Git("switch", "-q", "develop");
+
+        var plan = Build(Settings(TestingStrategies.Fast), sha, changed);
+        var inventory = Assert.Single(plan.Commands, command => command.RequiredTests is not null
+            && command.Arguments.Any(argument => argument.Contains(BackendTest.Split(" --filter")[0],
+                StringComparison.Ordinal)));
+        Assert.True(inventory.Required);
+        Assert.True(inventory.CompareToBaseline);
+        foreach (var type in new[]
+        {
+            typeof(PublicDemoExecutionProfileTests),
+            typeof(NamingContractRouteBaselineTests),
+            typeof(V1ReviewPlaneRouteSnapshotTests),
+            typeof(NetworkedCutoverContractTests),
+        })
+        {
+            Assert.Contains(type.FullName!, inventory.RequiredTests!.Classes);
+            Assert.Contains($"FullyQualifiedName~{type.FullName}.", inventory.RequiredTests.Filter);
+        }
+        Assert.Contains(plan.Commands, command => command.Arguments.Any(argument =>
+            argument.Contains("task-server.Tests/TaskServer.Tests.csproj", StringComparison.Ordinal)
+            && argument.Contains("Category=Guard", StringComparison.Ordinal)));
+    }
+
+    [Fact]
     public void Fast_review_with_activation_candidate_keeps_fixed_checks_and_the_changed_engine_test()
     {
         var root = RepositoryRoot.Find();

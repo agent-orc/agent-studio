@@ -60,7 +60,9 @@ public sealed record OrchestratorChatTurnEventPage(
     string Status,
     long LastSeq,
     int DroppedEvents,
-    IReadOnlyList<OrchestratorChatTurnEvent> Events);
+    IReadOnlyList<OrchestratorChatTurnEvent> Events,
+    DateTime? FirstEventAt = null,
+    DateTime? FirstTextAt = null);
 
 /// <summary>
 /// The live state of one streamed chat turn: its cancellation, its bounded
@@ -102,6 +104,17 @@ public sealed class OrchestratorChatTurnStream
     public string ProjectName { get; }
     public string Status { get; private set; } = OrchestratorChatTurnStatus.Running;
     public DateTime? FinishedAt { get; private set; }
+    public DateTime? FirstEventAt { get; private set; }
+    public DateTime? FirstTextAt { get; private set; }
+
+    internal void RecordOutputTimes(DateTime? firstEventAt, DateTime? firstTextAt)
+    {
+        lock (_gate)
+        {
+            FirstEventAt ??= firstEventAt;
+            FirstTextAt ??= firstTextAt;
+        }
+    }
 
     internal static OrchestratorChatTurnStream? Current => Ambient.Value;
     internal CancellationToken Token => _cancellation.Token;
@@ -288,7 +301,7 @@ public sealed class OrchestratorChatTurnStream
         lock (_gate)
         {
             return new OrchestratorChatTurnEventPage(ContextKey, TurnId, Status, _seq, _dropped,
-                _events.Where(item => item.Seq > after).ToArray());
+                _events.Where(item => item.Seq > after).ToArray(), FirstEventAt, FirstTextAt);
         }
     }
 
@@ -297,13 +310,18 @@ public sealed class OrchestratorChatTurnStream
         lock (_gate)
         {
             if (Status != OrchestratorChatTurnStatus.Running) return;
+            var at = DateTime.UtcNow;
+            FirstEventAt ??= at;
+            if (type is OrchestratorChatTurnEventTypes.TextDelta or OrchestratorChatTurnEventTypes.TextCompleted
+                && !string.IsNullOrWhiteSpace(text))
+                FirstTextAt ??= at;
             var keep = _events.Count < MaxEvents;
             if (!keep)
             {
                 _dropped++;
                 if (!_hasDeltas) return;
             }
-            var item = new OrchestratorChatTurnEvent(type, ContextKey, TurnId, ++_seq, DateTime.UtcNow, label)
+            var item = new OrchestratorChatTurnEvent(type, ContextKey, TurnId, ++_seq, at, label)
             {
                 StepId = stepId,
                 Kind = kind,
@@ -399,6 +417,9 @@ public sealed class OrchestratorChatTurnService : IDisposable
     /// <summary>Queued follow-up messages of a context, oldest first.</summary>
     public IReadOnlyList<OrchestratorChatFollowUp> FollowUps(string watchPath, OrchestratorContextKey context)
         => RequireFollowUps().List(watchPath, context);
+
+    /// <summary>Id of the context's running turn, or null when none runs.</summary>
+    public string? RunningTurnId(OrchestratorContextKey context) => RunningTurn(context.Value)?.TurnId;
 
     /// <summary>
     /// Queue a message for the context. The send is validated like a turn
