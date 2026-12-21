@@ -2,7 +2,7 @@ using System.Runtime.CompilerServices;
 
 using Xunit;
 
-namespace AgentStudio.Tests;
+namespace AgentStudio.Tests.Architecture;
 
 /// <summary>
 /// Pins npm-shim repair ownership after the CAR migration. CAR owns repair for
