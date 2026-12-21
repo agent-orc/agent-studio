@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "revision": "2026-12-21.1",
+  "rules": [
+    {
+      "id": "frontend",
+      "match": {
+        "modulePrefixes": ["frontend"],
+        "scopeGlobs": ["frontend/**"],
+        "titleWords": ["frontend", "ui", "ux"]
+      },
+      "fit": "claude"
+    },
+    {
+      "id": "design-dossier",
+      "match": {
+        "scopeGlobs": ["docs/**/index.html", "docs/quality/design/**", ".agents/skills/design-*/**"],
+        "taskTypes": ["concept"],
+        "titleWords": ["design", "dossier"]
+      },
+      "fit": "claude"
+    },
+    {
+      "id": "chat",
+      "match": {
+        "modulePrefixes": ["backend/Features/ProjectChat"],
+        "scopeGlobs": ["**/chat/**", "**/ProjectChat/**", "**/ChatActions/**"],
+        "titleWords": ["chat"]
+      },
+      "fit": "claude"
+    },
+    {
+      "id": "backend-infrastructure",
+      "match": {
+        "modulePrefixes": ["backend", "backend.Tests", "backend.Isolated.Tests", "runner", "runner.Tests", "task-server", "task-server.Tests", "contracts", "orchestration-decisions", "deploy", "scripts"],
+        "scopeGlobs": ["backend/**", "backend.Tests/**", "backend.Isolated.Tests/**", "runner/**", "runner.Tests/**", "task-server/**", "task-server.Tests/**", "contracts/**", "orchestration-decisions/**", "deploy/**", "scripts/**"],
+        "titleWords": ["backend", "runner", "infrastructure"]
+      },
+      "fit": "codex"
+    },
+    {
+      "id": "build",
+      "match": {
+        "modulePrefixes": ["Directory.Build.props", "Directory.Build.targets", "global.json", "agent-taskboard.sln", "docker-compose.yml"],
+        "scopeGlobs": ["**/*.csproj", "**/*.sln", "**/*.slnx", "**/*.props", "**/*.targets", "**/Dockerfile", "**/Makefile", "global.json", "docker-compose*.yml", ".github/workflows/**"],
+        "titleWords": ["build", "deployment"]
+      },
+      "fit": "codex"
+    }
+  ]
+}

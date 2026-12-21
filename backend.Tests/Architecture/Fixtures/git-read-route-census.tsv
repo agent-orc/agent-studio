@@ -331,6 +331,7 @@
 /api/projects/{project}/dispatch/team-members	free	-	-	-
 /api/projects/{project}/dispatch/recuts	free	-	-	-
 /api/projects/{project}/dispatch/review	free	-	-	-
+/api/projects/{project}/distribution/fit	free	-	-	-
 /api/projects/{projectName}/environments	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/environments/health	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/environments/{environmentId}/databases/	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
@@ -539,6 +540,7 @@
 /api/tasks/{jobId}/details/history	free	-	-	-
 /api/tasks/{jobId}/details/overview	free	-	-	-
 /api/tasks/{jobId}/details/review	free	-	-	-
+/api/tasks/{jobId}/details/skills	free	-	-	-
 /api/tasks/{jobId}/details/usage	free	-	-	-
 /api/tasks/{jobId}/failure/continue	free	-	-	-
 /api/tasks/{jobId}/files/{**path}	free	-	-	-
@@ -616,6 +618,7 @@
 /api/v1/runs/{runId}/result-handoff	free	-	-	-
 /api/v1/{**path}	free	-	-	-
 /api/versions/history/{kind}/{**id}	free	-	-	-
+/api/versions/runs/{**run}	free	-	-	-
 /api/versions/{kind}/{**rest}	free	-	-	-
 /api/watch-paths	free	-	-	-
 /api/watcher/cases	free	-	-	-

@@ -3623,7 +3623,8 @@ public partial class ProjectRunner
                         SelectionId: admissionPlan.SelectionEventId));
                     StartCodingRunVersions(info, jobId, plan.PromptTemplate, cli.CliType, runModel, runThinkingLevel,
                         preparedPromptEnrichment?.Skills?.Receipt.AttemptId ?? consumedIntent?.IntentId ?? activeRunForSpawn?.SelectionEventId,
-                        preparedPromptEnrichment?.Skills);
+                        preparedPromptEnrichment?.Skills, activeRunForSpawn?.WorkerHeadShaBefore,
+                        preparedPromptEnrichment?.SkillPlatformRules);
                     startResult = await cli.StartAsync(
                         jobId, GetJobKey(jobId), prompt, runWorkingDir,
                         effSessionToResume, effResumeFlag, runModel, runThinkingLevel,

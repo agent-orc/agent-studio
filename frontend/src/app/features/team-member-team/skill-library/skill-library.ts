@@ -1,15 +1,17 @@
 import { HttpClient } from '@angular/common/http';
 import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, effect, ElementRef, inject, input, output, signal, viewChild } from '@angular/core';
+import { StudioTabStateService } from '../../../core/navigation/studio-tab-state.service';
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { laneName } from '../../../models/lane-presentation';
 import { editorMemberMessage } from '../team-editor.model';
-import { skillDetailPath, skillKindLabel, skillLibraryPath, type SkillLibraryDetail, type SkillLibraryEntry } from './skill-library.model';
+import { skillDetailPath, skillKindLabel, skillLibraryPath, skillUsageCardHref, type SkillLibraryDetail, type SkillLibraryEntry } from './skill-library.model';
 
 /**
  * AGT-5076: the Skill library. Lists every skill package the installation delivers and,
- * for the selected skill, the cards whose runs recorded it, newest first.
+ * for the selected skill, the cards whose runs recorded it, newest first. A card's skill
+ * link opens the library on that skill (AGT-5262), and each card row links back to its card.
  */
 @Component({
   selector: 'app-skill-library',
@@ -20,6 +22,7 @@ import { skillDetailPath, skillKindLabel, skillLibraryPath, type SkillLibraryDet
 })
 export class SkillLibraryComponent {
   private readonly http = inject(HttpClient);
+  private readonly tabs = inject(StudioTabStateService);
   readonly workspaceId = input.required<string>();
   readonly workspaceName = input.required<string>();
   readonly back = output<void>();
@@ -38,6 +41,14 @@ export class SkillLibraryComponent {
   protected readonly errorCount = computed(() => this.skills()?.filter(entry => entry.error).length ?? 0);
   protected readonly kindLabel = skillKindLabel;
   protected readonly laneName = laneName;
+  protected readonly cardHref = skillUsageCardHref;
+  /** The skill a card's link asks for (`?skill=`), such as `studio/angular`. */
+  private readonly requestedSkill = computed(() => {
+    const tab = this.tabs.activeTab();
+    return tab?.kind === 'team' && tab.teamMemberId === 'skills' ? tab.skillId ?? null : null;
+  });
+  /** The requested skill applies once per value, so it never overrides a later choice in the list. */
+  private appliedSkill: string | null = null;
 
   constructor() {
     effect(onCleanup => {
@@ -48,7 +59,14 @@ export class SkillLibraryComponent {
       const request = this.http.get<SkillLibraryEntry[]>(skillLibraryPath(workspaceId)).subscribe({
         next: skills => {
           this.skills.set(skills);
-          if (!skills.some(entry => entry.package === this.selectedPackage())) this.selectedPackage.set(skills[0]?.package ?? '');
+          const requested = this.requestedSkill();
+          const match = requested && requested !== this.appliedSkill ? skills.find(entry => entry.id === requested) : undefined;
+          if (match) {
+            this.appliedSkill = requested;
+            this.selectedPackage.set(match.package);
+          } else if (!skills.some(entry => entry.package === this.selectedPackage())) {
+            this.selectedPackage.set(skills[0]?.package ?? '');
+          }
           this.loadingList.set(false);
         },
         error: failure => {
@@ -57,6 +75,14 @@ export class SkillLibraryComponent {
         },
       });
       onCleanup(() => request.unsubscribe());
+    });
+    // A later skill link reuses the open library tab, so a new request selects without a list reload.
+    effect(() => {
+      const requested = this.requestedSkill();
+      const match = requested && requested !== this.appliedSkill ? this.skills()?.find(entry => entry.id === requested) : undefined;
+      if (!match) return;
+      this.appliedSkill = requested;
+      this.selectedPackage.set(match.package);
     });
     effect(onCleanup => {
       const skill = this.selected();

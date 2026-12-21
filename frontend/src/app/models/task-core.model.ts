@@ -151,6 +151,20 @@ export interface TaskHistoryData {
   titleHistory: TaskTitleHistoryEntry[];
   log: TaskLogEntry[];
 }
+/** One candidate of a Developer skill receipt (docs/system/contracts/role-skills.md). */
+export interface TaskSkillCandidate {
+  skillId: string; version: string | null; contentDigest: string | null;
+  tokenCount: number | null; reason: string;
+}
+/** One `results/skill-selection-*-r*.json` receipt; `attempt` numbers the card's attempts from 1 (AGT-5262). */
+export interface TaskSkillReceipt {
+  attempt: number; file: string; writtenUtc: string;
+  receipt: {
+    attemptId: string; mode: string; roleId: string; revision: number;
+    candidates: TaskSkillCandidate[];
+  };
+}
+export interface TaskSkillsData { receipts: TaskSkillReceipt[]; unreadable: string[] }
 export interface TaskGitData {
   mergeSignal: TaskInfo['mergeSignal']; integration: TaskInfo['integration'];
   publishSignal: TaskInfo['publishSignal']; testEvidence: TaskInfo['testEvidence'];

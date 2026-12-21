@@ -1973,7 +1973,8 @@ public sealed partial class RemoteTaskRunner
         {
             var launchLease = await _client.RenewLeaseAsync(new RunLeaseHeartbeatRequest(
                 taskKey, lease.LeaseId, lease.FencingToken, lease.RunnerId, _options.TtlSeconds,
-                lease.AttemptId, lease.AuthorityEpoch, $"worker-launch:{slot.AttemptId}"), stopRun.Token);
+                lease.AttemptId, lease.AuthorityEpoch, $"worker-launch:{slot.AttemptId}",
+                CodingBaseCommit: slot.BaseSha), stopRun.Token);
             if (!launchLease.Granted || launchLease.StopRequest is not null)
                 throw new PrelaunchAuthorityException($"worker launch authority refused: {launchLease.Outcome} {launchLease.Message}");
         }

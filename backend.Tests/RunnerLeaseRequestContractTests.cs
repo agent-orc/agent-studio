@@ -68,12 +68,13 @@ public sealed class RunnerLeaseRequestContractTests
             IdempotencyKey: "renew-1",
             Inventory: Inventory(),
             StartedPromptSha256: new string('a', 64),
-            Finalizing: true);
+            Finalizing: true,
+            CodingBaseCommit: new string('b', 40));
 
         var sent = AssertReadsAllFields(request, typeof(RunLeaseHeartbeatRequest));
         AssertPropertyNames(sent, """
             taskKey leaseId fencingToken runnerId requestedTtlSeconds attemptId authorityEpoch idempotencyKey
-            inventory startedPromptSha256 finalizing
+            inventory startedPromptSha256 finalizing codingBaseCommit
             """);
     }
 

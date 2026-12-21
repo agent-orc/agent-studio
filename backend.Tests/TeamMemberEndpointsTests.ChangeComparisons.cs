@@ -137,6 +137,37 @@ public sealed partial class TeamMemberEndpointsTests
     }
 
     [Fact]
+    public async Task Coding_launch_references_are_returned_and_listed_without_replay()
+    {
+        using var factory = BuildFactory(configureServices: WithoutOrganisationWorker);
+        var project = RegisterAlpha(factory);
+        var store = factory.Services.GetRequiredService<StudioDecisionStore>();
+        var capture = factory.Services.GetRequiredService<StudioVersionCapture>();
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var selection = AgentStudio.Runner.RunSkillSelector.Select("T-1", "coding", null, ["backend/X.cs"]);
+        var run = StudioRunIds.Coding(project.Id, "T-1", "attempt");
+        capture.StartCodingRun(project.Id, "T-1", "attempt", null, "codex", "gpt-6-sol", "high",
+            selection, now, "brief-hash", "coding", new string('a', 40));
+        var skill = Assert.Single(store.RunVersions(run), entry => entry.Kind == StudioVersionKinds.Skill);
+        store.KeepVersion(skill.Kind, skill.Id, "new", now.AddMinutes(1), "New instructions.", current: true);
+        var change = Assert.Single(store.ChangeHistory(skill.Kind, skill.Id)).DecisionId;
+        using var owner = await OwnerClientAsync(factory);
+        var response = (await ReadOk<StudioRunVersionsResponse>(owner.GetAsync($"/api/versions/runs/{run}"), ComparisonJson))!;
+        Assert.Equal(new string('a', 40), response.CodingInput!.BaseCommit);
+        Assert.Equal(skill, Assert.Single(response.CodingInput.SkillDigests));
+        Assert.True(JsonSerializer.SerializeToUtf8Bytes(response.CodingInput, ComparisonJson).Length < 16 * 1024);
+        var view = (await ReadOk<ComparisonView>(owner.GetAsync($"/api/decision-records/{change}/comparison"), ComparisonJson))!;
+        Assert.False(view.Plan.Available);
+        var candidate = Assert.Single(view.Plan.Cases);
+        Assert.Equal(StudioComparisonCaseKinds.Coding, candidate.Kind);
+        Assert.False(candidate.Replayable);
+        Assert.Equal(run, candidate.Run);
+        using var refused = await owner.PostAsJsonAsync($"/api/decision-records/{change}/comparison",
+            new StudioComparisonStartRequest(5, 0));
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+    }
+
+    [Fact]
     public async Task A_prompt_used_only_by_coding_runs_answers_that_no_comparison_is_possible()
     {
         var model = new ComparisonModel();
