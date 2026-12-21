@@ -1,15 +1,39 @@
 # Evidence register
 
-As of 24 November 2026. Source card: AGT-4032. This register separates repository observations, owner-supplied facts, proposed contracts and planning calculations. It does not certify operator acceptance or a product implementation.
+As of 24 November 2026, with the AGT-5233 re-baseline of 21 December 2026 below. Source cards: AGT-4032, AGT-5233. This register separates repository observations, owner-supplied facts, proposed contracts and planning calculations. It does not certify operator acceptance or a product implementation.
 
 Original AGT-4032 source inspection: `3e292026b2c48307588da208cfc34ce6c36690af`. AGT-4036 restores the Dossier from retained commit `fb5bfbeb99de31ccbcc736b522eb09dfa25b47f6` onto base `e3ca3c8adc8024dcb76dd9b34798723de14de212`. Product files remain unchanged by this repair. The observations and external-reference checks below belong to AGT-4032 unless explicitly labelled AGT-4036.
+
+## Re-baseline (AGT-5233)
+
+As of 21 December 2026, develop at `5c36457fe9`. Source inspection only; no run was
+replayed and no product screen is claimed. Token figures are bytes divided by 4, the rule
+of `IntakeRunner.EstimateTokens`. The slice status table is in the
+[review map](review-map.md#slice-status).
+
+| Source | Inspected symbol or section | Established fact | Limit |
+| --- | --- | --- | --- |
+| [role-skills.md](../system/contracts/role-skills.md) | Package sidecar, Run selection and receipts, Skill library | Sidecar fields, selection by paths and mode, r1 and r2 receipts, 6,000 estimated tokens for selection and extension, `skill-context-overflow`, read-only library routes. | Contract text; behaviour checked against the sources below. |
+| [RunSkillSelector.cs](../../backend/Features/Runner/RunSkillSelector.cs) | `Sources`, `Reason`, `InstalledPackages`, `ReadBundle` | Three hard-coded packages; only the Developer role is read; full SKILL.md plus delivery files form the delivered text. | |
+| [RunSkillPolicy.cs](../../orchestration-decisions/RunSkillPolicy.cs) | `DefaultBudget`, `ApplyBudget`, `AdmissionFailure`, `Delivery` | Greedy budget in list order; every `omitted-budget` fails admission. | |
+| [OrchestratorApi.csproj](../../backend/OrchestratorApi.csproj) | `RoleSkills.*` embedded resources | One embedded entry per Studio package folder. | |
+| [StudioVersionCapture.cs](../../backend/Features/DecisionRecords/StudioVersionCapture.cs) | Coding run capture | Only `included` and `extension` candidates enter the version set, with digest and semantic version. | |
+| [ChangeComparisonCases.cs](../../backend/Features/TeamMembers/ChangeComparisons/ChangeComparisonCases.cs) | `Replayable` | Only team member and engine runs can be replayed; coding runs keep no stored input. | |
+| [ChangeComparisonService.cs](../../backend/Features/TeamMembers/ChangeComparisons/ChangeComparisonService.cs) | `DefaultLimit`, `MaxLimit`, `Summary` | 5 cases by default, 20 at most, blind order, wins against losses. | |
+| [AspectRunnerService.cs](../../backend/Features/Review/AspectRunnerService.cs) | `BuildAspectPrompt` | No skill input to review aspects. | A search found no skill reference in review, team member or dispatcher runners. |
+| [Skill packages](../../.agents/skills/README.md) | `SKILL.md` sizes and `skill.json` presence | operator 9,493; task-api 4,638; visual-design 4,346; runtime-log-analysis 3,187; studio/design 1,402; design/playful 1,321; regenerate-readme 1,300; design/editorial 1,271; studio/angular 979; studio/dotnet 813. Five packages carry a sidecar. | Estimates, not provider counts; references not included. |
+| [role-skills Dossier](../role-skills/workbench.json) | implementationTasks | The delivered cards AGT-5049 to AGT-5052 come from this Dossier, not from the SL slices. | |
+
+Commits of AGT-5052, AGT-5076, AGT-4978 and AGT-4979 reached develop through "Integrate net
+change" commits; their code is present (for example
+[SkillLibraryService.cs](../../backend/Features/TeamMembers/SkillLibrary/SkillLibraryService.cs)).
 
 ## Repository observations
 
 | Source | Inspected symbol or section | Established fact | Limit |
 | --- | --- | --- | --- |
 | [IntakeRunner.cs](../../backend/Features/Runner/IntakeRunner.cs) | `MaxEnrichmentContextCharacters`, `MaxEnrichmentEstimatedTokens`, `MaxOptionalEnrichmentBlocks`, `BuildEnrichmentManifest`, `DetectTaskAreas`, `ApplyEnrichmentBudget` | 6,000-character / approximately 1,500-token budget, two optional blocks; case-insensitive substring detection; guide priorities header 10, frontend 20, other 30; omissions recorded. | Source inspection, not a fresh replay of production cards. Same-area guides tie; the owner's equal-priority description is broader than this checkout. |
-| [ProjectStyleGuideService.cs](../../backend/Features/Docs/ProjectStyleGuideService.cs) | `MaxPromptSummaryChars`, catalogue validation | `promptSummary` has a 600-character ceiling. | The renderer appends the summary and source attribution, not the full guide. |
+| [ProjectStyleGuideService.cs](../../backend/Features/Docs/ProjectDocs/ProjectStyleGuideService.cs) | `MaxPromptSummaryChars`, catalogue validation | `promptSummary` has a 600-character ceiling. | The renderer appends the summary and source attribution, not the full guide. |
 | [PromptEnrichmentService.cs](../../backend/Features/Runner/PromptEnrichmentService.cs) | `Prepare`, `RenderLaunchContext`, `BuildReport`, `WriteAtomic` | Shared preparation produces exact context plus report; context precedes report persistence; failed report persistence blocks dispatch; report includes hashes, exact block text, candidate decisions, token estimates and costs. Selector exceptions currently fail open to the authored prompt with a warning. | Delivery is not proof that the model used the instructions. Mandatory-skill fail-closed behavior is a proposed change. |
 | [PromptEnrichmentReport.cs](../../backend/Shared/Models/PromptEnrichmentReport.cs) | `PromptEnrichmentReport`, `PromptEnrichmentBlock`, `PromptEnrichmentTokens` | A reusable audit model exists; attributed appended tokens are already part of the core prompt and must not be billed twice. | It is not yet the proposed per-invocation immutable skill ledger. |
 | [Pipeline domain](../system/domains/pipeline.md) | Enrichment service ownership and PRE-step description | The existing step id, project convention and local/remote seam are established. | This concept preserves those seams and changes payload/selection semantics. |
@@ -49,7 +73,7 @@ byte-identical Dossier snapshot are also collected. Verification checks the
 actual content and HTML/descriptor prompt parity; the manifest records file
 sizes and SHA-256 identity. Collection is repeatable after results cleanup.
 
-[ConceptDossierReviewMaterial.cs](../../backend/Features/Runner/ConceptDossierReviewMaterial.cs)
+[ConceptDossierReviewMaterial.cs](../../backend/Features/Review/ConceptDossierReviewMaterial.cs)
 queues the entrypoint and descriptor first with 256,000 characters per file
 and 512,000 total. Both complete contract files fit those limits.
 [ConceptDossierSnapshot.cs](../../backend/Features/Concept/ConceptDossierSnapshot.cs)
