@@ -38,6 +38,15 @@ revision of the Studio design rules. Visual review captures the rule source
 it reads. The version API retains the exact delivered skill text and its
 existing sequential history number.
 
+Review aspects use the latest Developer skill receipt revision for the delivered
+run. Code-quality receives included and extension skills, while visual-review
+receives the included or extension `studio/design` skill. The review resolves
+each text from its retained `sha256:` version and records the delivered entries
+under `review:<project>:<job>:<attempt>:<aspect>`. Extension candidate content
+is retained with the coding run capture so a later extension can resolve its
+original digest. A missing retained text or an over-budget block is omitted
+in full and recorded in the local aspect document or frozen remote command.
+
 A decider entry with `runId` contributes that run's complete set to the
 record's `versions`. The writer never looks up the team version again, so a
 team version published after the run started does not enter (E33). A

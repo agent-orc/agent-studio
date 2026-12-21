@@ -9,7 +9,7 @@ internal static class ReviewAspectInputBudget
 {
     internal const int MaximumCharacters = 800_000;
     internal const string InstructionsMarker = "<!-- remote-review-aspect-instructions-v1 -->";
-    private const int MaximumContextCharacters = 120_000;
+    private const int MaximumContextCharacters = ReviewAspectBudgetDefaults.MaximumContextCharacters;
     private const int MaximumDiffCharacters = 580_000;
     private const int MaximumFileCharacters = 40_000;
     private const int MaximumScreenshotCharacters = 24_000;
@@ -27,7 +27,7 @@ internal static class ReviewAspectInputBudget
         => Compose(authored, material, screenshotSection, string.Empty, 0);
 
     internal static Result Compose(string authored, string material, string screenshotSection,
-        string dossierSection, int dossierExcerptCharacters)
+        string dossierSection, int dossierExcerptCharacters, string skillBlock = "")
     {
         var report = new StringBuilder();
         if (dossierSection.Length > dossierExcerptCharacters && dossierExcerptCharacters > 0)
@@ -50,7 +50,7 @@ internal static class ReviewAspectInputBudget
         if (fences.Count == 0)
         {
             var (promptWithoutDiff, sharedWithoutDiff) = Join(context, material, screenshotSection, dossierSection, report);
-            return Finish(promptWithoutDiff, report, dossierSection, sharedWithoutDiff);
+            return Finish(promptWithoutDiff, report, dossierSection, sharedWithoutDiff, skillBlock);
         }
         var byFence = new List<List<(int Id, string Text, string File)>>();
         var all = new List<(int Id, string Text, string File)>();
@@ -70,7 +70,7 @@ internal static class ReviewAspectInputBudget
         // otherwise use, so the diff is cut and named here rather than by the
         // final CLI-limit trim.
         var diffBudget = Math.Min(MaximumDiffCharacters, MaximumCharacters - context.Length
-            - dossierSection.Length - MaximumScreenshotCharacters - OmissionReserveCharacters);
+            - dossierSection.Length - skillBlock.Length - MaximumScreenshotCharacters - OmissionReserveCharacters);
         var ordered = all.OrderByDescending(section => IsTemplateOrStyle(section.File))
             .ThenBy(section => section.File, StringComparer.Ordinal).ToArray();
         var selected = new Dictionary<int, string>();
@@ -118,7 +118,7 @@ internal static class ReviewAspectInputBudget
         bounded.Append(material, cursor, material.Length - cursor);
         var boundedMaterial = bounded.ToString();
         var (joined, shared) = Join(context, boundedMaterial, screenshotSection, dossierSection, report);
-        return Finish(joined, report, dossierSection, shared);
+        return Finish(joined, report, dossierSection, shared, skillBlock);
     }
 
     /// <summary>
@@ -181,13 +181,14 @@ internal static class ReviewAspectInputBudget
         return text[..head] + omission + text[^tail..];
     }
 
-    private static Result Finish(string prompt, StringBuilder report, string dossier, int shared)
+    private static Result Finish(string prompt, StringBuilder report, string dossier, int shared, string skillBlock)
     {
-        if (prompt.Length > MaximumCharacters)
+        var limit = MaximumCharacters - skillBlock.Length;
+        if (prompt.Length > limit)
         {
-            var excess = prompt.Length - MaximumCharacters + 512;
+            var excess = prompt.Length - limit + 512;
             report.AppendLf($"Final input: {excess} additional characters omitted to meet the CLI limit.");
-            prompt = TrimKeepingDossier(prompt, MaximumCharacters - 512, dossier);
+            prompt = TrimKeepingDossier(prompt, limit - 512, dossier);
         }
         var summary = report.Length == 0
             ? "No review input omitted."
@@ -195,10 +196,10 @@ internal static class ReviewAspectInputBudget
         if (summary.Length > 20_000)
             summary = summary[..20_000] + "\nAdditional omission names omitted from this report.";
         var note = "\n\n## Review input omissions\n" + summary;
-        if (prompt.Length + note.Length > MaximumCharacters)
-            prompt = TrimKeepingDossier(prompt, MaximumCharacters - note.Length, dossier);
+        if (prompt.Length + note.Length > limit)
+            prompt = TrimKeepingDossier(prompt, limit - note.Length, dossier);
         // A trim that reached into the shared part leaves no reliable boundary.
-        return new Result(prompt + note, summary, shared <= prompt.Length ? shared : 0);
+        return new Result(prompt + skillBlock + note, summary, shared <= prompt.Length ? shared : 0);
     }
 
     private static string TrimKeepingDossier(string prompt, int limit, string dossier)
