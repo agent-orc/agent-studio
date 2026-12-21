@@ -34,6 +34,13 @@ describe('OrchestratorSideSheetComponent · ORCH-1 context digest', () => {
     return TestBed.createComponent(OrchestratorSideSheetComponent);
   }
 
+  // CH-10: the composer model service reads the chat model allow-list once.
+  function flushChatModelAllowList(http: HttpTestingController) {
+    for (const request of http.match('/api/runner/orchestrator-chat/model-allow-list')) {
+      request.flush({ entries: [], default: { cliType: 'claude', model: 'claude-opus-5-5', thinkingLevel: 'low' } });
+    }
+  }
+
   // CH-6: opening a context and every turn end read its follow-up queue.
   function flushFollowUps(http: HttpTestingController) {
     for (const request of http.match(request => request.url.endsWith('/orchestrator-chat/follow-ups'))) {
@@ -155,6 +162,7 @@ describe('OrchestratorSideSheetComponent · ORCH-1 context digest', () => {
     expect(component.contextDigestState.error()).toBeNull();
     flushChatMetadataDefault(http, 'Agent Studio');
     flushFollowUps(http);
+    flushChatModelAllowList(http);
     http.verify();
     fixture.destroy();
   });
@@ -189,6 +197,7 @@ describe('OrchestratorSideSheetComponent · ORCH-1 context digest', () => {
     expect(component.contextDigestState.error()).toBe('quota probe unavailable');
     expect(component.contextDigestState.statusText()).toContain('Refresh failed');
     flushFollowUps(http);
+    flushChatModelAllowList(http);
     http.verify();
     fixture.destroy();
   });
@@ -230,6 +239,7 @@ describe('OrchestratorSideSheetComponent · ORCH-1 context digest', () => {
     expect(component.contextDigestState.digest()?.digest).toBe('new forced digest');
     flushChatMetadataDefault(http, 'demo-project');
     flushFollowUps(http);
+    flushChatModelAllowList(http);
     http.verify();
     fixture.destroy();
   });
@@ -256,6 +266,7 @@ describe('OrchestratorSideSheetComponent · ORCH-1 context digest', () => {
       .toBeTruthy();
     flushChatMetadataDefault(http, 'previous-project');
     flushFollowUps(http);
+    flushChatModelAllowList(http);
     http.verify();
     fixture.destroy();
   });
@@ -319,6 +330,7 @@ describe('OrchestratorSideSheetComponent · ORCH-1 context digest', () => {
 
     flushChatMetadataDefault(http, 'Agent Studio');
     flushFollowUps(http);
+    flushChatModelAllowList(http);
     http.verify();
     fixture.destroy();
   });
