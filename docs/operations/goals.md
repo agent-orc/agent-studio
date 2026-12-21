@@ -194,8 +194,11 @@ return `pausedUntil` as the stored date or null. Resuming or dropping clears
 the date. The date does not trigger an automatic resume. Other callers
 get 403 with `errorCode: "owner-required"`.
 
-While an Outcome is `active` it also has a health: `on-track`, `at-risk` or
-`off-track`. In any other state the health is empty.
+Owner decision E3 (21.12.2026) replaces the hand-set health of an Outcome
+with a [computed state](#computed-state). Goal reads still return the stored
+`health` of older Outcomes (`on-track`, `at-risk` or `off-track`, empty
+outside `active`), but the field route refuses a `health` write with 400
+`validation` and the error `health is computed`.
 
 Guardrail:
 
@@ -209,6 +212,52 @@ Guardrail:
 A `to` value that is not a state of the goal's type is refused with 400
 `validation`. A known state that the table does not allow from the current
 state is refused with 409 `invalid-transition`.
+
+## Computed state
+
+The Studio computes the state of every `active` or `paused` Outcome from
+facts (owner decision E3, 21.12.2026, [Goal steering](../goal-steering/index.html)).
+Only Paused is set by the Owner. Goal cards are the cards whose `goal.key`
+names the Outcome ([card goal link](../system/domains/tasks.md)).
+
+| Rule | `state` | Holds when |
+|---|---|---|
+| Q1 | `running` | A goal card was claimed, integrated (verified integration record) or accepted within the last 24 hours, and the next milestone is not at risk. |
+| Q2 | `waiting-for-owner` | An open decision record names the goal in its goal places or holds a goal card in its card places, or a goal card waits in `5-human-review`. |
+| Q3 | `stalled` | No goal card was claimed, integrated or accepted within the last 24 hours, and no team-lead run is recorded in that time. |
+| Q4 | `at-risk` | The forecast of the next milestone is after its due date, or the goal spend is above 80 percent of the goal budget. |
+| Q5 | `paused` | The Owner paused the Outcome. |
+
+Precedence (decision D5): Paused, Waiting for owner, At risk, Stalled,
+Running. The state is the first rule that holds; every other rule that holds
+stays in `reasons` with its facts. When no rule holds (a team-lead run within
+24 hours but no card progress), the state stays `running` with no reason.
+`continuesWhen` names the first blocker in precedence order, for example
+`continues when the owner decides DEC-AGT-812`, `continues when the owner
+accepts AGT-12`, `continues when MemoWikis Stage test is moved or reached` or
+`continues when a goal card is claimed or the team lead runs`; it is null when
+nothing blocks. The thresholds (24 hours, 80 percent) are the named constants
+of `GoalStateOptions`.
+
+A claim or acceptance is a `lane_changed` timeline row with cause `claimed`
+or `accepted`; a row written before lane-change causes existed counts by its
+target lane (`3-progress` or `6-completed`). A card is accepted while it is in
+`6-completed` or archived after an acceptance.
+
+**Forecast** (decision D4): the next milestone is the planned milestone with
+the earliest due date. Its open cards are the goal cards whose
+`goal.milestone` names it and that are neither accepted nor archived. The
+forecast date is today plus the open cards times the median lead time from
+the first claim to the last acceptance of the goal's last 10 accepted cards.
+While the goal has fewer than 5 accepted cards with a lead time, the median
+comes from the project's last 10 accepted cards. Without open cards the
+forecast is today. Without any lead time the forecast date is null and the
+milestone is at risk only once its due date has passed.
+
+**Unknown facts.** The goal spend share (`spendShare`) stays null until the
+goal cost account and budget of AGT-5014 T5 and T6 exist; a null spend share
+never raises Q4. The last team-lead run (`lastTeamLeadRunAtUtc`) stays null
+until AGT-5291 records it, so Q3 reads card progress only.
 
 ## History
 
@@ -387,11 +436,12 @@ no `errorCode`. A request body that is not JSON gets 400 without
 
 | Method | Route | Purpose |
 |---|---|---|
-| GET | `/api/projects/{p}/goals` | All goals: Guardrails by rank, then Outcomes by key number, and files that do not parse (`invalid`). |
+| GET | `/api/projects/{p}/goals` | All goals: Guardrails by rank, then Outcomes by key number, and files that do not parse (`invalid`). Each `active` or `paused` Outcome carries `computedState`, the `state` of the status route; other goals omit it. |
 | GET | `/api/projects/{p}/goals/{key}` | One goal with history, `documents` and `revision`. |
+| GET | `/api/projects/{p}/goals/{key}/status` | The [computed state](#computed-state), permission `project.read`: `key`, `state` and `rule` (null for a goal that is not an `active` or `paused` Outcome), `reasons` (`rule`, `state`, `facts`), `forecast` (`milestoneId`, `title`, `due`, `openCards`, `medianLeadTimeHours`, `medianSource` `goal`, `project` or `none`, `acceptedGoalCards`, `forecastDate`, `late`; null without a planned milestone), `continuesWhen`, `lastTeamLeadRunAtUtc`, `spendShare` and `evaluatedAtUtc`. 404 `not-found` for an unknown project or goal. |
 | GET | `/api/projects/{p}/goals/{key}/decisions` | Readable decision records naming the goal, newest first. |
 | POST | `/api/projects/{p}/goals` | Create a goal. An Outcome starts `proposed`, a Guardrail `defined`. |
-| PUT | `/api/projects/{p}/goals/{key}` | Change fields: title, owner, contributors, human owner, team, team lead role, measure, target date, health, check, threshold, consequence, review date. |
+| PUT | `/api/projects/{p}/goals/{key}` | Change fields: title, owner, contributors, human owner, team, team lead role, measure, target date, check, threshold, consequence, review date. A `health` value is refused with 400 `validation` (`health is computed`). |
 | POST | `/api/projects/{p}/goals/{key}/move` | Change the state with a reason. |
 | POST | `/api/projects/{p}/goals/{key}/continue-as-guardrail` | An achieved Outcome continues as a new Guardrail. |
 | POST | `/api/projects/{p}/goals/{key}/draft-decision` | Adopt, change and adopt, or reject a Draft with a reason and revision. Human Owner only. |
@@ -434,7 +484,7 @@ studio-op goal list --project AGT --type guardrail
 studio-op goal show AGT-G1
 studio-op goal new --project AGT --type outcome --title "Restore takes one hour" \
   --owner operations-warden --measure "restore drill duration" --target-date 2027-03-31
-studio-op goal set AGT-G9 --health at-risk
+studio-op goal set AGT-G9 --measure "restore drill duration in minutes"
 studio-op goal move AGT-G9 --to active --reason "Work on the restore drill starts"
 studio-op goal continue AGT-G9 --check "Restore drill duration" --frequency monthly \
   --threshold "Restore in under one hour" --consequence "Plan a restore drill" --rank 9 \

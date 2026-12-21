@@ -157,6 +157,45 @@ public sealed class GoalEndpointTests : IDisposable
         Assert.Equal("invalid-transition", (await disallowed.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString());
     }
 
+    [Fact]
+    public async Task The_status_route_computes_the_state_and_names_the_first_blocker()
+    {
+        using var factory = Factory();
+        using var client = await OwnerClient(factory);
+        using var created = await client.PostAsJsonAsync("/api/projects/Project/goals", new
+        {
+            type = "outcome", title = "Stage serves MemoWikis", owner = "product-manager",
+        });
+        var key = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("goal").GetProperty("key").GetString()!;
+        using var proposed = await client.GetAsync($"/api/projects/Project/goals/{key}/status");
+        Assert.Equal(HttpStatusCode.OK, proposed.StatusCode);
+        Assert.Equal(JsonValueKind.Null, (await proposed.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("state").ValueKind);
+        using var activated = await client.PostAsJsonAsync($"/api/projects/Project/goals/{key}/move",
+            new { to = "active", reason = "Work starts." });
+        Assert.Equal(HttpStatusCode.OK, activated.StatusCode);
+
+        var stalled = await client.GetFromJsonAsync<JsonElement>($"/api/projects/Project/goals/{key}/status");
+        Assert.Equal(("stalled", "Q3"), (stalled.GetProperty("state").GetString(), stalled.GetProperty("rule").GetString()));
+        Assert.Equal(JsonValueKind.Null, stalled.GetProperty("spendShare").ValueKind);
+
+        var decision = factory.Services.GetRequiredService<StudioDecisionStore>().Create("goal-status", "Project",
+            "Which host serves Stage?", [], new StudioDecisionPlaces { GoalKeys = [key] },
+            new StudioDecisionStep("model-requested", DateTime.UnixEpoch, StudioDecisionStatuses.Open, null, null, []))!;
+        var waiting = await client.GetFromJsonAsync<JsonElement>($"/api/projects/Project/goals/{key}/status");
+        Assert.Equal(("waiting-for-owner", "Q2"), (waiting.GetProperty("state").GetString(), waiting.GetProperty("rule").GetString()));
+        Assert.Equal($"continues when the owner decides {decision}", waiting.GetProperty("continuesWhen").GetString());
+        Assert.Equal(["Q2", "Q3"], waiting.GetProperty("reasons").EnumerateArray().Select(reason => reason.GetProperty("rule").GetString()));
+        var list = await client.GetFromJsonAsync<JsonElement>("/api/projects/Project/goals");
+        Assert.Equal("waiting-for-owner", Assert.Single(list.GetProperty("items").EnumerateArray()).GetProperty("computedState").GetString());
+
+        using var health = await client.PutAsJsonAsync($"/api/projects/Project/goals/{key}", new { health = "at-risk" });
+        Assert.Equal(HttpStatusCode.BadRequest, health.StatusCode);
+        var refusal = (await health.Content.ReadFromJsonAsync<GoalWriteResult>())!;
+        Assert.Equal(("validation", "health is computed"), (refusal.ErrorCode, refusal.Error));
+        using var unknown = await client.GetAsync("/api/projects/Project/goals/AGT-G404/status");
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+    }
+
     [Theory]
     [InlineData("active", true)]
     [InlineData("dropped", false)]
@@ -258,6 +297,9 @@ public sealed class GoalEndpointTests : IDisposable
 
         Assert.Equal(IamPermissions.ProjectRead, Assert.Single(routes, route =>
             route.RoutePattern.RawText == "/api/projects/{projectName}/goals/{key}/decisions")
+            .Metadata.GetMetadata<RequiredPermissionMetadata>()?.Permission);
+        Assert.Equal(IamPermissions.ProjectRead, Assert.Single(routes, route =>
+            route.RoutePattern.RawText == "/api/projects/{projectName}/goals/{key}/status")
             .Metadata.GetMetadata<RequiredPermissionMetadata>()?.Permission);
         var ownerRoutes = routes.Where(route => route.Metadata.GetMetadata<StudioRoleRequirement>()?.MinimumRole == StudioRoles.Owner)
             .Select(route => route.RoutePattern.RawText).ToArray();

@@ -440,8 +440,22 @@ public sealed class GoalServiceTests : IDisposable
         Assert.Contains("rank is required", goals.Create("Project", new CreateGoalRequest
             { Type = "guardrail", Title = "T", Owner = "quality-lead", CheckWhat = "c", CheckFrequency = "daily", Threshold = "t", Consequence = "k" }).Error);
         var key = CreateOutcome(goals);
-        Assert.Contains("only while the Outcome is active", goals.Set("Project", key, new SetGoalFieldsRequest { Health = "at-risk" }).Error);
         Assert.Contains("apply to Guardrails", goals.Set("Project", key, new SetGoalFieldsRequest { Threshold = "t" }).Error);
+    }
+
+    [Fact]
+    public void Outcome_health_is_computed_so_a_write_is_refused_and_the_stored_value_stays_readable()
+    {
+        var (goals, _, _) = Services();
+        var key = CreateOutcome(goals);
+        Assert.True(goals.Move("Project", key, new MoveGoalRequest { To = "active", Reason = "Work started." }).Success);
+        var before = DataFile(key);
+
+        var refused = goals.Set("Project", key, new SetGoalFieldsRequest { Health = "at-risk" });
+
+        Assert.Equal(("validation", "health is computed"), (refused.ErrorCode, refused.Error));
+        Assert.Equal(before, DataFile(key));
+        Assert.Equal("on-track", goals.Get("Project", key)!.Health);
     }
 
     [Fact]

@@ -34,7 +34,6 @@ public static partial class GoalContracts
 
     public static readonly IReadOnlyList<string> OutcomeStates = ["proposed", "active", "paused", "achieved", "closed", "dropped"];
     public static readonly IReadOnlyList<string> GuardrailStates = ["defined", "healthy", "at-risk", "breached"];
-    public static readonly IReadOnlyList<string> OutcomeHealth = ["on-track", "at-risk", "off-track"];
 
     /// <summary>Allowed state moves. Outcomes end in Closed or Dropped; a breached Guardrail returns to Healthy.</summary>
     private static readonly Dictionary<string, string[]> OutcomeMoves = new(StringComparer.Ordinal)
@@ -378,7 +377,14 @@ public sealed record GoalView
     public string? TeamLeadInstance { get; init; }
     public string? Measure { get; init; }
     public string? TargetDate { get; init; }
+    /// <summary>The stored hand-set health of older Outcomes; readable, no longer writable (owner decision E3).</summary>
     public string? Health { get; init; }
+    /// <summary>
+    /// The computed state of an active or paused Outcome in the goal list (AGT-5282): <c>running</c>,
+    /// <c>waiting-for-owner</c>, <c>at-risk</c>, <c>stalled</c> or <c>paused</c>; absent otherwise.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ComputedState { get; init; }
     public string? PausedUntil { get; init; }
     public string? HeldAs { get; init; }
     public GoalCheck? Check { get; init; }

@@ -8,7 +8,6 @@ import { OperationError } from './studio.mjs';
 
 const enc = encodeURIComponent;
 const TYPES = ['outcome', 'guardrail'];
-const HEALTH = ['on-track', 'at-risk', 'off-track'];
 const STATES = ['proposed', 'active', 'achieved', 'closed', 'dropped', 'defined', 'healthy', 'at-risk', 'breached'];
 const REASON = { min: 1, max: 500 };
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -222,9 +221,9 @@ export const goalCommands = {
   },
 
   'goal set': {
-    summary: 'goal set KEY [--title] [--owner] [--health] ...: change goal fields; --rank, --hard-limit and --confirm-threshold are Owner only.',
+    summary: 'goal set KEY [--title] [--owner] [--measure] ...: change goal fields; --rank, --hard-limit and --confirm-threshold are Owner only.',
     spec: { project: 'string', title: 'string', owner: 'string', contributor: 'list', clearContributors: 'boolean', measure: 'string',
-      targetDate: 'string', health: 'string', check: 'string', frequency: 'string', threshold: 'string', consequence: 'string',
+      targetDate: 'string', check: 'string', frequency: 'string', threshold: 'string', consequence: 'string',
       reviewDate: 'string', rank: 'string', hardLimit: 'boolean', noHardLimit: 'boolean', confirmThreshold: 'boolean',
       reason: 'string', actor: 'string' },
     async run(ctx, positionals, options) {
@@ -234,7 +233,6 @@ export const goalCommands = {
       const fields = defined({ title: text('title', 'title'),
         owner: options.owner === undefined ? undefined : teamMember(options.owner, 'owner'), contributors: contributorsOf(options),
         measure: text('measure', 'measure'), targetDate: options.targetDate === undefined ? undefined : date(options.targetDate, 'target-date'),
-        health: options.health === undefined ? undefined : choice(options.health, HEALTH, 'health'),
         checkWhat: text('check', 'check'), checkFrequency: text('frequency', 'frequency'), threshold: text('threshold', 'threshold'),
         consequence: text('consequence', 'consequence'),
         reviewDate: options.reviewDate === undefined ? undefined : date(options.reviewDate, 'review-date') });
@@ -244,7 +242,7 @@ export const goalCommands = {
         confirmThreshold: options.confirmThreshold ? true : undefined });
       const owner = Object.keys(governance).length > 0;
       if (!Object.keys(fields).length && !owner)
-        throw usage('nothing-to-set', 'Name at least one field to change, for example --title or --health.');
+        throw usage('nothing-to-set', 'Name at least one field to change, for example --title or --measure.');
       if (!owner && options.reason !== undefined)
         throw usage('invalid-option', '--reason goes with --rank, --hard-limit, --no-hard-limit or --confirm-threshold only.');
       const reason = owner ? reasonOf(options, '--rank, --hard-limit, --no-hard-limit and --confirm-threshold') : undefined;
