@@ -24,7 +24,8 @@ build metadata require a full version.
 
 Descriptor revisions cover changes to the declarations. Omitting `skills`
 preserves the serialized form and digest of an older team member descriptor.
-A team member fork inherits its base descriptor's declarations.
+A team member fork inherits its base descriptor's declarations. Team member
+sessions receive the declared skills as described in Team member sessions.
 
 ## Package sidecar
 
@@ -141,6 +142,50 @@ fields. Workers read these alongside mode framing. An absent selection keeps
 the existing prompt and delivery behavior for an older claim. The worker must
 support both fields to perform a delivery extension.
 
+## Team member sessions
+
+Model-backed team member sessions (AGT-5256) use the same selection, budget and
+receipt as a coding run, with the member's role in place of the Developer role.
+The selector reads the role id, the descriptor revision and the `skills`
+declarations of the member's effective team member descriptor. Candidates
+require both a declaration and the role id in the package's `roles`. A role
+without declarations, or with an empty array, selects nothing: its prompt,
+stored files and version set stay as before.
+
+Each session kind of `TeamMemberOccurrenceService` maps to one mode:
+
+| Session kind | Mode |
+|---|---|
+| `report` (scheduled, manual and hiring-shadow occurrences) | `concept` |
+| `design-walk` (weekly Design walk) | `concept` |
+| `card-planning` | `planning` |
+| `investigation` (repository investigation) | `research` |
+| `fleet-diagnosis` | `research` |
+
+As for cards, only `coding` and `concept` deliver skills, so planning and
+research sessions record `excluded-mode`. A session without repository-relative
+paths matches on role and mode and skips the path triggers. A session that names
+paths also applies the triggers. Occurrence sessions name no such paths: Dossier
+sources are citable documents and investigation paths are checkout roots.
+
+The selected texts open the prompt under `## Role skills`, before the session
+instructions; team member sessions carry no platform-rule preface. The 6,000
+estimated-token allowance and the required and optional classes apply.
+Selection does not change a session's input or output token caps. When the
+design walk delivers `studio/design`, the walk template's captured copy is
+replaced by a note, so the model reads the skill once.
+
+After the claim stores its grounds, the full selection with its receipt is
+written to `.metadata/team-member-grounds/<claim-token>.skill-selection.json`.
+Its `taskKey` and `attemptId` are the team member run id. A required
+`omitted-budget` candidate finishes the session with `skill-context-overflow`,
+and a receipt that cannot be stored finishes it with
+`skill-receipt-persist-failed`; neither sends a prompt. The run's
+[version set](decision-record-versions.md) records each delivered skill as kind
+`skill` with its digest as version and its semantic version in `number`, plus
+the design rule source for `studio/design`. Team member chat turns are not
+sessions in this map.
+
 ## Pins
 
 A project pin (AGT-5258) fixes the text one skill delivers to new runs of a
@@ -149,7 +194,8 @@ pins in `skill-pins.sqlite` beside the version store in the installation's
 `.metadata` folder. Each pin holds the project ID, skill ID, semantic version,
 content digest, the actor who set it and the UTC time. Only Studio launch
 preparation reads pins; workers receive the result in the frozen
-`RunSpec.SkillSelection`.
+`RunSpec.SkillSelection`. Pins apply to card runs of the Developer role only;
+team member sessions keep the package text.
 
 | Route | Permission | Result |
 |---|---|---|

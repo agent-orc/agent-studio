@@ -21,7 +21,7 @@ public sealed record RunSkillPackage(
     public string? RuleContent { get; init; }
 }
 
-/// <summary>Frozen instruction bundle for a single Developer selection and its delivery check.</summary>
+/// <summary>Frozen instruction bundle for a single role skill selection and its delivery check.</summary>
 public sealed record RunSkillSelection(RunSkillReceipt Receipt, IReadOnlyList<RunSkillPackage> Packages)
 {
     public string? RoleContent { get; init; }
@@ -43,10 +43,11 @@ public sealed record RunSkillSelection(RunSkillReceipt Receipt, IReadOnlyList<Ru
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
-    public static string Preface(string? platformRules, string? skillText) => string.IsNullOrEmpty(skillText)
+    public static string Preface(string? platformRules, string? skillText, string heading = "Developer skills") =>
+        string.IsNullOrEmpty(skillText)
         ? string.Empty
         : (string.IsNullOrWhiteSpace(platformRules) ? "" : platformRules.TrimEnd() + "\n\n")
-          + "## Developer skills\n\n" + skillText + "\n\n";
+          + "## " + heading + "\n\n" + skillText + "\n\n";
 
     [System.Text.Json.Serialization.JsonIgnore]
     public string PromptText => Render(Receipt.Candidates.Where(entry => entry.Reason is Included or Extension));

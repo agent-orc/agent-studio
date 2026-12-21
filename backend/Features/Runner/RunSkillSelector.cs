@@ -9,6 +9,26 @@ using AgentStudio.TeamMembers;
 
 namespace AgentStudio.Runner;
 
+/// <summary>
+/// The role a selection reads: its id, revision, skill declarations and the frozen
+/// descriptor content that carries the declared kinds into retries and delivery.
+/// </summary>
+internal sealed record RunSkillRole(string Id, string Revision, IReadOnlyList<RoleSkillDeclaration>? Skills, string Content)
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    internal static RunSkillRole Developer()
+    {
+        var role = AgentRoleDescriptorJson.ReadBuiltIn<DeveloperRoleDescriptorV1>("developer");
+        return new(role.Id, role.Revision, role.Skills, JsonSerializer.Serialize(role, Json));
+    }
+
+    /// <summary>A team member's role. The content matches the role version its run records.</summary>
+    internal static RunSkillRole TeamMember(TeamMemberActivationV1 activation) =>
+        new(activation.RoleId ?? activation.Descriptor.Id, activation.DescriptorRevision, activation.Descriptor.Skills,
+            JsonSerializer.Serialize(activation.Descriptor, Json));
+}
+
 /// <param name="catalogue">The installed packages; tests replace them to change a package text.</param>
 internal sealed partial class RunSkillSelector(DispatchStore? dispatch, ProjectSkillPinService? pins = null,
     Func<IReadOnlyList<InstalledSkillPackage>>? catalogue = null)
@@ -37,11 +57,24 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch, ProjectS
     /// delivers that text, version and digest instead of the package of the running build.</param>
     internal static RunSkillSelection Select(string taskKey, string mode, TouchForecastV1? forecast,
         IEnumerable<string> briefPaths, IReadOnlyList<InstalledSkillPackage>? catalogue = null,
-        IReadOnlyDictionary<string, PinnedSkillText>? pinned = null)
+        IReadOnlyDictionary<string, PinnedSkillText>? pinned = null) =>
+        Select(RunSkillRole.Developer(), taskKey, mode, forecast,
+            (forecast?.ForecastFiles ?? []).Concat(forecast?.CitedFiles ?? []).Concat(briefPaths), catalogue, pinned);
+
+    /// <summary>
+    /// Selection for a run outside a card, such as a team member session. Null paths match
+    /// on role and mode alone; named paths also apply the path triggers. Project pins apply
+    /// only to card selections.
+    /// </summary>
+    internal static RunSkillSelection Select(RunSkillRole role, string runKey, string mode,
+        IEnumerable<string>? paths, IReadOnlyList<InstalledSkillPackage>? catalogue = null) =>
+        Select(role, runKey, mode, null, paths, catalogue, null);
+
+    private static RunSkillSelection Select(RunSkillRole role, string taskKey, string mode, TouchForecastV1? forecast,
+        IEnumerable<string>? runPaths, IReadOnlyList<InstalledSkillPackage>? catalogue,
+        IReadOnlyDictionary<string, PinnedSkillText>? pinned)
     {
-        var role = AgentRoleDescriptorJson.ReadBuiltIn<DeveloperRoleDescriptorV1>("developer");
-        var paths = (forecast?.ForecastFiles ?? []).Concat(forecast?.CitedFiles ?? []).Concat(briefPaths)
-            .Distinct(StringComparer.Ordinal).ToArray();
+        var paths = runPaths?.Distinct(StringComparer.Ordinal).ToArray();
         var packages = new List<RunSkillPackage>();
         var candidates = new List<RunSkillCandidate>();
         var pinnedIds = new List<string>();
@@ -81,19 +114,20 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch, ProjectS
         var selection = new RunSkillSelection(new(Guid.NewGuid().ToString("N"), taskKey, "", mode, role.Id, role.Revision,
             forecastId, forecast?.IntegrationTip, forecast?.Confidence, 1, candidates), packages)
             {
-                RoleContent = JsonSerializer.Serialize(role, new JsonSerializerOptions(JsonSerializerDefaults.Web)),
+                RoleContent = role.Content,
                 PinnedSkillIds = pinnedIds,
             };
         return selection with { Receipt = selection.Receipt with { Candidates = MonolithTransitionAdapter.BudgetSkills(selection) } };
     }
 
     private static string Reason(RoleSkillDeclaration declaration, RunSkillPackage package,
-        SkillSidecarV1 sidecar, string mode, IReadOnlyList<string> paths)
+        SkillSidecarV1 sidecar, string mode, IReadOnlyList<string>? paths)
     {
         if (string.IsNullOrWhiteSpace(package.Text) || sidecar.Kind != declaration.Kind)
             return RunSkillSelection.SourceMissing;
         if (mode is not ("coding" or "concept") || !package.Modes.Contains(mode)) return "excluded-mode";
-        return MonolithTransitionAdapter.MatchesSkill(package, mode, paths) ? RunSkillSelection.Included : "excluded-trigger";
+        return paths is null || MonolithTransitionAdapter.MatchesSkill(package, mode, paths)
+            ? RunSkillSelection.Included : "excluded-trigger";
     }
 
     internal static RunSkillSelection Bind(TaskInfo task, RunSkillSelection selection, string attemptId, bool pin = true)

@@ -23,6 +23,7 @@ export type {
   ChatModelAllowList,
   ChatQuestionAnswer,
   ChatActionResponse,
+  ChatRecipientResponse,
   OrchestratorChatTurnAccepted,
   OrchestratorChatTurnEventPage,
   OrchestratorChatFollowUpList,
