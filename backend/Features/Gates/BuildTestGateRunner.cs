@@ -3102,14 +3102,19 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         queueClock.Stop();
         elapsedBefore += queueClock.Elapsed;
         var remainingAtLaunch = budget.Limit - elapsedBefore;
-        GateStageEvidence Receipt(GateStageOutcome outcome, long durationMs = 0, long? peak = null)
+        GateStageEvidence Receipt(GateStageOutcome outcome, long durationMs = 0, long? peak = null,
+            string? peakMemoryMeasure = null)
             => new(context?.Project ?? "", context?.Plan.Revision, stageId, Environment.MachineName,
                 memory?.Source ?? (hostMemory is null ? "ungated" : admission.Source),
                 stage is null ? null : context?.Plan.Source, memory?.RequestedBytes ?? refusal?.RequestedBytes ?? resourcesDeclaration?.MemoryBytes, memory?.ReservedBytes,
                 resourcesDeclaration?.MaxPerHost, resourcesDeclaration?.MeasurementGroup,
                 hostMemory is null ? 0 : queueClock.ElapsedMilliseconds, durationMs, peak,
                 (long)Math.Max(0, Math.Min(stageLimit?.TotalMilliseconds ?? double.MaxValue, remainingAtLaunch.TotalMilliseconds)),
-                (long)budget.Limit.TotalMilliseconds, outcome) { CapacityBytes = refusal?.CapacityBytes };
+                (long)budget.Limit.TotalMilliseconds, outcome)
+            {
+                CapacityBytes = refusal?.CapacityBytes,
+                PeakMemoryMeasure = peakMemoryMeasure,
+            };
 
         if (queueClock.ElapsedMilliseconds >= 250)
             output.AppendLine($"# host stage admission waited {queueClock.ElapsedMilliseconds}ms");
@@ -3142,7 +3147,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                     stage is null ? null : context.Plan.MeasurementRevision(stage),
                     admission.Resources, deadline.Token, trackStage: stage is not null,
                     sharedDefault: admission.SharedDefault, invocation: admission.Invocation,
-                    processorCount: ActiveProcessors.Value).ConfigureAwait(false);
+                    processorCount: ActiveProcessors.Value, logger: _logger).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (deadline.IsCancellationRequested)
             {
@@ -3391,7 +3396,8 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 Stage = Receipt(oomKilled ? GateStageOutcome.OomKilled : cancelled ? GateStageOutcome.Cancelled
                     : timedOut ? GateStageOutcome.ExecutionTimedOut : exitCode == 0 ? GateStageOutcome.Passed : GateStageOutcome.Failed,
                     processClock.ElapsedMilliseconds,
-                    measurement.PeakProcessTreeRssBytes > 0 ? measurement.PeakProcessTreeRssBytes : null),
+                    measurement.PeakProcessTreeRssBytes > 0 ? measurement.PeakProcessTreeRssBytes : null,
+                    measurement.PeakMemoryMeasure),
                 BudgetExtension = budget.Extension,
                 OriginalBudgetMs = (long)budget.OriginalLimit.TotalMilliseconds,
                 FailedTestsObserved = timings.Failed,
