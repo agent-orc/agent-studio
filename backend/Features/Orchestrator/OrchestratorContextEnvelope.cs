@@ -10,9 +10,11 @@ public static class OrchestratorContextReferenceKinds
     public const string Page = "page";
     public const string RepositoryFile = "repository-file";
     public const string Commit = "commit";
+    /// <summary>A text file uploaded through the chat composer (CH-11): <c>chat-attachments/&lt;file&gt;</c>.</summary>
+    public const string ChatAttachment = "chat-attachment";
 
     public static bool IsSupported(string kind)
-        => kind is Task or Page or RepositoryFile or Commit;
+        => kind is Task or Page or RepositoryFile or Commit or ChatAttachment;
 }
 
 public sealed record OrchestratorConversationScope(

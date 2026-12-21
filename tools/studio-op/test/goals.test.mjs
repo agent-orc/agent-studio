@@ -236,3 +236,23 @@ test('doc set resolves a Dossier key, replaces its goals and clears them', async
   }
   assert.equal(studio.requests.length, before, 'a usage error sends no request');
 });
+
+test('milestone commands forward route, body and current revision', async t => {
+  const { run, studio } = await fixture(t);
+  const cases = [
+    [['add', 'DEMO-G3', '--title', 'Review', '--due', '2027-01-01', '--criterion', 'Proof'], 'POST', '', { title: 'Review', due: '2027-01-01', criteria: ['Proof'] }],
+    [['edit', 'DEMO-G3', 'M1', '--criterion', 'C1=New proof'], 'PUT', '/M1', { criteria: { C1: 'New proof' } }],
+    [['check', 'DEMO-G3', 'M1', 'C1', '--done', 'false', '--evidence-ref', 'review:1'], 'POST', '/M1/criteria/C1', { done: false, evidenceRef: 'review:1' }],
+    [['move', 'DEMO-G3', 'M1', '--to-due', '2027-01-02', '--reason', 'Time'], 'POST', '/M1/move', { toDue: '2027-01-02', reason: 'Time' }],
+    [['reach', 'DEMO-G3', 'M1'], 'POST', '/M1/reach', {}],
+    [['miss', 'DEMO-G3', 'M2', '--reason', 'Late'], 'POST', '/M2/miss', { reason: 'Late' }],
+  ];
+  for (const [index, [args, method, suffix, body]] of cases.entries()) {
+    const result = await run(['goal', 'milestone', ...args]);
+    assert.equal(result.code, 0, result.stderr);
+    const request = studio.requests.at(-1);
+    assert.equal(request.method, method);
+    assert.equal(request.path, '/api/projects/DEMO/goals/DEMO-G3/milestones' + suffix);
+    assert.deepEqual(request.body, { ...body, expectedRevision: `rev-${index + 1}` });
+  }
+});

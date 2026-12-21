@@ -3368,6 +3368,19 @@ export class TaskService {
    * {@link getOrchestratorChatTurnEvents}; the reply is stored in the
    * context's own thread exactly as the synchronous route stores it.
    */
+  /**
+   * CH-11: store one composer attachment under the project's
+   * `.orchestrator/chat-attachments/` (PNG, JPEG or WebP up to 5 MB, text up
+   * to 200 KB). The returned `relativePath` goes into the send body's
+   * `attachments` (images) or a `chat-attachment` context reference (text).
+   */
+  uploadOrchestratorChatAttachment(projectName: string, file: Blob, fileName: string) {
+    const form = new FormData();
+    form.append('file', file, fileName);
+    return this.http.post<{ fileName: string; relativePath: string; url: string }>(
+      `${this.baseUrl}/runner/${encodeURIComponent(projectName)}/orchestrator-chat/attachments`, form);
+  }
+
   /** The CLIs, models and efforts the Orchestrator chat may use (CH-10). */
   getOrchestratorChatModelAllowList() {
     return this.http.get<import('../features/orchestrator').ChatModelAllowList>(

@@ -156,7 +156,35 @@ public sealed partial class RemoteReviewPlanBuilder
         if (task is not null && plan.Commands.FirstOrDefault(command => command.Aspect == "visual-review") is { } visual)
             _aspects.CaptureVisualReviewVersions(task.ProjectName, task.Id, review.AttemptId, repositoryPath,
                 review.Subject.ExpectedResultSha, visual.CliType, visual.Model, visual.ThinkingLevel);
-        return plan;
+        return WithImplementationSkills(plan, task, review);
+    }
+
+    private Contract.ReviewPlanDto WithImplementationSkills(Contract.ReviewPlanDto plan, TaskInfo? task, ReviewAttemptDto? review)
+    {
+        if (task is null || !plan.Commands.Any(command => command.Aspect is "code-quality" or "visual-review")) return plan;
+        var receipt = AspectRunnerService.ReadReviewSkillReceipt(task.FolderPath, review?.SourceRunAttemptId);
+        if (receipt is null) return plan;
+        return plan with { Commands = plan.Commands.Select(Include).ToArray() };
+
+        Contract.ReviewCommandDto Include(Contract.ReviewCommandDto command)
+        {
+            if (command.Prompt is null || command.Aspect is not ("code-quality" or "visual-review")) return command;
+            var result = _aspects.IncludeReviewSkills(command.Prompt, command.Aspect, receipt);
+            if (review is not null)
+                _aspects.CaptureReviewSkillVersions(task.ProjectName, task.Id, review.AttemptId,
+                    command.StepId.EndsWith("-non-blocking", StringComparison.Ordinal) ? command.Aspect + "-non-blocking" : command.Aspect,
+                    command.CliType, command.Model, command.ThinkingLevel, result.Versions);
+            return command with
+            {
+                Prompt = result.Prompt,
+                SkillOmission = result.Omission,
+                ImplementationSkillBlockLength = result.BlockLength,
+                NonBlockingReviewer = command.NonBlockingReviewer is { } sibling ? Include(sibling) : null,
+                TimeoutSeconds = result.Versions.Count == 0 ? command.TimeoutSeconds
+                    : ReviewAspectTimeoutPolicy.Derive(command.CliType!, command.Model!, command.ThinkingLevel,
+                        Contract.ReviewAspectBudgetPolicy.MaterialCharacters(result.Prompt), _configuration).Seconds,
+            };
+        }
     }
 
     /// <summary>
@@ -277,8 +305,8 @@ public sealed partial class RemoteReviewPlanBuilder
         string? immutableResultRef = null,
         Func<string?, IReadOnlyList<string>?>? changedFilesAtTarget = null,
         CancellationToken ct = default)
-        => BuildPublished(task, repositoryPath, projectSettings, integrationRef, expectedResultSha, changedFiles,
-            immutableResultRef, changedFilesAtTarget, review: null, ct);
+        => WithImplementationSkills(BuildPublished(task, repositoryPath, projectSettings, integrationRef, expectedResultSha, changedFiles,
+            immutableResultRef, changedFilesAtTarget, review: null, ct), task, null);
 
     private Contract.ReviewPlanDto BuildPublished(
         TaskInfo? task, string? repositoryPath, ProjectSettings? projectSettings, string? integrationRef,

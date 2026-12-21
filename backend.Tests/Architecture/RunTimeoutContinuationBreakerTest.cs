@@ -1,6 +1,6 @@
 using Xunit;
 
-namespace AgentStudio.Tests;
+namespace AgentStudio.Tests.Architecture;
 
 /// <summary>
 /// Architecture breaker for loop-inventory entry

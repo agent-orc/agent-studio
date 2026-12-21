@@ -794,11 +794,13 @@ public static class RunnerEndpoints
         // reject and undo one proposal, and the composer's /bug directive.
         runnerGroup.MapOrchestratorChatActionEndpoints();
 
-        // Image upload + serving for the orchestrator chat composer.
+        // Attachment upload + serving for the orchestrator chat composer.
         // Files land under <watchPath>/.orchestrator/chat-attachments/.
         // The frontend uploads each pasted/dropped image first, then sends
         // the chat message with the relative paths so the orchestrator
         // sees them as proper file references rather than placeholders.
+        // Text files (CH-11) are uploaded when attached and travel as
+        // `chat-attachment` references in the context envelope.
         runnerGroup.MapPost("/{projectName}/orchestrator-chat/attachments",
             async (string projectName, HttpRequest request, TaskScannerService scanner, OrchestratorChat chat) =>
             {

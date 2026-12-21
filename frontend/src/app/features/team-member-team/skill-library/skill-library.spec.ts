@@ -34,7 +34,12 @@ function row(element: HTMLElement, key: string): HTMLElement {
 }
 
 describe('SkillLibraryComponent', () => {
-  afterEach(() => TestBed.inject(HttpTestingController).verify());
+  afterEach(() => {
+    const http = TestBed.inject(HttpTestingController);
+    // The outcome figures below the detail (AGT-5263) have their own spec.
+    http.match(request => request.url.endsWith('/outcomes'));
+    http.verify();
+  });
 
   it('selects the first skill, loads its detail and lists the cards that used it newest first', () => {
     const { fixture, http, element } = setup();
@@ -118,6 +123,8 @@ describe('SkillLibraryComponent', () => {
 
       // Selecting the error row cancels the pending detail request and never leaves the panel loading.
       expect(http.expectOne(list + '/studio/angular').cancelled).toBe(true);
+      // An invalid package has no outcome figures either (AGT-5263).
+      expect(http.expectOne(list + '/studio/angular/outcomes').cancelled).toBe(true);
       http.expectNone(request => request.url.startsWith(list + '/'));
       const panel = element.querySelector('[data-testid="skill-detail"]')!;
       expect(panel.textContent).toContain('Package error');

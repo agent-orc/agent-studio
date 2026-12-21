@@ -168,7 +168,49 @@ function guardrailBody(options) {
 const GUARDRAIL_SPEC = { check: 'string', frequency: 'string', threshold: 'string', consequence: 'string', rank: 'string',
   hardLimit: 'boolean', reviewDate: 'string' };
 
+function milestoneCommand(action, spec, count, bodyFor) {
+  return {
+    summary: `goal milestone ${action} KEY${count > 1 ? ' MILESTONE' : ''}${count > 2 ? ' CRITERION' : ''}: maintain an Outcome milestone.`,
+    spec: { project: 'string', ...spec },
+    async run(ctx, positionals, options) {
+      if (positionals.length !== count) throw usage('missing-argument', this.summary);
+      const [key, id, cid] = positionals;
+      const body = bodyFor(options);
+      const project = projectOf(options, key);
+      const before = await readGoal(ctx, project, key);
+      const suffix = action === 'add' ? '' : `/${enc(id)}${action === 'edit' ? '' : action === 'check' ? `/criteria/${enc(cid)}` : `/${action}`}`;
+      const { goal } = await write(ctx, action === 'edit' ? 'PUT' : 'POST',
+        goalPath(project, before.key ?? key, `/milestones${suffix}`), { ...body, expectedRevision: before.revision });
+      return { data: { goal }, text: `Updated milestones of ${goal.key}. Revision ${goal.revision}.` };
+    },
+  };
+}
+
+function criterionEdits(options) {
+  if (!options.criterion) return undefined;
+  return Object.fromEntries(options.criterion.map(value => {
+    const match = /^(C[1-9][0-9]*)=(.+)$/.exec(value);
+    if (!match) throw usage('invalid-option', '--criterion must be Cn=TEXT for edits.');
+    return [match[1], field(match[2], 'criterion')];
+  }));
+}
+
 export const goalCommands = {
+  'goal milestone add': milestoneCommand('add', { title: 'string', due: 'string', criterion: 'list' }, 1,
+    options => ({ title: needed(options, 'title', 'title'), due: date(needed(options, 'due', 'due'), 'due'),
+      criteria: (options.criterion ?? []).map(value => field(value, 'criterion')) })),
+  'goal milestone edit': milestoneCommand('edit', { title: 'string', due: 'string', criterion: 'list' }, 2,
+    options => defined({ title: options.title === undefined ? undefined : field(options.title, 'title'),
+      due: options.due === undefined ? undefined : date(options.due, 'due'), criteria: criterionEdits(options) })),
+  'goal milestone check': milestoneCommand('check', { done: 'string', evidenceRef: 'string' }, 3,
+    options => defined({ done: choice(needed(options, 'done', 'done'), ['true', 'false'], 'done') === 'true',
+      evidenceRef: options.evidenceRef === undefined ? undefined : field(options.evidenceRef, 'evidence-ref') })),
+  'goal milestone move': milestoneCommand('move', { toDue: 'string', reason: 'string' }, 2,
+    options => ({ toDue: date(needed(options, 'toDue', 'to-due'), 'to-due'), reason: reasonOf(options, 'goal milestone move') })),
+  'goal milestone reach': milestoneCommand('reach', {}, 2, () => ({})),
+  'goal milestone miss': milestoneCommand('miss', { reason: 'string' }, 2,
+    options => ({ reason: reasonOf(options, 'goal milestone miss') })),
+
   'goal list': {
     summary: 'goal list --project P [--type outcome|guardrail]: Guardrails by rank, then Outcomes, with state and owner.',
     spec: { project: 'string', type: 'string' },

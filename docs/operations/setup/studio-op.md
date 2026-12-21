@@ -629,6 +629,12 @@ The existing advanced operator commands remain available:
 | `goal new --project <p> --type outcome\|guardrail --title <t> --owner <team member> [--contributor <team member>]... [--reason <text>]` | `POST /api/projects/{p}/goals` | Outcome: `[--measure <m>] [--target-date yyyy-MM-dd]`, starts `proposed`. Guardrail: `--check <what> --frequency <f> --threshold <t> --consequence <c> --rank <n> [--hard-limit] [--review-date yyyy-MM-dd]`, starts `defined`. A flag of the other type exits 2. Owner only. |
 | `goal set <key> [--title <t>] [--owner <team member>] [--contributor <team member>]... [--clear-contributors] [--measure <m>] [--target-date <d>] [--health on-track\|at-risk\|off-track] [--check <what>] [--frequency <f>] [--threshold <t>] [--consequence <c>] [--review-date <d>] [--rank <n>] [--hard-limit\|--no-hard-limit] [--confirm-threshold] [--reason <text>]` | `GET /api/projects/{p}/goals/{key}`, `PUT /api/projects/{p}/goals/{key}`, `PUT /api/projects/{p}/goals/{key}/governance` | Owner only. Reads the goal and sends its revision. `--rank`, `--hard-limit`, `--no-hard-limit` and `--confirm-threshold` go to the governance route and need `--reason`. With both kinds the fields go first. A 403 from the governance route exits 4 with `owner-only`. |
 | `goal move <key> --to <state> --reason <text>` | `GET /api/projects/{p}/goals/{key}`, `POST /api/projects/{p}/goals/{key}/move` | The reason is one line of 1 to 500 characters. A move the state machine does not allow exits 6 (`invalid-transition`). |
+| `goal milestone add KEY --title TEXT --due yyyy-MM-dd [--criterion TEXT ...]` | `POST /api/projects/{p}/goals/{key}/milestones` | Adds a planned milestone. |
+| `goal milestone edit KEY M1 [--title TEXT] [--due DATE] [--criterion C1=TEXT ...]` | `PUT /api/projects/{p}/goals/{key}/milestones/{id}` | Edits a planned milestone. |
+| `goal milestone check KEY M1 C1 --done true\|false [--evidence-ref REF]` | `POST /api/projects/{p}/goals/{key}/milestones/{id}/criteria/{cid}` | Checks or reopens a criterion. |
+| `goal milestone move KEY M1 --to-due DATE --reason TEXT` | `POST /api/projects/{p}/goals/{key}/milestones/{id}/move` | Records a date move. |
+| `goal milestone reach KEY M1` | `POST /api/projects/{p}/goals/{key}/milestones/{id}/reach` | Reaches a milestone with all criteria done. |
+| `goal milestone miss KEY M1 --reason TEXT` | `POST /api/projects/{p}/goals/{key}/milestones/{id}/miss` | Records a missed milestone. |
 | `goal continue <key> --check <what> --frequency <f> --threshold <t> --consequence <c> --rank <n> [--hard-limit] [--title <t>] [--review-date <d>] --reason <text>` | `GET /api/projects/{p}/goals/{key}`, `POST /api/projects/{p}/goals/{key}/continue-as-guardrail` | Owner only. Continues an achieved Outcome as a new Guardrail and prints both keys. |
 | `doc set <dossier> [--project <p>] (--goal <key>... \| --clear-goals)` | `GET /api/projects/{p}/workbenches`, `PUT /api/projects/{p}/workbenches/{id}/goals` | Replaces the goals a Dossier serves. `<dossier>` is the folder id or the key (`AGT-W12`); a key is looked up in the Dossier list and also names the project. Without `--goal` or `--clear-goals`, `doc set` changes the Dossier fields (row above); goal flags and field flags in one call exit 2 (`invalid-option`). |
 
@@ -1340,7 +1346,7 @@ The `goal` commands read and change the goals of a project; `doc set` links a
 Dossier to the goals it serves. What a goal is, its states, rank, hard limits
 and thresholds: [Goals](../goals.md).
 
-- `goal set`, `goal move` and `goal continue` read the goal first and send
+- `goal set`, `goal move`, `goal continue` and `goal milestone` commands read the goal first and send
   its `revision` as `expectedRevision`. Another writer in between makes
   Studio answer 409 `stale-revision` (exit 6); run the command again. `goal
   new` and `doc set --goal` send no revision; a write that collides with

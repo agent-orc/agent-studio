@@ -66,7 +66,8 @@ public sealed class StudioVersionCapture(IServiceProvider services)
             cli, model, thinking);
         store.StartRun(StudioRunIds.Coding(project, job, attempt),
             StudioVersionIdentity.Union(Run(project, template, cli, model, thinking, at),
-                materials.Select(material => material.Entry)), at, materials, input);
+                materials.Select(material => material.Entry)), at,
+            SkillMaterials(selection, watched: false, includeExtensionCandidates: true), input);
     }
 
     internal IReadOnlyList<StudioDecisionVersion> DeliveredSkills(RunSkillSelection? selection, DateTime at,
@@ -80,7 +81,8 @@ public sealed class StudioVersionCapture(IServiceProvider services)
         return StudioVersionIdentity.Union(materials.Select(material => material.Entry));
     }
 
-    private static IReadOnlyList<StudioVersionMaterial> SkillMaterials(RunSkillSelection? selection, bool watched)
+    private static IReadOnlyList<StudioVersionMaterial> SkillMaterials(RunSkillSelection? selection, bool watched,
+        bool includeExtensionCandidates = false)
     {
         if (selection is null) return [];
         var entries = new List<StudioVersionMaterial>();
@@ -89,13 +91,15 @@ public sealed class StudioVersionCapture(IServiceProvider services)
         entries.Add(new(role, selection.RoleContent));
         foreach (var candidate in receipt.Candidates)
         {
-            if (!watched && candidate.Reason is not (RunSkillSelection.Included or RunSkillSelection.Extension)) continue;
+            if (!watched && candidate.Reason is not (RunSkillSelection.Included or RunSkillSelection.Extension)
+                && !(includeExtensionCandidates && candidate.Reason == "excluded-trigger")) continue;
             var package = selection.Packages.Single(item => item.SkillId == candidate.SkillId);
             if (package.Text is null || candidate.Version is null) continue;
             var digest = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(package.Text)));
             var entry = new StudioDecisionVersion(StudioVersionKinds.Skill, candidate.SkillId, digest)
                 { Number = candidate.Version };
             entries.Add(new(entry, package.Text));
+            if (!watched && candidate.Reason == "excluded-trigger") continue;
             // Earlier selection pins did not carry provenance. Recover it only
             // when the pinned design skill is identical to the shipped bundle.
             var rulePackage = package;
