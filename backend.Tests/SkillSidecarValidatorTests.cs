@@ -32,9 +32,10 @@ public sealed class SkillSidecarValidatorTests
     [InlineData("task-api", "queue-keeper")]
     public void Reads_installed_task_procedure_sidecars(string folder, string owner)
     {
-        var metadata = AgentStudio.Runner.RunSkillSelector.ReadResource($"{folder}.skill.json");
-        Assert.NotNull(metadata);
-        var skill = SkillSidecarValidator.Parse(metadata);
+        var package = Assert.Single(AgentStudio.Runner.RunSkillSelector.InstalledPackages(),
+            entry => entry.Package == folder);
+        Assert.Null(package.Error);
+        var skill = Assert.IsType<SkillSidecarV1>(package.Sidecar);
 
         Assert.Equal(($"studio/{folder}", "1.0.0", "task-procedure", owner),
             (skill.Id, skill.Version, skill.Kind, skill.OwnerRoleId));
