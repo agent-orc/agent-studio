@@ -59,6 +59,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Fixtures/skill-catalogue/**/*"
+                      LogicalName="RoleSkills.%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\backend\OrchestratorApi.csproj" />
     <ProjectReference Include="..\update-service\UpdateService.csproj">
       <Aliases>UpdSvc</Aliases>

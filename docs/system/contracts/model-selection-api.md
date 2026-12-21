@@ -198,3 +198,37 @@ execution events.
 The usage cockpit response (`GET /api/usage/cockpit`) adds `shortStepReservePoints` and `routingUsage`, an array of `{ "provider": string, "executions": number, "switchExecutions": number }`. It counts `executed` receipts for the current usage-calendar week in visible projects; unscoped receipts require permission to see unattributed usage. A switched execution has different `from.cliType` and `to.cliType`. Return receipts use the returned route as `from`, so they do not count as switches. Historical calls without execution receipts are not inferred.
 
 The monolith stores events as daily JSONL under `<TaskRepository>/.runtime/model-selection/`. Event files are retained for 90 days; daily count summaries by provider, rule, and consumer are retained for 400 days. The active projection is rebuilt from the last 14 days at startup.
+
+## Temporary card distribution moves (AGT-5243)
+
+The backend owns `.runtime/quota-distribution/card-moves.json` in the task
+repository. A move has a stable ID, project and card key, target CLI, model and
+thinking level, UTC expiry, optional usage-percent ceiling, round and decision
+record references, reason, actor and creation time. Ended records retain their
+end reason and timestamp. Card route fields remain untouched.
+
+All three operations require `workspace.operate`. The two writes use operator
+operation `routing.distribution.apply` (T1, free confirmation level).
+
+- `POST /api/quota-distribution/moves` accepts an array of objects with
+  `cardKey`, `project`, `targetCli`, `model`, `thinkingLevel`, `until`,
+  optional `endsAtUsedPct`, `roundId`, `decisionRecordId` and `reason`.
+  Each item is checked against current distribution facts. Returns an array
+  of `{move, reason}` with HTTP 200 if all apply, or HTTP 409 if any item is
+  refused. Successful items in a mixed response are durable. A refusal has
+  a null move and a policy reason code. Expiry cannot exceed the allowed reset.
+- `GET /api/quota-distribution/active` returns the currently active move records,
+  reconciling expired and guarded moves as it reads.
+- `POST /api/quota-distribution/moves/{id}/undo` takes the ID returned on apply.
+  Returns the ended record (including for repeated undo), or HTTP 404 for an
+  unknown ID.
+
+The selection service considers active moves for fresh coding selections only.
+It rechecks claimed, hard-pin and Owner-route guards and uses the existing
+operator-switch planner. A successful move must match the complete target
+route. The ledger records rule `team-distribution` with `distributionMoveId`,
+without creating an enduring fallback hysteresis entry. A planner refusal
+retains normal selection and records the refused move ID and reason.
+Apply, expiry and undo emit `distribution_move` timeline entries with move
+and decision record IDs, from and to routes, operation and reason. A periodic
+backend reconciliation also ends expired moves without a selection call.

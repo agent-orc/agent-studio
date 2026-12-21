@@ -7,6 +7,7 @@ using AgentStudio.Shared;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.AspNetCore.Mvc.Testing;
 using AgentStudio.Tasks;
+using AgentStudio.Runner;
 using AgentStudio.TeamMembers;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -28,7 +29,8 @@ public sealed partial class TeamMemberEndpointsTests
         var skills = JsonSerializer.Deserialize<SkillLibraryEntry[]>(
             (await ReadOk(owner.GetAsync($"/api/workspaces/{workspace}/skills"))).GetRawText(), SkillJson)!;
 
-        Assert.Equal(["studio/angular", "studio/design", "studio/dotnet", "studio/operator", "studio/task-api"], skills.Select(skill => skill.Id));
+        Assert.Equal(["design/editorial", "design/playful", "studio/angular", "studio/design", "studio/dotnet",
+            "studio/operator", "studio/task-api"], skills.Select(skill => skill.Id));
         Assert.All(skills, skill => Assert.Null(skill.Error));
         Assert.All(skills.Where(skill => skill.Id is "studio/operator" or "studio/task-api"), skill =>
             Assert.Equal("1.0.0", skill.Version));
@@ -248,28 +250,36 @@ public sealed partial class TeamMemberEndpointsTests
     }
 
     [Fact]
-    public void An_invalid_or_missing_sidecar_is_an_error_row_with_the_validator_message()
+    public void Catalogue_discovers_fixture_packages_and_rejects_duplicate_ids()
     {
-        var invalid = JsonSerializer.Serialize(new
-        {
-            schemaVersion = 2, id = "studio/broken", version = "1.0.0", kind = "area-best-practice",
-            ownerRoleId = "quality-lead", roles = new[] { "developer" },
-            triggers = new { anyOf = new[] { new { paths = new[] { "backend/**" } } }, modes = new[] { "coding" } },
-            deliveryFiles = Array.Empty<string>(),
-        });
+        var catalogue = SkillCatalogue.Load(typeof(TeamMemberEndpointsTests).Assembly);
+        var entries = SkillLibrary.Entries(catalogue);
 
-        var entries = SkillLibrary.Entries([
-            new("broken", invalid), new("unparsable", "{\"id\": "), new("empty", null),
-            new("studio-dotnet", AgentStudio.Runner.RunSkillSelector.ReadResource("studio-dotnet.skill.json")),
-        ]);
-
+        var added = Assert.Single(catalogue, package => package.Package == "new-package");
+        Assert.Equal("# Fixture skill\n\n\n## references/guide.md\n\nFixture reference.\n", added.Bundle);
+        Assert.Equal("fixture/new", entries[0].Id);
         Assert.Null(entries[0].Error);
-        Assert.Equal(["studio-dotnet", "broken", "empty", "unparsable"], entries.Select(entry => entry.Package));
+        Assert.DoesNotContain(entries, entry => entry.Package == "no-sidecar");
+
+        var duplicates = entries.Where(entry => entry.Package.StartsWith("duplicate-", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(2, duplicates.Length);
+        Assert.All(duplicates, entry =>
+        {
+            Assert.Equal("duplicate-skill-id", entry.Error);
+            Assert.Null(entry.Id);
+        });
+        var selection = RunSkillSelector.Select("T-1", "coding", null, ["backend/X.cs", "frontend/X.scss"], catalogue);
+        var candidate = Assert.Single(selection.Receipt.Candidates);
+        Assert.Equal("studio/design", candidate.SkillId);
+        Assert.Equal("included", candidate.Reason);
+        Assert.Equal("studio/design", Assert.Single(selection.Packages).SkillId);
+
         var broken = entries.Single(entry => entry.Package == "broken");
         Assert.Equal("schemaVersion must be 1.", broken.Error);
         Assert.Null(broken.Id);
         Assert.Empty(broken.Roles);
-        Assert.Equal("skill.json is missing.", entries.Single(entry => entry.Package == "empty").Error);
         Assert.False(string.IsNullOrWhiteSpace(entries.Single(entry => entry.Package == "unparsable").Error));
+        Assert.Equal("Delivery file is missing: references/guide.md",
+            entries.Single(entry => entry.Package == "missing-file").Error);
     }
 }
