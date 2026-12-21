@@ -541,7 +541,12 @@ diagnostic; it does not make Git or scanner work permissible on a core read.
   relates them to the source concept. Each `implementationTasks` entry is one
   independently reviewable slice and becomes one card with a bounded
   `acceptanceScope`. Promotion rejects an open-ended entry such as `implement
-  all recommendations`; use one entry per slice. An entry's `dependsOn` slice
+  all recommendations`; use one entry per slice. An entry whose
+  `acceptanceScope` is not an object (for example a plain sentence) still
+  loads: the Workbench catalogue reads that scope as absent, the concept review
+  reports `implementationTasks[<n>].acceptanceScope has an unsupported ...
+  shape` with the fix hint, and promotion refuses the entry until the scope is
+  rewritten as `{deliveryMode, slice, criteria}`. An entry's `dependsOn` slice
   ids become plain `dependsOn` edges to the predecessor slice cards (not
   `requiresCompletion` edges on the concept), and promoting a slice also
   promotes its predecessors first. An entry can also declare existing producer
