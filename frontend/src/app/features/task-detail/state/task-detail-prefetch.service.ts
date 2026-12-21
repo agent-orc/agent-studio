@@ -385,6 +385,7 @@ export class TaskDetailPrefetchService {
     const pins = core.pins;
     const runtime = core.runtime;
     return (info.summary ?? null) !== (core.summary ?? null)
+      || (info.goal !== undefined && !sameGoal(info.goal, core.goal))
       || (info.archiveState !== undefined && (info.archiveState ?? null) !== (core.archiveState ?? null))
       || (info.enteredLaneAt !== undefined && (info.enteredLaneAt ?? null) !== (core.enteredLaneAt ?? null))
       || (info.released !== undefined && info.released !== core.released)
@@ -492,4 +493,9 @@ export class TaskDetailPrefetchService {
       }
     }
   }
+}
+
+/** Whether two goal links name the same goal and milestone; absent and null are the same. */
+function sameGoal(a: TaskInfo['goal'], b: TaskCore['goal']): boolean {
+  return (a?.key ?? null) === (b?.key ?? null) && (a?.milestone ?? null) === (b?.milestone ?? null);
 }

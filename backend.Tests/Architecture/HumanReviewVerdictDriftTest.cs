@@ -2,7 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Xunit;
 
-namespace AgentStudio.Tests;
+namespace AgentStudio.Tests.Architecture;
 
 /// <summary>
 /// Mechanically enforces the rule behind the bug

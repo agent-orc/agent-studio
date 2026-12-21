@@ -1543,8 +1543,10 @@ automatic HTTPS (`RUN_TARGET_ACME_EMAIL`). `cloudflare` sites use the origin
 certificate in `RUN_TARGET_CLOUDFLARE_CERT_DIR` (`origin.pem`, `origin.key`;
 SSL mode Full strict) or else Caddy's internal CA (SSL mode Full). With
 `RUN_TARGET_CLOUDFLARE_TRUSTED_PROXIES` set, the client IP comes from
-`CF-Connecting-IP`. Studio offers a declared domain only when it falls under one
-of the project's operator-owned suffixes. They are set with
+`CF-Connecting-IP`. The edge overwrites the upstream `X-Studio-Client-IP`
+header with Caddy's resolved client IP for every request. Apps can use this
+header for per-client throttling when access is confined to the edge. Studio
+offers a declared domain only when it falls under one of the project's operator-owned suffixes. They are set with
 `PUT /api/projects/{project}/run-target-domain-suffixes`
 (`{ "suffixes": ["example.com"] }`) and kept in Studio's project settings,
 never in the repository. `example.com` covers itself and its subdomains;
@@ -3177,8 +3179,9 @@ unreported claim expires with its lease and is queued again.
   lifecycle visibility, usage, and short summaries. Project contexts are
   permanent; archived task contexts are retained with `hiddenAt` and omitted
   from the current list. Local orchestrator chat JSONL is migration input only.
-- Project chat reference chips carry stable task, page, repository-file, or
-  project-qualified commit ids only. The backend resolves them on the selected
+- Project chat reference chips carry stable task, page, repository-file,
+  chat-attachment (a composer text file under `.orchestrator/chat-attachments/`,
+  CH-11), or project-qualified commit ids only. The backend resolves them on the selected
   execution checkout after route and project validation. The UI exposes the
   resulting Task Server receipt through the Used context inspector instead of
   trusting browser-supplied source bodies.

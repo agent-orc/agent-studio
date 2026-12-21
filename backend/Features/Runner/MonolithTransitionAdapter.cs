@@ -232,6 +232,9 @@ public static class MonolithTransitionAdapter
 
     public static string? DistributionCardGuard(DistributionCard card) => QuotaDistributionPolicy.CardGuard(card);
 
+    /// <summary>AGT-5281: a Ready card of a paused Outcome is held; running cards finish.</summary>
+    public static GoalPickupDecision GoalPickup(GoalPickupFacts facts) => GoalPausePickupPolicy.Decide(facts);
+
     public static ProviderFitTable ProviderFitTableOrFallback(ProviderFitTable? table, out string? error)
         => ProviderFitPolicy.AcceptTable(table, out error);
 
@@ -241,8 +244,6 @@ public static class MonolithTransitionAdapter
 
     public static DispatchPlan DispatchPlan(DispatchFacts facts, DispatchStrategy strategy)
         => DispatchPlanPolicy.Plan(facts, strategy);
-
-    public static int DispatchOrder(DispatchReadyCard a, DispatchReadyCard b) => DispatchPlanPolicy.CompareOrder(a, b);
 
     public static bool DispatchSemanticPair(bool deterministicRed, bool sameWindow, int members,
         bool namedByIsolation, IReadOnlyList<string> forecastOverlap)

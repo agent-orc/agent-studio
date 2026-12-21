@@ -52,6 +52,23 @@ public sealed record RemoteChatWorkRenewRequest(
     bool Heavy = false,
     double? CpuPercent = null);
 
+/// <summary>Best-effort live output for a single fenced claim. Completion carries the full answer.</summary>
+public sealed record RemoteChatWorkProgressRequest(
+    string WorkId,
+    string ClaimToken,
+    string RunnerId,
+    long Batch,
+    IReadOnlyList<RemoteChatProgressEvent> Events);
+
+public sealed record RemoteChatProgressEvent(
+    string Type,
+    DateTime At,
+    string Label,
+    string? StepId = null,
+    string? Kind = null,
+    string? Text = null,
+    bool Failed = false);
+
 public sealed record RemoteChatWorkCompletionRequest(
     string WorkId,
     string ClaimToken,

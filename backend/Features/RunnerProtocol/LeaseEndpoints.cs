@@ -611,6 +611,18 @@ public static partial class LeaseEndpoints
                     : Results.Conflict(new { renewed = false, error = "stale project-chat claim" });
             }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
 
+        app.MapPost("/api/runner/project-chat/progress",
+            (RemoteChatWorkProgressRequest req, HttpContext context, RemoteChatWorkBroker broker) =>
+            {
+                if (!RunnerMatches(context, req.RunnerId))
+                    return Results.Unauthorized();
+                if (!RemoteChatWorkBroker.ValidProgress(req))
+                    return Results.BadRequest(new { error = "invalid project-chat progress" });
+                return broker.Progress(req)
+                    ? Results.Ok(new { accepted = true })
+                    : Results.Conflict(new { accepted = false, error = "stale project-chat claim" });
+            }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
+
         app.MapPost("/api/runner/project-chat/complete",
             (RemoteChatWorkCompletionRequest req, HttpContext context, RemoteChatWorkBroker broker) =>
             {
@@ -1142,10 +1154,13 @@ public static partial class LeaseEndpoints
                 TaskIndexWork.FilterRows(liveSnapshot.Count);
                 var dependencyTargets = waitsOn.DependencyTargets(liveSnapshot.Where(t => t.State == TaskStates.Ready));
                 var dependencyStatuses = dependencyGitProjection.ReadDependencyIntegration(dependencyTargets);
+                // AGT-5281: a paused Outcome holds its Ready cards out of the claim.
+                var goalPauses = context.RequestServices.GetService<AgentStudio.Goals.GoalPauseReader>();
                 TaskIndexWork.FilterRows(liveSnapshot.Count);
                 var routable = liveSnapshot
                     .Where(t => !t.Fixture && t.State == TaskStates.Ready
                         && !t.WaitingForEngineDecision)
+                    .Where(t => goalPauses?.Decide(t).Admit != false)
                     // SM-9: a runner credential claims only cards of its bound projects.
                     .Where(t => RunnerProjectBinding.Allows(runnerPrincipal, t.ProjectName, projects))
                     .Where(t =>

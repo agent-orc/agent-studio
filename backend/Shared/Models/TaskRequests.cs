@@ -541,6 +541,7 @@ public sealed record DecisionCardSourceInput(string Kind, string Ref, string Rev
 
 public record DecideCardRequest
 {
+    public IReadOnlyList<string>? GoalKeys { get; init; }
     public IReadOnlyList<DecisionCardSourceInput>? ReadSources { get; init; }
 
     public string? OptionId { get; init; }

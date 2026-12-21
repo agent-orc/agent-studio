@@ -63,7 +63,12 @@ or commit attribution.
 
 Studio's project dialog offers an existing repository and a generated GitHub
 repository. The generated mode sends owner, repository name, visibility and
-template to `POST /api/projects` in `createRepository`. An omitted `host` or
+template to `POST /api/projects` in `createRepository`. Accepted template IDs
+are `static-web`, `container-service` and `web-app`. The web-app starter
+includes PostgreSQL managed database declarations for edge hosting, account
+and session routes, numbered migrations, an installable PWA and a backup
+row-count check. See [its README](../../../project-templates/web-app/README.md).
+An omitted `host` or
 `host: "github"` selects GitHub. Set `ProjectOnboarding:AllowedOwners` to the
 list of GitHub account logins Studio may provision for. An empty list disables
 GitHub repository creation. In the networked profile this operation requires

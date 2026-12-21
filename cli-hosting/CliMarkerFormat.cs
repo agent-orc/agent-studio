@@ -1,7 +1,7 @@
 namespace AgentStudio.Cli;
 
 /// <summary>
-/// Low-level string primitives shared by every <see cref="ICliOutputRenderer"/>.
+/// Low-level string primitives shared by every CLI output renderer.
 /// These exist so the marker-line vocabulary (the <c>● &lt;verb&gt; &lt;target&gt;</c>
 /// convention the frontend activity-log parser classifies) stays byte-identical
 /// across CLIs instead of each driver re-deriving "split a model message into

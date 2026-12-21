@@ -95,6 +95,59 @@ public sealed class GoalServiceTests : IDisposable
         ["state"] = "active", ["owner"] = "product-manager", ["milestones"] = new JsonArray(Milestone()),
     };
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("{}")]
+    [InlineData("""{"ownerOnly":["create-card"],"forbidden":["write-journal"]}""")]
+    public void Outcome_limits_validate_read_and_classify(string? limitsJson)
+    {
+        var (goals, _, shortCode) = Services();
+        var key = $"{shortCode}-G1";
+        var file = OutcomeFile(key);
+        if (limitsJson is not null) file["limits"] = JsonNode.Parse(limitsJson);
+        Assert.Null(GoalContracts.FileError(file.ToJsonString(), key));
+        var directory = Directory.CreateDirectory(Path.Combine(_root, "docs", "goals"));
+        File.WriteAllText(Path.Combine(directory.FullName, key + ".json"), file.ToJsonString());
+
+        var goal = goals.Get("Project", key);
+        Assert.NotNull(goal);
+        if (limitsJson is null) Assert.Null(goal.Limits);
+        else Assert.NotNull(goal.Limits);
+
+        var restricted = limitsJson?.Contains("ownerOnly") == true;
+        Assert.Equal(restricted ? GoalActionPermission.OwnerNeeded : GoalActionPermission.Allowed,
+            GoalLimitPolicy.Classify("create-card", goal.Limits));
+        Assert.Equal(restricted ? GoalActionPermission.Forbidden : GoalActionPermission.Allowed,
+            GoalLimitPolicy.Classify("write-journal", goal.Limits));
+        Assert.Equal(GoalActionPermission.OwnerNeeded, GoalLimitPolicy.Classify("production-deploy", goal.Limits));
+        Assert.Equal(GoalActionPermission.Forbidden, GoalLimitPolicy.Classify("production-switch-over", goal.Limits));
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("[]")]
+    [InlineData("""{"ownerOnly":null}""")]
+    [InlineData("""{"forbidden":"purchase"}""")]
+    [InlineData("""{"forbidden":[null]}""")]
+    [InlineData("""{"ownerOnly":[1]}""")]
+    [InlineData("""{"ownerOnly":[" "]}""")]
+    [InlineData("""{"forbidden":[" purchase "]}""")]
+    public void Invalid_outcome_limits_are_refused(string json)
+    {
+        var goal = OutcomeFile();
+        goal["limits"] = JsonNode.Parse(json);
+        Assert.Contains("limits", GoalContracts.FileError(goal.ToJsonString(), "AGT-G1"));
+    }
+
+    [Fact]
+    public void Guardrails_refuse_outcome_limits()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "goals", "AGT-G1.json");
+        var goal = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        goal["limits"] = new JsonObject();
+        Assert.Contains("Only Outcomes", GoalContracts.FileError(goal.ToJsonString(), "AGT-G1"));
+    }
+
     [Fact]
     public void Milestones_read_in_due_order_with_derived_display_states()
     {
@@ -831,6 +884,43 @@ public sealed class GoalServiceTests : IDisposable
         Assert.Contains("title", entry.Change.Diff.Fields);
         Assert.DoesNotContain("history", entry.Change.Diff.Fields);
         Assert.Equal(id.Split(':')[0], store.Read(entry.DecisionId)!.Project);
+    }
+
+    [Fact]
+    public void The_pause_reader_submits_a_paused_outcome_as_a_fact_until_the_owner_resumes_it()
+    {
+        // AGT-5281: the pickup host reads the goal state through GoalService.
+        var clock = new FakeTimeProvider(Now);
+        var (goals, _, _, _) = ServicesWithDocs(clock);
+        var owner = new StudioUser
+        {
+            Id = "usr_owner", Username = "owner", DisplayName = "Owner", Role = StudioRoles.Owner,
+            PasswordHash = "unused", CreatedAt = Now.UtcDateTime, PasswordChangedAt = Now.UtcDateTime,
+        };
+        var key = CreateOutcome(goals);
+        Assert.True(goals.Move("Project", key, new MoveGoalRequest { To = "active", Reason = "Work started." }).Success);
+        var paused = goals.Move("Project", key,
+            new MoveGoalRequest { To = "paused", Reason = "Focus elsewhere.", PausedUntil = "2027-01-15" }, owner);
+        Assert.True(paused.Success, paused.Error);
+        var reader = new GoalPauseReader(goals, clock);
+        var card = new TaskInfo
+        {
+            Id = "card", Key = "AGT-1", State = TaskStates.Ready, ProjectName = "Project", Goal = new TaskGoalLink(key),
+        };
+
+        var fact = Assert.Single(reader.Paused("Project"));
+        Assert.Equal(new AgentStudio.OrchestrationDecisions.GoalPaused(key, Now, new DateOnly(2027, 1, 15)), fact);
+        var held = reader.Decide(card);
+        Assert.False(held.Admit);
+        Assert.Equal("goal-paused", held.Reason);
+        Assert.True(reader.Decide(card with { State = TaskStates.Progress }).Admit);
+        Assert.True(reader.Decide(card with { Goal = null }).Admit);
+
+        Assert.True(goals.Move("Project", key, new MoveGoalRequest { To = "active", Reason = "Back on it." }, owner).Success);
+        Assert.False(reader.Decide(card).Admit); // the pass still holds its read
+        clock.Advance(GoalPauseReader.PassLifetime);
+        Assert.Empty(reader.Paused("Project"));
+        Assert.True(reader.Decide(card).Admit);
     }
 
     private (GoalService Goals, WorkbenchGoalService Links, string ShortCode) Services()

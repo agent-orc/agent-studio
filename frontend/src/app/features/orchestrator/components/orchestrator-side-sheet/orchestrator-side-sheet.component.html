@@ -211,6 +211,8 @@
                follow-up queue (CH-6). -->
           <cac-chat
             class="sheet__composer" [appGraphMentions]="effectiveProject()" #referenceMentions="graphMentions"
+            [appChatAttachments]="effectiveProject()" #chatAttachments="chatAttachments"
+            [attachmentCli]="composerModel.effectiveSelection().cliType" [attachmentExecution]="executionContext()?.executionKind"
             variant="embedded"
             emptyState=""
             [pending]="sending()"
@@ -219,12 +221,13 @@
             [disabled]="sending() || loading() || executionReadiness()?.ready === false"
             [allowInputWhilePending]="true"
             [queuedFollowUps]="queuedFollowUps()"
-            [allowAttachments]="false"
+            [allowAttachments]="chatAttachments.capability().allowed" [maxAttachmentBytes]="chatAttachments.maxImageBytes"
             [contextAttachments]="cacContextAttachments()"
             [placeholder]="composerPlaceholder()"
             [modelControl]="composerModel.control()"
             (contextAttachmentAddRequested)="requestContextAttachment()"
             (contextAttachmentRemoved)="onContextAttachmentRemoved($event)"
+            (textAttached)="addContextAttachment($event)"
             (submitMessage)="referenceMentions.reset(); onSubmit($event)"
             (stopRequested)="turnStream.stop(contextKey())"
             (followUpQueued)="referenceMentions.reset(); onFollowUpQueued($event)"

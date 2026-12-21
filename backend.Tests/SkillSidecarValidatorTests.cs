@@ -27,6 +27,25 @@ public sealed class SkillSidecarValidatorTests
         }
         """;
 
+    [Theory]
+    [InlineData("operator", "operations-warden")]
+    [InlineData("task-api", "queue-keeper")]
+    public void Reads_installed_task_procedure_sidecars(string folder, string owner)
+    {
+        var metadata = AgentStudio.Runner.RunSkillSelector.ReadResource($"{folder}.skill.json");
+        Assert.NotNull(metadata);
+        var skill = SkillSidecarValidator.Parse(metadata);
+
+        Assert.Equal(($"studio/{folder}", "1.0.0", "task-procedure", owner),
+            (skill.Id, skill.Version, skill.Kind, skill.OwnerRoleId));
+        Assert.Contains(owner, skill.Roles);
+        Assert.Equal(["coding", "concept"], skill.Triggers.Modes);
+        if (folder == "task-api")
+            Assert.Equal(["references/endpoints.md", "references/known-pitfalls.md", "references/states.md"], skill.DeliveryFiles);
+        else
+            Assert.Empty(skill.DeliveryFiles);
+    }
+
     [Fact]
     public void Reads_a_valid_sidecar()
     {

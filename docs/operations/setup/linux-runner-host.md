@@ -15,6 +15,9 @@ and the binding lease contract in
 the Runner API surface added by RM-3 (fenced lease) and RM-4 (log + artifact
 upload).
 
+The gate host reverse SSH tunnel to the Studio server is covered in the
+[gate host link setup](gate-host-link.md).
+
 ## Credential inventory and rotation plans (WI-1)
 
 After updating Studio and Task Server, open Settings > Credentials. Check the

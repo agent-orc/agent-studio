@@ -469,7 +469,8 @@ public sealed class DossierAuthoringService
                 return new StudioDecisionWrite(source, project, entry.Question ?? entry.Title,
                     [.. entry.Options.Select(option => new StudioDecisionOption(option.Key, option.Value))],
                     StudioDecisionWriter.DossierPlace(snapshot.EntryRelPath, entry.Id, "decision",
-                        cardKey is null ? [] : [cardKey]),
+                        cardKey is null ? [] : [cardKey],
+                        WorkbenchGoalService.ReadDescriptorGoals(System.Text.Json.JsonSerializer.SerializeToElement(snapshot.Descriptor))),
                     step, $"{action}:{snapshot.DescriptorFingerprint}",
                     ExistingOnly: entry.Status == "superseded" || action == "reopen");
             }).ToArray();

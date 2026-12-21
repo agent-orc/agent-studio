@@ -109,8 +109,10 @@ public sealed class DeliveryChainReconciler : BackgroundService, IAiOperatorEffe
             var verdict = verdicts?.GetValueOrDefault(AutoReviewStrandingWatchdog.CardKey(card)) ?? default;
             statuses.TryGetValue(card.TaskKey, out var status);
             var cached = memo.Facts;
+            var gateHostWaitExpired = _gateFailures?.HostWaitExpired(card, status);
             if (cached is null || !cached.VerdictConfirmed || cached.Verdict != verdict
-                || cached.FolderVersion != folderVersion || cached.Status != status)
+                || cached.FolderVersion != folderVersion || cached.Status != status
+                || cached.Facts?.GateHostWaitExpired != gateHostWaitExpired)
             {
                 var oldStatus = cached?.Status;
                 var requiresIntegration = AcceptanceIntegrationPolicy.IsIntegrationRequired(card);
@@ -261,7 +263,10 @@ public sealed class DeliveryChainReconciler : BackgroundService, IAiOperatorEffe
     private DeliveryChainOperatorFacts CurrentFacts(TaskInfo card, TaskIntegrationStatus? status,
         bool completedReopenLimitReached, bool? staleVerdict = null)
         => Facts(card, status, completedReopenLimitReached) with
-        { ReviewVerdictStale = staleVerdict ?? _stranding?.HasSupersededVerdict(card) == true };
+        {
+            ReviewVerdictStale = staleVerdict ?? _stranding?.HasSupersededVerdict(card) == true,
+            GateHostWaitExpired = _gateFailures?.HostWaitExpired(card, status),
+        };
 
     private static bool Verified(TaskIntegrationStatus? status)
         => status?.Status == IntegrationStatuses.Integrated
@@ -645,13 +650,14 @@ public sealed class DeliveryChainReconciler : BackgroundService, IAiOperatorEffe
                 gateParkCategory = routing.Route.Category;
             }
             else if (card.State == TaskStates.HumanReview
-                     && routing.Route.Action == GateFailureRouteAction.ReplayGate)
+                     && routing.Route.Action is GateFailureRouteAction.ReplayGate or GateFailureRouteAction.WaitForGateHost)
             {
                 // The replay ladder leaves accepted-integration cards to their
                 // backstop, so a stale Human Review card goes back to Auto
                 // Review, where the ladder replays it.
                 fatal = false;
                 target = TaskStates.AutoReview;
+                gateParkReason = routing.ParkReason;
             }
             else return Applied.None;
         }

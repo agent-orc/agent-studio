@@ -455,7 +455,7 @@ export interface OrchestratorActiveSurface {
 }
 
 export interface OrchestratorContextReference {
-  kind: 'task' | 'page' | 'repository-file' | 'commit';
+  kind: 'task' | 'page' | 'repository-file' | 'commit' | 'chat-attachment';
   reference: string;
   projectId?: string | null;
   revision?: string | null;
