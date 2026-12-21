@@ -23,6 +23,8 @@ export interface OperatorAttentionItem {
   evidence?: { label: string; href: string }[];
   /** AGT-5018: a Human review occurrence of a concept card waiting for its concept review. */
   conceptReview?: boolean;
+  /** AGT-5229: the kind of step a held chain head needs. */
+  stepCategory?: 'credential-or-login' | 'permission' | 'decision' | 'export-or-data' | 'other' | null;
 }
 
 export interface OperatorAttentionResponse {
@@ -45,7 +47,7 @@ export type AttentionClass =
   | 'incident' | 'decision' | 'concept-review' | 'dossier' | 'escalation' | 'human-review' | 'push-blocked' | 'gate-host' | 'post-merge'
   | 'approval' | 'host-enrollment' | 'red-develop' | 'overlap' | 'elevation' | 'integration-hold'
   | 'batch' | 'batch-record' | 'push'
-  | 'capacity' | 'quota'
+  | 'chain-head' | 'capacity' | 'quota'
   | 'host' | 'disk' | 'review-host' | 'installation' | 'other';
 
 /** Where a row's primary action leads. */
@@ -81,6 +83,8 @@ const CLASSES: readonly AttentionClassSpec[] = [
   { key: 'batch', label: 'Batch needs attention', action: 'Open batch panel', target: 'batch-gate' },
   { key: 'batch-record', label: 'Batch record unreadable', action: 'Open batch gate', target: 'batch-gate' },
   { key: 'push', label: 'Overdue pending push', action: 'Open batch gate', target: 'batch-gate' },
+  // AGT-5229: an escalated or parked card has held Ready cards for over 24 hours; the head needs a step.
+  { key: 'chain-head', label: 'Ready cards held by a blocked card', action: 'Open blocking card', target: 'card' },
   { key: 'capacity', label: 'Unused coding capacity', action: 'Open CLI usage', target: 'cli-usage' },
   { key: 'quota', label: 'Quota exhausted or fallback active', action: 'Open CLI usage', target: 'cli-usage' },
   { key: 'disk', label: 'Host disk space low', action: 'Open hosts', target: 'hosts' },
@@ -114,6 +118,7 @@ const CLASS_OF_TYPE: Readonly<Record<string, AttentionClass>> = {
   'batch-gate.stuck': 'batch',
   'push.pending-overdue': 'push',
   'push.blocked': 'push-blocked',
+  'chain-head.holding-ready': 'chain-head',
   'capacity.underused': 'capacity',
   'quota.exhausted': 'quota',
   'quota.fallback-active': 'quota',

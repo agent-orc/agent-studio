@@ -311,6 +311,35 @@ test.describe('Operator attention list', () => {
     await screenshot(page, 'gate-disk-operations-dark--mocked');
   });
 
+  // AGT-5229: an escalated head that holds Ready cards for more than 24 hours asks for its step.
+  test('a chain head holding Ready cards appears in Needs you with its blocker and held cards', async ({ page }) => {
+    const item = { id: 'chain-head.holding-ready|Agent Studio|AGT-5052|2026-12-19T08:00:00.0000000Z',
+      type: 'chain-head.holding-ready', project: 'Agent Studio', cardKey: 'AGT-5052', cards: ['AGT-5076', 'AGT-5081'],
+      title: 'Publish the release workflow', stepCategory: 'permission',
+      reason: 'AGT-5052 is escalated: The GitHub App lacks the workflows permission, push refused. It needs a permission step '
+        + '(category permission) and holds 2 Ready cards (AGT-5076, AGT-5081) for 30 h.',
+      observedAt: new Date(Date.now() - 30 * 3_600_000).toISOString(),
+      suggestedOperations: ['card.inspect', 'capacity.read'], evidence: [] };
+    await page.route('**/api/operator/attention', route => route.fulfill({ json: { items: [item], count: 1 } }));
+    await gotoStudio(page);
+    for (const { name, width, height } of VIEWPORTS) {
+      await page.setViewportSize({ width, height });
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        await openAndReconcile(page);
+        const group = page.getByTestId('attention-group-chain-head');
+        await expect(group).toContainText('Ready cards held by a blocked card');
+        const row = group.getByTestId('attention-row');
+        await expect(row).toContainText('lacks the workflows permission');
+        await expect(row).toContainText('AGT-5076, AGT-5081');
+        await expect(row.getByTestId('attention-row-action')).toHaveText('Open blocking card');
+        await row.scrollIntoViewIfNeeded();
+        await screenshot(page, `chain-head-${name}-${theme}--mocked`);
+        await page.getByTestId('studio-attention-list').getByRole('button', { name: 'Close' }).click();
+      }
+    }
+  });
+
   test('review host drift shows a status cue and opens its host detail', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.route('**/api/workbenches', route => route.fulfill({
