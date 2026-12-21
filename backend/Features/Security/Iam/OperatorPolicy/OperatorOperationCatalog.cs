@@ -57,6 +57,7 @@ public static class OperatorOperationIds
     /// <summary>AGT-4746: set or undo the model of review steps of one project.</summary>
     public const string StepRouteSet = "project.step-route.set";
     /// <summary>AGT-4746: prefer one provider for new and waiting cards, or end it.</summary>
+    public const string DistributionApply = "routing.distribution.apply";
     public const string ProviderPreferenceSet = "routing.provider-preference";
     /// <summary>
     /// AGT-4768: create a goal, set its fields, move its state, continue an
@@ -247,6 +248,8 @@ public static class OperatorOperationCatalog
             "Append a section to the prompt of a card that is not running"),
         new(OperatorOperationIds.StepRouteSet, OperatorTier.T1, OperatorScopeKinds.Project,
             "Set or undo the model of review steps"),
+        new(OperatorOperationIds.DistributionApply, OperatorTier.T1, OperatorScopeKinds.Workspace,
+            "Apply or undo a temporary card distribution move"),
         new(OperatorOperationIds.ProviderPreferenceSet, OperatorTier.T1, OperatorScopeKinds.Workspace,
             "Prefer one provider for new and waiting cards, or end it"),
         new(OperatorOperationIds.CardPlan, OperatorTier.T1, OperatorScopeKinds.Project,
@@ -374,9 +377,17 @@ public static class OperatorOperationCatalog
         new("POST", "/api/tasks/{}/prompt/append", OperatorOperationIds.CardPromptAppend),
         new("POST", "/api/projects/{}/step-routes", OperatorOperationIds.StepRouteSet),
         new("POST", "/api/projects/{}/step-routes/{}/undo", OperatorOperationIds.StepRouteSet),
+        new("POST", "/api/quota-distribution/moves", OperatorOperationIds.DistributionApply),
+        new("POST", "/api/quota-distribution/moves/{}/undo", OperatorOperationIds.DistributionApply),
         new("W", "/api/model-selection/policy/provider-preference", OperatorOperationIds.ProviderPreferenceSet),
         new("POST", "/api/operator/attention/dismiss", OperatorOperationIds.AttentionDismiss),
         new("POST", "/api/projects/{}/goals/{}/move", OperatorOperationIds.GoalChange),
+        new("POST", "/api/projects/{}/goals/{}/milestones", OperatorOperationIds.GoalChange),
+        new("PUT", "/api/projects/{}/goals/{}/milestones/{}", OperatorOperationIds.GoalChange),
+        new("POST", "/api/projects/{}/goals/{}/milestones/{}/criteria/{}", OperatorOperationIds.GoalChange),
+        new("POST", "/api/projects/{}/goals/{}/milestones/{}/move", OperatorOperationIds.GoalChange),
+        new("POST", "/api/projects/{}/goals/{}/milestones/{}/reach", OperatorOperationIds.GoalChange),
+        new("POST", "/api/projects/{}/goals/{}/milestones/{}/miss", OperatorOperationIds.GoalChange),
         new("PUT", "/api/projects/{}/workbenches/{}/goals", OperatorOperationIds.GoalChange),
         // AGT-4747: the desk's plain accept applies only a delivery its completion check admits: green acceptance.
         new("POST", "/api/operator/attention/{}/cards/{}/accept", OperatorOperationIds.CardAccept),

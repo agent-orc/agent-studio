@@ -146,6 +146,7 @@
 /api/model-selection/policy	free	-	-	-
 /api/model-selection/policy/pace	free	-	-	-
 /api/model-selection/policy/provider-preference	free	-	-	-
+/api/quota-distribution/active	free	-	-	-
 /api/model-selection/events	free	-	-	-
 /api/model-selection/plan	free	-	-	-
 /api/gate-artifacts/{runId}	free	-	-	-
@@ -348,6 +349,7 @@
 /api/projects/{projectName}/goals	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{projectName}/goals/{key}	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{projectName}/goals/{key}/decisions	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
+/api/projects/{projectName}/goals/{key}/status	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{projectName}/graph	free	-	-	-
 /api/projects/{projectName}/incident-webhook	free	-	-	-
 /api/projects/{projectName}/lane-sort-strategies	free	-	-	-

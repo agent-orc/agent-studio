@@ -123,3 +123,11 @@ describe('operator-park hold (AGT-4782)', () => {
     expect(holdHeadline('operator-park')).toBe('Parked by an operator, out of dispatch');
   });
 });
+
+describe('goal-paused hold (AGT-5281)', () => {
+  it('names the paused goal in the lane split and on the card', () => {
+    expect(readyWaitReason({ ...ready('a'), pickupHold: hold('goal-paused') }))
+      .toEqual({ kind: 'hold', code: 'goal-paused', label: 'goal paused' });
+    expect(holdHeadline('goal-paused')).toBe('Held while its goal is paused');
+  });
+});

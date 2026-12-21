@@ -1545,12 +1545,20 @@ public sealed partial class RemoteReviewWorkspace
             var authored = string.Equals(command.Aspect, "concept-fit", StringComparison.OrdinalIgnoreCase)
                 ? ConceptRemoteReviewPolicy.PrepareCheckoutPrompt(command.Prompt!)
                 : command.Prompt!;
+            var skillLength = command.ImplementationSkillBlockLength;
+            if (skillLength < 0 || skillLength > authored.Length || skillLength > ReviewAspectBudgetDefaults.MaximumContextCharacters)
+                throw new InvalidDataException("Invalid implementation skill block length in review plan.");
+            var skillBlock = skillLength == 0 ? string.Empty : authored[^skillLength..];
+            if (skillLength != 0) authored = authored[..^skillLength];
             if (string.Equals(command.Aspect, ReviewFindingIdentity.Aspect, StringComparison.OrdinalIgnoreCase))
                 authored += ReviewFindingIdentity.ReviewInstructions(_subject.OpenFindings);
             var input = ReviewAspectInputBudget.Compose(
                 authored,
                 reviewMaterial!,
-                screenshots);
+                screenshots, string.Empty, 0, skillBlock);
+            if (command.SkillOmission is { } omission)
+                artifacts.Add(await WriteArtifactAsync(
+                    $"review-skill-omission-{SafeSegment(command.StepId)}.txt", omission, includeContent: true, ct));
             var prompt = input.Prompt;
             if (input.Report != "No review input omitted.")
                 artifacts.Add(await WriteArtifactAsync(

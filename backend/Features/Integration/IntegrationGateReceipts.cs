@@ -267,7 +267,23 @@ public static class IntegrationGateReceipts
         }
     }
 
-    private sealed record ResourceEvidenceEntry(string? Command, string? Phase, GateStageEvidence? Stage);
+    internal static bool LastProcessObservedFailedTests(string body)
+    {
+        try
+        {
+            var entries = ReadBlock<List<ResourceEvidenceEntry>>(
+                body.Replace("\r\n", "\n", StringComparison.Ordinal), "resource-evidence.json");
+            return entries?.LastOrDefault()?.FailedTestsObserved == true;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            // Legacy or incomplete evidence can still be classified from its output.
+            return false;
+        }
+    }
+
+    private sealed record ResourceEvidenceEntry(
+        string? Command, string? Phase, GateStageEvidence? Stage, bool FailedTestsObserved = false);
 
     private static T? ReadBlock<T>(string body, string name) where T : class
     {

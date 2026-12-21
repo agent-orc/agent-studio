@@ -4620,6 +4620,20 @@
           <td>Three attempts from 15 December remained charged despite later successful gates on the same host. The repair card could not reach the gate host from its coding host.</td>
           <td>A fresh executed gate pass releases every spent or quarantined entry for its executor host, advances the repair generation, and wakes each current held delivery once with retained review. The system archives the open repair card with the proving delivery and time. The next fault starts at rung one.</td>
         </tr>
+        <tr id="case-agt-5251-reproduced-gate-command-failure">
+          <td>2026-12-21</td>
+          <td><code>AGT-5130</code> (fix <code>AGT-5251</code>)</td>
+          <td>Repository lint exited 1 on kori-gate and in its clean repeat. Develop contained a stale documentation-index entry.</td>
+          <td>The unavailable baseline caused an environment verdict, and triage used the toolchain fallback. Retry integration reached <code>gate-host-quarantined</code>, requiring a new delivery.</td>
+          <td>A reproduced command failure without crash evidence enters product triage. The develop comparison assigns the cause or records an undecidable product failure. Crash signatures retain their environment kind.</td>
+        </tr>
+        <tr id="case-agt-5300-merge-gate-host-wait">
+          <td>2026-12-21</td>
+          <td><code>AGT-5300</code><br><span class="small">merge-gate-host-wait</span></td>
+          <td>No CLI crashed. KORI was unreachable from 07:31Z to 07:38Z and its reverse tunnel port remained held until 07:43Z. AGT-5164, AGT-5011, AGT-5037, AGT-5238 and AGT-5232 reached <code>5e-escalated</code> and required manual Retry integration.</td>
+          <td>Per-card gate triage exhausted its transport retries and escalated even while the gate host outage monitor was open.</td>
+          <td>The per-card delivery chain holds current transport failures in Auto Review with a durable outage start and automatic host-reachable condition. When the host answers, the gate retry sweep replays each current wait with its retained review. A wait beyond the configured outage bound escalates once as <code>gate-environment-exhausted</code>.</td>
+        </tr>
       </tbody>
     </table>
 

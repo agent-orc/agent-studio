@@ -4,6 +4,8 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
+// clock-independent: all dated inputs exercise pure policy formatting with no current clock.
+
 /// <summary>
 /// AGT-3009: one test per gate-failure class, each fed a captured merge-gate
 /// evidence log (see <c>Fixtures/gate-failure-triage/README.md</c> for the two
@@ -97,6 +99,128 @@ public sealed class GateFailureTriagePolicyTests
             > bash scripts/npm-frontend.sh run build
             {output}
             """);
+
+    [Theory]
+    [InlineData("green", GateFailureClasses.Product)]
+    [InlineData("red", GateFailureClasses.IntegrationBranch)]
+    [InlineData("unavailable", GateFailureClasses.Undecidable)]
+    public void Reproduced_non_test_failure_in_an_old_receipt_is_attributed_by_its_baseline(
+        string baseline, string expectedClass)
+    {
+        var triage = GateFailureTriagePolicy.Classify(RepeatedCommandLog(baseline, "stale document index entry"));
+
+        Assert.Equal(expectedClass, triage.Class);
+        Assert.False(triage.IsEnvironment);
+        Assert.Contains("clean-repeat=red", triage.Markers);
+        Assert.Contains("node scripts/lint-repository.mjs", Assert.Single(triage.FailingItems));
+    }
+
+    [Theory]
+    [InlineData("csc exited with code 139", GateEnvironmentKinds.Toolchain)]
+    [InlineData("System.ExecutionEngineException", GateEnvironmentKinds.Toolchain)]
+    [InlineData("at testCaseInsensitiveFS (/repo/node_modules/vite/dist/node/chunks/config.js:1911:42)", GateEnvironmentKinds.Toolchain)]
+    [InlineData("JavaScript heap out of memory", GateEnvironmentKinds.WorkerCrash)]
+    [InlineData("stage-stalled: build made no progress", GateEnvironmentKinds.StageStalled)]
+    public void Crash_signature_outranks_a_reproduced_red_and_a_red_baseline(string output, string kind)
+    {
+        var triage = GateFailureTriagePolicy.Classify(RepeatedCommandLog("red", output));
+
+        Assert.Equal(GateFailureClasses.Environment, triage.Class);
+        Assert.Equal(kind, triage.Kind);
+        Assert.Equal("gate-environment:" + kind, triage.Fingerprint);
+    }
+
+    [Theory]
+    [InlineData("csc exited with code 139")]
+    [InlineData("System.ExecutionEngineException")]
+    [InlineData("at testCaseInsensitiveFS (/repo/node_modules/vite/dist/node/chunks/config.js:1911:42)")]
+    [InlineData("JavaScript heap out of memory")]
+    [InlineData("Worker exited unexpectedly")]
+    [InlineData("stage-stalled: build made no progress")]
+    [InlineData("oom-killed: the cgroup recorded an out of memory kill during verification")]
+    public void Crash_text_in_a_failed_test_does_not_override_product_evidence(string signature)
+    {
+        var displayName = $"Product.Tests.ReportsCrash(message: {signature})";
+        var log = RepeatedCommandLog("green",
+            $"  Failed {displayName} [12 ms]\n[stderr]   Error Message:\n[stderr]     Expected: {signature}");
+
+        foreach (var failureKind in new[] { "Code", "Environment" })
+        {
+            var receipt = log.Replace("failureKind=Environment", $"failureKind={failureKind}", StringComparison.Ordinal);
+            var triage = GateFailureTriagePolicy.Classify(receipt);
+
+            Assert.Equal(GateFailureClasses.Product, triage.Class);
+            Assert.Null(triage.Kind);
+            Assert.Equal([displayName], triage.FailingItems);
+        }
+    }
+
+    [Fact]
+    public void Crash_text_in_a_vitest_assertion_without_diagnosis_is_a_test_failure()
+    {
+        var triage = ClassifyBuildOutput(
+            "[stderr]  FAIL  src/app/check.spec.ts > reports a worker crash\n" +
+            "[stderr] AssertionError: expected Worker exited unexpectedly");
+
+        Assert.Equal(GateFailureClasses.Product, triage.Class);
+        Assert.Equal(["src/app/check.spec.ts > reports a worker crash"], triage.FailingItems);
+    }
+
+    [Fact]
+    public void Old_diagnostic_crash_marker_from_a_failed_test_does_not_spend_host_repair()
+    {
+        var log = RepeatedCommandLog("green",
+                "  Failed Product.Tests.ReportsCrash [12 ms]\n[stderr] Expected: csc exited with code 139")
+            .Replace("diagnosis=unclassified-first-occurrence confidence=0.20",
+                "diagnosis=environment confidence=1.00", StringComparison.Ordinal)
+            .Replace("clean-repeat=red", "clean-repeat=red; diagnostic-crash=toolchain", StringComparison.Ordinal);
+
+        var triage = GateFailureTriagePolicy.Classify(log);
+
+        Assert.Equal(GateFailureClasses.Product, triage.Class);
+        Assert.Equal(["Product.Tests.ReportsCrash"], triage.FailingItems);
+    }
+
+    [Theory]
+    [InlineData("exit=139 failureKind=Code", "reason=dotnet test exit 139", "none", GateEnvironmentKinds.Toolchain)]
+    [InlineData("exit=137 failureKind=Environment", "reason=stage-stalled: dotnet test stopped", "stage-stalled", GateEnvironmentKinds.StageStalled)]
+    [InlineData("exit=137 failureKind=Environment", "reason=oom-killed: the cgroup recorded an out of memory kill during verification", "none", GateEnvironmentKinds.OomKilled)]
+    [InlineData("exit=137 failureKind=Environment", "reason=guard step failed without a failing guard test (gate environment), full suite not run: oom-killed: the cgroup recorded an out of memory kill during verification", "none", GateEnvironmentKinds.OomKilled)]
+    public void Recorded_termination_outranks_test_failures(string header, string reason, string budget, string kind)
+    {
+        var triage = GateFailureTriagePolicy.Classify($"""
+            verdict=Fail {header}
+            {reason}
+            budget={budget}
+            --- last-300-lines ---
+            [stdout]   Failed Product.Tests.Example [12 ms]
+            """);
+
+        Assert.Equal(GateFailureClasses.Environment, triage.Class);
+        Assert.Equal(kind, triage.Kind);
+    }
+
+    private static string RepeatedCommandLog(string baseline, string output) => $"""
+        verdict=Fail exit=1 failureKind=Environment
+        reason=`node scripts/lint-repository.mjs` exit 1; diagnosis=unclassified-first-occurrence confidence=0.20; baseline={baseline}; clean-repeat=red
+        --- last-300-lines ---
+        > node scripts/lint-repository.mjs
+        [stderr] {output}
+        """;
+
+    [Fact]
+    public void Gate_budget_killing_a_command_does_not_invent_an_oom_crash()
+    {
+        var triage = GateFailureTriagePolicy.Classify("""
+            verdict=Fail exit=137 failureKind=Environment
+            reason=build exceeded its gate-run budget
+            budget=gate-run limitMs=20000 consumedMs=20050
+            --- last-300-lines ---
+            [stderr] The service was stopped: signal: killed
+            """);
+
+        Assert.Equal(GateEnvironmentKinds.RunBudget, triage.Kind);
+    }
 
     [Fact]
     public void SameFailingItemOnTwoCards_IsOneFingerprint()
@@ -326,6 +450,32 @@ public sealed class GateFailureRoutingPolicyTests
 
         Assert.Equal(expected, route.Action);
         Assert.Equal(category, route.Category);
+    }
+
+    [Theory]
+    [InlineData(GateEnvironmentKinds.Transport, true, false, GateFailureRouteAction.WaitForGateHost)]
+    [InlineData(GateEnvironmentKinds.Transport, true, true, GateFailureRouteAction.ParkExhausted)]
+    [InlineData(GateEnvironmentKinds.Transport, false, false, GateFailureRouteAction.ParkExhausted)]
+    [InlineData(GateEnvironmentKinds.Toolchain, true, false, GateFailureRouteAction.ReplayGate)]
+    public void Host_outage_changes_only_transport_routing(string kind, bool open, bool expired,
+        GateFailureRouteAction expected)
+    {
+        var since = new DateTimeOffset(2026, 12, 21, 7, 31, 0, TimeSpan.Zero);
+        var triage = Triage(GateFailureClasses.Environment) with { Kind = kind };
+        var route = GateFailureRoutingPolicy.Decide(triage, new GateFailureRoutingFacts(true, 0, 0, true,
+            GateHostOutageSinceUtc: open ? since : null, GateHostOutageExpired: expired));
+        Assert.Equal(expected, route.Action);
+        Assert.Equal(kind == GateEnvironmentKinds.Transport && open ? since : (DateTimeOffset?)null,
+            route.GateHostOutageSinceUtc);
+        if (expected == GateFailureRouteAction.WaitForGateHost)
+        {
+            Assert.False(route.Parks);
+            Assert.Equal("gate-host-reachable", route.Reason);
+            Assert.Contains("Waiting for the gate host since 2026-12-21 07:31Z",
+                GateFailureRoutingPolicy.ParkReason(triage, route));
+        }
+        if (expected == GateFailureRouteAction.ParkExhausted)
+            Assert.Equal("transport-gate-retry-spent", route.Reason);
     }
 
     [Fact]

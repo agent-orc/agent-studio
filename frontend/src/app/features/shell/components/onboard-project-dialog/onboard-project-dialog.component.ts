@@ -5,7 +5,7 @@ import { HttpClient } from '@angular/common/http';
 import { DialogComponent } from '@studio/ui/components/dialog/dialog.component';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { ProjectBasicsFormComponent } from '../../../../components/project-basics-form';
-import type { CliType, RegistryProjectSummary, RegistryWorkspaceListItem } from '../../../../models/task.model';
+import type { CliType, CreateRegistryProjectRequest, RegistryProjectSummary, RegistryWorkspaceListItem } from '../../../../models/task.model';
 import {
   PROJECT_COLOR_SWATCHES,
   projectBasicsAreValid,
@@ -74,7 +74,7 @@ export class OnboardProjectDialogComponent {
   readonly repositoryOwner = signal('');
   readonly repositoryName = signal('');
   readonly repositoryVisibility = signal<'public' | 'private'>('private');
-  readonly repositoryTemplate = signal<'static-web' | 'container-service'>('static-web');
+  readonly repositoryTemplate = signal<NonNullable<CreateRegistryProjectRequest['createRepository']>['template']>('static-web');
   readonly submitting = signal(false);
   readonly errorMsg = signal<string | null>(null);
   readonly registryWorkspaces = signal<readonly RegistryWorkspaceListItem[]>([]);

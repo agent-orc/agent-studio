@@ -1,0 +1,44 @@
+@use '../../team-editor-controls' as controls;
+
+:host { display: block; min-width: 0; }
+
+.outcomes {
+  @include controls.action-buttons;
+  display: grid;
+  gap: var(--studio-spacing-3);
+  padding: var(--studio-spacing-4);
+  background: var(--studio-surface);
+  color: var(--studio-text-primary);
+}
+
+h2, h3, p { margin: 0; }
+h2 { font-size: var(--studio-font-size-lg); overflow-wrap: anywhere; }
+h3 { font-size: var(--studio-font-size-md); font-variant-numeric: tabular-nums; }
+
+.outcomes-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: var(--studio-spacing-3);
+}
+
+.outcomes-title {
+  display: grid;
+  gap: var(--studio-spacing-1);
+  min-width: 0;
+}
+
+.muted { color: var(--studio-text-secondary); }
+.outcomes-window { font-size: var(--studio-font-size-sm); }
+
+.outcome-version {
+  display: grid;
+  gap: var(--studio-spacing-2);
+  padding-block-start: var(--studio-spacing-3);
+  border-block-start: 1px solid var(--studio-border);
+}
+
+.total { font-weight: 600; }
+.unknown { color: var(--studio-text-secondary); font-style: italic; }
+.request-error { color: var(--studio-error); }
