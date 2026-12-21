@@ -219,7 +219,7 @@ function cases({ prompt, file, article: articleFile }) {
     'goal show': { studio: 'fake', success: ['DEMO-G1'], failure: ['DEMO-G404'] },
     'goal new': { studio: 'fake', success: ['--project', 'Demo App', '--type', 'outcome', '--title', 'Docs are current', '--owner', 'documentation-editor'],
       failure: ['--project', 'Demo App', '--type', 'outcome', '--title', 'Docs are current', '--owner', 'documentation-editor', '--rank', '3'] },
-    'goal set': { studio: 'fake', success: ['DEMO-G3', '--health', 'at-risk'], failure: ['DEMO-G404', '--title', 'Gone'] },
+    'goal set': { studio: 'fake', success: ['DEMO-G3', '--measure', 'Median start under a minute'], failure: ['DEMO-G404', '--title', 'Gone'] },
     'goal move': { studio: 'fake', success: ['DEMO-G3', '--to', 'achieved', '--reason', 'Target met'], failure: ['DEMO-G3', '--to', 'closed'] },
     'goal continue': { studio: 'fake', success: ['DEMO-G2', '--check', 'restore test age', '--frequency', 'weekly', '--threshold', 'under 30 days',
       '--consequence', 'Plan a restore drill', '--rank', '9', '--reason', 'Keep it held'], failure: ['DEMO-G1', '--rank', '9'] },
