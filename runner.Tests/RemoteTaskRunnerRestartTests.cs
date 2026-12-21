@@ -627,6 +627,50 @@ public sealed partial class RemoteTaskRunnerRestartTests : IDisposable
     }
 
     [Fact]
+    public async Task Finalization_redrive_answered_StaleToken_for_a_revoked_attempt_stops_and_releases_the_slot()
+    {
+        // AGT-5306: kori-coding redrove AGT-4996 more than 9800 times because the
+        // finalization custody renewal of a revoked attempt answered StaleToken.
+        var origin = Path.Combine(_root, "origin.git");
+        await CreateOriginAsync(origin, Path.Combine(_root, "seed"));
+        var work = Path.Combine(_root, "runner-work");
+        var stateRoot = Path.Combine(_root, "state");
+        var options = Options(work, stateRoot, origin);
+        var lease = Lease(attemptId: "run_b0cfaee45dcd43da92b85346d9ce005a") with { AuthorityEpoch = 3 };
+        var workspace = new GitWorkspace(options, lease.TaskKey, _ => { });
+        await workspace.PrepareAsync(_deadline.Token);
+        var store = new RunnerStateStore(stateRoot);
+        var slot = store.Create(lease.TaskKey, lease, workspace.RepoPath);
+        Directory.CreateDirectory(slot.WorkerDirectory);
+        await File.WriteAllTextAsync(Path.Combine(slot.WorkerDirectory, "result.json"),
+            JsonSerializer.Serialize(new DetachedJobResult(0, "[[TASK_DONE]]", "", false, lease.AcquiredAt),
+                new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        slot = store.Save(slot with
+        {
+            BaseSha = workspace.BaseSha,
+            Phase = FinalizationRetryPolicy.Phase,
+            FinalizationStage = FinalizationRetryPolicy.ResultReadyStage,
+            Finalization = FinalizationRetryPolicy.Schedule(
+                null, "HTTP 409: StaleToken", null, new DateTime(2026, 12, 14, 9, 0, 0, DateTimeKind.Utc)),
+        });
+        var server = new RunnerApiHandler(lease, renewRefusal: RemoteTaskRunner.StaleTokenOutcome);
+        using var http = new HttpClient(server) { BaseAddress = new Uri("http://task-server") };
+        using var client = new TaskServerClient(http, options.RunnerId);
+        var logs = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var runner = new RemoteTaskRunner(options, client, logs.Enqueue, store);
+
+        Assert.Equal(3, await runner.ReattachAsync(slot, _deadline.Token));
+
+        Assert.Empty(store.LoadAll());
+        Assert.Contains("/api/runner/lease/renew", server.Paths);
+        Assert.DoesNotContain("/api/runner/completion", server.Paths);
+        Assert.DoesNotContain(logs, line => line.StartsWith("coding-finalization-deferred ", StringComparison.Ordinal));
+        Assert.Single(logs, line => line.StartsWith("coding-finalization-displaced ", StringComparison.Ordinal)
+                                    && line.Contains($"attempt={lease.AttemptId}", StringComparison.Ordinal)
+                                    && line.Contains("outcome=StaleToken", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Deadline_exhausted_generation_is_released_with_the_honest_outcome()
     {
         var work = Path.Combine(_root, "runner-work");
@@ -717,7 +761,8 @@ public sealed partial class RemoteTaskRunnerRestartTests : IDisposable
         RunLeaseInfoDto lease,
         string releaseOutcome = "Released",
         bool unauthorizedOnCompletion = false,
-        string? taskPrompt = null) : HttpMessageHandler
+        string? taskPrompt = null,
+        string? renewRefusal = null) : HttpMessageHandler
     {
         private readonly object _gate = new();
         public List<string> Paths { get; } = [];
@@ -793,6 +838,9 @@ public sealed partial class RemoteTaskRunnerRestartTests : IDisposable
                     && taskPrompt is not null => taskPrompt,
                 "/api/runner/artifacts/limits" => JsonSerializer.Serialize(new ArtifactTransferLimitsResponse(1_000_000, 1_000_000, 1_000_000),
                     new JsonSerializerOptions(JsonSerializerDefaults.Web)),
+                "/api/runner/lease/renew" when renewRefusal is not null => $$"""
+                    {"outcome":"{{renewRefusal}}","granted":false,"message":"The operator revoked this run."}
+                    """,
                 "/api/runner/lease/renew" => $$"""
                     {"outcome":"Renewed","granted":true,"lease":{{LeaseJson(lease)}}}
                     """,

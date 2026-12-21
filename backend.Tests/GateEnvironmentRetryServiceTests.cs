@@ -878,6 +878,61 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
         Assert.Equal(0, stack.Gate.Invocations);
     }
 
+    [Theory]
+    [InlineData("repository lint failed")]
+    [InlineData("  Failed Product.Tests.ReportsCrash(message: csc exited with code 139) [12 ms]")]
+    public async Task Repeated_product_failure_does_not_spend_a_host_repair_attempt(string output)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var definition = Directory.CreateDirectory(Path.Combine(_repo, ".agent-studio")).FullName;
+        File.WriteAllText(Path.Combine(definition, "project.yml"), """
+            schemaVersion: 1
+            stack: [shell]
+            commands:
+              prepare: .agent-studio/prepare
+              build: [sh .agent-studio/check]
+              test: []
+              lint: []
+            """);
+        File.WriteAllText(Path.Combine(definition, "prepare"), "#!/bin/sh\nexit 0\n");
+        File.WriteAllText(Path.Combine(definition, "check"),
+            $"#!/bin/sh\nif test -f product.txt; then printf '%s\\n' '{output}' >&2; exit 1; fi\n");
+        Git(_repo, "add", "-A");
+        Git(_repo, "commit", "-m", "gate fixture");
+        var baseline = Git(_repo, "rev-parse", "HEAD");
+        var stack = Build();
+        var delivery = SeedGateEnvironmentFailure(stack, "product", failedMinutesAgo: 600);
+        var card = stack.Scanner.FindJob("product", _watchPath)!;
+        var runner = new BuildTestGateRunner(NullLogger<BuildTestGateRunner>.Instance,
+            BuildTestMachineGateMode.BypassForHermeticTest, Path.Combine(_root, "gate-cache"));
+        var result = await runner.RunAsync(new BuildTestGateRequest(_repo, delivery, "merge-into-develop-build-gate")
+        {
+            JobId = card.Id,
+            DiffBaseSha = baseline,
+        }, null, null, PostStepMode.Fail, TimeSpan.FromMinutes(1), CancellationToken.None);
+        Assert.Equal(BuildTestGateVerdict.Fail, result.Verdict);
+        Assert.Contains("clean-repeat=red", result.Reason);
+        IntegrationGateReceipts.Record(card.FolderPath, "pre-develop-build-gate", result);
+        var log = File.ReadAllText(Assert.Single(Directory.GetFiles(Path.Combine(card.FolderPath, "post-steps"), "*.log")));
+        Assert.Equal(GateFailureClasses.Product, GateFailureTriagePolicy.Classify(log).Class);
+        var blocked = MergeIntoDevelopRunner.PreMainGateBlocked(result, result.Reason);
+        Assert.Equal(AcceptedIntegrationFailureCodes.BuildGateFailed, blocked.FailureCode);
+        var step = stack.Integration.ReadLatestMergeStep(card)!;
+        stack.Pipeline.RecordStep(card.FolderPath, step with
+        {
+            FailureCode = blocked.FailureCode,
+            Verdict = "gate-failed",
+            Reason = blocked.Error,
+        });
+
+        var sweep = await stack.Retries.RunOnceAsync();
+
+        Assert.Equal(0, sweep.Candidates);
+        Assert.Equal(0, stack.Gate.Invocations);
+        Assert.Empty(Receipts(stack, "product"));
+        Assert.Empty(GateEnvironmentHostRepairs.ReadEntries(_watchPath));
+    }
+
     [Fact]
     public async Task RetryNow_ReplaysImmediatelyWhileTheLadderIsStillBackingOff()
     {

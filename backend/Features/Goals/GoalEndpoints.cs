@@ -10,12 +10,12 @@ public static class GoalEndpoints
 {
     public static void MapGoalEndpoints(this WebApplication app)
     {
-        app.MapGet("/api/projects/{projectName}/goals", (string projectName, GoalService goals) =>
+        app.MapGet("/api/projects/{projectName}/goals", (string projectName, GoalService goals, GoalStateService states) =>
         {
             var list = goals.List(projectName);
             return list == null
                 ? Results.NotFound(new { errorCode = "not-found", error = $"Unknown project '{projectName}'" })
-                : Results.Ok(list);
+                : Results.Ok(states.WithStates(projectName, list));
         });
 
         app.MapGet("/api/projects/{projectName}/goals/{key}", (string projectName, string key, GoalService goals) =>
@@ -25,6 +25,14 @@ public static class GoalEndpoints
                 ? Results.NotFound(new { errorCode = "not-found", error = $"Goal {key} was not found." })
                 : Results.Ok(goal);
         });
+
+        // Owner decision E3 (21 December 2026): the state of an Outcome is computed from facts.
+        app.MapGet("/api/projects/{projectName}/goals/{key}/status",
+            (string projectName, string key, GoalStateService states) =>
+                states.Status(projectName, key) is { } status
+                    ? Results.Ok(status)
+                    : Results.NotFound(new { errorCode = "not-found", error = $"Goal {key} was not found." }))
+            .RequirePermission(IamPermissions.ProjectRead);
 
         app.MapGet("/api/projects/{projectName}/goals/{key}/decisions",
             (string projectName, string key, GoalService goals, StudioDecisionStore decisions,
