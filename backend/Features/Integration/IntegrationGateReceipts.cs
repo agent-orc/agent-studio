@@ -147,33 +147,53 @@ public static class IntegrationGateReceipts
     /// host fault. Unreadable receipts prove nothing.
     /// </summary>
     internal static bool PassedSince(string jobFolderPath, string prefix, DateTimeOffset since, string? host = null)
+        => ReadPassedSince(jobFolderPath, prefix, since, host) is not null;
+
+    internal static (DateTimeOffset PassedAt, string TestedSha)? ReadPassedSince(
+        string jobFolderPath, string prefix, DateTimeOffset since, string? host = null)
     {
         var dir = Path.Combine(jobFolderPath, "post-steps");
-        if (!Directory.Exists(dir)) return false;
+        if (!Directory.Exists(dir)) return null;
+        (DateTimeOffset PassedAt, string TestedSha)? latest = null;
         foreach (var path in Directory.GetFiles(dir, $"{prefix}-*.log"))
         {
             try
             {
-                if (File.GetLastWriteTimeUtc(path) <= since.UtcDateTime) continue;
+                var passedAt = new DateTimeOffset(File.GetLastWriteTimeUtc(path));
+                if (passedAt <= since || passedAt <= latest?.PassedAt) continue;
                 using var reader = new StreamReader(path);
                 var verdictLine = reader.ReadLine();
-                _ = reader.ReadLine();
+                var shaLine = reader.ReadLine() ?? string.Empty;
+                var testedSha = HeaderValue(shaLine, "testedSha=");
                 _ = reader.ReadLine();
                 var provenanceLine = reader.ReadLine() ?? string.Empty;
                 if (verdictLine is null
                     || !Enum.TryParse<BuildTestGateVerdict>(HeaderValue(verdictLine, "verdict="), true, out var verdict)
                     || verdict is not (BuildTestGateVerdict.Ok or BuildTestGateVerdict.Warn)
+                    || !ReviewSubjectStore.IsValidResultSha(testedSha)
+                    || !string.Equals(HeaderValue(shaLine, "expectedSha="), testedSha, StringComparison.OrdinalIgnoreCase)
                     || HeaderValue(provenanceLine, "verdictSource=") != nameof(GateVerdictSource.Executed)
                     || host is not null && !ExecutedOnHost(HeaderValue(provenanceLine, "executor="), host))
                     continue;
-                return true;
+                // Evidence may be copied or restored with a newer filesystem timestamp.
+                // The original receipt time fences those historical passes as well.
+                while (reader.ReadLine() is { } line && !line.StartsWith("--- ", StringComparison.Ordinal))
+                {
+                    if (!line.StartsWith("recordedAtUtc=", StringComparison.Ordinal)) continue;
+                    if (DateTimeOffset.TryParse(HeaderValue(line, "recordedAtUtc="), out var recordedAt)
+                        && recordedAt < passedAt)
+                        passedAt = recordedAt;
+                    break;
+                }
+                if (passedAt > since && (latest is null || passedAt > latest.Value.PassedAt))
+                    latest = (passedAt, testedSha!);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 SilentCatch.Note(ex, "IntegrationGateReceipts: an unreadable receipt proves no passed gate");
             }
         }
-        return false;
+        return latest;
     }
 
     private static bool ExecutedOnHost(string? executor, string host)

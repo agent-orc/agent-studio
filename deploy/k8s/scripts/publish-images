@@ -29,21 +29,9 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import deploy_tools  # noqa: E402
-from deploy_tools import ScriptError, release_images, run, tool  # noqa: E402
+from deploy_tools import ScriptError, run, tool  # noqa: E402
 
 IDENTITY = "studio-release-builder"
-
-
-def registry_digest(reference, environment):
-    """The digest the registry holds for reference, or None when the tag does not exist."""
-    repository, tag = reference.rsplit(":", 1)
-    tags = run([*tool("REGCTL", "regctl"), "tag", "ls", repository], env=environment).stdout.split()
-    if tag not in tags:
-        return None
-    digest = run([*tool("REGCTL", "regctl"), "image", "digest", reference], env=environment).stdout.strip()
-    if not release_images.DIGEST.fullmatch(digest):
-        raise ScriptError(f"the registry answered {digest!r} for {reference}")
-    return digest
 
 
 def publish(args):
@@ -66,7 +54,7 @@ def publish(args):
         # Check every image before the first push, so a refusal leaves the registry untouched.
         missing = []
         for key, reference, digest in plan:
-            present = registry_digest(reference, environment)
+            present = deploy_tools.registry_digest(reference, environment)
             if present is None:
                 run([*tool("DOCKER", "docker"), "image", "inspect", reference], env=environment)
                 missing.append((key, reference, digest))
@@ -77,7 +65,7 @@ def publish(args):
                 print(f"{key}: {reference} already holds {digest}")
         for key, reference, digest in missing:
             run([*tool("DOCKER", "docker"), "push", reference], env=environment)
-            pushed = registry_digest(reference, environment)
+            pushed = deploy_tools.registry_digest(reference, environment)
             if pushed != digest:
                 raise ScriptError(f"{reference} was pushed as {pushed}, not as the recorded {digest}; "
                                   "the local image is not the one the release built. Restore the tag before "
@@ -91,7 +79,7 @@ def publish(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--release", required=True, help="release id v<major>.<minor>.<patch>")
+    parser.add_argument("--release", required=True, help="release id or exact-SHA DEV candidate id")
     parser.add_argument("--record", default="release-images.json",
                         help="release-images.json of the release (default: ./release-images.json)")
     parser.add_argument("--dry-run", action="store_true", help="validate and print the plan only")

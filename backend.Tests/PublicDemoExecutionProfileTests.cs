@@ -18,6 +18,7 @@ using Xunit.Abstractions;
 
 namespace AgentStudio.Tests;
 
+[Trait("Category", "Guard")]
 public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared, ITestOutputHelper output) : IClassFixture<PublicDemoHostFixture>, IDisposable
 {
     private readonly string _workspace = Path.Combine(
@@ -261,7 +262,9 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
         // AGT-5008 adds proposal approval for the same three contexts on Start.
         // Draft Dossier deletion also goes through Start before the managed write.
         // Recipient previews use the same Chat admission as a streamed turn.
-        // CH-6 adds twelve queued-chat mutations on Chat across three contexts.
+        // AGT-5007 (CH-6) adds the queued follow-up add, edit, remove and
+        // Send now routes for the three contexts on Chat; listing the queue
+        // stays unmarked like reading turn events.
         // AGT-5170 adds benchmark provisioning on Start.
         // AGT-5171 adds deployed release checks on Start.
         // AGT-5130 adds the one-shot capacity update on Continue.
@@ -370,12 +373,29 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             ("/api/runner/project:{projectId}/orchestrator-chat/proposals/{proposalId}/approve", ExecutionAdmissionPath.Start),
             ("/api/runner/task:{projectId}/{scopeKey}/orchestrator-chat/proposals/{proposalId}/approve", ExecutionAdmissionPath.Start),
             ("/api/runner/workbench:{projectId}/{scopeKey}/orchestrator-chat/proposals/{proposalId}/approve", ExecutionAdmissionPath.Start),
+            ("/api/runner/project:{projectId}/orchestrator-chat/follow-ups", ExecutionAdmissionPath.Chat),
+            ("/api/runner/task:{projectId}/{taskKey}/orchestrator-chat/follow-ups", ExecutionAdmissionPath.Chat),
+            ("/api/runner/workbench:{projectId}/{workbenchKey}/orchestrator-chat/follow-ups", ExecutionAdmissionPath.Chat),
+            ("/api/runner/project:{projectId}/orchestrator-chat/follow-ups/{followUpId}/send-now", ExecutionAdmissionPath.Chat),
+            ("/api/runner/task:{projectId}/{taskKey}/orchestrator-chat/follow-ups/{followUpId}/send-now", ExecutionAdmissionPath.Chat),
+            ("/api/runner/workbench:{projectId}/{workbenchKey}/orchestrator-chat/follow-ups/{followUpId}/send-now", ExecutionAdmissionPath.Chat),
         })
         {
             var route = Assert.Single(routes, candidate =>
                 candidate.RoutePattern.RawText?.TrimEnd('/') == routePath);
             Assert.Equal(admissionPath, route.Metadata.GetMetadata<ExecutionRouteMetadata>()!.Path);
             Assert.Contains("POST", route.Metadata.GetMetadata<IHttpMethodMetadata>()!.HttpMethods);
+        }
+        foreach (var context in new[] { "project:{projectId}", "task:{projectId}/{taskKey}", "workbench:{projectId}/{workbenchKey}" })
+        {
+            var followUpRoutes = routes.Where(route => route.RoutePattern.RawText ==
+                $"/api/runner/{context}/orchestrator-chat/follow-ups/{{followUpId}}").ToArray();
+            Assert.Equal(
+                new[] { "DELETE", "PUT" },
+                followUpRoutes.SelectMany(route => route.Metadata.GetMetadata<IHttpMethodMetadata>()!.HttpMethods)
+                    .OrderBy(method => method, StringComparer.Ordinal));
+            Assert.All(followUpRoutes, route => Assert.Equal(ExecutionAdmissionPath.Chat,
+                route.Metadata.GetMetadata<ExecutionRouteMetadata>()!.Path));
         }
         var artifactRoute = Assert.Single(routes, route =>
             route.RoutePattern.RawText == "/api/deploy/jobs/{project}/{jobId}/artifact");

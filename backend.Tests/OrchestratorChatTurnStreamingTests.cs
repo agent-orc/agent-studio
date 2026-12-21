@@ -182,6 +182,17 @@ public sealed class OrchestratorChatTurnStreamingTests : IDisposable
         var turns = chat.Read(_watchPath, ProjectContext());
         Assert.Equal(OrchestratorChatRoles.Orchestrator, turns[^1].Role);
         Assert.Equal(turns[^1].Id, page.Events[^1].ReplyTurnId);
+        Assert.NotNull(page.FirstEventAt);
+        Assert.NotNull(page.FirstTextAt);
+        Assert.True(page.FirstEventAt <= page.FirstTextAt);
+        Assert.Equal(page.Events[0].At, page.FirstEventAt);
+        Assert.Equal(page.Events.First(item => item.Type == "text.completed").At, page.FirstTextAt);
+        Assert.Equal(page.FirstEventAt, turns[^1].FirstEventAt);
+        Assert.Equal(page.FirstTextAt, turns[^1].Metadata?.FirstTextAt);
+        var turnJson = JsonSerializer.Serialize(turns[^1], new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        _output.WriteLine(turnJson);
+        if (Environment.GetEnvironmentVariable("JOB_RESULTS_DIR") is { Length: > 0 } results)
+            await File.WriteAllTextAsync(Path.Combine(results, "turn-timing.json"), turnJson);
         Assert.Equal(string.Join("\n", page.Events.Where(item => item.Type == "text.completed").Select(item => item.Text)),
             turns[^1].Text);
     }

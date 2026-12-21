@@ -12,7 +12,13 @@ namespace AgentStudio.Runner;
 /// </summary>
 public sealed record OrchestratorChatFollowUp(string Id, DateTime QueuedAt, SendOrchestratorChatRequest Request);
 
-public sealed record OrchestratorChatFollowUpList(string ContextKey, IReadOnlyList<OrchestratorChatFollowUp> Items);
+/// <summary>
+/// Answer of the list route. <see cref="RunningTurnId"/> names the context's
+/// running turn, so a browser that did not start it (a reload, or a follow-up
+/// turn the queue started on its own) can follow it.
+/// </summary>
+public sealed record OrchestratorChatFollowUpList(
+    string ContextKey, IReadOnlyList<OrchestratorChatFollowUp> Items, string? RunningTurnId = null);
 
 /// <summary>Body of the edit route: the replacement text of one queued message.</summary>
 public sealed record EditOrchestratorChatFollowUpRequest(string Text);

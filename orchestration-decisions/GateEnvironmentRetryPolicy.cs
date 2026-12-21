@@ -201,9 +201,14 @@ public static class GateEnvironmentRetryPolicy
             return new(GateEnvironmentRetryAction.Retry, GateEnvironmentRetryReasons.HostReplayReserved,
                 spent, maximum, TimeSpan.Zero, facts.Now);
 
-        if (facts.HostRepairSucceeded && !facts.HostRecoverySpent)
-            return new(GateEnvironmentRetryAction.Retry, GateEnvironmentRetryReasons.HostRecovered,
-                spent, maximum, TimeSpan.Zero, facts.Now);
+        if (facts.HostRepairSucceeded)
+        {
+            if (!facts.HostRecoverySpent)
+                return new(GateEnvironmentRetryAction.Retry, GateEnvironmentRetryReasons.HostRecovered,
+                    spent, maximum, TimeSpan.Zero, facts.Now);
+            if (!facts.HostQuarantined)
+                return Ignore(GateEnvironmentRetryReasons.AlreadyParked, spent, maximum);
+        }
 
         if (facts.HostQuarantined)
             return facts.HostRelocationAvailable && !facts.HostRelocationSpent

@@ -505,6 +505,13 @@
       "strategy": "Every card that adds a /api/decision-records route edits the hard-coded route count. Move the route permission check into the partial StudioDecisionStoreTests.Routes.cs as a table of route, method and declared permission, so a new route adds one row there; keep store, citation and scope tests here.",
       "lines": 226,
       "bytes": 13879
+    },
+    {
+      "path": "docs/concepts/orchestrator-chat.md",
+      "status": "measured-backlog",
+      "strategy": "Every chat slice (CH-1 to CH-8, team-member chat cards) appends its contract here. Move the streamed turn and follow-up queue contract (Streamed Chat Turns with its CH-3 and CH-6 subsections), the chat actions and team-member decision subsections under Control Surface, and Chat turn usage metadata into linked pages under docs/concepts/orchestrator-chat/; keep product shape, architecture, context and session contracts, memory and forking here, with links at the existing headings.",
+      "lines": 1139,
+      "bytes": 71207
     }
   ]
 }

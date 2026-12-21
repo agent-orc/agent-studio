@@ -237,7 +237,7 @@ Each JSON object in `journal.json.receipts` has the following contract. `fixture
 |---|---|
 | `kind` | `preflight`, `switch`, `convergence`, `workload-W1` through `workload-W4`, `canary`, `retirement`. |
 | `environment` | `dev` for DEV, `prod` for a successful private PROD-shaped preflight. |
-| `releaseId`, `commit`, `digests` | Released `vX.Y.Z`, full immutable candidate commit, map of image names to `sha256:...` from the candidate image manifest. |
+| `releaseId`, `commit`, `digests` | Released `vX.Y.Z` or `vX.Y.Z-dev.sha<FULL_SHA>`, full immutable candidate commit, map of image names to `sha256:...` from the candidate image manifest. |
 | `startedAt`, `finishedAt` | UTC ISO-8601 timestamps for the path and receipt completion. |
 | `result` | `pass`, `hold`, `fail`. |
 | `reason` | Specific observed outcome or missing evidence; the lost sample names its id, unknown-reader names its identity, reclaimed lease names task and new lease, downgrade names both schemas. |
@@ -258,3 +258,14 @@ python3 -I deploy/k8s/tests/test_dev_rehearsal.py
 ```
 
 The test uses disposable synthetic observations and the real qualification CLI and schema refusal boundary. It checks all four injection outcomes and exercises refusal of missing, mismatched and unsafe evidence. It does not stand in for the KORI receipts. The test is also included in `deploy/k8s/tests/k8s-package.test.sh`.
+
+AGT-5035's [continuous delivery controller](continuous-delivery.md) publishes
+the same DEV receipt envelope in its deploy journal. It records the
+environment Git commit in switch and convergence receipts, distinguishes
+the applied environment revision from the applied product revision, and
+records queue, build, availability and convergence seconds at their measured
+boundaries. It collects non-billable smoke evidence in a held canary receipt
+until the capped provider rehearsal is completed. The `qualify` operation
+imports the exact-release workload, canary and retirement receipts and
+retains the original qualification journal, including preflight and
+injection evidence.

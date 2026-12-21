@@ -71,6 +71,33 @@ public sealed class GoalEndpointTests : IDisposable
     }
 
     [Fact]
+    public async Task Goal_move_distinguishes_unknown_destination_from_disallowed_known_state()
+    {
+        using var factory = Factory();
+        using var client = await OwnerClient(factory);
+
+        using var created = await client.PostAsJsonAsync("/api/projects/Project/goals", new
+        {
+            type = "outcome", title = "Goals are visible in the Studio", owner = "product-manager",
+            contributors = new[] { "design-lead" }, measure = "Goals page shows every goal",
+        });
+        Assert.Equal(HttpStatusCode.OK, created.StatusCode);
+        var goal = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("goal");
+        var key = goal.GetProperty("key").GetString()!;
+        Assert.Equal("proposed", goal.GetProperty("state").GetString());
+
+        using var unknown = await client.PostAsJsonAsync($"/api/projects/Project/goals/{key}/move",
+            new { to = "healthy", reason = "Check destination state." });
+        Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
+        Assert.Equal("validation", (await unknown.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString());
+
+        using var disallowed = await client.PostAsJsonAsync($"/api/projects/Project/goals/{key}/move",
+            new { to = "closed", reason = "Check destination state." });
+        Assert.Equal(HttpStatusCode.Conflict, disallowed.StatusCode);
+        Assert.Equal("invalid-transition", (await disallowed.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString());
+    }
+
+    [Fact]
     public void Goal_setting_and_draft_review_are_owner_only_and_operational_writes_keep_operator_permissions()
     {
         using var factory = Factory();

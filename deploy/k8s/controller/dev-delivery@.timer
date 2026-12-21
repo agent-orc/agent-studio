@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Studio DEV delivery (%i)
+
+[Timer]
+OnBootSec=15s
+OnUnitInactiveSec=30s
+Unit=dev-delivery@%i.service
+
+[Install]
+WantedBy=timers.target

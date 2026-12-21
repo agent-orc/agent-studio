@@ -35,7 +35,8 @@ internal static class ReadOnlyCarTurn
         CancellationToken shutdown,
         int? maxOutputTokens = null,
         int? maxInputTokens = null,
-        int? maxRawOutputBytes = null, ModelInvocationCapture? capture = null, Func<bool>? isHeavy = null)
+        int? maxRawOutputBytes = null, ModelInvocationCapture? capture = null,
+        Func<bool>? isHeavy = null, Action<string>? observeOutput = null)
     {
         using var admission = await ProviderProcessAdmission.ForHost().AcquireAsync(cliType, heavy: false, null, timeoutToken);
         var logDirectory = Path.Combine(Path.GetTempPath(), logFolder, runId);
@@ -56,7 +57,11 @@ internal static class ReadOnlyCarTurn
         void OnOutput(string id, CarOutputLine line)
         {
             if (!string.Equals(id, runId, StringComparison.Ordinal)) return;
-            if (line.Stream == "stdout") capture?.Observe(line.Text);
+            if (line.Stream == "stdout")
+            {
+                observeOutput?.Invoke(line.Text);
+                capture?.Observe(line.Text);
+            }
             if (!output.TryAppend(line.Stream, line.Text))
                 outputExceeded.TrySetResult();
             else if (line.Stream == "stderr")

@@ -263,7 +263,7 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
 
     /// <summary>A delivery the lane integrated through its own gate route, with its executed green gate receipt.</summary>
     private void SeedLaneIntegration(Stack stack, string id, string? executor = null,
-        GateVerdictSource source = GateVerdictSource.Executed)
+        GateVerdictSource source = GateVerdictSource.Executed, TimeProvider? receiptTime = null)
     {
         var sha = SeedGateEnvironmentFailure(stack, id, 1, passedReview: false,
             failureCode: "merged", state: TaskStates.Completed, key: "AGT-4684");
@@ -275,7 +275,7 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
                 TestedSha = sha,
                 Executor = executor,
                 VerdictSource = source,
-            });
+            }, time: receiptTime);
         stack.Scanner.InvalidateCache();
     }
 
@@ -358,8 +358,9 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
     [InlineData("other-host", false)]
     [InlineData("unknown-host", false)]
     [InlineData("cache-hit", false)]
-    [InlineData("before-repair", false)]
-    [InlineData("shard-relocation", false)]
+    [InlineData("before-fault", false)]
+    [InlineData("copied-old-proof", false)]
+    [InlineData("shard-relocation", true)]
     public async Task IndependentExecutedGateCanReleaseQuarantineWithoutAWaitingDelivery(string scenario, bool released)
     {
         const string hostName = "unidentified-gate-host";
@@ -370,9 +371,9 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
         var original = stack.Scanner.FindJob("run-budget", _watchPath)!;
         TaskJsonFile.UpdateField(original.FolderPath, "state", TaskStates.Completed,
             NullLogger<GateEnvironmentRetryServiceTests>.Instance);
-        var completedAt = new FakeTimeProvider().GetUtcNow().UtcDateTime;
-        CompleteRepair(stack, repair, completedAt);
         var host = GateEnvironmentHostRepairs.Read(_watchPath, hostName, fingerprint);
+        var completedAt = host.LastAttemptAt!.Value.UtcDateTime.AddSeconds(1);
+        CompleteRepair(stack, repair, completedAt);
         Assert.True(host.Quarantined);
         Assert.Empty(host.ReplayReservations);
 
@@ -386,11 +387,13 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
             _ => $"ssh:{hostName}/gate",
         };
         SeedLaneIntegration(stack, proofId, executor,
-            scenario == "cache-hit" ? GateVerdictSource.CacheHit : GateVerdictSource.Executed);
+            scenario == "cache-hit" ? GateVerdictSource.CacheHit : GateVerdictSource.Executed,
+            scenario == "copied-old-proof" ? new FakeTimeProvider(host.LastAttemptAt!.Value.AddMinutes(-1)) : null);
         var proof = stack.Scanner.FindJob(proofId, _watchPath)!;
         var receipt = Assert.Single(Directory.GetFiles(Path.Combine(proof.FolderPath, "post-steps"),
             IntegrationGateJournal.PreDevelopBuildGateStep + "-*.log"));
-        File.SetLastWriteTimeUtc(receipt, completedAt.AddMinutes(scenario == "before-repair" ? -1 : 1));
+        File.SetLastWriteTimeUtc(receipt, scenario == "before-fault"
+            ? host.LastAttemptAt!.Value.UtcDateTime.AddMinutes(-1) : completedAt.AddSeconds(1));
         if (scenario == "shard-relocation")
             Assert.True(stack.Timeline.Append(proof.FolderPath, TimelineEventKinds.IntegrationRecoveryQueued,
                 TimelineActors.System, "Replay relocated to a shard host.",
@@ -403,6 +406,141 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
         Assert.Equal(released ? 0 : host.AttemptsSpent, settled.AttemptsSpent);
         Assert.Equal(released ? host.RepairGeneration + 1 : host.RepairGeneration, settled.RepairGeneration);
         Assert.Equal(0, restarted.Gate.Invocations);
+    }
+
+    [Theory]
+    [InlineData("kori-gate", true)]
+    [InlineData("other-gate", false)]
+    public async Task FreshExecutedGateReleasesHostBudgetAndArchivesOpenRepair(string executor, bool released)
+    {
+        const string hostName = "kori-gate";
+        const string fingerprint = "gate-environment:toolchain";
+        var stack = Build(gateHost: hostName);
+        var delivery = SeedToolchainFailure(stack, "held-toolchain", "AGT-2820", 600);
+        MoveToFlatStore(stack, "held-toolchain", 2820);
+        for (var rung = 1; rung <= 3; rung++) SeedRetryReceipt(stack, "held-toolchain", delivery, rung);
+        Assert.Equal(1, (await stack.Retries.RunOnceAsync()).Parked);
+        var repair = Assert.Single(stack.Scanner.ScanAutomationJobsWithArchive(_watchPath),
+            card => card.CreationSource?.StartsWith("gate-host-repair:", StringComparison.Ordinal) == true);
+        var before = GateEnvironmentHostRepairs.Read(_watchPath, hostName, fingerprint);
+        Assert.True(before.Quarantined);
+        Assert.Equal(3, before.AttemptsSpent);
+        var held = Assert.Single(before.HeldDeliveries);
+        var otherFingerprint = GateEnvironmentHostRepairs.Read(_watchPath, hostName, "gate-environment:run-budget");
+        Assert.True(GateEnvironmentHostRepairs.TryWrite(_watchPath, otherFingerprint,
+            otherFingerprint with { AttemptsSpent = 2, LastAttemptAt = before.LastAttemptAt }));
+        var legacyQuarantine = GateEnvironmentHostRepairs.Read(_watchPath, hostName, "legacy-relocation");
+        Assert.True(GateEnvironmentHostRepairs.TryWrite(_watchPath, legacyQuarantine,
+            legacyQuarantine with { Quarantined = true }));
+
+        SeedLaneIntegration(stack, "fresh-proof", $"ssh:{executor}/gate");
+        var proofCard = stack.Scanner.FindJob("fresh-proof", _watchPath)!;
+        if (!released)
+            stack.Timeline.Append(proofCard.FolderPath, TimelineEventKinds.IntegrationRecoveryQueued,
+                TimelineActors.System, "Gate passed on a shard host.",
+                details: new() { ["source"] = GateEnvironmentLaneRoute.ShardRelocationSource });
+        var proofReceipt = Assert.Single(Directory.GetFiles(Path.Combine(proofCard.FolderPath, "post-steps"),
+            IntegrationGateJournal.PreDevelopBuildGateStep + "-*.log"));
+        var clock = new FakeTimeProvider(new DateTimeOffset(File.GetLastWriteTimeUtc(proofReceipt)));
+        var restarted = Build(gateHost: hostName, time: clock);
+        var sweep = await restarted.Retries.RunOnceAsync();
+        var after = GateEnvironmentHostRepairs.Read(_watchPath, hostName, fingerprint);
+        Assert.Equal(!released, after.Quarantined);
+        Assert.Equal(released ? 0 : 3, after.AttemptsSpent);
+        Assert.Equal(before.RepairGeneration + (released ? 1 : 0), after.RepairGeneration);
+        Assert.Equal(released ? 0 : 2, GateEnvironmentHostRepairs.Read(_watchPath, hostName, otherFingerprint.Fingerprint).AttemptsSpent);
+        Assert.Equal(!released, GateEnvironmentHostRepairs.Read(_watchPath, hostName, legacyQuarantine.Fingerprint).Quarantined);
+        var repairAfter = Assert.Single(restarted.Scanner.ScanAutomationJobsWithArchive(_watchPath), card => card.Id == repair.Id);
+        if (!released)
+        {
+            Assert.Equal(0, sweep.Retried);
+            Assert.Equal(TaskStates.Ready, repairAfter.State);
+            Assert.Empty(after.ReplayedDeliveries);
+            return;
+        }
+        Assert.Equal(1, sweep.Retried);
+        Assert.Equal(held, Assert.Single(after.ReplayedDeliveries));
+        Assert.Equal(TaskStates.Archive, repairAfter.State);
+        Assert.Contains(restarted.Timeline.ReadAll(repairAfter.FolderPath), entry =>
+            entry.Actor == TimelineActors.System && entry.Details?.GetValueOrDefault("reason")?.StartsWith("host kori-gate passed the gate of AGT-4684 at ") == true);
+        var proof = restarted.Scanner.FindJob("fresh-proof", _watchPath)!;
+        Assert.Contains(restarted.Timeline.ReadAll(proof.FolderPath), entry =>
+            entry.Details?.GetValueOrDefault("source") == GateEnvironmentRetryReasons.HostRecovered
+            && entry.Details.GetValueOrDefault("host") == hostName
+            && entry.Details.GetValueOrDefault("fingerprint") == fingerprint
+            && entry.Details.GetValueOrDefault("deliverySha") == ReviewSubjectStore.Read(proof.FolderPath)!.ResultSha);
+        Assert.True(IsAncestor(delivery, "develop"));
+        Assert.Equal(1, restarted.Gate.Invocations);
+        Assert.Equal(0, (await restarted.Retries.RunOnceAsync()).Retried);
+        Assert.Equal(1, restarted.Gate.Invocations);
+        Assert.Equal(GateEnvironmentRetryReasons.HostRecovered,
+            Receipts(restarted, "held-toolchain").Last().Details![GateEnvironmentRetryReceipts.SourceKey]);
+
+        SeedToolchainFailure(restarted, "new-toolchain-fault", "AGT-2839", 0);
+        clock.Advance(TimeSpan.FromMinutes(6));
+        var next = await restarted.Retries.RunOnceAsync();
+        Assert.Equal(0, next.Parked);
+        Assert.Equal(1, next.Retried);
+        Assert.Equal("1", Assert.Single(Receipts(restarted, "new-toolchain-fault")).Details![GateEnvironmentRetryReceipts.RungKey]);
+    }
+
+    [Fact]
+    public async Task RecoveryReplaysInCustodyOrderAndResumesEvidenceAndArchiveAfterRestart()
+    {
+        const string hostName = "kori-gate";
+        const string fingerprint = "gate-environment:toolchain";
+        var stack = Build(gateHost: hostName);
+        var first = SeedToolchainFailure(stack, "first-held", "AGT-2850", 600);
+        MoveToFlatStore(stack, "first-held", 2850);
+        for (var rung = 1; rung <= 3; rung++) SeedRetryReceipt(stack, "first-held", first, rung);
+        Assert.Equal(1, (await stack.Retries.RunOnceAsync()).Parked);
+        var second = SeedToolchainFailure(stack, "second-held", "AGT-2855", 600);
+        var previouslyReplayed = SeedToolchainFailure(stack, "already-replayed", "AGT-2856", 600);
+        Assert.Equal(2, (await stack.Retries.RunOnceAsync()).Parked);
+        var before = GateEnvironmentHostRepairs.Read(_watchPath, hostName, fingerprint);
+        var firstHeld = $"AGT-2850:run-first-held:{first}";
+        var secondHeld = $"AGT-2855:run-second-held:{second}";
+        var spentHeld = $"AGT-2856:run-already-replayed:{previouslyReplayed}";
+        var obsoleteDelivery = $"AGT-2850:run-first-held:{new string('a', 40)}";
+        var repair = Assert.Single(stack.Scanner.ScanAutomationJobsWithArchive(_watchPath),
+            card => card.Id == before.RepairTaskId);
+        Assert.True(GateEnvironmentHostRepairs.TryWrite(_watchPath, before, before with
+        {
+            // Exercise the creation-source fallback and an order different from the lane order.
+            RepairTaskId = null,
+            HeldDeliveries = [obsoleteDelivery, spentHeld, secondHeld, firstHeld],
+            ReplayedDeliveries = [spentHeld],
+        }));
+        SeedLaneIntegration(stack, "fresh-proof", $"gate:{hostName}/attempt#1");
+        var proof = stack.Scanner.FindJob("fresh-proof", _watchPath)!;
+        var timelinePath = TaskPaths.TimelineLog(proof.FolderPath);
+        Directory.CreateDirectory(timelinePath);
+
+        var firstSweep = await stack.Retries.RunOnceAsync();
+        Assert.Equal(2, firstSweep.Retried);
+        var released = GateEnvironmentHostRepairs.Read(_watchPath, hostName, fingerprint);
+        Assert.False(released.Quarantined);
+        Assert.Equal(0, released.AttemptsSpent);
+        Assert.Equal(new[] { spentHeld, secondHeld, firstHeld }, released.ReplayedDeliveries);
+        Assert.Single(released.PendingRecoveries);
+        Assert.Equal(TaskStates.Ready, stack.Scanner.FindJob(repair.Id, _watchPath)!.State);
+        Assert.True(IsAncestor(first, "develop"));
+        Assert.True(IsAncestor(second, "develop"));
+        Assert.False(IsAncestor(previouslyReplayed, "develop"));
+        Assert.Equal(2, stack.Gate.Invocations);
+
+        Directory.Delete(timelinePath);
+        var restarted = Build(gateHost: hostName);
+        Assert.Equal(0, (await restarted.Retries.RunOnceAsync()).Retried);
+        Assert.Equal(0, restarted.Gate.Invocations);
+        var after = GateEnvironmentHostRepairs.Read(_watchPath, hostName, fingerprint);
+        Assert.Equal(released.RepairGeneration, after.RepairGeneration);
+        Assert.Empty(after.PendingRecoveries);
+        Assert.Equal(released.ReplayedDeliveries, after.ReplayedDeliveries);
+        Assert.Single(restarted.Timeline.ReadAll(proof.FolderPath), entry =>
+            entry.Details?.GetValueOrDefault("source") == GateEnvironmentRetryReasons.HostRecovered);
+        Assert.Equal(TaskStates.Archive, Assert.Single(restarted.Scanner.ScanAutomationJobsWithArchive(_watchPath),
+            card => card.Id == repair.Id).State);
     }
 
     [Fact]
@@ -478,6 +616,21 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
         Assert.Contains(repair.State, error);
         Assert.Equal(repairKey, body.GetProperty("repairTaskKey").GetString());
         Assert.Equal(repair.State, body.GetProperty("repairTaskState").GetString());
+    }
+
+    private string SeedToolchainFailure(Stack stack, string id, string key, int failedMinutesAgo)
+    {
+        const string reason = "csc exited with code 139 before test discovery";
+        var delivery = SeedGateEnvironmentFailure(stack, id, failedMinutesAgo, failureReason: reason, key: key);
+        var card = stack.Scanner.FindJob(id, _watchPath)!;
+        var evidence = Path.Combine(card.FolderPath, "post-steps");
+        Directory.CreateDirectory(evidence);
+        var triage = GateFailureTriagePolicy.Classify($"verdict=Fail failureKind=Environment\nreason={reason}");
+        Assert.Equal("gate-environment:toolchain", triage.Fingerprint);
+        File.WriteAllText(Path.Combine(evidence, GateFailureTriageReceipt.FileName),
+            JsonSerializer.Serialize(new GateFailureTriageReceipt { DeliverySha = delivery, Triage = triage },
+                new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        return delivery;
     }
 
     private const string RunBudgetFailure = "The gate violated gate-run budget before verification completed.";
@@ -1703,7 +1856,7 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
         Action? onGateRun = null,
         ILogger<GateEnvironmentRetryService>? logger = null,
         string? alternateHost = null,
-        string? secondAlternateHost = null, bool catalogReplay = false)
+        string? secondAlternateHost = null, bool catalogReplay = false, string? gateHost = null, TimeProvider? time = null)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -1712,6 +1865,7 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
             ["WatchPaths:0:RootPath"] = _repo,
             ["WatchPaths:0:RepositoryPath"] = _repo,
             ["TaskRepository"] = _root,
+            ["RemoteGate:SshHost"] = gateHost,
             ["RemoteGate:ShardHosts:0:SshHost"] = alternateHost,
             ["RemoteGate:ShardHosts:1:SshHost"] = secondAlternateHost,
         }).Build();
@@ -1747,6 +1901,11 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
             NullLogger<TaskMutationService>.Instance);
         var authority = new AttemptAuthorityService(
             configuration, NullLogger<AttemptAuthorityService>.Instance);
+        var states = new TaskStateMachine(scanner, NullLogger<TaskStateMachine>.Instance,
+            timeline: timeline, integrationStatus: integration, configuration: configuration);
+        var transitions = new TaskTransitionService(scanner, states, mutations, git, settings,
+            NullLogger<TaskTransitionService>.Instance, integrationStatus: integration,
+            configuration: configuration, timeline: timeline);
         var orchestration = new MonolithOrchestrationStore(Path.Combine(_root, "orchestration"),
             new FakeTimeProvider(), new SeededApplication());
         var coordinator = new RemoteDeliveryIntegrationCoordinator(
@@ -1768,7 +1927,7 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
             new TaskProvenanceService(git, settings, mutations, NullLogger<TaskProvenanceService>.Instance),
             configuration,
             logger ?? NullLogger<GateEnvironmentRetryService>.Instance,
-            mutations: mutations, services: services);
+            time: time, mutations: mutations, transitions: transitions, services: services);
         return new Stack(scanner, timeline, pipeline, integration, authority, gate, retries, orchestration, _watchPath);
     }
 

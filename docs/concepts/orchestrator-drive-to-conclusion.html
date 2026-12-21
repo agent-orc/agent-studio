@@ -4613,6 +4613,13 @@
           <td>The classification reads a bounded stdout tail, which can evict the initial <code>thread.started</code> event. The durable worker log retained the session ID.</td>
           <td>The skill check recovers the captured session from the worker log using the existing evidence reader. Missing sessions still block delivery and the reason lists the checked sources.</td>
         </tr>
+        <tr id="case-agt-5224-gate-host-success-reset">
+          <td>2026-12-20</td>
+          <td><code>AGT-5007</code><br><span class="small">gate-host-success-reset (fix <code>AGT-5224</code>)</span></td>
+          <td>The integration compiler on kori-gate exited 139 before test discovery. The reviewed delivery was parked immediately with <code>gate-environment-exhausted</code>. Retry integration refused it with <code>gate-host-quarantined</code>.</td>
+          <td>Three attempts from 15 December remained charged despite later successful gates on the same host. The repair card could not reach the gate host from its coding host.</td>
+          <td>A fresh executed gate pass releases every spent or quarantined entry for its executor host, advances the repair generation, and wakes each current held delivery once with retained review. The system archives the open repair card with the proving delivery and time. The next fault starts at rung one.</td>
+        </tr>
       </tbody>
     </table>
 

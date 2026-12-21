@@ -330,6 +330,8 @@ public sealed class RemoteChatWorkBroker
             StartedAt = item.ClaimedAt,
             FinishedAt = DateTime.UtcNow,
             ProviderThreadId = request.ProviderThreadId,
+            FirstEventAt = request.FirstEventAt,
+            FirstTextAt = request.FirstTextAt,
             ThinkingLevel = item.ThinkingLevel,
             HostName = item.ClaimedHost ?? item.Route.RunnerId,
         };
@@ -505,6 +507,8 @@ public sealed record RemoteChatWorkResult(
     public DateTime? QueuedAt { get; init; }
     public DateTime? StartedAt { get; init; }
     public DateTime? FinishedAt { get; init; }
+    public DateTime? FirstEventAt { get; init; }
+    public DateTime? FirstTextAt { get; init; }
     public string? ProviderThreadId { get; init; }
     public string? ThinkingLevel { get; init; }
     public string? HostName { get; init; }
