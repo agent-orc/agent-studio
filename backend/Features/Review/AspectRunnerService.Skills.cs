@@ -30,7 +30,7 @@ public sealed partial class AspectRunnerService
     internal SkillPrompt IncludeReviewSkills(string prompt, string aspect, RunSkillReceipt? receipt)
     {
         var candidates = receipt?.Candidates.Where(candidate =>
-            candidate.Reason is RunSkillSelection.Included or RunSkillSelection.Extension
+            RunSkillSelection.IsDelivered(candidate.Reason)
             && (aspect == "code-quality" || aspect == "visual-review" && candidate.SkillId == "studio/design"))
             .ToArray() ?? [];
         if (candidates.Length == 0) return new(prompt, null, []);

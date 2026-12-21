@@ -1,0 +1,158 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-studio.local/schemas/skill-sidecar.schema.json",
+  "title": "SkillSidecarV1",
+  "description": "The skill.json sidecar of one skill package under .agents/skills/<folder>/. Contract in docs/system/contracts/role-skills.md (Package sidecar). The C# reader SkillSidecarValidator applies the same rules and additionally rejects duplicate JSON properties, a requirement or conflict on the skill itself, and an id that is both required and conflicting.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "id",
+    "version",
+    "kind",
+    "ownerRoleId",
+    "roles",
+    "triggers",
+    "deliveryFiles"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "id": {
+      "$ref": "#/$defs/skillId"
+    },
+    "version": {
+      "description": "A concrete Semantic Versioning 2.0.0 version.",
+      "type": "string",
+      "pattern": "^(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?![\\s\\S])"
+    },
+    "kind": {
+      "enum": [
+        "area-best-practice",
+        "task-procedure",
+        "project-knowledge",
+        "role-knowledge"
+      ]
+    },
+    "ownerRoleId": {
+      "$ref": "#/$defs/roleId"
+    },
+    "roles": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/roleId"
+      }
+    },
+    "triggers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "anyOf",
+        "modes"
+      ],
+      "properties": {
+        "anyOf": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "paths"
+            ],
+            "properties": {
+              "paths": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/glob"
+                }
+              }
+            }
+          }
+        },
+        "modes": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "coding",
+              "planning",
+              "research",
+              "concept"
+            ]
+          }
+        }
+      }
+    },
+    "generatedFrom": {
+      "$ref": "#/$defs/filePath"
+    },
+    "deliveryFiles": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/filePath"
+      }
+    },
+    "requires": {
+      "description": "Skills this package requires. An absent field means none. Run selection delivers each required skill with the package (reason required-by); the catalogue rejects a package whose requirement no installed package provides in range (skill-dependency-missing) and every package on a requirement cycle (skill-dependency-cycle).",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "version"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/skillId"
+          },
+          "version": {
+            "$ref": "#/$defs/versionRange"
+          }
+        }
+      }
+    },
+    "conflictsWith": {
+      "description": "Skill ids that must never be delivered in the same run as this package. An absent field means none. A conflict holds in both directions; admission fails with skill-conflict.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/skillId"
+      }
+    }
+  },
+  "$defs": {
+    "skillId": {
+      "description": "<namespace>/<name>, lowercase.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*/[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?![\\s\\S])"
+    },
+    "roleId": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?![\\s\\S])"
+    },
+    "versionRange": {
+      "description": "A range over Semantic Versioning 2.0.0 versions in the role declaration grammar, such as ^1.0.0.",
+      "type": "string",
+      "pattern": "^[ \\t]*(?:(?:(?:[<>]=?|[=~^])[ \\t]*)?(?:(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?|(?:0|[1-9][0-9]*)(?:\\.(?:0|[1-9][0-9]*)(?:\\.[xX*])?|\\.[xX*](?:\\.[xX*])?)?|[xX*](?:\\.[xX*](?:\\.[xX*])?)?)(?:[ \\t]+(?:(?:[<>]=?|[=~^])[ \\t]*)?(?:(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?|(?:0|[1-9][0-9]*)(?:\\.(?:0|[1-9][0-9]*)(?:\\.[xX*])?|\\.[xX*](?:\\.[xX*])?)?|[xX*](?:\\.[xX*](?:\\.[xX*])?)?))*|(?:(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?|(?:0|[1-9][0-9]*)(?:\\.(?:0|[1-9][0-9]*)(?:\\.[xX*])?|\\.[xX*](?:\\.[xX*])?)?|[xX*](?:\\.[xX*](?:\\.[xX*])?)?)[ \\t]+-[ \\t]+(?:(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?|(?:0|[1-9][0-9]*)(?:\\.(?:0|[1-9][0-9]*)(?:\\.[xX*])?|\\.[xX*](?:\\.[xX*])?)?|[xX*](?:\\.[xX*](?:\\.[xX*])?)?))[ \\t]*(?:\\|\\|[ \\t]*(?:(?:(?:[<>]=?|[=~^])[ \\t]*)?(?:(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?|(?:0|[1-9][0-9]*)(?:\\.(?:0|[1-9][0-9]*)(?:\\.[xX*])?|\\.[xX*](?:\\.[xX*])?)?|[xX*](?:\\.[xX*](?:\\.[xX*])?)?)(?:[ \\t]+(?:(?:[<>]=?|[=~^])[ \\t]*)?(?:(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?|(?:0|[1-9][0-9]*)(?:\\.(?:0|[1-9][0-9]*)(?:\\.[xX*])?|\\.[xX*](?:\\.[xX*])?)?|[xX*](?:\\.[xX*](?:\\.[xX*])?)?))*|(?:(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?|(?:0|[1-9][0-9]*)(?:\\.(?:0|[1-9][0-9]*)(?:\\.[xX*])?|\\.[xX*](?:\\.[xX*])?)?|[xX*](?:\\.[xX*](?:\\.[xX*])?)?)[ \\t]+-[ \\t]+(?:(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?|(?:0|[1-9][0-9]*)(?:\\.(?:0|[1-9][0-9]*)(?:\\.[xX*])?|\\.[xX*](?:\\.[xX*])?)?|[xX*](?:\\.[xX*](?:\\.[xX*])?)?))[ \\t]*)*(?![\\s\\S])"
+    },
+    "filePath": {
+      "description": "Relative file path with / separators and no empty, . or .. segment.",
+      "type": "string",
+      "pattern": "^(?!\\s)(?![\\s\\S]*\\s(?![\\s\\S]))(?![\\s\\S]*(?:^|/)\\.{1,2}(?:/|(?![\\s\\S])))(?:[^/\\\\:\\\"<>|*?\\x00-\\x1f\\x7f-\\x9f]+/)*[^/\\\\:\\\"<>|*?\\x00-\\x1f\\x7f-\\x9f]+(?![\\s\\S])"
+    },
+    "glob": {
+      "description": "Repository-relative glob: * and ? within a segment, a whole ** segment for any depth.",
+      "type": "string",
+      "pattern": "^(?!\\s)(?![\\s\\S]*\\s(?![\\s\\S]))(?![\\s\\S]*(?:^|/)\\.{1,2}(?:/|(?![\\s\\S])))(?!!)(?![\\s\\S]*(?:[^/]\\*\\*|\\*\\*[^/]))(?:[^/\\\\:\\\"<>|\\[\\]{}\\x00-\\x1f\\x7f-\\x9f]+/)*[^/\\\\:\\\"<>|\\[\\]{}\\x00-\\x1f\\x7f-\\x9f]+(?![\\s\\S])"
+    }
+  }
+}

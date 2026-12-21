@@ -10,8 +10,11 @@ namespace AgentStudio.Runner;
 /// <summary>Host boundary for the shared decision library. No transition rules belong here.</summary>
 public static class MonolithTransitionAdapter
 {
-    internal static string? SkillContextAdmission(RunSkillSelection selection, IEnumerable<RunSkillCandidate> candidates)
-        => RunSkillPolicy.AdmissionFailure(selection, candidates);
+    internal static RunSkillAdmissionFailure? SkillContextAdmission(RunSkillSelection selection,
+        IEnumerable<RunSkillCandidate> candidates) => RunSkillPolicy.Admit(selection, candidates);
+
+    internal static IReadOnlyList<RunSkillCandidate> RequireSkills(RunSkillSelection selection)
+        => RunSkillPolicy.ApplyRequirements(selection);
 
     internal static bool MatchesSkill(RunSkillPackage package, string mode, IEnumerable<string> paths)
         => RunSkillPolicy.Matches(package, mode, paths);

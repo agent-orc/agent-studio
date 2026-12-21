@@ -36,8 +36,10 @@ export interface SkillReceiptAttempt {
 const REASONS: Readonly<Record<string, { tone: StatusTone; label: string; detail: string }>> = {
   included: { tone: 'success', label: 'Included', detail: 'Delivered with the prompt: its mode and a trigger path matched.' },
   extension: { tone: 'info', label: 'Extension', detail: 'Added by the delivery check: the diff touched a trigger path the prompt did not name.' },
+  'required-by': { tone: 'success', label: 'Required', detail: 'Delivered with the prompt: an included skill requires it.' },
   'excluded-trigger': { tone: 'neutral', label: 'Omitted · no trigger path', detail: 'No path of the card matched a trigger of this skill.' },
   'excluded-mode': { tone: 'neutral', label: 'Omitted · other mode', detail: 'This skill does not load in the mode of the run.' },
+  'excluded-dependency': { tone: 'neutral', label: 'Omitted · not required', detail: 'Another skill can require it, but no delivered skill did.' },
   'not-in-role': { tone: 'neutral', label: 'Omitted · not in role', detail: 'The role does not declare this skill, or the skill does not list the role.' },
   'omitted-budget': { tone: 'warning', label: 'Omitted · over budget', detail: 'Delivering it would exceed the 6,000 estimated-token skill allowance.' },
   'source-missing': { tone: 'danger', label: 'Omitted · source missing', detail: 'The installation has no valid package text for this skill.' },
@@ -53,7 +55,7 @@ function skillLibraryHref(skillId: string, currentHash = ''): string {
 }
 
 function entry(candidate: TaskSkillCandidate, currentHash: string): SkillReceiptEntry {
-  const delivered = candidate.reason === 'included' || candidate.reason === 'extension';
+  const delivered = candidate.reason === 'included' || candidate.reason === 'extension' || candidate.reason === 'required-by';
   return {
     skillId: candidate.skillId,
     version: candidate.version,
