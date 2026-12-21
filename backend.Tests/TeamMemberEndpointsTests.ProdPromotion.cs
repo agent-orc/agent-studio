@@ -5,6 +5,7 @@ using System.Text.Json;
 using AgentStudio.Cli;
 using AgentStudio.DecisionRecords;
 using AgentStudio.Deploy;
+using AgentStudio.Prompts;
 using AgentStudio.Security;
 using AgentStudio.StudioData;
 using AgentStudio.TeamMembers;
@@ -56,6 +57,11 @@ public sealed partial class TeamMemberEndpointsTests
         Assert.True(result.Approved, result.Reason);
         Assert.Equal(result, await Send("propose"));
         Assert.Equal(1, model.Calls);
+        var firstPrompt = Assert.IsType<CliOneShotRequest>(model.LastRequest);
+        Assert.Equal("prod-promotion-decision.md", firstPrompt.TemplateRef);
+        Assert.Contains("Decide whether to promote this exact DEV release during the staffed PROD window.", firstPrompt.Prompt);
+        Assert.Contains(request.PlanSha256, firstPrompt.Prompt);
+        Assert.DoesNotContain("{{", firstPrompt.Prompt);
         var records = services.GetRequiredService<StudioDecisionStore>();
         var decision = records.Read(result.DecisionId)!;
         Assert.Contains(decision.Deciders, d => d.Kind == "team-member" && d.Verdict == "promote");
@@ -101,8 +107,14 @@ public sealed partial class TeamMemberEndpointsTests
             { Outcome = "succeeded", EndedAtUtc = _clock.GetUtcNow() }))
             Assert.Equal(HttpStatusCode.Conflict, replay.StatusCode);
         request = request with { PlanSha256 = new string('2', 64) };
+        services.GetRequiredService<RuntimePromptService>().WriteOverride("prod-promotion-decision.md",
+            "Review override for {{member_title}}. {{member_charter}}\n{{evidence_json}}");
         Assert.True((await Send("propose")).Approved);
         Assert.Equal(2, model.Calls);
+        var overridePrompt = Assert.IsType<CliOneShotRequest>(model.LastRequest);
+        Assert.StartsWith("Review override for ", overridePrompt.Prompt);
+        Assert.Contains(request.PlanSha256, overridePrompt.Prompt);
+        Assert.DoesNotContain("{{", overridePrompt.Prompt);
 
         async Task<ProdPromotionResponse> Send(string action)
         {
@@ -122,10 +134,12 @@ public sealed partial class TeamMemberEndpointsTests
     {
         public string CliType => "claude";
         public int Calls { get; private set; }
+        public CliOneShotRequest? LastRequest { get; private set; }
 
         public Task<CliOneShotResult> RunAsync(CliOneShotRequest request, CancellationToken ct = default)
         {
             Calls++;
+            LastRequest = request;
             const string answer = """{"outcome":"promote","reason":"Recovery evidence is green.","sensitivity":"not-sensitive"}""";
             return Task.FromResult(new CliOneShotResult(true, 0, answer, "", TimeSpan.Zero, answer, null, null, new(null, null), null));
         }
