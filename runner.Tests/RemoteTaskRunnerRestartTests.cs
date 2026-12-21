@@ -117,14 +117,15 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
     }
 
     [SkippableTheory]
-    [InlineData("claude", true, false)]
-    [InlineData("codex", false, false)]
-    [InlineData("claude", false, false)]
-    [InlineData("codex", false, true)]
+    [InlineData("claude", true, false, false)]
+    [InlineData("codex", false, false, false)]
+    [InlineData("claude", false, false, false)]
+    [InlineData("codex", false, true, false)]
+    [InlineData("codex", false, true, true)]
     [Trait("Category", "MachineBound")]
     [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
     public async Task Missed_stylesheet_skill_runs_one_extension_in_the_same_session_before_completion(
-        string cli, bool sessionInResult, bool missingSession)
+        string cli, bool sessionInResult, bool missingSession, bool optionalOverflow)
     {
         PlatformGate.LinuxOnly("the detached CLI is a shell stub");
         using var credential = ProviderAuthEnvironment.UseCandidateClaudeToken($"fixture-{Guid.NewGuid():N}");
@@ -149,10 +150,15 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
         var selection = new RunSkillSelection(
             new("selection-1", lease.TaskKey, slot.AttemptId, "coding", "developer", "revision-1",
                 "forecast-1", workspace.BaseSha, "cited", 1,
-                [new("studio/dotnet", "1.0.0", "dotnet-digest", 9, "included"),
-                 new("studio/design", "1.0.0", "design-digest", 9, "excluded-trigger")]),
+                [new("studio/dotnet", "1.0.0", "dotnet-digest", optionalOverflow ? 2000 : 9, "included"),
+                 new("studio/design", "1.0.0", "design-digest", optionalOverflow ? 4638 : 9, "excluded-trigger")]),
             [new("studio/dotnet", "Use the .NET conventions.", ["coding"], ["**/*.cs"]),
-             new("studio/design", "Apply the Studio design rules.", ["coding"], ["frontend/src/**/*.scss"])]);
+             new("studio/design", "Apply the Studio design rules.", ["coding"], ["frontend/src/**/*.scss"])])
+        {
+            RoleContent = optionalOverflow
+                ? """{"skills":[{"id":"studio/design","kind":"task-procedure"}]}"""
+                : null,
+        };
         slot = store.Save(slot with
         {
             BaseSha = workspace.BaseSha,
@@ -177,8 +183,18 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
         var runner = new RemoteTaskRunner(options, client, logs.Add, store);
 
         var exitCode = await runner.ReattachAsync(slot, _deadline.Token);
-        Assert.True(exitCode == (missingSession ? 1 : 0), $"Runner exit {exitCode}\n{string.Join("\n", logs)}\n{server.LogBodies}");
+        Assert.True(exitCode == (missingSession && !optionalOverflow ? 1 : 0), $"Runner exit {exitCode}\n{string.Join("\n", logs)}\n{server.LogBodies}");
         var results = Path.Combine(work, "tasks", GitWorkspace.SafeSegment(lease.TaskKey), "results");
+        if (optionalOverflow)
+        {
+            Assert.False(File.Exists(Path.Combine(results, "extension-arguments.txt")));
+            var receiptPath = Assert.Single(Directory.GetFiles(results, "skill-selection-*-r2.json"));
+            var receipt = JsonSerializer.Deserialize<RunSkillReceipt>(await File.ReadAllTextAsync(receiptPath), json)!;
+            Assert.Equal(RunSkillSelection.OmittedBudget,
+                receipt.Candidates.Single(candidate => candidate.SkillId == "studio/design").Reason);
+            Assert.Single(server.Paths, path => path == "/api/runner/completion");
+            return;
+        }
         if (missingSession)
         {
             Assert.False(File.Exists(Path.Combine(results, "extension-arguments.txt")));

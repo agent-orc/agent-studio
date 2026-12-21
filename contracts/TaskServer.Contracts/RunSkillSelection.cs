@@ -24,6 +24,7 @@ public sealed record RunSkillSelection(RunSkillReceipt Receipt, IReadOnlyList<Ru
     public const string Included = "included";
     public const string Extension = "extension";
     public const string OmittedBudget = "omitted-budget";
+    public const string OmittedSize = "omitted-size";
     public const string SourceMissing = "source-missing";
     public const string Overflow = "skill-context-overflow";
 
@@ -42,7 +43,7 @@ public sealed record RunSkillSelection(RunSkillReceipt Receipt, IReadOnlyList<Ru
 
     public string ExtensionPrompt(IReadOnlyList<RunSkillCandidate> entries) =>
         "Check the current task diff against the following Developer skills. Make any corrections needed, "
-        + "verify the result, and finish with the task's required terminal sentinel.\n\n" + Render(entries);
+        + "verify the result, and finish with the task's required terminal sentinel.\n\n" + Render(entries.Where(entry => entry.Reason == Extension));
 
     public RunSkillReceipt Revise(IReadOnlyList<RunSkillCandidate> entries) =>
         Receipt with
