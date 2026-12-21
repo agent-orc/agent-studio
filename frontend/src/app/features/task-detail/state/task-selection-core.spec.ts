@@ -187,6 +187,17 @@ describe('TaskSelectionService · board record reuse', () => {
     expect(selection.selected()?.info.integration?.status).toBe('not-applicable');
   });
 
+  it('AGT-5275: the core read carries the goal link into the painted detail', () => {
+    open(lane[0]);
+    http.expectOne(core('PROJ-A', 'a')).flush(makeCore('PROJ-A', 'a', { goal: { key: 'ALP-G3', milestone: 'M2' } }));
+    expect(selection.detailPreview()?.goal).toEqual({ key: 'ALP-G3', milestone: 'M2' });
+
+    selection.closeDetail();
+    open(lane[1]);
+    http.expectOne(core('PROJ-A', 'b')).flush(makeCore('PROJ-A', 'b'));
+    expect(selection.detailPreview()?.goal ?? null).toBeNull();
+  });
+
   const gradedNotice = 'graded by release 20261105T1059Z-review-b9a3a90d6895 (commit b9a3a90), '
     + 'which differs from Stable 0.9.5 (38b28d1)';
   const gradedProjection = {

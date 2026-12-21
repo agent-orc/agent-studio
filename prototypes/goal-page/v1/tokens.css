@@ -1,0 +1,132 @@
+/*
+ * Goal page prototype, version 1: Studio design tokens.
+ *
+ * Token names and values are copied from the Studio token set
+ * (frontend/projects/studio-ui/src/styles/_tokens-semantic.scss and
+ * _tokens-primitives.scss at 860c0cf69c, resolved per theme). Each colour is a
+ * light-dark() pair: light first, dark second. The page follows the system
+ * theme; <html data-theme="light|dark"> forces one theme.
+ *
+ * Fonts are the Studio's self-hosted Inter and JetBrains Mono (SIL OFL 1.1,
+ * licence next to each file in assets/fonts/). No network loads.
+ */
+
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('assets/fonts/inter/inter-latin-wght-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url('assets/fonts/jetbrains-mono/jetbrains-mono-latin-wght-normal.woff2') format('woff2');
+}
+
+:root {
+  color-scheme: light dark;
+
+  /* Type */
+  --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
+  --studio-card-meta-size: 11px;
+  --studio-font-size-sm: 12px;
+  --studio-font-size-md: 13px;
+  --studio-font-size-lg: 14px;
+  --studio-card-title-size: 15px;
+  --studio-font-size-xl: 18px;
+  --studio-font-size-2xl: 20px;
+
+  /* Spacing */
+  --studio-spacing-0: 0;
+  --studio-spacing-1: 4px;
+  --studio-spacing-2: 8px;
+  --studio-spacing-3: 12px;
+  --studio-spacing-4: 16px;
+  --studio-spacing-5: 24px;
+  --studio-spacing-6: 32px;
+  --studio-spacing-7: 48px;
+  --studio-deck-panel-inset: 16px;
+  --studio-deck-panel-gap: 12px;
+
+  /* Shape and size */
+  --studio-shell-radius-sm: 6px;
+  --studio-shell-radius-md: 8px;
+  --studio-deck-panel-radius: 10px;
+  --studio-card-radius: 12px;
+  --studio-card-pill-height: 22px;
+  --studio-card-pill-radius: 7px;
+  --studio-action-height-sm: 28px;
+  --studio-action-radius-sm: 6px;
+  --studio-shell-control-h: 30px;
+  --studio-target-coarse-min: 44px;
+  --studio-measure-prose: 74ch;
+
+  /* Ground, surface, border */
+  --studio-bg-editor: light-dark(#f8f8f9, #0f0f1a);
+  --studio-bg-surface: light-dark(#ffffff, #181825);
+  --studio-bg-elevated: light-dark(#f3f4f6, #1e1e2e);
+  --studio-bg-hover: light-dark(rgba(15, 23, 42, 0.045), rgba(205, 214, 244, 0.055));
+  --studio-bg-muted: light-dark(#eceef2, #252537);
+  --studio-card-bg: light-dark(#ffffff, #1e1e2e);
+  --studio-card-border: light-dark(#e4e6ec, #3b3d54);
+  --studio-card-muted-bg: light-dark(color-mix(in srgb, #5e687a 6%, #ffffff), color-mix(in srgb, #9aa3bd 7%, #1e1e2e));
+  --studio-card-muted-border: light-dark(color-mix(in srgb, #5e687a 22%, transparent), color-mix(in srgb, #9aa3bd 18%, transparent));
+  --studio-border: light-dark(#e4e6ec, #2a2b3d);
+  --studio-border-muted: light-dark(#edf0f5, #212233);
+  --studio-border-strong: light-dark(#d1d5df, #3b3d54);
+  --studio-scrim: light-dark(rgba(0, 0, 0, 0.40), rgba(2, 6, 23, 0.65));
+
+  /* Ink */
+  --studio-fg: light-dark(#2c3444, #cdd6f4);
+  --studio-fg-strong: light-dark(#111827, #f1f5f9);
+  --studio-fg-muted: light-dark(#5e687a, #9aa3bd);
+  --studio-fg-dim: light-dark(#5e687a, #9aa3bd);
+  --studio-fg-faint: light-dark(#848e9f, #6f7791);
+
+  /* Accent: the one active-item and primary-action colour */
+  --studio-accent: light-dark(#b65f44, #e08263);
+  --studio-accent-strong: light-dark(#9b4b33, #ed9b7f);
+  --studio-accent-soft: light-dark(rgba(182, 95, 68, 0.10), rgba(224, 130, 99, 0.15));
+  --studio-accent-border: light-dark(rgba(182, 95, 68, 0.30), rgba(224, 130, 99, 0.34));
+  --studio-on-accent: light-dark(#ffffff, #11111b);
+  --studio-nav-active-bg: light-dark(rgba(182, 95, 68, 0.11), rgba(217, 119, 87, 0.16));
+  --studio-nav-active-fg: light-dark(#9b4b33, #ed9b7f);
+
+  /* Status (app-status-indicator tones) */
+  --studio-status-success: light-dark(#1d7a46, #a6e3a1);
+  --studio-status-warning: light-dark(#b05c0d, #fab387);
+  --studio-status-danger: light-dark(#c6362b, #f38ba8);
+  --studio-status-info: light-dark(#0f766e, #94e2d5);
+  --studio-status-neutral: light-dark(#5e687a, #9aa3bd);
+  --studio-status-running: light-dark(#2e59c7, #89b4fa);
+  --studio-status-chip-surface: light-dark(#ffffff, #181825);
+  --studio-status-compact-success: light-dark(#116432, #a6e3a1);
+  --studio-status-compact-warning: light-dark(#b05c0d, #fab387);
+  --studio-status-compact-danger: light-dark(#7f1d1d, #f38ba8);
+  --studio-status-compact-info: light-dark(#0c625c, #94e2d5);
+
+  /* Lane tones (lane-presentation.ts names, lane tone tokens) */
+  --lane-backlog: light-dark(#64748b, #94a3b8);
+  --lane-ready: light-dark(#1d7a46, #a6e3a1);
+  --lane-progress: light-dark(#b05c0d, #fab387);
+  --lane-completed: light-dark(#15803d, #5fbf80);
+  --lane-escalated: light-dark(#c6362b, #f38ba8);
+  --lane-human-review: light-dark(#2e59c7, #89b4fa);
+
+  /* Charts */
+  --studio-chart-primary: light-dark(#3b63d6, #7ca7ff);
+  --studio-chart-soft: light-dark(rgba(59, 99, 214, 0.14), rgba(124, 167, 255, 0.18));
+
+  /* Counts and focus */
+  --studio-count-bg: light-dark(rgba(15, 23, 42, 0.045), rgba(205, 214, 244, 0.055));
+  --studio-count-fg: light-dark(#5e687a, #9aa3bd);
+  --studio-control-focus-ring: 0 0 0 2px color-mix(in srgb, var(--studio-accent-strong) 35%, transparent);
+}
+
+:root[data-theme='light'] { color-scheme: light; }
+:root[data-theme='dark'] { color-scheme: dark; }

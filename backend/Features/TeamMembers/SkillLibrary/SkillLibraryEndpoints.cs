@@ -1,4 +1,5 @@
 using AgentStudio.Registry;
+using AgentStudio.DecisionRecords;
 using AgentStudio.Security;
 
 namespace AgentStudio.TeamMembers;
@@ -17,6 +18,38 @@ internal static class SkillLibraryEndpoints
             AccessSecurityEndpoints.Execute(() => workspaces.Find(workspaceId) is null
                 ? UnknownWorkspace()
                 : Results.Ok(library.List())));
+        group.MapGet("/{skillNamespace}/{skillName}/deliveries", (string workspaceId, string skillNamespace,
+            string skillName, string? projectId, string? version, string? mode, DateTimeOffset? from,
+            DateTimeOffset? to, int? page, int? pageSize, HttpContext context, WorkspaceRegistry workspaces,
+            ProjectRegistry projects, StudioDecisionStore decisions) =>
+            AccessSecurityEndpoints.Execute(() =>
+            {
+                if (workspaces.Find(workspaceId) is not { } workspace) return UnknownWorkspace();
+                if (page is < 1 || pageSize is < 1 or > 200 || from > to)
+                    return Results.BadRequest(new { error = "invalid-delivery-filter", message = "Invalid page, page size or date range." });
+                var visible = projects.List().Where(project => project.WorkspaceId == workspace.Id
+                    && (projectId is null || project.Id == projectId)
+                    && StudioDecisionEndpoints.CanReadProject(context, project.Id, projects))
+                    .Select(project => project.Id).ToArray();
+                return Results.Ok(decisions.SkillDeliveries(skillNamespace + "/" + skillName, visible,
+                    version, mode, from, to, page ?? 1, pageSize ?? 50));
+            }));
+        group.MapGet("/{skillNamespace}/{skillName}/outcomes", (string workspaceId, string skillNamespace,
+            string skillName, string? projectId, DateTimeOffset? from, DateTimeOffset? to, HttpContext context,
+            WorkspaceRegistry workspaces, ProjectRegistry projects, StudioDecisionStore decisions,
+            AgentStudio.Tasks.TaskScannerService scanner, AgentStudio.Review.ReviewProjectionService reviews,
+            AgentStudio.Tasks.TimelineLog timeline) =>
+            AccessSecurityEndpoints.Execute(() =>
+            {
+                if (workspaces.Find(workspaceId) is not { } workspace) return UnknownWorkspace();
+                if (from > to)
+                    return Results.BadRequest(new { error = "invalid-outcome-filter", message = "Invalid date range." });
+                var visible = projects.List().Where(project => project.WorkspaceId == workspace.Id
+                    && (projectId is null || project.Id == projectId)
+                    && StudioDecisionEndpoints.CanReadProject(context, project.Id, projects)).ToArray();
+                return Results.Ok(SkillOutcomes.Read(decisions, scanner, reviews, timeline,
+                    skillNamespace + "/" + skillName, visible, from, to));
+            }));
         group.MapGet("/{skillNamespace}/{skillName}", (string workspaceId, string skillNamespace, string skillName,
             HttpContext context, WorkspaceRegistry workspaces, ProjectRegistry projects, SkillLibraryService library) =>
             AccessSecurityEndpoints.Execute(() =>

@@ -154,6 +154,7 @@ public static class GoalEndpoints
         {
             "not-found" => Results.NotFound(result),
             "validation" => Results.BadRequest(result),
+            "owner-required" => Results.Json(result, statusCode: StatusCodes.Status403Forbidden),
             _ => Results.Conflict(result),
         };
     }

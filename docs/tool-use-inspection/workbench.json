@@ -160,5 +160,16 @@
       }
     }
   ],
-  "key": "AGT-W3503"
+  "key": "AGT-W3503",
+  "tags": [
+    "observation",
+    "execution-and-runner",
+    "dossiers-and-documentation",
+    "operations",
+    "evidence",
+    "decision",
+    "incident",
+    "observability"
+  ],
+  "taggingStatus": "tagged"
 }

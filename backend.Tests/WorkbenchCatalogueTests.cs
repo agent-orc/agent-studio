@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using AgentStudio.TestSupport;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
@@ -97,6 +98,35 @@ public sealed class WorkbenchCatalogueTests : IDisposable
         Assert.Equal(baseSha, RunGit("rev-parse", "HEAD^1").Trim());
         Assert.Contains($"\"key\": \"{project.ShortCode}-W1\"",
             File.ReadAllText(descriptorPath));
+    }
+
+    [Fact]
+    public void RepositoryDescriptors_DeserializeImplementationTasks()
+    {
+        var root = RepositoryRoot.Find();
+        var paths = Directory.GetFiles(Path.Combine(root, "docs"), "workbench.json", SearchOption.AllDirectories);
+        Assert.NotEmpty(paths);
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+
+        foreach (var path in paths.Order(StringComparer.Ordinal))
+        {
+            var error = Record.Exception(() =>
+            {
+                using var document = JsonDocument.Parse(File.ReadAllText(path));
+                if (!document.RootElement.TryGetProperty("implementationTasks", out var tasks))
+                    return;
+
+                // The catalogue supports legacy task-key strings alongside typed card entries.
+                // Deserialize the cards strictly so the loader's malformed-scope recovery cannot hide bad data.
+                foreach (var task in tasks.EnumerateArray())
+                {
+                    if (task.ValueKind == JsonValueKind.String)
+                        continue;
+                    _ = task.Deserialize<ConceptImplementationTask>(options);
+                }
+            });
+            Assert.True(error is null, $"{Path.GetRelativePath(root, path)}: {error}");
+        }
     }
 
     [Fact]

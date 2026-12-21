@@ -32,7 +32,7 @@ public static partial class GoalContracts
     [GeneratedRegex(@"\AC[1-9][0-9]*\z", RegexOptions.CultureInvariant)]
     private static partial Regex CriterionIdPattern();
 
-    public static readonly IReadOnlyList<string> OutcomeStates = ["proposed", "active", "achieved", "closed", "dropped"];
+    public static readonly IReadOnlyList<string> OutcomeStates = ["proposed", "active", "paused", "achieved", "closed", "dropped"];
     public static readonly IReadOnlyList<string> GuardrailStates = ["defined", "healthy", "at-risk", "breached"];
     public static readonly IReadOnlyList<string> OutcomeHealth = ["on-track", "at-risk", "off-track"];
 
@@ -40,7 +40,8 @@ public static partial class GoalContracts
     private static readonly Dictionary<string, string[]> OutcomeMoves = new(StringComparer.Ordinal)
     {
         ["proposed"] = ["active", "dropped"],
-        ["active"] = ["achieved", "dropped"],
+        ["active"] = ["achieved", "paused", "dropped"],
+        ["paused"] = ["active", "dropped"],
         ["achieved"] = ["closed"],
         ["closed"] = [],
         ["dropped"] = [],
@@ -149,10 +150,15 @@ public static partial class GoalContracts
         if (string.IsNullOrWhiteSpace(goal["title"]?.GetValue<string>())) throw new InvalidDataException("title is required.");
         if (!IsState(type!, goal["state"]?.GetValue<string>()))
             throw new InvalidDataException($"state is not a {type} state.");
+        if (goal["pausedUntil"] is { } pausedUntil
+            && (Text(goal["state"]) != "paused" || Text(pausedUntil) is not { } date || !IsDate(date)))
+            throw new InvalidDataException("pausedUntil must be a date yyyy-MM-dd on a paused Outcome.");
         if (!IsTeamMemberReference(Text(goal["owner"])))
             throw new InvalidDataException("owner must be one team member handle or legacy role id.");
         if (goal["contributors"] is not (null or JsonArray) || Strings(goal["contributors"]).Any(id => !IsTeamMemberReference(id)))
             throw new InvalidDataException("contributors must be an array of team member references.");
+        if (OutcomeTeamError(goal) is { } teamError)
+            throw new InvalidDataException(teamError);
         if (type == Guardrail && Text(goal["state"]) is not (Draft or Rejected))
         {
             if (goal["rank"]?.GetValue<int>() is not (>= 1 and <= MaxRank))
@@ -168,10 +174,31 @@ public static partial class GoalContracts
         if (goal["rank"] is { } rankNode && (rankNode is not JsonValue rankValue || !rankValue.TryGetValue<int>(out _)))
             throw new InvalidDataException("rank must be a whole number.");
         if (goal["history"] is not (null or JsonArray)) throw new InvalidDataException("history must be an array.");
+        if (goal.ContainsKey("limits"))
+        {
+            if (type != Outcome) throw new InvalidDataException("Only Outcomes may have limits.");
+            if (goal["limits"] is not JsonObject limits)
+                throw new InvalidDataException("limits must be an object.");
+            ValidateActionList(limits, "ownerOnly");
+            ValidateActionList(limits, "forbidden");
+        }
         if (goal.ContainsKey("milestones"))
         {
             if (type != Outcome) throw new InvalidDataException("Only Outcomes may have milestones.");
             ValidateMilestones(goal["milestones"]);
+        }
+    }
+
+    private static void ValidateActionList(JsonObject limits, string field)
+    {
+        if (!limits.ContainsKey(field)) return;
+        if (limits[field] is not JsonArray actions)
+            throw new InvalidDataException($"limits.{field} must be an array.");
+        foreach (var action in actions)
+        {
+            ValidateLine(action, $"limits.{field} action");
+            if (Text(action) is { } id && id != id.Trim())
+                throw new InvalidDataException($"limits.{field} action must not have surrounding whitespace.");
         }
     }
 
@@ -260,6 +287,19 @@ public static partial class GoalContracts
         throw new InvalidDataException($"{field} must be an ISO 8601 timestamp.");
     }
 
+    internal static string? OutcomeTeamError(JsonObject goal)
+    {
+        if (Text(goal["type"]) != Outcome && new[] { "humanOwner", "team", "teamLeadRole" }.Any(field => goal[field] is not null))
+            return "humanOwner, team and teamLeadRole apply to Outcomes.";
+        if (goal["humanOwner"] is not null && LineError(Text(goal["humanOwner"]), "humanOwner", 200) is { } error)
+            return error;
+        if (goal["team"] is not null && Text(goal["team"]) is not ("workspace" or "project"))
+            return "team must be workspace or project.";
+        if (goal["teamLeadRole"] is not null && (!IsTeamMemberId(Text(goal["teamLeadRole"])) || Text(goal["team"]) is null))
+            return "teamLeadRole must be a role id in the named team.";
+        return null;
+    }
+
     private static bool IsTeamMemberReference(string? value) => IsTeamMemberId(value) || IsTeamMemberHandle(value);
 
     private static IEnumerable<string?> Strings(JsonNode? node) =>
@@ -298,6 +338,8 @@ public sealed record GoalMilestone(string Id, string Title, string Due, GoalMile
                 : Moves.Length > 0 ? "moved" : "planned";
 }
 
+public sealed record GoalLimits(string[] OwnerOnly, string[] Forbidden);
+
 public sealed record GoalCheck(string What, string Frequency);
 
 public sealed record GoalThreshold(string Value, string Status);
@@ -327,9 +369,14 @@ public sealed record GoalView
     internal string? OwnerInstanceId { get; init; }
     internal string? OwnerRoleId { get; init; }
     public string[] Contributors { get; init; } = [];
+    public string? HumanOwner { get; init; }
+    public string? Team { get; init; }
+    public string? TeamLeadRole { get; init; }
+    public string? TeamLeadInstance { get; init; }
     public string? Measure { get; init; }
     public string? TargetDate { get; init; }
     public string? Health { get; init; }
+    public string? PausedUntil { get; init; }
     public string? HeldAs { get; init; }
     public GoalCheck? Check { get; init; }
     public GoalThreshold? Threshold { get; init; }
@@ -338,6 +385,7 @@ public sealed record GoalView
     public int? Rank { get; init; }
     public bool HardLimit { get; init; }
     public string? ContinuesOutcome { get; init; }
+    public GoalLimits? Limits { get; init; }
     public GoalMilestone[] Milestones { get; init; } = [];
     public GoalHistoryEntry[] History { get; init; } = [];
     public GoalHistoryEntry? LastStateChange { get; init; }
@@ -366,6 +414,9 @@ public sealed record CreateGoalRequest
     public string? Title { get; init; }
     public string? Owner { get; init; }
     public List<string>? Contributors { get; init; }
+    public string? HumanOwner { get; init; }
+    public string? Team { get; init; }
+    public string? TeamLeadRole { get; init; }
     public string? Measure { get; init; }
     public string? TargetDate { get; init; }
     public string? CheckWhat { get; init; }
@@ -386,6 +437,9 @@ public sealed record SetGoalFieldsRequest
     public string? Title { get; init; }
     public string? Owner { get; init; }
     public List<string>? Contributors { get; init; }
+    public string? HumanOwner { get; init; }
+    public string? Team { get; init; }
+    public string? TeamLeadRole { get; init; }
     public string? Measure { get; init; }
     public string? TargetDate { get; init; }
     public string? Health { get; init; }
@@ -399,6 +453,7 @@ public sealed record SetGoalFieldsRequest
 public sealed record MoveGoalRequest
 {
     public string? To { get; init; }
+    public string? PausedUntil { get; init; }
     public string? Reason { get; init; }
     public string? Actor { get; init; }
     public string? ExpectedRevision { get; init; }

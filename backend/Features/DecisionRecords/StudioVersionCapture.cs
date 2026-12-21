@@ -460,6 +460,10 @@ internal sealed class StudioVersionFacts(StudioVersionCapture capture, IServiceP
                 }
                 // AGT-4976: new versions shipped by commit or deploy, then queued change records.
                 capture.KeepWatched();
+                if (services.GetService<StudioDecisionStore>() is { } deliveries
+                    && services.GetService<AgentStudio.Tasks.TaskScannerService>() is { } scanner)
+                    foreach (var task in scanner.ScanAllJobsWithArchiveForBackgroundIndex())
+                        deliveries.TryImportSkillReceipts(task);
                 services.GetService<StudioDecisionStore>()?.DrainChanges();
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or SqliteException

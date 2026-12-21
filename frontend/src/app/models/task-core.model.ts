@@ -1,4 +1,4 @@
-import type { TaskInfo, TaskRunActivity, ContextUsageSnapshot, TaskSummaryState, SummaryAssessment,
+import type { TaskGoalLink, TaskInfo, TaskRunActivity, ContextUsageSnapshot, TaskSummaryState, SummaryAssessment,
   TaskPromptHistoryEntry, TaskTitleHistoryEntry, TaskLogEntry, ReviewEvidenceEntry } from './task.model';
 
 /**
@@ -20,6 +20,8 @@ export interface TaskCore {
   key?: string | null;
   title: string;
   summary?: string | null;
+  /** AGT-5274: the card's direct goal link; absent when the card has none. */
+  goal?: TaskGoalLink | null;
   kind: string;
   taskType: string;
   lane: string;

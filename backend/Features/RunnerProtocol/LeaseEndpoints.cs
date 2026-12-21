@@ -1769,6 +1769,7 @@ public static partial class LeaseEndpoints
                         RunSkillSelector.Bind(candidate, preparedSkills,
                             AiOperatorDecisionGateway.FactsSubjectKey(skillFailure, taskKey,
                                 new { preparedSkills.Receipt.ForecastId, preparedSkills.Receipt.Candidates }), pin: false);
+                        context.RequestServices.GetService<AgentStudio.DecisionRecords.StudioDecisionStore>()?.TryImportSkillReceipts(candidate);
                         RecordRejection(candidate, skillFailure, "The required Developer skills exceed 6,000 estimated tokens.");
                         await humanReviewEscalation.EscalateAsync(candidate.Id, candidate.WatchPath,
                             candidate.ProjectName, HumanReviewEscalationCategories.AgentBlocked, skillFailure, ct,
@@ -1854,6 +1855,7 @@ public static partial class LeaseEndpoints
                                 SkillSelection = RunSkillSelector.Bind(candidate, selected, acquire.Lease.AttemptId!),
                                 SkillPlatformRules = enrichmentPreparation.SkillPlatformRules,
                             };
+                            context.RequestServices.GetService<AgentStudio.DecisionRecords.StudioDecisionStore>()?.TryImportSkillReceipts(candidate);
                         }
                         dispatchRejections.Clear(candidate);
                         move = await transitions.MoveAsync(

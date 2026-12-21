@@ -100,6 +100,8 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch)
                 throw new InvalidOperationException("Developer skill selection changed during admission. Retry the claim.");
         }
         bound.WriteReceipt(TaskPaths.ResultsDir(task.FolderPath));
+        if (!pin) bound.WriteDeliveryEvidence(TaskPaths.ResultsDir(task.FolderPath), "failed", RunSkillSelection.Overflow,
+            bound.Receipt.Candidates.Where(entry => AiOperatorDecisionGateway.AdmitSkillContext(bound, [entry]) is not null).ToArray());
         return bound;
     }
 
