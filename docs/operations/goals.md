@@ -175,6 +175,14 @@ return `pausedUntil` as the stored date or null. Resuming or dropping clears
 the date. The date does not trigger an automatic resume. Other callers
 get 403 with `errorCode: "owner-required"`.
 
+Pausing holds the Outcome's Ready cards; running cards finish (AGT-5281). A
+Ready card whose `goal.key` names a paused Outcome is skipped by the local
+pickup and the remote claim and shows the pickup hold `goal-paused` with the
+goal key, the planned resume date when one is set, and the date of the pause.
+The hold ends within seconds of the move back to `active`. Cards linked to a
+goal only through a Dossier are not held until their `goal.key` is filled in
+(AGT-5014 T4).
+
 While an Outcome is `active` it also has a health: `on-track`, `at-risk` or
 `off-track`. In any other state the health is empty.
 

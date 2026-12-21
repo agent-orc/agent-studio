@@ -67,6 +67,7 @@ pure decision matrix whose check order mirrors
 |---|---|
 | `pickup-policy` | human agent, fixture, human-decision marker, or intake has not passed the card |
 | `operator-park` | an operator parked the card out of dispatch in its lane (AGT-4782); dated from the park, cleared only by unpark |
+| `goal-paused` | the card's `goal.key` names an Outcome the Owner paused (AGT-5281); decided by `GoalPausePickupPolicy`, dated from the pause or the later lane entry, cleared when the goal is active again |
 | `epic-container` | an epic came to rest in a pickup lane; epics never execute |
 | `crash-backoff` | the last run crashed immediately and the cooldown has not expired |
 | `dependency-gate` | a `dependsOn` edge is open, unknown, cyclic, or unsatisfiable |

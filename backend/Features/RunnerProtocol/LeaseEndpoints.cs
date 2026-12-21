@@ -1142,10 +1142,13 @@ public static partial class LeaseEndpoints
                 TaskIndexWork.FilterRows(liveSnapshot.Count);
                 var dependencyTargets = waitsOn.DependencyTargets(liveSnapshot.Where(t => t.State == TaskStates.Ready));
                 var dependencyStatuses = dependencyGitProjection.ReadDependencyIntegration(dependencyTargets);
+                // AGT-5281: a paused Outcome holds its Ready cards out of the claim.
+                var goalPauses = context.RequestServices.GetService<AgentStudio.Goals.GoalPauseReader>();
                 TaskIndexWork.FilterRows(liveSnapshot.Count);
                 var routable = liveSnapshot
                     .Where(t => !t.Fixture && t.State == TaskStates.Ready
                         && !t.WaitingForEngineDecision)
+                    .Where(t => goalPauses?.Decide(t).Admit != false)
                     // SM-9: a runner credential claims only cards of its bound projects.
                     .Where(t => RunnerProjectBinding.Allows(runnerPrincipal, t.ProjectName, projects))
                     .Where(t =>

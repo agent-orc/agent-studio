@@ -374,6 +374,9 @@ public sealed record GoalView
 
 public sealed record GoalFileError(string Path, string Error);
 
+/// <summary>AGT-5281: a paused Outcome as the goal file stores it; dates are the stored text.</summary>
+internal sealed record PausedOutcome(string Key, string? PausedAt, string? PausedUntil);
+
 public sealed record GoalList(string ProjectName, string Folder, int Count, List<GoalView> Items, List<GoalFileError> Invalid);
 
 public sealed record GoalWriteResult(bool Success, string? ErrorCode, string? Error, GoalView? Goal)

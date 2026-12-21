@@ -115,6 +115,26 @@ public sealed partial class GoalService
     public GoalView? Get(string projectName, string key) =>
         GoalContracts.IsKey(key) ? List(projectName)?.Items.FirstOrDefault(goal => goal.Key == key) : null;
 
+    /// <summary>
+    /// AGT-5281: the paused Outcomes of a project for the pickup paths, read from the
+    /// published data snapshot so a board or status read starts no Git. A pause is a data
+    /// repository write, so the legacy goal folder holds no paused Outcome.
+    /// </summary>
+    internal IReadOnlyList<PausedOutcome> PausedOutcomes(string projectName)
+    {
+        var project = ProjectWikiSourceResolver.ResolveProject(projectName, _scanner, _registry);
+        if (project == null) return [];
+        return StudioProjectData.View(_data.Published(), project.WorkspaceId, project.Id).Goals.Values
+            .Select(Loaded)
+            .Where(loaded => Text(loaded.Goal["type"]) == GoalContracts.Outcome && Text(loaded.Goal["state"]) == "paused")
+            .Select(loaded => new PausedOutcome(loaded.Key,
+                (loaded.Goal["history"] as JsonArray ?? []).OfType<JsonObject>()
+                    .LastOrDefault(entry => entry["field"] == null && Text(entry["to"]) == "paused") is { } pause
+                    ? Text(pause["at"]) : null,
+                Text(loaded.Goal["pausedUntil"])))
+            .ToArray();
+    }
+
     private ILookup<(string Key, string Owner), GoalReportView>? LatestReports(ProjectRecord? project)
     {
         if (project is null || _reports is null) return null;

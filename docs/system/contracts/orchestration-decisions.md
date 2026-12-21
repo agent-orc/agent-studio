@@ -238,6 +238,20 @@ window equals the `LaneSortApplier` order and `ParallelSlotPolicy` admissions
 (`DispatchPlanPolicyEquivalenceTests`). DS-5 records shadow plans. DS-6 applies the leased live plan through
 `DispatchPickupPolicy` on both pickup paths.
 
+AGT-5281: `GoalPausePickupPolicy.Decide(GoalPickupFacts)` refuses a card in a
+pickup lane whose `goal.key` names a paused Outcome, with reason
+`goal-paused` and the `GoalPaused(goalKey, pausedAt, pausedUntil?)` fact that
+holds it. A card outside the pickup lane, a card without a goal link and a
+card of a goal that is not paused are admitted, so running cards finish.
+`pausedUntil` is the Owner's planned resume date and releases nothing. The
+host `GoalPauseReader` reads the paused Outcomes of a project through
+`GoalService` from the published data snapshot, which starts no Git, once per
+dispatch pass (five seconds). An unreadable or warming snapshot holds no card.
+It submits the facts
+through `MonolithTransitionAdapter.GoalPickup`; the local pickup, the remote
+claim, the board hold, the hold sweep and the starvation watchdog apply the
+same decision.
+
 ## Decision grounds, shadow receipts and active coding choice
 
 AGT-3063 implements AGT-W73 OD-S1 for the `CodingCompletion` profile while it
