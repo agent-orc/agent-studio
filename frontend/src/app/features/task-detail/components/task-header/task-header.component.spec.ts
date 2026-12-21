@@ -108,6 +108,17 @@ describe('TaskHeaderComponent - identity', () => {
     expect(query(fixture, 'task-header-project')?.textContent).toContain('demo');
   });
 
+  it('shows the goal link only for a card with a goal (AGT-5275)', async () => {
+    expect(query(await build(), 'task-goal-link')).toBeNull();
+    const linked = await build({ info: info({ goal: { key: 'AGT-G12', milestone: 'M2' } }) });
+    TestBed.inject(HttpTestingController).expectOne('/api/projects/demo/goals')
+      .flush({ items: [{ key: 'AGT-G12', title: 'Cards serve a named undertaking' }] });
+    await linked.whenStable();
+    expect(query(linked, 'task-goal-key')?.textContent?.trim()).toBe('AGT-G12');
+    expect(query(linked, 'task-goal-title')?.textContent?.trim()).toBe('Cards serve a named undertaking');
+    expect(query(linked, 'task-goal-milestone')?.textContent).toContain('M2');
+  });
+
   it('marks a concept card and leaves a coding card unmarked', async () => {
     expect(query(await build(), 'detail-mode-badge')).toBeNull();
     const conceptCard = await build({ info: info({ mode: 'concept' }) });

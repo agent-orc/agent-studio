@@ -245,6 +245,9 @@ export function magazineHref(location: MagazineLocation, currentHash = ''): stri
   return withRouteSegment(currentHash, magazinePath(location));
 }
 
+/** Team route id of the Goals page for one project (display name, registry id or short code). */
+export function goalsRoute(project: string): string { return `goals:${project}`; }
+
 export function teamHref(tab: TeamTab, currentHash = ''): string {
   return withRouteSegment(currentHash, teamPath(tab));
 }
