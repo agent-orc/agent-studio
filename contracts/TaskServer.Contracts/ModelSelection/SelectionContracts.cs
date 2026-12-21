@@ -259,6 +259,7 @@ public sealed record SelectionLedgerEntry(
     DateTime? ReturnToPrimaryAt)
 {
     public string? ClosesId { get; init; }
+    public string? DistributionMoveId { get; init; }
     public string? ExecutorId { get; init; }
     public bool NearbyResetWait { get; init; }
     public decimal? FromPricePerMTok { get; init; }

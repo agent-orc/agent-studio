@@ -228,6 +228,10 @@ public static class MonolithTransitionAdapter
         bool authority, IReadOnlySet<string> satisfied)
         => DispatchPickupPolicy.Decide(plan, card, now, authority, satisfied);
 
+    public static DistributionDecision QuotaDistribution(DistributionFacts facts) => QuotaDistributionPolicy.Decide(facts);
+
+    public static string? DistributionCardGuard(DistributionCard card) => QuotaDistributionPolicy.CardGuard(card);
+
     public static ProviderFitTable ProviderFitTableOrFallback(ProviderFitTable? table, out string? error)
         => ProviderFitPolicy.AcceptTable(table, out error);
 
