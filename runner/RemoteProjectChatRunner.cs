@@ -90,11 +90,24 @@ public sealed class RemoteProjectChatRunner
             // PermissionMode=read-only. AGT-2751 selects the driver from the
             // server-resolved CLI family while preserving the same posture.
             capture = ClaimedInvocationCapture.Create(_options, work.UsageGrant, cliType, _log);
-            var process = await RunAgentThroughCarAsync(
-                work, cliType, checkout, contextPrompt, timeout.Token, shutdown, capture, timing.Observe);
-            var parsed = string.Equals(cliType, "claude", StringComparison.OrdinalIgnoreCase)
-                ? ParseClaude(process, work.Model!)
-                : ParseCodex(process, work.Model!);
+            var progress = new RemoteChatProgressPump(work, _options.RunnerId, _client, _log, shutdown);
+            ProcessResult process;
+            try
+            {
+                process = await RunAgentThroughCarAsync(
+                    work, cliType, checkout, contextPrompt, timeout.Token, shutdown, capture,
+                    line => progress.Enqueue(timing.Observe(line)));
+            }
+            finally
+            {
+                await progress.FinishAsync();
+            }
+            var parsed = cliType switch
+            {
+                "claude" => ParseClaude(process, work.Model!),
+                "gemini" or "agy" => ParseAgy(process),
+                _ => ParseCodex(process, work.Model!),
+            };
             capture?.Finish(parsed.Success ? "completed" : "failed");
             return await CompleteAsync(
                 work, parsed.Success, parsed.ReplyText, parsed.ErrorMessage,
@@ -143,7 +156,7 @@ public sealed class RemoteProjectChatRunner
             work.ThinkingLevel, "agent-chat-car", "project-chat", processId => _processId = processId,
             _log, timeoutToken, shutdown, capture: capture,
             isHeavy: () => InteractiveChatAdmission.IsHeavy(_startedAt, DateTime.UtcNow, IsCpuHeavy),
-            observeOutput: observeOutput);
+            observeOutput: observeOutput, streamChat: true);
 
     private async Task<int> CompleteAsync(
         RemoteChatWorkItem work,
@@ -375,6 +388,53 @@ public sealed class RemoteProjectChatRunner
         return new RemoteProjectChatResult(success, reply?.Trim() ?? "", error, usage, providerThreadId);
     }
 
+    internal static RemoteProjectChatResult ParseAgy(ProcessResult process)
+    {
+        var text = new System.Text.StringBuilder();
+        string? reply = null;
+        string? error = null;
+        string? threadId = null;
+        var completed = false;
+        foreach (var line in process.StdOut.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            try
+            {
+                foreach (var evt in CodingAgentRunner.Adapters.AgyEventAdapter.Map(line, string.Empty))
+                {
+                    switch (evt)
+                    {
+                        case CodingAgentRunner.Events.CliRunEvent.OutputDelta delta:
+                            text.Append(delta.Text);
+                            break;
+                        case CodingAgentRunner.Events.CliRunEvent.SessionStarted session:
+                            threadId = session.SessionId ?? threadId;
+                            break;
+                        case CodingAgentRunner.Events.CliRunEvent.TurnCompleted:
+                            completed = true;
+                            break;
+                        case CodingAgentRunner.Events.CliRunEvent.TurnFailed failure:
+                            error = failure.Reason;
+                            break;
+                    }
+                }
+                using var document = JsonDocument.Parse(line);
+                var root = document.RootElement;
+                if (RemoteChatOutputTiming.String(root, "event") == "result"
+                    && root.TryGetProperty("result", out var result))
+                {
+                    reply = RemoteChatOutputTiming.String(result, "response") ?? reply;
+                    threadId = RemoteChatOutputTiming.String(result, "conversation_id") ?? threadId;
+                }
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException) { }
+        }
+        reply ??= text.ToString();
+        var success = process.ExitCode == 0 && completed && error is null && !string.IsNullOrWhiteSpace(reply);
+        return new RemoteProjectChatResult(success, reply, success ? null
+            : error ?? (string.IsNullOrWhiteSpace(process.StdErr) ? $"exitCode={process.ExitCode}" : process.StdErr.Trim()),
+            null, threadId);
+    }
+
     private static bool HasCompleteUsage(JsonElement usage)
         => new[] { "input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens" }
             .All(key => usage.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Number
@@ -389,52 +449,6 @@ public sealed class RemoteProjectChatRunner
             : 0;
 
     private static int SafeInt(long value) => (int)Math.Clamp(value, 0, int.MaxValue);
-}
-
-internal sealed class RemoteChatOutputTiming
-{
-    private readonly object _gate = new();
-    public DateTime? FirstEventAt { get; private set; }
-    public DateTime? FirstTextAt { get; private set; }
-
-    internal void Observe(string line)
-    {
-        try
-        {
-            using var document = JsonDocument.Parse(line);
-            var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("type", out var type)
-                || type.ValueKind != JsonValueKind.String) return;
-            lock (_gate)
-            {
-                var at = DateTime.UtcNow;
-                FirstEventAt ??= at;
-                if (FirstTextAt is null && HasAnswer(root, type.GetString()))
-                    FirstTextAt = at;
-            }
-        }
-        catch (JsonException) { }
-    }
-
-    private static bool HasAnswer(JsonElement root, string? type)
-    {
-        if (type == "item.completed" && root.TryGetProperty("item", out var item)
-            && item.ValueKind == JsonValueKind.Object && item.TryGetProperty("type", out var kind)
-            && kind.ValueKind == JsonValueKind.String && kind.GetString() == "agent_message")
-            return HasText(item, "text");
-        if (type == "result")
-            return !(root.TryGetProperty("is_error", out var error) && error.ValueKind == JsonValueKind.True)
-                && HasText(root, "result");
-        if (type == "assistant" && root.TryGetProperty("message", out var message)
-            && message.ValueKind == JsonValueKind.Object && message.TryGetProperty("content", out var content)
-            && content.ValueKind == JsonValueKind.Array)
-            return content.EnumerateArray().Any(block => block.ValueKind == JsonValueKind.Object && HasText(block, "text"));
-        return false;
-    }
-
-    private static bool HasText(JsonElement element, string property)
-        => element.TryGetProperty(property, out var text) && text.ValueKind == JsonValueKind.String
-            && !string.IsNullOrWhiteSpace(text.GetString());
 }
 
 internal sealed class ProjectChatWorkspace

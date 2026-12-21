@@ -2,6 +2,7 @@ using AgentStudio.CliHosting;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
+using System.Threading.Channels;
 using AgentRunner;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Extensions.Time.Testing;
@@ -157,7 +158,7 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
                     Assert.False(host.Observations.ContainsKey(targets[1].ProjectId));
 
                     clock.Advance(TimeSpan.FromMinutes(1));
-                    await host.OtherProjectReleased.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                    Assert.Equal(targets[1].ProjectId, await host.PlacementReleases.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(30)));
                     Assert.True(host.Observations[targets[1].ProjectId].Starved);
                     Assert.Single(host.Runs);
                     Assert.False(File.Exists(Path.Combine(stateRoot, "post-merge", targets[1].ProjectId, "tested.sha")));
@@ -288,7 +289,7 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
             await Git(windowProject.RepositoryUrl, "commit", "--quiet", "-m", "next integration");
 
             clock.Advance(TimeSpan.FromMinutes(1));
-            await host.OtherProjectReleased.Task.WaitAsync(cancellation.Token);
+            Assert.Equal(windowProject.ProjectId, await host.PlacementReleases.Reader.ReadAsync(cancellation.Token));
             Assert.Contains((windowProject.ProjectId, "window"), host.Placements);
             if (gateConnected)
             {
@@ -362,6 +363,69 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
         }
         Assert.Contains(host.Runs, receipt => receipt.Status == "green");
         Assert.False(reserved);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DueWindowReservesOnlyAfterOtherProjectsRunEnds(bool reserveBeforeRun)
+    {
+        var targets = await CreateProjectsAsync();
+        var active = targets[0];
+        var waiting = targets[1];
+        if (reserveBeforeRun) targets.Reverse();
+        using var host = new FakeHost(targets) { HoldFirstRun = true };
+        var clock = new Clock { UtcNow = Now.AddHours(7), PollDelay = TimeSpan.FromMilliseconds(100) };
+        var occupied = reserveBeforeRun ? 1 : 0;
+        var reservations = new ConcurrentQueue<bool>();
+        var logs = new ConcurrentQueue<string>();
+        string? refusal = null;
+        var scheduler = new PostMergeHostScheduler(() => Client(host), _root, () => 1, [], clock,
+            () => new(0.1, Volatile.Read(ref occupied)), logs.Enqueue)
+        {
+            AdmissionChanged = reason => refusal = reason,
+            CodingCapacityReserved = value =>
+            {
+                reservations.Enqueue(value);
+                // In the first pass, draining coding lets the other project start.
+                if (value && reserveBeforeRun) Volatile.Write(ref occupied, 0);
+            },
+            CommandExecutor = (_, _) => Task.FromResult((0, false, "")),
+        };
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        var tick = scheduler.TickAsync(cancellation.Token);
+        try
+        {
+            await host.FirstRunStarted.Task.WaitAsync(cancellation.Token);
+            Assert.Equal(active.ProjectId, Assert.Single(host.Runs).Project);
+            if (reserveBeforeRun)
+                Assert.Equal(waiting.ProjectId, await host.PlacementReleases.Reader.ReadAsync(cancellation.Token));
+
+            // Observe the due window twice while the local suite owns the lane.
+            for (var poll = 0; poll < 2; poll++)
+                Assert.Equal(waiting.ProjectId, await host.PlacementReleases.Reader.ReadAsync(cancellation.Token));
+            Assert.False(tick.IsCompleted);
+            Assert.Single(host.Runs);
+            Assert.Equal(reserveBeforeRun ? 1 : 0, reservations.Count(value => value));
+            Assert.False(reservations.LastOrDefault());
+            var reason = $"run of {active.ProjectId} active";
+            Assert.Contains(reason, host.Observations[waiting.ProjectId].AdmissionReason);
+            Assert.Equal($"{waiting.ProjectId} post-merge waiting: {reason}", refusal);
+            Assert.Single(logs, line => line == $"post-merge project={waiting.ProjectId}: post-merge waiting: {reason}");
+        }
+        finally
+        {
+            Volatile.Write(ref occupied, 1);
+            host.ReleaseFirstRun.TrySetResult();
+            await tick;
+        }
+
+        if (reserveBeforeRun) await scheduler.TickAsync(cancellation.Token);
+        Assert.Contains(host.Runs, run => run.Project == active.ProjectId && run.Status == "green");
+        Assert.DoesNotContain(host.Runs, run => run.Project == waiting.ProjectId);
+        Assert.True(reservations.Last());
+        Assert.Null(refusal);
+        Assert.Contains("coding slots 1/1", host.Observations[waiting.ProjectId].AdmissionReason);
     }
 
     [Fact]
@@ -568,7 +632,10 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
     private sealed class Clock : TimeProvider
     {
         public DateTimeOffset UtcNow { get; set; } = Now;
+        public TimeSpan? PollDelay { get; init; }
         public override DateTimeOffset GetUtcNow() => UtcNow;
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+            => base.CreateTimer(callback, state, dueTime == TimeSpan.FromMinutes(1) ? PollDelay ?? dueTime : dueTime, period);
     }
 
     private sealed class FakeHost(IReadOnlyList<PostMergeProjectTarget> targets) : HttpMessageHandler
@@ -585,7 +652,7 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
         public TaskCompletionSource FirstRunStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource ReleaseFirstRun { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource ActiveObserved { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public TaskCompletionSource OtherProjectReleased { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Channel<string> PlacementReleases { get; } = Channel.CreateUnbounded<string>();
         public bool GateConnected { get; init; }
         public bool DenyPrimaryClaim { get; init; }
         public bool ClaimConflict { get; init; }
@@ -627,7 +694,7 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
             {
                 if (request.RequestUri.Query != "?release=true") return Json(grant!);
                 _grants.TryRemove(project, out _);
-                if (grant!.PlacementOnly && targets.Count > 1 && project == targets[1].ProjectId) OtherProjectReleased.TrySetResult();
+                if (grant!.PlacementOnly) PlacementReleases.Writer.TryWrite(project);
                 return new(HttpStatusCode.NoContent);
             }
             if (path.EndsWith("/placement", StringComparison.Ordinal))

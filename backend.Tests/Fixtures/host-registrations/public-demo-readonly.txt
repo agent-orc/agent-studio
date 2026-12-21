@@ -129,6 +129,7 @@ AgentStudio.Dispatch.DispatchStore | Singleton | AgentStudio.Dispatch.DispatchSt
 AgentStudio.Dispatch.DispatchWaveService | Singleton | AgentStudio.Dispatch.DispatchWaveService
 AgentStudio.Dispatch.DispatcherShadowService | Singleton | AgentStudio.Dispatch.DispatcherShadowService
 AgentStudio.Dispatch.IDispatchRecutDrafting | Singleton | AgentStudio.Dispatch.DispatchRecutDrafting
+AgentStudio.Dispatch.ProviderFitRegistry | Singleton | AgentStudio.Dispatch.ProviderFitRegistry
 AgentStudio.Docs.AgentDocsReadAnalyticsService | Singleton | AgentStudio.Docs.AgentDocsReadAnalyticsService
 AgentStudio.Docs.ConceptDocsService | Singleton | AgentStudio.Docs.ConceptDocsService
 AgentStudio.Docs.DecisionRecordService | Singleton | AgentStudio.Docs.DecisionRecordService

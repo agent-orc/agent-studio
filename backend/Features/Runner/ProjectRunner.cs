@@ -3152,9 +3152,10 @@ public partial class ProjectRunner
             }
             if (preparedPromptEnrichment?.Skills is { } skills)
             {
-                var failure = AiOperatorDecisionGateway.AdmitSkillContext(skills.Receipt.Candidates);
+                var failure = AiOperatorDecisionGateway.AdmitSkillContext(skills, skills.Receipt.Candidates);
                 var selection = RunSkillSelector.Bind(info, skills, skillAttemptId ?? Guid.NewGuid().ToString("N"),
                     pin: failure is null);
+                _versions?.TryImportSkillReceipts(info);
                 if (failure is not null)
                 {
                     await FailSkillRunAsync(info, failure);
@@ -3622,7 +3623,8 @@ public partial class ProjectRunner
                         SelectionId: admissionPlan.SelectionEventId));
                     StartCodingRunVersions(info, jobId, plan.PromptTemplate, cli.CliType, runModel, runThinkingLevel,
                         preparedPromptEnrichment?.Skills?.Receipt.AttemptId ?? consumedIntent?.IntentId ?? activeRunForSpawn?.SelectionEventId,
-                        preparedPromptEnrichment?.Skills);
+                        preparedPromptEnrichment?.Skills, activeRunForSpawn?.WorkerHeadShaBefore,
+                        preparedPromptEnrichment?.SkillPlatformRules);
                     startResult = await cli.StartAsync(
                         jobId, GetJobKey(jobId), prompt, runWorkingDir,
                         effSessionToResume, effResumeFlag, runModel, runThinkingLevel,
@@ -3688,6 +3690,8 @@ public partial class ProjectRunner
             }
             processStartConfirmed = true;
             NoteConfirmedCliStart();
+            if (preparedPromptEnrichment?.Skills is { } launchedSkills)
+                RecordLocalSkillLaunch(info, launchedSkills);
 
             if (plan.ReissuePromptAssignment is { } promptAssignment)
             {
@@ -4670,6 +4674,8 @@ public partial class ProjectRunner
         {
             recoveredRun.JobFolder = info.FolderPath;
             recoveredRun.SkillRun = ReadSkillRun(info);
+            if (recoveredRun.SkillRun is { } recoveredSkills)
+                RecordLocalSkillLaunch(info, recoveredSkills.Selection);
             recoveredRun.WorkerHeadShaBefore = recoveredRun.SkillRun?.BaseSha;
             recoveredRun.WorkingDirectory = _router.Get(cliType).GetWorkingDirectory(GetJobKey(jobId));
             recoveredRun.WorktreePath = recoveredRun.WorkingDirectory;
@@ -6303,6 +6309,7 @@ public partial class ProjectRunner
 
             if (run.SkillRun is { } skillRun && _scanner.FindJob(jobId, Entry.Path) is { } skillTask)
             {
+                RecordLocalSkillLaunch(skillTask, skillRun.Selection);
                 var turn = await CheckSkillDeliveryAsync(skillTask, jobKey, run, skillRun, execution);
                 startedSkillExtension = turn.Started;
                 if (startedSkillExtension) return;
@@ -6318,9 +6325,11 @@ public partial class ProjectRunner
                         ExitCode = turn.Execution.ExitCode,
                         DurationSeconds = turn.Execution.DurationSeconds,
                     }, Entry.Path);
+                    _versions?.TryImportSkillReceipts(skillTask);
                     await FailSkillRunAsync(skillTask, failure);
                     return;
                 }
+                _versions?.TryImportSkillReceipts(skillTask);
                 execution = turn.Execution;
             }
 

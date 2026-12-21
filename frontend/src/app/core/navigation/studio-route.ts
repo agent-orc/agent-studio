@@ -110,7 +110,8 @@ export function parseStudioRoute(hash: string): StudioRoute | null {
     const reportId = teamMemberId ? nonBlank(query.get('report')) : null;
     const memberSection = teamMemberId && query.get('section') === 'notes' ? 'notes' as const : null;
     const goalKey = teamMemberId?.startsWith('goals:') ? nonBlank(query.get('focus')) : null;
-    return { kind: 'team', teamMemberId, ...(goalKey ? { goalKey } : {}), ...(reportId ? { reportId } : {}), ...(memberSection ? { memberSection } : {}), ...(workspaceId ? { workspaceId } : {}), ...(issueId ? { issueId } : {}) };
+    const skillId = teamMemberId === 'skills' ? nonBlank(query.get('skill')) : null;
+    return { kind: 'team', teamMemberId, ...(goalKey ? { goalKey } : {}), ...(skillId ? { skillId } : {}), ...(reportId ? { reportId } : {}), ...(memberSection ? { memberSection } : {}), ...(workspaceId ? { workspaceId } : {}), ...(issueId ? { issueId } : {}) };
   }
   if (segments.join('/') === 'workspace/operations/structure') return { kind: 'structure' };
   if (segments.length === 4 && segments[0] === 'projects' && segments[2] === 'operations' && segments[3] === 'structure')
@@ -244,11 +245,14 @@ export function magazineHref(location: MagazineLocation, currentHash = ''): stri
   return withRouteSegment(currentHash, magazinePath(location));
 }
 
+/** Team route id of the Goals page for one project (display name, registry id or short code). */
+export function goalsRoute(project: string): string { return `goals:${project}`; }
+
 export function teamHref(tab: TeamTab, currentHash = ''): string {
   return withRouteSegment(currentHash, teamPath(tab));
 }
 
-function teamPath({ teamMemberId, workspaceId, issueId, goalKey, reportId, memberSection }: TeamTab): string {
+function teamPath({ teamMemberId, workspaceId, issueId, goalKey, reportId, memberSection, skillId }: TeamTab): string {
   const base = teamMemberId ? `/workspace/team/${encodeURIComponent(teamMemberId)}` : '/workspace/team';
   const query = new URLSearchParams();
   if (workspaceId) query.set('workspace', workspaceId);
@@ -256,6 +260,7 @@ function teamPath({ teamMemberId, workspaceId, issueId, goalKey, reportId, membe
   if (teamMemberId && memberSection) query.set('section', memberSection);
   if (teamMemberId?.startsWith('goals:') && goalKey) query.set('focus', goalKey);
   if (teamMemberId === 'magazine' && workspaceId && issueId) query.set('issue', issueId);
+  if (teamMemberId === 'skills' && skillId) query.set('skill', skillId);
   return query.size ? `${base}?${query}` : base;
 }
 

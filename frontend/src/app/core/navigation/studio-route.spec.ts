@@ -33,6 +33,15 @@ describe('team member team routes', () => {
     expect(parseStudioRoute(`#${path}`)).toEqual({ kind: 'team', teamMemberId: 'goals:PROJ-002' });
     expect(parseStudioRoute(`#${path}?focus=%20`)).toEqual(parseStudioRoute(`#${path}`));
   });
+
+  it('round-trips the skill a card opens in the Skill library', () => {
+    const tab = { kind: 'team', teamMemberId: 'skills', skillId: 'studio/angular' } as const;
+    const href = teamHref(tab);
+    expect(href).toBe('#/workspace/team/skills?skill=studio%2Fangular');
+    expect(parseStudioRoute(href)).toEqual(tab);
+    expect(parseStudioRoute('#/workspace/team/member-1?skill=studio%2Fangular'))
+      .toEqual({ kind: 'team', teamMemberId: 'member-1' });
+  });
 });
 describe('Studio route contract', () => {
   afterEach(() => {

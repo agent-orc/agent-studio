@@ -1,0 +1,52 @@
+<section class="td-skills" data-testid="skill-receipts-panel" aria-labelledby="td-skills-title">
+  <header class="td-skills__head">
+    <h2 class="td-skills__title" id="td-skills-title">Skills delivered</h2>
+    <p class="td-skills__sub">The Developer skills each attempt received, from its receipts.</p>
+  </header>
+
+  @if (error()) {
+    <p class="td-skills__error" role="alert">The skill receipts could not be loaded.
+      <button type="button" class="btn btn--ghost" (click)="reload()">Retry</button>
+    </p>
+  } @else if (attempts(); as list) {
+    @for (attempt of list; track attempt.attemptId) {
+      <div class="td-skills__attempt" [attr.data-testid]="'skill-attempt-' + attempt.attempt">
+        <h3 class="td-skills__attempt-title">Attempt {{ attempt.attempt }}
+          <span class="td-skills__meta">{{ attempt.mode }} · {{ attempt.roleId }}</span>
+        </h3>
+        @for (revision of attempt.revisions; track revision.file) {
+          <div class="td-skills__revision" [attr.data-testid]="'skill-revision-' + attempt.attempt + '-r' + revision.revision">
+            <p class="td-skills__revision-title">{{ revision.title }}
+              <time class="td-skills__meta" [attr.datetime]="revision.writtenUtc">{{ revision.writtenUtc | date: 'dd.MM. HH:mm' }}</time>
+            </p>
+            <ul class="td-skills__list">
+              @for (entry of revision.entries; track entry.skillId) {
+                <li class="td-skills__row" [class.td-skills__row--omitted]="!entry.delivered"
+                    [attr.data-testid]="'skill-entry-' + entry.skillId">
+                  <a class="td-skills__skill" [href]="entry.href" [attr.data-testid]="'skill-link-' + entry.skillId">{{ entry.skillId }}</a>
+                  <span class="td-skills__facts">
+                    @if (entry.version) { <span>v{{ entry.version }}</span> }
+                    @if (entry.shortDigest) { <code [attr.title]="entry.digest">{{ entry.shortDigest }}</code> }
+                    @if (entry.tokenCount !== null) { <span>≈{{ entry.tokenCount | number }} tokens</span> }
+                  </span>
+                  <app-status-indicator class="td-skills__reason" [tone]="entry.tone" [label]="entry.label" [detail]="entry.detail"
+                    [compact]="true" [testId]="'skill-reason-' + entry.skillId" />
+                </li>
+              }
+            </ul>
+          </div>
+        }
+      </div>
+    } @empty {
+      <app-empty-state [compact]="true" title="No skills delivered"
+        body="No attempt of this card has recorded a skill receipt." testid="skill-receipts-empty" />
+    }
+    @if (data()?.unreadable?.length) {
+      <p class="td-skills__note" data-testid="skill-receipts-unreadable">
+        Unreadable receipts: {{ data()!.unreadable.join(', ') }}
+      </p>
+    }
+  } @else {
+    <app-loading-surface kind="list" label="Loading skill receipts…" />
+  }
+</section>

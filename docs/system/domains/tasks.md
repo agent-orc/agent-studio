@@ -1230,6 +1230,14 @@ selected task metadata in every live and archive state. For each successfully
 scanned task directory, `task.json` wins when present, with `job.json` accepted
 only as the fallback.
 
+For folder-backed cards, `task.json` may carry an optional direct goal link
+`goal: { "key": "AGT-G12", "milestone": "M2" }`. The key identifies a goal,
+and the optional milestone uses `M<n>` or is absent. Card list, grouped,
+detail and core reads return the link when present, including completed-card
+summaries. Existing cards without a goal omit the field. Metadata rewrites,
+including lane moves, preserve the stored link. This read contract requires
+no migration.
+
 For folder-backed cards, `task.json` may persist `tags[]` and
 `taggingStatus`. Auto-tagging writes `taggingStatus: "tagged"` when it applies
 registry tags. When confidence is below the threshold, the proposal status and
@@ -3594,8 +3602,8 @@ not an observed saving or a frontend saving.
 ## Task detail resources (AGT-2955)
 
 `GET /api/tasks/{jobId}/details/{resource}?project=PROJ-002&generation=N`
-serves the enrichment a selected task needs after its core painted. The five
-resources are `git`, `usage`, `review`, `documents` and `history`. They are
+serves the enrichment a selected task needs after its core painted. The six
+resources are `git`, `usage`, `review`, `documents`, `history` and `skills`. They are
 additive: the legacy `GET /api/tasks/{jobId}` full-detail route is unchanged,
 and no resource calls its handler. Each resource returns an explicit record
 (`TaskGitResource`, `TaskUsageResource`, `TaskReviewResource`,
@@ -3639,6 +3647,11 @@ cannot reappear behind a new path.
     its summary state). A read failure answers `unavailable` with
     `document-read-failed` or `document-access-denied`.
   - `history`: prompt history, title history and the task log. Always `ready`.
+  - `skills` (AGT-5262): the card's Developer skill receipts, `receipts` and
+    `unreadable`. Each receipt entry carries `attempt`, `file`, `writtenUtc` and
+    the parsed `receipt` (see [Role skills](../contracts/role-skills.md#run-selection-and-receipts)).
+    Always `ready`. The card detail reads it without `generation`, since
+    receipts only grow.
 
 The existing specialized routes stay the continuation path wherever their
 authorization and version contract already suffices. The core links the full

@@ -29,7 +29,11 @@ public sealed partial class RemoteTaskRunner
         if (slot.SkillExtension is { } completed)
         {
             if (result.Decision.RawFacts.SessionId is { } sessionId && sessionId != slot.InputSessionId)
+            {
+                selection.WriteDeliveryEvidence(results, "failed", "skill-extension-session-changed",
+                    completed.Where(entry => entry.Reason == RunSkillSelection.Extension).ToArray());
                 return (null, BlockSkillDelivery(result, "skill-extension-session-changed"));
+            }
             var receipt = selection.Revise(completed);
             selection.WriteReceipt(results, receipt);
             selection = selection with { Receipt = receipt };
@@ -44,25 +48,42 @@ public sealed partial class RemoteTaskRunner
         catch (Exception ex) when (ex is IOException or InvalidOperationException)
         {
             shipper.Add("system", $"[runner] Developer skill delivery diff could not be read. {ex.Message}");
+            selection.WriteDeliveryEvidence(results, "failed", "skill-delivery-diff-unavailable");
             return (null, BlockSkillDelivery(result, "skill-delivery-diff-unavailable"));
         }
         var entries = RunSkillPolicy.Delivery(selection, paths);
         if (entries.Count == 0) return (null, result);
 
-        var failure = RunSkillPolicy.AdmissionFailure(entries);
+        var failure = RunSkillPolicy.AdmissionFailure(selection, entries);
         if (failure is not null)
         {
-            if (slot.SkillExtension is null) selection.WriteReceipt(results, selection.Revise(entries));
+            selection.WriteReceipt(results, selection.Revise(
+                entries.Where(entry => entry.Reason != RunSkillSelection.Extension).ToArray()));
+            selection.WriteDeliveryEvidence(results, "failed", failure,
+                entries.Where(entry => RunSkillPolicy.AdmissionFailure(selection, [entry]) is not null).ToArray());
             return (null, BlockSkillDelivery(result, failure));
         }
+        var extensions = entries.Where(entry => entry.Reason == RunSkillSelection.Extension).ToArray();
+        if (extensions.Length == 0)
+        {
+            selection.WriteReceipt(results, selection.Revise(entries));
+            return (null, result);
+        }
         if (slot.SkillExtension is not null)
-            return (null, BlockSkillDelivery(result, "skill-extension-changed-scope"));
+        {
+            const string reason = "skill-extension-changed-scope";
+            selection.WriteDeliveryEvidence(results, "failed", reason, extensions);
+            return (null, BlockSkillDelivery(result, reason));
+        }
 
         var session = string.IsNullOrWhiteSpace(result.Decision.RawFacts.SessionId)
             ? slot.InputSessionId : result.Decision.RawFacts.SessionId;
         if (string.IsNullOrWhiteSpace(session))
-            return (null, BlockSkillDelivery(result,
-                "skill-extension-session-missing: no session id in raw facts, slot input session, or captured session (worker log)."));
+        {
+            const string reason = "skill-extension-session-missing: no session id in raw facts, slot input session, or captured session (worker log).";
+            selection.WriteDeliveryEvidence(results, "failed", reason, extensions);
+            return (null, BlockSkillDelivery(result, reason));
+        }
 
         // Persist the new worker location before spawn. The daemon can recover
         // the worker identity from that directory if it exits during handoff.
@@ -95,6 +116,7 @@ public sealed partial class RemoteTaskRunner
         {
             _state.Save(slot);
             shipper.Add("system", $"[runner] Developer skill extension failed to start. {ex.Message}");
+            selection.WriteDeliveryEvidence(results, "failed", "skill-extension-launch-failed", extensions);
             return (null, BlockSkillDelivery(result, "skill-extension-launch-failed"));
         }
         extension = _state.Save(extension with
@@ -104,7 +126,7 @@ public sealed partial class RemoteTaskRunner
             Phase = "running",
         });
         _inventory.AttachProcess(extension.RunId ?? extension.AttemptId, process.ProcessId);
-        shipper.Add("system", $"[runner] same-session Developer skill extension for {string.Join(", ", entries.Select(entry => entry.SkillId))}");
+        shipper.Add("system", $"[runner] same-session Developer skill extension for {string.Join(", ", entries.Where(entry => entry.Reason == RunSkillSelection.Extension).Select(entry => entry.SkillId))}");
         return (extension, result);
     }
 

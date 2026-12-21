@@ -16,6 +16,8 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch)
         ("studio/angular", "studio-angular"),
         ("studio/dotnet", "studio-dotnet"),
         ("studio/design", "studio-design"),
+        ("studio/operator", "operator"),
+        ("studio/task-api", "task-api"),
     ];
 
     private static string PinPath(string folder, string mode) =>
@@ -72,9 +74,10 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch)
             taskKey, forecast.IndexRevision, forecast.PromptRevision, forecast.ComputedAt,
             forecast.IntegrationTip, forecast.Confidence, forecast.ForecastFiles, forecast.CitedFiles,
         }));
-        return new(new(Guid.NewGuid().ToString("N"), taskKey, "", mode, role.Id, role.Revision,
-            forecastId, forecast?.IntegrationTip, forecast?.Confidence, 1, MonolithTransitionAdapter.BudgetSkills(candidates)), packages)
+        var selection = new RunSkillSelection(new(Guid.NewGuid().ToString("N"), taskKey, "", mode, role.Id, role.Revision,
+            forecastId, forecast?.IntegrationTip, forecast?.Confidence, 1, candidates), packages)
             { RoleContent = JsonSerializer.Serialize(role, new JsonSerializerOptions(JsonSerializerDefaults.Web)) };
+        return selection with { Receipt = selection.Receipt with { Candidates = MonolithTransitionAdapter.BudgetSkills(selection) } };
     }
 
     private static string Reason(string roleId, RoleSkillDeclaration? declaration, string id, RunSkillPackage package,
@@ -99,6 +102,8 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch)
                 throw new InvalidOperationException("Developer skill selection changed during admission. Retry the claim.");
         }
         bound.WriteReceipt(TaskPaths.ResultsDir(task.FolderPath));
+        if (!pin) bound.WriteDeliveryEvidence(TaskPaths.ResultsDir(task.FolderPath), "failed", RunSkillSelection.Overflow,
+            bound.Receipt.Candidates.Where(entry => AiOperatorDecisionGateway.AdmitSkillContext(bound, [entry]) is not null).ToArray());
         return bound;
     }
 

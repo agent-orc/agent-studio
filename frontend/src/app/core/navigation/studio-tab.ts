@@ -159,6 +159,8 @@ export interface TeamTab {
   goalKey?: string;
   reportId?: string;
   memberSection?: 'notes';
+  /** AGT-5262: the skill the Skill library opens on (`?skill=` on `/workspace/team/skills`). */
+  skillId?: string;
 }
 
 /**

@@ -330,6 +330,21 @@ public static partial class LeaseEndpoints
                     return Results.Conflict(new RunLeaseResponse(
                         "PromptMismatch", false, renewed.Lease, promptRejection));
                 if (!renewed.Granted) return Results.Ok(renewed);
+                if (ReviewSubjectStore.IsValidResultSha(req.CodingBaseCommit)
+                    && FindTask(scanner, req.TaskKey) is { } launchedTask)
+                {
+                    try
+                    {
+                        context.RequestServices.GetService<AgentStudio.DecisionRecords.StudioDecisionStore>()?.SetCodingBase(
+                            AgentStudio.DecisionRecords.StudioRunIds.Coding(launchedTask.ProjectName, launchedTask.Id, req.AttemptId!),
+                            req.CodingBaseCommit!);
+                    }
+                    catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException)
+                    {
+                        context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("CodingInput")
+                            .LogWarning(ex, "Coding base could not be stored for {TaskKey}", req.TaskKey);
+                    }
+                }
                 var stop = stops.Observe(req.TaskKey, renewed.Lease?.AttemptId, renewed.Lease?.FencingToken ?? -1);
                 return Results.Ok(stop is null
                     ? renewed
@@ -594,6 +609,18 @@ public static partial class LeaseEndpoints
                 return broker.Renew(req)
                     ? Results.Ok(new { renewed = true })
                     : Results.Conflict(new { renewed = false, error = "stale project-chat claim" });
+            }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
+
+        app.MapPost("/api/runner/project-chat/progress",
+            (RemoteChatWorkProgressRequest req, HttpContext context, RemoteChatWorkBroker broker) =>
+            {
+                if (!RunnerMatches(context, req.RunnerId))
+                    return Results.Unauthorized();
+                if (!RemoteChatWorkBroker.ValidProgress(req))
+                    return Results.BadRequest(new { error = "invalid project-chat progress" });
+                return broker.Progress(req)
+                    ? Results.Ok(new { accepted = true })
+                    : Results.Conflict(new { accepted = false, error = "stale project-chat claim" });
             }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
 
         app.MapPost("/api/runner/project-chat/complete",
@@ -962,7 +989,7 @@ public static partial class LeaseEndpoints
                         {
                             FederatedProviderAuth = UsesProviderFederation(replayedTask.ProjectName, replayRunSpec.CliType)
                         };
-                        CaptureRemoteRunVersions(context.RequestServices, replayedTask, replayRunSpec, logger);
+                        CaptureRemoteRunVersions(context.RequestServices, replayedTask, replayRunSpec, replay.Lease.AttemptId!, logger);
                         return Results.Ok(WithCapacity(new RunnerClaimResponse(
                             RunnerClaimStatus.Claimed,
                             replay.Lease.TaskKey,
@@ -1749,11 +1776,12 @@ public static partial class LeaseEndpoints
                             Message: $"Prompt enrichment blocked dispatch: {ex.Message}"));
                     }
                     if (enrichmentPreparation?.Skills is { } preparedSkills
-                        && AiOperatorDecisionGateway.AdmitSkillContext(preparedSkills.Receipt.Candidates) is { } skillFailure)
+                        && AiOperatorDecisionGateway.AdmitSkillContext(preparedSkills, preparedSkills.Receipt.Candidates) is { } skillFailure)
                     {
                         RunSkillSelector.Bind(candidate, preparedSkills,
                             AiOperatorDecisionGateway.FactsSubjectKey(skillFailure, taskKey,
                                 new { preparedSkills.Receipt.ForecastId, preparedSkills.Receipt.Candidates }), pin: false);
+                        context.RequestServices.GetService<AgentStudio.DecisionRecords.StudioDecisionStore>()?.TryImportSkillReceipts(candidate);
                         RecordRejection(candidate, skillFailure, "The required Developer skills exceed 6,000 estimated tokens.");
                         await humanReviewEscalation.EscalateAsync(candidate.Id, candidate.WatchPath,
                             candidate.ProjectName, HumanReviewEscalationCategories.AgentBlocked, skillFailure, ct,
@@ -1839,6 +1867,7 @@ public static partial class LeaseEndpoints
                                 SkillSelection = RunSkillSelector.Bind(candidate, selected, acquire.Lease.AttemptId!),
                                 SkillPlatformRules = enrichmentPreparation.SkillPlatformRules,
                             };
+                            context.RequestServices.GetService<AgentStudio.DecisionRecords.StudioDecisionStore>()?.TryImportSkillReceipts(candidate);
                         }
                         dispatchRejections.Clear(candidate);
                         move = await transitions.MoveAsync(
@@ -1879,7 +1908,7 @@ public static partial class LeaseEndpoints
                         return Results.Ok(WithCapacity(new RunnerClaimResponse(
                             RunnerClaimStatus.Empty, Message: $"claim move refused: {move.Status} {move.Message}")));
                     }
-                    CaptureRemoteRunVersions(context.RequestServices, candidate, runSpec, logger);
+                    CaptureRemoteRunVersions(context.RequestServices, candidate, runSpec, acquire.Lease.AttemptId!, logger);
                     // The claim immediately records and then projects its run.
                     // Publish the new lane synchronously instead of waiting for
                     // the filesystem watcher's debounce window.
@@ -4196,15 +4225,16 @@ public static partial class LeaseEndpoints
                     claimId),
             };
 
-    private static void CaptureRemoteRunVersions(IServiceProvider services, TaskInfo task, RunSpecDto runSpec, ILogger logger)
+    private static void CaptureRemoteRunVersions(IServiceProvider services, TaskInfo task, RunSpecDto runSpec, string attemptId, ILogger logger)
     {
-        if (runSpec.SkillSelection is not { } delivered
-            || services.GetService<AgentStudio.DecisionRecords.StudioDecisionStore>()?.Capture is not { } capture)
+        if (services.GetService<AgentStudio.DecisionRecords.StudioDecisionStore>()?.Capture is not { } capture)
             return;
         try
         {
-            capture.StartCodingRun(task.ProjectName, task.Id, delivered.Receipt.AttemptId,
-                null, runSpec.CliType, runSpec.Model, runSpec.ThinkingLevel, delivered, DateTime.UtcNow);
+            capture.StartCodingRun(task.ProjectName, task.Id, attemptId,
+                null, runSpec.CliType, runSpec.Model, runSpec.ThinkingLevel, runSpec.SkillSelection, DateTime.UtcNow,
+                runSpec.BriefVersion ?? BriefVersionStore.ReadCurrent(task.FolderPath), task.Mode,
+                platformRules: runSpec.SkillPlatformRules);
         }
         catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException)
         {

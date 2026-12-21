@@ -269,7 +269,10 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
         // AGT-5171 adds deployed release checks on Start.
         // AGT-5130 adds the one-shot capacity update on Continue.
         // AGT-5240 adds the quota outlook on Preview.
-        Assert.Equal(214, routes.Count);
+        // AGT-5164 adds fenced chat progress on Continue.
+        Assert.Equal(215, routes.Count);
+        Assert.Contains(routes, route => route.RoutePattern.RawText == "/api/runner/project-chat/progress"
+            && route.Metadata.GetMetadata<ExecutionRouteMetadata>()?.Path == ExecutionAdmissionPath.Continue);
         Assert.Contains(routes, route => route.RoutePattern.RawText == "/api/bench/runs/"
             && route.Metadata.GetMetadata<IHttpMethodMetadata>()!.HttpMethods.Contains("POST")
             && route.Metadata.GetMetadata<ExecutionRouteMetadata>()?.Path == ExecutionAdmissionPath.Start);
@@ -441,7 +444,7 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             {
                 [ExecutionAdmissionPath.Claim] = 15,
                 [ExecutionAdmissionPath.Start] = 51,
-                [ExecutionAdmissionPath.Continue] = 45,
+                [ExecutionAdmissionPath.Continue] = 46,
                 [ExecutionAdmissionPath.Review] = 11,
                 [ExecutionAdmissionPath.Chat] = 30,
                 [ExecutionAdmissionPath.Preview] = 35,

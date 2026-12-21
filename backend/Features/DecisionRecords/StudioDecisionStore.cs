@@ -84,13 +84,15 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
         }
         else if (operation is not null)
         {
+            AddGoalPlaces(connection, transaction, id, places.GoalKeys);
             AddStep(connection, transaction, id, operation, step, owner);
         }
         return id;
     }
 
     internal bool Append(string id, string operation, StudioDecisionStep step, Func<string, bool>? link = null,
-        string? linkedCard = null, IReadOnlyList<string>? teamMembers = null, BriefHoldReview? hold = null)
+        string? linkedCard = null, IReadOnlyList<string>? teamMembers = null, BriefHoldReview? hold = null,
+        IReadOnlyList<string>? goalKeys = null)
     {
         var owner = capture is null ? [] : OwnerVersions(step, StoredProject(id));
         using var writing = Writing();
@@ -106,12 +108,35 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
             card.ExecuteNonQuery();
         }
         AddMemberPlaces(connection, transaction, id, teamMembers ?? []);
+        AddGoalPlaces(connection, transaction, id, goalKeys ?? []);
         AddStep(connection, transaction, id, operation, step, owner);
         if (hold is not null) QueueBriefHold(connection, transaction, id, hold);
         if (link is not null && !link(id)) return false;
         transaction.Commit();
         return true;
     }
+
+    private static void AddGoalPlaces(SqliteConnection connection, SqliteTransaction transaction, string id,
+        IReadOnlyList<string> keys)
+    {
+        foreach (var key in keys)
+        {
+            using var command = Command(connection, transaction, """
+                UPDATE decisions SET places = json_set(places, '$.goalKeys',
+                    json_insert(COALESCE(json_extract(places, '$.goalKeys'), '[]'), '$[#]', $goal))
+                WHERE id = $id AND NOT EXISTS (
+                    SELECT 1 FROM json_each(places, '$.goalKeys') WHERE value = $goal)
+                """, ("$id", id), ("$goal", key));
+            command.ExecuteNonQuery();
+        }
+    }
+
+    public IReadOnlyList<StudioDecisionRecord> ListGoal(string project, string key) =>
+        ReadWhere("""
+            (d.project = $project OR d.project IS NULL)
+            AND EXISTS (SELECT 1 FROM json_each(d.places, '$.goalKeys') WHERE value = $key)
+            """, key, project: ProjectKey(project))
+            .OrderByDescending(record => record.EffectiveStep.AtUtc).ToArray();
 
     internal void ResolveOpen(string id, StudioDecisionStep step)
     {
@@ -196,12 +221,12 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
         if (filter.Contains("$entry", StringComparison.Ordinal))
         {
             command.Parameters.AddWithValue("$entry", (object?)entryId ?? DBNull.Value);
-            command.Parameters.AddWithValue("$project", (object?)project ?? DBNull.Value);
         }
+        if (filter.Contains("$project", StringComparison.Ordinal))
+            command.Parameters.AddWithValue("$project", (object?)project ?? DBNull.Value);
         if (sourceKind is not null)
         {
             command.Parameters.AddWithValue("$kind", sourceKind);
-            command.Parameters.AddWithValue("$project", project!);
         }
         if (excludedSourcePrefix is not null)
             command.Parameters.AddWithValue("$excludedSourcePrefix", excludedSourcePrefix);
@@ -243,6 +268,19 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
         {
             connection.Open();
             using var schema = Command(connection, null, """
+                CREATE TABLE IF NOT EXISTS skill_delivery_events (
+                    attempt_id TEXT NOT NULL, task_key TEXT NOT NULL, project_id TEXT NOT NULL,
+                    mode TEXT NOT NULL, role_id TEXT NOT NULL, skill_id TEXT NOT NULL,
+                    version TEXT, digest TEXT NOT NULL, estimated_tokens INTEGER,
+                    event TEXT NOT NULL, reason TEXT NOT NULL, source TEXT NOT NULL, at_utc TEXT NOT NULL,
+                    PRIMARY KEY(attempt_id, skill_id, digest, event)
+                ) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS skill_receipt_imports (
+                    project_id TEXT NOT NULL, attempt_id TEXT NOT NULL, revision INTEGER NOT NULL,
+                    PRIMARY KEY(project_id, attempt_id, revision)
+                ) WITHOUT ROWID;
+                CREATE INDEX IF NOT EXISTS skill_delivery_lookup
+                    ON skill_delivery_events(skill_id, project_id, at_utc);
                 CREATE TABLE IF NOT EXISTS design_review_rollout (
                     id INTEGER PRIMARY KEY CHECK(id = 1), started_at TEXT NOT NULL
                 );

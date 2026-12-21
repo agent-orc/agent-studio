@@ -13,6 +13,7 @@ using AgentStudio.TeamMembers;
 using AgentStudio.Security;
 using AgentStudio.TestSupport;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -57,6 +58,7 @@ public sealed class GoalServiceTests : IDisposable
         Assert.Equal(Enumerable.Range(1, 8).Select(n => $"AGT-G{n}"), list.Items.Select(goal => goal.Key));
         Assert.All(list.Items, goal =>
         {
+            Assert.Empty(goal.Milestones);
             Assert.Equal(GoalContracts.Guardrail, goal.Type);
             Assert.Equal("defined", goal.State);
             Assert.Equal(GoalContracts.ThresholdProposed, goal.Threshold!.Status);
@@ -68,6 +70,274 @@ public sealed class GoalServiceTests : IDisposable
         Assert.Equal(["AGT-G1", "AGT-G2"], list.Items.Where(goal => goal.HardLimit).Select(goal => goal.Key));
         Assert.Equal("security-officer", list.Items[0].Owner);
         Assert.Equal(["operations-warden", "quality-lead"], list.Items[0].Contributors);
+    }
+
+    private static JsonObject Milestone(string id = "M1", string due = "2026-12-08", string state = "planned")
+    {
+        return new JsonObject
+        {
+            ["id"] = id, ["title"] = "Readiness review", ["due"] = due, ["state"] = state,
+            ["criteria"] = new JsonArray(new JsonObject { ["id"] = "C1", ["text"] = "Review complete", ["done"] = true,
+                ["evidenceRef"] = "review:1", ["checkedBy"] = "Owner", ["checkedAt"] = "2026-12-07T10:00:00Z" }),
+            ["moves"] = new JsonArray(),
+        };
+    }
+
+    private static JsonObject DateMove() => new()
+    {
+        ["at"] = "2026-12-07T10:00:00Z", ["actor"] = "Owner",
+        ["fromDue"] = "2026-12-07", ["toDue"] = "2026-12-09", ["reason"] = "More time needed",
+    };
+
+    private static JsonObject OutcomeFile(string key = "AGT-G1") => new()
+    {
+        ["schemaVersion"] = 1, ["key"] = key, ["type"] = "outcome", ["title"] = "Outcome",
+        ["state"] = "active", ["owner"] = "product-manager", ["milestones"] = new JsonArray(Milestone()),
+    };
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("{}")]
+    [InlineData("""{"ownerOnly":["create-card"],"forbidden":["write-journal"]}""")]
+    public void Outcome_limits_validate_read_and_classify(string? limitsJson)
+    {
+        var (goals, _, shortCode) = Services();
+        var key = $"{shortCode}-G1";
+        var file = OutcomeFile(key);
+        if (limitsJson is not null) file["limits"] = JsonNode.Parse(limitsJson);
+        Assert.Null(GoalContracts.FileError(file.ToJsonString(), key));
+        var directory = Directory.CreateDirectory(Path.Combine(_root, "docs", "goals"));
+        File.WriteAllText(Path.Combine(directory.FullName, key + ".json"), file.ToJsonString());
+
+        var goal = goals.Get("Project", key);
+        Assert.NotNull(goal);
+        if (limitsJson is null) Assert.Null(goal.Limits);
+        else Assert.NotNull(goal.Limits);
+
+        var restricted = limitsJson?.Contains("ownerOnly") == true;
+        Assert.Equal(restricted ? GoalActionPermission.OwnerNeeded : GoalActionPermission.Allowed,
+            GoalLimitPolicy.Classify("create-card", goal.Limits));
+        Assert.Equal(restricted ? GoalActionPermission.Forbidden : GoalActionPermission.Allowed,
+            GoalLimitPolicy.Classify("write-journal", goal.Limits));
+        Assert.Equal(GoalActionPermission.OwnerNeeded, GoalLimitPolicy.Classify("production-deploy", goal.Limits));
+        Assert.Equal(GoalActionPermission.Forbidden, GoalLimitPolicy.Classify("production-switch-over", goal.Limits));
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("[]")]
+    [InlineData("""{"ownerOnly":null}""")]
+    [InlineData("""{"forbidden":"purchase"}""")]
+    [InlineData("""{"forbidden":[null]}""")]
+    [InlineData("""{"ownerOnly":[1]}""")]
+    [InlineData("""{"ownerOnly":[" "]}""")]
+    [InlineData("""{"forbidden":[" purchase "]}""")]
+    public void Invalid_outcome_limits_are_refused(string json)
+    {
+        var goal = OutcomeFile();
+        goal["limits"] = JsonNode.Parse(json);
+        Assert.Contains("limits", GoalContracts.FileError(goal.ToJsonString(), "AGT-G1"));
+    }
+
+    [Fact]
+    public void Guardrails_refuse_outcome_limits()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "goals", "AGT-G1.json");
+        var goal = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        goal["limits"] = new JsonObject();
+        Assert.Contains("Only Outcomes", GoalContracts.FileError(goal.ToJsonString(), "AGT-G1"));
+    }
+
+    [Fact]
+    public void Milestones_read_in_due_order_with_derived_display_states()
+    {
+        var (goals, _, shortCode) = Services();
+        var key = $"{shortCode}-G1";
+        var file = OutcomeFile(key);
+        var moved = Milestone("M2", "2026-12-09");
+        moved["moves"] = new JsonArray(DateMove());
+        var overdue = Milestone("M3", "2026-12-05");
+        overdue["moves"] = new JsonArray(DateMove());
+        var reached = Milestone("M4", "2026-12-06", "reached");
+        reached["reachedAt"] = "2026-12-07T10:00:00Z";
+        reached["reachedBy"] = "Owner";
+        reached["chronicleMilestoneId"] = "MS-1";
+        file["milestones"] = new JsonArray(moved, reached, Milestone(), overdue, Milestone("M5", "2026-12-07", "missed"));
+        Assert.Null(GoalContracts.FileError(file.ToJsonString(), key));
+        var directory = Directory.CreateDirectory(Path.Combine(_root, "docs", "goals"));
+        File.WriteAllText(Path.Combine(directory.FullName, key + ".json"), file.ToJsonString());
+
+        var goal = goals.Get("Project", key);
+        Assert.NotNull(goal);
+        Assert.Equal(["M3", "M4", "M5", "M1", "M2"], goal.Milestones.Select(m => m.Id));
+        Assert.Equal(["overdue", "reached", "missed", "planned", "moved"], goal.Milestones.Select(m => m.DisplayState));
+        Assert.Equal("planned", goal.Milestones[0].State);
+        Assert.Equal("MS-1", goal.Milestones[1].ChronicleMilestoneId);
+        Assert.Equal("Owner", goal.Milestones[1].ReachedBy);
+        Assert.Equal("2026-12-07T10:00:00Z", goal.Milestones[1].ReachedAt);
+        Assert.Equal(new GoalMilestoneCriterion("C1", "Review complete", true, "review:1", "Owner",
+            "2026-12-07T10:00:00Z"), Assert.Single(goal.Milestones[3].Criteria));
+        Assert.Equal(new GoalMilestoneMove("2026-12-07T10:00:00Z", "Owner", "2026-12-07", "2026-12-09",
+            "More time needed"), Assert.Single(goal.Milestones[4].Moves));
+    }
+
+    [Theory]
+    [InlineData("milestones", "null", "milestones")]
+    [InlineData("milestones", "{}", "milestones")]
+    [InlineData("milestones/0", "null", "object")]
+    [InlineData("milestones/0/id", "\"M0\"", "ids")]
+    [InlineData("milestones/0/id", "\"C1\"", "ids")]
+    [InlineData("milestones/0/title", "\" \"", "title")]
+    [InlineData("milestones/0/title", "\"a\\nb\"", "title")]
+    [InlineData("milestones/0/due", "\"2026-02-30\"", "due")]
+    [InlineData("milestones/0/state", "\"moved\"", "state")]
+    [InlineData("milestones/0/state", "\"overdue\"", "state")]
+    [InlineData("milestones/0/state", "\"reached\"", "reachedAt")]
+    [InlineData("milestones/0/criteria", "null", "criteria")]
+    [InlineData("milestones/0/criteria/0", "42", "object")]
+    [InlineData("milestones/0/criteria/0/id", "\"M1\"", "ids")]
+    [InlineData("milestones/0/criteria/0/text", "\"\"", "text")]
+    [InlineData("milestones/0/criteria/0/done", "\"true\"", "done")]
+    [InlineData("milestones/0/criteria/0/done", "null", "done")]
+    [InlineData("milestones/0/criteria/0/checkedAt", "\"yesterday\"", "checkedAt")]
+    [InlineData("milestones/0/criteria/0/evidenceRef", "2", "evidenceRef")]
+    [InlineData("milestones/0/criteria/0/checkedBy", "false", "checkedBy")]
+    [InlineData("milestones/0/moves", "{}", "moves")]
+    [InlineData("milestones/0/reachedAt", "\"yesterday\"", "reachedAt")]
+    [InlineData("milestones/0/reachedBy", "false", "reachedBy")]
+    [InlineData("milestones/0/chronicleMilestoneId", "1", "chronicleMilestoneId")]
+    public void Invalid_milestone_fields_are_refused(string path, string json, string expected)
+    {
+        var goal = OutcomeFile();
+        var parts = path.Split('/');
+        JsonNode parent = goal;
+        foreach (var part in parts[..^1])
+            parent = int.TryParse(part, out var index) ? parent[index]! : parent[part]!;
+        if (int.TryParse(parts[^1], out var last)) parent[last] = JsonNode.Parse(json);
+        else parent[parts[^1]] = JsonNode.Parse(json);
+        Assert.Contains(expected, GoalContracts.FileError(goal.ToJsonString(), "AGT-G1"));
+    }
+
+    [Theory]
+    [InlineData("at", "null")]
+    [InlineData("actor", "null")]
+    [InlineData("fromDue", "\"2026-2-1\"")]
+    [InlineData("toDue", "\"2026-02-30\"")]
+    [InlineData("reason", "\"\"")]
+    public void Invalid_move_fields_are_refused(string field, string json)
+    {
+        var goal = OutcomeFile();
+        var move = DateMove();
+        move[field] = JsonNode.Parse(json);
+        goal["milestones"]![0]!["moves"] = new JsonArray(move);
+        Assert.Contains(field, GoalContracts.FileError(goal.ToJsonString(), "AGT-G1"));
+    }
+
+    [Fact]
+    public void Milestone_limits_unique_ids_and_reach_requirements_are_enforced()
+    {
+        var goal = OutcomeFile();
+        var milestones = goal["milestones"]!.AsArray();
+        var milestone = milestones[0]!.AsObject();
+        var criteria = milestone["criteria"]!.AsArray();
+        milestones.Add(Milestone());
+        Assert.Contains("unique", GoalContracts.FileError(goal.ToJsonString(), "AGT-G1"));
+        milestones.RemoveAt(1);
+        for (var n = 2; n <= 21; n++) milestones.Add(Milestone($"M{n}"));
+        Assert.Contains("at most 20", GoalContracts.FileError(goal.ToJsonString(), "AGT-G1"));
+        while (milestones.Count > 1) milestones.RemoveAt(1);
+        criteria.Add(criteria[0]!.DeepClone());
+        Assert.Contains("unique", GoalContracts.FileError(goal.ToJsonString(), "AGT-G1"));
+        criteria.RemoveAt(1);
+        for (var n = 2; n <= 21; n++)
+            criteria.Add(new JsonObject { ["id"] = $"C{n}", ["text"] = "Check", ["done"] = false });
+        Assert.Contains("at most 20", GoalContracts.FileError(goal.ToJsonString(), "AGT-G1"));
+        while (criteria.Count > 1) criteria.RemoveAt(1);
+        milestone["title"] = new string('a', 201);
+        Assert.Contains("title", GoalContracts.FileError(goal.ToJsonString(), "AGT-G1"));
+        milestone["title"] = new string('a', 200);
+        criteria[0]!["text"] = new string('b', 301);
+        Assert.Contains("text", GoalContracts.FileError(goal.ToJsonString(), "AGT-G1"));
+        criteria[0]!["text"] = new string('b', 300);
+        milestone["state"] = "reached";
+        milestone["reachedAt"] = "2026-12-08T10:00:00Z";
+        criteria[0]!["done"] = false;
+        Assert.Contains("all criteria done", GoalContracts.FileError(goal.ToJsonString(), "AGT-G1"));
+        criteria[0]!["done"] = true;
+        Assert.Null(GoalContracts.FileError(goal.ToJsonString(), "AGT-G1"));
+    }
+
+    [Fact]
+    public void Guardrails_refuse_milestones()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "goals", "AGT-G1.json");
+        var goal = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        goal["milestones"] = new JsonArray(Milestone());
+        Assert.Contains("Only Outcomes", GoalContracts.FileError(goal.ToJsonString(), "AGT-G1"));
+    }
+
+    [Fact]
+    public void Outcome_team_lead_is_resolved_and_only_holds_pursue_for_its_goal()
+    {
+        var clock = new FakeTimeProvider(Now);
+        var (registry, catalogue, scanner, git) = Core();
+        var project = registry.FindByIdOrDisplayName("Project")!;
+        var membersRoot = Path.Combine(_root, "members");
+        Directory.CreateDirectory(membersRoot);
+        var lead = Activation("quality-lead") with
+        {
+            InstanceId = "quality-instance", Name = "Quinn", DisplayName = "Quinn", Handle = "@quinn-project",
+            Place = new TeamMemberPlace(TeamMemberPlaces.Project, project.Id),
+        };
+        var unavailable = Activation("design-lead") with
+        {
+            InstanceId = "design-instance", Name = "Dana", DisplayName = "Dana", Handle = "@dana-project",
+            Place = lead.Place, State = TeamMemberStates.Inactive,
+        };
+        File.WriteAllText(Path.Combine(membersRoot, project.WorkspaceId + ".json"),
+            JsonSerializer.Serialize(new TeamMemberWorkspaceStateV1(1, project.WorkspaceId, [lead, unavailable], []),
+                new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        var activations = new TeamMemberActivationStore(membersRoot, new TeamMemberCatalogue(),
+            new AccessSecurityStore(Config(), NullLogger<AccessSecurityStore>.Instance, clock),
+            id => id == project.WorkspaceId ? id : null, clock, registry.FindById);
+        var docs = new ProjectDocsService(scanner, registry, NullLogger<ProjectDocsService>.Instance, git, catalogue);
+        using var services = new ServiceCollection().AddSingleton(activations).BuildServiceProvider();
+        var data = ProjectData(registry, scanner, git, new TeamDefinitionValidator(services));
+        var goals = new GoalService(scanner, registry, docs, new TeamMemberCatalogue(), data, clock, activations: activations);
+        var other = CreateOutcome(goals);
+        var scope = new TeamScope(project.WorkspaceId, project.Id);
+        data.Data.Write(data.Snapshot().CommitSha, new Dictionary<string, string?>
+        {
+            [scope.Path] = JsonSerializer.Serialize(new TeamDefinition(1, [lead.InstanceId!, unavailable.InstanceId!], [new(TeamRelation.ReportsTo, unavailable.InstanceId!, lead.InstanceId!)], []), TeamDefinition.Json),
+        }, StudioDataAuthor.Studio, "Define project team");
+
+        var request = new CreateGoalRequest
+        {
+            Type = "outcome", Title = "Quality improves", Owner = "product-manager",
+            HumanOwner = "human-1", Team = "project", TeamLeadRole = "quality-lead",
+        };
+        var created = goals.Create("Project", request);
+        Assert.True(created.Success, created.Error);
+        var key = created.Goal!.Key;
+        var read = goals.Get("Project", key)!;
+        Assert.Equal(("human-1", "project", "quality-lead", lead.Handle),
+            (read.HumanOwner, read.Team, read.TeamLeadRole, read.TeamLeadInstance));
+        Assert.Equal(lead.Handle, read.Owner);
+        Assert.Equal(lead.Handle, JsonNode.Parse(DataFile(key)!)!["owner"]!.GetValue<string>());
+        Assert.True(goals.HoldsPursue(key, lead.Handle!));
+        Assert.False(goals.HoldsPursue(other, lead.Handle!));
+        Assert.False(goals.HoldsPursue(key, "@someone-else"));
+
+        Assert.Equal("validation", goals.Create("Project", request with { TeamLeadRole = "product-manager" }).ErrorCode);
+        var before = DataFile(key);
+        Assert.Equal("validation", goals.Set("Project", key, new SetGoalFieldsRequest { Team = "workspace" }).ErrorCode);
+        Assert.Equal(before, DataFile(key));
+
+        var changed = goals.Set("Project", key, new SetGoalFieldsRequest { TeamLeadRole = "design-lead" });
+        Assert.True(changed.Success, changed.Error);
+        Assert.Null(changed.Goal!.TeamLeadInstance);
+        Assert.Equal(lead.Handle, changed.Goal.Owner);
+        Assert.False(goals.HoldsPursue(key, lead.Handle!));
     }
 
     [Fact]
@@ -288,6 +558,29 @@ public sealed class GoalServiceTests : IDisposable
 
     [Fact]
     public void A_goal_link_write_is_refused_when_another_descriptor_writer_landed_since_its_snapshot()
+    {
+        var (goals, _, _) = Services();
+        var key = CreateGuardrail(goals, rank: 1);
+        var (_, catalogue, _, git) = Core();
+        var links = new WorkbenchGoalService(catalogue, goals, git, writer: null, mutations: null,
+            afterSnapshot: () =>
+            {
+                var descriptor = JsonNode.Parse(File.ReadAllText(Descriptor()))!.AsObject();
+                descriptor["tags"] = new JsonArray("security");
+                File.WriteAllText(Descriptor(), descriptor.ToJsonString());
+            });
+
+        var result = links.Set("Project", "linked", new SetWorkbenchGoalsRequest { Goals = [key] });
+
+        Assert.False(result.Success);
+        Assert.Equal("stale-revision", result.ErrorCode);
+        using var persisted = JsonDocument.Parse(File.ReadAllText(Descriptor()));
+        Assert.Equal("security", Assert.Single(persisted.RootElement.GetProperty("tags").EnumerateArray()).GetString());
+        Assert.False(persisted.RootElement.TryGetProperty("goals", out _));
+    }
+
+    [Fact]
+    public void The_descriptor_fingerprint_detects_another_writer()
     {
         var (_, catalogue) = Catalogue();
         var snapshot = catalogue.ResolveCanonicalForMutation("Project", "linked")!;
@@ -529,11 +822,11 @@ public sealed class GoalServiceTests : IDisposable
     private StudioDataRepository? _data;
 
     /// <summary>AGT-4983: the installation data repository that holds the goal files.</summary>
-    private StudioProjectData ProjectData(ProjectRegistry registry, TaskScannerService scanner, GitService git)
+    private StudioProjectData ProjectData(ProjectRegistry registry, TaskScannerService scanner, GitService git, params IStudioDataValidator[] additionalValidators)
     {
         var config = Config();
         _data = new StudioDataRepository(config,
-            [new GoalDataValidator(), new RuleDataValidator(), new GoalsAndRulesMigrationValidator()],
+            [new GoalDataValidator(), new RuleDataValidator(), new GoalsAndRulesMigrationValidator(), .. additionalValidators],
             new WorkspaceArtifactPushQueue(config),
             new AgentMessageBusBridge(_feed, config, NullLogger<AgentMessageBusBridge>.Instance), registry, scanner,
             NullLogger<StudioDataRepository>.Instance);
