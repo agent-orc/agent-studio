@@ -96,6 +96,12 @@ state, review attempt or settlement; the domain rules are in
 
 ## Concept brief and aspect coverage
 
+A review command can carry `implementationSkillBlockLength`, the character
+length of the frozen skill block at the end of its prompt. The remote executor
+reserves this entire suffix when fitting the augmented prompt to the review
+input budget. `skillOmission` records why the block was left out and is also
+reported as review input evidence. Both fields are optional for older plans.
+
 For a concept delivery, `ReviewPlanDto.briefSha256` records the SHA-256 of the
 complete `prompt.md`; the frozen `aspect-concept-fit` prompt receives its bounded
 64,000-character brief excerpt. The

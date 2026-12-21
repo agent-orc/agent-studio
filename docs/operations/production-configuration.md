@@ -413,6 +413,7 @@ Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH
 | <code>RemoteAuthorCheck:ExecutorHostId</code> | <code>unset</code> | Default | Default | Default | [AuthorCheckProtectedWorkPublisher.cs](../../backend/Features/Gates/AuthorCheckProtectedWorkPublisher.cs) |
 | <code>RemoteGate:AllowOversubscription</code> | <code>false</code> | Default | Default | Default | [GateCapacitySettings.cs](../../backend/Features/Gates/GateCapacitySettings.cs) |
 | <code>RemoteGate:HostCores</code> | <code>unset</code> | Default | Default | Default | [GateCapacitySettings.cs](../../backend/Features/Gates/GateCapacitySettings.cs) |
+| <code>RemoteGate:HostOutageEscalateMinutes</code> | <code>unset</code> | Default | Default | Default | [GateFailureRouter.cs](../../backend/Features/Gates/GateFailureTriage/GateFailureRouter.cs) |
 | <code>RemoteGate:HostUnreachableAfterFailures</code> | <code>3</code> | Default | Default | Default | [GatesRegistration.cs](../../backend/Features/Gates/GatesRegistration.cs) |
 | <code>RemoteGate:InstallationId</code> | <code>unset</code> | Default | Default | Default | [RemoteGateTransport.cs](../../backend/Features/Gates/RemoteGateTransport.cs) |
 | <code>RemoteGate:InstallationRoot</code> | <code>unset</code> | Default | Default | Default | [RemoteGateTransport.cs](../../backend/Features/Gates/RemoteGateTransport.cs), [Program.cs](../../backend/Host/Program.cs) |

@@ -6,16 +6,18 @@ import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/in
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { laneName } from '../../../models/lane-presentation';
 import { editorMemberMessage } from '../team-editor.model';
+import { SkillOutcomesComponent } from './skill-outcomes/skill-outcomes';
 import { skillDetailPath, skillKindLabel, skillLibraryPath, skillUsageCardHref, type SkillLibraryDetail, type SkillLibraryEntry } from './skill-library.model';
 
 /**
  * AGT-5076: the Skill library. Lists every skill package the installation delivers and,
  * for the selected skill, the cards whose runs recorded it, newest first. A card's skill
  * link opens the library on that skill (AGT-5262), and each card row links back to its card.
+ * Below both, the outcome figures of the selected skill per version and project (AGT-5263).
  */
 @Component({
   selector: 'app-skill-library',
-  imports: [DatePipe, LoadingSurfaceComponent, StatusIndicatorComponent],
+  imports: [DatePipe, LoadingSurfaceComponent, SkillOutcomesComponent, StatusIndicatorComponent],
   templateUrl: './skill-library.html',
   styleUrl: './skill-library.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

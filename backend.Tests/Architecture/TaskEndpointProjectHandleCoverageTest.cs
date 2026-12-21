@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 using Xunit;
 using AgentStudio.TestSupport;
 
-namespace AgentStudio.Tests;
+namespace AgentStudio.Tests.Architecture;
 
 /// <summary>
 /// Phase 2b completeness guard (ASS-1760). Every task HTTP endpoint handler that

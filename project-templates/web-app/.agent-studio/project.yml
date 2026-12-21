@@ -1,0 +1,64 @@
+schemaVersion: 2
+stack: [node]
+toolVersions: {}
+commands:
+  prepare: .agent-studio/prepare
+  build:
+    - npm run build
+  test:
+    - npm test
+  lint: []
+testSuites:
+  - id: unit
+    category: routine
+    expectedDurationSeconds: 60
+    command: npm test
+cachePaths: [node_modules]
+capabilities: [git, child-process, loopback-network]
+environment: {}
+project:
+  id: web-app
+artifacts:
+  - name: service
+    type: container
+    path: .
+    dockerfile: Dockerfile
+environments:
+  - name: staging
+    protected: false
+  - name: production
+    protected: true
+lifecycles:
+  standard:
+    - phase: staging
+      automatic: true
+    - phase: production
+      approval: [Owner, Maintainer]
+      requires: staging
+databases:
+  - name: app
+    engine: postgres
+    version: "17"
+    size: small
+    variable: DATABASE_URL
+    environments: [staging, production]
+# These agree with docs/deployments/environments/*.json. Replace the sample
+# hostnames and host ID in both places before the first deployment.
+# Studio routes edge deployments through the run-target host without SSH steps.
+deploy:
+  - step: container
+    artifact: service
+    target: runner-01
+    composeFile: /srv/apps/web-app/staging/compose.yml
+    service: app
+    healthUrl: https://web-app.omgai.dev/readyz
+    healthTimeoutSeconds: 120
+    environments: [staging]
+  - step: container
+    artifact: service
+    target: runner-01
+    composeFile: /srv/apps/web-app/production/compose.yml
+    service: app
+    healthUrl: https://web-app-v1.omgai.dev/readyz
+    healthTimeoutSeconds: 120
+    environments: [production]

@@ -515,10 +515,10 @@ test.describe('Orchestrator context header · where am I', () => {
     const sheet = page.getByTestId('orch-side-sheet');
     await expect(page.getByTestId('chat-composer-foot')).toHaveCount(1);
     // Three rows at most: chips, textarea, footer. No toolbar row, no
-    // breadcrumb, no attach affordance.
+    // breadcrumb; the footer carries the attach button (CH-11).
     await expect(page.getByTestId('chat-toolbar')).toHaveCount(0);
     await expect(page.getByTestId('chat-composer-context')).toHaveCount(0);
-    await expect(page.getByTestId('chat-attach')).toHaveCount(0);
+    await expect(page.getByTestId('chat-attach')).toHaveCount(1);
     await expect(page.getByTestId('chat-context-attachment-context:automatic'))
       .toContainText('Board');
     await expect(page.getByText('Make a task from your message', { exact: true })).toHaveCount(0);
@@ -530,6 +530,8 @@ test.describe('Orchestrator context header · where am I', () => {
     await page.keyboard.press('Shift+Tab');
     await expect(page.getByTestId('chat-context-attachment-add')).toBeFocused();
     await input.focus();
+    await page.keyboard.press('Tab');
+    await expect(page.getByTestId('chat-attach')).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(page.getByTestId('cac-model-selector-trigger')).toBeFocused();
     await page.keyboard.press('Tab');

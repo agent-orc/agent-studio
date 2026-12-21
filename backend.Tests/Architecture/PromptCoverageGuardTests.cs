@@ -2,7 +2,7 @@ using AgentStudio.Prompts;
 using Xunit;
 using AgentStudio.TestSupport;
 
-namespace AgentStudio.Tests;
+namespace AgentStudio.Tests.Architecture;
 
 /// <summary>
 /// The prompt-coverage guard (T3b). Mirrors the SilentCatch precedent: a

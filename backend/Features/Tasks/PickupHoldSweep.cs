@@ -107,7 +107,8 @@ public sealed class PickupHoldSweep
                 AllowsLocalCoding: (_configuration is null || !SecurityProfiles.IsNetworked(_configuration))
                     && (_runners?.AllowsLocalCoding ?? _localCodingAdmission?.AllowsLocalCoding) == true,
                 SuggestedRemoteRunnerId: _runners?.SuggestedRemoteRunnerId,
-                DenyAllLocalRuns: _configuration is not null && SecurityProfiles.IsNetworked(_configuration)));
+                DenyAllLocalRuns: _configuration is not null && SecurityProfiles.IsNetworked(_configuration),
+                GoalPickup: _runners?.GoalPickup(task)));
             if (hold == null) continue;
 
             held.Add(new HeldPickupCard(

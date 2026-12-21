@@ -6,6 +6,7 @@ using AgentStudio.Shared;
 using AgentStudio.Tasks;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -70,8 +71,17 @@ public sealed class GateTransportRecoveryTests : IDisposable
 
         await stack.Reconciler.RunOnceAsync();
 
+        var waiting = Card(stack, transport);
+        Assert.Equal(TaskStates.AutoReview, waiting.State);
+        Assert.Equal(GateFailureRouteAction.WaitForGateHost, GateFailureRouter.ReadReceipt(waiting.FolderPath)!.Route!.Action);
+        stack.Clock.Advance(GateHostOutagePolicy.DefaultEscalateAfter);
+        await stack.Reconciler.RunOnceAsync();
         var escalated = Card(stack, transport);
         Assert.Equal(TaskStates.Escalated, escalated.State);
+        Assert.Contains("2100-01-01 00:00Z", escalated.ParkedBlocker!.Reason);
+        await stack.Reconciler.RunOnceAsync();
+        Assert.Single(stack.Timeline.ReadAll(escalated.FolderPath).Where(entry => entry.Kind == TimelineEventKinds.LaneChanged
+            && entry.Details?.GetValueOrDefault("to") == TaskStates.Escalated));
         Assert.Equal(GateFailureParkCategories.EnvironmentExhausted, escalated.ParkedBlocker?.BlockerType);
         Assert.Contains("repair the gate transport", escalated.ParkedBlocker!.Reason, StringComparison.Ordinal);
         Assert.Equal(TaskStates.Escalated, Card(stack, red).State);
@@ -116,8 +126,8 @@ public sealed class GateTransportRecoveryTests : IDisposable
     /// AGT-3403 (batch gate enabled, the per-card merge gate into develop) and
     /// QS-136 (batch gate disabled, integration branch main, the pre-main full
     /// suite). The real merge runner meets the refusing gate host, the delivery
-    /// chain escalates the card, and once the host answers the sweep replays
-    /// the integration with the passed review and returns the card.
+    /// chain holds the cards in Auto Review, and once the host answers the
+    /// sweep replays their integrations with the passed reviews in park order.
     /// </summary>
     [Theory]
     [InlineData(Shape.Develop)]
@@ -130,32 +140,54 @@ public sealed class GateTransportRecoveryTests : IDisposable
         await MeetTheRefusingHostAsync(stack, id, shape);
         Assert.NotNull(stack.HostHealth.Current);
         await stack.Reconciler.RunOnceAsync();
-        var escalated = Card(stack, id);
-        Assert.Equal(TaskStates.Escalated, escalated.State);
-        Assert.Equal(GateFailureParkCategories.EnvironmentExhausted, escalated.ParkedBlocker?.BlockerType);
-        Assert.Contains("repair the gate transport", escalated.ParkedBlocker!.Reason, StringComparison.Ordinal);
+        var waiting = Card(stack, id);
+        Assert.Equal(TaskStates.AutoReview, waiting.State);
+        var receipt = GateFailureRouter.ReadReceipt(waiting.FolderPath)!;
+        Assert.Equal(GateFailureRouteAction.WaitForGateHost, receipt.Route!.Action);
+        Assert.Equal("gate-host-reachable", receipt.Route.Reason);
+        Assert.Equal(stack.HostHealth.Current!.SinceUtc, receipt.Route.GateHostOutageSinceUtc);
+        Assert.Contains("Waiting for the gate host since 2100-01-01 00:00Z", receipt.ParkReason);
+        Assert.Null(waiting.ParkedBlocker);
+        Assert.Contains("Waiting for the gate host", stack.Integration.BuildLookup([waiting])[waiting.TaskKey].Detail);
+        Assert.DoesNotContain(stack.Timeline.ReadAll(waiting.FolderPath), entry => entry.Kind == TimelineEventKinds.LaneChanged
+            && entry.Details?.GetValueOrDefault("to") == TaskStates.Escalated);
+        stack.Clock.Advance(TimeSpan.FromMinutes(1));
+        var next = SeedDelivery(stack, "next");
+        await MeetTheRefusingHostAsync(stack, next, shape);
+        await stack.Reconciler.RunOnceAsync();
+        Assert.Equal(TaskStates.AutoReview, Card(stack, next).State);
+        Assert.Equal(receipt.RoutedAt, GateFailureRouter.ReadReceipt(waiting.FolderPath)!.RoutedAt);
 
         // While the host refuses, nothing replays and nothing moves.
         await stack.Retries.RunOnceAsync();
         Assert.Equal(0, stack.Gate.GreenRuns);
-        Assert.Equal(TaskStates.Escalated, Card(stack, id).State);
+        Assert.Equal(TaskStates.AutoReview, Card(stack, id).State);
 
         stack.Gate.Refusing = false;
+        stack.Clock.Advance(TimeSpan.FromMinutes(1));
         stack.HostHealth.Reachable();
         await stack.Retries.RunOnceAsync();
+        await stack.Retries.RunOnceAsync();
 
-        var returned = Card(stack, id);
-        var events = stack.Timeline.ReadAll(returned.FolderPath);
-        Assert.True(returned.State == TaskStates.AutoReview,
-            $"lane {returned.State}; log: {string.Join(" | ", stack.Log.Lines)}; timeline: "
-            + string.Join(" | ", events.Select(entry => entry.Kind + ": " + entry.Summary)));
-        Assert.Equal(1, stack.Gate.GreenRuns);
-        var note = events.Last(entry => entry.Kind == TimelineEventKinds.IntegrationRecoveryQueued);
-        Assert.Equal(GateEnvironmentRetrySources.TransportRecovered, note.Details?.GetValueOrDefault("source"));
-        Assert.Contains(events, entry => entry.Kind == TimelineEventKinds.IntegrationSucceeded);
+        Assert.Equal(2, stack.Gate.GreenRuns);
+        Assert.Equal(new[] { id, next }, stack.Gate.GreenJobs);
+        foreach (var jobId in new[] { id, next })
+        {
+            var returned = Card(stack, jobId);
+            var events = stack.Timeline.ReadAll(returned.FolderPath);
+            Assert.Equal(TaskStates.AutoReview, returned.State);
+            var retry = Assert.Single(events.Where(entry => entry.Kind == TimelineEventKinds.IntegrationGateEnvironmentRetried));
+            Assert.Equal(GateEnvironmentRetrySources.TransportRecovered, retry.Details?.GetValueOrDefault("source"));
+            Assert.Equal(ReviewSubjectStore.Read(returned.FolderPath)!.ResultSha,
+                retry.Details?.GetValueOrDefault(GateEnvironmentRetryReceipts.DeliveryShaKey));
+            var review = Assert.Single(stack.Authority.GetTaskProjection(returned.Key!).ReviewAttempts);
+            Assert.Equal(review.AttemptId, retry.Details?.GetValueOrDefault("reviewAttemptId"));
+            Assert.Contains(events, entry => entry.Kind == TimelineEventKinds.IntegrationSucceeded);
+        }
 
         await stack.Reconciler.RunOnceAsync();
         Assert.Equal(TaskStates.HumanReview, Card(stack, id).State);
+        Assert.Equal(TaskStates.HumanReview, Card(stack, next).State);
     }
 
     /// <summary>
@@ -171,6 +203,8 @@ public sealed class GateTransportRecoveryTests : IDisposable
         var stack = Build(Shape.Develop);
         var id = SeedDelivery(stack, "operator");
         await MeetTheRefusingHostAsync(stack, id, Shape.Develop);
+        // No outage is open at routing time, so the existing escalation applies.
+        stack.HostHealth.Reachable();
         await stack.Reconciler.RunOnceAsync();
         var escalated = Card(stack, id);
         Assert.Equal(TaskStates.Escalated, escalated.State);
@@ -404,17 +438,13 @@ public sealed class GateTransportRecoveryTests : IDisposable
             new TaskChangeNotifier(NullLogger<TaskChangeNotifier>.Instance),
             NullLogger<TaskMutationService>.Instance, timeline);
         var states = new TaskStateMachine(scanner, NullLogger<TaskStateMachine>.Instance,
-            integrationStatus: integration, configuration: configuration);
+            timeline: timeline, integrationStatus: integration, configuration: configuration);
         var transitions = new TaskTransitionService(scanner, states, mutations, git, settings,
             NullLogger<TaskTransitionService>.Instance, integrationStatus: integration,
             configuration: configuration, timeline: timeline);
         // No fix-round starter: the red gate parks with the product category.
-        var router = new GateFailureRouter(integration, pipeline, settings, timeline, configuration,
-            NullLogger<GateFailureRouter>.Instance);
-        var reconciler = new DeliveryChainReconciler(scanner, integration, transitions, configuration,
-            NullLogger<DeliveryChainReconciler>.Instance, router);
-        var hostHealth = new GateHostOutageMonitor(
-            new Microsoft.Extensions.Time.Testing.FakeTimeProvider(HostAnswersAt));
+        var clock = new FakeTimeProvider(HostAnswersAt);
+        var hostHealth = new GateHostOutageMonitor(clock);
         var gate = new SwitchGate(new RemoteBuildTestGateRunner(new RefusingTransport(),
             NullLogger<RemoteBuildTestGateRunner>.Instance, hostHealth: hostHealth));
         var runner = new MergeIntoDevelopRunner(git, pipeline, NullLogger<MergeIntoDevelopRunner>.Instance,
@@ -426,8 +456,12 @@ public sealed class GateTransportRecoveryTests : IDisposable
             authority, new TaskProvenanceService(git, settings, mutations, NullLogger<TaskProvenanceService>.Instance),
             configuration, log,
             transitions: transitions, hostHealth: hostHealth);
+        var router = new GateFailureRouter(integration, pipeline, settings, timeline, configuration,
+            NullLogger<GateFailureRouter>.Instance, time: clock, retries: retries, hostHealth: hostHealth);
+        var reconciler = new DeliveryChainReconciler(scanner, integration, transitions, configuration,
+            NullLogger<DeliveryChainReconciler>.Instance, router);
         return new Stack(scanner, mutations, timeline, pipeline, authority, gate, reconciler, retries, hostHealth, log,
-            integration, runner, integrationBranch, _watchPath);
+            integration, runner, integrationBranch, _watchPath, clock);
     }
 
     private static object Commit(string sha) => new
@@ -480,7 +514,8 @@ public sealed class GateTransportRecoveryTests : IDisposable
         TaskIntegrationStatusService Integration,
         MergeIntoDevelopRunner Runner,
         string IntegrationBranch,
-        string WatchPath);
+        string WatchPath,
+        FakeTimeProvider Clock);
 
     /// <summary>The retry service's log lines, named in a failed assertion.</summary>
     private sealed class LineLogger<T> : Microsoft.Extensions.Logging.ILogger<T>
@@ -502,14 +537,15 @@ public sealed class GateTransportRecoveryTests : IDisposable
     private sealed class SwitchGate(IBuildTestGateRunner refused) : IBuildTestGateRunner
     {
         public bool Refusing { get; set; } = true;
-        public int GreenRuns { get; private set; }
+        public int GreenRuns => GreenJobs.Count;
+        public List<string?> GreenJobs { get; } = [];
 
         public Task<BuildTestGateResult> RunAsync(BuildTestGateRequest request,
             IReadOnlyList<string>? changedFiles, BuildProfile? profile, PostStepMode mode, TimeSpan timeout,
             CancellationToken ct)
         {
             if (Refusing) return refused.RunAsync(request, changedFiles, profile, mode, timeout, ct);
-            GreenRuns++;
+            GreenJobs.Add(request.JobId);
             return Task.FromResult(new BuildTestGateResult(BuildTestGateVerdict.Ok, 0, 5, string.Empty,
                 "replayed gate passed", true, false)
             {

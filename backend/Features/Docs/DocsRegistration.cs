@@ -52,6 +52,13 @@ internal static class DocsRegistration
             sp.GetService<AgentStudio.TeamMembers.TeamMemberGoalDecisionStore>(),
             sp.GetService<AgentStudio.DecisionRecords.StudioDecisionStore>(),
             sp.GetService<ILogger<AgentStudio.Goals.GoalService>>()));
+        // AGT-5282: the computed Outcome state (owner decision E3).
+        registrations.AddSingleton(sp => new AgentStudio.Goals.GoalStateService(sp.GetRequiredService<AgentStudio.Goals.GoalService>(),
+            sp.GetRequiredService<TaskScannerService>(), sp.GetRequiredService<ProjectRegistry>(),
+            sp.GetRequiredService<TimelineLog>(), sp.GetRequiredService<AgentStudio.DecisionRecords.StudioDecisionStore>(),
+            sp.GetService<TimeProvider>()));
+        // AGT-5281: the paused-goal facts of the pickup paths.
+        registrations.AddSingleton<AgentStudio.Goals.GoalPauseReader>();
         registrations.AddSingleton<WorkbenchGoalService>();
         registrations.AddSingleton<WorkbenchLifecycleService>();
         registrations.AddSingleton<DocumentStateService>();
