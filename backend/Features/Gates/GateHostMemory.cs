@@ -119,13 +119,19 @@ internal sealed class GateHostMemory(
     internal long CapacityBytes => Capacity * _unit;
     private long DeclaredCapacityBytes => Math.Min(CapacityBytes, limitBytes - limitBytes / 10);
 
-    private CapacityException? RefusalFor(long estimate)
-        => estimate > DeclaredCapacityBytes ? new(estimate, DeclaredCapacityBytes) : null;
+    // AGT-5227: a measured reservation above the admissible capacity is capped
+    // there when the declared startup memory fits; only an oversized declaration
+    // is refused.
+    private bool Caps(ProjectStageResources resources, long estimate)
+        => estimate > DeclaredCapacityBytes && resources.MemoryBytes <= DeclaredCapacityBytes;
+
+    private CapacityException? RefusalFor(ProjectStageResources resources, long estimate)
+        => estimate > DeclaredCapacityBytes && !Caps(resources, estimate) ? new(estimate, DeclaredCapacityBytes) : null;
 
     internal CapacityException? CheckDeclaration(string project, string stageId, string? revision, ProjectStageResources resources)
     {
         var path = DeclarationPeakPath(project, stageId, revision, resources, invocation: null);
-        return RefusalFor(Estimate(resources, path is null ? null : ReadNumber(path)));
+        return RefusalFor(resources, Estimate(resources, path is null ? null : ReadNumber(path)));
     }
 
     // Peak files are host-local. A stage, its shards and the stages of its
@@ -160,12 +166,17 @@ internal sealed class GateHostMemory(
                 var sampled = peakPath is null ? null : ReadNumber(peakPath);
                 var estimate = Estimate(resources, sampled);
                 // The shared default clamps to the host; a declaration that cannot fit is refused.
-                if (resources is not null && !sharedDefault && RefusalFor(estimate) is { } refusal)
+                if (resources is not null && !sharedDefault && RefusalFor(resources, estimate) is { } refusal)
                     throw refusal;
+                // A capped stage holds every memory unit, so no sibling of its parallel
+                // group or other stage on the host runs beside it. Live headroom covers
+                // its recorded peak; the margin is what exceeded the host.
+                var capped = resources is not null && !sharedDefault && Caps(resources, estimate);
 
-                var needed = IsReplay || resources is null ? Capacity
+                var needed = IsReplay || resources is null || capped ? Capacity
                     : (int)Math.Clamp(1 + (estimate - 1) / _unit, 1, Capacity);
-                if (HasLiveHeadroom(resources is null ? Math.Min(_unit, DeclaredCapacityBytes) : Math.Min(estimate, CapacityBytes)))
+                if (HasLiveHeadroom(resources is null ? Math.Min(_unit, DeclaredCapacityBytes)
+                    : capped ? Math.Min(sampled!.Value, DeclaredCapacityBytes) : Math.Min(estimate, CapacityBytes)))
                 {
                     MachineGateSlots.Lease? stageLease = null;
                     IReadOnlyList<MachineGateSlots.Lease> memoryLeases = [];
@@ -191,7 +202,8 @@ internal sealed class GateHostMemory(
                             if (acquired)
                                 return new Lease(memoryLeases, stageLease, peakPath, mutex, estimate, needed * _unit,
                                     sampled is > 0 ? "measured" : sharedDefault ? "central-fallback"
-                                        : resources is null ? "exclusive-legacy" : "declared");
+                                        : resources is null ? "exclusive-legacy" : "declared")
+                                { CappedAtBytes = capped ? DeclaredCapacityBytes : null };
                         }
                     }
                     finally
@@ -266,6 +278,8 @@ internal sealed class GateHostMemory(
         internal long RequestedBytes { get; } = requestedBytes;
         internal long ReservedBytes { get; } = reservedBytes;
         internal string Source { get; } = source;
+        /// <summary>The admissible capacity when the computed reservation exceeded it (AGT-5227).</summary>
+        internal long? CappedAtBytes { get; init; }
 
         internal async Task RecordPeakAsync(long bytes, CancellationToken ct)
         {
