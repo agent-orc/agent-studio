@@ -172,6 +172,9 @@
               }
             }
           </section>
+          @if (entry.id && !entry.error) {
+            <app-skill-outcomes class="library-outcomes" [workspaceId]="workspaceId()" [skillId]="entry.id" />
+          }
         }
       </div>
     } @else {

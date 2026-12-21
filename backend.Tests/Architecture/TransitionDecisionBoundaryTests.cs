@@ -44,6 +44,8 @@ public sealed class TransitionDecisionBoundaryTests
         "BatchFormationPolicy",
         // AGT-3993 (DS-3): dispatch plan of the dispatcher team members.
         "DispatchPickupPolicy", "DispatchPlanPolicy", "ProviderFitPolicy", "QuotaDistributionPolicy", "DispatchConflictPolicy", "DispatchCompetitionPolicy", "DispatchRecutPolicy", "DispatchWavePolicy",
+        // AGT-5281: a paused Outcome holds its Ready cards.
+        "GoalPausePickupPolicy",
         // AGT-4656: red-develop repair priority in the integration lane.
         "IntegrationQueuePriorityPolicy",
         // AGT-4716 (GP-D8 B): Steering case-to-card and authorized-diff rules.

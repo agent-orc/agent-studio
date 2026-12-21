@@ -24,6 +24,7 @@ const HOLD_LABELS: Record<string, string> = {
   'quota-wait': 'Quota wait',
   'brief-check': 'Brief check',
   'operator-park': 'Parked',
+  'goal-paused': 'Goal paused',
 };
 
 interface RunnerReasonText {

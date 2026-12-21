@@ -508,9 +508,11 @@ public partial class ProjectRunner
         TaskListGitProjectionCache? dependencyGitProjection = null,
         OverlapDispatchGuard? overlapGuard = null,
         RemoteResultFinalizationService? resultFinalization = null,
-        AgentStudio.DecisionRecords.StudioDecisionStore? versions = null)
+        AgentStudio.DecisionRecords.StudioDecisionStore? versions = null,
+        AgentStudio.Goals.GoalPauseReader? goalPauses = null)
     {
         _versions = versions;
+        _goalPauses = goalPauses;
         ProjectName = projectName;
         Entry = entry;
         _logger = logger;
@@ -9320,12 +9322,19 @@ public partial class ProjectRunner
             .ToList();
     }
 
+    private readonly AgentStudio.Goals.GoalPauseReader? _goalPauses;
+
+    /// <summary>AGT-5281: the decision library holds a Ready card of a paused Outcome.</summary>
+    private bool IsHeldByPausedGoal(TaskInfo job) => _goalPauses?.Decide(job).Admit == false;
+
     private bool IsReadyPickupCandidate(TaskInfo job, bool intakeEnabled, TaskReferenceIndex waitsOnIndex)
         => AgentTypes.IsAutoPickupEligible(job.Agent)
            && !job.Fixture
            && !job.WaitingForEngineDecision
            // AGT-4782: an operator park holds the card in Ready until it is unparked.
            && job.OperatorPark is null
+           // AGT-5281: a paused Outcome holds its Ready cards until it is active again.
+           && !IsHeldByPausedGoal(job)
            && !IsUnpickableDecision(job)
            && !RetiredContainerTask.IsRetired(job)
            // Hard safety net for the human-decision-needed marker:
@@ -10999,8 +11008,10 @@ public partial class ProjectRunner
                 DisplayedReadyOrderProjection, HashCode.Combine(_projectSettings.Version, _dependencyGitProjection?.Generation ?? 0),
                 publication => BuildDisplayedReadyOrders(publication, _projectSettings, _dependencyGitProjection));
         if (!orders.TryGetValue(ProjectName, out var ordered)) return [];
+        // AGT-5281: a goal pause changes no index generation, so it applies
+        // after the cached order, like the crash backoff.
         return ordered
-            .Where(job => !IsInRapidCrashBackoff(job.Id))
+            .Where(job => !IsInRapidCrashBackoff(job.Id) && !IsHeldByPausedGoal(job))
             .Select(job => job.Id)
             .ToList();
     }

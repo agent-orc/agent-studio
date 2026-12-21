@@ -123,6 +123,26 @@ public sealed partial class GoalService
     public GoalView? Get(string projectName, string key) =>
         GoalContracts.IsKey(key) ? List(projectName)?.Items.FirstOrDefault(goal => goal.Key == key) : null;
 
+    /// <summary>
+    /// AGT-5281: the paused Outcomes of a project for the pickup paths, read from the
+    /// published data snapshot so a board or status read starts no Git. A pause is a data
+    /// repository write, so the legacy goal folder holds no paused Outcome.
+    /// </summary>
+    internal IReadOnlyList<PausedOutcome> PausedOutcomes(string projectName)
+    {
+        var project = ProjectWikiSourceResolver.ResolveProject(projectName, _scanner, _registry);
+        if (project == null) return [];
+        return StudioProjectData.View(_data.Published(), project.WorkspaceId, project.Id).Goals.Values
+            .Select(Loaded)
+            .Where(loaded => Text(loaded.Goal["type"]) == GoalContracts.Outcome && Text(loaded.Goal["state"]) == "paused")
+            .Select(loaded => new PausedOutcome(loaded.Key,
+                (loaded.Goal["history"] as JsonArray ?? []).OfType<JsonObject>()
+                    .LastOrDefault(entry => entry["field"] == null && Text(entry["to"]) == "paused") is { } pause
+                    ? Text(pause["at"]) : null,
+                Text(loaded.Goal["pausedUntil"])))
+            .ToArray();
+    }
+
     private ILookup<(string Key, string Owner), GoalReportView>? LatestReports(ProjectRecord? project)
     {
         if (project is null || _reports is null) return null;
@@ -232,7 +252,7 @@ public sealed partial class GoalService
         if (GoalContracts.LineError(reason, "reason", 500) is { } reasonError) return Validation(reasonError);
         var draft = new JsonObject { ["schemaVersion"] = GoalContracts.SchemaVersion, ["type"] = type };
         var error = (type == GoalContracts.Outcome
-                ? ApplyOutcome(draft, body.Measure, body.TargetDate, health: null)
+                ? ApplyOutcome(draft, body.Measure, body.TargetDate)
                 : CreateGuardrailFields(draft, body.CheckWhat, body.CheckFrequency, body.Threshold,
                     body.Consequence, body.ReviewDate, body.Rank, body.HardLimit));
         if (error != null) return Validation(error);
@@ -279,9 +299,10 @@ public sealed partial class GoalService
                 if (body.CheckWhat != null || body.CheckFrequency != null || body.Threshold != null
                     || body.Consequence != null || body.ReviewDate != null)
                     return Refusal("validation", "check, threshold, consequence and review date apply to Guardrails.");
-                if (body.Health != null && goal["state"]?.GetValue<string>() != "active")
-                    return Refusal("validation", "health applies only while the Outcome is active.");
-                return ApplyOutcome(goal, body.Measure, body.TargetDate, body.Health) is { } outcome
+                // Owner decision E3 (21 December 2026): the Studio computes the state; a stored health stays readable.
+                if (body.Health != null)
+                    return Refusal("validation", "health is computed");
+                return ApplyOutcome(goal, body.Measure, body.TargetDate) is { } outcome
                     ? Refusal("validation", outcome) : null;
             }
             if (body.Measure != null || body.TargetDate != null || body.Health != null)
@@ -694,7 +715,7 @@ public sealed partial class GoalService
         return projects.Length == 1 && Get(projects[0].Id, goalKey)?.TeamLeadInstance == memberHandle;
     }
 
-    private static string? ApplyOutcome(JsonObject goal, string? measure, string? targetDate, string? health)
+    private static string? ApplyOutcome(JsonObject goal, string? measure, string? targetDate)
     {
         if (measure != null)
         {
@@ -707,11 +728,6 @@ public sealed partial class GoalService
             if (targetDate.Trim().Length == 0) goal.Remove("targetDate");
             else if (!GoalContracts.IsDate(targetDate.Trim())) return "targetDate must be a date yyyy-MM-dd.";
             else goal["targetDate"] = targetDate.Trim();
-        }
-        if (health != null)
-        {
-            if (!GoalContracts.OutcomeHealth.Contains(health)) return "health must be on-track, at-risk or off-track.";
-            goal["health"] = health;
         }
         return null;
     }

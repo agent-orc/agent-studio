@@ -1,7 +1,7 @@
 using Xunit;
 using AgentStudio.TestSupport;
 
-namespace AgentStudio.Tests;
+namespace AgentStudio.Tests.Architecture;
 
 /// <summary>
 /// Prevents the completed 2026-07-28 five-card repair from returning to the

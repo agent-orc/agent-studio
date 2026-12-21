@@ -67,6 +67,37 @@ public class PickupHoldPolicyTests
     }
 
     [Fact]
+    public void GoalPaused_HoldsTheCardWithTheGoalKey_AheadOfARecordedRefusal()
+    {
+        // AGT-5281: the decision library refused the card because its Outcome is paused.
+        var pausedAt = new DateTimeOffset(Now.AddHours(-3));
+        var card = Card() with { Goal = new TaskGoalLink("AGT-G7") };
+        var held = AgentStudio.OrchestrationDecisions.GoalPausePickupPolicy.Decide(new(
+            card.Key!, card.Goal.Key, true, [new("AGT-G7", pausedAt, new DateOnly(2027, 1, 15))]));
+        var hold = PickupHoldPolicy.Evaluate(new PickupHoldFacts(
+            card, null, false, null, new RemoteDispatchRejection { Code = "capability-mismatch", RejectedAtUtc = Now },
+            Now, GoalPickup: held));
+
+        Assert.NotNull(hold);
+        Assert.Equal(PickupHoldMechanisms.GoalPaused, hold!.Mechanism);
+        Assert.Equal("goal-paused", hold.Mechanism);
+        Assert.Contains("AGT-G7", hold.Reason);
+        Assert.Contains("paused", hold.Reason);
+        Assert.Contains("2027-01-15", hold.Reason);
+        Assert.Equal(pausedAt.UtcDateTime, hold.SinceUtc);
+        Assert.False(hold.Unsatisfiable);
+
+        // A card that reached Ready after the pause is dated from its lane entry.
+        var later = Card(enteredLaneAt: Now.AddHours(-1)) with { Goal = card.Goal };
+        Assert.Equal(Now.AddHours(-1), PickupHoldPolicy.Evaluate(
+            new PickupHoldFacts(later, null, false, null, null, Now, GoalPickup: held))!.SinceUtc);
+
+        // An admitting decision leaves the card unheld.
+        var resumed = AgentStudio.OrchestrationDecisions.GoalPausePickupPolicy.Decide(new(card.Key!, "AGT-G7", true, []));
+        Assert.Null(PickupHoldPolicy.Evaluate(new PickupHoldFacts(card, null, false, null, null, Now, GoalPickup: resumed)));
+    }
+
+    [Fact]
     public void MissingHostCapabilityHasItsOwnHoldClassificationAndNamesTheKey()
     {
         var hold = Evaluate(Card(), rejection: new RemoteDispatchRejection

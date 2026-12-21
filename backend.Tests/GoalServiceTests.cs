@@ -72,6 +72,26 @@ public sealed class GoalServiceTests : IDisposable
         Assert.Equal(["operations-warden", "quality-lead"], list.Items[0].Contributors);
     }
 
+    [Theory]
+    [InlineData(StudioRoles.Owner, false, null, false, true)]
+    [InlineData(StudioRoles.Operator, true, OperatorOperationIds.GoalChange, false, true)]
+    [InlineData(StudioRoles.Operator, false, OperatorOperationIds.GoalChange, false, false)]
+    [InlineData(StudioRoles.Operator, true, null, false, false)]
+    [InlineData(StudioRoles.Contributor, true, OperatorOperationIds.GoalChange, false, false)]
+    [InlineData(null, true, OperatorOperationIds.GoalChange, false, false)]
+    [InlineData(null, true, OperatorOperationIds.GoalChange, true, true)]
+    [InlineData(null, false, OperatorOperationIds.GoalChange, true, false)]
+    [InlineData(null, true, null, true, false)]
+    public void Milestone_write_authority(string? role, bool permission, string? operation, bool isOperatorPrincipal, bool allowed)
+    {
+        var (goals, _, _) = Services();
+        var user = role == null ? null : new StudioUser
+        {
+            Id = "actor", Username = "actor", DisplayName = "Actor", Role = role, PasswordHash = "",
+        };
+        Assert.Equal(allowed, goals.CanWriteMilestones(user, "AGT-G1", permission, operation, isOperatorPrincipal));
+    }
+
     private static JsonObject Milestone(string id = "M1", string due = "2026-12-08", string state = "planned")
     {
         return new JsonObject
@@ -440,8 +460,22 @@ public sealed class GoalServiceTests : IDisposable
         Assert.Contains("rank is required", goals.Create("Project", new CreateGoalRequest
             { Type = "guardrail", Title = "T", Owner = "quality-lead", CheckWhat = "c", CheckFrequency = "daily", Threshold = "t", Consequence = "k" }).Error);
         var key = CreateOutcome(goals);
-        Assert.Contains("only while the Outcome is active", goals.Set("Project", key, new SetGoalFieldsRequest { Health = "at-risk" }).Error);
         Assert.Contains("apply to Guardrails", goals.Set("Project", key, new SetGoalFieldsRequest { Threshold = "t" }).Error);
+    }
+
+    [Fact]
+    public void Outcome_health_is_computed_so_a_write_is_refused_and_the_stored_value_stays_readable()
+    {
+        var (goals, _, _) = Services();
+        var key = CreateOutcome(goals);
+        Assert.True(goals.Move("Project", key, new MoveGoalRequest { To = "active", Reason = "Work started." }).Success);
+        var before = DataFile(key);
+
+        var refused = goals.Set("Project", key, new SetGoalFieldsRequest { Health = "at-risk" });
+
+        Assert.Equal(("validation", "health is computed"), (refused.ErrorCode, refused.Error));
+        Assert.Equal(before, DataFile(key));
+        Assert.Equal("on-track", goals.Get("Project", key)!.Health);
     }
 
     [Fact]
@@ -760,6 +794,12 @@ public sealed class GoalServiceTests : IDisposable
         foreach (var (method, route) in new[]
                  {
                      ("POST", "/api/projects/{}/goals/{}/move"),
+                     ("POST", "/api/projects/{}/goals/{}/milestones"),
+                     ("PUT", "/api/projects/{}/goals/{}/milestones/{}"),
+                     ("POST", "/api/projects/{}/goals/{}/milestones/{}/criteria/{}"),
+                     ("POST", "/api/projects/{}/goals/{}/milestones/{}/move"),
+                     ("POST", "/api/projects/{}/goals/{}/milestones/{}/reach"),
+                     ("POST", "/api/projects/{}/goals/{}/milestones/{}/miss"),
                      ("PUT", "/api/projects/{}/workbenches/{}/goals"),
                  })
             Assert.Equal(OperatorOperationIds.GoalChange, OperatorOperationCatalog.ResolveWrite(method, route)?.OperationId);
@@ -884,6 +924,43 @@ public sealed class GoalServiceTests : IDisposable
         Assert.Contains("title", entry.Change.Diff.Fields);
         Assert.DoesNotContain("history", entry.Change.Diff.Fields);
         Assert.Equal(id.Split(':')[0], store.Read(entry.DecisionId)!.Project);
+    }
+
+    [Fact]
+    public void The_pause_reader_submits_a_paused_outcome_as_a_fact_until_the_owner_resumes_it()
+    {
+        // AGT-5281: the pickup host reads the goal state through GoalService.
+        var clock = new FakeTimeProvider(Now);
+        var (goals, _, _, _) = ServicesWithDocs(clock);
+        var owner = new StudioUser
+        {
+            Id = "usr_owner", Username = "owner", DisplayName = "Owner", Role = StudioRoles.Owner,
+            PasswordHash = "unused", CreatedAt = Now.UtcDateTime, PasswordChangedAt = Now.UtcDateTime,
+        };
+        var key = CreateOutcome(goals);
+        Assert.True(goals.Move("Project", key, new MoveGoalRequest { To = "active", Reason = "Work started." }).Success);
+        var paused = goals.Move("Project", key,
+            new MoveGoalRequest { To = "paused", Reason = "Focus elsewhere.", PausedUntil = "2027-01-15" }, owner);
+        Assert.True(paused.Success, paused.Error);
+        var reader = new GoalPauseReader(goals, clock);
+        var card = new TaskInfo
+        {
+            Id = "card", Key = "AGT-1", State = TaskStates.Ready, ProjectName = "Project", Goal = new TaskGoalLink(key),
+        };
+
+        var fact = Assert.Single(reader.Paused("Project"));
+        Assert.Equal(new AgentStudio.OrchestrationDecisions.GoalPaused(key, Now, new DateOnly(2027, 1, 15)), fact);
+        var held = reader.Decide(card);
+        Assert.False(held.Admit);
+        Assert.Equal("goal-paused", held.Reason);
+        Assert.True(reader.Decide(card with { State = TaskStates.Progress }).Admit);
+        Assert.True(reader.Decide(card with { Goal = null }).Admit);
+
+        Assert.True(goals.Move("Project", key, new MoveGoalRequest { To = "active", Reason = "Back on it." }, owner).Success);
+        Assert.False(reader.Decide(card).Admit); // the pass still holds its read
+        clock.Advance(GoalPauseReader.PassLifetime);
+        Assert.Empty(reader.Paused("Project"));
+        Assert.True(reader.Decide(card).Admit);
     }
 
     private (GoalService Goals, WorkbenchGoalService Links, string ShortCode) Services()

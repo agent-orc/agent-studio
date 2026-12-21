@@ -34,7 +34,12 @@ function row(element: HTMLElement, key: string): HTMLElement {
 }
 
 describe('SkillLibraryComponent', () => {
-  afterEach(() => TestBed.inject(HttpTestingController).verify());
+  afterEach(() => {
+    const http = TestBed.inject(HttpTestingController);
+    // The outcome figures below the detail (AGT-5263) have their own spec.
+    http.match(request => request.url.endsWith('/outcomes'));
+    http.verify();
+  });
 
   it('selects the first skill, loads its detail and lists the cards that used it newest first', () => {
     const { fixture, http, element } = setup();
@@ -150,6 +155,38 @@ describe('SkillLibraryComponent', () => {
     }
   });
 
+  it('drops a pending revision preview when another skill is selected', () => {
+    const { fixture, http, element } = setup();
+    http.expectOne(list).flush([skill('studio/dotnet'), skill('studio/design')]);
+    fixture.detectChanges();
+    http.expectOne(list + '/studio/dotnet').flush({
+      skill: skill('studio/dotnet'), usage: [],
+      findings: [{ version: '1.0.0', digests: ['sha256:b'], findings: [{
+        projectId: 'p', projectName: 'Demo', cardKey: 'DEMO-7', aspect: 'code-quality', section: null,
+        subject: 'backend/X.cs', contract: 'c', violation: 'v', evidence: 'e', atUtc: '2026-12-20T10:00:00Z',
+      }] }],
+    } satisfies SkillLibraryDetail);
+    fixture.detectChanges();
+
+    element.querySelector<HTMLButtonElement>('[data-testid="skill-propose-revision-1.0.0"]')!.click();
+    const preview = http.expectOne(list + '/studio/dotnet/revision-proposal?version=1.0.0');
+    row(element, 'studio/design').querySelector('button')!.click();
+    fixture.detectChanges();
+
+    expect(preview.cancelled).toBe(true);
+    http.expectOne(list + '/studio/design').flush({
+      skill: skill('studio/design'), usage: [],
+      findings: [{ version: '2.0.0', digests: ['sha256:c'], findings: [{
+        projectId: 'p', projectName: 'Demo', cardKey: 'DEMO-8', aspect: 'code-quality', section: null,
+        subject: 'frontend/x.ts', contract: 'c', violation: 'v', evidence: 'e', atUtc: '2026-12-20T11:00:00Z',
+      }] }],
+    } satisfies SkillLibraryDetail);
+    fixture.detectChanges();
+
+    expect(element.querySelector('[data-testid="skill-revision-preview"]')).toBeNull();
+    expect(element.querySelector<HTMLButtonElement>('[data-testid="skill-propose-revision-2.0.0"]')!.disabled).toBe(false);
+  });
+
   it('says when no review finding names the skill', () => {
     const { fixture, http, element } = setup();
     http.expectOne(list).flush([skill('studio/dotnet')]);
@@ -183,6 +220,8 @@ describe('SkillLibraryComponent', () => {
 
     // Selecting the invalid row cancels the pending detail request and never leaves the panel loading.
     expect(http.expectOne(list + '/studio/angular').cancelled).toBe(true);
+    // An invalid package has no outcome figures either (AGT-5263).
+    expect(http.expectOne(list + '/studio/angular/outcomes').cancelled).toBe(true);
     http.expectNone(request => request.url.startsWith(list + '/'));
     const panel = element.querySelector('[data-testid="skill-detail"]')!;
     expect(panel.textContent).toContain('Invalid sidecar');
