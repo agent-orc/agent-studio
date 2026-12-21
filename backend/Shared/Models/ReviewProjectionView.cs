@@ -164,7 +164,19 @@ public sealed record ReviewProjectionView
     public ReviewDeliveryState Delivery { get; init; } = new() { Status = ReviewDeliveryStates.NotAttempted };
     public ReviewDecisionRequired DecisionRequired { get; init; } = new() { Required = false };
 
+    /// <summary>
+    /// AGT-5228: acceptance evidence of a Human Review card that stands in for
+    /// build and test evidence, such as class <c>docs-only</c>. Only
+    /// <c>GET /api/tasks/{id}/review-projection</c> reads it; the projection
+    /// folded onto the task leaves it null.
+    /// </summary>
+    public ReviewAcceptanceEvidenceView? AcceptanceEvidence { get; init; }
+
     public static ReviewProjectionView Empty { get; } = new();
 }
 
 public sealed record ReviewRoundBudgetView(int Delivered, int Maximum, string? SpentBy);
+
+/// <summary>An acceptance evidence class; <see cref="EvidenceClass"/> is null when it is not satisfied.</summary>
+public sealed record ReviewAcceptanceEvidenceView(
+    string? EvidenceClass, bool Satisfied, string Reason, string? ReviewId, string? IntegrationSha);

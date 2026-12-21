@@ -43,6 +43,7 @@ public sealed class OperatorAttentionBoard
             OperatorDecisionTypes.DecisionCardOpened => card is not null && card.State != TaskStates.Completed
                 && card.Decision is { } decision && DecisionStatuses.IsOpen(decision.Status),
             OperatorDecisionTypes.OverlapStarved => card?.State == TaskStates.Ready,
+            OperatorDecisionTypes.ChainHeadHolding => card is not null && ChainHeadRequests.StateOf(card) is not null,
             OperatorDecisionTypes.PushPendingOverdue => card is not null,
             OperatorDecisionTypes.PushBlocked => card?.State == TaskStates.AutoReview,
             OperatorDecisionTypes.QuotaFallbackActive => card?.State == TaskStates.Progress,

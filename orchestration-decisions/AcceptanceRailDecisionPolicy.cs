@@ -44,10 +44,16 @@ public sealed record AcceptanceRailOperatorFacts(
     bool ReviewPathsShortened = false);
 
 /// <summary>Current delivery and owner-policy evidence for a guarded Accept decision.</summary>
+/// <param name="DocsOnlyEvidence">
+/// AGT-5228: a documentation-only delivery without an applicable build/test
+/// gate whose review passed and whose integration is verified. It stands in
+/// for a coding delivery; decision cards never carry it.
+/// </param>
 public sealed record GuardedAcceptanceFacts(bool Enabled, bool CodingDelivery, bool CurrentPass,
     bool IntegratedVerified, bool HeldForOwner, bool AdmissionPassed,
     string? ReviewId = null, string? IntegrationSha = null,
-    int DailyCap = 10, int UsedToday = 0, DateOnly? UtcDay = null);
+    int DailyCap = 10, int UsedToday = 0, DateOnly? UtcDay = null,
+    bool DocsOnlyEvidence = false);
 
 public enum AcceptanceRailVerdictAction
 {
@@ -160,7 +166,8 @@ public static class AcceptanceRailDecisionPolicy
     {
         if (!facts.Enabled) return "Project automatic acceptance is off.";
         if (!facts.CurrentPass) return "The current delivery needs a Pass review verdict.";
-        if (!facts.CodingDelivery) return "Automatic acceptance requires a coding delivery.";
+        if (!facts.CodingDelivery && !facts.DocsOnlyEvidence)
+            return "Automatic acceptance requires a coding delivery or docs-only evidence.";
         if (!facts.IntegratedVerified) return "The delivery needs verified integration.";
         if (facts.HeldForOwner) return "The card is held for an owner decision.";
         if (!facts.AdmissionPassed) return "The completion admission checks must pass.";

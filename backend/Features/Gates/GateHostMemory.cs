@@ -119,14 +119,12 @@ internal sealed class GateHostMemory(
     internal long CapacityBytes => Capacity * _unit;
     private long DeclaredCapacityBytes => Math.Min(CapacityBytes, limitBytes - limitBytes / 10);
 
-    private CapacityException? RefusalFor(long estimate)
-        => estimate > DeclaredCapacityBytes ? new(estimate, DeclaredCapacityBytes) : null;
+    private CapacityException? RefusalFor(long declaredBytes)
+        => declaredBytes > DeclaredCapacityBytes ? new(declaredBytes, DeclaredCapacityBytes) : null;
 
+    // A warm sample can change admission, but cannot invalidate a declaration.
     internal CapacityException? CheckDeclaration(string project, string stageId, string? revision, ProjectStageResources resources)
-    {
-        var path = DeclarationPeakPath(project, stageId, revision, resources, invocation: null);
-        return RefusalFor(Estimate(resources, path is null ? null : ReadNumber(path)));
-    }
+        => RefusalFor(resources.MemoryBytes);
 
     // Peak files are host-local. A stage, its shards and the stages of its
     // measurement group share one sample; a narrowed invocation of the stage
@@ -148,8 +146,12 @@ internal sealed class GateHostMemory(
 
     internal async Task<Lease> AcquireAsync(string project, string stageId, string? revision,
         ProjectStageResources? resources, CancellationToken ct, bool trackStage = true,
-        bool sharedDefault = false, string? invocation = null, int? processorCount = null)
+        bool sharedDefault = false, string? invocation = null, int? processorCount = null,
+        ILogger? logger = null)
     {
+        if (resources is not null && !sharedDefault && RefusalFor(resources.MemoryBytes) is { } refusal)
+            throw refusal;
+
         var stageSlots = trackStage ? new MachineGateSlots(lockPrefix + ".stage-" + Digest(project, stageId)) : null;
         var peakPath = DeclarationPeakPath(project, stageId, revision, resources, invocation, processorCount);
         var mutex = lockPrefix + ".admission.lock";
@@ -159,13 +161,15 @@ internal sealed class GateHostMemory(
             {
                 var sampled = peakPath is null ? null : ReadNumber(peakPath);
                 var estimate = Estimate(resources, sampled);
-                // The shared default clamps to the host; a declaration that cannot fit is refused.
-                if (resources is not null && !sharedDefault && RefusalFor(estimate) is { } refusal)
-                    throw refusal;
+                var measuredClamped = sampled is > 0 && estimate > DeclaredCapacityBytes;
+                if (measuredClamped) estimate = DeclaredCapacityBytes;
 
-                var needed = IsReplay || resources is null ? Capacity
+                var exclusive = resources is null || measuredClamped;
+                var needed = IsReplay || exclusive ? Capacity
                     : (int)Math.Clamp(1 + (estimate - 1) / _unit, 1, Capacity);
-                if (HasLiveHeadroom(resources is null ? Math.Min(_unit, DeclaredCapacityBytes) : Math.Min(estimate, CapacityBytes)))
+                // Exclusive stages wait for every lease, with the same minimum
+                // live-headroom check as an exclusive legacy stage.
+                if (HasLiveHeadroom(exclusive ? Math.Min(_unit, DeclaredCapacityBytes) : Math.Min(estimate, CapacityBytes)))
                 {
                     MachineGateSlots.Lease? stageLease = null;
                     IReadOnlyList<MachineGateSlots.Lease> memoryLeases = [];
@@ -187,11 +191,17 @@ internal sealed class GateHostMemory(
                         {
                             memoryLeases = await _units.TryAcquireFreeAsync(Capacity, needed, ct).ConfigureAwait(false);
                             ct.ThrowIfCancellationRequested();
-                            acquired = memoryLeases.Count == needed;
-                            if (acquired)
+                            if (memoryLeases.Count == needed)
+                            {
+                                if (measuredClamped)
+                                    logger?.LogWarning(
+                                        "gate_stage_memory_clamped project={Project} stage={StageId} sample_bytes={SampleBytes} capacity_bytes={CapacityBytes}",
+                                        project, stageId, sampled, DeclaredCapacityBytes);
+                                acquired = true;
                                 return new Lease(memoryLeases, stageLease, peakPath, mutex, estimate, needed * _unit,
-                                    sampled is > 0 ? "measured" : sharedDefault ? "central-fallback"
+                                    measuredClamped ? "measured-clamped" : sampled is > 0 ? "measured" : sharedDefault ? "central-fallback"
                                         : resources is null ? "exclusive-legacy" : "declared");
+                            }
                         }
                     }
                     finally

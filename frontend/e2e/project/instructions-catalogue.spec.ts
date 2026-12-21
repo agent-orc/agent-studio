@@ -39,6 +39,34 @@ async function shoot(page: Page, name: string): Promise<void> {
   }
 }
 
+test('installed skill detail links to the Team Skill library', async ({ page, devBackend }) => {
+  test.setTimeout(120_000);
+  mkdirSync(resultsDir, { recursive: true });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/#/instructions', { waitUntil: 'domcontentloaded' });
+  await dismissRecoveryPrompt(page);
+  const response = await fetch(`${devBackend.baseUrl}/api/admin/instructions`, { headers: { 'X-Client-Id': 'local-default' } });
+  expect(response.ok).toBe(true);
+  const catalogue = page.getByTestId('instruction-catalogue');
+  await catalogue.getByRole('tab', { name: /^Skills/ }).click();
+  const row = catalogue.getByTestId('instruction-row-skill:.agents/skills/studio-angular/SKILL.md');
+  await expect(row.getByTestId('instruction-version').locator('code')).toHaveAttribute('title', /^Package version sha256:/);
+  await expect(row.getByTestId('instruction-version')).toContainText('Package version');
+  await shoot(page, 'instructions-installed-packages');
+  await row.getByRole('button').click();
+  const detail = page.getByTestId('instruction-detail');
+  const libraryLink = detail.getByRole('button', { name: 'Open Skill library' });
+  await expect(libraryLink).toBeVisible();
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await libraryLink.scrollIntoViewIfNeeded();
+    expect(await detail.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+    await shoot(page, `instructions-package-detail-${width}`);
+  }
+  await libraryLink.click();
+  await expect(page.getByTestId('skill-library')).toBeVisible();
+});
+
 test('Instructions view filters by owner, shows release history, and links team members', async ({ page, devBackend }) => {
   test.setTimeout(180_000);
   mkdirSync(resultsDir, { recursive: true });

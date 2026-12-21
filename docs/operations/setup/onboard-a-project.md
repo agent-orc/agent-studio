@@ -296,7 +296,7 @@ this schema.
 | `kind`, `command` | Required. Use `build`, `test` or `lint` and the matching command text from that list. Each kind and command pair must appear exactly once in the command list and can bind to one stage. |
 | `memory` | Startup reservation in whole `MiB` or `GiB`, from 1 MiB to 1024 GiB inclusive. Required when a cap or measurement field is set. Remote review carries it, with the measurement fields, into the stage's review command: the review executor admits the command once the reservation fits beside the other running commands of the attempt, inside the worker's memory envelope (a reservation above the envelope waits for the whole envelope). The review host keeps no peak records, so it reserves the startup value. Commands without a declaration keep the worker envelope alone. |
 | `maxPerHost` | Optional integer from 1 to 64. Limits simultaneous instances of this project and stage across gate workers on the same host. |
-| `measuredFloor`, `peakMarginPercent` | Optional pair. The floor uses the same units as `memory` and ranges from 1 MiB to the startup reservation. The margin is an integer from 0 to 100. A warm reservation uses the greater of the floor and the recorded peak plus the margin, rounded up to a byte and then charged in host lease units. |
+| `measuredFloor`, `peakMarginPercent` | Optional pair. The floor uses the same units as `memory` and ranges from 1 MiB to the startup reservation. The margin is an integer from 0 to 100. A warm reservation uses the greater of the floor and the recorded peak plus the margin, rounded up to a byte and then charged in host lease units. If this estimate exceeds the merge-gate host's admission cap, the request clamps to the cap and takes every host memory lease unit exclusively. The stage receipt records source `measured-clamped`, and the worker logs the stage, sample and cap once on admission. |
 | `measurementGroup` | Optional ID in the same format as `id`. Requires the measurement pair. Compatible stages sharing the group share peak evidence, including suite and shard invocations. |
 | `parallelGroup` | Optional ID in the same format as `id`. Adjacent commands of the same kind that share this ID may run concurrently in a single-host full gate. The project must ensure they can safely share a workspace. Other commands form barriers, and narrow runs keep their original ordering. |
 | `timeoutSeconds` | Optional integer from 1 to 43,200. Limits execution within the remaining gate-run budget, which also includes time waiting for admission. Remote review carries the value into the stage's review command, clamped to its 7,200-second ceiling; commands without a declaration, and preparation, keep 7,200 seconds. |
@@ -307,9 +307,17 @@ profile. If the repository definition is absent, a central build profile can
 supply build and test commands with typed stage declarations. Stage
 environment overrides project environment, and the executor still applies its
 sanitized environment and cache bindings. A malformed declaration reports
-`stage-invalid` before commands launch. An explicit effective memory request
-that exceeds the selected host's admissible capacity returns
+`stage-invalid` before commands launch. A declared `memory` value
+that exceeds the selected merge-gate host's admissible capacity returns
 `stage-capacity` with the requested bytes and capacity.
+
+On Linux, the stage's process-tree peak sums proportional set size (PSS)
+from each tracked process's `/proc/<pid>/smaps_rollup`. Shared resident pages
+are counted proportionally. An unavailable PSS reading uses that process's
+resident working set (RSS). Receipts keep the existing
+`PeakProcessTreeRssBytes` resource field and `PeakRssBytes` stage field.
+`PeakMemoryMeasure` describes the sample that set the peak with `pss`,
+`rss`, or `pss+rss` for a mixture. Older receipts may omit this field.
 
 The platform holds no memory value or command rule for any toolchain. Every
 reservation and environment value comes from the stage declarations; the

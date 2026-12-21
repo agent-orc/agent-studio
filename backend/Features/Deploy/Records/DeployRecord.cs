@@ -21,9 +21,11 @@ public sealed record DeployRecordRollout(
     string? RunnerMode, string? Strategy, int? DispatchRejections, string[]? Reattachments,
     string[]? FirstClaims, string? FirstPostMergeReceipt)
 {
+    public string? PromotionDecisionId { get; init; }
+
     internal DeployRecordRollout Redact() => this with
     {
-        PlanId = Clean(PlanId), RequestId = Clean(RequestId), EvidenceStatus = Clean(EvidenceStatus),
+        PlanId = Clean(PlanId), RequestId = Clean(RequestId), PromotionDecisionId = Clean(PromotionDecisionId), EvidenceStatus = Clean(EvidenceStatus),
         PreflightResult = Clean(PreflightResult), RollbackState = Clean(RollbackState), RecoveryStatus = Clean(RecoveryStatus),
         RunnerMode = Clean(RunnerMode), Strategy = Clean(Strategy), FirstPostMergeReceipt = Clean(FirstPostMergeReceipt),
         ReviewHostsRolled = CleanList(ReviewHostsRolled), Reattachments = CleanList(Reattachments),

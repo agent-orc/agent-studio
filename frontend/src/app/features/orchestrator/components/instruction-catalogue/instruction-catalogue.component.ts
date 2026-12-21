@@ -51,6 +51,7 @@ const VERSION_SOURCE_LABELS: Readonly<Record<InstructionVersionSource, string>> 
   git: 'Commit',
   revision: 'Charter revision',
   digest: 'Content digest',
+  package: 'Package version',
 };
 const PENDING_RETRY_MS = 3_000;
 const PENDING_RETRIES = 5;
@@ -223,6 +224,7 @@ export class InstructionCatalogueComponent implements OnInit {
 
   ownerHint(item: InstructionItem): string {
     switch (item.ownerSource) {
+      case 'package': return 'Owner declared by the package';
       case 'inherited': return 'Owner of the overridden prompt';
       case 'override': return 'Owner recorded with the override';
       case 'type-default': return 'Default owner of this type';

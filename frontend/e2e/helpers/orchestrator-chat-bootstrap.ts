@@ -129,6 +129,11 @@ export async function installOrchestratorChatBootstrap(
       await fulfillJson(route, { project, turns: [] });
       return;
     }
+    // CH-6: a turn end reads the context's follow-up queue as a list.
+    if (/^\/api\/runner\/.+\/orchestrator-chat\/follow-ups$/.test(pathname)) {
+      await fulfillJson(route, { contextKey: `project:${project}`, items: [], runningTurnId: null });
+      return;
+    }
     if (
       pathname === '/api/environment'
       || pathname === '/api/projects/settings'

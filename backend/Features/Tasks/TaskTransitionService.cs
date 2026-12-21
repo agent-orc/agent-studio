@@ -347,6 +347,10 @@ public sealed class TaskTransitionService
         var contentDecision = admission.ContentDecision;
         var completionIntegrationStatus = admission.IntegrationStatus;
         var boundCompletionClaim = admission.BoundClaim;
+        // AGT-5228: read before the lane write, while the review files sit in
+        // the Human Review folder; recorded once the acceptance has landed.
+        var docsOnlyEvidence = fromState == TaskStates.HumanReview && targetState == TaskStates.Completed
+            ? ReadDocsOnlyEvidence(info, completionIntegrationStatus) : null;
 
         var checksOperatorAcceptance = operatorOverride
             && (fromState == TaskStates.HumanReview || queuedAcceptance)
@@ -792,6 +796,9 @@ public sealed class TaskTransitionService
                     if (acceptanceLineage?.Admission == AcceptanceLineageAdmission.AcceptOnDeliveryEvidence)
                         RecordAcceptanceWithoutRunAttempt(
                             accepted, cause, reason, acceptanceLineage, completionIntegrationStatus);
+                    if (docsOnlyEvidence is { Satisfied: true } && _timeline is not null)
+                        DocsOnlyAcceptanceEvidenceReader.Record(_timeline, accepted.FolderPath, docsOnlyEvidence,
+                            cause ?? TimelineActors.System);
                 }
             }
 
@@ -2269,6 +2276,30 @@ public sealed class TaskTransitionService
 
         if (stamped.Basis != CompletionClaimBases.IntegratedDelivery) return;
         ResolveContainedSupersessionPlaceholders(moved, integrationStatus);
+    }
+
+    /// <summary>
+    /// AGT-5228: the <c>docs-only</c> acceptance evidence of a Human Review
+    /// card, or null when it cannot be read. The operator accept path, the
+    /// acceptance rail and the team acceptance right read it here.
+    /// </summary>
+    internal DocsOnlyAcceptanceEvidence? ReadDocsOnlyEvidence(TaskInfo info, TaskIntegrationStatus? integration = null)
+    {
+        try
+        {
+            // Only a documentation page is read from the reviewed commit.
+            return DocsOnlyAcceptanceEvidenceReader.Read(info, _attemptAuthority,
+                integration ?? _integrationStatus?.ReadForAcceptance(info),
+                (sha, path) => _git.ResolveRepoRootForWatchPath(info.WatchPath) is { } repository
+                    ? _git.GetFileAtCommitCached(repository, sha, path) : null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException
+                                       or System.ComponentModel.Win32Exception)
+        {
+            // The evidence class only annotates an admitted acceptance; it never decides this move.
+            _logger.LogWarning(ex, "docs-only-evidence-read-failed project={Project} job={JobId}", info.ProjectName, info.Id);
+            return null;
+        }
     }
 
     /// <summary>

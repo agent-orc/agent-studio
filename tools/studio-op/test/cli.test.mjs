@@ -94,6 +94,11 @@ before(async () => {
       'DEMO-4': { card: card('DEMO-4', { state: '2-ready' }) },
       'DEMO-5': { card: card('DEMO-5'), projection: reviewProjection(), contentGap: true },
       'DEMO-11': { card: card('DEMO-11'), projection: reviewProjection() },
+      // AGT-5228: a documentation-only concept card whose review plan had no build/test gate.
+      'DEMO-12': { card: card('DEMO-12', { kind: 'concept' }), projection: reviewProjection({
+        attempts: [remoteAttempt({ buildTestsResult: 'not-proven' })],
+        acceptanceEvidence: { evidenceClass: 'docs-only', satisfied: true, reviewId: 'review-1',
+          integrationSha: 'b'.repeat(40), reason: 'Documentation-only delivery.' } }) },
     },
   });
 });
@@ -267,6 +272,18 @@ test('security lists ranked entries and narrows to what needs action soon', asyn
   assert.deepEqual(soonJson.json.findings.map(finding => finding.id), ['second-factor:u1'], '--soon narrows the JSON findings');
   assert.equal(soonJson.json.summary.total, 2, 'the summary keeps the installation-wide counts');
   assert.ok(studio.requests.some(request => request.method === 'GET' && request.path === '/api/security/posture'));
+});
+
+test('accept takes a documentation-only card on docs-only evidence', async () => {
+  const home = makeHome();
+  const accepted = await run(['accept', 'DEMO-12', '--json'], { home });
+  assert.equal(accepted.code, 0, accepted.stdout + accepted.stderr);
+  assert.equal(accepted.json.evidence.evidenceClass, 'docs-only');
+  const move = studio.requests.find(request => request.path === '/api/tasks/DEMO-12/move');
+  assert.equal(move.body.targetState, '6-completed');
+  const logged = studio.requests.find(request => request.method === 'POST' && request.path === '/api/operator/log'
+    && request.body.cardKeys?.includes('DEMO-12'));
+  assert.match(logged.body.text, /evidence class docs-only/);
 });
 
 test('accept refuses red and missing evidence and accepts a green card', async () => {

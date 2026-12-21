@@ -1591,7 +1591,9 @@ Coding resource refusals travel in the capability heartbeat as
 `telemetry.claimHold`, with `code`, `reason`, `since` and `observedAt` in UTC.
 The runner advertises changes on its next poll and refreshes the observation
 on ordinary heartbeats. Recovery clears the hold. Older runners may omit the
-field. The sustained load gate still reports separately. Ordinary full slots
+field. A coding host that would admit, but holds its slots for a due
+post-merge window, reports `post-merge-reservation` (AGT-5237); see the
+[post-merge contract](../../system/contracts/post-merge-api.md#bounded-coding-execution). The sustained load gate still reports separately. Ordinary full slots
 are reflected in occupied capacity. The coding daemon repeats the admission
 closure line at most once every five minutes during a continuous closure.
 

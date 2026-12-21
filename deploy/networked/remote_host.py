@@ -38,7 +38,21 @@ REGISTRY_HOST = r"[a-z0-9][a-z0-9.-]*(?::[0-9]+)?"
 REPOSITORY_PATH = r"[a-z0-9]+(?:[._-]+[a-z0-9]+)*(?:/[a-z0-9]+(?:[._-]+[a-z0-9]+)*)*"
 LEGACY_GHCR_REPOSITORIES = {"api": "ghcr.io/agent-orc/agent-studio-api",
                             "web": "ghcr.io/agent-orc/agent-studio-web",
-                            "engine": "ghcr.io/agent-orc/agent-studio-orchestrator-engine"}
+                            "engine": "ghcr.io/agent-orc/agent-studio-orchestrator-engine",
+                            "operations-server": "ghcr.io/agent-orc/agent-operations-server",
+                            "operations-agent": "ghcr.io/agent-orc/agent-operations-agent"}
+OPERATIONS_SERVICES = ("operations-server", "operations-agent")
+
+
+def operations_settings(refs):
+    changes = {}
+    for service in OPERATIONS_SERVICES:
+        prefix = "STUDIO_" + service.upper().replace("-", "_")
+        repository, digest = refs[service].rsplit("@sha256:", 1)
+        changes[prefix + "_IMAGE_REPOSITORY"] = repository
+        changes[prefix + "_DIGEST"] = digest
+    return changes
+
 
 
 def registry_repository(config, repository):
@@ -437,6 +451,12 @@ def switch_server_locked(host, api_image, web_image, changes, env_file, check=No
             if "STUDIO_API_IMAGE_REPOSITORY" in changes and (
                     rendered["api"].get("image") != api_image or rendered["frontend"].get("image") != web_image):
                 fail("installed Compose file does not use the staged internal API and frontend image references")
+            if "STUDIO_OPERATIONS_SERVER_IMAGE_REPOSITORY" in changes:
+                for service in OPERATIONS_SERVICES:
+                    prefix = "STUDIO_" + service.upper().replace("-", "_")
+                    ref = changes[prefix + "_IMAGE_REPOSITORY"] + "@sha256:" + changes[prefix + "_DIGEST"]
+                    if rendered[service].get("image") != ref:
+                        fail(f"installed Compose file does not use the exact {service} image")
             if generation is not None and rendered["api"]["environment"].get("ServingGeneration__Requested") != str(generation):
                 fail("installed Compose file does not configure the verified serving generation")
             if not any(volume.get("target") == "/srv/retained" and volume.get("source") == str(files)
@@ -465,6 +485,8 @@ def switch_server_locked(host, api_image, web_image, changes, env_file, check=No
              "--wait", "--wait-timeout", str(API_WAIT_SECONDS), "api"],
             cwd=directory, timeout=API_SWITCH_SECONDS)
         compose(directory, env_file, "--wait", "--wait-timeout", str(API_WAIT_SECONDS), "frontend")
+        if "STUDIO_OPERATIONS_SERVER_IMAGE_REPOSITORY" in changes:
+            compose(directory, env_file, "--wait", "--wait-timeout", str(API_WAIT_SECONDS), *OPERATIONS_SERVICES)
         env_set(env_file, {WEB_ASSET_BASE_PATH: None})
         for old in snapshots.iterdir():
             if old != snapshot and re.fullmatch(r"[0-9a-f]{32}", old.name):
@@ -660,6 +682,12 @@ def server_snapshot(host, config):
                           gateRevision=values.get(recorded + "Revision") or None if gate else None)
     if len(revisions) != 1 or not re.fullmatch(r"[a-f0-9]{40}", next(iter(revisions))):
         fail("running API and web need the same exact commit")
+    if config.get("prodPromotion"):
+        images["environmentSettingsSha256"] = hashlib.sha256(Path(host["envFile"]).read_bytes()).hexdigest()
+        for service in OPERATIONS_SERVICES:
+            container = running_compose_service(host["composeProject"], service)
+            observed = running_image(container, config["images"][service], LEGACY_GHCR_REPOSITORIES[service])
+            images.update({service + "Digest": observed["digest"], service + "ImageId": observed["imageId"]})
     return {**images, "commit": revisions.pop(), "switchOwner": env_read(host["envFile"]).get(SERVER_OWNER)}
 
 
@@ -689,7 +717,8 @@ def prepare_images(host, config, spec):
     prior = spec["previous"]
     role = host["role"]
     if role == "server":
-        for key in ("api", "web"):
+        keys = ("api", "web", *OPERATIONS_SERVICES) if config.get("prodPromotion") else ("api", "web")
+        for key in keys:
             repository = registry_repository(config, config["images"][key])
             candidate = mirror_ref(repository, spec[key])
             stage_image(candidate)
@@ -745,6 +774,7 @@ def candidate_settings(host, fence):
     # The recorded gate release changes with the worker path it describes (AGT-4758).
     release = fence.get("gateRelease")
     return {**server_repositories(fence["apiImage"], fence["webImage"]),
+            **(operations_settings(fence["operationsImages"]) if "operationsImages" in fence else {}),
             "STUDIO_API_DIGEST": fence["apiImage"].rsplit("@sha256:", 1)[1],
             "STUDIO_WEB_DIGEST": fence["webImage"].rsplit("@sha256:", 1)[1],
             "STUDIO_GATE_SSH_HOST": host["gateSshHost"],
@@ -782,6 +812,11 @@ def observe_candidate(host, fence):
                     return result
                 if service == "api" and generation:
                     check_serving_generation(container, generation)
+            for service, image in fence.get("operationsImages", {}).items():
+                container = running_compose_service(host["composeProject"], service)
+                if (run(["docker", "inspect", "--format", IMAGE_REVISION, container]) != fence["commit"]
+                        or image_identity(image) != run(["docker", "inspect", "--format", "{{.Image}}", container]).removeprefix("sha256:")):
+                    return {"owned": True, "healthy": True, "matched": False}
         except RuntimeError:
             return result
         lease = lease_path(env_file)
@@ -794,7 +829,8 @@ def observe_candidate(host, fence):
 def running_images_allow_restore(host, fence):
     # A failed switch may leave the old container running, or either service
     # stopped. An unrelated running image belongs to a different intervention.
-    for service, key in (("api", "api"), ("frontend", "web")):
+    services = [("api", "api"), ("frontend", "web"), *((service, service) for service in fence.get("operationsImages", {}))]
+    for service, key in services:
         running = run(["docker", "ps", "--filter", f"label=com.docker.compose.project={host['composeProject']}",
                        "--filter", f"label=com.docker.compose.service={service}", "--format", "{{.ID}}"]).splitlines()
         if len(running) > 1:
@@ -802,7 +838,7 @@ def running_images_allow_restore(host, fence):
         if running:
             observed = run(["docker", "inspect", "--format", "{{.Image}}", running[0]])
             if observed not in (fence["previous"][key + "ImageId"],
-                                "sha256:" + image_identity(fence[key + "Image"])):
+                                "sha256:" + image_identity(fence.get("operationsImages", {}).get(key) or fence[key + "Image"])):
                 return False
     return True
 
@@ -815,11 +851,14 @@ def restore_server(host, config, fence):
         fail("server rollback snapshot has invalid image digests")
     api_image = f'{config["images"]["api"]}@sha256:{api}'
     web_image = f'{config["images"]["web"]}@sha256:{web}'
-    for key in ("api", "web"):
+    operations = {key: f'{config["images"][key]}@sha256:{previous[key + "Digest"]}'
+                  for key in fence.get("operationsImages", {})}
+    for key in ("api", "web", *operations):
         registry_repository(config, config["images"][key])
 
     def restore_images():
-        for image, key in ((api_image, "apiImageId"), (web_image, "webImageId")):
+        for image, key in ((api_image, "apiImageId"), (web_image, "webImageId"),
+                           *((image, service + "ImageId") for service, image in operations.items())):
             if "sha256:" + stage_image(image) != previous[key]:
                 fail("rollback digest does not identify the captured image")
 
@@ -834,8 +873,13 @@ def restore_server(host, config, fence):
                 fail(f"{service} rollback container is not healthy")
             if service == "api" and generation:
                 check_serving_generation(container, generation)
+        for service, image in operations.items():
+            container = running_compose_service(host["composeProject"], service)
+            if run(["docker", "inspect", "--format", "{{.Image}}", container]) != previous[service + "ImageId"]:
+                fail(f"{service} rollback image mismatch")
 
     changes = {**server_repositories(api_image, web_image),
+               **(operations_settings(operations) if operations else {}),
                "STUDIO_API_DIGEST": api, "STUDIO_WEB_DIGEST": web,
                "STUDIO_GATE_SSH_HOST": previous["gateSshHost"], "STUDIO_GATE_WORKER_PATH": previous["workerPath"],
                "STUDIO_GATE_RELEASE": previous.get("gateRelease"),
@@ -1573,6 +1617,13 @@ def main(request):
             repository = registry_repository(config, config["images"][key])
             mirror_ref(repository, image)
             verify_image(IMAGE_REVISION, image, fence["commit"])
+
+        if config.get("prodPromotion"):
+            if set(fence.get("operationsImages", {})) != set(OPERATIONS_SERVICES):
+                fail("PROD switch needs both exact operations images")
+            for key, image in fence["operationsImages"].items():
+                mirror_ref(registry_repository(config, config["images"][key]), image)
+                verify_image(IMAGE_REVISION, image, fence["commit"])
 
         def check(env_file):
             require_no_foreign_lease(env_file, fence["owner"])

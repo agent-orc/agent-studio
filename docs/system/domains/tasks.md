@@ -541,7 +541,12 @@ diagnostic; it does not make Git or scanner work permissible on a core read.
   relates them to the source concept. Each `implementationTasks` entry is one
   independently reviewable slice and becomes one card with a bounded
   `acceptanceScope`. Promotion rejects an open-ended entry such as `implement
-  all recommendations`; use one entry per slice. An entry's `dependsOn` slice
+  all recommendations`; use one entry per slice. An entry whose
+  `acceptanceScope` is not an object (for example a plain sentence) still
+  loads: the Workbench catalogue reads that scope as absent, the concept review
+  reports `implementationTasks[<n>].acceptanceScope has an unsupported ...
+  shape` with the fix hint, and promotion refuses the entry until the scope is
+  rewritten as `{deliveryMode, slice, criteria}`. An entry's `dependsOn` slice
   ids become plain `dependsOn` edges to the predecessor slice cards (not
   `requiresCompletion` edges on the concept), and promoting a slice also
   promotes its predecessors first. An entry can also declare existing producer
@@ -1576,6 +1581,40 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
   gate failure, unavailable task-key validation, an invalid review subject,
   a missing task branch, and a generic integration error without changing the
   legacy top-level `conflict-skipped` compatibility status.
+- Acceptance evidence class `docs-only` (AGT-5228). Acceptance normally
+  needs passed build and test evidence, which a documentation change cannot
+  produce. The evidence counts as satisfied with class `docs-only` when all
+  of these hold for the current delivery: the settled review's plan had no
+  applicable build/test gate (`logs/review-verification.json` records
+  `buildTestGate: not-applicable` for that review attempt), the review
+  verdict is Pass, the integration is `integrated` with verification that
+  permits completion, the card is not a decision card, and every changed
+  path of the reviewed delivery is documentation. Documentation is Markdown
+  (`*.md`) anywhere outside dot directories such as `.agent-studio/`,
+  `.agents/` and `.github/` and outside folders that feed code, prompts or
+  tests (`DocsOnlyDeliveryPolicy`), and plain text (`*.txt`), images, and
+  documentation pages without script (`*.html`, `*.htm`, `*.svg` whose
+  content at the reviewed commit has no script) only under `docs/`. Source
+  code, scripts (`.sh`, `.ps1`, `.py`, `.js`, `.mjs`, `.ts`), project and
+  package files, CI and workflow files, Studio configuration and any other
+  file outside `docs/` are never documentation-only, and a shortened or
+  unknown path list fails closed. `DocsOnlyAcceptanceClassifier` and
+  `DocsOnlyAcceptancePolicy` own the rule. The ordinary acceptance paths
+  apply it: `studio-op accept` reads it from
+  `GET /api/tasks/{id}/review-projection` as `acceptanceEvidence`
+  (`evidenceClass`, `satisfied`, `reason`, `reviewId`, `integrationSha`;
+  only that route fills it) and accepts in place of build and test evidence
+  when it names the latest review attempt. That GET route stays Git-free: it
+  reads the cached integration snapshot and no page content, so a delivery
+  with a documentation page is not satisfied there and stays with the Owner
+  for `studio-op accept`; the acceptance rail treats it as
+  the delivery class only where the project enabled automatic acceptance;
+  the team acceptance right passes it to both reviewers. When a Human Review
+  card moves to `6-completed` on satisfied `docs-only` evidence, the move
+  writes one `acceptance_evidence_recorded` timeline event per review with
+  `evidenceClass: docs-only`, `reviewId` and `integrationSha`. Decision
+  cards stay with the Owner. Deliveries that touch anything else keep the
+  build and test evidence rule.
 - `AcceptanceRailHostedService` is the platform-owned mover for routine
   post-integration progress. By default it runs immediately at backend startup
   and every 180 seconds. In guarded mode it leaves an integrated coding card
@@ -1587,9 +1626,10 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
   or invalid values return 400, unauthorised writes return 403 and unknown
   projects return 404. The settings persist in project-settings.json and
   apply on the next rail pass. In guarded mode only a coding delivery with
-  a current settled Pass review and verified published integration can be
-  accepted; the review must identify a coding change. Docs-only deliveries,
-  owner decisions and holds stay in Human Review. A routine Human Review
+  a current settled Pass review and verified published integration, or a
+  delivery with `docs-only` acceptance evidence (see below), can be
+  accepted. Other documentation-only deliveries, decision cards, owner
+  decisions and holds stay in Human Review. A routine Human Review
   acceptance request is satisfied by the rail when it completes the card. Existing autonomy and completion admission checks still apply.
   Each daily slot is reserved durably per project before the move, counted
   by UTC date; a refused move still in Human Review releases it, and an
@@ -2331,6 +2371,44 @@ It shows each completion headline and full reason, plus the count ready to
 accept among those cards, and refreshes on the attention poll. An unavailable
 preview is labelled unavailable rather than ready. The background operator
 fact sweep does not run completion checks or Git.
+
+#### Chain heads that hold Ready cards (AGT-5229)
+
+Studio raises one `chain-head.holding-ready` request for each chain head that
+keeps Ready work waiting. A chain head is a card in Escalated, or a card with a
+parked blocker, that is a direct unfulfilled dependency of at least one Ready
+card. The request appears once that head has held a Ready card for more than 24
+hours (`ChainHeadRequests.HeldFor`). A Ready card counts as held from the later
+of two times: when it entered Ready, or when the head escalated or parked. The
+check reads the same dependency and park blocks as
+`GET /api/operator/coding-capacity`. Only direct dependencies count; a card
+further up the chain gets its own request when it holds a Ready card directly.
+
+There is one request per head, and it updates in place. Its occurrence key is
+`chain-head.holding-ready|<project>|<head>|<escalated or parked at>`, so held
+cards that come or go do not raise a second request. The decision stream
+publishes it once. Needs you and `GET /api/operator/attention` show the current
+details:
+
+- `cardKey` and `title`: the head and its title.
+- `cards`: the keys of all Ready cards that wait on the head directly.
+- `observedAt`: the start of the oldest hold, which gives the age.
+- `stepCategory`: the kind of step the head needs, taken from its blocker
+  text. The values are `credential-or-login`, `permission`, `decision`,
+  `export-or-data` and `other`. Permission words are checked first, so
+  "the GitHub App lacks the workflows permission" reads as `permission`, and
+  "needs host and issuer access" reads as `credential-or-login`. A decision
+  park whose text matches no category reads as `decision`.
+- `reason`: the blocker text, the category, the number and keys of the held
+  cards, and the hold in hours.
+
+The request resolves when the head leaves Escalated and its park, or when no
+Ready card depends on it any more. Needs you also hides a request once the live
+board shows the head is no longer escalated or parked. The request is a notice
+inside the existing attention and dismissal rules, and its action opens the
+blocking card. `studio-op watch --decisions` gets it from the decision stream as
+an `other` event. Studio does not act on the head itself. Follow-up rounds after
+a blocker clears belong to AGT-5160.
 
 #### Acceptance candidates (AGT-4290)
 

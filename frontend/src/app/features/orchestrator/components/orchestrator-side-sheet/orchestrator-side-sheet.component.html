@@ -162,7 +162,8 @@
               [isRunning]="sending() || loading()"
               [queuedFollowUp]="queuedFollowUps()"
               [showHeader]="false"
-              (openVerboseDebug)="onOpenVerboseDebug()" />
+              (openVerboseDebug)="onOpenVerboseDebug()"
+              (optionChosen)="onOptionChosen($event)" />
           </div>
 
           <app-orchestrator-chat-waiting [project]="effectiveProject()" [contextKey]="contextKey()" [sending]="sending()" />

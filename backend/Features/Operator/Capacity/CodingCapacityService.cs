@@ -32,11 +32,13 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
     CodingCapacityWaitReader? waitReader = null)
     : IOperatorDecisionFactSource
 {
-    public IReadOnlyList<string> Types { get; } = [OperatorDecisionTypes.CapacityUnderused];
+    public IReadOnlyList<string> Types { get; } = [OperatorDecisionTypes.CapacityUnderused, OperatorDecisionTypes.ChainHeadHolding];
 
     public CodingCapacityResponse? Read(DateTime now, Func<string, bool>? allows = null, bool includeQuota = true)
+        => scanner.TryGetPublishedBoard() is { } board ? Read(board, now, allows, includeQuota) : null;
+
+    private CodingCapacityResponse Read(TaskIndexPublication board, DateTime now, Func<string, bool>? allows, bool includeQuota)
     {
-        if (scanner.TryGetPublishedBoard() is not { } board) return null;
         var visibleTasks = board.Live.Where(task => !task.Fixture && (allows?.Invoke(task.ProjectName) ?? true)).ToArray();
         var projects = scanner.GetWatchPaths().Select(path => path.Name).Distinct(StringComparer.OrdinalIgnoreCase)
             .Where(project => allows?.Invoke(project) ?? true).ToArray();
@@ -149,10 +151,12 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
 
     public IReadOnlyList<OperatorDecisionFact>? Collect(DateTime nowUtc)
     {
-        if (Read(nowUtc) is not { } report) { idle.Reset(); return null; }
+        if (scanner.TryGetPublishedBoard() is not { } board) { idle.Reset(); return null; }
+        var report = Read(board, nowUtc, null, includeQuota: true);
         idle.Retain(report.Projects.Select(project => project.Project!).ToHashSet(StringComparer.OrdinalIgnoreCase));
         return report.Projects.Select(project => idle.Observe(project, [], nowUtc))
-            .Append(idle.Observe(report.Fleet, report.Subscriptions, nowUtc)).OfType<OperatorDecisionFact>().ToArray();
+            .Append(idle.Observe(report.Fleet, report.Subscriptions, nowUtc)).OfType<OperatorDecisionFact>()
+            .Concat(ChainHeadRequests.Find(report.Projects, board.AutomationReferences.Resolve, nowUtc)).ToArray();
     }
 
     private static CapacityRunnerSlots[] RunnerSlots(IEnumerable<CapacityHost> hosts)

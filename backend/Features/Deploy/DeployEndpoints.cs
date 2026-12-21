@@ -324,10 +324,16 @@ public static class DeployEndpoints
             };
         var user = DeployApprovalAuthority.SignedInUser(context,
             context.RequestServices.GetRequiredService<AccessSecurityStore>());
-        var actor = DeployApprovalAuthority.Resolve(user, project);
+        var source = context.RequestServices.GetService<InstanceDeployService>()?.SourceProject;
+        var projects = context.RequestServices.GetService<AgentStudio.Registry.ProjectRegistry>();
+        var instancePromotion = source is not null && (string.Equals(source, project, StringComparison.OrdinalIgnoreCase)
+            || projects?.FindByIdOrDisplayName(source) is { } sourceProject
+                && projects.FindByIdOrDisplayName(project)?.Id == sourceProject.Id);
+        var actor = DeployApprovalAuthority.Resolve(user, project, instancePromotion);
         if (context.Items[AccessSecurityMiddleware.RequestAccessItem] is RequestAccess access)
         {
-            var canApprove = user is { Disabled: false, MustChangePassword: false }
+            var canApprove = (!instancePromotion || actor.ApprovalRole == "Owner")
+                && user is { Disabled: false, MustChangePassword: false }
                 && access.Allows(IamPermissions.EnvironmentProductionDeployApprove,
                     PermissionTarget.ForProject(project, IamEnvironments.Production));
             return actor with { IsApprover = canApprove, ApprovalRole = canApprove ? actor.ApprovalRole : null };

@@ -160,10 +160,10 @@ internal static class StudioDecisionEndpoints
                 message = "Choose a valid outcome and write a reason of up to 1,600 characters." });
 
         var design = record.Timeline[0].DesignGrounds;
-        var ownerDesignDecision = design is { Shadow: false }
+        var ownerEscalation = (design is { Shadow: false } || record.Timeline[0].ProdPromotion is not null)
             && record.Timeline.Last() is { TeamDecision.Role: TeamDecisionCoordinator.Outcome, Choice: null };
         if (record.Timeline.Count == request.ExpectedSteps
-            && (record.Status == StudioDecisionStatuses.Open && !ownerDesignDecision || record.Choice == choice))
+            && (record.Status == StudioDecisionStatuses.Open && !ownerEscalation || record.Choice == choice))
             return Results.Conflict(new { error = "decision-override-unavailable", message = "A settled decision needs a different outcome." });
 
         var ruleId = request.RuleId?.Trim();

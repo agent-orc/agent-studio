@@ -189,8 +189,7 @@ public static class ConceptWorkbenchContract
             try
             {
                 var descriptorJson = File.ReadAllText(descriptorPath);
-                descriptor = JsonSerializer.Deserialize<ConceptWorkbenchDescriptor>(
-                    descriptorJson, JsonOptions);
+                descriptor = ConceptImplementationTaskReader.ReadDescriptor(descriptorJson, JsonOptions);
                 using var document = JsonDocument.Parse(descriptorJson);
                 ValidateDescriptorShape(document.RootElement, findings);
             }
@@ -226,7 +225,9 @@ public static class ConceptWorkbenchContract
             for (var i = 0; i < descriptor.ImplementationTasks.Count; i++)
             {
                 var item = descriptor.ImplementationTasks[i];
-                if (item.Decision is not null)
+                if (item.AcceptanceScopeFinding is { } malformedScope)
+                    findings.Add(malformedScope);
+                else if (item.Decision is not null)
                 {
                     if (string.IsNullOrWhiteSpace(item.Title))
                         findings.Add($"implementationTasks[{i}] requires a title.");

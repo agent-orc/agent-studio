@@ -1,32 +1,300 @@
 {
   "schemaVersion": 1,
   "id": "portable-skill-library",
-  "title": "Portable skill library: selection, prompt delivery and evidence",
-  "summary": "A CLI-independent, versioned skills library built on pre-prompt-enrichment, with complete instruction delivery, per-invocation pins and receipts, reverse usage/outcome evidence, controlled quality comparisons and portable release bundles. Reconciles AGT-3465 and the prior skills architecture; thirteen sequential implementation slices.",
+  "title": "Portable skill library: delivered slices and remaining work",
+  "summary": "Re-baseline of the AGT-4032 skill library concept against develop on 21 December 2026. Four of the thirteen slices are delivered, seven partly and two are open; twenty card-sized entries cover the remaining registry, selection, ledger, quality loop, release and rollout work. SL-D1 to SL-D10 stay decided; four open questions record where delivered cards differ from them.",
   "entrypoint": "index.html",
-  "status": "documented",
+  "status": "decision-pending",
   "kind": "plan",
   "state": "current",
   "phase": "decision-ready",
   "pattern": "concept",
-  "updatedAt": "2026-12-07T12:00:00Z",
+  "updatedAt": "2026-12-21T12:00:00Z",
   "sourceTaskKeys": [
-    "AGT-4032"
+    "AGT-4032",
+    "AGT-5233"
   ],
   "relatedTaskKeys": [
     "AGT-3465",
     "AGT-3974",
-    "AGT-4036"
+    "AGT-4036",
+    "AGT-5042",
+    "AGT-5049",
+    "AGT-5050",
+    "AGT-5051",
+    "AGT-5149",
+    "AGT-4975",
+    "AGT-5052",
+    "AGT-5076",
+    "AGT-4976",
+    "AGT-4978",
+    "AGT-4979",
+    "AGT-5176"
   ],
   "buildsOn": [
     "docs/concepts/skills-architecture.md",
     "docs/quality/README.md",
     "docs/dispatcher-personas/",
-    "docs/persona-team/"
+    "docs/persona-team/",
+    "docs/role-skills/",
+    "docs/system/contracts/role-skills.md"
   ],
   "tags": [
     "gates-and-review",
     "quality"
+  ],
+  "key": "AGT-W3470",
+  "editedBy": "AGT-5233",
+  "statusReason": "AGT-5233 (21 December 2026) compared SL-1 to SL-13 with develop: 4 delivered, 7 partly, 2 open. implementationTasks now holds only open work as twenty card-sized entries; the delivered slices are listed in deliveredSlices. SL-D1 to SL-D10 remain decided; SL-Q1 to SL-Q4 are open questions.",
+  "lifecycleHistory": [
+    {
+      "state": "documented",
+      "editedBy": "operator-cleanup-2026-12-07",
+      "editedAt": "2026-12-07T12:00:00Z",
+      "note": "all implementation cards terminal"
+    },
+    {
+      "state": "decision-pending",
+      "editedBy": "AGT-5233",
+      "editedAt": "2026-12-21T12:00:00Z",
+      "note": "re-baselined against develop; open work cut into twenty entries; four open questions"
+    }
+  ],
+  "taggingStatus": "tagged",
+  "deliveredSlices": [
+    {
+      "id": "SL-1",
+      "title": "Skill and receipt contracts",
+      "status": "partly",
+      "cards": [
+        "AGT-5049",
+        "AGT-5051"
+      ],
+      "delivered": "Sidecar `skill.json` contract and C# validator that rejects unknown fields and unsafe paths and globs; receipt schema `-r1`/`-r2` with id, version, digest, tokens and reason.",
+      "evidence": [
+        "docs/system/contracts/role-skills.md#package-sidecar",
+        "backend/Features/TeamMembers/SkillSidecarValidator.cs",
+        "contracts/TaskServer.Contracts/RunSkillSelection.cs"
+      ],
+      "remaining": "No schema file, no dependency or conflict fields, no duplicate-id or cycle check, no migration table for the five older skills, AGT-3465 not reconciled.",
+      "openEntries": [
+        "sidecar-relations",
+        "operator-skill-split",
+        "skills-documentation"
+      ]
+    },
+    {
+      "id": "SL-2",
+      "title": "Immutable registry and pins",
+      "status": "open",
+      "cards": [],
+      "delivered": "Nothing beyond the per-card frozen selection (`intake/developer-skill-selection-<mode>.json`).",
+      "evidence": [
+        "backend/Features/Runner/RunSkillSelector.cs (`Sources`)",
+        "backend/OrchestratorApi.csproj (`RoleSkills.*` embedded resources)"
+      ],
+      "remaining": "Hard-coded list of three packages, embedded one by one; no workspace or project scope, no digest pins, no replaces, no API to add a package.",
+      "openEntries": [
+        "skill-catalogue",
+        "skill-pins",
+        "workspace-skill-scope"
+      ]
+    },
+    {
+      "id": "SL-3",
+      "title": "Typed selection and budgets",
+      "status": "partly",
+      "cards": [
+        "AGT-5051"
+      ],
+      "delivered": "Selection by forecast and brief paths and mode, case-sensitive globs, 6,000 estimated-token allowance, all candidates with reasons, frozen per card and mode; the three guide summaries covered by skills are dropped.",
+      "evidence": [
+        "orchestration-decisions/RunSkillPolicy.cs (`DefaultBudget = 6000`)",
+        "docs/system/contracts/role-skills.md#run-selection-and-receipts",
+        "backend/Features/Runner/IntakeRunner.cs (`roleSkillsEnabled`)"
+      ],
+      "remaining": "Only the Developer role is read; every omission fails admission, so optional procedures cannot be skipped; ranking follows list order.",
+      "openEntries": [
+        "skill-budget-priority",
+        "role-skill-sessions"
+      ]
+    },
+    {
+      "id": "SL-4",
+      "title": "Prompt and resource transport",
+      "status": "delivered",
+      "cards": [
+        "AGT-5051"
+      ],
+      "delivered": "Full `SKILL.md` plus declared `deliveryFiles` enter the prompt after the platform rules and before the authored task, locally and remotely through `RunSpec.SkillSelection`; the same text reaches every CLI.",
+      "evidence": [
+        "contracts/TaskServer.Contracts/RunSkillSelection.cs (`Preface`)",
+        "contracts/TaskServer.Contracts/RunLeaseWireModels.cs (`SkillSelection`, `SkillPlatformRules`)"
+      ],
+      "remaining": "Files shipped as run resources are unused because no delivered package has scripts; the per-CLI extension check moves to SL-13.",
+      "openEntries": []
+    },
+    {
+      "id": "SL-5",
+      "title": "Review and continuation context",
+      "status": "partly",
+      "cards": [
+        "AGT-5051",
+        "AGT-5149"
+      ],
+      "delivered": "Retries and fix rounds reuse the frozen selection; the delivery check adds missing skills in one resumed turn; AGT-5149 resumes the Codex session from the durable worker log; concept runs receive studio/design.",
+      "evidence": [
+        "backend/Features/Runner/ProjectRunner.Skills.cs",
+        "runner/RemoteTaskRunner.Skills.cs"
+      ],
+      "remaining": "Review aspects and team member sessions receive no skills.",
+      "openEntries": [
+        "review-skill-context",
+        "role-skill-sessions"
+      ]
+    },
+    {
+      "id": "SL-6",
+      "title": "Skill ledger and projections",
+      "status": "partly",
+      "cards": [
+        "AGT-4975",
+        "AGT-5052",
+        "AGT-5076"
+      ],
+      "delivered": "Each coding run's version set records every delivered skill by digest with its semantic version; the Skill library reads the cards that used a skill from it.",
+      "evidence": [
+        "docs/system/contracts/decision-record-versions.md",
+        "backend/Features/DecisionRecords/StudioVersionCapture.cs",
+        "backend/Features/TeamMembers/SkillLibrary/SkillLibraryService.cs"
+      ],
+      "remaining": "No event for omissions, failures or extensions, no join to acceptance, rework or findings, no denominators.",
+      "openEntries": [
+        "skill-delivery-ledger",
+        "skill-outcomes"
+      ]
+    },
+    {
+      "id": "SL-7",
+      "title": "Card and library visibility",
+      "status": "partly",
+      "cards": [
+        "AGT-5076"
+      ],
+      "delivered": "Skill library view on the Team page: installed packages, sidecar errors as rows, and the cards whose runs used each skill.",
+      "evidence": [
+        "docs/system/contracts/role-skills.md#skill-library",
+        "frontend/src/app/features/team-member-team/skill-library/"
+      ],
+      "remaining": "No card-side view of receipts, card rows do not link, no reach or outcome figures.",
+      "openEntries": [
+        "card-skill-receipts",
+        "library-outcome-figures"
+      ]
+    },
+    {
+      "id": "SL-8",
+      "title": "Frontend best-practice artefact",
+      "status": "delivered",
+      "cards": [
+        "AGT-5050"
+      ],
+      "delivered": "studio/angular 1.0.0, about 979 estimated tokens, coding mode, `frontend/**`.",
+      "evidence": [
+        ".agents/skills/studio-angular/skill.json"
+      ],
+      "remaining": "Blinded evaluation before broad activation (open question SL-Q2).",
+      "openEntries": []
+    },
+    {
+      "id": "SL-9",
+      "title": "Backend best-practice artefact",
+      "status": "delivered",
+      "cards": [
+        "AGT-5050"
+      ],
+      "delivered": "studio/dotnet 1.0.0, about 813 estimated tokens, coding mode.",
+      "evidence": [
+        ".agents/skills/studio-dotnet/skill.json"
+      ],
+      "remaining": "Blinded evaluation before broad activation (open question SL-Q2).",
+      "openEntries": []
+    },
+    {
+      "id": "SL-10",
+      "title": "UX and visual-standard artefact",
+      "status": "delivered",
+      "cards": [
+        "AGT-5050",
+        "AGT-5176"
+      ],
+      "delivered": "studio/design 1.0.0, about 1,402 estimated tokens, generated from the Studio design rules; design/editorial and design/playful as design-lead variants.",
+      "evidence": [
+        ".agents/skills/studio-design/skill.json",
+        ".agents/skills/design-editorial/skill.json",
+        ".agents/skills/design-playful/skill.json"
+      ],
+      "remaining": "design/editorial and design/playful are not delivered by selection (no role declares them, not in the package list); covered by skill-catalogue and sidecar-relations.",
+      "openEntries": []
+    },
+    {
+      "id": "SL-11",
+      "title": "Skill quality loop",
+      "status": "partly",
+      "cards": [
+        "AGT-4976",
+        "AGT-4978",
+        "AGT-4979"
+      ],
+      "delivered": "Change record for every new skill version; before and after figures over 14 days and 20 runs; blinded comparison of old and new version on replayed team member and engine runs.",
+      "evidence": [
+        "backend/Features/TeamMembers/ChangeEffects/ChangeEffectService.cs",
+        "backend/Features/TeamMembers/ChangeComparisons/ChangeComparisonService.cs",
+        "backend/Features/TeamMembers/ChangeComparisons/ChangeComparisonCases.cs"
+      ],
+      "remaining": "Coding runs cannot be replayed, so no Developer skill can be compared; at most 20 cases, wins against losses only; no candidate, released or paused status; no finding-to-skill route.",
+      "openEntries": [
+        "skill-release-status",
+        "coding-run-inputs",
+        "coding-skill-comparison",
+        "skill-feedback-revision"
+      ]
+    },
+    {
+      "id": "SL-12",
+      "title": "Portable releases and plugins",
+      "status": "open",
+      "cards": [],
+      "delivered": "Nothing.",
+      "evidence": [
+        "No export, import, archive, signature or plugin code for skills in backend, contracts, runner or cli-hosting (search of 21 December 2026)."
+      ],
+      "remaining": "Export, import, trust and bounds. Plugins stay deferred until a package needs a tool grant.",
+      "openEntries": [
+        "skill-export",
+        "skill-import"
+      ]
+    },
+    {
+      "id": "SL-13",
+      "title": "Compatibility rollout and documentation",
+      "status": "partly",
+      "cards": [
+        "AGT-5049",
+        "AGT-5051",
+        "AGT-5076"
+      ],
+      "delivered": "Contract for declarations, sidecar, selection, receipts and the Skill library; three guide summaries and one design rule replaced by skills for covered areas.",
+      "evidence": [
+        "docs/system/contracts/role-skills.md",
+        "docs/start/README.md (rows for role skills and Skill library)"
+      ],
+      "remaining": "No per-CLI probe of the extension turn, `skills-architecture.md` stale, no customer guide, AGT-3465 disposition not recorded.",
+      "openEntries": [
+        "skill-extension-cli-matrix",
+        "skills-documentation"
+      ]
+    }
   ],
   "openDecisions": [
     {
@@ -43,12 +311,12 @@
       "recommendation": "B. Studio resolves and injects the complete bounded skill closure; native discovery is supplementary.",
       "rationale": "The owner requires CLI-independent delivery and auditable context; complete selected closures meet it without whole-library noise.",
       "status": "decided",
-      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4032), in line with the Owner decision of 24 November 2026 that skills are loaded per task into the prompt, CLI-agnostic: option B as recommended.",
+      "resolved": "Answered on 2026-11-27 by the Owner's acceptance of the concept (AGT-4032), in line with the Owner decision of 24 November 2026 that skills are loaded per task into the prompt, CLI-agnostic: option B as recommended.",
       "selectedOption": "B",
       "decidedBy": [
         "AGT-4032"
       ],
-      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4032 on 2026-11-27; marked decided 2026-12-07"
+      "decisionNote": "decided by the Owner's acceptance of concept AGT-4032 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "SL-D2",
@@ -63,12 +331,12 @@
       "recommendation": "B. Use this Dossier as the umbrella, reconcile AGT-3465 criteria and merge its overlapping slices; retain source and decision history.",
       "rationale": "Rule delivery, card visibility and review need one receipt and one implementation backlog. Reconcile the unavailable original card before retiring work.",
       "status": "decided",
-      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4032), in line with the Owner decision of 24 November 2026 that skills are loaded per task into the prompt, CLI-agnostic: option B as recommended.",
+      "resolved": "Answered on 2026-11-27 by the Owner's acceptance of the concept (AGT-4032), in line with the Owner decision of 24 November 2026 that skills are loaded per task into the prompt, CLI-agnostic: option B as recommended.",
       "selectedOption": "B",
       "decidedBy": [
         "AGT-4032"
       ],
-      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4032 on 2026-11-27; marked decided 2026-12-07"
+      "decisionNote": "decided by the Owner's acceptance of concept AGT-4032 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "SL-D3",
@@ -84,12 +352,12 @@
       "recommendation": "B. SKILL.md plus every declared instructional reference, fully rendered; resources shipped as files.",
       "rationale": "Required knowledge is complete and reviewable, while executable resources remain resources. Separate optional manuals into independently selectable modules.",
       "status": "decided",
-      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4032), in line with the Owner decision of 24 November 2026 that skills are loaded per task into the prompt, CLI-agnostic: option B as recommended.",
+      "resolved": "Answered on 2026-11-27 by the Owner's acceptance of the concept (AGT-4032), in line with the Owner decision of 24 November 2026 that skills are loaded per task into the prompt, CLI-agnostic: option B as recommended.",
       "selectedOption": "B",
       "decidedBy": [
         "AGT-4032"
       ],
-      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4032 on 2026-11-27; marked decided 2026-12-07"
+      "decisionNote": "decided by the Owner's acceptance of concept AGT-4032 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "SL-D4",
@@ -105,12 +373,12 @@
       "recommendation": "B. Product, workspace and project scopes with explicit qualified replacements/extensions and digest pins.",
       "rationale": "Supports customer knowledge and sharing while preserving provenance. Workspace activation is not a native CLI name-collision rule.",
       "status": "decided",
-      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4032), in line with the Owner decision of 24 November 2026 that skills are loaded per task into the prompt, CLI-agnostic: option B as recommended.",
+      "resolved": "Answered on 2026-11-27 by the Owner's acceptance of the concept (AGT-4032), in line with the Owner decision of 24 November 2026 that skills are loaded per task into the prompt, CLI-agnostic: option B as recommended.",
       "selectedOption": "B",
       "decidedBy": [
         "AGT-4032"
       ],
-      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4032 on 2026-11-27; marked decided 2026-12-07"
+      "decisionNote": "decided by the Owner's acceptance of concept AGT-4032 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "SL-D5",
@@ -126,12 +394,12 @@
       "recommendation": "B. Typed triggers, fixed task-kind sets and forecast paths; one bounded model call only for ambiguity.",
       "rationale": "Deterministic routing stays cheap and explainable. The forecast is reused as a versioned fact, and a failed classifier has a conservative fallback.",
       "status": "decided",
-      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4032), in line with the Owner decision of 24 November 2026 that skills are loaded per task into the prompt, CLI-agnostic: option B as recommended.",
+      "resolved": "Answered on 2026-11-27 by the Owner's acceptance of the concept (AGT-4032), in line with the Owner decision of 24 November 2026 that skills are loaded per task into the prompt, CLI-agnostic: option B as recommended.",
       "selectedOption": "B",
       "decidedBy": [
         "AGT-4032"
       ],
-      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4032 on 2026-11-27; marked decided 2026-12-07"
+      "decisionNote": "decided by the Owner's acceptance of concept AGT-4032 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "SL-D6",
@@ -147,12 +415,12 @@
       "recommendation": "B. Target 800-1,800 tokens per skill; 6,000 default and 8,000 hard per-run addition, constrained by model context; migration procedure class up to 5,000.",
       "rationale": "Supports complete useful instructions without truncation. Required overflow stops preparation. Cache savings do not reduce occupied context.",
       "status": "decided",
-      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4032), in line with the Owner decision of 24 November 2026 that skills are loaded per task into the prompt, CLI-agnostic: option B as recommended.",
+      "resolved": "Answered on 2026-11-27 by the Owner's acceptance of the concept (AGT-4032), in line with the Owner decision of 24 November 2026 that skills are loaded per task into the prompt, CLI-agnostic: option B as recommended.",
       "selectedOption": "B",
       "decidedBy": [
         "AGT-4032"
       ],
-      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4032 on 2026-11-27; marked decided 2026-12-07"
+      "decisionNote": "decided by the Owner's acceptance of concept AGT-4032 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "SL-D7",
@@ -167,12 +435,12 @@
       "recommendation": "B. A successful managed transport receipt counts as delivered; native observations, prepared-only context and legacy summaries remain separate.",
       "rationale": "Avoids fabricated usage. Count invocations, cards and requests separately and link immutable outcomes without double charging tokens.",
       "status": "decided",
-      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4032), in line with the Owner decision of 24 November 2026 that skills are loaded per task into the prompt, CLI-agnostic: option B as recommended.",
+      "resolved": "Answered on 2026-11-27 by the Owner's acceptance of the concept (AGT-4032), in line with the Owner decision of 24 November 2026 that skills are loaded per task into the prompt, CLI-agnostic: option B as recommended.",
       "selectedOption": "B",
       "decidedBy": [
         "AGT-4032"
       ],
-      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4032 on 2026-11-27; marked decided 2026-12-07"
+      "decisionNote": "decided by the Owner's acceptance of concept AGT-4032 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "SL-D8",
@@ -187,12 +455,12 @@
       "recommendation": "B. Structural and routing checks plus independent, blinded comparisons protecting correctness and content depth; domain-owned rollout/rollback.",
       "rationale": "A skill can worsen results. Owner feedback and criterion-linked reviews produce testable revision candidates, not automatic edits to the live version.",
       "status": "decided",
-      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4032), in line with the Owner decision of 24 November 2026 that skills are loaded per task into the prompt, CLI-agnostic: option B as recommended.",
+      "resolved": "Answered on 2026-11-27 by the Owner's acceptance of the concept (AGT-4032), in line with the Owner decision of 24 November 2026 that skills are loaded per task into the prompt, CLI-agnostic: option B as recommended.",
       "selectedOption": "B",
       "decidedBy": [
         "AGT-4032"
       ],
-      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4032 on 2026-11-27; marked decided 2026-12-07"
+      "decisionNote": "decided by the Owner's acceptance of concept AGT-4032 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "SL-D9",
@@ -207,12 +475,12 @@
       "recommendation": "B. Versioned self-contained exports and release bundles with explicit adoption; optional plugins group skills and tool declarations.",
       "rationale": "Works offline and across projects while preserving customer control. Imported scripts do not execute and connector grants remain separate.",
       "status": "decided",
-      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4032), in line with the Owner decision of 24 November 2026 that skills are loaded per task into the prompt, CLI-agnostic: option B as recommended.",
+      "resolved": "Answered on 2026-11-27 by the Owner's acceptance of the concept (AGT-4032), in line with the Owner decision of 24 November 2026 that skills are loaded per task into the prompt, CLI-agnostic: option B as recommended.",
       "selectedOption": "B",
       "decidedBy": [
         "AGT-4032"
       ],
-      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4032 on 2026-11-27; marked decided 2026-12-07"
+      "decisionNote": "decided by the Owner's acceptance of concept AGT-4032 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "SL-D10",
@@ -227,256 +495,549 @@
       "recommendation": "B. Frontend best practice, backend best practice, then UX and visual standard; preserve existing hard rules and adopt the approved Access/one-look revision through a new version.",
       "rationale": "Separates engineering and user-task quality, protects content depth, and gives the parallel visual standard a single distribution path.",
       "status": "decided",
-      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4032), in line with the Owner decision of 24 November 2026 that skills are loaded per task into the prompt, CLI-agnostic: option B as recommended.",
+      "resolved": "Answered on 2026-11-27 by the Owner's acceptance of the concept (AGT-4032), in line with the Owner decision of 24 November 2026 that skills are loaded per task into the prompt, CLI-agnostic: option B as recommended.",
       "selectedOption": "B",
       "decidedBy": [
         "AGT-4032"
       ],
-      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4032 on 2026-11-27; marked decided 2026-12-07"
+      "decisionNote": "decided by the Owner's acceptance of concept AGT-4032 on 2026-11-27; marked decided 2026-12-07"
+    },
+    {
+      "id": "SL-Q1",
+      "decisionId": "budget-tier",
+      "title": "Budget tier",
+      "question": "AGT-5051 implements one 6,000-token allowance and fails admission on any omission. SL-D6 named a 6,000 default, an 8,000 hard limit and optional context that is omitted with a reason. How should the delivered behaviour relate to SL-D6?",
+      "options": {
+        "keep-decision": "Keep SL-D6 unchanged. Entry skill-budget-priority adds the optional class within 6,000; the 8,000 tier is not built until a measured required set exceeds 6,000.",
+        "raise-now": "Raise the hard limit to 8,000 now, as SL-D6 states, before any required set exceeds 6,000.",
+        "accept-delivered": "Accept AGT-5051 as is: one limit, every omission fails."
+      },
+      "recommended": "keep-decision",
+      "recommendation": "keep-decision: Keep SL-D6 unchanged. Entry skill-budget-priority adds the optional class within 6,000; the 8,000 tier is not built until a measured required set exceeds 6,000.",
+      "rationale": "The largest required set today is 3,194 estimated tokens (studio/angular, studio/dotnet, studio/design), so an 8,000 tier changes nothing measurable, while the missing optional class would stop runs as soon as a procedure skill matches.",
+      "status": "open",
+      "relatesTo": [
+        "SL-D6"
+      ],
+      "cards": [
+        "AGT-5051"
+      ]
+    },
+    {
+      "id": "SL-Q2",
+      "decisionId": "activation-before-evaluation",
+      "title": "Activation before evaluation",
+      "question": "SL-8 to SL-10 planned broad activation only after the SL-11 evaluation. AGT-5050 and AGT-5051 activated studio/angular, studio/dotnet and studio/design for every matching Developer coding run, and AGT-4979 cannot replay coding runs. What applies until a comparison is possible?",
+      "options": {
+        "keep-and-evaluate": "Keep the three skills active. Their next versions go through entries skill-release-status and coding-skill-comparison; the 1.0.0 versions are compared against no skill once replay exists.",
+        "pause": "Remove the three skills from the Developer role until a blinded comparison exists.",
+        "accept": "Accept the activation without evaluation."
+      },
+      "recommended": "keep-and-evaluate",
+      "recommendation": "keep-and-evaluate: Keep the three skills active. Their next versions go through entries skill-release-status and coding-skill-comparison; the 1.0.0 versions are compared against no skill once replay exists.",
+      "rationale": "The three skills replaced guide summaries that were already delivered, so pausing them would return runs to the older summary text without evidence that it was better; the evaluation becomes possible with coding-run-inputs.",
+      "status": "open",
+      "relatesTo": [
+        "SL-D8",
+        "SL-D10"
+      ],
+      "cards": [
+        "AGT-5050",
+        "AGT-5051",
+        "AGT-4979"
+      ]
+    },
+    {
+      "id": "SL-Q3",
+      "decisionId": "pin-layer",
+      "title": "Pin layer",
+      "question": "SL-D4 calls for digest pins. AGT-5049 lets roles declare semantic version ranges, and AGT-5051 freezes the selection per card and mode. Where does a digest pin sit?",
+      "options": {
+        "project-pin-in-range": "The role range stays the authority on allowed versions; a project pin selects one digest inside that range (entry skill-pins).",
+        "pins-in-role": "Replace ranges in role descriptors with exact digests.",
+        "frozen-only": "No project pins; the per-card frozen selection is the only pin."
+      },
+      "recommended": "project-pin-in-range",
+      "recommendation": "project-pin-in-range: The role range stays the authority on allowed versions; a project pin selects one digest inside that range (entry skill-pins).",
+      "rationale": "Ranges keep role revisions readable and shared across projects, while a project pin gives the exact replay SL-D4 asks for without a role revision per project.",
+      "status": "open",
+      "relatesTo": [
+        "SL-D4"
+      ],
+      "cards": [
+        "AGT-5049",
+        "AGT-5051"
+      ]
+    },
+    {
+      "id": "SL-Q4",
+      "decisionId": "skill-ids",
+      "title": "Initial skill ids",
+      "question": "The Initial skills section of AGT-4032 named studio/frontend-best-practice, studio/backend-best-practice and studio/ux-visual-standard. AGT-5050 delivered studio/angular, studio/dotnet and studio/design. Is SL-D10 fulfilled?",
+      "options": {
+        "accept-ids": "Treat the delivered packages as the SL-D10 skills under their delivered ids; no rename.",
+        "rename": "Rename the packages to the ids of the Initial skills section."
+      },
+      "recommended": "accept-ids",
+      "recommendation": "accept-ids: Treat the delivered packages as the SL-D10 skills under their delivered ids; no rename.",
+      "rationale": "SL-D10 decided the order and content (frontend, backend, then UX and visual standard), which the delivered packages follow at 813 to 1,402 tokens inside the 800 to 1,800 target; a rename would break version history and receipts for no content change.",
+      "status": "open",
+      "relatesTo": [
+        "SL-D10"
+      ],
+      "cards": [
+        "AGT-5050"
+      ]
     }
   ],
   "implementationTasks": [
     {
-      "id": "SL-1",
-      "title": "SL-1: Skill and receipt contracts",
+      "id": "skill-catalogue",
+      "title": "Run selection and the Skill library read every installed package that has a skill.json, without a hard-coded list",
+      "summary": "Run selection and the Skill library know only the three packages in `RunSkillSelector.Sources`, each embedded by its own entry in the backend project. This card replaces that list with one catalogue of every installed package that carries a valid `skill.json`, so a new package needs no C# change, and it rejects a skill id that two packages declare. Role filtering and the 6,000-token allowance stay as they are. Pins, workspace packages and release states build on this catalogue in later cards.",
       "dependsOn": [],
-      "acceptanceScope": {
-        "deliveryMode": "bounded-slice",
-        "slice": "SL-1",
-        "criteria": [
-          "Schemas validate minimal and full packages and reject conflicting ids, unsafe paths, dependency cycles and missing instructional closure files.",
-          "A reviewed migration table covers all five legacy skills, guide blocks, AGT-3465 criteria and the old concept, with any unavailable source explicitly identified.",
-          "Documented authority and retention rules preserve core permissions, mandatory policy, historical receipts and direct-session lookup."
-        ]
-      },
-      "promptMarkdown": "# SL-1: Skill and receipt contracts\n\nSource: docs/portable-skill-library/index.html (AGT-4032). Read the Dossier, its evidence register, AGENTS.md and the indexed domain contracts for the touched area. Use each recommendation as the working choice unless a recorded operator decision selects another option; record the implemented options. Load fitting available skills. This is one promoted implementation slice, not authority to implement the whole programme. Keep task/workspace mutations behind the application API and Git ownership with the platform. Orchestration transition rules remain in orchestration-decisions/ and hosts apply typed decisions through the existing boundary. Do not add em dashes. Update affected contracts and docs index rows where required; avoid unrelated restyling.\n\n## Scope\n\nPackage schemas, migration map and documentation contracts.\n\nPrimary area: docs/app/schemas/, docs/concepts/skills-architecture.md, docs/quality/, docs/start/README.md; existing enrichment model contracts.\n\n## Deliver\n\nDefine the Studio skill sidecar, release manifest, lock and receipt schemas with stable qualified ids, semantic versions, canonical file hashes, typed triggers, instruction delivery closure, dependencies, conflicts, scopes, source revisions and retention. Keep portable SKILL.md metadata and sentinel compatibility. Document proposed budgets and the 5,000-token migration procedure class. Start from the nine-slice AGT-3465 mapping in docs/portable-skill-library/review-map.md. Inspect the complete AGT-3465 card through the application API, reconcile that mapping and its external AGT-3464 pilot dependency with the live card, and map each criterion to this programme; preserve its original decision history and do not silently close it. Reconcile the prior portable concept, guide applicability and the parallel Access/one-look standard ownership. Add this Dossier to the docs index now that the promoted implementation scope permits editing that index. Define missing/unknown/native-only versus managed delivery precisely. Do not implement selection, screens or runtime state changes in this slice.\n\n## Acceptance\n\n- Schemas validate minimal and full packages and reject conflicting ids, unsafe paths, dependency cycles and missing instructional closure files.\n- A reviewed migration table covers all five legacy skills, guide blocks, AGT-3465 criteria and the old concept, with any unavailable source explicitly identified.\n- Documented authority and retention rules preserve core permissions, mandatory policy, historical receipts and direct-session lookup.\n\n## Verification and result\n\nUse relevant deterministic contract/unit tests and meaningful integration cases. For behavioral or visual frontend work run relevant Playwright coverage and retain screenshots in the task results folder. Runtime prompt changes need the matching live probe or a precise limitation. Keep TransitionDecisionBoundaryTests and MonolithDecisionBoundaryTests green if the decision boundary is touched. Report changed files, verification, documentation updates, selected Dossier options and remaining limits. Record this bounded slice in the Dossier implementation log.\n"
-    },
-    {
-      "id": "SL-2",
-      "title": "SL-2: Immutable registry and pins",
-      "dependsOn": [
-        "SL-1"
-      ],
-      "acceptanceScope": {
-        "deliveryMode": "bounded-slice",
-        "slice": "SL-2",
-        "criteria": [
-          "Same id/version with different bytes is rejected; exact retained pins replay after product upgrade or local fork.",
-          "Two projects share one workspace package while one extends it, with distinct provenance and no cross-project knowledge leak.",
-          "Archive and path-containment cases, invalid manifests, conflicting replacements and missing dependencies have bounded typed errors."
-        ]
-      },
-      "promptMarkdown": "# SL-2: Immutable registry and pins\n\nSource: docs/portable-skill-library/index.html (AGT-4032). Read the Dossier, its evidence register, AGENTS.md and the indexed domain contracts for the touched area. Use each recommendation as the working choice unless a recorded operator decision selects another option; record the implemented options. Load fitting available skills. This is one promoted implementation slice, not authority to implement the whole programme. Keep task/workspace mutations behind the application API and Git ownership with the platform. Orchestration transition rules remain in orchestration-decisions/ and hosts apply typed decisions through the existing boundary. Do not add em dashes. Update affected contracts and docs index rows where required; avoid unrelated restyling.\n\n## Scope\n\nRegistry resolution across product, workspace and project scopes.\n\nPrimary area: .agents/skills/ release metadata, backend skill catalogue and activation APIs, application-owned state contracts.\n\n## Deliver\n\nImplement bounded catalogue discovery and content-addressed immutable package reads under SL-1. Import the five existing skills without rewriting their instruction meaning. Resolve product, workspace and project activations to exact version\u002Bdigest locks. Explicit replaces and extends relationships take precedence; equal short names alone do not shadow. Validate upstream compatibility, source revisions, dependency graphs and runtime capability requirements. Add APIs for draft/release metadata, activation preview and explicit lock adoption using existing authorization and workspace filesystem contracts. Retain referenced retired versions and preserve in-flight pins across upgrades. Package adoption executes no scripts. Keep runtime selection disabled until its slice is delivered.\n\n## Acceptance\n\n- Same id/version with different bytes is rejected; exact retained pins replay after product upgrade or local fork.\n- Two projects share one workspace package while one extends it, with distinct provenance and no cross-project knowledge leak.\n- Archive and path-containment cases, invalid manifests, conflicting replacements and missing dependencies have bounded typed errors.\n\n## Verification and result\n\nUse relevant deterministic contract/unit tests and meaningful integration cases. For behavioral or visual frontend work run relevant Playwright coverage and retain screenshots in the task results folder. Runtime prompt changes need the matching live probe or a precise limitation. Keep TransitionDecisionBoundaryTests and MonolithDecisionBoundaryTests green if the decision boundary is touched. Report changed files, verification, documentation updates, selected Dossier options and remaining limits. Record this bounded slice in the Dossier implementation log.\n"
-    },
-    {
-      "id": "SL-3",
-      "title": "SL-3: Typed selection and budgets",
-      "dependsOn": [
+      "area": "registry",
+      "slices": [
         "SL-2"
       ],
       "acceptanceScope": {
         "deliveryMode": "bounded-slice",
-        "slice": "SL-3",
+        "slice": "skill-catalogue",
         "criteria": [
-          "A backend task containing card, token and design prose does not spuriously select frontend implementation guidance.",
-          "Three relevant small skills can fit; required overflow or mandatory conflict produces an explicit preparation failure; no truncation or silent required omission.",
-          "Identical inputs/locks give identical selection and order; missing forecast and invalid classifier produce conservative declared outcomes.",
-          "Legacy enrichment report readers remain compatible and selector input/output usage is charged once."
+          "A test adds a fixture package folder with a valid `skill.json` and finds it in the catalogue and in the Skill library rows without a code change.",
+          "Two fixture packages that declare the same id both answer an error row with `duplicate-skill-id`, and run selection includes neither.",
+          "`GET /api/workspaces/{workspaceId}/skills` lists design/editorial and design/playful as valid rows, while a Developer coding receipt still lists only the skills the Developer role declares.",
+          "Existing selection and receipt tests stay green, and the content digests of studio/angular, studio/dotnet and studio/design are unchanged for unchanged text.",
+          "`RunSkillSelector.Sources` no longer exists in the source tree."
         ]
       },
-      "promptMarkdown": "# SL-3: Typed selection and budgets\n\nSource: docs/portable-skill-library/index.html (AGT-4032). Read the Dossier, its evidence register, AGENTS.md and the indexed domain contracts for the touched area. Use each recommendation as the working choice unless a recorded operator decision selects another option; record the implemented options. Load fitting available skills. This is one promoted implementation slice, not authority to implement the whole programme. Keep task/workspace mutations behind the application API and Git ownership with the platform. Orchestration transition rules remain in orchestration-decisions/ and hosts apply typed decisions through the existing boundary. Do not add em dashes. Update affected contracts and docs index rows where required; avoid unrelated restyling.\n\n## Scope\n\nExtend pre-prompt-enrichment with deterministic skill selection.\n\nPrimary area: backend/Features/Runner/IntakeRunner.cs, PromptEnrichmentService.cs, pipeline policy settings and matching tests.\n\n## Deliver\n\nExtend the existing enrichment service and report rather than creating a parallel prompt selector. Collect task kind/mode, stack, explicit requests, role requirements and forecast paths with base SHA and confidence. Consume the dispatcher forecast contract where available; cited paths and fixed kind sets work without it. Replace summary-only guide delivery for migrated packages with exact closure resolution. Apply typed triggers, required dependencies, authority/conflict rules, stable ranking, 6,000 default and 8,000 hard added-token limits with model-reserve constraints. Persist all included and rejected candidates and every omission reason. Keep an explicit legacy-summary compatibility lane and measure mismatches in shadow before activation. Add the optional single bounded classifier only for ambiguity, including cost, deterministic validation, cache key and fallback. Any admission consequence belongs in the existing decision library/gateway.\n\n## Acceptance\n\n- A backend task containing card, token and design prose does not spuriously select frontend implementation guidance.\n- Three relevant small skills can fit; required overflow or mandatory conflict produces an explicit preparation failure; no truncation or silent required omission.\n- Identical inputs/locks give identical selection and order; missing forecast and invalid classifier produce conservative declared outcomes.\n- Legacy enrichment report readers remain compatible and selector input/output usage is charged once.\n\n## Verification and result\n\nUse relevant deterministic contract/unit tests and meaningful integration cases. For behavioral or visual frontend work run relevant Playwright coverage and retain screenshots in the task results folder. Runtime prompt changes need the matching live probe or a precise limitation. Keep TransitionDecisionBoundaryTests and MonolithDecisionBoundaryTests green if the decision boundary is touched. Report changed files, verification, documentation updates, selected Dossier options and remaining limits. Record this bounded slice in the Dossier implementation log.\n"
+      "promptMarkdown": "## Goal\n\nRun selection, the delivery check and the Skill library read one catalogue built from every installed package with a valid `skill.json`. Adding a package folder with a sidecar needs no code change.\n\n## Why\n\n- Source: Dossier `docs/portable-skill-library/index.html` (concept AGT-4032, accepted 27 November 2026; re-baselined by AGT-5233 on 21 December 2026).\n- SL-2 of AGT-4032 (decision SL-D4: product, workspace and project scopes) is open. The review of 21 December 2026 found the package set fixed in two places: `RunSkillSelector.Sources` in `backend/Features/Runner/RunSkillSelector.cs` (studio/angular, studio/dotnet, studio/design) and one `EmbeddedResource` entry per package folder in `backend/OrchestratorApi.csproj` (resource names `RoleSkills.*`, read through `GetManifestResourceStream`).\n- `RunSkillSelector.InstalledPackages()` returns the same list to the Skill library (AGT-5076, `GET /api/workspaces/{workspaceId}/skills`). design/editorial and design/playful (AGT-5176) carry valid sidecars but appear neither in selection nor in the library.\n- `backend/Features/TeamMembers/SkillSidecarValidator.cs` (AGT-5049) validates one sidecar at a time. The only id check compares the sidecar id with the hard-coded entry; nothing rejects two packages that declare the same id.\n\n## Do\n\n1. Add a catalogue type (for example `SkillCatalogue` next to `RunSkillSelector`) that enumerates the installed packages: each embedded package folder with a `skill.json`, its `SKILL.md` and the files its `deliveryFiles` declare. A folder without `skill.json` is not installed and has no row.\n2. Replace the per-folder `EmbeddedResource` entries in `backend/OrchestratorApi.csproj` with one item over `.agents/skills/**` that excludes `scripts/**` and `tests/**`. Keep the design rules resource that `RunSkillPackage.RuleVersion` and `RuleContent` read.\n3. Validate every sidecar with `SkillSidecarValidator`. When two or more packages declare the same id, give each of them an error row with the message `duplicate-skill-id` and make none of them selectable.\n4. Make `RunSkillSelector` and `InstalledPackages()` read the catalogue and delete `RunSkillSelector.Sources`. Order candidates by skill id (ordinal) so the receipt order no longer depends on a source list.\n5. Keep the role filter: a package stays a candidate only when the Developer role declares its id and the sidecar `roles` contain `developer`.\n6. Update `docs/system/contracts/role-skills.md` (Package sidecar, Skill library) and `.agents/skills/README.md`.\n\nFollow the standard rules for waiting for builds and tests and the self-check before delivery. Record which Dossier recommendation you implemented.\n\n## Not in this card\n\n- `skill.json` for operator and task-api: card to be created \"operator and task-api skills carry a skill.json with version, owner role and triggers and appear in the Skill library\". If that card has already added entries to `RunSkillSelector.Sources`, carry them into the catalogue unchanged.\n- The Instructions view: card to be created \"Instructions view lists the installed skill packages with their skill.json version, also without a source checkout\". It can read this catalogue if it runs later.\n- Workspace packages, project pins and release states: entries workspace-skill-scope, skill-pins and skill-release-status of this Dossier.\n- Selection for roles other than Developer: entry role-skill-sessions.\n\n## Acceptance\n\n- [ ] A test adds a fixture package folder with a valid `skill.json` and finds it in the catalogue and in the Skill library rows without a code change.\n- [ ] Two fixture packages that declare the same id both answer an error row with `duplicate-skill-id`, and run selection includes neither.\n- [ ] `GET /api/workspaces/{workspaceId}/skills` lists design/editorial and design/playful as valid rows, while a Developer coding receipt still lists only the skills the Developer role declares.\n- [ ] Existing selection and receipt tests stay green, and the content digests of studio/angular, studio/dotnet and studio/design are unchanged for unchanged text.\n- [ ] `RunSkillSelector.Sources` no longer exists in the source tree.\n"
     },
     {
-      "id": "SL-4",
-      "title": "SL-4: Prompt and resource transport",
-      "dependsOn": [
+      "id": "skill-budget-priority",
+      "title": "Procedure skills that do not fit the 6,000-token allowance are omitted with a reason, while best-practice skills stay required",
+      "summary": "Since AGT-5051 every budget omission becomes a `skill-context-overflow` failure, so one large procedure skill that matches a card stops the whole run. This card treats area-best-practice and role-knowledge skills as required and task-procedure and project-knowledge skills as optional, ranks them by that class and omits optional ones with a recorded reason. It uses the existing sidecar `kind`, adds no field and keeps the 6,000 allowance. The operator split and the operator and task-api sidecars depend on it.",
+      "dependsOn": [],
+      "area": "selection",
+      "slices": [
         "SL-3"
       ],
       "acceptanceScope": {
         "deliveryMode": "bounded-slice",
-        "slice": "SL-4",
+        "slice": "skill-budget-priority",
         "criteria": [
-          "Fake transports verify byte-identical full closures for all supported adapters, including multiline text, resource bindings and platform newline behavior.",
-          "Remote corruption, path traversal, missing file, excessive archive size or receipt persistence failure prevents launch with a named reason.",
-          "Prompt-equivalence tests preserve task priority, core guardrails and permission settings; opt-in live probes for available CLIs report unsupported ones explicitly.",
-          "Diff inventory proves generated context cannot enter the task result commit."
+          "A `RunSkillPolicy` test includes three required skills of 979, 813 and 1,402 estimated tokens together.",
+          "A test with required skills of 979 and 1,402 tokens plus an optional skill of 4,638 tokens admits the run and records the optional skill as `omitted-budget`.",
+          "A required set above 6,000 estimated tokens still fails with `skill-context-overflow`.",
+          "An optional skill of 5,001 estimated tokens records `omitted-size` and is never included.",
+          "Two calls with identical inputs return the same order and reasons, and a delivery-check test records an optional extension above the remaining allowance without a skill delivery failure.",
+          "TransitionDecisionBoundaryTests and MonolithDecisionBoundaryTests stay green."
         ]
       },
-      "promptMarkdown": "# SL-4: Prompt and resource transport\n\nSource: docs/portable-skill-library/index.html (AGT-4032). Read the Dossier, its evidence register, AGENTS.md and the indexed domain contracts for the touched area. Use each recommendation as the working choice unless a recorded operator decision selects another option; record the implemented options. Load fitting available skills. This is one promoted implementation slice, not authority to implement the whole programme. Keep task/workspace mutations behind the application API and Git ownership with the platform. Orchestration transition rules remain in orchestration-decisions/ and hosts apply typed decisions through the existing boundary. Do not add em dashes. Update affected contracts and docs index rows where required; avoid unrelated restyling.\n\n## Scope\n\nCanonical bundle compilation and local/remote materialization.\n\nPrimary area: Runner prompt composition, CLI execution adapters, remote run payload and resource transfer contracts.\n\n## Deliver\n\nCompile full SKILL.md plus all declared instructional references to canonical UTF-8 LF text with hashes. Carry exact resolved text, receipt and bounded content-addressed resources to local and remote runs; never resolve latest on a remote host. Materialize under the run-owned worktree context directory outside native skill discovery and exclude generated resources from task diffs through the platform. Implement identical semantic delivery for Claude, Codex, Copilot and Gemini supported adapters without changing permission flags. Use supported stdin/message input or a safe process argument API with length checks. Introduce stable policy/skill prefix ordering before variable task metadata, preserve the authored task verbatim and keep selection reasons and absolute paths out of the shared prefix. Record unsupported/truncated transport as failed delivery. Do not edit user CLI configuration or grant tool permissions.\n\n## Acceptance\n\n- Fake transports verify byte-identical full closures for all supported adapters, including multiline text, resource bindings and platform newline behavior.\n- Remote corruption, path traversal, missing file, excessive archive size or receipt persistence failure prevents launch with a named reason.\n- Prompt-equivalence tests preserve task priority, core guardrails and permission settings; opt-in live probes for available CLIs report unsupported ones explicitly.\n- Diff inventory proves generated context cannot enter the task result commit.\n\n## Verification and result\n\nUse relevant deterministic contract/unit tests and meaningful integration cases. For behavioral or visual frontend work run relevant Playwright coverage and retain screenshots in the task results folder. Runtime prompt changes need the matching live probe or a precise limitation. Keep TransitionDecisionBoundaryTests and MonolithDecisionBoundaryTests green if the decision boundary is touched. Report changed files, verification, documentation updates, selected Dossier options and remaining limits. Record this bounded slice in the Dossier implementation log.\n"
+      "promptMarkdown": "## Goal\n\nRequired skills that do not fit still fail admission, while optional skills that do not fit are omitted with a recorded reason and the run continues.\n\n## Why\n\n- Source: Dossier `docs/portable-skill-library/index.html` (concept AGT-4032, accepted 27 November 2026; re-baselined by AGT-5233 on 21 December 2026).\n- SL-3 and decision SL-D6 of AGT-4032: 800 to 1,800 tokens per skill, a 6,000-token default per run, a migration procedure class of up to 5,000 tokens, and an explicit failure only for required overflow.\n- `RunSkillPolicy.ApplyBudget` in `orchestration-decisions/RunSkillPolicy.cs` fills the allowance greedily in list order, and `RunSkillPolicy.AdmissionFailure` turns any `omitted-budget` candidate into `skill-context-overflow`. Local runs reject with `RunRejectReason.SkillContextOverflow`; remote claims escalate.\n- Estimated tokens on 21 December 2026 (bytes divided by 4, the rule of `IntakeRunner.EstimateTokens`): operator/SKILL.md 9,493, task-api/SKILL.md 4,638, studio/angular 979, studio/dotnet 813, studio/design 1,402. A frontend card that matched studio/angular, studio/design and task-api would need 7,019 and fail.\n- The card to be created \"operator and task-api skills carry a skill.json with version, owner role and triggers and appear in the Skill library\" adds those two packages; both are procedures.\n\n## Do\n\n1. In `RunSkillPolicy`, classify candidates by sidecar `kind`: `area-best-practice` and `role-knowledge` are required, `task-procedure` and `project-knowledge` are optional. Keep the rule a pure function in the decision library.\n2. Rank required before optional, then by smaller estimated token count, then by skill id (ordinal).\n3. Apply the allowance in that order. A required candidate that does not fit keeps today's `skill-context-overflow` failure. An optional candidate that does not fit becomes `omitted-budget` and does not fail admission.\n4. An optional candidate above 5,000 estimated tokens is never included and records the new reason `omitted-size`.\n5. Apply the same classes in `RunSkillPolicy.Delivery`, so an optional extension that does not fit is recorded and does not raise a skill delivery failure.\n6. Document the classes, the ranking and `omitted-size` in `docs/system/contracts/role-skills.md` (Run selection and receipts).\n\nFollow the standard rules for waiting for builds and tests and the self-check before delivery. Record which Dossier recommendation you implemented.\n\n## Not in this card\n\n- Splitting the operator skill: entry operator-skill-split.\n- Adding sidecars to operator and task-api: card to be created \"operator and task-api skills carry a skill.json with version, owner role and triggers and appear in the Skill library\".\n- Changing the 6,000 allowance or adding the 8,000 hard tier of SL-D6: open question SL-Q1 of this Dossier.\n\n## Acceptance\n\n- [ ] A `RunSkillPolicy` test includes three required skills of 979, 813 and 1,402 estimated tokens together.\n- [ ] A test with required skills of 979 and 1,402 tokens plus an optional skill of 4,638 tokens admits the run and records the optional skill as `omitted-budget`.\n- [ ] A required set above 6,000 estimated tokens still fails with `skill-context-overflow`.\n- [ ] An optional skill of 5,001 estimated tokens records `omitted-size` and is never included.\n- [ ] Two calls with identical inputs return the same order and reasons, and a delivery-check test records an optional extension above the remaining allowance without a skill delivery failure.\n- [ ] TransitionDecisionBoundaryTests and MonolithDecisionBoundaryTests stay green.\n"
     },
     {
-      "id": "SL-5",
-      "title": "SL-5: Review and continuation context",
+      "id": "sidecar-relations",
+      "title": "skill.json declares required and conflicting skills, and a JSON schema validates every package",
+      "summary": "The AGT-5049 sidecar has no dependency or conflict fields and no schema file, so design/editorial and design/playful could reach one run together and nothing would object. This card adds optional `requires` and `conflictsWith` arrays, a JSON schema in `docs/app/schemas`, catalogue checks for unknown ids and cycles, and selection rules that include required skills or fail, and never deliver two conflicting skills. Packages ship with the backend and only Studio reads them, so field and reader ship together. Export and the operator split use these relations later.",
       "dependsOn": [
-        "SL-4"
+        "skill-catalogue",
+        "skill-budget-priority"
+      ],
+      "area": "registry",
+      "slices": [
+        "SL-1",
+        "SL-2"
       ],
       "acceptanceScope": {
         "deliveryMode": "bounded-slice",
-        "slice": "SL-5",
+        "slice": "sidecar-relations",
         "criteria": [
-          "Review cannot retroactively fail a task against a skill version released after implementation.",
-          "Fix, resumed and newly spawned attempts preserve or explicitly supersede pins without double-counting a resume as a new delivery.",
-          "Concept and role cases have correct required sets and no new execution permissions.",
-          "Criterion-specific findings distinguish requirements, advice and not-applicable scope."
+          "Validator and schema tests reject a dependency cycle, a missing required id, an out-of-range version and an unknown field, each with its named error.",
+          "Every existing `.agents/skills/*/skill.json` validates against the schema file and the C# validator.",
+          "A selection test includes a required dependency with reason `required-by` and counts its tokens against the allowance.",
+          "A selection test where two conflicting skills match fails admission with `skill-conflict`.",
+          "design/editorial and design/playful declare each other in `conflictsWith` at version 1.1.0."
         ]
       },
-      "promptMarkdown": "# SL-5: Review and continuation context\n\nSource: docs/portable-skill-library/index.html (AGT-4032). Read the Dossier, its evidence register, AGENTS.md and the indexed domain contracts for the touched area. Use each recommendation as the working choice unless a recorded operator decision selects another option; record the implemented options. Load fitting available skills. This is one promoted implementation slice, not authority to implement the whole programme. Keep task/workspace mutations behind the application API and Git ownership with the platform. Orchestration transition rules remain in orchestration-decisions/ and hosts apply typed decisions through the existing boundary. Do not add em dashes. Update affected contracts and docs index rows where required; avoid unrelated restyling.\n\n## Scope\n\nDeliver pinned skills to review, fix, concept and role invocations.\n\nPrimary area: RemoteReviewPlanBuilder, aspect/review prompts, fix and concept framing, team member invocation context.\n\n## Deliver\n\nUse the shared compiler for review aspects, fixes, concept work and model-backed dispatcher/guardian sessions. Reviews receive exact implementation versions relevant to the aspect plus independent evidence/review procedure and stable criterion ids. Fix rounds retain origin pins and findings; explicit new-version adoption records the reason and prior digest. Concepts select Dossier/evidence and relevant project knowledge without activating implementation guidance from prose. Model-free decisions record no prompt applicability. Add explicit context-extension receipts for newly discovered work areas where supported, with a typed missing-context path otherwise. Keep team member grants, budgets and deterministic scheduling outside skill authority. Read the existing prompt contract and run matching live probes for touched runtime prompts, or report the exact environment limitation.\n\n## Acceptance\n\n- Review cannot retroactively fail a task against a skill version released after implementation.\n- Fix, resumed and newly spawned attempts preserve or explicitly supersede pins without double-counting a resume as a new delivery.\n- Concept and role cases have correct required sets and no new execution permissions.\n- Criterion-specific findings distinguish requirements, advice and not-applicable scope.\n\n## Verification and result\n\nUse relevant deterministic contract/unit tests and meaningful integration cases. For behavioral or visual frontend work run relevant Playwright coverage and retain screenshots in the task results folder. Runtime prompt changes need the matching live probe or a precise limitation. Keep TransitionDecisionBoundaryTests and MonolithDecisionBoundaryTests green if the decision boundary is touched. Report changed files, verification, documentation updates, selected Dossier options and remaining limits. Record this bounded slice in the Dossier implementation log.\n"
+      "promptMarkdown": "## Goal\n\nA package can declare the skills it requires and the skills it conflicts with, and both catalogue validation and run selection enforce them.\n\n## Why\n\n- Source: Dossier `docs/portable-skill-library/index.html` (concept AGT-4032, accepted 27 November 2026; re-baselined by AGT-5233 on 21 December 2026).\n- SL-1 of AGT-4032 requires schemas that reject conflicting ids, unsafe paths, dependency cycles and missing closure files; SL-D4 requires explicit relations instead of name shadowing. The AGT-5049 contract (`docs/system/contracts/role-skills.md`, Package sidecar) has no such fields, and `docs/app/schemas` holds no skill sidecar schema; validation exists only in `backend/Features/TeamMembers/SkillSidecarValidator.cs`, which rejects unknown fields.\n- design/editorial and design/playful (AGT-5176) are alternative design directions with the same trigger paths.\n- Packages are embedded in the backend build and read only by Studio; workers receive the frozen selection through `RunSpec.SkillSelection`, so no worker deployment order applies to the new fields.\n\n## Do\n\n1. Extend `SkillSidecarV1` with optional `requires` (array of objects with `id` and a `version` range in the grammar of the role declarations) and `conflictsWith` (array of qualified ids). Keep `schemaVersion` 1; an absent field means an empty array.\n2. Add `docs/app/schemas/skill-sidecar.schema.json` that matches the validator, and a test that validates every `.agents/skills/*/skill.json` with both.\n3. In the catalogue, reject a required id that no installed package provides in range (`skill-dependency-missing`) and any cycle (`skill-dependency-cycle`). Treat a conflict as symmetric.\n4. In run selection, include a skill required by an included skill as required, with reason `required-by`, inside the same 6,000-token allowance. When two conflicting skills would both be included, fail admission with `skill-conflict` naming both ids.\n5. Declare `conflictsWith` between design/editorial and design/playful and raise both sidecar versions to 1.1.0.\n6. Update the Package sidecar and Run selection sections of `docs/system/contracts/role-skills.md`.\n\nFollow the standard rules for waiting for builds and tests and the self-check before delivery. Record which Dossier recommendation you implemented.\n\n## Not in this card\n\n- `replaces` for workspace packages: entry workspace-skill-scope.\n- Export of a dependency closure: entry skill-export.\n\n## Acceptance\n\n- [ ] Validator and schema tests reject a dependency cycle, a missing required id, an out-of-range version and an unknown field, each with its named error.\n- [ ] Every existing `.agents/skills/*/skill.json` validates against the schema file and the C# validator.\n- [ ] A selection test includes a required dependency with reason `required-by` and counts its tokens against the allowance.\n- [ ] A selection test where two conflicting skills match fails admission with `skill-conflict`.\n- [ ] design/editorial and design/playful declare each other in `conflictsWith` at version 1.1.0.\n"
     },
     {
-      "id": "SL-6",
-      "title": "SL-6: Skill ledger and projections",
+      "id": "operator-skill-split",
+      "title": "The operator skill is split into a core skill and runbook skills that each fit the procedure size class",
+      "summary": "`operator/SKILL.md` has about 9,493 estimated tokens, more than the whole 6,000-token run allowance and almost twice the 5,000-token procedure class of SL-D6, so run selection can never deliver it. This card splits it into a core skill of at most 1,800 tokens and runbook skills of at most 5,000 tokens each, without changing what the instructions say. It runs after the card that gives operator a `skill.json`. Direct CLI sessions keep finding the same content.",
       "dependsOn": [
+        "skill-budget-priority",
+        "sidecar-relations"
+      ],
+      "area": "selection",
+      "slices": [
+        "SL-1"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "operator-skill-split",
+        "criteria": [
+          "A size report in the task results shows the core at or below 1,800 and each runbook package at or below 5,000 estimated tokens.",
+          "The check in the task results maps every `studio-op` command line and every heading of the old file to a new package, with none missing.",
+          "All new sidecars validate, and the Skill library lists the core and each runbook package."
+        ]
+      },
+      "promptMarkdown": "## Goal\n\nEvery operator package fits the SL-D6 size classes and the union of the new packages keeps every instruction of the current operator skill.\n\n## Why\n\n- Source: Dossier `docs/portable-skill-library/index.html` (concept AGT-4032, accepted 27 November 2026; re-baselined by AGT-5233 on 21 December 2026).\n- SL-D6 of AGT-4032: target 800 to 1,800 tokens per skill, migration procedure class up to 5,000. `.agents/skills/operator/SKILL.md` has 37,975 bytes, about 9,493 estimated tokens (21 December 2026).\n- It covers the `studio-op` commands and four runbooks: server-first deploy, base-verdict quarantine, stuck batch flight and lost pending push (`.agents/skills/README.md`).\n- The card to be created \"operator and task-api skills carry a skill.json with version, owner role and triggers and appear in the Skill library\" gives operator its sidecar. Schedule this card after it; when promoting, add that card as an API-managed dependency, because `dependsOn` here can only name entries of this Dossier.\n\n## Do\n\n1. Read `.agents/skills/operator/SKILL.md` and its `skill.json`. Keep the package `operator` as the core: when to invoke, the command overview and the triage rules, at most 1,800 estimated tokens.\n2. Move each runbook and the longer reference parts into packages named `operator-<runbook>`, each with a `skill.json` of kind `task-procedure`, the same owner role, roles and modes, a `requires` entry for the core, and at most 5,000 estimated tokens.\n3. Write a check in the task results that lists every `studio-op` command line and every heading of the old file and the package that now contains it.\n4. Update `.agents/skills/README.md` and any `AGENTS.md` pointer that names operator file paths.\n\nFollow the standard rules for waiting for builds and tests and the self-check before delivery. Record which Dossier recommendation you implemented.\n\n## Not in this card\n\n- Changes to the `studio-op` CLI or to the runbook procedures themselves.\n- task-api: at 4,638 estimated tokens it fits the procedure class.\n- The operator sidecar itself: card to be created \"operator and task-api skills carry a skill.json with version, owner role and triggers and appear in the Skill library\".\n\n## Acceptance\n\n- [ ] A size report in the task results shows the core at or below 1,800 and each runbook package at or below 5,000 estimated tokens.\n- [ ] The check in the task results maps every `studio-op` command line and every heading of the old file to a new package, with none missing.\n- [ ] All new sidecars validate, and the Skill library lists the core and each runbook package.\n"
+    },
+    {
+      "id": "role-skill-sessions",
+      "title": "Team member sessions receive the skills their role declares, with a receipt and version-set entries",
+      "summary": "Run selection reads only the Developer role, so the Design lead, which declares studio/design, never receives it in its own sessions such as the weekly design walk. This card applies the same selection, budget and receipt to model-backed team member sessions for the role that runs them. Skills grant no permissions and do not change team member budgets or scheduling. Review aspects follow in their own card.",
+      "dependsOn": [
+        "skill-catalogue"
+      ],
+      "area": "selection",
+      "slices": [
+        "SL-5",
+        "SL-3"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "role-skill-sessions",
+        "criteria": [
+          "A test of a Design lead design-walk session finds the studio/design text in the prompt and a `skill` entry with its digest in the run's version set.",
+          "A session whose role declares no skills produces the same prompt as before (snapshot test).",
+          "Existing Developer selection and receipt tests stay green, and no grant or budget value changes."
+        ]
+      },
+      "promptMarkdown": "## Goal\n\nA model-backed team member session receives the skills its role declares, selected and budgeted like a coding run, and records them in its version set.\n\n## Why\n\n- Source: Dossier `docs/portable-skill-library/index.html` (concept AGT-4032, accepted 27 November 2026; re-baselined by AGT-5233 on 21 December 2026).\n- SL-5 of AGT-4032 covers role invocations; SL-D1 requires Studio to deliver fitting knowledge to every run.\n- `RunSkillSelector` reads `ReadBuiltIn<DeveloperRoleDescriptorV1>(\"developer\")` and names its pin `developer-skill-selection-<mode>.json`. `backend/Policies/team-members/design-lead.team-member.json` declares studio/design, which no Design lead session receives today.\n- Team member sessions are composed in `backend/Features/TeamMembers` (for example `TeamMemberSchedulingService.cs`, `TeamMemberSweepCoordinator.cs` and `DesignWalk/DesignWalkSession.cs`) and already store a version set per run (`docs/system/contracts/decision-record-versions.md`).\n\n## Do\n\n1. Generalize the selector input from the Developer descriptor to any role descriptor: role id, revision and `skills` declarations. Developer receipts stay identical apart from fields that already carry the role.\n2. In team member session composition, select skills from the member's role declarations and the sidecar `modes`. Map each session kind to one existing mode (for example the design walk to `concept`) and document the map. Sessions without repository paths match on role and mode; sessions that name paths also apply the path triggers.\n3. Place the selected texts after the platform rules and before the session instructions, use the same 6,000-token allowance and classes, and store the receipt with the session run.\n4. Record each delivered skill in the session's version set through `StudioVersionCapture` (kind `skill`, digest as version, semantic version in `number`).\n5. Update `docs/system/contracts/role-skills.md` with the session map.\n\nFollow the standard rules for waiting for builds and tests and the self-check before delivery. Record which Dossier recommendation you implemented.\n\n## Not in this card\n\n- Review aspects: entry review-skill-context.\n- New skill declarations for roles, team member grants or budgets.\n\n## Acceptance\n\n- [ ] A test of a Design lead design-walk session finds the studio/design text in the prompt and a `skill` entry with its digest in the run's version set.\n- [ ] A session whose role declares no skills produces the same prompt as before (snapshot test).\n- [ ] Existing Developer selection and receipt tests stay green, and no grant or budget value changes.\n"
+    },
+    {
+      "id": "review-skill-context",
+      "title": "Review aspects receive the exact skill versions the implementation run received",
+      "summary": "Skills reach coding and concept runs, but the review aspects that judge the result do not see them, so a reviewer cannot check a change against the guidance the developer was given. This card adds the card's frozen skill selection, with the same digests, to the matching review aspect prompts and records it in the review run's version set. A skill version released after the implementation never enters the review. Verdict rules stay unchanged.",
+      "dependsOn": [],
+      "area": "selection",
+      "slices": [
         "SL-5"
       ],
       "acceptanceScope": {
         "deliveryMode": "bounded-slice",
-        "slice": "SL-6",
+        "slice": "review-skill-context",
         "criteria": [
-          "Replayed events and transport retries do not inflate delivery counts; prepared-only and failed events do not count as loads.",
-          "Fixtures demonstrate correct unique-card reach, terminal acceptance denominator, pending/censored counts, applicable review findings and rework per card.",
-          "Scoped library sums reconcile to child projections and do not reveal another project beyond caller access.",
-          "Null cache/cost data remains unknown; imported legacy summaries never become full delivery evidence."
+          "A test changes a package text after the coding run and finds the old text and digest in the review prompt, for a local and a remote plan.",
+          "The review run's version set contains a `skill` entry for each delivered skill.",
+          "Aspects without a matching area produce the same prompt as before (snapshot test)."
         ]
       },
-      "promptMarkdown": "# SL-6: Skill ledger and projections\n\nSource: docs/portable-skill-library/index.html (AGT-4032). Read the Dossier, its evidence register, AGENTS.md and the indexed domain contracts for the touched area. Use each recommendation as the working choice unless a recorded operator decision selects another option; record the implemented options. Load fitting available skills. This is one promoted implementation slice, not authority to implement the whole programme. Keep task/workspace mutations behind the application API and Git ownership with the platform. Orchestration transition rules remain in orchestration-decisions/ and hosts apply typed decisions through the existing boundary. Do not add em dashes. Update affected contracts and docs index rows where required; avoid unrelated restyling.\n\n## Scope\n\nDurable delivery events and reverse usage/outcome APIs.\n\nPrimary area: Shared enrichment/usage models, task detail read APIs, token ledger and workspace projections.\n\n## Deliver\n\nPersist selection, bundle, delivery, usage and outcome-link events from the existing audited enrichment seam. Use invocation/bundle/item idempotency and existing attempt fence; record prepared, sent, failed and native-observed separately. Store retrievable immutable text and resource archives. Join exact skill versions to relevant review findings, remediation rounds, result SHA and terminal acceptance authority. Expose paged card-receipt and library usage read models with project/kind/mode/version/date filters, permissions and complete denominators. Keep cards, invocations and requests distinct. Legacy imports remain legacy-summary. Skill-attributed input is already in the run total, so do not add it again. Price attribution is dated and marked estimated or unknown when provider boundaries cannot establish it.\n\n## Acceptance\n\n- Replayed events and transport retries do not inflate delivery counts; prepared-only and failed events do not count as loads.\n- Fixtures demonstrate correct unique-card reach, terminal acceptance denominator, pending/censored counts, applicable review findings and rework per card.\n- Scoped library sums reconcile to child projections and do not reveal another project beyond caller access.\n- Null cache/cost data remains unknown; imported legacy summaries never become full delivery evidence.\n\n## Verification and result\n\nUse relevant deterministic contract/unit tests and meaningful integration cases. For behavioral or visual frontend work run relevant Playwright coverage and retain screenshots in the task results folder. Runtime prompt changes need the matching live probe or a precise limitation. Keep TransitionDecisionBoundaryTests and MonolithDecisionBoundaryTests green if the decision boundary is touched. Report changed files, verification, documentation updates, selected Dossier options and remaining limits. Record this bounded slice in the Dossier implementation log.\n"
+      "promptMarkdown": "## Goal\n\nEach matching review aspect receives the skill texts the implementation run received, by digest, and records them in its version set.\n\n## Why\n\n- Source: Dossier `docs/portable-skill-library/index.html` (concept AGT-4032, accepted 27 November 2026; re-baselined by AGT-5233 on 21 December 2026).\n- SL-5 of AGT-4032: review cannot fail a task against a skill version released after implementation, and fix rounds keep their origin pins.\n- AGT-5051 freezes the selection in `intake/developer-skill-selection-<mode>.json` and writes `results/skill-selection-<attempt-hash>-r1.json` and `-r2.json`. `AspectRunnerService.BuildAspectPrompt` (`backend/Features/Review/AspectRunnerService.cs`) and `RemoteReviewPlanBuilder` have no skill input.\n- The Skill library counts coding and review runs that recorded a skill (`SkillLibrary.cs`), but review runs record none today.\n\n## Do\n\n1. When building review inputs, local and remote, read the card's latest receipt revision and take the included and extension candidates.\n2. Read each text by its content digest from the kept version content (the version API keeps the delivered text, `docs/system/contracts/decision-record-versions.md`), not from the current package files.\n3. Add the texts as a block \"Skills delivered to the implementation\" to the code-quality aspect, and studio/design to visual aspects. Other aspects receive none.\n4. If the block would exceed the aspect prompt limit, leave it out and record the omission in the review record; do not truncate a skill text.\n5. Record the skills in the review run's version set.\n\nFollow the standard rules for waiting for builds and tests and the self-check before delivery. Record which Dossier recommendation you implemented.\n\n## Not in this card\n\n- Changes to verdict rules or aspect selection.\n- Criterion ids inside skills and finding-to-skill links: entry skill-feedback-revision.\n- Team member sessions: entry role-skill-sessions.\n\n## Acceptance\n\n- [ ] A test changes a package text after the coding run and finds the old text and digest in the review prompt, for a local and a remote plan.\n- [ ] The review run's version set contains a `skill` entry for each delivered skill.\n- [ ] Aspects without a matching area produce the same prompt as before (snapshot test).\n"
     },
     {
-      "id": "SL-7",
-      "title": "SL-7: Card and library visibility",
+      "id": "skill-pins",
+      "title": "A project can pin a skill to an exact version and digest, and new runs deliver the pinned text after a product upgrade",
+      "summary": "Run selection always delivers the package text of the running build, so one product upgrade changes guidance for every project at once. This card adds project pins kept by Studio: a pin names a skill id, version and content digest, and selection delivers the retained text of that digest. Pins are set and removed through the API and shown in the Skill library detail. Release states and rollback build on it.",
       "dependsOn": [
+        "skill-catalogue"
+      ],
+      "area": "registry",
+      "slices": [
+        "SL-2"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "skill-pins",
+        "criteria": [
+          "An integration test pins the digest of a 1.0.0 text, changes the package text, and finds the pinned digest in the next receipt of the pinned project and the new digest in an unpinned project.",
+          "A frozen card selection created before the pin is unaffected.",
+          "After `DELETE`, the next run delivers the current text.",
+          "`PUT` with an unknown digest answers 400 `unknown-skill-digest`; a caller without project write permission is refused."
+        ]
+      },
+      "promptMarkdown": "## Goal\n\nA pinned project receives the exact pinned skill text in new runs, independent of the package text in the running build.\n\n## Why\n\n- Source: Dossier `docs/portable-skill-library/index.html` (concept AGT-4032, accepted 27 November 2026; re-baselined by AGT-5233 on 21 December 2026).\n- SL-2 of AGT-4032: exact retained pins replay after a product upgrade or local fork. SL-D4 requires digest pins.\n- Role declarations use ranges such as `^1.0.0` (`backend/Policies/team-members/developer.role.v1.json`); the only pin today is the per-card frozen selection of AGT-5051.\n- The version store keeps the exact delivered skill text by digest (`backend/Features/DecisionRecords/StudioDecisionStore.Versions.cs`, `docs/system/contracts/decision-record-versions.md`), so retained bytes exist for every delivered version.\n\n## Do\n\n1. Store pins in application-owned state: project id and skill id to version, digest, set by and time. Only Studio launch preparation reads pins; workers receive the frozen selection through `RunSpec.SkillSelection`.\n2. Add `GET`, `PUT` and `DELETE /api/projects/{projectId}/skill-pins/{namespace}/{name}` with the project write permission for changes. `PUT` accepts only a digest whose text the version store keeps and a version inside the role's declared range; otherwise answer 400 with `unknown-skill-digest` or `version-out-of-range`.\n3. In run selection, use the pinned text, version, digest and token count when a pin exists. If the kept text is missing, record `source-missing`; a required skill then fails admission with `skill-pin-missing`.\n4. Show pins per project in the Skill library detail (read only).\n5. Add a Pins section to `docs/system/contracts/role-skills.md`.\n\nFollow the standard rules for waiting for builds and tests and the self-check before delivery. Record which Dossier recommendation you implemented.\n\n## Not in this card\n\n- Editing pins in the UI, workspace packages (entry workspace-skill-scope) and release states (entry skill-release-status).\n\n## Acceptance\n\n- [ ] An integration test pins the digest of a 1.0.0 text, changes the package text, and finds the pinned digest in the next receipt of the pinned project and the new digest in an unpinned project.\n- [ ] A frozen card selection created before the pin is unaffected.\n- [ ] After `DELETE`, the next run delivers the current text.\n- [ ] `PUT` with an unknown digest answers 400 `unknown-skill-digest`; a caller without project write permission is refused.\n"
+    },
+    {
+      "id": "workspace-skill-scope",
+      "title": "A workspace can install its own skill packages, which run selection and the Skill library use next to the product packages",
+      "summary": "Every installed skill ships inside the Studio build, so a customer cannot add guidance without a product release. This card adds workspace packages stored by Studio and created through the API, validated by the same sidecar rules, with an explicit `replaces` for a product skill id. Equal names alone never shadow a product skill, and a workspace package reaches only that workspace's projects. Archive import builds on this store.",
+      "dependsOn": [
+        "skill-catalogue",
+        "sidecar-relations"
+      ],
+      "area": "registry",
+      "slices": [
+        "SL-2"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "workspace-skill-scope",
+        "criteria": [
+          "Tests create a workspace package, list it with `scope: workspace`, and reject a second upload of the same id and version with different bytes with 409.",
+          "A package with `replaces: studio/design` is delivered instead of the product package in that workspace's runs, and the receipt shows its digest.",
+          "A project in another workspace never sees the package in selection or in the Skill library.",
+          "Path traversal, absolute paths and a body above 256 KB answer 400 with typed errors, and no package file is executed."
+        ]
+      },
+      "promptMarkdown": "## Goal\n\nA workspace administrator can add an immutable skill package version that runs in that workspace select like a product package.\n\n## Why\n\n- Source: Dossier `docs/portable-skill-library/index.html` (concept AGT-4032, accepted 27 November 2026; re-baselined by AGT-5233 on 21 December 2026).\n- SL-2 and SL-D4 of AGT-4032 (product, workspace and project scopes, explicit replacement, no shadowing by equal names).\n- `SkillLibraryEndpoints` (`backend/Features/TeamMembers/SkillLibrary/SkillLibraryEndpoints.cs`) has read routes only; no route adds, edits or releases a skill (review of 21 December 2026).\n- Workspace team member descriptors already accept the `skills` declaration array of AGT-5049.\n\n## Do\n\n1. Store workspace packages under the workspace's application-owned data directory, following `docs/system/contracts/filesystem.md`. A package version is immutable: the same id and version with different bytes answers 409 `skill-version-exists`.\n2. Add `POST /api/workspaces/{workspaceId}/skills` with `skill.json`, `SKILL.md` and delivery files in the body, at most 256 KB in total, contained relative paths only, workspace administration permission. Add `DELETE` for a version, which retires it from selection and keeps its bytes for receipts.\n3. Add the optional sidecar field `replaces` (a product skill id). A workspace package that uses a product id without `replaces` answers 409 `skill-id-taken`.\n4. Merge product and workspace packages in the catalogue for runs in that workspace's projects, and add `scope` (`product` or `workspace`) to Skill library rows.\n5. Keep the role filter: a workspace package is a candidate only when the run's role declares its id.\n6. Document the store, routes and `replaces` in `docs/system/contracts/role-skills.md`.\n\nFollow the standard rules for waiting for builds and tests and the self-check before delivery. Record which Dossier recommendation you implemented.\n\n## Not in this card\n\n- Archive import: entry skill-import.\n- Project-scoped packages: project control uses pins (entry skill-pins); a project package store is card to be created when a project needs content its workspace does not share.\n- An editing UI.\n\n## Acceptance\n\n- [ ] Tests create a workspace package, list it with `scope: workspace`, and reject a second upload of the same id and version with different bytes with 409.\n- [ ] A package with `replaces: studio/design` is delivered instead of the product package in that workspace's runs, and the receipt shows its digest.\n- [ ] A project in another workspace never sees the package in selection or in the Skill library.\n- [ ] Path traversal, absolute paths and a body above 256 KB answer 400 with typed errors, and no package file is executed.\n"
+    },
+    {
+      "id": "skill-delivery-ledger",
+      "title": "Every skill selection, delivery, extension and failure is stored as one durable event that the Skill library can count",
+      "summary": "Skill use is visible only through receipt files in each card folder and the run version set, which records what a run received but not omissions, failed deliveries or extensions as events. This card stores one idempotent event per attempt, skill, digest and event kind, written where receipts and delivery failures are written today. A paged read route returns the events per skill with project, version, mode and date filters. Outcome figures and their view build on it.",
+      "dependsOn": [],
+      "area": "ledger",
+      "slices": [
         "SL-6"
       ],
       "acceptanceScope": {
         "deliveryMode": "bounded-slice",
-        "slice": "SL-7",
+        "slice": "skill-delivery-ledger",
         "criteria": [
-          "Relevant Playwright cases cover both card-to-skill and skill-to-card navigation, filters, permission scope, omitted-budget and unknown-data states.",
-          "Light and dark desktop/phone screenshots prove the touched surfaces; keyboard focus and panel scrolling work.",
-          "Visible totals match filtered children, including pagination semantics; no colored left accent bars or local status primitives.",
-          "No claim of native delivery is inferred from a catalogue listing or sentinel echo."
+          "Writing the same receipt twice and retrying a remote launch each leave one event.",
+          "`omitted` and `failed` events never count in `delivered`.",
+          "A caller without read access to a project receives no events of that project.",
+          "The one-time import turns fixture r1 and r2 receipts into events marked `imported`."
         ]
       },
-      "promptMarkdown": "# SL-7: Card and library visibility\n\nSource: docs/portable-skill-library/index.html (AGT-4032). Read the Dossier, its evidence register, AGENTS.md and the indexed domain contracts for the touched area. Use each recommendation as the working choice unless a recorded operator decision selects another option; record the implemented options. Load fitting available skills. This is one promoted implementation slice, not authority to implement the whole programme. Keep task/workspace mutations behind the application API and Git ownership with the platform. Orchestration transition rules remain in orchestration-decisions/ and hosts apply typed decisions through the existing boundary. Do not add em dashes. Update affected contracts and docs index rows where required; avoid unrelated restyling.\n\n## Scope\n\nShow both directions from immutable delivery receipts.\n\nPrimary area: Frontend task Docs/context area and workspace skill library, relevant backend read adapters and frontend documentation.\n\n## Deliver\n\nBuild the proposed card journey and library view from SL-6 APIs. Every invocation shows included skills, version/digest, reason/evidence, mandatory flag, complete text/resources, token count/quality and budget decisions. Allow following a skill version to its cards and projects, and a card to its exact receipt. Library overview includes owners, scope, releases, reach, delivery count, acceptance denominators, relevant findings, rework and evaluation status. Keep native observations and legacy summaries separate. Use the existing design tokens, shared components, flat admin grammar, source-of-truth lane presentation and current UI standards. Do not make a review score look like causal proof of benefit. Load applicable frontend/UX skills available at implementation time and the hard rules.\n\n## Acceptance\n\n- Relevant Playwright cases cover both card-to-skill and skill-to-card navigation, filters, permission scope, omitted-budget and unknown-data states.\n- Light and dark desktop/phone screenshots prove the touched surfaces; keyboard focus and panel scrolling work.\n- Visible totals match filtered children, including pagination semantics; no colored left accent bars or local status primitives.\n- No claim of native delivery is inferred from a catalogue listing or sentinel echo.\n\n## Verification and result\n\nUse relevant deterministic contract/unit tests and meaningful integration cases. For behavioral or visual frontend work run relevant Playwright coverage and retain screenshots in the task results folder. Runtime prompt changes need the matching live probe or a precise limitation. Keep TransitionDecisionBoundaryTests and MonolithDecisionBoundaryTests green if the decision boundary is touched. Report changed files, verification, documentation updates, selected Dossier options and remaining limits. Record this bounded slice in the Dossier implementation log.\n"
+      "promptMarkdown": "## Goal\n\nSkill selections, omissions, deliveries, extensions and failures are durable, idempotent events with a paged read route per skill.\n\n## Why\n\n- Source: Dossier `docs/portable-skill-library/index.html` (concept AGT-4032, accepted 27 November 2026; re-baselined by AGT-5233 on 21 December 2026).\n- SL-6 of AGT-4032 and SL-D7: prepared, delivered and failed are separate, and retries do not inflate counts.\n- Receipts are files written by `RunSkillSelection.WriteReceipt` (`contracts/TaskServer.Contracts/RunSkillSelection.cs`). `StudioVersionCapture` records only `included` and `extension` candidates (AGT-5052). The Skill library detail reads the newest 2,000 runs from the version set (AGT-5076).\n- Delivery failures arrive as `skill-context-overflow` at admission and as `outcomeDecision.rawFacts.skillDeliveryFailure` from remote completions (`runner/RemoteTaskRunner.Skills.cs`, `backend/Features/Runner/ProjectRunner.Skills.cs`).\n- `backend/Features/Tokens` has no skill attribution; skill tokens are already inside the run's input total.\n\n## Do\n\n1. Add a table `skill_delivery_events` to the decision-versions store (`StudioDecisionStore`): attempt id, task key, project id, mode, role id, skill id, version, digest, estimated tokens, event (`selected`, `omitted`, `delivered`, `extended`, `failed`), reason and time, unique on attempt, skill, digest and event.\n2. Write `selected` and `omitted` events at receipt writing, `delivered` at successful launch, `extended` when the r2 receipt is written, and `failed` for admission overflow and skill delivery failures, for local and remote runs.\n3. Import existing r1 and r2 receipt files once, marking the events `imported`.\n4. Add `GET /api/workspaces/{workspaceId}/skills/{namespace}/{name}/deliveries` with `projectId`, `version`, `mode`, `from`, `to` and page parameters, `workspace.read`, filtered to projects the caller may read. Return `delivered` as a count of distinct attempts.\n5. Do not add skill tokens to token ledger totals.\n6. Document the events and route in `docs/system/contracts/role-skills.md`.\n\nFollow the standard rules for waiting for builds and tests and the self-check before delivery. Record which Dossier recommendation you implemented.\n\n## Not in this card\n\n- Joins to card outcomes: entry skill-outcomes. Views: entries card-skill-receipts and library-outcome-figures.\n\n## Acceptance\n\n- [ ] Writing the same receipt twice and retrying a remote launch each leave one event.\n- [ ] `omitted` and `failed` events never count in `delivered`.\n- [ ] A caller without read access to a project receives no events of that project.\n- [ ] The one-time import turns fixture r1 and r2 receipts into events marked `imported`.\n"
     },
     {
-      "id": "SL-8",
-      "title": "SL-8: Frontend best-practice artefact",
+      "id": "skill-outcomes",
+      "title": "Skill usage reports, per version, how many cards reached acceptance, needed fix rounds or drew review findings, with denominators",
+      "summary": "The Skill library lists the cards that used a skill, but not what happened to them. This card joins the delivery events with each card's terminal state, fix rounds and review findings and returns per skill version the cards reached, the cards still open, the accepted share of terminal cards and the rework per card. Open cards are reported, not counted as failures, and unknown values stay unknown. The figures describe co-occurrence, not effect; the quality loop measures effect.",
       "dependsOn": [
+        "skill-delivery-ledger"
+      ],
+      "area": "ledger",
+      "slices": [
+        "SL-6"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "skill-outcomes",
+        "criteria": [
+          "Fixture tests compute each figure for a version with accepted, rejected and open cards; open cards are excluded from the acceptance denominator and reported.",
+          "The sum of per-project rows equals the total for every figure.",
+          "A missing review source yields null, not zero."
+        ]
+      },
+      "promptMarkdown": "## Goal\n\nA read route returns outcome figures per skill version with explicit denominators and open cards reported separately.\n\n## Why\n\n- Source: Dossier `docs/portable-skill-library/index.html` (concept AGT-4032, accepted 27 November 2026; re-baselined by AGT-5233 on 21 December 2026).\n- SL-6 of AGT-4032: unique-card reach, terminal acceptance denominator, pending counts, applicable findings and rework per card.\n- The Skill library usage rows (`SkillUsageCard` in `backend/Features/TeamMembers/SkillLibrary/SkillLibrary.cs`) carry project, card, state, last use, runs and versions only.\n- AGT-4978 already computes before and after figures per change (`backend/Features/TeamMembers/ChangeEffects`), including acceptance and rounds per card; reuse its definitions where they apply.\n\n## Do\n\n1. Join `delivered` and `extended` events from entry skill-delivery-ledger with the card's terminal state, number of review fix rounds and review findings. Locate these through the existing task detail and review read services; reuse the AGT-4978 definitions of acceptance and rounds per card.\n2. Per skill version return: cards reached, cards open, terminal cards, accepted terminal cards, mean fix rounds per terminal card, cards with at least one finding, and the time window.\n3. Add `GET /api/workspaces/{workspaceId}/skills/{namespace}/{name}/outcomes` with `projectId`, `from` and `to`, `workspace.read`, filtered to readable projects, with per-project rows and a total.\n4. Return null where a source is missing, and label the response as observed co-occurrence.\n\nFollow the standard rules for waiting for builds and tests and the self-check before delivery. Record which Dossier recommendation you implemented.\n\n## Not in this card\n\n- The view: entry library-outcome-figures. Causal comparison: entry coding-skill-comparison.\n\n## Acceptance\n\n- [ ] Fixture tests compute each figure for a version with accepted, rejected and open cards; open cards are excluded from the acceptance denominator and reported.\n- [ ] The sum of per-project rows equals the total for every figure.\n- [ ] A missing review source yields null, not zero.\n"
+    },
+    {
+      "id": "card-skill-receipts",
+      "title": "Card detail shows which skills each attempt received, with version, digest, tokens and reason",
+      "summary": "Receipts exist only as JSON files in a card's results, and the Skill library's card rows are plain text, so neither direction is navigable. This card adds a read route for a card's receipts and a panel in card detail that lists, per attempt and revision, each included, extended and omitted skill with its reason. Skill rows link to the Skill library detail, and that detail's card rows link back to the card. No figures are added here.",
+      "dependsOn": [],
+      "area": "ledger",
+      "slices": [
         "SL-7"
       ],
       "acceptanceScope": {
         "deliveryMode": "bounded-slice",
-        "slice": "SL-8",
+        "slice": "card-skill-receipts",
         "criteria": [
-          "Backend prose mentioning UI, card or token does not route to this skill; actual Angular component work does.",
-          "Closure contains all requirements and remains within the release budget without summary truncation.",
-          "Behavioral evidence covers row identity/focus, stale async response and changed user journey, with no content loss.",
-          "The package has an independent release identity and retrievable source provenance."
+          "A Playwright test opens a card with r1 and r2 receipts, sees both revisions with the extension marked and an omitted skill with its reason, and follows a skill to the library and back to the card.",
+          "A card without receipts shows \"No skills delivered\".",
+          "Light and dark captures at desktop and phone width of the panel are in the task results."
         ]
       },
-      "promptMarkdown": "# SL-8: Frontend best-practice artefact\n\nSource: docs/portable-skill-library/index.html (AGT-4032). Read the Dossier, its evidence register, AGENTS.md and the indexed domain contracts for the touched area. Use each recommendation as the working choice unless a recorded operator decision selects another option; record the implemented options. Load fitting available skills. This is one promoted implementation slice, not authority to implement the whole programme. Keep task/workspace mutations behind the application API and Git ownership with the platform. Orchestration transition rules remain in orchestration-decisions/ and hosts apply typed decisions through the existing boundary. Do not add em dashes. Update affected contracts and docs index rows where required; avoid unrelated restyling.\n\n## Scope\n\nAuthor and evaluate the first engineering skill.\n\nPrimary area: .agents/skills/frontend-best-practice/, package release evidence and source guide mappings.\n\n## Deliver\n\nCreate a separately versioned frontend-best-practice package under SL-1 with typed Angular/path/task triggers and explicit exclusions. Include the content and behavioral evidence specified in the Initial skills section: component/state boundaries, identity, async states, shared tokens/components, accessibility and meaningful verification. Cite current repository source revisions and depend on project UI policy without duplicating an independently maintained rulebook. Target about 1,600 tokens in the complete instruction closure; report real provider counts or the labelled fallback. Write positive/negative routing fixtures and representative behavior comparisons. Publish a candidate with owner, licence, hashes and review evidence; broad default activation waits for SL-11 evaluation.\n\n## Acceptance\n\n- Backend prose mentioning UI, card or token does not route to this skill; actual Angular component work does.\n- Closure contains all requirements and remains within the release budget without summary truncation.\n- Behavioral evidence covers row identity/focus, stale async response and changed user journey, with no content loss.\n- The package has an independent release identity and retrievable source provenance.\n\n## Verification and result\n\nUse relevant deterministic contract/unit tests and meaningful integration cases. For behavioral or visual frontend work run relevant Playwright coverage and retain screenshots in the task results folder. Runtime prompt changes need the matching live probe or a precise limitation. Keep TransitionDecisionBoundaryTests and MonolithDecisionBoundaryTests green if the decision boundary is touched. Report changed files, verification, documentation updates, selected Dossier options and remaining limits. Record this bounded slice in the Dossier implementation log.\n"
+      "promptMarkdown": "## Goal\n\nA reader can go from a card to the exact skills each attempt received and from a skill to the cards that used it.\n\n## Why\n\n- Source: Dossier `docs/portable-skill-library/index.html` (concept AGT-4032, accepted 27 November 2026; re-baselined by AGT-5233 on 21 December 2026).\n- SL-7 of AGT-4032 requires both directions from immutable receipts.\n- Receipts \"appear in the card's results\" (`docs/system/contracts/role-skills.md`); `frontend/src/app/features/task-detail` has no skill view (review of 21 December 2026).\n- The Skill library detail (`frontend/src/app/features/team-member-team/skill-library/skill-library.html`) shows \"Used by cards\" rows without links.\n\n## Do\n\n1. Add a read route for a card's receipts next to the existing task detail read routes. It returns the parsed `results/skill-selection-*-r*.json` files ordered by attempt and revision.\n2. Add a panel under `frontend/src/app/features/task-detail/components/` built from the shared UI components and design tokens: per attempt, each skill with version, short digest, estimated tokens and reason; extension entries marked; omitted entries with their reason; \"No skills delivered\" when there is no receipt.\n3. Link each skill to the Skill library detail, and make the library's \"Used by cards\" rows link to the card.\n4. Load the studio-angular and studio-design skills; follow the Studio hard rules.\n\nFollow the standard rules for waiting for builds and tests and the self-check before delivery. Record which Dossier recommendation you implemented.\n\n## Not in this card\n\n- Outcome figures: entry library-outcome-figures.\n- Receipt contents: unchanged.\n\n## Acceptance\n\n- [ ] A Playwright test opens a card with r1 and r2 receipts, sees both revisions with the extension marked and an omitted skill with its reason, and follows a skill to the library and back to the card.\n- [ ] A card without receipts shows \"No skills delivered\".\n- [ ] Light and dark captures at desktop and phone width of the panel are in the task results.\n"
     },
     {
-      "id": "SL-9",
-      "title": "SL-9: Backend best-practice artefact",
+      "id": "library-outcome-figures",
+      "title": "The Skill library detail shows reach and outcome figures per skill version",
+      "summary": "The Skill library detail lists cards but no figures. This card shows, per skill version and project, the reach and outcome figures of the outcomes route, with denominators, open cards and unknown values visible. Totals equal the sum of the visible rows. The view states that the figures are observed co-occurrence and not proof of benefit.",
       "dependsOn": [
-        "SL-8"
+        "skill-outcomes"
+      ],
+      "area": "ledger",
+      "slices": [
+        "SL-7"
       ],
       "acceptanceScope": {
         "deliveryMode": "bounded-slice",
-        "slice": "SL-9",
+        "slice": "library-outcome-figures",
         "criteria": [
-          "Declared stack/path triggers and exclusions pass representative positive and negative cases.",
-          "Duplicate-request, authorization and cancellation scenarios are behaviorally assessed, and boundary guard tests remain green where touched.",
-          "Source mappings, complete closure count, licence, owner and immutable release evidence are present.",
-          "Skill instructions do not prescribe a second scheduler or direct workspace mutation."
+          "A Playwright test with fixture data checks that each total equals the sum of its visible project rows and that unknown values show \"Unknown\".",
+          "A project filter changes rows and totals consistently.",
+          "Light and dark captures at desktop and phone width are in the task results."
         ]
       },
-      "promptMarkdown": "# SL-9: Backend best-practice artefact\n\nSource: docs/portable-skill-library/index.html (AGT-4032). Read the Dossier, its evidence register, AGENTS.md and the indexed domain contracts for the touched area. Use each recommendation as the working choice unless a recorded operator decision selects another option; record the implemented options. Load fitting available skills. This is one promoted implementation slice, not authority to implement the whole programme. Keep task/workspace mutations behind the application API and Git ownership with the platform. Orchestration transition rules remain in orchestration-decisions/ and hosts apply typed decisions through the existing boundary. Do not add em dashes. Update affected contracts and docs index rows where required; avoid unrelated restyling.\n\n## Scope\n\nAuthor and evaluate the second engineering skill.\n\nPrimary area: .agents/skills/backend-best-practice/, package release evidence and .NET source guide mappings.\n\n## Deliver\n\nCreate the backend-best-practice candidate with .NET/C#/API applicability and exclusions. Include typed contracts/errors, feature ownership, cancellation, idempotency, concurrency, authorization, persistence boundaries, correlation and deterministic meaningful tests. Preserve orchestration decision-library authority, API-only task mutations and platform-owned Git. Include runtime-generated credential-shaped fixture guidance. Target about 1,400 closure tokens. Reuse current backend domain and style knowledge with pinned section revisions and avoid repeating generic coding advice. Provide routing fixtures and behavioral cases for duplicate requests, cancellation and partial failure. Publish candidate metadata and review evidence; leave general activation to SL-11.\n\n## Acceptance\n\n- Declared stack/path triggers and exclusions pass representative positive and negative cases.\n- Duplicate-request, authorization and cancellation scenarios are behaviorally assessed, and boundary guard tests remain green where touched.\n- Source mappings, complete closure count, licence, owner and immutable release evidence are present.\n- Skill instructions do not prescribe a second scheduler or direct workspace mutation.\n\n## Verification and result\n\nUse relevant deterministic contract/unit tests and meaningful integration cases. For behavioral or visual frontend work run relevant Playwright coverage and retain screenshots in the task results folder. Runtime prompt changes need the matching live probe or a precise limitation. Keep TransitionDecisionBoundaryTests and MonolithDecisionBoundaryTests green if the decision boundary is touched. Report changed files, verification, documentation updates, selected Dossier options and remaining limits. Record this bounded slice in the Dossier implementation log.\n"
+      "promptMarkdown": "## Goal\n\nThe Skill library detail shows the outcome figures of entry skill-outcomes per version and project.\n\n## Why\n\n- Source: Dossier `docs/portable-skill-library/index.html` (concept AGT-4032, accepted 27 November 2026; re-baselined by AGT-5233 on 21 December 2026).\n- SL-7 of AGT-4032: the library overview includes reach, delivery count, acceptance denominators, findings and rework.\n- The detail (`frontend/src/app/features/team-member-team/skill-library/`) shows trigger paths and \"Used by cards\" only (AGT-5076).\n\n## Do\n\n1. Read the outcomes route of entry skill-outcomes and the delivery count from entry skill-delivery-ledger.\n2. Show a table per version with project rows and a total row: cards reached, open, terminal, accepted, mean fix rounds, cards with findings. Show null as \"Unknown\".\n3. Add a one-line note that the figures are observed with the skill and do not measure its effect.\n4. Use the shared table and status components and design tokens; load the studio-angular and studio-design skills.\n\nFollow the standard rules for waiting for builds and tests and the self-check before delivery. Record which Dossier recommendation you implemented.\n\n## Not in this card\n\n- Comparisons and release states: entries coding-skill-comparison and skill-release-status.\n\n## Acceptance\n\n- [ ] A Playwright test with fixture data checks that each total equals the sum of its visible project rows and that unknown values show \"Unknown\".\n- [ ] A project filter changes rows and totals consistently.\n- [ ] Light and dark captures at desktop and phone width are in the task results.\n"
     },
     {
-      "id": "SL-10",
-      "title": "SL-10: UX and visual-standard artefact",
+      "id": "skill-release-status",
+      "title": "A skill version is a candidate, released or paused, and run selection delivers only released versions",
+      "summary": "A new skill text reaches every matching run as soon as the build ships it; there is no candidate stage and no pause. This card gives each skill version a release status per workspace, kept by Studio and changed through the API with a change record. Selection delivers the newest released version and, while a version is paused, the previous released one. Existing versions start as released.",
       "dependsOn": [
-        "SL-9"
+        "skill-pins"
       ],
-      "acceptanceScope": {
-        "deliveryMode": "bounded-slice",
-        "slice": "SL-10",
-        "criteria": [
-          "A content-heavy concept is not forced into implementation or decorative-layout instructions and retains every required acceptance item.",
-          "UI behavior, relevant states, keyboard use, content coverage and both themes are included in evaluation evidence.",
-          "Approved versus candidate visual standards are visibly distinct in package provenance and selection.",
-          "No unseen owner comparison data is presented as a replicated measurement."
-        ]
-      },
-      "promptMarkdown": "# SL-10: UX and visual-standard artefact\n\nSource: docs/portable-skill-library/index.html (AGT-4032). Read the Dossier, its evidence register, AGENTS.md and the indexed domain contracts for the touched area. Use each recommendation as the working choice unless a recorded operator decision selects another option; record the implemented options. Load fitting available skills. This is one promoted implementation slice, not authority to implement the whole programme. Keep task/workspace mutations behind the application API and Git ownership with the platform. Orchestration transition rules remain in orchestration-decisions/ and hosts apply typed decisions through the existing boundary. Do not add em dashes. Update affected contracts and docs index rows where required; avoid unrelated restyling.\n\n## Scope\n\nAuthor the content-first UX standard and pilot adoption seam.\n\nPrimary area: .agents/skills/ux-visual-standard/, project UI-policy dependency and visual comparison fixtures.\n\n## Deliver\n\nCreate the third candidate using the Initial skills section. Put user task and information completeness first; include hierarchy, density, action semantics, disclosure, accessibility, status and feedback, current hard rules and flat admin grammar. Target about 1,800 closure tokens. The parallel Access/one-look work owns new standard decisions: if its approved revision is available, bind it by revision and test it; otherwise release a current-baseline candidate with an explicit unadopted pilot reference, not a fabricated dependency or an indefinite wait. Preserve useful capture/critique guidance as a narrow procedure. Turn the owner\u0027s content-depth blind comparison into a reproducible protected fixture using available original artefacts or a clearly labelled new representative case. Do not universalize landing-page aesthetics.\n\n## Acceptance\n\n- A content-heavy concept is not forced into implementation or decorative-layout instructions and retains every required acceptance item.\n- UI behavior, relevant states, keyboard use, content coverage and both themes are included in evaluation evidence.\n- Approved versus candidate visual standards are visibly distinct in package provenance and selection.\n- No unseen owner comparison data is presented as a replicated measurement.\n\n## Verification and result\n\nUse relevant deterministic contract/unit tests and meaningful integration cases. For behavioral or visual frontend work run relevant Playwright coverage and retain screenshots in the task results folder. Runtime prompt changes need the matching live probe or a precise limitation. Keep TransitionDecisionBoundaryTests and MonolithDecisionBoundaryTests green if the decision boundary is touched. Report changed files, verification, documentation updates, selected Dossier options and remaining limits. Record this bounded slice in the Dossier implementation log.\n"
-    },
-    {
-      "id": "SL-11",
-      "title": "SL-11: Skill quality loop",
-      "dependsOn": [
-        "SL-10"
-      ],
-      "acceptanceScope": {
-        "deliveryMode": "bounded-slice",
-        "slice": "SL-11",
-        "criteria": [
-          "A deliberately harmful candidate that improves visual compliance but drops required content fails promotion.",
-          "No mandatory policy is withheld; arm leakage, missing outputs and evaluator disagreements remain visible.",
-          "Every reported outcome has a cohort, denominator, version, evaluator and uncertainty; usage alone cannot trigger release.",
-          "Feedback creates a reviewed draft/revision path and cannot edit a published package in place."
-        ]
-      },
-      "promptMarkdown": "# SL-11: Skill quality loop\n\nSource: docs/portable-skill-library/index.html (AGT-4032). Read the Dossier, its evidence register, AGENTS.md and the indexed domain contracts for the touched area. Use each recommendation as the working choice unless a recorded operator decision selects another option; record the implemented options. Load fitting available skills. This is one promoted implementation slice, not authority to implement the whole programme. Keep task/workspace mutations behind the application API and Git ownership with the platform. Orchestration transition rules remain in orchestration-decisions/ and hosts apply typed decisions through the existing boundary. Do not add em dashes. Update affected contracts and docs index rows where required; avoid unrelated restyling.\n\n## Scope\n\nBlinded comparison, review feedback and controlled activation.\n\nPrimary area: Skill evaluation tooling, review outcome attribution, library evaluation projection and feedback-task API integration.\n\n## Deliver\n\nImplement the Quality section as a reproducible workflow for optional skill presence or version comparisons. Preserve mandatory policy in all arms, freeze task/base/model/tool/reviewer conditions, isolate outputs and blind labels. Establish an initial stratified screen of at least 20 matched pairs while reporting uncertainty rather than a guaranteed statistical claim. Correctness, permission safety and content completeness precede aesthetics. Link independent review findings and owner feedback to package criterion/version, classify selection versus content versus delivery failures, and preview a normal revision card through the API. Record candidate/released/paused status and lock activation/rollback with domain maintainer attribution. Evaluate SL-8 through SL-10 candidates and activate only the supported scopes.\n\n## Acceptance\n\n- A deliberately harmful candidate that improves visual compliance but drops required content fails promotion.\n- No mandatory policy is withheld; arm leakage, missing outputs and evaluator disagreements remain visible.\n- Every reported outcome has a cohort, denominator, version, evaluator and uncertainty; usage alone cannot trigger release.\n- Feedback creates a reviewed draft/revision path and cannot edit a published package in place.\n\n## Verification and result\n\nUse relevant deterministic contract/unit tests and meaningful integration cases. For behavioral or visual frontend work run relevant Playwright coverage and retain screenshots in the task results folder. Runtime prompt changes need the matching live probe or a precise limitation. Keep TransitionDecisionBoundaryTests and MonolithDecisionBoundaryTests green if the decision boundary is touched. Report changed files, verification, documentation updates, selected Dossier options and remaining limits. Record this bounded slice in the Dossier implementation log.\n"
-    },
-    {
-      "id": "SL-12",
-      "title": "SL-12: Portable releases and plugins",
-      "dependsOn": [
+      "area": "quality",
+      "slices": [
         "SL-11"
       ],
       "acceptanceScope": {
         "deliveryMode": "bounded-slice",
-        "slice": "SL-12",
+        "slice": "skill-release-status",
         "criteria": [
-          "Round-trip export/import into an isolated installation preserves instruction and resource hashes offline.",
-          "Malformed, unsigned-unadopted, incompatible, oversized and path-traversing packages do not activate or execute.",
-          "Customer overrides survive product upgrade and produce distinct receipt lineage.",
-          "No credentials, private card content, usage history or enabled connector grants leak through default export."
+          "Tests show a new version as `candidate` with runs keeping the previous digest, a release switching new runs to the new digest, and a pause switching them back.",
+          "Each transition writes a change record that the version history route returns.",
+          "A paused skill without a previous release is recorded as `paused` in the receipt and the run is admitted."
         ]
       },
-      "promptMarkdown": "# SL-12: Portable releases and plugins\n\nSource: docs/portable-skill-library/index.html (AGT-4032). Read the Dossier, its evidence register, AGENTS.md and the indexed domain contracts for the touched area. Use each recommendation as the working choice unless a recorded operator decision selects another option; record the implemented options. Load fitting available skills. This is one promoted implementation slice, not authority to implement the whole programme. Keep task/workspace mutations behind the application API and Git ownership with the platform. Orchestration transition rules remain in orchestration-decisions/ and hosts apply typed decisions through the existing boundary. Do not add em dashes. Update affected contracts and docs index rows where required; avoid unrelated restyling.\n\n## Scope\n\nExport, import and customer-controlled package adoption.\n\nPrimary area: Product release packaging, workspace package API, import/export manifests and optional plugin container contract.\n\n## Deliver\n\nImplement deterministic archive export/import for exact packages and required dependencies, with licences, source provenance and review/evaluation receipts. Product releases ship baseline locks; private installation transfer uses the same format without a marketplace. A plugin manifest may group skills, assets and tool/connector requirements while keeping credentials and grants separate. Enforce hashes/signature or explicit local trust, schema and compatibility checks, containment, size bounds and a dry-run adoption preview. Customer forks retain upstream identity; upstream updates offer a three-way comparison and explicit lock adoption. Export private project knowledge only within explicit scope. Retain historical referenced packages and support rollback.\n\n## Acceptance\n\n- Round-trip export/import into an isolated installation preserves instruction and resource hashes offline.\n- Malformed, unsigned-unadopted, incompatible, oversized and path-traversing packages do not activate or execute.\n- Customer overrides survive product upgrade and produce distinct receipt lineage.\n- No credentials, private card content, usage history or enabled connector grants leak through default export.\n\n## Verification and result\n\nUse relevant deterministic contract/unit tests and meaningful integration cases. For behavioral or visual frontend work run relevant Playwright coverage and retain screenshots in the task results folder. Runtime prompt changes need the matching live probe or a precise limitation. Keep TransitionDecisionBoundaryTests and MonolithDecisionBoundaryTests green if the decision boundary is touched. Report changed files, verification, documentation updates, selected Dossier options and remaining limits. Record this bounded slice in the Dossier implementation log.\n"
+      "promptMarkdown": "## Goal\n\nRun selection delivers only released skill versions, and a pause returns new runs to the previous released version.\n\n## Why\n\n- Source: Dossier `docs/portable-skill-library/index.html` (concept AGT-4032, accepted 27 November 2026; re-baselined by AGT-5233 on 21 December 2026).\n- SL-11 and SL-D8 of AGT-4032: candidate, released and paused status with domain-owned rollout and rollback.\n- No release status exists for skills (review of 21 December 2026). AGT-4976 writes a change record for each new version, and AGT-4980 offers a revert proposal (`POST /api/decision-records/{id}/revert`).\n- Entry skill-pins delivers retained text by digest, which a rollback needs.\n\n## Do\n\n1. Store a status per workspace, skill id and version: `candidate`, `released` or `paused`, with the deciding role and reason.\n2. Mark every version known at deployment as `released`. A version that appears later starts as `candidate`.\n3. In run selection, deliver the newest `released` version by its retained text. While that version is `paused`, deliver the previous released version; if there is none, omit the skill with reason `paused` and do not fail admission.\n4. Add `PUT /api/workspaces/{workspaceId}/skills/{namespace}/{name}/versions/{version}/status`, limited to the skill's `ownerRoleId` and workspace administrators, and write an AGT-4976 change record for each transition.\n5. Show the status in the Skill library rows and detail. Document it in `docs/system/contracts/role-skills.md`.\n\nFollow the standard rules for waiting for builds and tests and the self-check before delivery. Record which Dossier recommendation you implemented.\n\n## Not in this card\n\n- The comparison that justifies a release: entry coding-skill-comparison.\n- Project pins: unchanged; a pin overrides the status for its project.\n\n## Acceptance\n\n- [ ] Tests show a new version as `candidate` with runs keeping the previous digest, a release switching new runs to the new digest, and a pause switching them back.\n- [ ] Each transition writes a change record that the version history route returns.\n- [ ] A paused skill without a previous release is recorded as `paused` in the receipt and the run is admitted.\n"
     },
     {
-      "id": "SL-13",
-      "title": "SL-13: Compatibility rollout and documentation",
+      "id": "coding-run-inputs",
+      "title": "Coding runs keep their launch inputs so a comparison run can replay them",
+      "summary": "The AGT-4979 comparison replays only team member and engine runs, because coding runs keep no stored input, so a change to studio/angular, studio/dotnet or studio/design always reports that no comparison is possible. This card stores, per coding attempt, references to the authored brief revision, mode, base commit, frozen skill selection, platform rules version and model. It marks such runs as replayable cases without yet replaying them.",
+      "dependsOn": [],
+      "area": "quality",
+      "slices": [
+        "SL-11"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "coding-run-inputs",
+        "criteria": [
+          "After a fixture coding run, the version API returns its input record with base commit and skill digests.",
+          "`ChangeComparisonCases` lists that run as a `coding` case, and runs without a record still report the existing reason.",
+          "The record of one run stays below 16 KB."
+        ]
+      },
+      "promptMarkdown": "## Goal\n\nEach coding attempt keeps a bounded record of its launch inputs that the comparison case sampler can list.\n\n## Why\n\n- Source: Dossier `docs/portable-skill-library/index.html` (concept AGT-4032, accepted 27 November 2026; re-baselined by AGT-5233 on 21 December 2026).\n- SL-11 of AGT-4032 needs matched comparisons of skill versions on real work.\n- `ChangeComparisonCases.Replayable` (`backend/Features/TeamMembers/ChangeComparisons/ChangeComparisonCases.cs`) accepts only team member and engine runs; for coding, review and brief check runs it answers that they keep no stored inputs. The three delivered Developer skills reach coding runs only.\n\n## Do\n\n1. At coding launch, store an input record with the run id: brief text revision or hash with its path in the card folder, mode, base commit, frozen skill selection id and digests, platform rules version, CLI, model and thinking level. Store references, not copies, where the source is already retained.\n2. Expose the record through the version API next to the run's version set.\n3. Let `ChangeComparisonCases` list coding runs with an input record as cases of a new kind `coding`, without making them replayable yet.\n\nFollow the standard rules for waiting for builds and tests and the self-check before delivery. Record which Dossier recommendation you implemented.\n\n## Not in this card\n\n- Replaying coding cases and judging them: entry coding-skill-comparison.\n\n## Acceptance\n\n- [ ] After a fixture coding run, the version API returns its input record with base commit and skill digests.\n- [ ] `ChangeComparisonCases` lists that run as a `coding` case, and runs without a record still report the existing reason.\n- [ ] The record of one run stays below 16 KB.\n"
+    },
+    {
+      "id": "coding-skill-comparison",
+      "title": "A skill change is compared on replayed coding cards with a blinded judge, and release requires no loss on correctness or content",
+      "summary": "AGT-4979 judges old and new versions blind but with at most 20 cases, a default of 5 and a summary of wins against losses, and not for coding runs. This card replays recorded coding cases with the old and the new skill text in isolated worktrees, judges correctness, permission safety and content completeness before style, and reports each criterion with denominators and an interval. Releasing a candidate requires a completed comparison without a net loss on correctness or completeness, or a recorded owner override.",
       "dependsOn": [
+        "coding-run-inputs",
+        "skill-release-status"
+      ],
+      "area": "quality",
+      "slices": [
+        "SL-11"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "coding-skill-comparison",
+        "criteria": [
+          "A fixture candidate that improves style but drops a required instruction loses on completeness and cannot be released without an override.",
+          "Failed and missing cases appear in the report and are not counted as ties.",
+          "Each report line shows the case count, the skill versions, the judge model and the interval.",
+          "Replay worktrees are removed after the comparison."
+        ]
+      },
+      "promptMarkdown": "## Goal\n\nA skill version can be released only after a blinded comparison on replayed coding cases shows no net loss on correctness or content completeness, or after a recorded override.\n\n## Why\n\n- Source: Dossier `docs/portable-skill-library/index.html` (concept AGT-4032, accepted 27 November 2026; re-baselined by AGT-5233 on 21 December 2026).\n- SL-11 and SL-D8 of AGT-4032: frozen conditions, isolated outputs, blind labels, at least 20 matched pairs, correctness and content completeness before aesthetics, uncertainty reported.\n- `ChangeComparisonService` (`backend/Features/TeamMembers/ChangeComparisons/ChangeComparisonService.cs`) has `DefaultLimit = 5`, `MaxLimit = 20`, a hash-based blind order and a wins-against-losses summary.\n\n## Do\n\n1. For a skill change, replay up to 20 recorded `coding` cases from entry coding-run-inputs, stratified by project and mode where available: each case runs twice at the recorded base commit, once with the old and once with the new skill text, all other inputs frozen, each in its own worktree that is discarded afterwards.\n2. Judge with the existing blind order. Score correctness and tests, permission safety and content completeness before style, each as better, worse or same.\n3. Report per criterion: wins, losses, ties, failed cases and a 95 percent Wilson interval of the win share. Show the cost estimate before starting, as AGT-4979 does.\n4. In entry skill-release-status, allow `released` only with a completed comparison whose correctness and completeness losses do not exceed wins, or with an owner override recorded in the change record.\n5. Document the procedure in `docs/system/contracts/change-comparisons.md`.\n\nFollow the standard rules for waiting for builds and tests and the self-check before delivery. Record which Dossier recommendation you implemented.\n\n## Not in this card\n\n- Comparisons for review and brief check runs.\n- Changing the judge model or prompt beyond the criteria order.\n\n## Acceptance\n\n- [ ] A fixture candidate that improves style but drops a required instruction loses on completeness and cannot be released without an override.\n- [ ] Failed and missing cases appear in the report and are not counted as ties.\n- [ ] Each report line shows the case count, the skill versions, the judge model and the interval.\n- [ ] Replay worktrees are removed after the comparison.\n"
+    },
+    {
+      "id": "skill-feedback-revision",
+      "title": "A review finding or owner note about a skill opens a revision card for the skill's owner role",
+      "summary": "Reviews and owner notes about a skill today stay in their cards, and nothing routes them to the role that maintains the skill. This card lets a review finding name the skill id and section it concerns, and lets the Skill library propose a revision card for the owner role through the task API with those findings attached. A published version is never edited in place; the revision produces a new version that goes through the release status.",
+      "dependsOn": [
+        "review-skill-context"
+      ],
+      "area": "quality",
+      "slices": [
+        "SL-11"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "skill-feedback-revision",
+        "criteria": [
+          "A fixture finding with `skillId` appears under that skill version in the library detail.",
+          "Propose revision creates a card through the task API whose brief names the skill, version, owner role and findings; no package file changes.",
+          "Findings without `skillId` behave as before."
+        ]
+      },
+      "promptMarkdown": "## Goal\n\nFindings that name a skill reach its owner role as a proposed revision card created through the API.\n\n## Why\n\n- Source: Dossier `docs/portable-skill-library/index.html` (concept AGT-4032, accepted 27 November 2026; re-baselined by AGT-5233 on 21 December 2026).\n- SL-11 of AGT-4032: link review findings and owner feedback to package criterion and version, and preview a normal revision card through the API.\n- Entry review-skill-context gives review aspects the delivered skill texts. `ownerRoleId` exists in every sidecar (AGT-5049).\n\n## Do\n\n1. Allow review aspect findings to carry optional `skillId` and `skillSection` (the heading in `SKILL.md`), and instruct the aspects that received skills to fill them when a finding concerns a skill.\n2. List such findings per skill version in the Skill library detail.\n3. Add \"Propose revision\" to the detail: it previews and, after confirmation, creates a card through the task API with the skill id, version, owner role and the findings in the brief.\n\nFollow the standard rules for waiting for builds and tests and the self-check before delivery. Record which Dossier recommendation you implemented.\n\n## Not in this card\n\n- Automatic edits to skill text, and release decisions (entry skill-release-status).\n\n## Acceptance\n\n- [ ] A fixture finding with `skillId` appears under that skill version in the library detail.\n- [ ] Propose revision creates a card through the task API whose brief names the skill, version, owner role and findings; no package file changes.\n- [ ] Findings without `skillId` behave as before.\n"
+    },
+    {
+      "id": "skill-export",
+      "title": "A skill package and the skills it requires export as a deterministic archive with hashes and provenance",
+      "summary": "No route exports a skill, so a package can leave an installation only as a repository copy. This card exports one package version with its required skills as a deterministic archive with a manifest of file hashes, source and change records. The archive never contains usage, receipts, cards or credentials. Import follows in its own card.",
+      "dependsOn": [
+        "sidecar-relations"
+      ],
+      "area": "releases",
+      "slices": [
         "SL-12"
       ],
       "acceptanceScope": {
         "deliveryMode": "bounded-slice",
-        "slice": "SL-13",
+        "slice": "skill-export",
         "criteria": [
-          "Every supported matrix cell has a full transport receipt and correct pinned skills, or a named unsupported state without an unenriched success claim.",
-          "Controlled pilot shows no missing mandatory guidance, unexplained omissions or billing double count.",
-          "Rollback restores a prior lock for new runs and leaves in-flight and historical receipts intact.",
-          "Documentation clearly states shipped capability, remaining limits, AGT-3465 disposition and how customers create and share skills."
+          "Two exports of the same version return identical bytes.",
+          "The manifest hashes match the files, and the closure contains every required skill.",
+          "A test asserts that no receipt, card text or credential-shaped value is in the archive."
         ]
       },
-      "promptMarkdown": "# SL-13: Compatibility rollout and documentation\n\nSource: docs/portable-skill-library/index.html (AGT-4032). Read the Dossier, its evidence register, AGENTS.md and the indexed domain contracts for the touched area. Use each recommendation as the working choice unless a recorded operator decision selects another option; record the implemented options. Load fitting available skills. This is one promoted implementation slice, not authority to implement the whole programme. Keep task/workspace mutations behind the application API and Git ownership with the platform. Orchestration transition rules remain in orchestration-decisions/ and hosts apply typed decisions through the existing boundary. Do not add em dashes. Update affected contracts and docs index rows where required; avoid unrelated restyling.\n\n## Scope\n\nEnable the managed skills path with measured legacy retirement.\n\nPrimary area: Pipeline feature rollout, live CLI compatibility probes, documentation index and legacy guide/native adapter migration.\n\n## Deliver\n\nRun the integration matrix for local and remote implementation, aspect review, fixes, concepts and role sessions across installed supported CLI versions. Record unavailable providers explicitly. Compare legacy selector and managed selector in shadow, reconcile required coverage and budget omissions, then enable managed delivery by reviewed project lock. Validate all three cost scenarios against real tokenizer counts and available usage telemetry, preserving unknown cache attribution. Publish an operator rollback procedure and domain documentation, update the earlier skills architecture and guide authoring contract, and retire only duplicate summary paths whose replacements are proven. Reconcile AGT-3465 acceptance mapping with the final implementation and the adopted Access/one-look standard. Keep direct CLI lookup working.\n\n## Acceptance\n\n- Every supported matrix cell has a full transport receipt and correct pinned skills, or a named unsupported state without an unenriched success claim.\n- Controlled pilot shows no missing mandatory guidance, unexplained omissions or billing double count.\n- Rollback restores a prior lock for new runs and leaves in-flight and historical receipts intact.\n- Documentation clearly states shipped capability, remaining limits, AGT-3465 disposition and how customers create and share skills.\n\n## Verification and result\n\nUse relevant deterministic contract/unit tests and meaningful integration cases. For behavioral or visual frontend work run relevant Playwright coverage and retain screenshots in the task results folder. Runtime prompt changes need the matching live probe or a precise limitation. Keep TransitionDecisionBoundaryTests and MonolithDecisionBoundaryTests green if the decision boundary is touched. Report changed files, verification, documentation updates, selected Dossier options and remaining limits. Record this bounded slice in the Dossier implementation log.\n"
-    }
-  ],
-  "key": "AGT-W3470",
-  "editedBy": "operator-cleanup-2026-12-07",
-  "statusReason": "SL-D1 to SL-D10 were decided by the Owner\u0027s acceptance on 2026-11-27 (AGT-4032) and every referenced card is terminal; the SL slices are not built, so new work needs new cards (2026-12-07, AGT-4762)",
-  "lifecycleHistory": [
+      "promptMarkdown": "## Goal\n\nAn export route returns the same archive bytes for the same package versions, with a manifest that names every file hash and source.\n\n## Why\n\n- Source: Dossier `docs/portable-skill-library/index.html` (concept AGT-4032, accepted 27 November 2026; re-baselined by AGT-5233 on 21 December 2026).\n- SL-12 and SL-D9 of AGT-4032: versioned self-contained exports with explicit adoption.\n- No export, import, archive or plugin code exists for skills (review of 21 December 2026).\n- Entry sidecar-relations defines `requires`, which determines the closure.\n\n## Do\n\n1. Add `GET /api/workspaces/{workspaceId}/skills/{namespace}/{name}/export?version=` with `workspace.read`.\n2. Build a zip with sorted entries and fixed timestamps: each package folder of the requires closure and `manifest.json` with format version, and per skill id, version, content digest, files with SHA-256, source (product build commit or workspace) and change record ids.\n3. Exclude usage, receipts, card content, pins and credentials.\n4. Document the format in `docs/system/contracts/role-skills.md`.\n\nFollow the standard rules for waiting for builds and tests and the self-check before delivery. Record which Dossier recommendation you implemented.\n\n## Not in this card\n\n- Import and trust: entry skill-import. Plugins that group skills with tool requirements stay out until a package needs a tool grant.\n\n## Acceptance\n\n- [ ] Two exports of the same version return identical bytes.\n- [ ] The manifest hashes match the files, and the closure contains every required skill.\n- [ ] A test asserts that no receipt, card text or credential-shaped value is in the archive.\n"
+    },
     {
-      "state": "documented",
-      "editedBy": "operator-cleanup-2026-12-07",
-      "editedAt": "2026-12-07T12:00:00Z",
-      "note": "all implementation cards terminal"
+      "id": "skill-import",
+      "title": "A workspace imports a skill archive after a dry-run preview, with hash, trust and size checks, and nothing in it runs",
+      "summary": "With export in place, another installation needs a safe way in. This card imports an archive into the workspace package store after a dry-run preview that lists packages, versions, conflicts and replacements, checks every hash and bound, and requires an explicit local trust decision. Imported versions start as candidates and execute nothing. A round trip into an isolated installation keeps every hash.",
+      "dependsOn": [
+        "skill-export",
+        "workspace-skill-scope",
+        "skill-release-status"
+      ],
+      "area": "releases",
+      "slices": [
+        "SL-12"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "skill-import",
+        "criteria": [
+          "A round trip of an exported archive into an isolated workspace, without network, keeps every instruction and file hash.",
+          "Malformed, oversized, path-traversing and hash-mismatched archives answer typed 400 errors and store nothing.",
+          "An import without `trust: \"local\"` stores nothing; an accepted import creates `candidate` versions and a change record."
+        ]
+      },
+      "promptMarkdown": "## Goal\n\nAn archive exported by entry skill-export imports into another workspace as candidate versions with identical hashes, after a preview and an explicit trust decision.\n\n## Why\n\n- Source: Dossier `docs/portable-skill-library/index.html` (concept AGT-4032, accepted 27 November 2026; re-baselined by AGT-5233 on 21 December 2026).\n- SL-12 and SL-D9 of AGT-4032: hashes or signature or explicit local trust, schema and compatibility checks, containment, size bounds and a dry-run preview.\n- Entry workspace-skill-scope provides the store and entry skill-release-status the candidate status.\n\n## Do\n\n1. Add `POST /api/workspaces/{workspaceId}/skills/import` with `dryRun` true by default. The preview lists packages, versions, digest results, conflicts with installed ids and `replaces` targets.\n2. Accept an import only with `trust: \"local\"`, recording the caller, time and archive SHA-256 in a change record.\n3. Bound the archive to 2 MB and 200 files; reject absolute paths, `..` segments, links and files the manifest does not list.\n4. Store imported versions through the workspace package store with status `candidate`. Never execute a file from the archive.\n5. Document the procedure in `docs/system/contracts/role-skills.md`.\n\nFollow the standard rules for waiting for builds and tests and the self-check before delivery. Record which Dossier recommendation you implemented.\n\n## Not in this card\n\n- Signatures and a marketplace. Plugin manifests.\n\n## Acceptance\n\n- [ ] A round trip of an exported archive into an isolated workspace, without network, keeps every instruction and file hash.\n- [ ] Malformed, oversized, path-traversing and hash-mismatched archives answer typed 400 errors and store nothing.\n- [ ] An import without `trust: \"local\"` stores nothing; an accepted import creates `candidate` versions and a change record.\n"
+    },
+    {
+      "id": "skill-extension-cli-matrix",
+      "title": "An opt-in probe proves the skill prompt and the delivery-check extension for each installed CLI",
+      "summary": "Skill text travels in the prompt, so transport is the same for every CLI, but the delivery-check extension resumes the provider session and that differs per CLI; AGT-5141 was blocked until AGT-5149 fixed the Codex session lookup. This card adds an opt-in probe that runs a fixture card per installed CLI, checks the skill text in the first turn and the extension in the same session, and names unsupported CLIs. The existing pickup probe covers only CLI proto-skills.",
+      "dependsOn": [],
+      "area": "rollout",
+      "slices": [
+        "SL-13"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "skill-extension-cli-matrix",
+        "criteria": [
+          "The probe report lists all four CLIs with a status each.",
+          "The probe ran on at least one installed CLI in this card's run, and its report is in the task results.",
+          "No permission flag or CLI configuration file changes."
+        ]
+      },
+      "promptMarkdown": "## Goal\n\nOne opt-in command reports for Claude, Codex, Copilot and Gemini whether the skill prompt and the extension turn work, or names why not.\n\n## Why\n\n- Source: Dossier `docs/portable-skill-library/index.html` (concept AGT-4032, accepted 27 November 2026; re-baselined by AGT-5233 on 21 December 2026).\n- SL-13 of AGT-4032: every supported matrix cell has a full receipt and the pinned skills, or a named unsupported state.\n- AGT-5149 (integrated) resumes the Codex session from the durable worker log after AGT-5141 failed with `skill-extension-session-missing`.\n- `frontend/e2e/cli/cli-skills-pickup.spec.ts` (opt-in `RUN_CLI_PICKUP=1`) checks CLI proto-skills, not role skills.\n\n## Do\n\n1. Add an opt-in probe next to the pickup probe, enabled by its own environment variable.\n2. Per installed CLI: run a fixture card with a fixture skill that contains a unique sentence, check the sentence in the first answer, change a path that triggers a second fixture skill, and check that the extension turn runs in the same session and writes the r2 receipt.\n3. Write a JSON report with `pass`, `unsupported` (with reason) or `not-installed` per CLI and mode.\n4. Do not change permission flags or user CLI configuration.\n\nFollow the standard rules for waiting for builds and tests and the self-check before delivery. Record which Dossier recommendation you implemented.\n\n## Not in this card\n\n- Making the probe part of default test runs.\n\n## Acceptance\n\n- [ ] The probe report lists all four CLIs with a status each.\n- [ ] The probe ran on at least one installed CLI in this card's run, and its report is in the task results.\n- [ ] No permission flag or CLI configuration file changes.\n"
+    },
+    {
+      "id": "skills-documentation",
+      "title": "Skill documentation states what ships, how a workspace adds and shares skills, and how AGT-3465 and the legacy skills were resolved",
+      "summary": "The skills architecture page still describes the unmounted SkillReadiness flow, the library README says the orchestrator \"can attach selected skills\", and the docs index calls this Dossier thirteen sequential cards. This card brings the documentation to the shipped state: selection, budget classes, pins, release status, import and export, the operator rollback steps, a migration table for the five older skills and the disposition of AGT-3465. It runs last.",
+      "dependsOn": [
+        "skill-import",
+        "skill-release-status"
+      ],
+      "area": "rollout",
+      "slices": [
+        "SL-13",
+        "SL-1"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "skills-documentation",
+        "criteria": [
+          "`docs/start/README.md` links the updated pages, and its Dossier row no longer says thirteen sequential cards.",
+          "The migration table lists all five older skills with a disposition each.",
+          "The AGT-3465 section quotes the card state read through the API with its date.",
+          "The rollback section names the API routes for pin, pause and release."
+        ]
+      },
+      "promptMarkdown": "## Goal\n\nA reader of the documentation index finds the shipped skill capability, its limits, the rollback steps, the legacy-skill migration table and the AGT-3465 disposition.\n\n## Why\n\n- Source: Dossier `docs/portable-skill-library/index.html` (concept AGT-4032, accepted 27 November 2026; re-baselined by AGT-5233 on 21 December 2026).\n- SL-13 and SL-1 of AGT-4032: documentation of shipped capability, remaining limits, AGT-3465 disposition, how customers create and share skills, and a migration table for the five legacy skills.\n- `docs/concepts/skills-architecture.md` describes the older SkillReadiness flow; `.agents/skills/README.md` \"How agents find this\" predates run selection; `docs/start/README.md` row \"Portable skill library\" still says \"thirteen complete sequential cards\" (review of 21 December 2026).\n- With role skills present, `IntakeRunner.BuildEnrichmentManifest` drops the angular-components, frontend-styling and dotnet-backend guide summaries and one design rule; other guide summaries are still delivered.\n\n## Do\n\n1. Update `docs/concepts/skills-architecture.md`: mark the SkillReadiness section historical and link `docs/system/contracts/role-skills.md` as the current contract.\n2. Rewrite \"How agents find this\" in `.agents/skills/README.md` to describe run selection, the delivery check and direct CLI lookup.\n3. Add an operator section: pin, pause and release steps for rolling a skill back, and what in-flight cards keep.\n4. Add a migration table for operator, task-api, regenerate-readme, runtime-log-analysis and visual-design with sidecar status, size and disposition.\n5. Read AGT-3465 through the task API and record its state with date and the disposition of each of its slices against `docs/portable-skill-library/review-map.md`.\n6. List the guide summaries that are still delivered and why. Update the docs index rows for this Dossier and the role-skills contract.\n\nFollow the standard rules for waiting for builds and tests and the self-check before delivery. Record which Dossier recommendation you implemented.\n\n## Not in this card\n\n- Retiring the remaining guide summaries: no skill covers them yet.\n- Product code changes.\n\n## Acceptance\n\n- [ ] `docs/start/README.md` links the updated pages, and its Dossier row no longer says thirteen sequential cards.\n- [ ] The migration table lists all five older skills with a disposition each.\n- [ ] The AGT-3465 section quotes the card state read through the API with its date.\n- [ ] The rollback section names the API routes for pin, pause and release.\n"
     }
-  ],
-  "taggingStatus": "tagged"
+  ]
 }

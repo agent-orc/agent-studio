@@ -14,6 +14,7 @@ public sealed record GateResourceEvidence(
     double? AverageExternalCpuPercent = null)
 {
     public long PeakProcessTreeRssBytes { get; init; }
+    public string? PeakMemoryMeasure { get; init; }
 }
 
 public sealed record GateBudgetExtensionEvidence(long OriginalLimitMs, long EffectiveLimitMs, string Reason, GateResourceEvidence Resources);

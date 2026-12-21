@@ -514,11 +514,10 @@ public sealed class RemoteRunnerDaemon
                 sample, occupied + interactiveChat.HeavyCount, _client.HostMaxParallelism,
                 loadGate.Threshold, envelope, quota, disk, isReview: false, now,
                 declaredReviewSlots: _options.HostReviewSlots);
-            if (_client.PostMergeCapacityReserved && decision.Admitted)
-                decision = decision with { AvailableSlots = 0, Reason = "Due post-merge window has reserved coding capacity." };
             if (sustainedLoad && decision.HoldCode is null)
                 decision = new(0, $"Sustained load gate closed at the {loadGate.Threshold:0.00} load/core threshold.",
                     decision.LoadPerCore, HoldCode: "host-load-gate");
+            decision = HostAdmissionPolicy.ReservePostMergeCapacity(decision, _client.PostMergeCapacityReserved);
 
             if (decision.HoldCode != claimHold?.Code)
                 nextCapabilityAdvertisement = DateTime.MinValue;
