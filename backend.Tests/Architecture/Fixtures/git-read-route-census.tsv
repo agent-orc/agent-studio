@@ -614,6 +614,7 @@
 /api/v1/runs/{runId}/result-handoff	free	-	-	-
 /api/v1/{**path}	free	-	-	-
 /api/versions/history/{kind}/{**id}	free	-	-	-
+/api/versions/runs/{**run}	free	-	-	-
 /api/versions/{kind}/{**rest}	free	-	-	-
 /api/watch-paths	free	-	-	-
 /api/watcher/cases	free	-	-	-

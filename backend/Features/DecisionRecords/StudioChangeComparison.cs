@@ -27,18 +27,19 @@ public static class StudioComparisonVerdicts
     public const string Same = "same";
 }
 
-/// <summary>The kinds of runs whose inputs the Studio stores, so a case can be replayed.</summary>
+/// <summary>The kinds of runs whose inputs the Studio stores.</summary>
 public static class StudioComparisonCaseKinds
 {
     /// <summary>A team member run: its assembled instructions and its stored grounds.</summary>
     public const string TeamMember = "team-member";
     /// <summary>An engine decision call: the prompt its job sent, checked against the receipt's grounds digest.</summary>
     public const string Engine = "engine";
+    public const string Coding = "coding";
 }
 
 /// <summary>One sampled run, before the comparison starts, with the estimate of its three calls.</summary>
 public sealed record StudioComparisonCandidate(string Run, string Kind, DateTime AtUtc, string? Cli, string Model,
-    string? ThinkingLevel, decimal EstimatedUsd, bool Priced);
+    string? ThinkingLevel, decimal EstimatedUsd, bool Priced, bool Replayable = true);
 
 /// <summary>
 /// What a comparison of one change would run (Do steps 1 and 2): the sampled cases with the model and
