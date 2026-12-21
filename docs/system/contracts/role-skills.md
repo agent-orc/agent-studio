@@ -140,3 +140,19 @@ the caller may read count. A card that no longer exists keeps its job id as
 `cardKey` with null `title` and `state`. Team member, engine and brief check
 runs have no card and do not appear. The detail reads the newest 2,000 runs
 that recorded the skill. An empty `usage` shows as "Not used yet".
+
+## Live CLI probe
+
+From the repository root, run
+`RUN_ROLE_SKILL_PROBE=1 bash frontend/e2e/cli/role-skill-cli-probe.sh`
+to exercise the role skill prompt and delivery extension with installed CLI
+providers. This is a billable, coding-mode fixture claim against an isolated
+local Git origin and fixture task server. `SKIP_BILLABLE=1` disables it.
+The report, `role-skill-cli-matrix.json`, is written to `JOB_RESULTS_DIR`
+(or the test working directory if unset). Its four coding-mode rows report
+`pass`, `unsupported` with a reason, or `not-installed`. A passing row requires
+both assistant replies, matching provider session IDs, and the matching r1 and
+r2 receipts. The command exits unsuccessfully if no row passes. The remote
+runner maps Gemini execution to agy and currently has
+no Copilot adapter. The probe leaves provider permissions and configuration
+as supplied by the host. The fixture is excluded from routine test runs.
