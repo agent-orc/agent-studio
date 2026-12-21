@@ -5,6 +5,8 @@ using System.Globalization;
 using AgentStudio.Goals;
 using System.Text.Json;
 using AgentStudio.Security;
+using AgentStudio.DecisionRecords;
+using AgentStudio.Operator;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
@@ -46,6 +48,55 @@ public sealed class GoalEndpointTests : IDisposable
         var goal = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("goal");
         var key = goal.GetProperty("key").GetString()!;
         Assert.Equal("proposed", goal.GetProperty("threshold").GetProperty("status").GetString());
+
+        var store = factory.Services.GetRequiredService<StudioDecisionStore>();
+        var first = store.Create("goal-first", "Project", "First decision", [],
+            new StudioDecisionPlaces { GoalKeys = [key] },
+            StudioDecisionWriter.Step("choice", DateTime.UnixEpoch, "yes", null, "operator"));
+        store.Create("unlinked", "Project", "Unlinked decision", [], new(),
+            StudioDecisionWriter.Step("choice", DateTime.UnixEpoch, "yes", null, "operator"));
+        store.Create("foreign", "Other", "Foreign decision", [], new StudioDecisionPlaces { GoalKeys = [key] },
+            StudioDecisionWriter.Step("choice", DateTime.UnixEpoch, "yes", null, "operator"));
+        using var rejected = await client.PostAsJsonAsync("/api/operator/log",
+            new OperatorLogRequest("Project", "decided", "Invalid goal", [], [], ["invalid"]));
+        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        using var recorded = await client.PostAsJsonAsync("/api/operator/log",
+            new OperatorLogRequest("Project", "decided", "Second decision", [], [], [key]));
+        Assert.Equal(HttpStatusCode.OK, recorded.StatusCode);
+        var second = (await recorded.Content.ReadFromJsonAsync<OperatorLogEntry>())!.DecisionId;
+        Assert.Equal([key], store.Read(second!)!.Places.GoalKeys);
+        var decisions = await client.GetFromJsonAsync<AgentStudio.Goals.GoalDecisionResponse[]>(
+            $"/api/projects/Project/goals/{key}/decisions");
+        Assert.Equal([second, first], decisions!.Select(row => row.Id));
+        Assert.Equal("recorded", decisions![0].Choice);
+        Assert.Equal("operator", decisions[0].DecidedByKind);
+
+        var mutations = factory.Services.GetRequiredService<TaskMutationService>();
+        var cardId = mutations.CreateJob(new CreateTaskRequest
+        {
+            Id = "goal-decision", Title = "Choose the goal action",
+            WatchPath = Path.Combine(_root, ".orchestrator", "jobs"),
+            Kind = TaskKinds.Decision,
+            Decision = new DecisionContent
+            {
+                Question = "Choose the goal action",
+                Options = [new DecisionOption { Id = "a", Label = "Proceed" },
+                    new DecisionOption { Id = "b", Label = "Wait" }],
+                Decider = DecisionDeciders.Operator,
+            },
+        })!;
+        Assert.NotNull(cardId);
+        var cards = factory.Services.GetRequiredService<DecisionCardService>();
+        var invalid = await cards.DecideAsync(cardId, Path.Combine(_root, ".orchestrator", "jobs"),
+            new DecideCardRequest { OptionId = "a", Rationale = "Proceed", GoalKeys = ["invalid"] }, "operator");
+        Assert.Equal(DecisionCardStatus.InvalidRequest, invalid.Status);
+        var outcome = await cards.DecideAsync(cardId, Path.Combine(_root, ".orchestrator", "jobs"),
+            new DecideCardRequest { OptionId = "a", Rationale = "Proceed", GoalKeys = [key] }, "human:owner", actorRole: "owner");
+        Assert.Equal(DecisionCardStatus.Success, outcome.Status);
+        var card = factory.Services.GetRequiredService<TaskScannerService>().FindJob(cardId, Path.Combine(_root, ".orchestrator", "jobs"))!;
+        var cardRecord = store.Read(card.Decision!.DecisionId!)!;
+        Assert.Equal([key], cardRecord.Places.GoalKeys);
+        Assert.Equal("owner", cardRecord.Deciders.Last().Kind);
 
         using var listed = await client.GetAsync("/api/projects/Project/goals");
         Assert.True(listed.IsSuccessStatusCode, await listed.Content.ReadAsStringAsync());
@@ -205,6 +256,9 @@ public sealed class GoalEndpointTests : IDisposable
             .OfType<RouteEndpoint>().Where(route => route.RoutePattern.RawText?.Contains("/goals", StringComparison.Ordinal) == true)
             .ToList();
 
+        Assert.Equal(IamPermissions.ProjectRead, Assert.Single(routes, route =>
+            route.RoutePattern.RawText == "/api/projects/{projectName}/goals/{key}/decisions")
+            .Metadata.GetMetadata<RequiredPermissionMetadata>()?.Permission);
         var ownerRoutes = routes.Where(route => route.Metadata.GetMetadata<StudioRoleRequirement>()?.MinimumRole == StudioRoles.Owner)
             .Select(route => route.RoutePattern.RawText).ToArray();
         Assert.Equal(5, ownerRoutes.Length);

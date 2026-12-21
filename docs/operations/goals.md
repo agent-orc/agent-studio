@@ -78,6 +78,25 @@ record. The answer includes the outcome, reason, actor and UTC time. The
 team member's next run reads them under the existing bounded decision grounds.
 Drafts and rejections do not participate in goal reports or Ready ordering.
 
+## Write decisions against goals
+
+Decision records carry `places.goalKeys`, an array of goal keys. Older
+records and writes without goal keys read as an empty array. Team member
+decision items copy their validated keys. Dossier entry and gate decisions
+copy the Dossier descriptor's `goals[]` when recorded.
+
+Owner and operator choices at `POST /api/tasks/{id}/decision` and journal
+decisions at `POST /api/operator/log` (kind `decided`) accept optional
+`goalKeys`. Each key must have the goal key format and exist in the decision's
+project. Invalid keys return 400 before a decision is written. Later
+decision steps can add goal keys to the record.
+
+`GET /api/projects/{p}/goals/{key}/decisions` requires `project.read` and
+returns an array of readable decisions naming that goal, newest effective
+decision time first. Each entry contains `id`, `question`, `status`, `choice`,
+`decidedByKind` and `atUtc`. Open decisions may have no choice or decider.
+An unknown project or goal returns 404.
+
 ## Storage
 
 - One JSON file per goal in the installation's
@@ -370,6 +389,7 @@ no `errorCode`. A request body that is not JSON gets 400 without
 |---|---|---|
 | GET | `/api/projects/{p}/goals` | All goals: Guardrails by rank, then Outcomes by key number, and files that do not parse (`invalid`). |
 | GET | `/api/projects/{p}/goals/{key}` | One goal with history, `documents` and `revision`. |
+| GET | `/api/projects/{p}/goals/{key}/decisions` | Readable decision records naming the goal, newest first. |
 | POST | `/api/projects/{p}/goals` | Create a goal. An Outcome starts `proposed`, a Guardrail `defined`. |
 | PUT | `/api/projects/{p}/goals/{key}` | Change fields: title, owner, contributors, human owner, team, team lead role, measure, target date, health, check, threshold, consequence, review date. |
 | POST | `/api/projects/{p}/goals/{key}/move` | Change the state with a reason. |

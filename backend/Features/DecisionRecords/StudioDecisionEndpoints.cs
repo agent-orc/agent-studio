@@ -239,7 +239,7 @@ internal static class StudioDecisionEndpoints
         return store.Read(id) is { } record && CanRead(context, record, projects) ? record.Id : null;
     }
 
-    private static bool CanRead(HttpContext context, StudioDecisionRecord record, ProjectRegistry projects)
+    internal static bool CanRead(HttpContext context, StudioDecisionRecord record, ProjectRegistry projects)
         => CanReadProject(context, record.Project, projects);
 
     internal static bool CanReadProject(HttpContext context, string? project, ProjectRegistry projects)
