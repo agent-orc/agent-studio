@@ -143,45 +143,68 @@ public sealed class PostMergeRunCommand
         }
 
         Directory.CreateDirectory(_options.Checkout);
-        using var claim = ClaimCheckout();
-        var readOnlyObservation = claim is null && observeOnly && _options.RepositoryUrl is not null;
-        if (claim is null && !readOnlyObservation)
-        { _output.WriteLine("post-merge checkout already claimed"); return 0; }
-        using var limit = new CancellationTokenSource(TimeSpan.FromHours(_options.Mode == "nightly" ? 12 : 3), _clock);
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct, limit.Token);
+        var claim = ClaimCheckout();
+        Task<int>? execution = null;
         try
         {
-            return await ExecuteClaimedAsync(deadline.Token, observeOnly, placementOnly, deferNightlyRecovery, recoveryOnly, readOnlyObservation);
-        }
-        catch (Exception exception) when (Progress?.InterruptionReason is not null || !ct.IsCancellationRequested &&
-            (limit.IsCancellationRequested || exception is TimeoutException))
-        {
-            var failure = Progress?.InterruptionReason ?? $"exceeded its time limit: {exception.Message}";
-            if (!observeOnly) Progress?.Interrupt(failure);
-            var reason = $"{Progress?.Describe() ?? "post-merge run"} {failure}";
-            _output.WriteLine(reason);
-            if (!observeOnly && claim is not null)
+            var readOnlyObservation = claim is null && observeOnly && _options.RepositoryUrl is not null;
+            if (claim is null && !readOnlyObservation)
+            { _output.WriteLine("post-merge checkout already claimed"); return 0; }
+            var runLimit = PostMergeDeadline.RunLimit(_options.Mode);
+            using var limit = new CancellationTokenSource(runLimit, _clock);
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct, limit.Token);
+            // AGT-5237: the run limit is authoritative. A step that ignores cancellation gets a short
+            // grace to stop, then the run ends without it and settles as interrupted.
+            using var stopped = new CancellationTokenSource(runLimit + PostMergeDeadline.RunStopGrace, _clock);
+            execution = Task.Run(() => ExecuteClaimedAsync(deadline.Token, observeOnly, placementOnly,
+                deferNightlyRecovery, recoveryOnly, readOnlyObservation));
+            try
             {
-                using var settlement = new CancellationTokenSource(TimeSpan.FromMinutes(2), _clock);
-                try
-                {
-                    if (_journal is not null)
-                    {
-                        if (_journal.Terminal is null) PrepareInterruption(reason);
-                        if (OperatingSystem.IsLinux()) await ReapInterruptedAsync(settlement.Token);
-                        if (_journal.Fence == 0) { await Post(_journal.Started, settlement.Token); SaveJournal(); }
-                        await DeliverTerminalAsync(settlement.Token);
-                    }
-                    else if ((_lastObservation?.TipSha ?? ObservedTip) is { } tip)
-                    {
-                        await ObserveWindow(tip, _lastObservation?.OpenedAtUtc ?? _clock.GetUtcNow(),
-                            _clock.GetUtcNow(), _lastObservation?.WindowMinutes ?? (int)_options.Window.TotalMinutes, reason, settlement.Token);
-                    }
-                }
-                catch (Exception deliveryError) when (deliveryError is IOException or HttpRequestException or OperationCanceledException or TimeoutException or WorktreeProcessException)
-                { _output.WriteLine($"post-merge interruption delivery failed: {deliveryError.Message}"); }
+                return await execution.WaitAsync(stopped.Token);
             }
-            return 1;
+            catch (Exception exception) when (Progress?.InterruptionReason is not null || !ct.IsCancellationRequested &&
+                (limit.IsCancellationRequested || exception is TimeoutException))
+            {
+                var failure = Progress?.InterruptionReason ?? (execution.IsCompleted
+                    ? $"exceeded its time limit: {exception.Message}"
+                    : $"exceeded its time limit of {runLimit.TotalHours:0} hours: a step did not stop after cancellation");
+                if (!observeOnly) Progress?.Interrupt(failure);
+                var reason = $"{Progress?.Describe() ?? "post-merge run"} {failure}";
+                _output.WriteLine(reason);
+                if (!observeOnly && claim is not null)
+                {
+                    using var settlement = new CancellationTokenSource(TimeSpan.FromMinutes(2), _clock);
+                    try
+                    {
+                        if (_journal is not null)
+                        {
+                            if (_journal.Terminal is null) PrepareInterruption(reason);
+                            if (OperatingSystem.IsLinux()) await ReapInterruptedAsync(settlement.Token);
+                            if (_journal.Fence == 0) { await Post(_journal.Started, settlement.Token); SaveJournal(); }
+                            await DeliverTerminalAsync(settlement.Token);
+                        }
+                        else if ((_lastObservation?.TipSha ?? ObservedTip) is { } tip)
+                        {
+                            await ObserveWindow(tip, _lastObservation?.OpenedAtUtc ?? _clock.GetUtcNow(),
+                                _clock.GetUtcNow(), _lastObservation?.WindowMinutes ?? (int)_options.Window.TotalMinutes, reason, settlement.Token);
+                        }
+                    }
+                    catch (Exception deliveryError) when (deliveryError is IOException or HttpRequestException or OperationCanceledException or TimeoutException or WorktreeProcessException)
+                    { _output.WriteLine($"post-merge interruption delivery failed: {deliveryError.Message}"); }
+                }
+                return 1;
+            }
+        }
+        finally
+        {
+            if (execution is { IsCompleted: false } abandoned)
+            {
+                // The abandoned step may still use the checkout. The next run claims it once the step returns.
+                _output.WriteLine("post-merge checkout stays claimed until the step that ignored cancellation returns");
+                _ = abandoned.ContinueWith(task => { _ = task.Exception; claim?.Dispose(); }, CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            }
+            else claim?.Dispose();
         }
     }
 
@@ -671,6 +694,7 @@ public sealed class PostMergeRunCommand
     internal Func<CancellationToken, Task>? AfterCheckpoint { get; init; }
     internal Func<CancellationToken, Task>? AfterTerminalPrepared { get; init; }
     internal Func<string, CancellationToken, Task<(int ExitCode, bool TimedOut, string Output)>>? CommandExecutor { get; init; }
+    internal TimeSpan OutputDrainLimit { get; init; } = PostMergeDeadline.OutputDrainAfterExit;
     private readonly object _journalGate = new();
     private PostMergeHostJournal? _journal;
     private int _commandOrdinal;
@@ -1585,14 +1609,23 @@ public sealed class PostMergeRunCommand
         var childEnvironment = envelope.Environment;
         try
         {
-            var result = PhysicalCgroup is not null && PhysicalGrant is { } grant
-                ? await PhysicalCgroup.RunPhysicalAsync(grant, "sh", ["-c", command], _options.Checkout,
-                    childEnvironment, timeout.Token, line => _output.WriteLine(line))
-                : await ProcessRunner.RunAsync(launch.FileName, launch.Arguments, _options.Checkout,
+            var run = PhysicalCgroup is not null && PhysicalGrant is { } grant
+                ? PhysicalCgroup.RunPhysicalAsync(grant, "sh", ["-c", command], _options.Checkout,
+                    childEnvironment, timeout.Token, line => _output.WriteLine(line), OutputDrainLimit)
+                : ProcessRunner.RunAsync(launch.FileName, launch.Arguments, _options.Checkout,
                     environment: childEnvironment, clearEnvironment: true,
                     onStdOut: line => _output.WriteLine(line),
                     onStdErr: line => _output.WriteLine(line),
-                    isolateProcessGroup: OperatingSystem.IsLinux(), ct: timeout.Token);
+                    isolateProcessGroup: OperatingSystem.IsLinux(), ct: timeout.Token,
+                    outputDrainAfterExit: OutputDrainLimit);
+            // AGT-5237: the command limit ends the step even when the wait for the process ignores
+            // cancellation. Disposing the envelope then kills what is left in its cgroup.
+            _ = run.ContinueWith(task => _ = task.Exception, CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            var result = await run.WaitAsync(timeout.Token);
+            if (result.OutputDrainExpired)
+                _output.WriteLine($"post-merge test command {ordinal + 1}: main process exited with {result.ExitCode}, "
+                    + $"a descendant held its output open for {OutputDrainLimit.TotalSeconds:0} s; output collection ended");
             _lastEnvelope = envelope.Fingerprint(environment, "command=1");
             var output = result.StdOut + "\n" + result.StdErr;
             var canaryFailure = TestEnvelope.CanaryFailed(PostMergeAttributor.FailedTests(output));

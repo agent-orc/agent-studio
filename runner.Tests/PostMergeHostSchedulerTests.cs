@@ -421,6 +421,98 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
         Assert.False(never.Task.IsCompleted);
     }
 
+    [Fact]
+    public async Task RunWhoseStepIgnoresCancellationEndsAtItsRunLimitAndReleasesTheCodingReservation()
+    {
+        // AGT-5237: a hung step kept a due window's reservation, and with it every coding claim, for twelve hours.
+        var target = (await CreateProjectsAsync())[0];
+        var armRunHang = 0;
+        var hangNextProbe = 0;
+        var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var unblock = new ManualResetEventSlim();
+        using var host = new FakeHost([target])
+        {
+            OnEscalationCheck = () => { if (Interlocked.Exchange(ref armRunHang, 0) == 1) Volatile.Write(ref hangNextProbe, 1); },
+        };
+        var clock = new FakeTimeProvider(Now.AddHours(5));
+        var occupied = 1;
+        var reserved = false;
+        var logs = new ConcurrentQueue<string>();
+        var scheduler = new PostMergeHostScheduler(() => Client(host), _root, () => 1, [], clock, () =>
+        {
+            if (Interlocked.Exchange(ref hangNextProbe, 0) == 1)
+            {
+                blocked.TrySetResult();
+                unblock.Wait(); // A step that ignores cancellation.
+            }
+            return new(0.1, occupied);
+        }, logs.Enqueue)
+        {
+            CodingCapacityReserved = value => reserved = value,
+            CommandExecutor = (_, _) => Task.FromResult((0, false, "")),
+        };
+        await scheduler.TickAsync(default);
+        Assert.True(reserved);
+
+        occupied = 0;
+        Volatile.Write(ref armRunHang, 1);
+        var tick = scheduler.TickAsync(default);
+        var claim = Path.Combine(_root, "post-merge", target.ProjectId, ".post-merge-claim");
+        try
+        {
+            await blocked.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            Assert.True(reserved);
+            clock.Advance(PostMergeDeadline.WindowRunLimit + PostMergeDeadline.RunStopGrace);
+            await tick.WaitAsync(TimeSpan.FromSeconds(30));
+
+            Assert.False(reserved);
+            Assert.Contains(logs, line => line.Contains("exceeded its time limit of 3 hours: a step did not stop after cancellation",
+                StringComparison.Ordinal));
+            Assert.Contains(logs, line => line.Contains("checkout stays claimed until the step that ignored cancellation returns",
+                StringComparison.Ordinal));
+            Assert.Throws<IOException>(() => File.Open(claim, FileMode.Open, FileAccess.ReadWrite, FileShare.None).Dispose());
+        }
+        finally
+        {
+            unblock.Set();
+            await tick.WaitAsync(TimeSpan.FromSeconds(30));
+        }
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            try { File.Open(claim, FileMode.Open, FileAccess.ReadWrite, FileShare.None).Dispose(); return true; }
+            catch (IOException) { return false; }
+        }, TimeSpan.FromSeconds(30)), "The checkout claim was not released after the abandoned step returned.");
+    }
+
+    [Fact]
+    public async Task CodingReservationUnconfirmedPastTheRunLimitIsReleasedWithALogLine()
+    {
+        var target = (await CreateProjectsAsync())[0];
+        using var host = new FakeHost([target]);
+        var clock = new FakeTimeProvider(Now.AddHours(5));
+        var reserved = false;
+        var logs = new ConcurrentQueue<string>();
+        var scheduler = new PostMergeHostScheduler(() => Client(host), _root, () => 1, [], clock,
+            () => new(0.1, 1), logs.Enqueue) { CodingCapacityReserved = value => reserved = value };
+        await scheduler.TickAsync(default);
+        Assert.True(reserved);
+
+        clock.Advance(PostMergeHostScheduler.ReservationLimit);
+        Assert.False(scheduler.ReleaseStaleReservation());
+        Assert.True(reserved);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.True(scheduler.ReleaseStaleReservation());
+        Assert.False(reserved);
+        Assert.Contains($"post-merge project={target.ProjectId}: coding reservation released, unconfirmed for 211 minutes, "
+            + "longer than the run limit plus margin of 210 minutes", logs);
+
+        // A window that still waits confirms a fresh reservation on its next poll.
+        await scheduler.TickAsync(default);
+        Assert.True(reserved);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.False(scheduler.ReleaseStaleReservation());
+    }
+
     private async Task<List<PostMergeProjectTarget>> CreateProjectsAsync()
     {
         Directory.CreateDirectory(_root);
@@ -500,6 +592,7 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
         public bool PrimaryPlacementOnly { get; init; }
         public ConcurrentQueue<(string ProjectId, string Kind)> Placements { get; } = new();
         public bool AllowManual { get; set; }
+        public Action? OnEscalationCheck { get; init; }
         public ConcurrentQueue<PostMergeRunRecord> Runs { get; } = new();
         public ConcurrentDictionary<string, PostMergeWindowObservation> Observations { get; } = new();
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
@@ -545,7 +638,11 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
                 var useGate = GateConnected || grant?.PlacementOnly == true && kind == "window" && project == WindowGateProject;
                 return Json(new PostMergePlacement(useGate ? "gate" : "run"));
             }
-            if (path.EndsWith("/escalation-check", StringComparison.Ordinal)) return new(HttpStatusCode.NoContent);
+            if (path.EndsWith("/escalation-check", StringComparison.Ordinal))
+            {
+                OnEscalationCheck?.Invoke();
+                return new(HttpStatusCode.NoContent);
+            }
             if (path.EndsWith("/window", StringComparison.Ordinal))
             {
                 Observations[project] = (await request.Content!.ReadFromJsonAsync<PostMergeWindowObservation>(ct))!;
