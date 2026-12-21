@@ -31,6 +31,76 @@ public sealed class TaskCoreEndpointTests : IDisposable
 
     public TaskCoreEndpointTests(ITestOutputHelper output) => _output = output;
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("{\"key\":\"AGT-G12\"}")]
+    [InlineData("{\"key\":\"AGT-G12\",\"milestone\":\"M2\"}")]
+    public async Task GoalLink_RoundTripsAcrossMetadataRewriteAndLaneMove(string? goalJson)
+    {
+        const string id = "AGT-goal";
+        Seed(id, TaskStates.Backlog);
+        var originalPath = Path.Combine(Jobs, TaskStates.Backlog, id, "task.json");
+        var metadata = JsonNode.Parse(File.ReadAllText(originalPath))!;
+        if (goalJson is not null)
+        {
+            metadata["goal"] = JsonNode.Parse(goalJson);
+            File.WriteAllText(originalPath, metadata.ToJsonString());
+        }
+        Directory.CreateDirectory(Path.Combine(Jobs, TaskStates.Preparation));
+        await using var factory = Factory();
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
+        var project = factory.Services.GetRequiredService<ProjectRegistry>().FindByStorageLocation(Jobs)!;
+        await WarmIndexAsync(factory, id);
+        var index = factory.Services.GetRequiredService<TaskIndexCache>();
+        var expected = goalJson is null ? null : JsonSerializer.Deserialize<TaskGoalLink>(goalJson);
+        var url = $"/api/tasks/{id}";
+        var scope = $"?project={project.Id}";
+
+        async Task AssertReads()
+        {
+            Assert.Equal(expected, index.GetCore(id, Jobs).Record!.Goal);
+            using var detail = await client.GetAsync(url + scope);
+            detail.EnsureSuccessStatusCode();
+            using var body = JsonDocument.Parse(await detail.Content.ReadAsStringAsync());
+            AssertGoal(body.RootElement.GetProperty("info"));
+
+            using var core = await client.GetAsync(url + "/core" + scope);
+            core.EnsureSuccessStatusCode();
+            using var coreBody = JsonDocument.Parse(await core.Content.ReadAsStringAsync());
+            AssertGoal(coreBody.RootElement);
+
+            using var list = await client.GetAsync("/api/tasks" + scope);
+            list.EnsureSuccessStatusCode();
+            using var listBody = JsonDocument.Parse(await list.Content.ReadAsStringAsync());
+            AssertGoal(Assert.Single(listBody.RootElement.EnumerateArray(),
+                card => card.GetProperty("id").GetString() == id));
+        }
+
+        void AssertGoal(JsonElement card)
+        {
+            if (goalJson is null)
+                Assert.False(card.TryGetProperty("goal", out _));
+            else
+                Assert.True(JsonNode.DeepEquals(JsonNode.Parse(goalJson),
+                    JsonNode.Parse(card.GetProperty("goal").GetRawText())));
+        }
+
+        await AssertReads();
+        using (var edit = await client.PutAsJsonAsync(url + "/title" + scope, new { title = "Edited" }))
+            edit.EnsureSuccessStatusCode();
+        using (var rewritten = JsonDocument.Parse(File.ReadAllText(originalPath)))
+            AssertGoal(rewritten.RootElement);
+
+        using (var move = await client.PostAsJsonAsync(url + "/move" + scope,
+            new { targetState = TaskStates.Preparation }))
+            move.EnsureSuccessStatusCode();
+        var movedPath = Path.Combine(Jobs, TaskStates.Preparation, id, "task.json");
+        using (var moved = JsonDocument.Parse(File.ReadAllText(movedPath)))
+            AssertGoal(moved.RootElement);
+        await AssertReads();
+    }
+
     [Fact]
     public async Task LegacyDetail_UsesPublishedCardWhileOtherCardsAreDirty_WithoutTokenFold()
     {

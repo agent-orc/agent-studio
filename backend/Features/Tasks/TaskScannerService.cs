@@ -976,6 +976,12 @@ public class TaskScannerService : ITaskScanner
                 Summary = raw.TryGetProperty("summary", out var summary) && summary.ValueKind == JsonValueKind.String
                     ? summary.GetString() : null,
                 AcceptanceScope = ReadAcceptanceScope(raw),
+                Goal = raw.TryGetProperty("goal", out var goal) && goal.ValueKind == JsonValueKind.Object
+                    && goal.TryGetProperty("key", out var goalKey) && goalKey.ValueKind == JsonValueKind.String
+                    ? new TaskGoalLink(goalKey.GetString()!,
+                        goal.TryGetProperty("milestone", out var milestone) && milestone.ValueKind == JsonValueKind.String
+                            ? milestone.GetString() : null)
+                    : null,
                 MagazineDeliverable = ResearchMagazineDeliverable.Read(raw),
                 State = resolvedState,
                 RemoteClaimFailure = raw.TryGetProperty("remoteClaimFailure", out var runnerFailure)
