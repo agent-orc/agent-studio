@@ -1,0 +1,488 @@
+{
+  "schemaVersion": 1,
+  "id": "goal-steering",
+  "title": "Goal steering: an Outcome becomes the undertaking its team pursues",
+  "summary": "Live on 21 December 2026 a project goal is a record nothing hangs on: 8 Guardrails, 0 Outcomes, 0 goal-linked cards and 0 goal entries in 15 team member reports. The Dossier applies the owner decisions E1 to E12 of 21 December 2026: an Outcome gets dated milestones with criteria, a direct goal key on cards and decisions, a state the Studio computes from facts (Q1 to Q5, only Paused set by the owner), a problems list, a journal, a human owner with a responsible team and a team-lead role, limits, a cost account (AGT-5014 T5 and T6), a daily team-lead loop that starts with one week in shadow, and its own page U1 to U7. Of the five open AGT-4768 review findings four are valid and assigned, one is obsolete. Five new open decisions, 23 implementation tasks of 1 to 3 hours in seven slices.",
+  "entrypoint": "index.html",
+  "status": "decision-pending",
+  "kind": "plan",
+  "state": "proposed",
+  "phase": "decision-ready",
+  "pattern": "concept",
+  "updatedAt": "2026-12-21T18:00:00Z",
+  "sourceTaskKeys": [
+    "AGT-5234"
+  ],
+  "relatedTaskKeys": [
+    "AGT-4768",
+    "AGT-4949",
+    "AGT-5014",
+    "AGT-5024",
+    "AGT-4983",
+    "AGT-5157"
+  ],
+  "openDecisions": [
+    {
+      "id": "D1",
+      "title": "Dossier goal field for AGT-5014 T4",
+      "question": "Should AGT-5014 T4 copy the existing workbench `goals[]` onto promoted cards instead of adding a new `goalKeys` field?",
+      "options": {
+        "A": "T4 reads the existing `goals[]` (AGT-4768, WorkbenchGoalService) and also fills the card's direct `goal.key` when the Dossier names exactly one Outcome",
+        "B": "T4 adds `goalKeys` as written, beside `goals[]`"
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "Every workbench.json can already carry `goals[]`, written by `PUT /api/projects/{p}/workbenches/{id}/goals` and read by the Goals page. A second list with the same meaning can diverge. Option A changes only T4's brief; GS-3 adds the card field it fills."
+    },
+    {
+      "id": "D2",
+      "title": "Meaning of the existing owner field on Outcomes",
+      "question": "What does the goal file's `owner` field mean once an Outcome has a human owner (E5)?",
+      "options": {
+        "A": "`owner` stays the answering team member instance and Studio sets it to the team-lead instance; the human owner goes into a new `humanOwner` field",
+        "B": "`owner` becomes the human owner; the team member moves to a new field and all goal files and reports migrate"
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "`owner` is a team member handle in the schema (`GoalContracts.Validate`), in goal reports (`TeamMemberGoals.Owns`), in Ready ordering grounds and in the 8 seeded Guardrails. Option A keeps all of them valid and adds one field; option B migrates every reader."
+    },
+    {
+      "id": "D3",
+      "title": "Where the goal journal is stored",
+      "question": "Where are journal entries stored?",
+      "options": {
+        "A": "Derive state, milestone and decision entries at read time; store only authored entries (team-lead reports, operator entries) in an installation SQLite file next to milestones.sqlite",
+        "B": "Store every entry in the goal file in the Studio data repository",
+        "C": "Store entries in the operator log (operator-log.jsonl) with a goal key"
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "Goal files are configuration with one data commit per change; a daily team-lead report would add 365 commits per goal per year. Milestones and decision records are already event data in the installation database (docs/system/contracts/milestones.md). The operator log is installation-wide and has no per-goal read."
+    },
+    {
+      "id": "D4",
+      "title": "Milestone forecast for rule Q4",
+      "question": "How does the Studio forecast whether the next milestone is reached by its date?",
+      "options": {
+        "A": "Open cards of the milestone times the median lead time (claim to acceptance) of the goal's last 10 accepted cards, project median while the goal has fewer than 5",
+        "B": "The team lead states an expected date in each report",
+        "C": "No forecast; only an overdue milestone counts"
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "Option A uses data that exists for every card (TaskCycleTime.FirstClaimedAt, acceptance lane change) and warns before the date. B depends on a model's estimate and has no source before GS-20. C warns only after the date has passed, which E3's at-risk state is meant to prevent."
+    },
+    {
+      "id": "D5",
+      "title": "State precedence when several rules hold",
+      "question": "Which state does the goal show when several of Q1 to Q5 hold at once?",
+      "options": {
+        "A": "Paused, then Waiting for owner, then At risk, then Stalled, then Running; all holding rules stay visible as reasons",
+        "B": "At risk before Waiting for owner"
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "The state tells the owner what to do next. A goal waiting for the owner cannot move until the owner acts, so that is shown first; the at-risk reason is still listed and appears in the problems area."
+    }
+  ],
+  "implementationTasks": [
+    {
+      "id": "GS-1",
+      "title": "Dossier goal chips load titles for newly added goal keys",
+      "summary": "Fixes an open AGT-4768 review finding: when a Dossier gains a goal key after its goal titles were loaded, the chip shows only the key. The component now reloads titles when a key is unknown. It is the first slice of the goal-steering chain because it needs no decision; the goal page (GS-17 to GS-19) reuses the same links.",
+      "dependsOn": [],
+      "promptMarkdown": "## Goal\n\n`DossierGoalLinksComponent` shows the title of every goal key it displays, including keys added after the first title load.\n\n## Why\n\nReview of AGT-4768 (accepted 21 December 2026, owner decision E12) found that `dossier-goal-links` does not refetch titles for new keys. Checked on develop at 5c36457fe9: the effect in `frontend/src/app/features/project-detail/components/dossier-goal-links/dossier-goal-links.ts` returns early when `loaded.projectName` equals the project, so a key added later keeps `title: null`. Dossier `docs/goal-steering/index.html` (AGT-5234), which applies the owner decisions E1 to E12 of 21 December 2026 on goal steering assigns the finding here.\n\n## Do\n\n1. In `dossier-goal-links.ts`, reload the project's goal list when the input holds a key that is missing from the loaded title map and no load for that key set has failed yet; keep one request per project and key set.\n2. Keep the existing behaviour on error: keys stay readable without titles.\n3. Add a spec case to `dossier-goal-links.spec.ts`: titles loaded for `AGT-G1`, input changes to `AGT-G1, AGT-G9`, the component requests the list again and shows the title of `AGT-G9`.\n4. Run the focused frontend spec and `npm run lint` for the touched files.\n5. Run builds and focused tests with `scripts/agent-check.sh` as the repository rule \"Waiting for builds and tests\" describes, and apply the self-check before delivery.\n\n## Not in this card\n\n- Goal page work: GS-17 to GS-19.\n- Backend changes.\n\n## Acceptance\n\n- The new spec case passes and fails on the old code.\n- A second input change with only known keys sends no request (spec).\n- Only files under `frontend/src/app/features/project-detail/components/dossier-goal-links/` change.\n",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "GS-1: Each Outcome has a goal page, mockup first",
+        "criteria": [
+          "New goal keys get their titles",
+          "No extra request for known keys"
+        ]
+      }
+    },
+    {
+      "id": "GS-2",
+      "title": "Dossier goal-link concurrency test drives the write path",
+      "summary": "Fixes an open AGT-4768 review finding: the test for concurrent Dossier writes checks the fingerprint helper alone, so a regression in `WorkbenchGoalService.Set` would pass. The new test changes the descriptor between snapshot and write and expects 409 `stale-revision`. Test-only change; it guards the goal links that later slices read.",
+      "dependsOn": [],
+      "promptMarkdown": "## Goal\n\nA test proves that `WorkbenchGoalService.Set` refuses with `stale-revision` when another descriptor writer lands between its snapshot and its write.\n\n## Why\n\nReview of AGT-4768 (owner decision E12, 21 December 2026) found that the Dossier concurrency test checks the fingerprint helper in isolation. Checked on develop at 5c36457fe9: `A_goal_link_write_is_refused_when_another_descriptor_writer_landed_since_its_snapshot` in `backend.Tests/GoalServiceTests.cs` calls only `WorkbenchGoalService.DescriptorUnchanged`. The write path in `backend/Features/Docs/WorkbenchGoalService.cs` passes that check as the `precondition` of `_mutations.Execute`. Dossier `docs/goal-steering/index.html` (AGT-5234), which applies the owner decisions E1 to E12 of 21 December 2026 on goal steering.\n\n## Do\n\n1. Add a test in `backend.Tests/GoalServiceTests.cs` that calls `WorkbenchGoalService.Set` with an injected `IAtomicJsonFileWriter` or mutation seam that rewrites `workbench.json` (for example adds a tag) after the snapshot and before the precondition runs.\n2. Assert `ErrorCode == \"stale-revision\"` and that the descriptor keeps the other writer's change and no `goals` field.\n3. Keep the existing helper test or fold it into the new one.\n4. If no seam exists, add the smallest internal constructor parameter needed; change no production behaviour.\n5. Run builds and focused tests with `scripts/agent-check.sh` as the repository rule \"Waiting for builds and tests\" describes, and apply the self-check before delivery.\n\n## Not in this card\n\n- Any change to goal-link semantics.\n- Frontend.\n\n## Acceptance\n\n- The new test fails when the precondition in `Set` is removed (check locally, do not deliver that change).\n- `scripts/agent-check.sh test GoalServiceTests --project backend` passes.\n",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "GS-2: Cards and decisions carry a goal key and milestone",
+        "criteria": [
+          "Concurrency test drives Set",
+          "No production behaviour change"
+        ]
+      }
+    },
+    {
+      "id": "GS-3",
+      "title": "Cards carry a direct goal key and an optional milestone",
+      "summary": "Adds a `goal` field with `key` and optional `milestone` to every card, set through the Task API and `studio-op`. Owner decision E4 of 21 December 2026 asks for a direct goal key on every card, so the Studio can find a goal's cards without going through a Dossier. The field is optional and validated against the project's goals; promotion from Dossiers stays with AGT-5014 T4. Goal state (GS-11) and the goal page read it.",
+      "dependsOn": [],
+      "promptMarkdown": "## Goal\n\n`task.json` may carry `goal: { key, milestone }`; the Task API sets, changes and clears it, and card reads return it.\n\n## Why\n\nLive on 21 December 2026: 0 cards linked to a goal; cards reach goals only through a Dossier's `goals[]` or a decision. Owner decision E4: \"Direct goal key and optional milestone on every card\" (refines AGT-5014 T4, which copies Dossier goal keys onto promoted cards). Dossier `docs/goal-steering/index.html` (AGT-5234), which applies the owner decisions E1 to E12 of 21 December 2026 on goal steering.\n\n## Do\n\n1. Add `TaskGoalLink(string Key, string? Milestone)` and an optional `Goal` property to `TaskInfo` (`backend/Shared/Models/TaskInfo.cs`), serialized as `goal`, and project it into `TaskCoreRecord` (`backend/Shared/Models/TaskCoreRecord.cs`).\n2. Accept `goal` on card create and add a route `PUT /api/tasks/{id}/goal` (body `{ key, milestone }`, empty key clears) beside the other card mutations in `TaskCrudEndpoints.cs`, routed through `TaskMutationService`; write a timeline event `GoalLinked` with old and new value.\n3. Validate: `key` matches `GoalContracts.IsKey`, exists in the card's project (`GoalService.List`), and is not in state `draft` or `rejected`; `milestone` matches `^M[0-9]{1,4}$`. Existence of the milestone is checked in GS-7.\n4. Add `studio-op task set <key> --goal <goal> [--milestone <id>]` and `--clear-goal` next to the existing task commands, and document them in `docs/operations/setup/studio-op.md`.\n5. Document the field in `docs/system/domains/tasks.md` and add focused backend tests.\n6. Run builds and focused tests with `scripts/agent-check.sh` as the repository rule \"Waiting for builds and tests\" describes, and apply the self-check before delivery.\n\n## Not in this card\n\n- Copying Dossier goal keys at promotion: AGT-5014 T4 (`docs/goal-to-application/`), see decision D1 of this Dossier.\n- UI: GS-4. Decisions: GS-5. Milestone existence: GS-7.\n- Any change under `backend/Features/Goals/` other than reading goals.\n\n## Acceptance\n\n- A card without `goal` reads and writes as before (test).\n- Setting, changing and clearing the goal writes `task.json` and one `GoalLinked` timeline event each (test).\n- An unknown, malformed, draft or other-project key is refused with 400 and a sentence naming the key (test).\n- `studio-op task set --goal` is documented in `docs/operations/setup/studio-op.md`.\n",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "GS-3: Cards and decisions carry a goal key and milestone",
+        "criteria": [
+          "Optional goal field on cards",
+          "Validated against project goals",
+          "Timeline event per change"
+        ]
+      }
+    },
+    {
+      "id": "GS-4",
+      "title": "Card detail and board show and edit the goal link",
+      "summary": "Shows a card's goal key and milestone on the card detail and as a compact key on the board card, and lets an operator set or clear it. Owner decision E4 makes the goal link visible on every card, so people can see which undertaking a card serves. Uses the route of GS-3; no new backend.",
+      "dependsOn": [
+        "GS-3"
+      ],
+      "promptMarkdown": "## Goal\n\nThe card detail shows the goal key with title and milestone and offers set and clear; board cards show the goal key.\n\n## Why\n\nGS-3 adds `goal` to cards. Owner decision E4 (21 December 2026). Dossier `docs/goal-steering/index.html` (AGT-5234), which applies the owner decisions E1 to E12 of 21 December 2026 on goal steering. Studio design rules apply (`docs/quality/design/studio-design-rules.md`); a goal key is a link, not a status pill (DR-5, DR-21).\n\n## Do\n\n1. In the card detail metadata area, show `goal.key`, the goal title from `GET /api/projects/{p}/goals` and the milestone id; the key opens the Goals page for that goal (`goalsRoute` in `frontend/src/app/features/team-member-team`).\n2. Add an edit control that lists the project's goals (Outcomes first) and, once milestones exist, the goal's milestones; it calls `PUT /api/tasks/{id}/goal`.\n3. On the board card, show the goal key in the existing meta line, only when set (DR-24).\n4. Add component specs and one focused Playwright spec with desktop and phone captures in light and dark, following the studio-design skill's visual review steps; store captures in `JOB_RESULTS_DIR`.\n5. Run builds and focused tests with `scripts/agent-check.sh` as the repository rule \"Waiting for builds and tests\" describes, and apply the self-check before delivery.\n\n## Not in this card\n\n- Backend changes.\n- Goal page: GS-17 to GS-19.\n\n## Acceptance\n\n- Card detail shows key, title and milestone, and set and clear call the route (spec).\n- A card without a goal shows no goal element on the board (spec).\n- Captures at 1440 and 390 px in light and dark are in the results; `npm run lint` passes.\n",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "GS-4: Cards and decisions carry a goal key and milestone",
+        "criteria": [
+          "Goal link visible and editable on cards",
+          "Captures in both themes"
+        ]
+      }
+    },
+    {
+      "id": "GS-5",
+      "title": "Decisions carry goal keys",
+      "summary": "Adds `goalKeys` to the places of a decision record, so owner, Dossier, team and operator decisions can name the goals they affect, and lists a goal's decisions. Team member items already carry `goalKeys` but the record drops them. Goal state rule Q2 and the goal journal read this list.",
+      "dependsOn": [],
+      "promptMarkdown": "## Goal\n\n`StudioDecisionPlaces` has `GoalKeys`; every decision source can fill it, and `GET /api/projects/{p}/goals/{key}/decisions` lists the records that name the goal.\n\n## Why\n\nOwner's model of 21 December 2026: \"Any decision (owner, Dossier, team, operator) may carry a goal key.\" Checked on develop at 5c36457fe9: `StudioDecisionRecord` (`backend/Features/DecisionRecords/StudioDecisionRecord.cs`) has no goal field; `TeamMemberItemDraftV1.GoalKeys` (`backend/Features/TeamMembers/TeamMemberItems.cs`) is validated in `TeamMemberGoals.PrepareDecisions` and then only written into the body text. Dossier `docs/goal-steering/index.html` (AGT-5234), which applies the owner decisions E1 to E12 of 21 December 2026 on goal steering.\n\n## Do\n\n1. Add `GoalKeys` (string list, default empty) to `StudioDecisionPlaces`; it is stored in the `places` JSON column of `decisions` (`StudioDecisionStore.cs`), so no schema migration is needed. Read old rows as empty.\n2. Fill it: team member decision items copy their validated `GoalKeys`; Dossier decisions copy the Dossier's `goals[]` (`WorkbenchGoalService.ReadDescriptorGoals`); owner and operator decision routes accept optional `goalKeys`, validated with `GoalContracts.IsKey` and the project's goal list.\n3. Add `GET /api/projects/{p}/goals/{key}/decisions` returning id, question, status, choice, decided-by kind and time, newest first, using `json_each(places, '$.goalKeys')`; permission `project.read`.\n4. Document the field and route in `docs/operations/goals.md` under \"Write decisions against goals\".\n5. Add focused tests for each source and for the list.\n6. Run builds and focused tests with `scripts/agent-check.sh` as the repository rule \"Waiting for builds and tests\" describes, and apply the self-check before delivery.\n\n## Not in this card\n\n- Showing decisions on the goal page: GS-18.\n- Changing how team members choose goal keys.\n\n## Acceptance\n\n- A team member decision request with `goalKeys` produces a record whose places hold the same keys (test).\n- A Dossier decision record carries the Dossier's goals (test).\n- The list route returns only records naming the goal, newest first (test).\n- Old records without the field read with an empty list (test).\n",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "GS-5: Cards and decisions carry a goal key and milestone",
+        "criteria": [
+          "Decision records carry goal keys",
+          "Goal decision list route"
+        ]
+      }
+    },
+    {
+      "id": "GS-6",
+      "title": "Outcome goals hold dated milestones with criteria",
+      "summary": "Adds forward-looking milestones to Outcome goal files: each has an id, title, date, a criteria checklist, a state and a list of date moves with reasons. Owner decision E2 of 21 December 2026 puts dated milestones with criteria on the goal. This card adds the schema and reads; writes follow in GS-7.",
+      "dependsOn": [],
+      "promptMarkdown": "## Goal\n\nAn Outcome goal file may hold `milestones[]`; `GoalContracts.Validate` checks them and `GoalView` returns them.\n\n## Why\n\nOwner decision E2: \"Forward-looking milestones with date and criteria on the goal; a reached one creates the chronicle milestone\" (AGT-5024). Today `backend/Features/Milestones/` records only retrospective milestones (MS-n). Model in Dossier `docs/goal-steering/index.html` (AGT-5234), which applies the owner decisions E1 to E12 of 21 December 2026 on goal steering, section Model: milestone `id` `M<n>`, `title` (1 to 200 characters, one line), `due` (yyyy-MM-dd), `criteria[]` of `{ id: C<n>, text (1 to 300), done, evidenceRef?, checkedBy?, checkedAt? }`, `state` `planned`, `reached` or `missed`, `moves[]` of `{ at, actor, fromDue, toDue, reason }`, `reachedAt?`, `reachedBy?`, `chronicleMilestoneId?`. \"Moved\" is shown when a planned milestone has at least one move; it is not stored as a state.\n\n## Do\n\n1. Add records `GoalMilestone`, `GoalMilestoneCriterion` and `GoalMilestoneMove` to `backend/Features/Goals/GoalContracts.cs` and `Milestones` to `GoalView`.\n2. Extend `GoalContracts.Validate`: `milestones` only on Outcomes, at most 20, unique ids, valid dates and lines, at most 20 criteria each, a `reached` milestone has all criteria done and `reachedAt`. Keep `SchemaVersion` 1; the field is optional, so existing files stay valid.\n3. Project milestones in `GoalService` reads, ordered by `due`, and add the derived `displayState` (`planned`, `moved`, `reached`, `missed`, `overdue` when planned and past due in UTC).\n4. Document the fields in `docs/operations/goals.md` (new section \"Milestones\").\n5. Add schema tests: valid file, each refusal, a Guardrail with milestones refused.\n6. Run builds and focused tests with `scripts/agent-check.sh` as the repository rule \"Waiting for builds and tests\" describes, and apply the self-check before delivery.\n\n## Not in this card\n\n- Write routes: GS-7. Chronicle proposal: GS-8. Forecast: GS-11.\n- Frontend.\n\n## Acceptance\n\n- An Outcome file with milestones reads back with them and the derived `displayState` (test).\n- Each schema rule refuses an invalid file through `GoalContracts.FileError` (test).\n- All eight seeded Guardrail files still validate (test).\n",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "GS-6: Goals have dated milestones with criteria",
+        "criteria": [
+          "Milestone schema on Outcomes",
+          "Derived display state"
+        ]
+      }
+    },
+    {
+      "id": "GS-7",
+      "title": "Milestone writes: add, edit criteria, check, move with reason, reach",
+      "summary": "Adds the routes that create and change milestones on an Outcome: add or edit, check a criterion with evidence, move the date with a reason, mark reached when every criterion is done, or record missed with a reason. The card goal link of GS-3 then refuses milestones the goal does not have. Every change is one data-repository commit with a history entry.",
+      "dependsOn": [
+        "GS-3",
+        "GS-6"
+      ],
+      "promptMarkdown": "## Goal\n\nOwner, operator and (after GS-15) the goal's team lead can maintain milestones through `/api/projects/{p}/goals/{key}/milestones` routes, and card goal links name only existing milestones.\n\n## Why\n\nOwner's model of 21 December 2026: milestone criteria checklist; planned, reached, moved (with reason), missed. Owner decision E2. GS-6 adds the schema. Goal writes use `GoalService.Mutate` with `expectedRevision` (`backend/Features/Goals/GoalService.cs`). Dossier `docs/goal-steering/index.html` (AGT-5234), which applies the owner decisions E1 to E12 of 21 December 2026 on goal steering.\n\n## Do\n\n1. Add routes in `GoalEndpoints.cs`: `POST .../milestones` (add), `PUT .../milestones/{id}` (title, due before any move, criteria text), `POST .../milestones/{id}/criteria/{cid}` (done true or false, `evidenceRef`), `POST .../milestones/{id}/move` (`toDue`, `reason` 1 to 500), `POST .../milestones/{id}/reach`, `POST .../milestones/{id}/miss` (`reason`). All take `expectedRevision`.\n2. Authorize: Owner role, or operator with `project.cards.write` and operation `goal.change`. Leave a hook for the team lead permission `goal.pursue` that GS-15 adds.\n3. Each write appends a goal `history` entry with `field: \"milestone\"` and the milestone id in `reason`.\n4. Reach refuses while a criterion is open (409 `criteria-open`); a reached or missed milestone refuses further moves (409 `invalid-transition`).\n5. In the card goal route of GS-3, refuse a `milestone` that the goal does not hold (400).\n6. Document routes and errors in `docs/operations/goals.md`, add `studio-op goal milestone ...` commands and tests.\n7. Run builds and focused tests with `scripts/agent-check.sh` as the repository rule \"Waiting for builds and tests\" describes, and apply the self-check before delivery.\n\n## Not in this card\n\n- Chronicle milestone on reach: GS-8.\n- Who may act without the owner: GS-21.\n\n## Acceptance\n\n- Add, check, move, reach and miss each persist one commit and one history entry (test).\n- Reach with an open criterion returns 409 `criteria-open` (test).\n- A card link to a missing milestone is refused (test).\n- A stale `expectedRevision` returns 409 `stale-revision` (test).\n",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "GS-7: Goals have dated milestones with criteria",
+        "criteria": [
+          "Milestone write routes",
+          "Card milestone existence check",
+          "History entry per change"
+        ]
+      }
+    },
+    {
+      "id": "GS-8",
+      "title": "A reached goal milestone proposes a chronicle milestone",
+      "summary": "When a goal milestone is marked reached, Studio proposes a retrospective milestone (MS-n) with source kind `goal`, so the Progress view tells the story without a second entry. Owner decision E2 links the forward-looking and the chronicle milestone. The chronicle confirmation flow stays as it is.",
+      "dependsOn": [
+        "GS-7"
+      ],
+      "promptMarkdown": "## Goal\n\n`POST .../milestones/{id}/reach` creates one `MilestoneService` proposal with `sourceKind: goal` and stores its MS id on the goal milestone.\n\n## Why\n\nOwner decision E2 (21 December 2026): \"a reached one creates the chronicle milestone\" (AGT-5024). `docs/system/contracts/milestones.md`: `sourceKind` `goal`, `sourceRef` up to 300 characters. GS-7 adds reach. Dossier `docs/goal-steering/index.html` (AGT-5234), which applies the owner decisions E1 to E12 of 21 December 2026 on goal steering.\n\n## Do\n\n1. After a successful reach commit, call the proposal path of `backend/Features/Milestones/MilestoneService.cs` with name = milestone title, `sourceKind` `goal`, `sourceRef` `<goalKey>/<milestoneId>`, the project's current integrated commit, `story` from the criteria and their evidence refs, `proposedBy` the acting user or team member.\n2. Write the returned id into `chronicleMilestoneId` in a second goal commit; a retry with the same `sourceRef` reuses an existing proposal instead of creating a second one.\n3. If the proposal fails, keep the reached state and record the failure as a goal history entry; do not roll back.\n4. Update `docs/system/contracts/milestones.md` (source `goal`, sourceRef form) and add tests.\n5. Run builds and focused tests with `scripts/agent-check.sh` as the repository rule \"Waiting for builds and tests\" describes, and apply the self-check before delivery.\n\n## Not in this card\n\n- Confirming chronicle milestones (existing flow).\n- Frontend.\n\n## Acceptance\n\n- Reach creates exactly one MS proposal with `sourceRef` `<goalKey>/<milestoneId>` (test).\n- A repeated reach call does not create a second proposal (test).\n- A failing proposal leaves the milestone reached with a history entry (test).\n",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "GS-8: Goals have dated milestones with criteria",
+        "criteria": [
+          "Reach proposes one chronicle milestone",
+          "Idempotent by sourceRef"
+        ]
+      }
+    },
+    {
+      "id": "GS-9",
+      "title": "Owner pauses and resumes an Outcome",
+      "summary": "Adds the lifecycle state `paused` for Outcomes: the owner pauses an active goal with a reason and an optional resume date, and resumes it. Owner decision E3 lets only the owner set Paused; every other state is computed. Holding the goal's Ready cards follows in GS-10.",
+      "dependsOn": [],
+      "promptMarkdown": "## Goal\n\n`OutcomeStates` include `paused` with moves `active -> paused`, `paused -> active` and `paused -> dropped`; only the Owner may enter or leave it, with a reason and optional `pausedUntil`.\n\n## Why\n\nOwner decision E3 (21 December 2026): \"The Studio computes the state from facts (Q1 to Q4); only Paused is set by the owner.\" Owner's lifecycle: draft, active, paused, achieved, dropped. Today `GoalContracts.OutcomeMoves` (`backend/Features/Goals/GoalContracts.cs`) has no paused state and the move route needs only the operator role. Dossier `docs/goal-steering/index.html` (AGT-5234), which applies the owner decisions E1 to E12 of 21 December 2026 on goal steering.\n\n## Do\n\n1. Add `paused` to `OutcomeStates` and the three moves to `OutcomeMoves`.\n2. In `GoalService.Move`, require the Owner (human session or Owner role) for moves into and out of `paused`; other callers get 403 `owner-required`. Accept optional `pausedUntil` (yyyy-MM-dd, future) and store it; clear it on resume.\n3. Keep the existing stored values (`proposed` is the owner's \"draft\"); document the mapping in `docs/operations/goals.md` under States.\n4. Add tests for the moves, the owner check and `pausedUntil`.\n5. Run builds and focused tests with `scripts/agent-check.sh` as the repository rule \"Waiting for builds and tests\" describes, and apply the self-check before delivery.\n\n## Not in this card\n\n- Holding Ready cards: GS-10. Resuming automatically at `pausedUntil`: not planned; the page shows the date (GS-17).\n- Frontend controls: GS-17.\n\n## Acceptance\n\n- An Owner can pause and resume an active Outcome with a reason (test).\n- An operator without Owner role gets 403 for both moves (test).\n- A Guardrail cannot be paused (test).\n",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "GS-9: Studio computes goal state and problems; owner can pause",
+        "criteria": [
+          "Paused state for Outcomes",
+          "Owner only"
+        ]
+      }
+    },
+    {
+      "id": "GS-10",
+      "title": "Ready cards of a paused goal are held from pickup",
+      "summary": "When an Outcome is paused, its Ready cards are not picked up; running cards finish. The hold is a typed fact decided in the orchestration decision library and explained on the card as pickup hold `goal-paused`. This is the effect of pausing in the owner's model of 21 December 2026.",
+      "dependsOn": [
+        "GS-3",
+        "GS-9"
+      ],
+      "promptMarkdown": "## Goal\n\nA Ready card whose `goal.key` names a paused Outcome is held with pickup hold mechanism `goal-paused` until the goal is active again.\n\n## Why\n\nOwner's model: \"Pausing holds the goal's Ready cards; running cards finish.\" Orchestration rules live only in `orchestration-decisions/` (AGENTS.md, `docs/system/contracts/orchestration-decisions.md`). Existing hold explanations: `PickupHoldStatus` (`backend/Shared/Models/PickupHold.cs`). Dossier `docs/goal-steering/index.html` (AGT-5234), which applies the owner decisions E1 to E12 of 21 December 2026 on goal steering.\n\n## Do\n\n1. Add a typed fact `GoalPaused(goalKey, pausedAt, pausedUntil?)` and a pure rule next to `orchestration-decisions/DispatchPickupPolicy.cs` that refuses admission with reason `goal-paused` for a card linked to a paused goal.\n2. In the host that gathers pickup facts, read the card's `goal.key` and the goal state through `GoalService`, cached per dispatch pass; submit the fact; do not decide in the host.\n3. Add `goal-paused` to the `PickupHoldStatus` mechanisms with a sentence naming the goal and the reason.\n4. Keep `TransitionDecisionBoundaryTests` and `MonolithDecisionBoundaryTests` green; add policy tests and one host test.\n5. Run builds and focused tests with `scripts/agent-check.sh` as the repository rule \"Waiting for builds and tests\" describes, and apply the self-check before delivery.\n\n## Not in this card\n\n- Stopping running cards (they finish).\n- Cards linked only through a Dossier (they follow once AGT-5014 T4 copies goal keys; see decision D1).\n\n## Acceptance\n\n- The policy refuses a card of a paused goal and admits it after resume (test).\n- A running card of a paused goal is not touched (test).\n- The card's pickup hold shows `goal-paused` with the goal key (test).\n- Boundary tests pass.\n",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "GS-10: Studio computes goal state and problems; owner can pause",
+        "criteria": [
+          "Paused goal holds Ready cards",
+          "Rule lives in orchestration-decisions"
+        ]
+      }
+    },
+    {
+      "id": "GS-11",
+      "title": "Studio computes goal state Q1 to Q5 and continues-when",
+      "summary": "Adds a pure goal-state policy and a status route that compute each active Outcome's state from facts: running, waiting for owner, stalled, at risk or paused, plus a \"continues when\" sentence from the first blocker. Owner decision E3 replaces the hand-set health with computed state. Thresholds start at 24 hours and 80 percent.",
+      "dependsOn": [
+        "GS-3",
+        "GS-5",
+        "GS-6",
+        "GS-9"
+      ],
+      "promptMarkdown": "## Goal\n\n`GET /api/projects/{p}/goals/{key}/status` returns `state` (Q1 to Q5), the rules that hold with their facts, the next milestone forecast and `continuesWhen`.\n\n## Why\n\nOwner decision E3 (21 December 2026). State rules, data sources and precedence are in Dossier `docs/goal-steering/index.html` (AGT-5234), which applies the owner decisions E1 to E12 of 21 December 2026 on goal steering, section State rules, and decision D5 (precedence) and D4 (forecast); apply the recorded options, or the recommended ones if none is recorded (D4 A: median lead time of the goal's last 10 accepted cards times open cards of the milestone; D5 A: Paused, Waiting for owner, At risk, Stalled, Running). Rules: Q1 running = a goal card claimed, integrated or accepted within 24 h and no milestone at risk; Q2 waiting for owner = an open owner decision, acceptance or approval holds a goal card or milestone; Q3 stalled = 24 h without Q1 progress and without a team-lead run; Q4 at risk = next milestone forecast after its due date, or goal spend above 80 percent of its budget; Q5 paused.\n\n## Do\n\n1. Add `GoalStatePolicy` (pure, no I/O) in `backend/Features/Goals/` with typed facts: goal lane events (`TimelineLog.ReadLaneHistory`, causes `claimed` and `accepted`; `TaskIntegrationRecord.RecordedAtUtc`), open decision records with the goal key or on a goal card (GS-5, `StudioDecisionStatuses.Open`), goal cards in `5-human-review`, milestones (GS-6), last team-lead run time (null until GS-20), goal spend share (AGT-5014 T5 route if present, else unknown and not counted), `now`.\n2. Thresholds `StallAfter = 24h` and `BudgetAskShare = 0.8` as named constants in one options record.\n3. `continuesWhen` names the first blocker by precedence, e.g. \"continues when the owner decides DEC-AGT-812\" or \"continues when MemoWikis Stage test is moved or reached\".\n4. Add the status route (permission `project.read`) and include `state` in the goal list items.\n5. Stop accepting `health` writes for Outcomes with 400 `validation` (\"health is computed\"); keep the stored value readable.\n6. Document the rules and route in `docs/operations/goals.md` and add policy tests for each rule, precedence and the unknown-budget case.\n7. Run builds and focused tests with `scripts/agent-check.sh` as the repository rule \"Waiting for builds and tests\" describes, and apply the self-check before delivery.\n\n## Not in this card\n\n- Problems list: GS-12. Display: GS-17.\n- Building the cost account or budget: AGT-5014 T5 and T6.\n\n## Acceptance\n\n- Each of Q1 to Q5 has a policy test with the facts that trigger it.\n- Precedence follows the recorded D5 option (test).\n- A goal without budget data never shows Q4 for budget (test).\n- The status route returns `continuesWhen` naming the first blocker (test).\n",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "GS-11: Studio computes goal state and problems; owner can pause",
+        "criteria": [
+          "Computed goal state",
+          "Continues-when sentence",
+          "Health writes refused for Outcomes"
+        ]
+      }
+    },
+    {
+      "id": "GS-12",
+      "title": "Goal problems list with since-when and who is on it",
+      "summary": "Adds the problems of a goal to its status: escalated and parked goal cards, red gates holding goal cards, quota stops, breached Guardrails, overdue milestones, each with the time it started and who is on it. The owner's model of 21 December 2026 lists these as the goal's problems; the goal page shows them in U4.",
+      "dependsOn": [
+        "GS-11"
+      ],
+      "promptMarkdown": "## Goal\n\nThe status route of GS-11 returns `problems[]` of `{ kind, ref, title, since, onIt }`, sorted by `since`.\n\n## Why\n\nOwner's model: \"Problems: escalated and parked cards, red gates, quota stops, breached Guardrails, overdue milestones; since when, who is on it.\" Sources (develop 5c36457fe9): lane `5e-escalated` and `3b-code-not-complete` (`contracts/TaskServer.Contracts/TaskStates.cs`), `TaskInfo.ParkedBlocker`, `TaskInfo.OperatorPark`, `TaskInfo.PickupHold` (`quota-wait`), `TaskInfo.Phase` `quota-waiting` with `PhaseEnteredAt`, `BatchGateStateSnapshotReader.Read` for red pre-checks, Guardrail state `breached` with `lastStateChange.at`, overdue milestones from GS-6. Workspace quota refusals are computed at read time and not stored as events. Dossier `docs/goal-steering/index.html` (AGT-5234), which applies the owner decisions E1 to E12 of 21 December 2026 on goal steering.\n\n## Do\n\n1. Add a `GoalProblems` collector in `backend/Features/Goals/` that maps each source to a problem: `escalated` (since `EnteredLaneAt`), `parked` (lane, blocker or operator park; since its time), `red-gate` (goal card in a red batch; since the phase start), `quota-stop` (since `PhaseEnteredAt` or the quota-wait marker), `guardrail-breached` (any project Guardrail; since the breach entry), `milestone-overdue` (since the due date).\n2. `onIt` is the running agent, the parked-by actor, the Guardrail owner, or the goal's team lead (after GS-15), else null.\n3. Return the list from the status route and count it in the goal list items.\n4. Add tests for each kind with fixed timestamps.\n5. Run builds and focused tests with `scripts/agent-check.sh` as the repository rule \"Waiting for builds and tests\" describes, and apply the self-check before delivery.\n\n## Not in this card\n\n- Storing quota refusals as events.\n- Display: GS-18.\n\n## Acceptance\n\n- Each of the six problem kinds appears with `since` from its source (test).\n- A goal without problems returns an empty list (test).\n",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "GS-12: Studio computes goal state and problems; owner can pause",
+        "criteria": [
+          "Six problem kinds with since and onIt"
+        ]
+      }
+    },
+    {
+      "id": "GS-13",
+      "title": "Goal journal: read model over state changes, milestones, decisions and entries",
+      "summary": "Adds a journal per goal that merges state changes, milestone changes and decisions naming the goal with authored entries (team-lead reports and operator entries), each with time and author. The owner's model of 21 December 2026 asks for one journal per goal. Authored entries live in the installation database as event data (decision D3).",
+      "dependsOn": [
+        "GS-5",
+        "GS-7",
+        "GS-9"
+      ],
+      "promptMarkdown": "## Goal\n\n`GET /api/projects/{p}/goals/{key}/journal?before=&limit=` returns entries `{ at, author, authorKind, kind, text, refs }`, newest first.\n\n## Why\n\nOwner's model: \"Journal: team-lead reports, state changes, decisions, milestones, operator entries, with time and author.\" Decision D3 of Dossier `docs/goal-steering/index.html` (AGT-5234), which applies the owner decisions E1 to E12 of 21 December 2026 on goal steering; apply the recorded option, or option A if none is recorded: derive state, milestone and decision entries at read time and store only authored entries in `<TaskRepository>/.metadata/goals/journal.sqlite`, next to `milestones.sqlite` and the decision records.\n\n## Do\n\n1. Add `GoalJournalStore` (SQLite, table `entries(id, project, goal_key, at, author, author_kind, kind, text, refs)`) in `backend/Features/Goals/`, registered like `MilestoneStore`.\n2. Add `GoalJournal` that merges: goal `history` entries (kinds `state`, `milestone`, `governance`), decision records naming the goal (GS-5, kind `decision`), chronicle milestones with `sourceRef` of the goal (kind `milestone`), and stored entries (kinds `team-lead-report`, `operator`).\n3. Add the read route with paging (default 50, max 200), permission `project.read`.\n4. Document in `docs/operations/goals.md` and add tests for merge order and paging.\n5. Run builds and focused tests with `scripts/agent-check.sh` as the repository rule \"Waiting for builds and tests\" describes, and apply the self-check before delivery.\n\n## Not in this card\n\n- Writing entries: GS-14.\n- Display: GS-19.\n\n## Acceptance\n\n- The journal lists a state change, a milestone move, a decision and a stored entry in time order (test).\n- Paging with `before` returns the next page without duplicates (test).\n",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "GS-13: Each goal keeps a journal",
+        "criteria": [
+          "Merged goal journal",
+          "Authored entries stored as event data"
+        ]
+      }
+    },
+    {
+      "id": "GS-14",
+      "title": "Operator entries and team-lead reports in the goal journal",
+      "summary": "Adds the write route for authored journal entries: operators write notes, and the goal's team lead writes its report after each loop run. Entries are one line of title plus up to 4,000 characters of text, with author and time set by Studio. The team-lead loop (GS-20) writes through this route.",
+      "dependsOn": [
+        "GS-13"
+      ],
+      "promptMarkdown": "## Goal\n\n`POST /api/projects/{p}/goals/{key}/journal` stores an `operator` or `team-lead-report` entry; `studio-op goal journal add` writes operator entries.\n\n## Why\n\nOwner's model of 21 December 2026 lists operator entries and team-lead reports in the journal. GS-13 adds the store. Dossier `docs/goal-steering/index.html` (AGT-5234), which applies the owner decisions E1 to E12 of 21 December 2026 on goal steering.\n\n## Do\n\n1. Add the route: body `{ kind, text, refs[] }`; kind `operator` needs operator role and `project.cards.write`; kind `team-lead-report` is accepted only from the platform's team member publication path; GS-15 later lets the goal's team lead (operation `goal.pursue`) write it through the route.\n2. Studio sets `at` (UTC) and `author`; text 1 to 4,000 characters; refs are card keys, decision ids, milestone ids or MS ids, at most 20.\n3. Also append operator entries that name a goal key to the operator log (`OperatorCoordinationStore.Append`) so the Activity feed keeps them.\n4. Add `studio-op goal journal add <goal> --text ...`, document both, add tests.\n5. Run builds and focused tests with `scripts/agent-check.sh` as the repository rule \"Waiting for builds and tests\" describes, and apply the self-check before delivery.\n\n## Not in this card\n\n- Team-lead loop: GS-20.\n\n## Acceptance\n\n- An operator entry and a team-lead report are stored with Studio-set time and author (test).\n- A caller without the role or operation gets 403 (test).\n- Text over 4,000 characters is refused (test).\n",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "GS-14: Each goal keeps a journal",
+        "criteria": [
+          "Authored journal entries",
+          "studio-op command"
+        ]
+      }
+    },
+    {
+      "id": "GS-15",
+      "title": "Outcomes name a human owner, a responsible team and a team-lead role",
+      "summary": "Adds the team fields of an Outcome: a human owner, the responsible team, and the role in that team that leads the goal, plus the catalog operation `goal.pursue` that the team lead holds for its goal. Owner decision E5 of 21 December 2026 sets this split. The existing `owner` field keeps naming the answering team member (decision D2).",
+      "dependsOn": [],
+      "promptMarkdown": "## Goal\n\nOutcome goal files carry `humanOwner`, `team` and `teamLeadRole`; `OperatorOperationCatalog` has `goal.pursue`; the goal read returns the resolved team-lead instance.\n\n## Why\n\nOwner decision E5: \"A human is owner, a team is responsible, one role in it is team lead.\" Owner's model: team lead is a catalog role with a new permission (working name `goal.pursue`), set per goal (MemoWikis: Deployment and hosting; Autonomous operation: Chief of staff). Decision D2 of Dossier `docs/goal-steering/index.html` (AGT-5234), which applies the owner decisions E1 to E12 of 21 December 2026 on goal steering; apply the recorded option, or option A if none is recorded: `owner` stays the answering team member instance and Studio sets it to the team-lead instance when one resolves. Teams are `team.json` files in the Studio data repository (`TeamScope`, `backend/Features/TeamMembers/TeamDefinition.cs`).\n\n## Do\n\n1. Add optional Outcome fields to the goal schema and `GoalView`: `humanOwner` (Studio user id), `team` (`workspace` or `project`, meaning the team file of that scope), `teamLeadRole` (role id from `backend/Policies/team-members/`). Validate that the role is a member of that team.\n2. Accept them on `POST .../goals` and `PUT .../goals/{key}` (Owner only).\n3. Resolve the team-lead instance like the existing owner resolution in `GoalService`; when it resolves, write its handle to `owner`; when not, keep `owner` and return `teamLeadInstance: null`.\n4. Add `goal.pursue` to `OperatorOperationIds` and the catalog (tier T1, project scope, \"Pursue one goal as its team lead\"), granted per goal at read time to the resolved team-lead instance only.\n5. Wire the team-lead hook of GS-7 (milestone writes) and GS-14 (journal reports) to `goal.pursue`.\n6. Document in `docs/operations/goals.md` (Owner and contributors, Permissions) and add tests.\n7. Run builds and focused tests with `scripts/agent-check.sh` as the repository rule \"Waiting for builds and tests\" describes, and apply the self-check before delivery.\n\n## Not in this card\n\n- Team-lead loop: GS-20. Limits: GS-21.\n- Hiring missing instances (existing hiring flow).\n\n## Acceptance\n\n- An Outcome with the three fields validates and reads back with `teamLeadInstance` (test).\n- A role that is not in the named team is refused (test).\n- `goal.pursue` lets the team-lead instance move a milestone of its goal and no other goal (test).\n- Guardrails are unchanged (test).\n",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "GS-15: A team lead pursues each goal, in shadow first",
+        "criteria": [
+          "Team fields on Outcomes",
+          "goal.pursue operation"
+        ]
+      }
+    },
+    {
+      "id": "GS-16",
+      "title": "Goal page mockup U1 to U7, version 1",
+      "summary": "Builds a static, clickable mockup of the goal page for one Outcome (example: MemoWikis migration) before any Angular work: header with state and continues-when, milestone timeline, cards by milestone, problems and decisions, journal, team and cadence, costs. Owner decision E8 fixes the core page U1 to U7. The owner reviews the mockup before GS-17.",
+      "dependsOn": [],
+      "promptMarkdown": "## Goal\n\n`prototypes/goal-page/v1/` holds a static mockup of U1 to U7 in Studio tokens, with captures at 1440 and 390 px in light and dark in the card results.\n\n## Why\n\nOwner decision E8 (21 December 2026): \"Fixed core page U1 to U7, later generated areas per goal type (U8).\" The card brief asks for a mockup first, following `docs/prototype-lifecycle/` (layout `prototypes/<slug>/v<N>/` with `index.html`, `tokens.css`, `version.json`). The wireframe and field list are in Dossier `docs/goal-steering/index.html` (AGT-5234), which applies the owner decisions E1 to E12 of 21 December 2026 on goal steering, section Goal page. The AGT-4768 review noted that goal UI changes lacked screenshots; this card and GS-17 to GS-19 deliver them.\n\n## Do\n\n1. Create `prototypes/goal-page/prototype.json` and `prototypes/goal-page/v1/` with `index.html`, `tokens.css` (Studio token values, `light-dark()`), `version.json`.\n2. Show U1 to U7 with the example data from the Dossier wireframe, labelled as example data; no network loads.\n3. Show the phone layout as one column with U1, U4 and U2 first.\n4. Capture 1440 and 390 px in light and dark with Playwright from `file://` into `JOB_RESULTS_DIR`, and score them as the studio-design skill's visual review describes; write `visual-review.md` there.\n5. Use the Studio design rules: status with the status indicator look, no left accent bars (DR-1), spacing tokens.\n6. Run builds and focused tests with `scripts/agent-check.sh` as the repository rule \"Waiting for builds and tests\" describes, and apply the self-check before delivery.\n\n## Not in this card\n\n- Angular implementation: GS-17 to GS-19.\n- U8 generated areas: `docs/agent-maintained-views/` after this chain.\n\n## Acceptance\n\n- `prototypes/goal-page/v1/index.html` opens from disk without network requests.\n- Four captures and `visual-review.md` are in the results with first and final rubric scores.\n- Every area U1 to U7 is present and named.\n",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "GS-16: Each Outcome has a goal page, mockup first",
+        "criteria": [
+          "Static mockup of U1 to U7",
+          "Captures and visual review"
+        ]
+      }
+    },
+    {
+      "id": "GS-17",
+      "title": "Goal page: route, U1 header and U2 milestone timeline; Goals under Work",
+      "summary": "Adds the goal page for one goal with its header (title, lifecycle, computed state, continues-when, owner, team lead, pause control for the owner) and the milestone timeline, and moves Goals from the Context to the Work navigation group. It follows the accepted mockup of GS-16 and owner decision E8.",
+      "dependsOn": [
+        "GS-16",
+        "GS-11",
+        "GS-9",
+        "GS-6"
+      ],
+      "promptMarkdown": "## Goal\n\n`#/goals/<project>/<goalKey>` shows U1 and U2 for the goal; the Goals list links to it; the Goals navigation item sits in the Work group (U9).\n\n## Why\n\nOwner decision E8 and the owner's model U1, U2 and U9 (21 December 2026). Navigation: `STUDIO_NAV_GROUPS` in `frontend/src/app/features/studio-shell/studio-nav.model.ts` (Goals item under `context`); routes in `frontend/src/app/core/navigation/studio-route.ts`. Data: status route (GS-11), milestones (GS-6), pause move (GS-9). Mockup: `prototypes/goal-page/v1/` (GS-16), using the latest owner review notes. Dossier `docs/goal-steering/index.html` (AGT-5234), which applies the owner decisions E1 to E12 of 21 December 2026 on goal steering.\n\n## Do\n\n1. Add the route and a `goal-page` feature component under `frontend/src/app/features/goals/` with U1 (state via `app-status-indicator`, DR-5) and U2 (timeline of milestones by due date with display state, criteria count, move history on disclosure, DR-12).\n2. Show Pause and Resume only to the Owner; they call the move route with a reason and optional resume date.\n3. Move the Goals item from the `context` group to the `work` group; keep old links working.\n4. Link each goal in the existing Goals list and board to the page.\n5. Add component specs and a focused Playwright spec; capture desktop and phone in light and dark into `JOB_RESULTS_DIR` with a visual review.\n6. Run builds and focused tests with `scripts/agent-check.sh` as the repository rule \"Waiting for builds and tests\" describes, and apply the self-check before delivery.\n\n## Not in this card\n\n- U3 and U4: GS-18. U5 to U7: GS-19.\n- Backend changes.\n\n## Acceptance\n\n- The route renders U1 and U2 for an example goal (spec).\n- Pause is visible only for the Owner (spec).\n- Goals appears in the Work group (spec).\n- Four captures without overflow or page errors are in the results; `npm run lint` passes.\n",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "GS-17: Each Outcome has a goal page, mockup first",
+        "criteria": [
+          "Goal page route with U1 and U2",
+          "Goals under Work"
+        ]
+      }
+    },
+    {
+      "id": "GS-18",
+      "title": "Goal page: U3 cards by milestone and U4 problems and decisions, with owner escalations",
+      "summary": "Adds the cards of the goal grouped by milestone and the problems and decisions area, including open owner escalations of hard-limit conflicts. The AGT-4768 review found that the Goals page omits these escalations; this card shows them where the owner looks first. Data comes from GS-3, GS-5 and GS-12.",
+      "dependsOn": [
+        "GS-17",
+        "GS-12",
+        "GS-5"
+      ],
+      "promptMarkdown": "## Goal\n\nThe goal page shows U3 (goal cards by milestone with lane and age) and U4 (problems with since and who, open and recent decisions, hard-limit escalations first).\n\n## Why\n\nOwner's model U3 and U4 (21 December 2026). Review of AGT-4768 (owner decision E12): \"the Goals page omits owner escalation for hard-limit conflicts.\" Checked on develop at 5c36457fe9: `TeamMemberGoals.PrepareDecisions` turns a hard-limit conflict into a decision request with options \"Hold the hard limit\" and \"Owner decides how to proceed\", and no file under `frontend/src/app/features/team-member-team/goals-view/` reads it. Dossier `docs/goal-steering/index.html` (AGT-5234), which applies the owner decisions E1 to E12 of 21 December 2026 on goal steering.\n\n## Do\n\n1. U3: list cards with `goal.key` (GS-3) grouped by `goal.milestone`, then \"No milestone\"; show key, title, lane, time in lane; open the card on click.\n2. U4: problems from the status route (GS-12) and decisions from `GET .../goals/{key}/decisions` (GS-5); open decisions first, hard-limit escalations at the top with the recommended option, linking to the Decision Desk.\n3. Reuse the same escalation list on the existing Goals page selection panel, so the finding is fixed there too.\n4. Specs and a focused Playwright spec with captures in both themes and widths into `JOB_RESULTS_DIR`.\n5. Run builds and focused tests with `scripts/agent-check.sh` as the repository rule \"Waiting for builds and tests\" describes, and apply the self-check before delivery.\n\n## Not in this card\n\n- Answering decisions on the page (Decision Desk does that).\n- Backend changes.\n\n## Acceptance\n\n- Cards appear under their milestone (spec).\n- An open hard-limit decision request appears first in U4 and on the Goals page (spec).\n- Captures without overflow or page errors are in the results.\n",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "GS-18: Each Outcome has a goal page, mockup first",
+        "criteria": [
+          "Cards by milestone",
+          "Problems and decisions with hard-limit escalations"
+        ]
+      }
+    },
+    {
+      "id": "GS-19",
+      "title": "Goal page: U5 journal, U6 team and cadence, U7 costs",
+      "summary": "Completes the core goal page with the journal, the team and its cadence, and the goal's cost account. Costs read the goal cost account of AGT-5014 T5 and the budget of T6; until those exist the area says \"not measured\" instead of showing zero. With this card the core page U1 to U7 of owner decision E8 is complete.",
+      "dependsOn": [
+        "GS-17",
+        "GS-13",
+        "GS-15"
+      ],
+      "promptMarkdown": "## Goal\n\nThe goal page shows U5 (journal with paging and kind filter), U6 (human owner, team, team lead instance, mode shadow or active, next run) and U7 (spent, budget, share, unpriced count).\n\n## Why\n\nOwner's model U5 to U7 and decision E7 (cost account per goal with a question to the owner at 80 percent, which settles AGT-5014 D2 as option A). Cost data: `GET .../quota/goals/{goalKey}` from AGT-5014 T5 and the goal budget of T6 (`docs/goal-to-application/workbench.json`). Journal: GS-13. Team: GS-15; mode and next run from GS-20 once present. Dossier `docs/goal-steering/index.html` (AGT-5234), which applies the owner decisions E1 to E12 of 21 December 2026 on goal steering.\n\n## Do\n\n1. U5: journal list from GS-13 with kind filter (segmented control, DR-11) and \"Load older\".\n2. U6: team fields from the goal read, mode and next run when the loop exposes them, else \"not running\".\n3. U7: call the T5 route; on 404 show \"Cost account not available yet\"; show unpriced entries as a lower-bound note.\n4. Specs and a focused Playwright spec with captures in both themes and widths into `JOB_RESULTS_DIR`.\n5. Run builds and focused tests with `scripts/agent-check.sh` as the repository rule \"Waiting for builds and tests\" describes, and apply the self-check before delivery.\n\n## Not in this card\n\n- Building the cost account or budget: AGT-5014 T5 and T6.\n- U8 generated areas.\n\n## Acceptance\n\n- The journal pages and filters (spec).\n- U7 shows \"not available\" on 404 and figures when the route answers (spec).\n- Captures without overflow or page errors are in the results.\n",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "GS-19: Each Outcome has a goal page, mockup first",
+        "criteria": [
+          "Journal, team and cost areas",
+          "No zero shown for missing cost data"
+        ]
+      }
+    },
+    {
+      "id": "GS-20",
+      "title": "Team-lead loop in shadow: daily and on goal events",
+      "summary": "Runs the goal's team lead daily at 08:00 and on goal events: it reads the goal, assesses by Guardrail rank and Outcome need, writes the actions it would take, and posts a journal report. In shadow it changes nothing. Owner decision E6 starts every goal with one week in shadow.",
+      "dependsOn": [
+        "GS-11",
+        "GS-12",
+        "GS-14",
+        "GS-15"
+      ],
+      "promptMarkdown": "## Goal\n\nEach active Outcome with a resolved team-lead instance gets a goal occurrence at 08:00 local and on goal events; in shadow mode it only writes a `team-lead-report` journal entry with its assessment and intended actions.\n\n## Why\n\nOwner decision E6 (21 December 2026): \"One week in shadow, then the team creates cards itself, within budget and limits.\" Owner's model: daily at 08:00 and on goal events: read, assess by rank, act within limits, write a journal entry. Cadence model: `TeamMemberCadenceV1` (`backend/Features/TeamMembers/TeamMemberDescriptor.cs`) and `TeamMemberSchedulingService`. Live on 21 December 2026: 0 goal entries in 15 team member reports. Dossier `docs/goal-steering/index.html` (AGT-5234), which applies the owner decisions E1 to E12 of 21 December 2026 on goal steering.\n\n## Do\n\n1. Add a goal occurrence kind to the team member occurrence path for instances holding `goal.pursue` for a goal; schedule at 08:00 in the workspace time zone and on events: state change, milestone overdue, new problem, decision with the goal key decided. Debounce events to at most one run per goal per hour.\n2. Grounds: goal read, status and problems (GS-11, GS-12), last 20 journal entries, goal cards, project Guardrails by rank, limits (GS-21 when present).\n3. Response schema: `assessment` (up to 1,200 characters), `intendedActions[]` of `{ kind, target, reason }` with kinds `create-card`, `order-ready`, `follow-up-round`, `request-owner-decision`, `move-milestone`, `none`.\n4. Add `mode` to the goal (`shadow` default, set when the team lead is first resolved, with `shadowSince`); in shadow, write the report through GS-14 and execute nothing.\n5. Record each run's time so GS-11 can use it for Q3; add tests with a fake model response.\n6. Run builds and focused tests with `scripts/agent-check.sh` as the repository rule \"Waiting for builds and tests\" describes, and apply the self-check before delivery.\n\n## Not in this card\n\n- Executing actions and leaving shadow: GS-22. Limits: GS-21.\n- Changing other team member occurrences.\n\n## Acceptance\n\n- A daily run and an event run each write one journal report and no other change (test).\n- Event bursts produce at most one run per goal per hour (test).\n- A goal without a resolved team-lead instance gets no run (test).\n",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "GS-20: A team lead pursues each goal, in shadow first",
+        "criteria": [
+          "Daily and event-driven goal runs",
+          "Shadow writes only a report"
+        ]
+      }
+    },
+    {
+      "id": "GS-21",
+      "title": "Goal limits: what the team may do without the owner",
+      "summary": "Adds the limits of a goal: the project's Guardrails by rank plus a list of actions the team may take without the owner and a fixed list it may never take (for example firewall changes, production switch-over, purchases). A pure check answers, for each intended action, allowed, owner needed or forbidden.",
+      "dependsOn": [
+        "GS-15"
+      ],
+      "promptMarkdown": "## Goal\n\nOutcomes carry optional `limits.ownerOnly[]` and `limits.forbidden[]`; a pure `GoalLimitPolicy` classifies every intended action, with a built-in forbidden list that per-goal settings cannot lift.\n\n## Why\n\nOwner's model of 21 December 2026: \"Limits: the Guardrails plus what the team may do without the owner (never e.g. firewall, switch-over, purchases).\" Hosting rules already require owner approval for production and user-data restores (`docs/operations/setup/hosting-cluster.md`, K2). Dossier `docs/goal-steering/index.html` (AGT-5234), which applies the owner decisions E1 to E12 of 21 December 2026 on goal steering, section Team loop, lists the default classes.\n\n## Do\n\n1. Add `limits` to the Outcome schema (Owner-only writes) and `GoalLimitPolicy` in `backend/Features/Goals/`.\n2. Default allowed without owner: create a card with goal key after the brief check, order the goal's Ready cards, start a follow-up round on a goal card, request an owner decision, move a milestone with reason, write a journal entry.\n3. Default owner-only: change budget, milestone criteria or dates of a reached or missed milestone, drop or achieve the goal, production deploy, user-data restore.\n4. Built-in forbidden: firewall or network policy changes, production switch-over, purchases or paid plans, credential creation or rotation; per-goal `forbidden` may add entries, never remove these.\n5. An action that touches a hard-limit Guardrail is owner-only regardless of settings; tests for each class.\n6. Run builds and focused tests with `scripts/agent-check.sh` as the repository rule \"Waiting for builds and tests\" describes, and apply the self-check before delivery.\n\n## Not in this card\n\n- Executing actions: GS-22.\n- Guardrail thresholds and owners: card to be created \"Concept: guardrails AGT-G1 to AGT-G8 each get a checkable threshold, a measurement source and an owner, ready for one confirmation round\".\n\n## Acceptance\n\n- Each default class has a test.\n- A per-goal setting cannot allow a built-in forbidden action (test).\n- A hard-limit Guardrail makes an action owner-only (test).\n",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "GS-21: A team lead pursues each goal, in shadow first",
+        "criteria": [
+          "Goal limits schema",
+          "Pure limit classification"
+        ]
+      }
+    },
+    {
+      "id": "GS-22",
+      "title": "Team lead acts within limits after one week in shadow",
+      "summary": "After at least seven days in shadow the owner can switch a goal's team lead to active. From then on the loop executes allowed actions through existing paths (cards with brief check, Ready order, follow-up rounds, owner decision requests, milestone moves), asks the owner for owner-only ones, and refuses forbidden ones. Spend stays under the goal budget of AGT-5014 T6.",
+      "dependsOn": [
+        "GS-20",
+        "GS-21",
+        "GS-7"
+      ],
+      "promptMarkdown": "## Goal\n\nThe Owner switches `mode` to `active` after seven shadow days; active runs execute allowed actions through existing routes and record each action in the journal.\n\n## Why\n\nOwner decision E6 (21 December 2026). GS-20 runs the loop in shadow, GS-21 classifies actions. Cards created by the team carry the goal key (GS-3) and pass the brief check (`BriefCheckRoutingPolicy`). Admission refuses claims over the goal budget once AGT-5014 T6 is deployed. Dossier `docs/goal-steering/index.html` (AGT-5234), which applies the owner decisions E1 to E12 of 21 December 2026 on goal steering.\n\n## Do\n\n1. Add `POST .../goals/{key}/team-mode` (Owner only, `active` or `shadow`, reason); refuse `active` before seven days after `shadowSince` with 409 `shadow-too-short`.\n2. In active runs, classify each intended action with `GoalLimitPolicy`: execute allowed ones through the existing card create, Ready order, follow-up and milestone move paths; turn owner-only ones into an owner decision request with the goal key; drop forbidden ones and write a journal entry naming them.\n3. Cap created cards at 3 per run and 10 per goal per day as named constants.\n4. Every executed action writes a journal entry with refs; add tests per action kind.\n5. Run builds and focused tests with `scripts/agent-check.sh` as the repository rule \"Waiting for builds and tests\" describes, and apply the self-check before delivery.\n\n## Not in this card\n\n- Budget enforcement itself: AGT-5014 T6.\n- New action kinds.\n\n## Acceptance\n\n- `active` before seven shadow days is refused (test).\n- An allowed action executes and is journaled; an owner-only action becomes a decision request; a forbidden action is dropped and journaled (tests).\n- The per-run and per-day card caps hold (test).\n",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "GS-22: A team lead pursues each goal, in shadow first",
+        "criteria": [
+          "Owner switch after seven days",
+          "Actions executed only within limits"
+        ]
+      }
+    },
+    {
+      "id": "GS-23",
+      "title": "First Outcomes: Deploy, MemoWikis migration and Autonomous operation",
+      "summary": "Files the three first Outcomes named by owner decision E9 from the setup templates of this Dossier, with the owner's dates, criteria, team leads and budgets collected from the operator's work apps. It runs after the goal fields are deployed on all hosts, as project data. Autonomous operation stays in draft until a Chief of staff instance exists.",
+      "dependsOn": [
+        "GS-7",
+        "GS-15",
+        "GS-21"
+      ],
+      "promptMarkdown": "## Goal\n\nThree Outcome goals exist in the project with human owner, team, team-lead role, milestones with dates and criteria, limits and (when AGT-5014 T6 is deployed) a goal budget.\n\n## Why\n\nOwner decision E9 (21 December 2026): \"Deploy, MemoWikis migration and Autonomous operation become the first Outcomes.\" Team leads from the owner's model: MemoWikis migration: Deployment and hosting; Autonomous operation: Chief of staff (no instance yet). Setup templates and candidate milestones are in Dossier `docs/goal-steering/index.html` (AGT-5234), which applies the owner decisions E1 to E12 of 21 December 2026 on goal steering, section First Outcomes. A new project-data field is filled only after the platform that reads it is deployed on all hosts.\n\n## Do\n\n1. Confirm that GS-7, GS-15 and GS-21 are deployed on all hosts (Studio version on each host); if not, stop with `[[TASK_BLOCKED:goal-fields-not-deployed]]`.\n2. Collect for each Outcome from the operator's work apps: title, human owner, team, team-lead role, milestones with dates and criteria, budget in USD, extra forbidden actions. Where a value is missing, ask the owner with one decision request per Outcome listing the missing fields and a proposal.\n3. Create the goals with `studio-op goal new` and the milestone commands; move Deploy and MemoWikis migration to `active` with a reason; leave Autonomous operation `proposed` until a Chief of staff instance is hired.\n4. Set goal budgets through the AGT-5014 T6 route when it exists; otherwise list the budgets in the delivery.\n5. Write one operator journal entry per goal naming the source of each value.\n6. Run builds and focused tests with `scripts/agent-check.sh` as the repository rule \"Waiting for builds and tests\" describes, and apply the self-check before delivery.\n\n## Not in this card\n\n- Hiring the Chief of staff instance.\n- Guardrail thresholds (separate concept card).\n\n## Acceptance\n\n- `studio-op goal list --project AGT --type outcome` shows the three Outcomes with their milestones.\n- Each goal has a journal entry naming the source of its values.\n- No field is invented: every value comes from the work apps or an owner answer recorded in the delivery.\n",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "GS-23: First Outcomes from the operator's work apps",
+        "criteria": [
+          "Three Outcomes filed",
+          "Every value sourced"
+        ]
+      }
+    }
+  ]
+}
