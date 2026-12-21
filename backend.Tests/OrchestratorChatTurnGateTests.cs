@@ -153,7 +153,7 @@ public sealed class OrchestratorChatTurnGateTests : IDisposable
             {
                 [OrchestratorChatTurnGate.MaxConcurrentTurnsKey] = configured,
             })
-            .Build();
+            .AddInMemoryCollection(ChatModelTestSettings.GptOnly).Build();
 
         Assert.Equal(expected, new OrchestratorChatTurnGate(config).MaxConcurrentTurns);
     }
@@ -201,7 +201,7 @@ public sealed class OrchestratorChatTurnGateTests : IDisposable
                 ["WatchPaths:1:RootPath"] = WatchPath(ProjectB),
                 [OrchestratorChatTurnGate.MaxConcurrentTurnsKey] = maxConcurrentTurns,
             })
-            .Build();
+            .AddInMemoryCollection(ChatModelTestSettings.GptOnly).Build();
         var sessionStore = new GlobalOrchestratorSessionStore(config, NullLogger<GlobalOrchestratorSessionStore>.Instance);
         var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance,
             new AgentStudio.Review.SummaryGenerationService(

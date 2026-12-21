@@ -216,7 +216,8 @@ idempotent migration source and imports it into the Task Server. The source
 file is retained. In local mode, that context-keyed file remains the active
 store.
 
-Side-sheet execution is GPT-only and stateless. The context key selects both
+Side-sheet execution is stateless and limited to the chat model allow-list
+(CH-10; see the runner domain for the list and its default). The context key selects both
 the authoritative thread and the ORCH-1 read digest for the turn, so a task thread
 gets its focused task facts and a project thread cannot receive facts from
 another project.

@@ -13,14 +13,26 @@ export function chatMetadataLibraryEnabled(version: string = manifest.dependenci
     || (Number(match[2]) === 5 && Number(match[3]) >= 0));
 }
 
-export function adaptChatTurnMetadata(source: StudioChatTurnMetadata | null | undefined):
+/**
+ * The model a turn row shows. When the turn ran another model than the one
+ * it was configured with (a fallback), the row names both (CH-10).
+ */
+export function chatTurnModelLabel(executed: string | null | undefined, configured: string | null | undefined):
+  string | null {
+  if (!executed) return configured || null;
+  return configured && configured.toLowerCase() !== executed.toLowerCase()
+    ? `${executed} (configured ${configured})`
+    : executed;
+}
+
+export function adaptChatTurnMetadata(source: StudioChatTurnMetadata | null | undefined, configuredModel?: string | null):
   { metadata: LibraryTurnMetadata; capabilities: LibraryTurnMetadataCapabilities } | null {
   if (!source) return null;
   const queueDurationMs = duration(source.queuedAt, source.startedAt);
   const runDurationMs = duration(source.startedAt, source.finishedAt);
   return {
     metadata: {
-      model: source.model ?? undefined,
+      model: chatTurnModelLabel(source.model, configuredModel) ?? undefined,
       effort: source.effort ?? undefined,
       providerThreadId: source.providerThreadId ?? undefined,
       host: source.host ?? undefined,

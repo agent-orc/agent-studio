@@ -112,6 +112,7 @@
     "DELETE /api/runner/task:{projectId}/{taskKey}/orchestrator-chat/follow-ups/{followUpId} -> project.chat.write",
     "DELETE /api/runner/workbench:{projectId}/{workbenchKey}/orchestrator-chat/follow-ups/{followUpId} -> project.chat.write",
     "GET /api/runner/global/orchestrator-session -> workspace.read",
+    "GET /api/runner/orchestrator-chat/model-allow-list -> workspace.read",
     "GET /api/runner/orchestrator-feed -> workspace.read",
     "GET /api/runner/project:{projectId}/orchestrator-chat -> project.read",
     "GET /api/runner/project:{projectId}/orchestrator-chat/follow-ups -> project.read",
