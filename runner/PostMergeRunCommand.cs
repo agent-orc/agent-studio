@@ -113,6 +113,7 @@ public sealed class PostMergeRunCommand
 
     internal Action? OnWindowNeedsCodingCapacity { get; init; }
     internal Action? OnCodingCapacityAcquired { get; init; }
+    internal string? PlacementOnlyReason { get; init; }
     internal PostMergeRunProgress? Progress { get; init; }
     internal Func<string?>? MemoryRefusal { get; init; }
     internal string? ObservedTip { get; init; }
@@ -269,7 +270,7 @@ public sealed class PostMergeRunCommand
             ? null : PostMergeCodingShare.Refusal(host.ActiveSlots, _options.MaxSlots);
         var memoryReason = _options.GateExecution ? null : MemoryRefusal?.Invoke();
         admissionReason = memoryReason ?? codingShareReason ?? admissionReason;
-        if (placementOnly) admissionReason ??= "coding host has no execution capacity";
+        if (placementOnly) admissionReason = PlacementOnlyReason ?? admissionReason ?? "coding host has no execution capacity";
         if (readOnlyObservation) admissionReason = Progress?.Describe() ?? "post-merge checkout occupied";
         var freeSlots = Math.Max(0, _options.MaxSlots - host.ActiveSlots);
         if (!readOnlyObservation)
@@ -408,7 +409,8 @@ public sealed class PostMergeRunCommand
         if (observeOnly || placementOnly || memoryReason is not null || codingShareReason is not null
             || !_options.GateExecution && !promoted && admissionReason is not null)
         {
-            if (admissionReason is not null) _output.WriteLine($"post-merge waiting: {admissionReason}");
+            // The scheduler reports placement blocked by another local run once per refusal.
+            if (admissionReason is not null && PlacementOnlyReason is null) _output.WriteLine($"post-merge waiting: {admissionReason}");
             return 0;
         }
         var checkout = await Git(ct, "checkout", "--quiet", "--detach", "--force", tip);

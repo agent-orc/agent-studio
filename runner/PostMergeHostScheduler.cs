@@ -230,7 +230,7 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
                 if (project.ProjectId == activeProjectId) continue;
                 try
                 {
-                    var outcome = await TryRunAsync(project, mode, placementOnly, requestWindowCapacity, ct);
+                    var outcome = await TryRunAsync(project, mode, activeProjectId, requestWindowCapacity, ct);
                     if (outcome == ProjectOutcome.YieldedToWindow) break;
                     if (outcome == ProjectOutcome.NightlyCandidate)
                         nightlyCandidates.Add(project);
@@ -250,9 +250,11 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
         }
     }
 
-    private async Task<ProjectOutcome> TryRunAsync(PostMergeProjectTarget project, string mode, bool placementOnly,
+    private async Task<ProjectOutcome> TryRunAsync(PostMergeProjectTarget project, string mode, string? activeProjectId,
         Action? requestWindowCapacity, CancellationToken ct)
     {
+        var placementOnly = activeProjectId is not null;
+        var activeRunRefusal = placementOnly ? $"run of {activeProjectId} active" : null;
         if (!System.Text.RegularExpressions.Regex.IsMatch(project.ProjectId, "^PROJ-[0-9]{3,}$"))
             throw new IOException("Post-merge target has an invalid stable project ID.");
 
@@ -269,6 +271,7 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
             return ProjectOutcome.None;
         }
         var needsCapacity = false;
+        var reservationSkipped = false;
         void ReleaseCapacityReservation() => ReleaseReservation(project.ProjectId);
         PostMergeRunCommand Command(string mode, TextWriter writer)
             => new(new PostMergeRunOptions(project.Project, checkout, http.BaseAddress!.ToString(),
@@ -280,10 +283,21 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
             }, writer, clock, http, probeHost, hostOptions)
             {
                 Progress = progress, ObservedTip = tip, MemoryRefusal = MemoryRefusal, CommandExecutor = CommandExecutor,
+                PlacementOnlyReason = activeRunRefusal,
                 OnWindowNeedsCodingCapacity = () =>
                 {
-                    needsCapacity = true;
-                    Reserve(project.ProjectId);
+                    if (activeRunRefusal is not null)
+                    {
+                        reservationSkipped = true;
+                        ReleaseCapacityReservation();
+                        ReportRefusal(project.ProjectId, $"post-merge waiting: {activeRunRefusal}");
+                    }
+                    else
+                    {
+                        needsCapacity = true;
+                        Reserve(project.ProjectId);
+                    }
+                    // A due window can still preempt a nightly run.
                     requestWindowCapacity?.Invoke();
                 },
                 OnCodingCapacityAcquired = ReleaseCapacityReservation,
@@ -310,7 +324,7 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
             return ProjectOutcome.None;
         }
         EnsureAccepted(response, "claim");
-        ReportRefusal(project.ProjectId, null);
+        if (!placementOnly) ReportRefusal(project.ProjectId, null);
         var grant = await response.Content.ReadFromJsonAsync<PostMergeGrant>(ct)
             ?? throw new IOException("Post-merge claim response was empty.");
 
@@ -347,6 +361,7 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
         finally
         {
             if (executing) ReleaseCapacityReservation();
+            if (placementOnly && !reservationSkipped) ReportRefusal(project.ProjectId, null);
             lifetime.Cancel();
             try { await renew; }
             finally
