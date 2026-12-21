@@ -35,7 +35,7 @@ internal static class ReadOnlyCarTurn
         CancellationToken shutdown,
         int? maxOutputTokens = null,
         int? maxInputTokens = null,
-        int? maxRawOutputBytes = null, ModelInvocationCapture? capture = null)
+        int? maxRawOutputBytes = null, ModelInvocationCapture? capture = null, Action<string>? observeOutput = null)
     {
         var logDirectory = Path.Combine(Path.GetTempPath(), logFolder, runId);
         var runner = new CliRunner(
@@ -55,7 +55,11 @@ internal static class ReadOnlyCarTurn
         void OnOutput(string id, CarOutputLine line)
         {
             if (!string.Equals(id, runId, StringComparison.Ordinal)) return;
-            if (line.Stream == "stdout") capture?.Observe(line.Text);
+            if (line.Stream == "stdout")
+            {
+                observeOutput?.Invoke(line.Text);
+                capture?.Observe(line.Text);
+            }
             if (!output.TryAppend(line.Stream, line.Text))
                 outputExceeded.TrySetResult();
             else if (line.Stream == "stderr")

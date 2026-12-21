@@ -13,6 +13,8 @@ public sealed record ChatTurnMetadata
     public DateTime? QueuedAt { get; init; }
     public DateTime? StartedAt { get; init; }
     public DateTime? FinishedAt { get; init; }
+    public DateTime? FirstEventAt { get; init; }
+    public DateTime? FirstTextAt { get; init; }
     public long? InputTokens { get; init; }
     public long? CachedInputTokens { get; init; }
     public long? OutputTokens { get; init; }

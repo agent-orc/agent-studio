@@ -127,6 +127,9 @@ public sealed class RemoteProjectChatRunnerTests : IDisposable
         var root = completion.RootElement;
         Assert.True(root.GetProperty("success").GetBoolean());
         Assert.Equal("thread-fixture", root.GetProperty("providerThreadId").GetString());
+        var firstEvent = root.GetProperty("firstEventAt").GetDateTime();
+        var firstText = root.GetProperty("firstTextAt").GetDateTime();
+        Assert.True(firstEvent <= firstText);
 
         var context = root.GetProperty("executionContext");
         var repoPath = context.GetProperty("repoPath").GetString();

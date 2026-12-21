@@ -66,7 +66,9 @@ public sealed record RemoteChatWorkCompletionRequest(
     string? ConfiguredCliType = null,
     string? ConfiguredModel = null,
     string? QuotaFallbackReason = null,
-    string? ProviderThreadId = null);
+    string? ProviderThreadId = null,
+    DateTime? FirstEventAt = null,
+    DateTime? FirstTextAt = null);
 
 public sealed record ChatExecutionContext(
     string ExecutionKind,
@@ -113,4 +115,6 @@ public record OrchestratorTokenUsage
     public string? PinnedModel { get; init; }
     /// <summary>True when provider usage identified a model other than the pin.</summary>
     public bool ModelMismatch { get; init; }
+    public DateTime? FirstEventAt { get; init; }
+    public DateTime? FirstTextAt { get; init; }
 }
