@@ -1,0 +1,167 @@
+{
+  "schemaVersion": 1,
+  "id": "guardrail-thresholds",
+  "title": "Guardrail thresholds and owners",
+  "summary": "Eight open decisions implement the Owner\u2019s E11 confirmation round of 21 December 2026 for AGT-G1 to AGT-G8. The proposed checks name their sources, current values, breach consequences and reporting owners. One verified documentation drift finding is 182 days old and the frontend lint passes with existing shrink-only debt. Six current live or release values are unknown, including both hard limits. Five bounded slices supply missing measurement coverage or aggregates. The operator applies the selected governance after Owner confirmation.",
+  "entrypoint": "index.html",
+  "status": "decision-pending",
+  "phase": "decision-ready",
+  "updatedAt": "2026-12-21T01:53:10Z",
+  "sourceTaskKeys": [
+    "AGT-5235"
+  ],
+  "goals": [
+    "AGT-G1",
+    "AGT-G2",
+    "AGT-G3",
+    "AGT-G4",
+    "AGT-G5",
+    "AGT-G6",
+    "AGT-G7",
+    "AGT-G8"
+  ],
+  "openDecisions": [
+    {
+      "id": "D1",
+      "title": "AGT-G1 \u00B7 The software is secure",
+      "question": "Which threshold and reporting ownership should the Owner confirm for AGT-G1?",
+      "options": {
+        "A": "Confirm: No open High or Critical security finding older than 7 days. Check daily. Owner security-officer (activate catalog role first). Contributors @riley-agt, @avery-agt.",
+        "B": "No open High or Critical security finding at all, checked daily, with the same owner and contributors.",
+        "C": "Leave threshold proposed and retain the present governance and ownership for now. Record which evidence or owner assignment is pending."
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "Keep the seven-day limit. Include Critical findings in the same bound so greater severity cannot escape it. A full AGT code, dependency and access inventory is missing; existing installation figures cover only part of the scope. The Security officer charter explicitly covers all of those areas. A single current High or Critical finding would breach regardless of age."
+    },
+    {
+      "id": "D2",
+      "title": "AGT-G2 \u00B7 The installation is recoverable",
+      "question": "Which threshold and reporting ownership should the Owner confirm for AGT-G2?",
+      "options": {
+        "A": "Confirm: Last successful isolated restore test younger than 30 days. Check daily. Owner operations-warden (activate catalog role first). Contributors @casey-agt, @avery-agt.",
+        "B": "Require a qualifying isolated restore younger than 14 days, checked daily, with the same owner and contributors.",
+        "C": "Leave threshold proposed and retain the present governance and ownership for now. Record which evidence or owner assignment is pending."
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "Keep the 30-day limit and use the existing assurance proof definition. Daily staging verification is recorded separately and does not prove off-host retrieval and key recovery. The Operations warden charter uniquely covers installation-wide recovery; Casey covers AGT application environments. Tighter evidence renewal; a current proof aged 14 to 29 days would also breach."
+    },
+    {
+      "id": "D3",
+      "title": "AGT-G3 \u00B7 Work flows",
+      "question": "Which threshold and reporting ownership should the Owner confirm for AGT-G3?",
+      "options": {
+        "A": "Confirm: No standstill longer than 2 hours while work is queued. Check hourly. Owner reliability-engineer (activate catalog role first). Contributors @quinn-agt, @avery-agt, @riley-agt.",
+        "B": "No standstill longer than 4 hours in the same queue and with the same owner and contributors.",
+        "C": "Leave threshold proposed and retain the present governance and ownership for now. Record which evidence or owner assignment is pending."
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "Keep two hours. Count a forward move along Ready \u2192 Progress \u2192 Auto review \u2192 Human review \u2192 Completed, including skipped forward lanes. Exclude new backlog cards, reorder, send-back, escalation and archive. Start the clock anew when queued work resumes after an empty interval. A 2\u20134 hour standstill would not trigger the consequence."
+    },
+    {
+      "id": "D4",
+      "title": "AGT-G4 \u00B7 Cost stays in budget",
+      "question": "Which threshold and reporting ownership should the Owner confirm for AGT-G4?",
+      "options": {
+        "A": "Confirm: Each model provider stays at or below its Owner-approved weekly USD budget for AGT. Check daily. Owner @quinn-agent-orchestrator. Contributors @quinn-agt, @avery-agt. Record the explicit provider caps in USD during this confirmation round.",
+        "B": "Total AGT priced model spend stays at or below the configured project WeeklyBudgetUsd, Monday 00:00 UTC to now, daily, same owner and contributors; incomplete coverage is unknown.",
+        "C": "Leave threshold proposed and retain the present governance and ownership for now. Record which evidence or owner assignment is pending."
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "Keep the provider-level goal because aggregate spend can conceal an overrun on one route. Actual caps belong to the Owner, not a guessed allocation. The alternative uses the already supported project budget if the Owner prefers immediate aggregate measurement. Uses the existing quota denominator; a provider can overspend its intended share while the total stays within budget."
+    },
+    {
+      "id": "D5",
+      "title": "AGT-G5 \u00B7 Delivery is good",
+      "question": "Which threshold and reporting ownership should the Owner confirm for AGT-G5?",
+      "options": {
+        "A": "Confirm: At most 2 review rounds per delivered card on average over the trailing 7 days. Check weekly. Owner @riley-agt. Contributors @jordan-agt, @avery-agt.",
+        "B": "At most 3 rounds per delivered card on the same trailing-week cohort, same owner and contributors.",
+        "C": "Leave threshold proposed and retain the present governance and ownership for now. Record which evidence or owner assignment is pending."
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "Keep two rounds and specify a rolling seven-day delivery cohort, counting all substantive attempts through first completion, including earlier rounds. Move ownership from Quality to Review because Riley\u2019s charter names rounds per card and Jordan\u2019s charter covers bugs and tests. An average above 2 and at most 3 would be accepted."
+    },
+    {
+      "id": "D6",
+      "title": "AGT-G6 \u00B7 The Studio is fast",
+      "question": "Which threshold and reporting ownership should the Owner confirm for AGT-G6?",
+      "options": {
+        "A": "Confirm: Task switch paint p95 at most 100 ms per required workstation cohort (50 ms for cached cohorts); existing budget evaluator passes. Check every release. Owner reliability-engineer (activate catalog role first). Contributors @alex-agt, @avery-agt.",
+        "B": "Use p95 at most 80 ms for noncached cohorts and 50 ms cached, with the existing evaluator passing, same owner and contributors.",
+        "C": "Leave threshold proposed and retain the present governance and ownership for now. Record which evidence or owner assignment is pending."
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "Use the established p95 gate and its inclusive 100 ms comparator, cached 50 ms target and completeness checks. This makes the seeded \u201Cunder 100 ms\u201D reproducible without creating another performance test. Tightens the operator\u2019s release check: a noncached p95 above 80 ms would breach even when the existing evaluator passes."
+    },
+    {
+      "id": "D7",
+      "title": "AGT-G7 \u00B7 The UI is consistent",
+      "question": "Which threshold and reporting ownership should the Owner confirm for AGT-G7?",
+      "options": {
+        "A": "Confirm: Zero blocking hard style rule violations in frontend lint; existing shrink-only debt baselines must not grow. Check every delivery. Owner @alex-agt. Contributors @jordan-agt, @avery-agt.",
+        "B": "Zero raw hard style violations anywhere in the frontend, including existing baseline debt, same frequency, owner and contributors.",
+        "C": "Leave threshold proposed and retain the present governance and ownership for now. Record which evidence or owner assignment is pending."
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "Clarify the seeded zero threshold in terms of the Owner-approved blocking rules. The recorded baseline is shrink-only and existing debt is measurable; requiring zero raw occurrences today would return every delivery while that debt remains. Immediate breach on this checkout: at least 988 raw design-check occurrences."
+    },
+    {
+      "id": "D8",
+      "title": "AGT-G8 \u00B7 The docs are accurate",
+      "question": "Which threshold and reporting ownership should the Owner confirm for AGT-G8?",
+      "options": {
+        "A": "Confirm: No open documentation drift finding older than 14 days. Check weekly. Owner documentation-editor (activate catalog role first). Contributors @quinn-agt, @avery-agt.",
+        "B": "No open documentation drift finding older than 30 days, weekly, same owner and contributors.",
+        "C": "Leave threshold proposed and retain the present governance and ownership for now. Record which evidence or owner assignment is pending."
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "Keep 14 days. The 22 June observation still reproduces, so the existing bound identifies actionable drift today. A documentation editor is the catalog role explicitly charged with drift, links, index and stale topic pointers. The same 182-day finding still breaches; the longer interval permits additional drift."
+    }
+  ],
+  "implementationTasks": [
+    {
+      "id": "T1",
+      "title": "AGT-G1: project security finding age evidence (3 h)",
+      "summary": "Adds a bounded read-only project security finding age source for the Security officer. AGT-5235 found installation posture ages and per-delivery review records, but no complete project security finding register. This card supplies stable IDs, observed ages, severity and coverage from an Owner-approved secret-free inventory, within the existing goal evidence contract. Security remediation and threshold confirmation remain with the operator and Owner.",
+      "dependsOn": [],
+      "promptMarkdown": "## Goal\n\nExpose an AGT project-scoped measured source of open High and Critical security findings with verified first-seen UTC dates and coverage, suitable for a Guardrail breach report.\n\n## Why\n\nAGT-5235 (21 December 2026), D1, found that /api/security/posture and InstallationOperationsSources.SecurityBackupAsync cover IAM/installation observations, while project code and dependency findings have no confirmed complete age/closure source. Seven days is the recommended limit. Use the recorded D1 choice, or A if none is recorded.\n\n## Do\n\n1. Inspect backend/Features/Security/Posture/SecurityPostureModels.cs, backend/Features/TeamMembers/Installation/InstallationOperationsSources.cs and backend/Features/QualityStudio/QualityChangeReviewView.cs. Reuse an existing project inventory if available; otherwise define a bounded read-only JSON evidence input under the existing Security configuration pattern, with schema version, project ID, observation UTC, completeness and stable finding ID, severity, firstSeenAtUtc, open/resolved state and evidence reference. Do not copy secret values.\n2. Validate scope, chronology and row IDs; retain stable first detection through later observations, and distinguish a complete empty inventory from missing/partial/stale evidence. Count and return open High/Critical over seven days and oldest age, plus the source timestamp and coverage. Apply the chosen D1 boundary if confirmed.\n3. Expose the project-scoped result as a measured grounds source for security-officer in backend/Features/TeamMembers/TeamMemberOccurrence.cs, respecting TeamMemberGroundsPolicy. A known violating row can substantiate a breach even with partial coverage; incomplete evidence cannot substantiate health.\n4. Add focused tests for an eight-day finding, exact seven-day boundary, resolved/future-dated findings, missing inventory and scope isolation. Describe the approved input and evidence reference in the security operations guide.\n\n## Not in this card\n\n- Threshold/owner edits, role activation, security scans or their remediation, severity policy changes and automatic work holds.\n\n## Acceptance\n\n- [ ] Measured source identifies a stable project finding with severity, first-seen UTC, age, status and evidence reference.\n- [ ] Complete empty, incomplete and expired observations are distinguishable in tests.\n- [ ] Seven-day or recorded D1 comparison and project scope tests pass using scripts/agent-check.sh.\n"
+    },
+    {
+      "id": "T2",
+      "title": "AGT-G3: measured queued standstill (2 h)",
+      "summary": "Provides an hourly-ready AGT standstill reading from the existing card timeline. AGT-5235 found lane changes but no aggregate that captures a continuous nonempty queue and the last forward transition. The result is a measured source for Reliability and leaves orchestration untouched. The operator can use it for the confirmed two-hour check.",
+      "dependsOn": [],
+      "promptMarkdown": "## Goal\n\nExpose elapsed minutes of continuous queued work without forward lane progress as a project-scoped measured source.\n\n## Why\n\nAGT-5235 (21 December 2026), D3, retains the two-hour standstill limit. Existing task timelines and current card states supply raw facts, but a queue snapshot alone cannot establish when it became nonempty.\n\n## Do\n\n1. Reuse TaskScannerService archive-inclusive reads, backend/Features/Tasks/TimelineLog.cs and lane change event details. Fold chronological events for Ready, Progress and AutoReview membership; count forward moves along Ready, Progress, AutoReview, HumanReview and Completed, excluding archive, escalation, reorder and backwards moves.\n2. For a nonempty queue return the later of first entry to the continuous interval and latest forward move, observation UTC and elapsed minutes. An empty queue has no standstill. Missing interval history returns unknown, never zero. Exclude fixtures and retired cards.\n3. Expose read-only scoped facts under runs.stalls to Reliability through the existing TeamMemberOccurrence grounds. Include queue count and last event evidence reference; keep the existing reporting cadence and provide the operator with the same source for hourly readings.\n4. Test empty queue, queue resumed after idle, send-back, forward skip, archived completion, exact 120-minute boundary and incomplete history.\n\n## Not in this card\n\n- Lane writes, retries, automatic holds, changes to scheduler or team cadence and threshold confirmation.\n\n## Acceptance\n\n- [ ] Tests prove elapsed minutes and queue membership for each case in Do.\n- [ ] A scoped measured source can cite the elapsed interval and last real forward transition; incomplete history is unknown.\n- [ ] Focused tests pass through scripts/agent-check.sh.\n"
+    },
+    {
+      "id": "T3",
+      "title": "AGT-G4: provider weekly spend and budget comparison (3 h)",
+      "summary": "Supplies the missing per-provider weekly cap comparison for the active Cost controller. AGT-5235 located provider cost facts and total weekly project/workspace caps but no provider-specific cap source. This card compares current ledger usage with explicit Owner-approved allocations and preserves unknown pricing. Routing and quota admission stay with the existing operator workflow.",
+      "dependsOn": [],
+      "promptMarkdown": "## Goal\n\nProvide a read-only weekly priced USD versus approved USD allocation per provider for AGT.\n\n## Why\n\nAGT-5235 (21 December 2026), D4, proposes provider caps with the Monday 00:00 UTC week. WorkspaceQuotaService.QuotaLimits only provides a total weekly budget; the model call ledger has provider identity and price revisions. If the recorded D4 choice selects the existing aggregate quota, use its existing measurement and deliver a no-op for this missing provider source.\n\n## Do\n\n1. Inspect task-server/ModelCalls/ModelCallEndpoints.cs, ModelCallStore.cs, the model-call price revision/report code and backend/Features/Quota/WorkspaceQuotaService.cs. Reuse existing current priced-call semantics; sum AGT spend by provider during the UTC week and count unpriced calls and coverage gaps.\n2. Read explicitly approved provider USD allocations from an Owner-controlled, scoped read-only budget input using existing configuration conventions; validate nonnegative amounts, currency USD and provider IDs. Publish the exact scope, window, cap, spend and price coverage. Missing cap or coverage is unknown; known spend above cap is a breach even if additional spend is unpriced.\n3. Provide the result through an authorized read route and as a measured quota.workspace grounds source for the active Cost controller. Do not use the project total as a cap for each provider or assume unused providers cost zero when coverage is incomplete.\n4. Test two providers, equality, above cap, missing cap, unpriced call, corrected pricing and Monday boundary. Document the input and read route.\n\n## Not in this card\n\n- Setting actual caps, modifying QuotaLimits or admission, switching routes, billing enforcement, and goal confirmation.\n\n## Acceptance\n\n- [ ] A seeded two-provider read reconciles priced sums and unpriced counts to the ledger.\n- [ ] Absent budgets and incomplete price coverage are explicit, and the over-cap lower bound remains reportable.\n- [ ] Authorization and UTC boundary tests pass through scripts/agent-check.sh.\n"
+    },
+    {
+      "id": "T4",
+      "title": "AGT-G5: review rounds per delivered card (2 h)",
+      "summary": "Adds the delivered-card cohort measure for the Review owner. AGT-5235 found a measured rounds-per-reviewed-card occurrence statistic, which uses a different cohort from the Guardrail. This card reuses the merged review projection and the archive-inclusive completion history. Review verdicts and the Quality lead\u2019s bug figures remain outside the change.",
+      "dependsOn": [],
+      "promptMarkdown": "## Goal\n\nProvide a measured seven-day mean of substantive review rounds per distinct delivered AGT card, with denominator and coverage.\n\n## Why\n\nAGT-5235 (21 December 2026), D5, retains at most two rounds per delivered card over the trailing seven days, and recommends Riley as Review owner. DepartmentSources.Review currently counts reviewed cards with recent attempts; that number cannot be substituted for the delivered cohort.\n\n## Do\n\n1. In backend/Features/TeamMembers/DepartmentSources.cs reuse ReviewProjectionReader (backend/Features/Review/ReviewProjection.cs), TaskScannerService.ScanAutomationJobsWithArchive and TimelineLog. Select distinct non-fixture cards first entering Completed within the trailing seven-day UTC window, including archived cards.\n2. Count distinct substantive attempts (Plane, AttemptId) with recorded outcome through that completion, including attempts before the window; exclude infrastructure-only/cancelled attempts without review outcome. A documented no-review delivery has zero; unavailable history is unknown. Return observed total, cohort size, missing count and mean only with complete evidence and nonempty cohort.\n3. Expose the measured review.decisions source and figure to the Review owner through the existing department path, with completion window and source IDs. Preserve the existing rounds-per-reviewed-card metric separately.\n4. Add tests for an earlier attempt, duplicate attempt, archived delivery, no deliveries, missing evidence and mean exactly 2 versus above 2.\n\n## Not in this card\n\n- Changing acceptance or review policy, goal confirmation, team activation, or creating rework cards.\n\n## Acceptance\n\n- [ ] The delivered-card statistic is independent of the reviewed-card statistic and has a testable numerator and denominator.\n- [ ] Empty and incomplete delivery cohorts return unknown.\n- [ ] Focused tests pass through scripts/agent-check.sh.\n"
+    },
+    {
+      "id": "T5",
+      "title": "AGT-G8: measured open documentation drift age (2 h)",
+      "summary": "Exposes the age of verified unresolved documentation drift to the Documentation editor. AGT-5235 rechecked a 182-day-old finding in a legacy note, while DriftFinding has optional first-seen dates and the current occurrence sources do not expose an aged open-documentation finding list. This card supplies a scoped observation and explicit coverage using the existing drift report contract. Document repairs and goal confirmation remain separate.",
+      "dependsOn": [],
+      "promptMarkdown": "## Goal\n\nProvide an AGT project-scoped measured list of unresolved dated documentation findings and the oldest verified age for the weekly Guardrail check.\n\n## Why\n\nAGT-5235 (21 December 2026), D8, retains 14 days. The note docs/.drift/system-architecture-bus-agent-message-bus-md.md D1 was first evaluated 22 June and its stale source link persists in docs/system/architecture/bus/agent-message-bus.md. DriftReport.cs supports optional FirstSeenAt and finding status, but the dated note is not a measured occurrence ground and report coverage can be incomplete.\n\n## Do\n\n1. Reuse the drift report read path in backend/Features/Drift/DriftReportEndpoints.cs and DriftReport.cs. Read only documentation-related findings with stable evidence identity, original verified firstSeenAt, current status and evidence refs. Reconcile later observations by identity; resolved/ignored findings are excluded only with recorded disposition. A missing firstSeenAt or unstructured/incomplete report must remain a coverage gap, not an age of zero.\n2. Allow a revalidated historic finding with a dated reference and current verification to enter the same existing report contract, using D1 as a test case and preserving its original date. Do not treat all legacy note text as currently open. Return observed UTC, count over the selected D8 bound, oldest verified age and coverage.\n3. Expose a scoped measured docs.drift ground to documentation-editor through backend/Features/TeamMembers/TeamMemberOccurrence.cs and TeamMemberGroundsPolicy. A verified overdue finding can establish breach despite incomplete inventory.\n4. Test D1 with age 182 calendar days, an exact 14-day boundary, resolved and unknown-date cases, duplicate later observations and scope filtering. Document how to publish a verified historic finding and read the measured source.\n\n## Not in this card\n\n- Editing the drifted documents, new drift analysis jobs, changing goal governance, activating team members or manually creating breach cards.\n\n## Acceptance\n\n- [ ] A dated open finding has a stable evidence reference and a measured age; a repeat observation does not reset first seen.\n- [ ] Unknown age and coverage are explicit, while a known overdue finding remains reportable.\n- [ ] Focused tests pass through scripts/agent-check.sh.\n"
+    }
+  ],
+  "key": "AGT-W3506"
+}
