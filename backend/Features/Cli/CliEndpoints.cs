@@ -291,6 +291,19 @@ public static class CliEndpoints
         }).WithMetadata(new LocalOperationEffectMetadata())
             .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Preview);
 
+        cliGroup.MapGet("/quota/outlook", (HttpContext context, QuotaService quota,
+            CliQuotaCapsService caps, ModelSelectionPolicyStore policy, QuotaHistoryStore history,
+            TaskScannerService scanner) =>
+        {
+            var report = quota.GetCached();
+            var scoped = context.Items[AccessSecurityMiddleware.RequestAccessItem] is RequestAccess access
+                && !access.Allows(IamPermissions.WorkspaceOperate, PermissionTarget.WorkspaceWide);
+            if (scoped) report = ScopedQuotaProjection.Redact(report);
+            var medians = QuotaOutlookHistory.Read(history, scanner, report);
+            return Results.Ok(QuotaOutlook.Compute(report.Snapshots, caps, policy.Get().ShortStepReservePoints,
+                report.At, TimeSpan.FromSeconds(report.TtlSeconds), medians));
+        }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Preview);
+
         // AGT-3001: recorded series per window plus the burn rate over the last
         // three hours and the forecast time of 100 %. Reads the store only; it
         // never triggers a probe.

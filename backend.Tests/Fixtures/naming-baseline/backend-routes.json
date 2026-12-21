@@ -10,6 +10,7 @@
     "GET /api/cli/quota/caps -> workspace.read",
     "GET /api/cli/quota/history -> workspace.operate",
     "GET /api/cli/quota/model-routes -> workspace.read",
+    "GET /api/cli/quota/outlook -> workspace.read",
     "GET /api/cli/quota/wait-policy -> workspace.read",
     "GET /api/cli/types -> workspace.read",
     "GET /api/cli/usage -> workspace.operate",
