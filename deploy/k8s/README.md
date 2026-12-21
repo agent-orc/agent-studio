@@ -13,6 +13,7 @@ services left out of the cluster are in
 | [`flux/environment-repository/`](flux/environment-repository/README.md) | Template of the private environment repository with `clusters/dev/` and `clusters/prod/`. |
 | [`release-images.json`](release-images.json), [`release-images.md`](release-images.md), [`release_images.py`](release_images.py) | Release image digests, their format, and the tool that records them and writes a deploy. |
 | [`scripts/`](scripts/deploy_tools.py) | DEV install scripts (AGT-5033): `publish-images` pushes and verifies the release images as `studio-release-builder`, `write-env` commits the DEV release record as `studio-dev-deployer`, `check-dev-isolation` checks the installed DEV. Runbook: [docs/operations/agt-dev/install.md](../../docs/operations/agt-dev/install.md). |
+| [`controller/`](controller/dev-delivery@.service) | DEV delivery worker units and namespace-scoped Flux/pod observer. [Continuous delivery runbook](../../docs/operations/agt-dev/continuous-delivery.md). |
 | [`tests/`](tests/k8s-package.test.sh) | Render and schema checks, and the tests of the DEV install scripts. |
 
 ## Checks

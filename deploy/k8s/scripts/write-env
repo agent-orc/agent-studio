@@ -23,9 +23,7 @@ the repository or any credential.
 """
 
 import argparse
-import os
 from pathlib import Path
-import shlex
 import shutil
 import sys
 import tempfile
@@ -42,7 +40,7 @@ TEMPLATE = PACKAGE / "flux/environment-repository"
 
 
 def git(repository, *args, check=True, environment=None):
-    return run([*tool("GIT", "git"), "-C", str(repository), *args], check=check, env=environment)
+    return run([*tool("GIT", "git"), "-C", str(repository), *args], check=check, env=environment, timeout=60)
 
 
 def dry_run(args, record):
@@ -66,15 +64,16 @@ def deploy(args, record):
     repository = Path(args.repository)
     if git(repository, "rev-parse", "--is-inside-work-tree", check=False).stdout.strip() != "true":
         raise ScriptError(f"{repository} is not a checkout of the environment repository")
-    deploy_tools.check_credential(IDENTITY)
-    key = os.environ["STUDIO_ENV_REPO_KEY_FILE"]
-    environment = dict(os.environ, GIT_SSH_COMMAND=(
-        f"ssh -i {shlex.quote(key)} -o IdentitiesOnly=yes -o IdentityAgent=none"))
+    environment = deploy_tools.dev_git_environment()
     if git(repository, "status", "--porcelain").stdout.strip():
         raise ScriptError(f"{repository} has uncommitted changes; deploy from a clean checkout")
     branch = git(repository, "symbolic-ref", "--short", "HEAD").stdout.strip()
     git(repository, "pull", "--ff-only", "origin", branch, environment=environment)
     previous = git(repository, "rev-parse", "HEAD").stdout.strip()
+    if args.expected_head:
+        fetched = git(repository, "rev-parse", "FETCH_HEAD").stdout.strip()
+        if previous != args.expected_head or fetched != args.expected_head:
+            raise ScriptError("environment head changed since switch intent")
     if not (repository / FOLDER / "studio/kustomization.yaml").is_file():
         raise ScriptError(f"{repository} has no {FOLDER}/studio/; set it up from the template first")
 
@@ -90,7 +89,8 @@ def deploy(args, record):
         git(repository, "-c", f"user.name={IDENTITY}", "-c", f"user.email={IDENTITY}@users.noreply.invalid",
             "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", f"Deploy {args.release} to dev",
             "-m", f"Release commit {record['commit']}, digests from release-images.json (deploy/k8s/scripts/write-env).")
-        pushed = git(repository, "push", "origin", f"HEAD:{branch}", check=False, environment=environment)
+        lease = [f"--force-with-lease=refs/heads/{branch}:{previous}"] if args.expected_head else []
+        pushed = git(repository, "push", *lease, "origin", f"HEAD:{branch}", check=False, environment=environment)
         if pushed.returncode:
             detail = (pushed.stderr or pushed.stdout).strip().splitlines()
             raise ScriptError(f"the push was refused, the deploy commit is undone: {detail[-1] if detail else 'no detail'}")
@@ -125,11 +125,12 @@ def write_env(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--release", required=True, help="release id v<major>.<minor>.<patch>")
+    parser.add_argument("--release", required=True, help="release id or exact-SHA DEV candidate id")
     parser.add_argument("--env", required=True, choices=release_images.ENVIRONMENTS)
     parser.add_argument("--repository", help="checkout of the environment repository")
     parser.add_argument("--record", default="release-images.json",
                         help="release-images.json of the release (default: ./release-images.json)")
+    parser.add_argument("--expected-head", help="refuse if the remote environment head changed")
     parser.add_argument("--current-schema", type=int, help="observed DEV store schema for a rehearsal switch")
     parser.add_argument("--target-schema", type=int, help="store schema supported by the exact target release")
     parser.add_argument("--dry-run", action="store_true", help="write a copy of clusters/dev/ and commit nothing")

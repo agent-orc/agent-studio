@@ -18,6 +18,7 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import rehearsal_receipts as proof  # noqa: E402
 from deploy_tools import release_images  # noqa: E402
+from dev_observations import WORKLOAD_IMAGES  # noqa: E402
 
 loader = importlib.machinery.SourceFileLoader("dev_rehearsal", str(SCRIPTS / "dev-rehearsal"))
 spec = importlib.util.spec_from_loader(loader.name, loader)
@@ -51,7 +52,7 @@ class RehearsalTests(unittest.TestCase):
         self.pods = [{"workload": workload, "imageKey": key, "uid": workload,
                       "image": f"{self.record['images'][key]['repository']}@{self.candidate['digests'][key]}",
                       "imageId": f"{self.record['images'][key]['repository']}@{self.candidate['digests'][key]}",
-                      "ready": True, "terminating": False} for workload, key in rehearsal.WORKLOAD_IMAGES.items()]
+                      "ready": True, "terminating": False} for workload, key in WORKLOAD_IMAGES.items()]
         self.samples = [{"id": sample_id, "at": proof.now(), "status": 200, "commit": self.record["commit"],
                          "releaseId": self.record["release"], "pods": self.pods} for sample_id in ("s1", "s2", "lost1", "lost2")]
         reader = {"role": "studio", "instance": "studio", "revision": self.record["commit"], "resolved": True}
