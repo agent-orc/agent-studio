@@ -29,7 +29,10 @@ public sealed partial class RemoteTaskRunner
         if (slot.SkillExtension is { } completed)
         {
             if (result.Decision.RawFacts.SessionId is { } sessionId && sessionId != slot.InputSessionId)
+            {
+                selection.WriteDeliveryEvidence(results, "failed", "skill-extension-session-changed", completed);
                 return (null, BlockSkillDelivery(result, "skill-extension-session-changed"));
+            }
             var receipt = selection.Revise(completed);
             selection.WriteReceipt(results, receipt);
             selection = selection with { Receipt = receipt };
@@ -44,6 +47,7 @@ public sealed partial class RemoteTaskRunner
         catch (Exception ex) when (ex is IOException or InvalidOperationException)
         {
             shipper.Add("system", $"[runner] Developer skill delivery diff could not be read. {ex.Message}");
+            selection.WriteDeliveryEvidence(results, "failed", "skill-delivery-diff-unavailable");
             return (null, BlockSkillDelivery(result, "skill-delivery-diff-unavailable"));
         }
         var entries = RunSkillPolicy.Delivery(selection, paths);
@@ -53,16 +57,25 @@ public sealed partial class RemoteTaskRunner
         if (failure is not null)
         {
             if (slot.SkillExtension is null) selection.WriteReceipt(results, selection.Revise(entries));
+            selection.WriteDeliveryEvidence(results, "failed", failure,
+                entries.Where(entry => entry.Reason == RunSkillSelection.OmittedBudget).ToArray());
             return (null, BlockSkillDelivery(result, failure));
         }
         if (slot.SkillExtension is not null)
-            return (null, BlockSkillDelivery(result, "skill-extension-changed-scope"));
+        {
+            const string reason = "skill-extension-changed-scope";
+            selection.WriteDeliveryEvidence(results, "failed", reason, entries);
+            return (null, BlockSkillDelivery(result, reason));
+        }
 
         var session = string.IsNullOrWhiteSpace(result.Decision.RawFacts.SessionId)
             ? slot.InputSessionId : result.Decision.RawFacts.SessionId;
         if (string.IsNullOrWhiteSpace(session))
-            return (null, BlockSkillDelivery(result,
-                "skill-extension-session-missing: no session id in raw facts, slot input session, or captured session (worker log)."));
+        {
+            const string reason = "skill-extension-session-missing: no session id in raw facts, slot input session, or captured session (worker log).";
+            selection.WriteDeliveryEvidence(results, "failed", reason, entries);
+            return (null, BlockSkillDelivery(result, reason));
+        }
 
         // Persist the new worker location before spawn. The daemon can recover
         // the worker identity from that directory if it exits during handoff.
@@ -95,6 +108,7 @@ public sealed partial class RemoteTaskRunner
         {
             _state.Save(slot);
             shipper.Add("system", $"[runner] Developer skill extension failed to start. {ex.Message}");
+            selection.WriteDeliveryEvidence(results, "failed", "skill-extension-launch-failed", entries);
             return (null, BlockSkillDelivery(result, "skill-extension-launch-failed"));
         }
         extension = _state.Save(extension with

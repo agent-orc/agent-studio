@@ -131,3 +131,35 @@ the caller may read count. A card that no longer exists keeps its job id as
 `cardKey` with null `title` and `state`. Team member, engine and brief check
 runs have no card and do not appear. The detail reads the newest 2,000 runs
 that recorded the skill. An empty `usage` shows as "Not used yet".
+
+## Skill delivery events
+
+The decision-records SQLite store keeps `skill_delivery_events` with the attempt
+ID, task key, project ID, mode, role ID, skill ID, semantic version, content
+digest, estimated tokens, event, reason, source and UTC time. The attempt,
+skill, digest and event form the unique key. A missing digest has a single
+empty key in storage and is returned as null.
+
+Revision 1 records `selected` for included candidates and `omitted` for the
+other candidates. A completed revision 2 adds `extended` for added skills.
+Confirmed worker launches record `delivered` for included candidates.
+Admission overflow and delivery-check failures record `failed` with the
+failure reason. A budget-refused revision 2 cannot establish an extension.
+Live receipts carry an optional `recordedAt` timestamp. Launch and failure
+evidence travels with the results as `skill-delivery-<attempt-hash>-<candidate-hash>-<event>.json`.
+The server indexes local evidence and remote artifact uploads; a background
+pass also indexes existing receipts including archived cards. Legacy receipts
+use their file modification time and source `imported`; their selection and
+extension facts are preserved without inferring an initial successful launch.
+Repeated imports and retries insert each fact only once.
+
+`GET /api/workspaces/{workspaceId}/skills/{namespace}/{name}/deliveries` requires
+`workspace.read`. It returns only events for projects in that workspace the
+caller may read. Optional query parameters are `projectId`, `version`, `mode`,
+`from` and `to` (inclusive ISO timestamps), `page` (default 1) and
+`pageSize` (default 50, maximum 200). Invalid ranges and page values return
+400. The response has `events` (newest first), `page`, `pageSize`, `total`
+and `delivered` (distinct attempts with delivered or extended events across
+the filtered result, independent of pagination). Omitted and failed events
+contribute no deliveries. Estimated skill tokens are descriptive and are
+already included in input tokens; the token ledger requires no extra charge.

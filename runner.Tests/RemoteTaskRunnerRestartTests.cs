@@ -179,8 +179,14 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
         var exitCode = await runner.ReattachAsync(slot, _deadline.Token);
         Assert.True(exitCode == (missingSession ? 1 : 0), $"Runner exit {exitCode}\n{string.Join("\n", logs)}\n{server.LogBodies}");
         var results = Path.Combine(work, "tasks", GitWorkspace.SafeSegment(lease.TaskKey), "results");
+        var delivered = Assert.Single(Directory.GetFiles(results, "skill-delivery-*-delivered.json"));
+        var evidence = JsonSerializer.Deserialize<RunSkillDeliveryEvidence>(await File.ReadAllTextAsync(delivered), json)!;
+        Assert.Equal("studio/dotnet", Assert.Single(evidence.Receipt.Candidates).SkillId);
         if (missingSession)
         {
+            var failed = Assert.Single(Directory.GetFiles(results, "skill-delivery-*-failed.json"));
+            var failure = JsonSerializer.Deserialize<RunSkillDeliveryEvidence>(await File.ReadAllTextAsync(failed), json)!;
+            Assert.Equal("studio/design", Assert.Single(failure.Receipt.Candidates).SkillId);
             Assert.False(File.Exists(Path.Combine(results, "extension-arguments.txt")));
             using var completion = JsonDocument.Parse(server.CompletionBodies.ToString());
             Assert.Equal("Blocked", completion.RootElement.GetProperty("outcome").GetString());

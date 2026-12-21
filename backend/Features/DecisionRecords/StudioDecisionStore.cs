@@ -243,6 +243,19 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
         {
             connection.Open();
             using var schema = Command(connection, null, """
+                CREATE TABLE IF NOT EXISTS skill_delivery_events (
+                    attempt_id TEXT NOT NULL, task_key TEXT NOT NULL, project_id TEXT NOT NULL,
+                    mode TEXT NOT NULL, role_id TEXT NOT NULL, skill_id TEXT NOT NULL,
+                    version TEXT, digest TEXT NOT NULL, estimated_tokens INTEGER,
+                    event TEXT NOT NULL, reason TEXT NOT NULL, source TEXT NOT NULL, at_utc TEXT NOT NULL,
+                    PRIMARY KEY(attempt_id, skill_id, digest, event)
+                ) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS skill_receipt_imports (
+                    project_id TEXT NOT NULL, attempt_id TEXT NOT NULL, revision INTEGER NOT NULL,
+                    PRIMARY KEY(project_id, attempt_id, revision)
+                ) WITHOUT ROWID;
+                CREATE INDEX IF NOT EXISTS skill_delivery_lookup
+                    ON skill_delivery_events(skill_id, project_id, at_utc);
                 CREATE TABLE IF NOT EXISTS design_review_rollout (
                     id INTEGER PRIMARY KEY CHECK(id = 1), started_at TEXT NOT NULL
                 );

@@ -20,6 +20,19 @@ public partial class ProjectRunner
         return File.Exists(path) ? JsonSerializer.Deserialize<LocalSkillRun>(File.ReadAllText(path), SkillJson) : null;
     }
 
+    private void RecordLocalSkillLaunch(TaskInfo task, RunSkillSelection selection)
+    {
+        try
+        {
+            selection.WriteDeliveryEvidence(TaskPaths.ResultsDir(task.FolderPath), "delivered");
+            _versions?.TryImportSkillReceipts(task);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "Skill launch evidence could not be written for {JobId}; recovery or completion retries it.", task.Id);
+        }
+    }
+
     private async Task<(bool Started, string? Failure, CliExecution Execution)> CheckSkillDeliveryAsync(
         TaskInfo task, string jobKey, ActiveRun run, LocalSkillRun skillRun, CliExecution execution)
     {
@@ -40,7 +53,11 @@ public partial class ProjectRunner
                     + (execution.DurationSeconds ?? 0),
             };
             if (cli.GetCapturedSessionId(jobKey) is { } captured && captured != skillRun.Session)
+            {
+                selection.WriteDeliveryEvidence(TaskPaths.ResultsDir(task.FolderPath), "failed",
+                    "skill-extension-session-changed", skillRun.Extension);
                 return (false, "skill-extension-session-changed", execution);
+            }
             var revision = selection.Revise(skillRun.Extension!);
             selection.WriteReceipt(TaskPaths.ResultsDir(task.FolderPath), revision);
             selection = selection with { Receipt = revision };
@@ -54,6 +71,7 @@ public partial class ProjectRunner
         catch (IOException ex)
         {
             _logger.LogWarning(ex, "Developer skill delivery diff could not be read for {JobId}", task.Id);
+            selection.WriteDeliveryEvidence(TaskPaths.ResultsDir(task.FolderPath), "failed", "skill-delivery-diff-unavailable");
             return (false, "skill-delivery-diff-unavailable", execution);
         }
         var entries = MonolithTransitionAdapter.CheckSkillDelivery(selection, paths);
@@ -63,13 +81,24 @@ public partial class ProjectRunner
         if (failure is not null)
         {
             if (!completingExtension) selection.WriteReceipt(TaskPaths.ResultsDir(task.FolderPath), selection.Revise(entries));
+            selection.WriteDeliveryEvidence(TaskPaths.ResultsDir(task.FolderPath), "failed", failure,
+                entries.Where(entry => entry.Reason == RunSkillSelection.OmittedBudget).ToArray());
             return (false, failure, execution);
         }
-        if (completingExtension) return (false, "The skill extension changed paths requiring another skill.", execution);
+        if (completingExtension)
+        {
+            const string reason = "The skill extension changed paths requiring another skill.";
+            selection.WriteDeliveryEvidence(TaskPaths.ResultsDir(task.FolderPath), "failed", reason, entries);
+            return (false, reason, execution);
+        }
 
         var session = cli.GetCapturedSessionId(jobKey) ?? run.Plan?.SessionToResume;
         if (!cli.IsCompatibleSessionName(session))
-            return (false, "The skill extension requires the original CLI session.", execution);
+        {
+            const string reason = "The skill extension requires the original CLI session.";
+            selection.WriteDeliveryEvidence(TaskPaths.ResultsDir(task.FolderPath), "failed", reason, entries);
+            return (false, reason, execution);
+        }
 
         var stopGate = _localAuthorityTaskKeys.TryGetValue(task.Id, out var authorityKey)
             ? _localRunClaims?.StopGate(authorityKey) : null;
@@ -88,9 +117,10 @@ public partial class ProjectRunner
                 permissionMode: _projectSettings.ResolveCliMode(ProjectName, cli.CliType).Mode,
                 contextMode: _projectSettings.ResolveContextMode(ProjectName, cli.CliType, task.ContextMode).Mode,
                 environment: run.Preparation?.Environment, ct: CancellationToken.None);
-            return started is null
-                ? (false, $"Could not start the skill extension. {error}", execution)
-                : (true, null, execution);
+            if (started is not null) return (true, null, execution);
+            var reason = $"Could not start the skill extension. {error}";
+            selection.WriteDeliveryEvidence(TaskPaths.ResultsDir(task.FolderPath), "failed", reason, entries);
+            return (false, reason, execution);
         }
         finally { stopGate?.Release(); }
     }

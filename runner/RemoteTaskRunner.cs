@@ -2203,6 +2203,7 @@ public sealed partial class RemoteTaskRunner
         Func<bool>? operatorStopRequested = null)
     {
         var process = DurableAgentProcess.Attach(slot);
+        slot.RunSpec?.SkillSelection?.WriteDeliveryEvidence(ResultsDir(slot.TaskKey), "delivered");
         var activeInvocation = CliSelection.Describe(_options, slot.RunSpec);
         var federatedAuth = slot.RunSpec?.FederatedProviderAuth == true;
         var modelGeneration = RunnerModelAcceptanceProbe.Shared.CredentialGeneration(activeInvocation.CliType);
