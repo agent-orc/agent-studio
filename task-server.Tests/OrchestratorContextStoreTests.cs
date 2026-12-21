@@ -156,6 +156,58 @@ public sealed class OrchestratorContextStoreTests
     }
 
     [Fact]
+    public async Task Question_and_answer_turns_round_trip_and_replay_idempotently()
+    {
+        using var temp = new TempDirectory();
+        var store = Store(temp.Path);
+        await store.InitializeAsync();
+        var workspace = await store.CreateWorkspaceAsync(
+            new CreateWorkspaceRequest("Workspace"), "test", default);
+        var project = await store.CreateProjectAsync(
+            new CreateProjectRequest(workspace.WorkspaceId, "Agent Studio", "AGT"),
+            "test",
+            default);
+        var question = new OrchestratorChatQuestionDto("deploy-target", "Where should it run?",
+            [new("staging", "Staging", "Safe first stop.", true), new("production", "Production", null, false)],
+            AllowOther: true);
+        var askedAt = new DateTime(2026, 12, 21, 10, 0, 0, DateTimeKind.Utc);
+        var reply = new OrchestratorContextTurnDto(
+            "orch_q", askedAt, "orchestrator", "I need a target.",
+            Metadata: new OrchestratorChatMetadataDto("gpt-5.5", "medium", null, "runner-01",
+                null, null, null, null, null, null, null, null, null, null))
+        {
+            Question = question,
+        };
+        var answer = new OrchestratorContextTurnDto(
+            "usr_a", askedAt.AddSeconds(1), "user", "Answer to question `deploy-target`: Staging (option `staging`)")
+        {
+            Answer = new("deploy-target", "staging", null),
+        };
+        foreach (var turn in new[] { reply, answer, reply, answer })
+            await store.AppendOrchestratorContextTurnAsync(
+                project.ProjectId, null, new AppendOrchestratorContextTurnRequest(turn), "test", default);
+
+        await Assert.ThrowsAsync<TaskServerConflictException>(() => store.AppendOrchestratorContextTurnAsync(
+            project.ProjectId, null,
+            new AppendOrchestratorContextTurnRequest(reply with { Question = question with { Options = question.Options.Take(1).Append(new("other", "Other", null, false)).ToArray() } }),
+            "test", default));
+        await Assert.ThrowsAsync<TaskServerConflictException>(() => store.AppendOrchestratorContextTurnAsync(
+            project.ProjectId, null,
+            new AppendOrchestratorContextTurnRequest(answer with { Answer = new("deploy-target", "production", null) }),
+            "test", default));
+
+        var transcript = await store.ReadOrchestratorContextAsync(project.ProjectId, null, 20, "test", default);
+        Assert.Equal(2, transcript.Turns.Count);
+        var storedQuestion = transcript.Turns[0].Question!;
+        Assert.Equal((question.Id, question.Question, question.AllowOther),
+            (storedQuestion.Id, storedQuestion.Question, storedQuestion.AllowOther));
+        Assert.Equal(question.Options, storedQuestion.Options);
+        Assert.Null(transcript.Turns[0].MemberInstanceId);
+        Assert.Equal(answer.Answer, transcript.Turns[1].Answer);
+        Assert.Null(transcript.Turns[1].Question);
+    }
+
+    [Fact]
     public async Task Legacy_import_is_idempotent_and_keeps_the_source_outside_the_central_store()
     {
         using var temp = new TempDirectory();

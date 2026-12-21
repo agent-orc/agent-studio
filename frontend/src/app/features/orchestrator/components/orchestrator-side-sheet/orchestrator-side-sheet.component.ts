@@ -26,6 +26,7 @@ import type {
 } from '../../../../features/orchestrator';
 import { AssignmentPanelComponent } from '../../../team-member-team';
 import { OrchestratorThreadTimeline } from './orchestrator-thread-timeline';
+import { questionReply, type QuestionChoice, type QuestionReply } from '../../chat-question';
 import type { ChatSessionRow } from '../../state/chat-session-list';
 import { ChatComponent } from 'coding-agent-chat/composer';
 import { ConversationViewComponent } from 'coding-agent-chat/conversation';
@@ -961,7 +962,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
    */
   private readonly bugEventTargets = new Map<string, { jobId: string; watchPath: string }>();
 
-  async onSubmit(event: ChatSubmitEvent): Promise<void> {
+  async onSubmit(event: ChatSubmitEvent, answer?: QuestionReply['answer']): Promise<void> {
     if (this.assignments()?.command(event.text)) return;
     if (this.loading() || this.executionReadiness()?.ready === false) return;
     const proj = this.effectiveProject();
@@ -998,7 +999,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
       text,
       pending: true,
     };
-    const send = this.composeSend(contextKey, text);
+    const send = this.composeSend(contextKey, text, answer);
     this.timeline.updateTurns(contextKey, current => [...current, localTurn]);
     this.chatActivity.start(contextKey);
     const { body, accepted: sendAccepted } = await send;
@@ -1023,7 +1024,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
    * queue with the same body a send carries. Commands and directives need no
    * turn, so they run at once as before.
    */
-  async onFollowUpQueued(item: ChatQueuedFollowUp): Promise<void> {
+  async onFollowUpQueued(item: ChatQueuedFollowUp, answer?: QuestionReply['answer']): Promise<void> {
     const contextKey = this.contextKey();
     const text = item.text.trim();
     if (!contextKey || !text) return;
@@ -1032,7 +1033,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
       await this.onSubmit({ text, attachments: [] });
       return;
     }
-    const { body, accepted } = await this.composeSend(contextKey, text);
+    const { body, accepted } = await this.composeSend(contextKey, text, answer);
     this.followUps.queue(contextKey, item, body);
     accepted();
   }
@@ -1043,11 +1044,11 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
    * turn; project scope may leave it out once. `accepted` clears those
    * one-message choices once the body has gone out.
    */
-  private async composeSend(contextKey: string, text: string) {
+  private async composeSend(contextKey: string, text: string, answer?: QuestionReply['answer']) {
     const included = this.automaticContextIncluded();
     const selection = this.composerModel.effectiveSelection();
     const snapshot = {
-      contextKey, text, capturedAt: new Date(),
+      contextKey, text, answer, capturedAt: new Date(),
       navigation: included ? {
         activeJobId: this.effectiveJobId(), activeTaskKey: this.effectiveJobKey(),
         activeJobTitle: this.effectiveJobTitle(), activeJobState: this.effectiveJobState(),
@@ -1067,6 +1068,12 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
       this.refreshContextSessions();
     };
     return { body, accepted };
+  }
+
+  /** CH-9: an option click goes out as the next user message carrying its structured answer. */
+  onOptionChosen(choice: QuestionChoice): void {
+    const reply = questionReply(this.turns(), choice);
+    if (reply) void (this.sending() ? this.onFollowUpQueued(reply.message, reply.answer) : this.onSubmit(reply.message, reply.answer));
   }
 
   /** A streamed turn ended: its stored reply replaces the streamed text (CH-3). */

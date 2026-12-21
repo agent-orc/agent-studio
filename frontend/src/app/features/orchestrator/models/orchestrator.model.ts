@@ -213,6 +213,27 @@ export interface OrchestratorChatTurn {
   proposals?: ChatActionProposal[] | null;
   decisions?: ChatDecision[] | null;
   noted?: { workspaceId: string; instanceId: string; noteIds: string[] } | null;
+  /** Structured question of this reply from a fenced `studio-question` block (CH-9). */
+  question?: ChatQuestion | null;
+  /** The structured answer this user turn gave to an earlier question (CH-9). */
+  answer?: ChatQuestionAnswer | null;
+}
+
+/** A question with 2 to 6 option buttons (CH-9, backend `ChatQuestion`). */
+interface ChatQuestion {
+  /** The model's question id; the answer names it. */
+  id: string;
+  question: string;
+  options: { id: string; label: string; detail?: string | null; recommended: boolean }[];
+  /** Offer a free-text Other answer next to the options. */
+  allowOther: boolean;
+}
+
+/** The person's answer to a {@link ChatQuestion}: an option id or free text (backend `ChatQuestionAnswer`). */
+export interface ChatQuestionAnswer {
+  questionId: string;
+  optionId?: string | null;
+  text?: string | null;
 }
 
 export interface ChatDecision {

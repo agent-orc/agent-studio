@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Data.Sqlite;
 
@@ -687,9 +688,13 @@ public sealed partial class TaskServerStore
             Handover = member?.Handover,
             Decisions = member?.Decisions,
             Noted = member?.Noted,
+            Question = member?.Question,
+            Answer = member?.Answer,
         };
     }
 
+    // Optional turn fields without a column of their own; the CH-9 question
+    // and answer ride here too, so the table keeps its schema.
     private sealed record MemberTurnFields(
         string? MemberInstanceId,
         string? MemberHandle,
@@ -699,23 +704,33 @@ public sealed partial class TaskServerStore
         string? RunId,
         OrchestratorChatHandoverDto? Handover,
         IReadOnlyList<OrchestratorChatDecisionDto>? Decisions,
-        OrchestratorChatNotesReceiptDto? Noted)
+        OrchestratorChatNotesReceiptDto? Noted,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OrchestratorChatQuestionDto? Question = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OrchestratorChatQuestionAnswerDto? Answer = null)
     {
         internal static MemberTurnFields? FromTurn(OrchestratorContextTurnDto turn) =>
             turn is { MemberInstanceId: null, MemberHandle: null, MemberName: null, MemberRole: null,
-                RecipientReason: null, RunId: null, Handover: null, Decisions: null, Noted: null }
+                RecipientReason: null, RunId: null, Handover: null, Decisions: null, Noted: null,
+                Question: null, Answer: null }
                 ? null
                 : new(turn.MemberInstanceId, turn.MemberHandle, turn.MemberName, turn.MemberRole,
-                    turn.RecipientReason, turn.RunId, turn.Handover, turn.Decisions, turn.Noted);
+                    turn.RecipientReason, turn.RunId, turn.Handover, turn.Decisions, turn.Noted,
+                    turn.Question, turn.Answer);
 
         internal static bool Matches(MemberTurnFields? left, MemberTurnFields? right) =>
             left is null || right is null ? left == right :
-                left with { Decisions = null, Noted = null } == right with { Decisions = null, Noted = null }
+                left with { Decisions = null, Noted = null, Question = null } == right with { Decisions = null, Noted = null, Question = null }
+                && SameQuestion(left.Question, right.Question)
                 && (left.Decisions ?? []).SequenceEqual(right.Decisions ?? [])
                 && (left.Noted is { } receipt && right.Noted is { } other
                     ? receipt.WorkspaceId == other.WorkspaceId && receipt.InstanceId == other.InstanceId &&
                         receipt.NoteIds.SequenceEqual(other.NoteIds)
                     : left.Noted == right.Noted);
+
+        private static bool SameQuestion(OrchestratorChatQuestionDto? left, OrchestratorChatQuestionDto? right) =>
+            left is null || right is null ? left == right :
+                left.Id == right.Id && left.Question == right.Question && left.AllowOther == right.AllowOther
+                && left.Options.SequenceEqual(right.Options);
 
         internal static MemberTurnFields? FromJson(string? json) =>
             json is null ? null : JsonSerializer.Deserialize<MemberTurnFields>(json, JsonSerializerOptions.Web);
@@ -769,6 +784,8 @@ public sealed partial class TaskServerStore
                 Handover = null,
                 Decisions = null,
                 Noted = null,
+                Question = null,
+                Answer = null,
             };
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
             JsonSerializer.Serialize(payload)))).ToLowerInvariant();
