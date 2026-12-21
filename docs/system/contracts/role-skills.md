@@ -82,6 +82,20 @@ SHA-256 over the delivered UTF-8 text. Reasons are `included`,
 `source-missing`. Fields whose source is unavailable may be null. Receipts
 appear in the card's results and do not count as authored deliverables.
 
+`GET /api/tasks/{jobId}/details/skills?project=<project>` (AGT-5262) returns
+the card's receipts in the task detail resource envelope. `data.receipts` lists
+every `results/skill-selection-<attempt-hash>-r<n>.json` file ordered by
+attempt, then revision. The attempt hash carries no order, so attempts follow
+the earliest write time of their receipt files, and `attempt` numbers them from
+1. Each entry carries `attempt`, `file`, `writtenUtc` and the parsed `receipt`.
+`data.unreadable` names receipt files that could not be parsed. A card without
+receipts answers an empty `receipts` list. The card detail shows them in the
+Skills delivered panel: per attempt and revision, each skill with its version,
+the first 12 digest characters, estimated tokens and reason, delivered entries
+first. It reads "No skills delivered" when there is no receipt. Each skill links
+to `#/workspace/team/skills?skill=<id>`, which opens the Skill library on that
+skill.
+
 Before review, the runner compares changed repository paths with the same
 mode and triggers. A miss adds one turn in the original CLI session with
 the missing skills and an instruction to check the diff. The runner uses
@@ -128,6 +142,7 @@ entry per card whose coding or review runs recorded the skill in their
 `projectName`, `cardKey`, `title`, `state`, `lastUsedUtc`, `runs` and
 `versions`, the recorded semantic versions. Only projects of the workspace that
 the caller may read count. A card that no longer exists keeps its job id as
-`cardKey` with null `title` and `state`. Team member, engine and brief check
+`cardKey` with null `title` and `state`; the library links every other card
+row to `#/tasks/<cardKey>`. Team member, engine and brief check
 runs have no card and do not appear. The detail reads the newest 2,000 runs
 that recorded the skill. An empty `usage` shows as "Not used yet".

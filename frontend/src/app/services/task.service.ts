@@ -5,7 +5,7 @@ import { HttpClient, HttpErrorResponse, HttpHeaders, HttpParams } from '@angular
 import { Subject, catchError, finalize, forkJoin, map, switchMap, tap, throwError, timer, type Observable } from 'rxjs';
 import { isGitFactsWarming, retryWhileWarming } from '../utils/git-facts-warming';
 import { sortLaneLikeBoard } from './lane-sort.util';
-import type { TaskCore, TaskResource, ResourceName } from '../models/task-core.model';
+import type { TaskCore, TaskResource, ResourceName, TaskSkillsData } from '../models/task-core.model';
 import type {
   ArchivedTasksResponse,
   BoardCardReference,
@@ -1014,6 +1014,21 @@ export class TaskService {
     if (evidence) params = params.set('evidence', 'true');
     return this.http.get<TaskResource<T>>(
       `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/details/${resource}`, { params });
+  }
+
+  /**
+   * The card's Developer skill receipts (AGT-5262), outside the generation-bound
+   * resource set: receipts only grow, so the read is not tied to a painted core.
+   */
+  getSkillReceipts(jobId: string, project: string, attempt = 0): Observable<TaskSkillsData> {
+    const params = new HttpParams().set('project', project);
+    return this.http.get<{ data: TaskSkillsData }>(
+      `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/details/skills`, { params, observe: 'response' },
+    ).pipe(switchMap(response => response.status === 202
+      ? attempt < 20
+        ? timer(100 + 50 * attempt).pipe(switchMap(() => this.getSkillReceipts(jobId, project, attempt + 1)))
+        : throwError(() => new Error('Task still warming'))
+      : [response.body!.data]));
   }
 
   findCommitOwner(sha: string) {

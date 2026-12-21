@@ -537,6 +537,7 @@
 /api/tasks/{jobId}/details/history	free	-	-	-
 /api/tasks/{jobId}/details/overview	free	-	-	-
 /api/tasks/{jobId}/details/review	free	-	-	-
+/api/tasks/{jobId}/details/skills	free	-	-	-
 /api/tasks/{jobId}/details/usage	free	-	-	-
 /api/tasks/{jobId}/failure/continue	free	-	-	-
 /api/tasks/{jobId}/files/{**path}	free	-	-	-

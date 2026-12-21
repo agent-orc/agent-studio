@@ -1,6 +1,8 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
+import { ensureBrowserStorage, captureStorageKeys } from '../../../../testing/browser-storage';
+import { StudioTabStateService } from '../../../core/navigation/studio-tab-state.service';
 import { SkillLibraryComponent } from './skill-library';
 import type { SkillLibraryDetail, SkillLibraryEntry } from './skill-library.model';
 
@@ -58,7 +60,39 @@ describe('SkillLibraryComponent', () => {
     expect(cards[0]).toContain('DEMO-2');
     expect(cards[0]).toContain('2 runs · v1.0.0');
     expect(cards[1]).toContain('Card no longer on the board');
+    // AGT-5262: an existing card links back to its task route; a removed card has nothing to open.
+    expect(element.querySelector('[data-testid="skill-usage-card-DEMO-2"]')?.getAttribute('href')).toBe('#/tasks/DEMO-2');
+    expect(element.querySelector('[data-testid="skill-usage-card-DEMO-1"]')).toBeNull();
     expect(element.querySelector('[data-testid="skill-detail"] app-loading-surface')).toBeNull();
+  });
+
+  it('opens on the skill a card links to, and on a later link without reloading the list', () => {
+    ensureBrowserStorage();
+    const restore = captureStorageKeys(localStorage, ['atp.studio.tabs.v1']);
+    try {
+      TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+      const tabs = TestBed.inject(StudioTabStateService);
+      tabs.open({ kind: 'team', teamMemberId: 'skills', skillId: 'studio/dotnet' });
+      const fixture = TestBed.createComponent(SkillLibraryComponent);
+      fixture.componentRef.setInput('workspaceId', 'ws-1');
+      fixture.componentRef.setInput('workspaceName', 'Workspace one');
+      fixture.detectChanges();
+      const http = TestBed.inject(HttpTestingController);
+      const element = fixture.nativeElement as HTMLElement;
+      http.expectOne(list).flush([skill('studio/angular'), skill('studio/design'), skill('studio/dotnet')]);
+      fixture.detectChanges();
+
+      expect(row(element, 'studio/dotnet').getAttribute('class')).toContain('selected');
+      http.expectOne(list + '/studio/dotnet').flush({ skill: skill('studio/dotnet'), usage: [] });
+
+      // A later skill link replaces the open library tab; the list is not read again.
+      tabs.open({ kind: 'team', teamMemberId: 'skills', skillId: 'studio/design' });
+      fixture.detectChanges();
+      expect(row(element, 'studio/design').getAttribute('class')).toContain('selected');
+      http.expectOne(list + '/studio/design').flush({ skill: skill('studio/design'), usage: [] });
+    } finally {
+      restore();
+    }
   });
 
   it('says a skill without recorded runs is not used yet', () => {

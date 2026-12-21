@@ -521,6 +521,7 @@ export class StudioTabStateService {
           ...(tab.teamMemberId && tab.reportId ? { reportId: tab.reportId } : {}),
           ...(tab.teamMemberId && tab.memberSection === 'notes' ? { memberSection: tab.memberSection } : {}),
           ...(tab.teamMemberId?.startsWith('goals:') && tab.goalKey ? { goalKey: tab.goalKey } : {}),
+          ...(tab.teamMemberId === 'skills' && tab.skillId ? { skillId: tab.skillId } : {}),
           ...(tab.workspaceId && tab.teamMemberId === 'magazine' && tab.issueId ? { issueId: tab.issueId } : {}) };
       case 'structure':
         return { kind: 'structure', ...(tab.projectName ? { projectName: tab.projectName } : {}) };
