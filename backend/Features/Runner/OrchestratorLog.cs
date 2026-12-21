@@ -674,4 +674,8 @@ public static class OrchestratorLogTopics
     public const string EnvironmentIncidentRecovered = "environment-incident-recovered";
     /// <summary>IP-14: an environment TLS certificate is within 14 or 3 days of expiry.</summary>
     public const string EnvironmentCertificateExpiring = "environment-certificate-expiring";
+    /// <summary>AGT-5244: a quota distribution review step move was applied, restored, superseded or failed.</summary>
+    public const string DistributionStepMove = "distribution_step_move";
+    /// <summary>AGT-5244: a reset-tail cap allowance was applied, restored or failed.</summary>
+    public const string DistributionAllowance = "distribution_allowance";
 }
