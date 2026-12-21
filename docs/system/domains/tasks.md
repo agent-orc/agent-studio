@@ -1230,6 +1230,14 @@ selected task metadata in every live and archive state. For each successfully
 scanned task directory, `task.json` wins when present, with `job.json` accepted
 only as the fallback.
 
+For folder-backed cards, `task.json` may carry an optional direct goal link
+`goal: { "key": "AGT-G12", "milestone": "M2" }`. The key identifies a goal,
+and the optional milestone uses `M<n>` or is absent. Card list, grouped,
+detail and core reads return the link when present, including completed-card
+summaries. Existing cards without a goal omit the field. Metadata rewrites,
+including lane moves, preserve the stored link. This read contract requires
+no migration.
+
 For folder-backed cards, `task.json` may persist `tags[]` and
 `taggingStatus`. Auto-tagging writes `taggingStatus: "tagged"` when it applies
 registry tags. When confidence is below the threshold, the proposal status and
