@@ -17,6 +17,7 @@ namespace AgentStudio.Tests;
 /// Mirrors the FeatureFolderBoundary / PromptCoverage precedent: a deterministic
 /// scanner plus a build-breaking fact, and a fixture proving the guard fires.
 /// </summary>
+[Trait("Category", "Guard")]
 public class WikiPathCentralizationGuardTests
 {
     private static string RepoRoot()
