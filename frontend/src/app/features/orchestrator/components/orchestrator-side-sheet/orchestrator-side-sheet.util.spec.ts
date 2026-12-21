@@ -147,6 +147,31 @@ describe('orchestrator-side-sheet.util', () => {
   });
 
   describe('buildOrchestratorConversationEvents', () => {
+    it('shows the configured and the executed model on a turn that ran another model (CH-10)', () => {
+      const recorded: OrchestratorChatTurn = {
+        id: 'fallback-reply',
+        ts: '2026-12-19T10:00:00Z',
+        role: 'orchestrator',
+        text: 'Answered by the fallback.',
+        model: 'claude-haiku-5-5',
+        cliType: 'claude',
+        configuredModel: 'gpt-6.2-sol',
+        metadata: { model: 'claude-haiku-5-5', effort: 'low' },
+      };
+      const same: OrchestratorChatTurn = {
+        ...recorded, id: 'same-reply', ts: '2026-12-19T10:01:00Z',
+        model: 'gpt-6.2-sol', configuredModel: 'gpt-6.2-sol', metadata: { model: 'gpt-6.2-sol' },
+      };
+
+      const [fallback, plain] = buildOrchestratorConversationEvents([recorded, same], [], [], 'demo', 'project:demo');
+
+      expect(fallback).toMatchObject({
+        model: 'claude-haiku-5-5 (configured gpt-6.2-sol)',
+        metadata: { model: 'claude-haiku-5-5 (configured gpt-6.2-sol)' },
+      });
+      expect(plain).toMatchObject({ model: 'gpt-6.2-sol', metadata: { model: 'gpt-6.2-sol' } });
+    });
+
     it('dedupes optimistic turns, resolves attachments, maps actors, and sorts the transcript', () => {
       const server: OrchestratorChatTurn[] = [
         {

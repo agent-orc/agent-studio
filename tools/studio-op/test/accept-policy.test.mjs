@@ -84,3 +84,36 @@ test('every refusal is reported, not only the first', () => {
     reviewProjection({ attempts: [] }));
   assert.deepEqual(codes(result), ['not-in-human-review', 'decision-card', 'evidence-missing']);
 });
+
+// AGT-5228: a documentation-only delivery with no applicable build/test gate.
+const docsOnly = (overrides = {}) => ({ evidenceClass: 'docs-only', satisfied: true, reviewId: 'review-1',
+  integrationSha: 'a'.repeat(40), reason: 'Documentation-only delivery.', ...overrides });
+const noGate = remoteAttempt({ buildTestsResult: 'not-proven' });
+
+test('docs-only evidence stands in for build and test evidence', () => {
+  const result = evaluateAcceptance(card('DEMO-1', { kind: 'concept' }),
+    reviewProjection({ attempts: [noGate], acceptanceEvidence: docsOnly() }));
+  assert.equal(result.acceptable, true, JSON.stringify(result.reasons));
+  assert.equal(result.evidence.evidenceClass, 'docs-only');
+});
+
+test('without a satisfied docs-only class, a delivery with one code file stays with the Owner', () => {
+  const unsatisfied = docsOnly({ evidenceClass: null, satisfied: false, reason: 'The delivery changes more than documentation.' });
+  const result = evaluateAcceptance(card('DEMO-1'), reviewProjection({ attempts: [noGate], acceptanceEvidence: unsatisfied }));
+  assert.deepEqual(codes(result), ['evidence-missing']);
+  assert.equal(result.evidence.evidenceClass, null);
+});
+
+test('docs-only evidence of another review attempt does not count', () => {
+  const result = evaluateAcceptance(card('DEMO-1'),
+    reviewProjection({ attempts: [noGate], acceptanceEvidence: docsOnly({ reviewId: 'review-0' }) }));
+  assert.deepEqual(codes(result), ['evidence-missing']);
+});
+
+test('docs-only evidence neither clears red evidence nor keeps a decision card from the Owner', () => {
+  const red = reviewProjection({ attempts: [remoteAttempt({ outcome: 'ProductFailure', buildTestsResult: 'not-proven' })],
+    acceptanceEvidence: docsOnly() });
+  assert.deepEqual(codes(evaluateAcceptance(card('DEMO-1'), red)), ['evidence-red']);
+  const decision = reviewProjection({ attempts: [noGate], acceptanceEvidence: docsOnly() });
+  assert.deepEqual(codes(evaluateAcceptance(card('DEMO-1', { kind: 'decision' }), decision)), ['decision-card']);
+});

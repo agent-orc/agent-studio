@@ -45,10 +45,11 @@ public sealed class WorkbenchCatalogueService
         { "draft", "active", "decision-pending", "decided" };
     private static readonly HashSet<string> AllowedStatuses = new(StringComparer.Ordinal)
         { "draft", "active", "decision-pending", "decided", "documented", "archived" };
-    private static readonly HashSet<string> AllowedPhases = new(StringComparer.Ordinal)
-        { "informational", "shaping", "testing", "decision-ready" };
+    private static readonly string[] AllowedPhaseNames = ["informational", "shaping", "testing", "decision-ready"];
+    private static readonly HashSet<string> AllowedPhases = new(AllowedPhaseNames, StringComparer.Ordinal);
     private static readonly HashSet<string> AllowedReviewVerdicts = new(StringComparer.Ordinal)
         { "current", "partially-superseded", "superseded", "historical" };
+    private static readonly JsonSerializerOptions ImplementationTaskJson = new(JsonSerializerDefaults.Web);
     private readonly int _reviewDueDays;
 
     private sealed record LegacyWorkbench(
@@ -618,7 +619,16 @@ public sealed class WorkbenchCatalogueService
                 var status = schema >= 2
                     ? StatusFromDecision(lifecycleState!, decision)
                     : RequiredString(obj, "status");
+                // AGT-5238: a phase outside AllowedPhases reads as absent, like an
+                // unknown kind, and the descriptor carries a finding instead of
+                // dropping out of the catalogue.
                 var phase = OptionalString(obj, "phase");
+                var findings = new List<string>();
+                if (phase != null && !AllowedPhases.Contains(phase))
+                {
+                    findings.Add(UnsupportedPhaseFinding(phase));
+                    phase = null;
+                }
                 // AGT-4761: a kind outside the shared map reads as absent instead
                 // of invalidating the Dossier. The board column is derived, never stored.
                 var kind = OptionalString(obj, "kind") is { } storedKind && DossierKinds.IsKind(storedKind) ? storedKind : null;
@@ -631,7 +641,6 @@ public sealed class WorkbenchCatalogueService
                     throw new InvalidDataException(
                         "key must use the project reference form 'PROJECT-W<number>'.");
                 if (!AllowedStatuses.Contains(status)) throw new InvalidDataException($"Unsupported status '{status}'.");
-                if (phase != null && !AllowedPhases.Contains(phase)) throw new InvalidDataException($"Unsupported phase '{phase}'.");
                 if (!IsUtcLifecycleTimestamp(updatedText, out var updated))
                     throw new InvalidDataException($"{(schema >= 2 ? "editedAt" : "updatedAt")} must be an ISO UTC timestamp ending in Z.");
                 var entryFormat = EntryFormatOf(entrypoint)
@@ -660,9 +669,10 @@ public sealed class WorkbenchCatalogueService
                     ImplementationTasks = obj.TryGetProperty("implementationTasks", out var implementations)
                         && implementations.ValueKind == JsonValueKind.Array
                         ? implementations.EnumerateArray()
-                            .Where(entry => entry.ValueKind == JsonValueKind.Object)
-                            .Select(entry => JsonSerializer.Deserialize<ConceptImplementationTask>(
-                                entry.GetRawText(), new JsonSerializerOptions(JsonSerializerDefaults.Web))!)
+                            .Select((entry, index) => (entry, index))
+                            .Where(pair => pair.entry.ValueKind == JsonValueKind.Object)
+                            .Select(pair => ConceptImplementationTaskReader.Read(
+                                pair.entry, pair.index, ImplementationTaskJson))
                             .ToList()
                         : [],
                     ImplementationTaskKeys = obj.TryGetProperty("implementationTasks", out var keyEntries)
@@ -690,6 +700,7 @@ public sealed class WorkbenchCatalogueService
                         lifecycleState ?? LifecycleFromStatus(status, phase)),
                     RecordedResponses = ReadRecordedResponses(obj),
                     Review = review,
+                    Findings = findings.ToArray(),
                 });
             }
             catch (Exception ex) when (ex is JsonException or IOException or InvalidDataException)
@@ -1471,6 +1482,8 @@ public sealed class WorkbenchCatalogueService
         "done" => "archived",
         _ => "invalid",
     };
+    private static string UnsupportedPhaseFinding(string phase) =>
+        $"Unsupported phase '{phase}' reads as absent; allowed phases are {string.Join(", ", AllowedPhaseNames)}.";
     private static string LifecycleFromStatus(string status, string? phase) => status switch
     {
         "decision-pending" => "review-requested",
@@ -1672,6 +1685,11 @@ public record WorkbenchListItem(string Id, string Title, string Summary, string 
     public List<WorkbenchDecisionResponse> RecordedResponses { get; init; } = [];
     public WorkbenchDocumentationProjection? Documentation { get; init; }
     public WorkbenchReviewProjection? Review { get; init; }
+    /// <summary>
+    /// AGT-5238: descriptor problems that do not invalidate the Dossier, such
+    /// as an unsupported <c>phase</c> that the catalogue reads as absent.
+    /// </summary>
+    public string[] Findings { get; init; } = [];
     public bool ReviewDue { get; init; }
     /// <summary>Document kind (plan, decision, research, guide, story) from <see cref="DossierKinds"/>; null when unset or unknown.</summary>
     public string? Kind { get; init; }

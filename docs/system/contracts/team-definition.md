@@ -532,6 +532,14 @@ through Studio. It has no shell, no cluster-admin and no database access.
 Placed in a project it serves that project; placed at the workspace it serves
 the projects of its scope that have no project Release manager.
 
+The Release manager may hold the decision-only project right
+`deploy.promote-prod` at A1 or higher. Studio checks the published team
+holder and uses the team decision coordinator for a qualified exact DEV
+release and PROD plan. The Owner can override the resulting decision record
+and can hold the environment independently. The right grants no shell or
+deployment token. Other team roles cannot hold it. See the
+[PROD promotion contract](../../operations/agt-prod/promotion-and-rollback.md).
+
 Deployment and hosting operates: application health, application backups, application certificates
 and repair cards. Its descriptor and grants hold no deploy-start operation.
 

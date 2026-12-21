@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""Read fresh PROD ownership, admission and deployment identity for the outage drill."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import dev_delivery_sources as sources
+import dev_observations as observations
+import rehearsal_receipts as proof
+import deploy_tools as tools
+from cutover_inventory import card_keys
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--manifest", type=Path, required=True)
+    parser.add_argument("--profile", type=Path, required=True)
+    parser.add_argument("--reporter-id", required=True, help="installed ProdPromotion:ReporterTokenId")
+    parser.add_argument("--expected-commit", required=True)
+    args = parser.parse_args()
+    manifest = proof.read(args.manifest)
+    profile = proof.read(args.profile)
+    promotion = manifest["prodPromotion"]
+    origin = promotion["origin"]
+    proof.require(manifest["targetEnvironment"] == "agt-prod"
+                  and profile["profile"] == "agt-prod" and profile["url"] == origin
+                  and origin != observations.ORIGIN, "exact independent PROD profile required")
+    token_path = args.profile.parent / profile["tokenFile"]
+    configuration = {"integrationOrigin": origin, "integrationTokenFile": str(token_path)}
+
+    def get(path):
+        return sources.source_api(configuration, path)
+
+    get("/healthz")
+    version = get("/api/system/version")
+    proof.require(proof.sha(args.expected_commit) and version["commit"] == args.expected_commit
+                  and version.get("dirty") is False and version.get("legacy") is False,
+                  "unexpected PROD running identity")
+    ownership = {}
+    for project in get("/api/projects?includeArchived=true"):
+        for key in card_keys(get, project["id"]):
+            proof.require(ownership.setdefault(key, project["id"]) == project["id"], "duplicate PROD card identity")
+    hosts = json.loads(tools.run(["studio-op", "hosts", "--config", str(args.profile), "--json"], timeout=120).stdout)
+    proof.require(hosts["sources"]["clients"] and hosts["sources"]["hosts"], "incomplete PROD host sources")
+    admission = {runner["id"]: runner["mode"] for runner in hosts["runners"]}
+    reporter = next((token for token in get("/api/instance/deploy/reporter-tokens")
+                     if token["id"] == args.reporter_id), None)
+    proof.require(reporter and reporter["revokedAt"] is None
+                  and (reporter["expiresAt"] is None or proof.instant(reporter["expiresAt"]) > proof.instant(proof.now())),
+                  "configured PROD reporter is absent, revoked or expired")
+    credential = observations.read_owner_token(promotion["tokenFile"], "PROD deploy reporter")
+    token_parts = credential.split(".")
+    proof.require(len(token_parts) == 3 and token_parts[0] == "dpr" and token_parts[1] == reporter["id"],
+                  "PROD deploy credential does not match the configured reporter")
+    print(json.dumps({"environment": "agt-prod", "edgeAvailable": True, "cardOwnership": ownership,
+                      "runnerAdmission": admission, "deployIdentity": {
+                          "reporterId": reporter["id"], "origin": origin, "target": manifest["targetEnvironment"],
+                          "credentialSha256": hashlib.sha256(credential.encode()).hexdigest()}}))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(tools.main(main))
+    except (OSError, ValueError, KeyError, TypeError) as failure:
+        print(f"observe-prod-outage: {failure}", file=sys.stderr)
+        sys.exit(1)

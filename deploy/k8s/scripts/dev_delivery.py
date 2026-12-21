@@ -14,6 +14,7 @@ from deploy_tools import RecordError, ScriptError, release_images as images
 import dev_delivery_sources as sources
 import dev_observations as observations
 import rehearsal_receipts as proof
+import promotion_soak
 
 RELEASE_ENV = "clusters/dev/studio/release.env"
 DEPLOYER = "studio-dev-deployer"
@@ -522,5 +523,25 @@ class Delivery:
             self.receipt(deployment, "retirement", started, retirement,
                          "all DEV roles and runtime readers reached the candidate" if retirement == "pass"
                          else "old or unresolved runtime readers or pods remain", **details)
+        if command := self.config.get("promotionTelemetryCommand"):
+            telemetry = {}
+            flux_ready = False
+            try:
+                flux_observation(self.config, deployment["release"], deployment["commit"])
+                flux_ready = True
+                telemetry = json.loads(tools.run(command, timeout=20).stdout)
+                expected_readers = self.config["promotionReaderPrefixes"]
+                proof.require(isinstance(expected_readers, list) and len(expected_readers) >= 3
+                              and all(isinstance(prefix, str) and prefix for prefix in expected_readers),
+                              "required DEV reader inventory is missing")
+                observed_readers = details["readers"]
+                proof.require(all(any(row["instance"] == prefix or row["instance"].startswith(prefix + "/")
+                                      for row in observed_readers) for prefix in expected_readers),
+                              "a required DEV reader is absent")
+                proof.require(abs((proof.instant(started) - proof.instant(telemetry["at"])).total_seconds()) <= 60,
+                              "stale promotion telemetry")
+            except (ScriptError, OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError):
+                telemetry = {}
+            promotion_soak.record_sample(deployment, started, smoke, retirement, telemetry, flux_ready)
         state["live"] = deployment
         self.save(state)

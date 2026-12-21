@@ -475,7 +475,8 @@ public sealed record SendOrchestratorChatRequest(
     string? ThinkingLevel = null,
     string? SelectionSource = null,
     OrchestratorContextEnvelope? ContextEnvelope = null,
-    ChatQuestionAnswer? Answer = null);
+    ChatQuestionAnswer? Answer = null,
+    string? CliType = null);
 
 /// <summary>
 /// Structured navigation context the frontend ships with every project-chat
@@ -550,6 +551,7 @@ public class OrchestratorChatService
     private readonly AgentStudio.Operator.OperatorCoordinationStore? _operatorLog;
     private readonly string? _taskRepositoryRoot;
     private readonly bool _networked;
+    private readonly IConfiguration _config;
 
     /// <summary>
     /// Admits local turns serially per chat context and up to the global
@@ -610,6 +612,7 @@ public class OrchestratorChatService
         _scanner = scanner;
         _logger = logger;
         _taskRepositoryRoot = config["TaskRepository"];
+        _config = config;
         _networked = SecurityProfiles.IsNetworked(config);
         _bus = bus;
         _chatUsage = chatUsage;
@@ -632,6 +635,16 @@ public class OrchestratorChatService
     }
 
     public List<OrchestratorChatTurn> Read(string watchPath) => _chat.Read(watchPath);
+
+    /// <summary>The chat model allow-list, read on every call so a configuration reload applies (CH-10).</summary>
+    public ChatModelAllowList ChatModels() => ChatModelAllowList.FromConfiguration(_config);
+
+    private ChatModelRoute ResolveChatModel(SendOrchestratorChatRequest req)
+    {
+        var decision = ChatModelPolicy.Resolve(ChatModels(), req.CliType, req.Model, req.ThinkingLevel);
+        return decision.Route
+            ?? throw new OrchestratorContextEnvelopeException("chat-model-not-allowed", decision.Refusal!);
+    }
 
     /// <summary>Read the transcript for a specific navigation context (MC-2).</summary>
     public List<OrchestratorChatTurn> Read(string watchPath, OrchestratorContextKey? context)
@@ -705,6 +718,7 @@ public class OrchestratorChatService
         _executionAdmission?.Demand(ExecutionAdmissionPath.Chat);
         if (ChatQuestionParser.NormalizeAnswer(req.Answer).Error is { } answerError)
             throw new OrchestratorContextEnvelopeException("chat-question-answer-invalid", answerError);
+        _ = ResolveChatModel(req);
         // The full resolver repeats this snapshot under the execution gate and
         // also validates repository paths before the user turn is persisted.
         _ = OrchestratorContextEnvelopePolicy.Snapshot(projectName, context, req, capturedAt);
@@ -775,15 +789,10 @@ public class OrchestratorChatService
             if (recipient.Refusal is { } refusal)
                 throw new OrchestratorContextEnvelopeException("chat-recipient-" + recipient.Response.Reason, refusal);
 
-            var requestedModel = string.IsNullOrWhiteSpace(req.Model)
-                ? ModelIds.Gpt62Sol
-                : req.Model.Trim();
-            if (!requestedModel.StartsWith("gpt-", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("The Orchestrator composer accepts GPT models only.");
-            var thinkingLevel = string.IsNullOrWhiteSpace(req.ThinkingLevel)
-                ? ModelMetadataRegistry.ResolveThinkingLevel(CliTypes.Codex, requestedModel,
-                    AgentStudio.Pipeline.PipelineStepModelDefaults.QualityThinkingLevel)
-                : req.ThinkingLevel.Trim();
+            var route = ResolveChatModel(req);
+            var requestedCli = route.CliType;
+            var requestedModel = route.Model;
+            var thinkingLevel = route.ThinkingLevel;
             var member = recipient.Member;
             var memberGrounds = member is null ? null : _memberGrounds ??
                 throw new InvalidOperationException("Team member chat grounds are unavailable.");
@@ -798,7 +807,7 @@ public class OrchestratorChatService
             var prompt = promptComposition.Prompt;
             var contextReceipt = promptComposition.ContextReceipt;
             var runId = member is null ? null : memberGrounds!.StartRun(recipientContext!, member, contextReceipt.ContextKey,
-                stream?.TurnId ?? userTurn.Id, memory!, CliTypes.Codex, requestedModel, thinkingLevel, prompt, DateTime.UtcNow);
+                stream?.TurnId ?? userTurn.Id, memory!, requestedCli, requestedModel, thinkingLevel, prompt, DateTime.UtcNow);
             var invocation = new ModelInvocationContext(member is not null ? "team-member"
                 : contextReceipt.TaskKey is not null ? "card-chat"
                 : string.IsNullOrEmpty(projectName) ? "workspace-chat" : "project-chat",
@@ -811,7 +820,7 @@ public class OrchestratorChatService
 
             void RecordSelectedModel(string cli, string model, string? thinking)
             {
-                if (runId is not null && (cli != CliTypes.Codex || model != requestedModel || thinking != thinkingLevel))
+                if (runId is not null && (cli != requestedCli || model != requestedModel || thinking != thinkingLevel))
                     memberGrounds!.RecordSelectedModel(runId, cli, model, thinking);
             }
 
@@ -829,10 +838,20 @@ public class OrchestratorChatService
             try
             {
                 var fullPrompt = prompt;
-                if (remoteRoute != null && _remoteWork != null)
+                if (remoteRoute != null && _remoteWork != null && requestedCli == CliTypes.Gemini)
+                {
+                    // The remote project-chat runner reads Claude and Codex output only.
+                    result = new OrchestratorDecisionResult(false, "", requestedModel, null, null,
+                        RemoteAgyUnsupportedMessage)
+                    {
+                        CliType = requestedCli,
+                        ConfiguredModel = requestedModel,
+                    };
+                }
+                else if (remoteRoute != null && _remoteWork != null)
                 {
                     var quotaPlan = _quotaAdmission?.Selection.Select(ModelSelectionCall.FromAdmission(new QuotaAdmissionRequest(
-                        CliTypes.Codex,
+                        requestedCli,
                         requestedModel,
                         thinkingLevel,
                         projectName,
@@ -850,13 +869,13 @@ public class OrchestratorChatService
                             CapturedSessionId: null,
                             quotaPlan.Reason)
                         {
-                            CliType = CliTypes.Codex,
+                            CliType = requestedCli,
                             ConfiguredModel = requestedModel,
                         };
                     }
                     else
                     {
-                        var effectiveCli = quotaPlan?.CliType ?? CliTypes.Codex;
+                        var effectiveCli = quotaPlan?.CliType ?? requestedCli;
                         var effectiveModel = quotaPlan?.Model ?? requestedModel;
                         var effectiveThinking = quotaPlan?.ThinkingLevel ?? thinkingLevel;
                         if (quotaPlan?.IsFallback == true)
@@ -875,7 +894,7 @@ public class OrchestratorChatService
                                 effectiveThinking,
                                 ct,
                                 effectiveCli,
-                                CliTypes.Codex,
+                                requestedCli,
                                 requestedModel,
                                 quotaPlan?.IsFallback == true ? quotaPlan.Reason : null,
                                 invocation with { SelectionId = quotaPlan?.SelectionEventId }).ConfigureAwait(false);
@@ -939,12 +958,12 @@ public class OrchestratorChatService
                     else
                     {
                         result = await RunLocalSelectedRouteAsync(_runner, _quotaAdmission?.Selection,
-                            requestedModel, thinkingLevel, fullPrompt, workingDirectory,
+                            requestedCli, requestedModel, thinkingLevel, fullPrompt, workingDirectory,
                             projectName, watchPath, ct,
                             plan => _quotaAdmissionRecorder?.EmitProjectAdmissionDecision(
                                 watchPath, projectName, plan, "remote-project-chat"),
                             RecordSelectedModel,
-                            new ChatRuntimeTurn(CliTypes.Codex, requestedModel, thinkingLevel, workingDirectory,
+                            new ChatRuntimeTurn(requestedCli, requestedModel, thinkingLevel, workingDirectory,
                                 projectName, watchPath, contextReceipt.ContextKey, fullPrompt,
                                 promptComposition.Preamble, promptComposition.Grounds, promptComposition.Continuity,
                                 req.Text.TrimEnd(), req.Attachments, stream, promptComposition.Member),
@@ -958,7 +977,7 @@ public class OrchestratorChatService
                     "[orchestrator-chat] turn {TurnId} stopped for project {Project} ({ExceptionType})",
                     stream!.TurnId, projectName, ex.GetType().Name);
                 localOutcome = await StoreStoppedReplyAsync(projectName, watchPath, context, stream,
-                    requestedModel, thinkingLevel, remoteResult?.QueuedAt ?? fallbackQueuedAt ?? queuedAt,
+                    requestedCli, requestedModel, thinkingLevel, remoteResult?.QueuedAt ?? fallbackQueuedAt ?? queuedAt,
                     startedAt, contextReceipt, recipient, runId).ConfigureAwait(false);
                 return localOutcome;
             }
@@ -974,18 +993,20 @@ public class OrchestratorChatService
                     ex,
                     "Orchestrator chat send threw for project {Project} ({ExceptionType}): {Raw}",
                     projectName, ex.GetType().Name, ex.Message);
-                var translation = OrchestratorChatErrorTranslator.Translate(ex.Message, CliTypes.Codex);
+                var translation = OrchestratorChatErrorTranslator.Translate(ex.Message, requestedCli);
                 var failure = new OrchestratorChatTurn
                 {
                     Role = OrchestratorChatRoles.Orchestrator,
                     Text = "",
                     Model = requestedModel,
+                    CliType = requestedCli,
+                    ConfiguredModel = requestedModel,
                     Metadata = ChatTurnMetadata.Create(_pricing,
                         requestedModel, thinkingLevel, null,
                         remoteResult?.HostName ?? Environment.MachineName,
                         remoteResult?.QueuedAt ?? fallbackQueuedAt ?? queuedAt,
                         remoteResult?.StartedAt ?? startedAt, DateTime.UtcNow,
-                        null, CliTypes.Codex),
+                        null, requestedCli),
                     ErrorMessage = translation.FriendlyMessage,
                     ErrorDetail = translation.RawDetail,
                     QueuedAt = remoteResult?.QueuedAt ?? fallbackQueuedAt ?? queuedAt,
@@ -1013,7 +1034,7 @@ public class OrchestratorChatService
             if (!result.Success && stream is not null && (stream.StopRequested || stream.RuntimeInterrupted))
             {
                 localOutcome = await StoreStoppedReplyAsync(projectName, watchPath, context, stream,
-                    result.Model, remoteResult?.ThinkingLevel ?? thinkingLevel,
+                    result.CliType ?? requestedCli, result.Model, remoteResult?.ThinkingLevel ?? thinkingLevel,
                     remoteResult?.QueuedAt ?? fallbackQueuedAt ?? queuedAt,
                     remoteResult?.StartedAt ?? startedAt, contextReceipt, recipient, runId, result.ProviderThreadId)
                     .ConfigureAwait(false);
@@ -1027,7 +1048,7 @@ public class OrchestratorChatService
                     projectName, result.Model, result.ErrorMessage ?? "(no error message)");
                 var translation = OrchestratorChatErrorTranslator.Translate(
                     result.ErrorMessage,
-                    result.CliType ?? CliTypes.Codex);
+                    result.CliType ?? requestedCli);
                 var failure = new OrchestratorChatTurn
                 {
                     Role = OrchestratorChatRoles.Orchestrator,
@@ -1163,6 +1184,7 @@ public class OrchestratorChatService
         string watchPath,
         OrchestratorContextKey? context,
         OrchestratorChatTurnStream stream,
+        string cliType,
         string model,
         string? thinkingLevel,
         DateTime queuedAt,
@@ -1181,7 +1203,7 @@ public class OrchestratorChatService
             Text = partial,
             Model = model,
             Metadata = ChatTurnMetadata.Create(_pricing, model, thinkingLevel, providerThreadId,
-                Environment.MachineName, queuedAt, startedAt, finishedAt, null, CliTypes.Codex)
+                Environment.MachineName, queuedAt, startedAt, finishedAt, null, cliType)
                 with { Status = OrchestratorChatTurnStatus.Stopped },
             ErrorMessage = partial.Length == 0 ? StoppedBeforeAnswerMessage : null,
             QueuedAt = queuedAt,
@@ -1195,24 +1217,35 @@ public class OrchestratorChatService
         return stopped;
     }
 
+    private static string CliDisplayName(string cli) => cli switch
+    {
+        CliTypes.Claude => "Claude",
+        CliTypes.Codex => "Codex",
+        CliTypes.Gemini => "agy",
+        _ => cli,
+    };
+
+    internal const string RemoteAgyUnsupportedMessage =
+        "The project's Runner cannot run agy chat turns yet. Choose a Claude or Codex model for this chat.";
+
     /// <summary>Preserve the planner's CLI when an unreachable remote chat runs locally.</summary>
     internal static async Task<OrchestratorDecisionResult> RunLocalSelectedRouteAsync(
         OrchestratorRunner runner, IModelSelectionService? selection,
-        string requestedModel, string? thinkingLevel, string prompt,
+        string requestedCli, string requestedModel, string? thinkingLevel, string prompt,
         string workingDirectory, string projectName, string watchPath,
         CancellationToken ct, Action<QuotaAdmissionPlan>? recordDecision = null,
         Action<string, string, string?>? recordSelectedModel = null,
         ChatRuntimeTurn? chatTurn = null, CodexAppServerChatRuntime? sessions = null, ChatSessionSender? sender = null)
     {
         var plan = selection?.Select(ModelSelectionCall.FromAdmission(
-            new QuotaAdmissionRequest(CliTypes.Codex, requestedModel, thinkingLevel,
+            new QuotaAdmissionRequest(requestedCli, requestedModel, thinkingLevel,
                 projectName, OccupiedSlots: 0, ExecutionPath: "remote-project-chat"))).Admission;
         if (plan is { ShouldLaunch: false })
         {
             recordDecision?.Invoke(plan);
             return new OrchestratorDecisionResult(false, "", requestedModel, null, null, plan.Reason)
             {
-                CliType = CliTypes.Codex,
+                CliType = requestedCli,
                 ConfiguredModel = requestedModel,
             };
         }
@@ -1221,7 +1254,7 @@ public class OrchestratorChatService
         using var selectedAttribution = ModelInvocationPublisher.Current is { } invocation
             ? ModelInvocationPublisher.Attribute(invocation with { SelectionId = plan?.SelectionEventId })
             : null;
-        var cli = plan?.CliType ?? CliTypes.Codex;
+        var cli = plan?.CliType ?? requestedCli;
         var model = plan?.Model ?? requestedModel;
         var effort = plan?.ThinkingLevel ?? thinkingLevel;
         recordSelectedModel?.Invoke(cli, model, effort);
@@ -1232,7 +1265,7 @@ public class OrchestratorChatService
         var outcome = await runtime.RunAsync(turn with { CliType = cli, Model = model, ThinkingLevel = effort }, ct);
         return outcome with
         {
-            CliType = plan?.CliType ?? CliTypes.Codex,
+            CliType = outcome.CliType ?? cli,
             ConfiguredModel = requestedModel,
             QuotaFallback = plan?.IsFallback == true,
             QuotaFallbackReason = plan?.IsFallback == true ? plan.Reason : null,
@@ -2478,14 +2511,16 @@ public class OrchestratorChatService
         var host = _remoteHosts?.ListCapabilitySnapshots().FirstOrDefault(snapshot =>
             string.Equals(snapshot.RunnerId, route.RunnerId, StringComparison.OrdinalIgnoreCase)
             || string.Equals(snapshot.Name, route.RunnerId, StringComparison.OrdinalIgnoreCase));
+        // The default chat route decides which CLI the Runner must offer (CH-10).
+        var defaultCli = ChatModels().Default.CliType;
         var cli = host?.Capabilities.FirstOrDefault(capability =>
-            capability.Key == AgentStudio.TaskServer.Contracts.CapabilityProtocol.CliExecution(CliTypes.Codex));
+            capability.Key == AgentStudio.TaskServer.Contracts.CapabilityProtocol.CliExecution(defaultCli));
         var login = host?.Capabilities.FirstOrDefault(capability =>
-            capability.Key == AgentStudio.TaskServer.Contracts.CapabilityProtocol.ProviderAuthentication(CliTypes.Codex));
+            capability.Key == AgentStudio.TaskServer.Contracts.CapabilityProtocol.ProviderAuthentication(defaultCli));
         if (cli?.IsFresh != true || cli.AdvertisedStatus != "ready"
             || login?.IsFresh != true || login.AdvertisedStatus != "ready")
             return new ChatExecutionReadiness(false, "cli-login-unavailable",
-                "The Runner needs an available Codex CLI and a verified login.");
+                $"The Runner needs an available {CliDisplayName(defaultCli)} CLI and a verified login.");
         return new ChatExecutionReadiness(true, "runner-ready", null);
     }
 

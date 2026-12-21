@@ -559,14 +559,18 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
             || _decisionRecords?.ListCardExceptSourcePrefix(current.Key ?? current.Id, OperatorDecisionLog.ReviewRequestSourcePrefix)
                 .Any(record => record.Status == StudioDecisionStatuses.Open) == true;
         var status = _integrationStatus.ReadForAcceptance(current);
+        // AGT-5228: a documentation-only delivery without an applicable gate
+        // carries docs-only evidence in place of a gate on the merged tree.
+        var docsOnlyEvidence = _transitions.ReadDocsOnlyEvidence(current, status)?.Satisfied == true;
         var verified = status?.Status == IntegrationStatuses.Integrated
             && IntegrationVerificationStates.PermitsCompletion(status.Verification)
-            && status.Verification?.Evidence != IntegrationVerificationEvidence.GateNotApplicable;
+            && (status.Verification?.Evidence != IntegrationVerificationEvidence.GateNotApplicable || docsOnlyEvidence);
         var admission = _transitions.PreviewCompletion(current, ct);
         var ready = AcceptanceReadinessPolicy.Classify(new(admission, current.Mode, decisionPark)).Readiness
             == AcceptanceReadinessClasses.Ready;
         return new GuardedAcceptanceFacts(true, codingDelivery, currentPass, verified, heldForOwner, ready,
-            review?.AttemptId, status?.Verification?.Sha, settings.AcceptanceRailDailyCap, used, day);
+            review?.AttemptId, status?.Verification?.Sha, settings.AcceptanceRailDailyCap, used, day,
+            DocsOnlyEvidence: docsOnlyEvidence);
     }
 
     /// <summary>Returns the refusal reason, or null once the completion move succeeds.</summary>

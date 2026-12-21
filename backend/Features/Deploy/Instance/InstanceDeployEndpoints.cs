@@ -48,8 +48,8 @@ public static class InstanceDeployEndpoints
             return Respond(result);
         });
 
-        app.MapGet("/api/projects/{projectName}/deploy/instance", (string projectName, InstanceDeployService instance) =>
-            instance.View(projectName) is { } view ? Results.Ok(view)
+        app.MapGet("/api/projects/{projectName}/deploy/instance", (HttpContext context, string projectName, InstanceDeployService instance) =>
+            instance.View(projectName) is { } view ? Results.Ok(view with { Promotion = PromotionView(context, projectName) })
                 : Results.NotFound(new { error = $"'{projectName}' is not the source project of this Studio instance." }));
 
         var tokens = app.MapGroup("/api/instance/deploy/reporter-tokens");
@@ -72,6 +72,17 @@ public static class InstanceDeployEndpoints
             security.RevokeDeployReporterToken(tokenId) ? Results.NoContent() : Results.NotFound());
     }
 
+    private static ProdPromotionView? PromotionView(HttpContext context, string project)
+    {
+        if (!ProdPromotionEndpoints.Enabled(context)
+            || context.RequestServices.GetService<ProdPromotionService>()?.View(project) is not { } view) return null;
+        return view with
+        {
+            CanManageHold = AgentStudio.DecisionRecords.StudioDecisionContext.Owner(context,
+                context.RequestServices.GetRequiredService<AccessSecurityStore>()) is not null,
+        };
+    }
+
     /// <summary>Report routes the access middleware leaves to <see cref="Reporter"/>.</summary>
     public static bool IsReportRoute(string method, string path)
     {
@@ -87,7 +98,7 @@ public static class InstanceDeployEndpoints
         };
     }
 
-    private static DeployReporterPrincipal? Reporter(HttpContext context, AccessSecurityStore security)
+    internal static DeployReporterPrincipal? Reporter(HttpContext context, AccessSecurityStore security)
     {
         var header = context.Request.Headers.Authorization.FirstOrDefault();
         const string scheme = "Bearer ";

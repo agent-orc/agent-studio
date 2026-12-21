@@ -541,7 +541,12 @@ diagnostic; it does not make Git or scanner work permissible on a core read.
   relates them to the source concept. Each `implementationTasks` entry is one
   independently reviewable slice and becomes one card with a bounded
   `acceptanceScope`. Promotion rejects an open-ended entry such as `implement
-  all recommendations`; use one entry per slice. An entry's `dependsOn` slice
+  all recommendations`; use one entry per slice. An entry whose
+  `acceptanceScope` is not an object (for example a plain sentence) still
+  loads: the Workbench catalogue reads that scope as absent, the concept review
+  reports `implementationTasks[<n>].acceptanceScope has an unsupported ...
+  shape` with the fix hint, and promotion refuses the entry until the scope is
+  rewritten as `{deliveryMode, slice, criteria}`. An entry's `dependsOn` slice
   ids become plain `dependsOn` edges to the predecessor slice cards (not
   `requiresCompletion` edges on the concept), and promoting a slice also
   promotes its predecessors first. An entry can also declare existing producer
@@ -1576,6 +1581,40 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
   gate failure, unavailable task-key validation, an invalid review subject,
   a missing task branch, and a generic integration error without changing the
   legacy top-level `conflict-skipped` compatibility status.
+- Acceptance evidence class `docs-only` (AGT-5228). Acceptance normally
+  needs passed build and test evidence, which a documentation change cannot
+  produce. The evidence counts as satisfied with class `docs-only` when all
+  of these hold for the current delivery: the settled review's plan had no
+  applicable build/test gate (`logs/review-verification.json` records
+  `buildTestGate: not-applicable` for that review attempt), the review
+  verdict is Pass, the integration is `integrated` with verification that
+  permits completion, the card is not a decision card, and every changed
+  path of the reviewed delivery is documentation. Documentation is Markdown
+  (`*.md`) anywhere outside dot directories such as `.agent-studio/`,
+  `.agents/` and `.github/` and outside folders that feed code, prompts or
+  tests (`DocsOnlyDeliveryPolicy`), and plain text (`*.txt`), images, and
+  documentation pages without script (`*.html`, `*.htm`, `*.svg` whose
+  content at the reviewed commit has no script) only under `docs/`. Source
+  code, scripts (`.sh`, `.ps1`, `.py`, `.js`, `.mjs`, `.ts`), project and
+  package files, CI and workflow files, Studio configuration and any other
+  file outside `docs/` are never documentation-only, and a shortened or
+  unknown path list fails closed. `DocsOnlyAcceptanceClassifier` and
+  `DocsOnlyAcceptancePolicy` own the rule. The ordinary acceptance paths
+  apply it: `studio-op accept` reads it from
+  `GET /api/tasks/{id}/review-projection` as `acceptanceEvidence`
+  (`evidenceClass`, `satisfied`, `reason`, `reviewId`, `integrationSha`;
+  only that route fills it) and accepts in place of build and test evidence
+  when it names the latest review attempt. That GET route stays Git-free: it
+  reads the cached integration snapshot and no page content, so a delivery
+  with a documentation page is not satisfied there and stays with the Owner
+  for `studio-op accept`; the acceptance rail treats it as
+  the delivery class only where the project enabled automatic acceptance;
+  the team acceptance right passes it to both reviewers. When a Human Review
+  card moves to `6-completed` on satisfied `docs-only` evidence, the move
+  writes one `acceptance_evidence_recorded` timeline event per review with
+  `evidenceClass: docs-only`, `reviewId` and `integrationSha`. Decision
+  cards stay with the Owner. Deliveries that touch anything else keep the
+  build and test evidence rule.
 - `AcceptanceRailHostedService` is the platform-owned mover for routine
   post-integration progress. By default it runs immediately at backend startup
   and every 180 seconds. In guarded mode it leaves an integrated coding card
@@ -1587,9 +1626,10 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
   or invalid values return 400, unauthorised writes return 403 and unknown
   projects return 404. The settings persist in project-settings.json and
   apply on the next rail pass. In guarded mode only a coding delivery with
-  a current settled Pass review and verified published integration can be
-  accepted; the review must identify a coding change. Docs-only deliveries,
-  owner decisions and holds stay in Human Review. A routine Human Review
+  a current settled Pass review and verified published integration, or a
+  delivery with `docs-only` acceptance evidence (see below), can be
+  accepted. Other documentation-only deliveries, decision cards, owner
+  decisions and holds stay in Human Review. A routine Human Review
   acceptance request is satisfied by the rail when it completes the card. Existing autonomy and completion admission checks still apply.
   Each daily slot is reserved durably per project before the move, counted
   by UTC date; a refused move still in Human Review releases it, and an

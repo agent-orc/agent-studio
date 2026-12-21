@@ -59,7 +59,7 @@ a { color: var(--studio-link-ink); text-underline-offset: .15em; }
 
 .timeline > li:last-child, .aftermath > li:last-child { border-block-end: 0; }
 
-.prose { margin-block: var(--studio-spacing-1); white-space: pre-line; }
+.prose { margin-block: var(--studio-spacing-1); white-space: pre-line; overflow-wrap: anywhere; }
 
 .decider, .citations {
   margin-block-start: var(--studio-spacing-2);

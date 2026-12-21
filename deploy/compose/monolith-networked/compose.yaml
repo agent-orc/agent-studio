@@ -194,7 +194,7 @@ services:
         ipv4_address: 172.30.83.3
 
   operations-bootstrap:
-    image: ${STUDIO_IMAGE_PREFIX:-ghcr.io/agent-orc}/agent-operations-server@sha256:${STUDIO_OPERATIONS_SERVER_DIGEST:?Set the operations server image digest}
+    image: ${STUDIO_OPERATIONS_SERVER_IMAGE_REPOSITORY:-${STUDIO_IMAGE_PREFIX:-ghcr.io/agent-orc}/agent-operations-server}@sha256:${STUDIO_OPERATIONS_SERVER_DIGEST:?Set the operations server image digest}
     pull_policy: never
     command: [bootstrap, /run/operations/principals, /run/operations/agent, /run/operations/client]
     network_mode: none
@@ -208,7 +208,7 @@ services:
       - ${STUDIO_DATA_DIR}/operations/client-secret:/run/operations/client
 
   operations-server:
-    image: ${STUDIO_IMAGE_PREFIX:-ghcr.io/agent-orc}/agent-operations-server@sha256:${STUDIO_OPERATIONS_SERVER_DIGEST:?Set the operations server image digest}
+    image: ${STUDIO_OPERATIONS_SERVER_IMAGE_REPOSITORY:-${STUDIO_IMAGE_PREFIX:-ghcr.io/agent-orc}/agent-operations-server}@sha256:${STUDIO_OPERATIONS_SERVER_DIGEST:?Set the operations server image digest}
     pull_policy: never
     read_only: true
     pids_limit: 128
@@ -233,7 +233,7 @@ services:
         ipv4_address: 172.30.83.6
 
   operations-agent:
-    image: ${STUDIO_IMAGE_PREFIX:-ghcr.io/agent-orc}/agent-operations-agent@sha256:${STUDIO_OPERATIONS_AGENT_DIGEST:?Set the operations agent image digest}
+    image: ${STUDIO_OPERATIONS_AGENT_IMAGE_REPOSITORY:-${STUDIO_IMAGE_PREFIX:-ghcr.io/agent-orc}/agent-operations-agent}@sha256:${STUDIO_OPERATIONS_AGENT_DIGEST:?Set the operations agent image digest}
     pull_policy: never
     read_only: true
     pids_limit: 128

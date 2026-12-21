@@ -132,6 +132,24 @@ public static class HostAdmissionPolicy
             $"load/core {normalized:0.00} is below {maxLoadPerCore:0.00}, {memory.Detail}, {evidence}", normalized, memory);
     }
 
+    /// <summary>AGT-5237: the claim hold while a due post-merge window reserves coding capacity.</summary>
+    internal const string PostMergeReservationHoldCode = "post-merge-reservation";
+
+    /// <summary>
+    /// A coding host that would admit holds its slots for a due post-merge window
+    /// and reports the reservation as a claim hold with its own code.
+    /// </summary>
+    internal static HostResourceAdmissionDecision ReservePostMergeCapacity(
+        HostResourceAdmissionDecision decision, bool reserved)
+        => reserved && decision.Admitted
+            ? decision with
+            {
+                AvailableSlots = 0,
+                Reason = "Due post-merge window has reserved coding capacity.",
+                HoldCode = PostMergeReservationHoldCode,
+            }
+            : decision;
+
     private static string Percent(double? value) => value is null ? "unknown" : $"{value:0.0}%";
 
     private static bool ExecutableExists(string executable)

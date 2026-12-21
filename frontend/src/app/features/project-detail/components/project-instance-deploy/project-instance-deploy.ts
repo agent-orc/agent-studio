@@ -28,10 +28,29 @@ export class ProjectInstanceDeployComponent {
   readonly panel = input.required<DeployPanel<InstanceDeployView>>();
   readonly now = input.required<number>();
   readonly openCard = output<string>();
+  readonly prepareHold = output<void>();
+  readonly holdBusy = input(false);
+  readonly holdError = input<string | null>(null);
 
   readonly view = computed(() => {
     const panel = this.panel();
     return panel.status === 'ready' ? panel.value : null;
+  });
+  readonly promotionStatus = computed(() => {
+    const promotion = this.view()?.promotion;
+    if (promotion?.held) return { tone: 'warning' as const, label: 'Owner hold' };
+    if (promotion?.rolloutOutcome === 'succeeded') return { tone: 'success' as const, label: 'Promoted' };
+    if (promotion?.rolloutOutcome === 'rolled-back') return { tone: 'warning' as const, label: 'Rolled back' };
+    if (promotion?.rolloutOutcome === 'partial' || promotion?.rolloutOutcome === 'failed') {
+      return { tone: 'danger' as const, label: 'Recovery required' };
+    }
+    if (promotion?.rolloutOutcome === 'running') return { tone: 'running' as const, label: 'Promotion running' };
+    if (promotion?.rolloutOutcome === 'unknown-outcome') return { tone: 'warning' as const, label: 'Deployment outcome unknown' };
+    if (promotion?.rolloutOutcome === 'stopped-before-switch') return { tone: 'warning' as const, label: 'Stopped before switch' };
+    if (promotion?.expired) return { tone: 'neutral' as const, label: 'Plan expired' };
+    if (promotion?.choice === 'hold') return { tone: 'warning' as const, label: 'Held' };
+    if (promotion?.choice === 'promote') return { tone: 'success' as const, label: 'Approved' };
+    return { tone: 'neutral' as const, label: promotion?.decisionId ? 'Awaiting decision' : 'Awaiting qualified plan' };
   });
   readonly run = computed(() => this.view()?.latestRun ?? null);
   readonly runTone = computed(() => instanceRunTone(this.run()?.state ?? ''));
