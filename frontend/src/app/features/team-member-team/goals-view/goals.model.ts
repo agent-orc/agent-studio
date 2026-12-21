@@ -3,8 +3,7 @@ import type { StatusTone } from '@studio/ui/components/status-indicator/status-i
 import type { GoalHistoryEntry, GoalType, GoalView, OutcomeHealth } from '../../../models/project-goals.model';
 export type { GoalDocument, GoalList, GoalView } from '../../../models/project-goals.model';
 
-/** Team route id of the Goals page for one project (display name, registry id or short code). */
-export function goalsRoute(project: string): string { return `goals:${project}`; }
+export { goalsRoute } from '../../../core/navigation/studio-route';
 
 /** Team route id of the workspace-wide Goals page, opened with All projects (AGT-5116). */
 export const WORKSPACE_GOALS_ROUTE = 'goals';
