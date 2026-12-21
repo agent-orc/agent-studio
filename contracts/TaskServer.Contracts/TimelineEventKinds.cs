@@ -218,6 +218,7 @@ public static class TimelineEventKinds
     /// <c>toPinMode</c>).
     /// </summary>
     public const string RouteChanged = "route_changed";
+    public const string DistributionMove = "distribution_move";
     /// <summary>An owner requested a content-only review of the current brief.</summary>
     public const string ContentReviewRequested = "content_review_requested";
     /// <summary>AGT-4727: the brief check found no problem; the card stays in Ready.</summary>

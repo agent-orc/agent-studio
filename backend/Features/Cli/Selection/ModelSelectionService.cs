@@ -103,6 +103,7 @@ public sealed class ModelSelectionService : IModelSelectionService
     private readonly TimeProvider _timeProvider;
     private readonly ITokenPricing? _pricing;
     private readonly ProviderRoutingHealth? _health;
+    private readonly Func<CardMoveService>? _cardMoves;
     private readonly object _receiptSync = new();
     private readonly Dictionary<string, string> _receiptIds = new(StringComparer.Ordinal);
 
@@ -119,7 +120,8 @@ public sealed class ModelSelectionService : IModelSelectionService
         IModelSelectionLedger? ledger = null,
         ModelSelectionPolicyStore? policy = null,
         ITokenPricing? pricing = null,
-        ProviderRoutingHealth? health = null)
+        ProviderRoutingHealth? health = null,
+        Func<CardMoveService>? cardMoves = null)
     {
         _quota = quota;
         _caps = caps;
@@ -134,6 +136,7 @@ public sealed class ModelSelectionService : IModelSelectionService
         _timeProvider = timeProvider ?? TimeProvider.System;
         _pricing = pricing;
         _health = health;
+        _cardMoves = cardMoves;
     }
 
     public void RecordCodingStart(string? selectionId, DateTime startedAt)
@@ -351,6 +354,30 @@ public sealed class ModelSelectionService : IModelSelectionService
                     + (providerPreference.UntilUsedPercent is { } limit ? $" or {limit} percent quota" : ""),
             }
             : ModelSelectionPlanner.Plan(request, facts);
+        string? moveRefusal = null;
+        CardMove? move = null;
+        if (request.Consumer == SelectionConsumers.Coding && request.TaskKey is not null)
+        {
+            try { move = _cardMoves?.Invoke().ForSelection(request, call.Preview); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+            {
+                // A failed preference lookup or receipt repair must leave ordinary admission available.
+                SilentCatch.Note(ex, "ModelSelectionService: distribution move lookup failed");
+            }
+        }
+        if (move is not null)
+        {
+            var moved = ModelSelectionPlanner.Plan(request, facts with
+            {
+                OperatorSwitch = new CliFallbackPreference(move.From.CliType, true, move.SetAt, move.Until),
+                ActiveSwitch = null,
+            });
+            if (moved.Outcome == SelectionOutcome.Fallback && moved.Route == new SelectionRoute(move.TargetCli, move.Model, move.ThinkingLevel)
+                && moved.Primary == move.From)
+                result = moved with { Rule = "team-distribution", Reason = $"{moved.Reason}; distribution move {move.Id}", ReturnToPrimaryAt = move.Until };
+            else
+                moveRefusal = $"distribution move {move.Id} refused: {moved.Rule}, no usable target route";
+        }
         // Missing account evidence has an explicit recovery action. It must not
         // renew a provider-unavailable wait on every pickup tick. The planner
         // still chooses any usable equivalent before this recovery is surfaced.
@@ -365,6 +392,7 @@ public sealed class ModelSelectionService : IModelSelectionService
                 Reason = $"Recovery required: {RecoveryAction(result.Primary.CliType)}; then retry selection. No permitted equivalent is available.",
                 RetryAt = null,
             };
+        if (moveRefusal is not null) result = result with { Reason = $"{result.Reason}; {moveRefusal}" };
         result = result with { EquivalentRoutes = routing.Equivalence?.Routes.Where(pair =>
             pair.FromCliType == result.Primary.CliType && pair.FromModel == result.Primary.Model
             && pair.FromThinkingLevel == result.Primary.ThinkingLevel
@@ -378,23 +406,30 @@ public sealed class ModelSelectionService : IModelSelectionService
             var observation = EvidenceFor(evidenceProvider).Snapshot?.FetchedAt;
             result = result with { AccountQuota = new(binding, observation, observation + _quota.Ttl) };
         }
-        var entry = result.Outcome == SelectionOutcome.Primary && active is not null
+        // Temporary distribution selections must not enter fallback hysteresis.
+        var entry = result.Rule == "team-distribution"
+            ? new SelectionLedgerEntry(ModelSelectionLedger.NewId(), now, SelectionLedgerKinds.Selected,
+                request.Consumer, request.Host?.HostId, request.Project, request.PipelineType, request.StepId, request.TaskKey,
+                request.AttemptId, request.Round, call.ExecutionPath, result.Primary, result.Route, result.Rule, result.Reason,
+                result.Quota, result.Equivalence, null, result.ReturnToPrimaryAt)
+            : result.Outcome == SelectionOutcome.Primary && active is not null
             && (request.Continuation is null || active.From == result.Route)
             ? new SelectionLedgerEntry(
                 ModelSelectionLedger.NewId(), now,
                 SelectionLedgerKinds.Returned, request.Consumer, request.Host?.HostId,
                 request.Project, request.PipelineType, request.StepId, request.TaskKey,
                 request.AttemptId, request.Round, call.ExecutionPath, active.To, result.Route,
-                active.Rule, "Returned to the primary route after the quota return rule cleared.",
+                active.Rule, moveRefusal is null ? "Returned to the primary route after the quota return rule cleared."
+                    : $"Returned to the primary route after the quota return rule cleared; {moveRefusal}.",
                 result.Quota, result.Equivalence, null, null) { ClosesId = active.Id }
-            : result.Outcome == SelectionOutcome.Primary && call.RecordEveryCall
+            : result.Outcome == SelectionOutcome.Primary && (call.RecordEveryCall || move is not null)
                 ? new SelectionLedgerEntry(ModelSelectionLedger.NewId(), now,
                     SelectionLedgerKinds.Selected, request.Consumer, request.Host?.HostId,
                     request.Project, request.PipelineType, request.StepId, request.TaskKey,
                     request.AttemptId, request.Round, call.ExecutionPath, result.Primary, result.Route,
                     result.Rule, result.Reason, result.Quota, result.Equivalence, null, null)
             : result.Outcome == SelectionOutcome.Fallback && active?.To == result.Route
-                ? call.RecordEveryCall
+                ? (call.RecordEveryCall || move is not null)
                     ? new SelectionLedgerEntry(ModelSelectionLedger.NewId(), now,
                         SelectionLedgerKinds.Selected, request.Consumer, request.Host?.HostId,
                         request.Project, request.PipelineType, request.StepId, request.TaskKey,
@@ -414,6 +449,7 @@ public sealed class ModelSelectionService : IModelSelectionService
                 QuotaSubscriptionKey = subscriptionKey,
                 AccountQuota = result.AccountQuota,
                 ExecutorId = request.ExecutorId,
+                DistributionMoveId = move?.Id,
             };
             try
             {
@@ -427,7 +463,7 @@ public sealed class ModelSelectionService : IModelSelectionService
                     // Preflight and dispatch can select the same remote claim twice.
                     var key = string.Join("|", call.ExecutionPath, call.DecisionKey,
                         request.Project, request.TaskKey, request.Host?.HostId, request.ExecutorId,
-                        result.Outcome, result.Rule, result.Primary, result.Route, subscriptionKey, result.AccountQuota,
+                        result.Outcome, result.Rule, move?.Id, result.Primary, result.Route, subscriptionKey, result.AccountQuota,
                         System.Text.Json.JsonSerializer.Serialize(result.Quota?.WindowPaces));
                     lock (_receiptSync)
                     {

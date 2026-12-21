@@ -105,8 +105,8 @@ public sealed class StudioVersionCapture(IServiceProvider services)
             var rulePackage = package;
             if (package.SkillId == "studio/design" && package.RuleVersion is null)
             {
-                var current = RunSkillSelector.Select("", "coding", null, []).Packages.Single(item => item.SkillId == package.SkillId);
-                if (current.Text == package.Text) rulePackage = current;
+                var current = RunSkillSelector.Select("", "coding", null, []).Packages.SingleOrDefault(item => item.SkillId == package.SkillId);
+                if (current is not null && current.Text == package.Text) rulePackage = current;
             }
             if (rulePackage.RuleVersion is { Length: > 0 } revision && rulePackage.RuleContent is { } content)
             {
@@ -135,7 +135,7 @@ public sealed class StudioVersionCapture(IServiceProvider services)
             return null;
         // The build's rule snapshot and a reviewed checkout with identical rule text
         // refer to the same source revision.
-        var ruleRevision = content.Replace("\r\n", "\n") == RunSkillSelector.ReadResource("DesignRules")?.Replace("\r\n", "\n")
+        var ruleRevision = content.Replace("\r\n", "\n") == SkillCatalogue.ReadDesignRules()?.Replace("\r\n", "\n")
             ? RunSkillSelector.DesignRulesRevision() ?? revision : revision;
         return new(new(StudioVersionKinds.Rule, path, ruleRevision), content);
     }

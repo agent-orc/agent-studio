@@ -153,6 +153,12 @@ internal static class CliRegistration
                 ledger: sp.GetRequiredService<ModelSelectionLedger>()));
         registrations.AddSingleton<ProviderRoutingHealth>();
         registrations.AddSingleton<ModelRoutingDrill>();
+        registrations.AddSingleton<CardMoveStore>();
+        registrations.AddSingleton<CardMoveService>();
+        // TaskScannerService depends on the one-shot registry, which itself uses selection.
+        // Resolve card facts only when an actual coding selection needs them.
+        registrations.AddSingleton<Func<CardMoveService>>(sp => () => sp.GetRequiredService<CardMoveService>());
+        if (!underTestHost && !publicDemoExecutionProfile) registrationOrder.Add(1585, () => registrations.AddHostedService<CardMoveExpiryService>());
         registrations.AddSingleton<ModelSelectionService>();
         registrations.AddSingleton<IModelSelectionService>(sp =>
             sp.GetRequiredService<ModelSelectionService>());

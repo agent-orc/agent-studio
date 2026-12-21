@@ -9,7 +9,7 @@ import type { SkillLibraryDetail, SkillLibraryEntry, SkillRevisionProposal } fro
  * AGT-5076: the Skill library lists the skill packages the isolated backend delivers
  * (read from the embedded sidecars through the validator) and opens one skill's detail.
  * A fresh workspace has no recorded runs, so the real detail reads "Not used yet"; a
- * second pass adds an invalid package to the real list and two cards to the real detail
+ * second pass adds package errors to the real list and two cards to the real detail
  * to capture the error row and the used state.
  */
 const resultsDir = join(process.env.JOB_RESULTS_DIR ?? 'test-results', 'skill-library');
@@ -57,8 +57,10 @@ test('the Skill library lists the installed skills and opens one with its usage'
   await expect(angular).toContainText('developer');
   await expect(dotnet).toContainText('quality-lead');
   await expect(library.getByTestId('skill-row-studio/design')).toBeVisible();
+  await expect(library.getByTestId('skill-row-design/editorial')).toBeVisible();
+  await expect(library.getByTestId('skill-row-design/playful')).toBeVisible();
 
-  // Keyboard: the first row is selected; arrow keys move selection and focus, Enter moves focus to the detail.
+  // Arrow keys move selection and focus, Enter moves focus to the detail.
   const detail = library.getByTestId('skill-detail');
   await angular.getByRole('button').focus();
   await page.keyboard.press('ArrowDown');
@@ -70,12 +72,14 @@ test('the Skill library lists the installed skills and opens one with its usage'
   await expect(detail.getByTestId('skill-unused')).toHaveText(/Not used yet/);
   await capture(page, library, 'unused');
 
-  // The used state: the real list with one invalid package added, and the real detail with two cards added.
+  // The used state: the real list with package errors added, and the real detail with two cards added.
   await page.route(url => url.pathname.endsWith(`/workspaces/${workspace.id}/skills`), async route => {
     const real = await route.fetch();
     const body = await real.json() as SkillLibraryEntry[];
     body.push({ package: 'studio-broken', id: null, kind: null, version: null, ownerRoleId: null, roles: [], paths: [], modes: [],
       error: 'schemaVersion must be 1.' });
+    body.push({ package: 'studio-duplicate', id: null, kind: null, version: null, ownerRoleId: null, roles: [], paths: [], modes: [],
+      error: 'duplicate-skill-id' });
     await route.fulfill({ response: real, json: body });
   });
   await page.route(url => url.pathname.endsWith('/skills/studio/angular'), async route => {
@@ -91,14 +95,23 @@ test('the Skill library lists the installed skills and opens one with its usage'
   });
   await page.reload({ waitUntil: 'domcontentloaded' });
   const broken = library.getByTestId('skill-row-studio-broken');
-  await expect(broken).toContainText('Invalid sidecar');
+  await expect(broken).toContainText('Package error');
   await expect(broken).toContainText('schemaVersion must be 1.');
-  await expect(library.getByRole('heading', { name: /6 skill packages · 1 with an invalid sidecar/ })).toBeVisible();
+  await expect(library.getByRole('heading', { name: /9 skill packages · 2 with errors/ })).toBeVisible();
+  await angular.getByRole('button').click();
   await expect(detail.getByRole('heading', { name: 'studio/angular', exact: true })).toBeVisible();
   const usage = detail.getByTestId('skill-usage');
   await expect(usage.getByRole('listitem')).toHaveCount(2);
   await expect(usage.getByRole('listitem').first()).toContainText('DEMO-42');
   await capture(page, library, 'used');
+
+  const duplicate = library.getByTestId('skill-row-studio-duplicate');
+  await expect(duplicate).toContainText('duplicate-skill-id');
+  await duplicate.getByRole('button').click();
+  await expect(detail.getByRole('heading', { name: 'studio-duplicate', exact: true })).toBeVisible();
+  await expect(detail).toContainText('duplicate-skill-id');
+  await expect(detail).toContainText('cannot be selected by a run until its error is resolved');
+  await capture(page, library, 'duplicate');
 
   expect(errors).toEqual([]);
 });
