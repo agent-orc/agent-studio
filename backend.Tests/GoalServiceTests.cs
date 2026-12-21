@@ -794,6 +794,100 @@ public sealed class GoalServiceTests : IDisposable
         Assert.Equal(OperatorConfirmationLevels.Free, OperatorConfirmationLevels.Default(OperatorOperationIds.GoalChange));
     }
 
+    // AGT-5279: a reached goal milestone proposes one chronicle milestone and links it in a second commit.
+    [Fact]
+    public void Reaching_a_milestone_proposes_one_chronicle_milestone_and_links_it()
+    {
+        var chronicle = new FakeChronicle();
+        var (goals, _, _, _) = ServicesWithDocs(chronicle: chronicle);
+        var owner = new StudioUser
+        {
+            Id = "usr_owner", Username = "owner", DisplayName = "Owner", Role = StudioRoles.Owner, PasswordHash = "",
+        };
+        var (key, revision) = ReachableMilestone(goals);
+
+        var reached = goals.ReachMilestone("Project", key, "M1", new(revision), owner);
+
+        Assert.True(reached.Success, reached.Error);
+        var request = Assert.Single(chronicle.Requests);
+        Assert.Equal(("Project", "Review", $"{key}/M1", "usr_owner"),
+            (request.Project, request.Request.Name, request.Request.SourceRef, request.Request.ProposedBy));
+        Assert.Equal($"Goal {key} \"Outcome\": milestone M1 \"Review\" reached.\n- Proof (evidence: review:1)\n- Tests",
+            request.Request.Story);
+        var milestone = Assert.Single(reached.Goal!.Milestones);
+        Assert.Equal(("reached", "MS-1"), (milestone.State, milestone.ChronicleMilestoneId));
+        Assert.Equal("MS-1", JsonNode.Parse(DataFile(key)!)!["milestones"]![0]!["chronicleMilestoneId"]!.GetValue<string>());
+        // The link adds no history entry; the reach is the milestone's last entry.
+        Assert.Equal("M1: Reached.", reached.Goal.History[^1].Reason);
+
+        // A repeated reach of a linked milestone stays refused and proposes nothing.
+        var again = goals.ReachMilestone("Project", key, "M1", new(null), owner);
+        Assert.Equal("invalid-transition", again.ErrorCode);
+        Assert.Single(chronicle.Requests);
+    }
+
+    [Fact]
+    public void A_failed_chronicle_proposal_keeps_the_milestone_reached_and_a_repeated_reach_proposes_again()
+    {
+        var chronicle = new FakeChronicle { Next = new GoalChronicleResult(null, "project-repository-unavailable", "No repository.") };
+        var (goals, _, _, _) = ServicesWithDocs(chronicle: chronicle);
+        var (key, revision) = ReachableMilestone(goals);
+
+        var reached = goals.ReachMilestone("Project", key, "M1", new(revision), null);
+
+        Assert.True(reached.Success, reached.Error);
+        var milestone = Assert.Single(reached.Goal!.Milestones);
+        Assert.Equal(("reached", null), (milestone.State, milestone.ChronicleMilestoneId));
+        var failure = reached.Goal.History[^1];
+        Assert.Equal(("reached", "reached", "Operator"), (failure.From, failure.To, failure.Actor));
+        Assert.Equal("M1: Chronicle milestone not proposed (project-repository-unavailable): No repository.", failure.Reason);
+        Assert.Equal("M1: Reached.", reached.Goal.History[^2].Reason);
+
+        // A thrown failure is recorded the same way.
+        chronicle.Throw = true;
+        var thrown = goals.ReachMilestone("Project", key, "M1", new(null), null);
+        Assert.True(thrown.Success, thrown.Error);
+        Assert.Equal("M1: Chronicle milestone not proposed (proposal-failed): store down", thrown.Goal!.History[^1].Reason);
+        Assert.Equal("reached", thrown.Goal.Milestones[0].State);
+
+        // A stale revision refuses the retry; the current one proposes again with the same source.
+        chronicle.Throw = false;
+        chronicle.Next = new GoalChronicleResult("MS-4");
+        Assert.Equal("stale-revision", goals.ReachMilestone("Project", key, "M1", new(revision), null).ErrorCode);
+        var retried = goals.ReachMilestone("Project", key, "M1", new(thrown.Goal.Revision), null);
+        Assert.True(retried.Success, retried.Error);
+        Assert.Equal("MS-4", retried.Goal!.Milestones[0].ChronicleMilestoneId);
+        Assert.Equal(3, chronicle.Requests.Count);
+        Assert.All(chronicle.Requests, call => Assert.Equal($"{key}/M1", call.Request.SourceRef));
+        // The proposal names who reached the milestone, not who retried.
+        Assert.All(chronicle.Requests, call => Assert.Equal("Operator", call.Request.ProposedBy));
+    }
+
+    /// <summary>An Outcome with milestone M1 "Review" whose criteria are done; returns the key and the current revision.</summary>
+    private static (string Key, string Revision) ReachableMilestone(GoalService goals)
+    {
+        var key = CreateOutcome(goals);
+        var added = goals.AddMilestone("Project", key, new("Review", "2027-01-01", ["Proof", "Tests"], null), null);
+        Assert.True(added.Success, added.Error);
+        Assert.True(goals.CheckMilestoneCriterion("Project", key, "M1", "C1", new(true, "review:1", null), null).Success);
+        var checkedAll = goals.CheckMilestoneCriterion("Project", key, "M1", "C2", new(true, null, null), null);
+        Assert.True(checkedAll.Success, checkedAll.Error);
+        return (key, checkedAll.Goal!.Revision);
+    }
+
+    private sealed class FakeChronicle : IGoalChronicle
+    {
+        public List<(string Project, GoalChronicleRequest Request)> Requests { get; } = [];
+        public GoalChronicleResult Next { get; set; } = new("MS-1");
+        public bool Throw { get; set; }
+
+        public GoalChronicleResult Propose(string projectName, GoalChronicleRequest request)
+        {
+            Requests.Add((projectName, request));
+            return Throw ? throw new IOException("store\ndown") : Next;
+        }
+    }
+
     private static string CreateOutcome(GoalService goals) =>
         goals.Create("Project", new CreateGoalRequest { Type = "outcome", Title = "Outcome", Owner = "product-manager" }).Goal!.Key;
 
@@ -957,12 +1051,12 @@ public sealed class GoalServiceTests : IDisposable
 
     private (GoalService Goals, WorkbenchGoalService Links, string ShortCode, ProjectDocsService Docs) ServicesWithDocs(
         TimeProvider? clock = null, TeamMemberReportStore? reports = null,
-        Func<ProjectRegistry, AgentStudio.DecisionRecords.StudioDecisionStore>? versions = null)
+        Func<ProjectRegistry, AgentStudio.DecisionRecords.StudioDecisionStore>? versions = null, IGoalChronicle? chronicle = null)
     {
         var (registry, catalogue, scanner, git) = Core();
         var docs = new ProjectDocsService(scanner, registry, NullLogger<ProjectDocsService>.Instance, git, catalogue);
         var goals = new GoalService(scanner, registry, docs, new TeamMemberCatalogue(), ProjectData(registry, scanner, git),
-            clock ?? new FakeTimeProvider(Now), reports: reports, versions: versions?.Invoke(registry));
+            clock ?? new FakeTimeProvider(Now), reports: reports, versions: versions?.Invoke(registry), chronicle: chronicle);
         var shortCode = registry.FindByIdOrDisplayName("Project")!.ShortCode;
         return (goals, new WorkbenchGoalService(catalogue, goals, git), shortCode, docs);
     }

@@ -297,7 +297,7 @@ public sealed class GoalEndpointTests : IDisposable
         using var forbidden = await anonymous.PostAsJsonAsync(route, new { title = "No", due = "2027-01-01", criteria = Array.Empty<string>() });
         Assert.Equal(HttpStatusCode.Unauthorized, forbidden.StatusCode);
 
-        async Task Write(string suffix, object fields, bool edit = false)
+        async Task Write(string suffix, object fields, bool edit = false, int entries = 1)
         {
             var body = JsonSerializer.SerializeToNode(fields)!.AsObject();
             body["expectedRevision"] = goal.GetProperty("revision").GetString();
@@ -308,8 +308,9 @@ public sealed class GoalEndpointTests : IDisposable
             Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
             var updated = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("goal");
             Assert.NotEqual(goal.GetProperty("revision").GetString(), updated.GetProperty("revision").GetString());
-            Assert.Equal(length + 1, updated.GetProperty("history").GetArrayLength());
-            Assert.Equal("milestone", updated.GetProperty("history")[length].GetProperty("field").GetString());
+            Assert.Equal(length + entries, updated.GetProperty("history").GetArrayLength());
+            for (var index = length; index < length + entries; index++)
+                Assert.Equal("milestone", updated.GetProperty("history")[index].GetProperty("field").GetString());
             goal = updated;
         }
 
@@ -326,7 +327,14 @@ public sealed class GoalEndpointTests : IDisposable
         await Write("/M1", new { title = "Review complete" }, edit: true);
         await Write("/M1/criteria/C1", new { done = true, evidenceRef = "review:1" });
         await Write("/M1/move", new { toDue = "2027-01-02", reason = "More time" });
-        await Write("/M1/reach", new { });
+        // AGT-5279: the fixture project has no repository, so the chronicle proposal fails and
+        // the reach keeps the milestone reached with a second history entry for the failure.
+        await Write("/M1/reach", new { }, entries: 2);
+        var reachedMilestone = goal.GetProperty("milestones")[0];
+        Assert.Equal("reached", reachedMilestone.GetProperty("state").GetString());
+        Assert.False(reachedMilestone.TryGetProperty("chronicleMilestoneId", out var link) && link.ValueKind != JsonValueKind.Null);
+        Assert.StartsWith("M1: Chronicle milestone not proposed (",
+            goal.GetProperty("history")[goal.GetProperty("history").GetArrayLength() - 1].GetProperty("reason").GetString());
         await Write("", new { title = "Second", due = "2027-01-03", criteria = Array.Empty<string>() });
         await Write("/M2/miss", new { reason = "Missed target" });
         foreach (var id in new[] { "M1", "M2" })

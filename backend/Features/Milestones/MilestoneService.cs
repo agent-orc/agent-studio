@@ -150,8 +150,21 @@ public sealed class MilestoneService(
         return MilestoneResult.Refuse(409, "milestone-base-changed",
             "Milestones were confirmed while this one was compared. Propose it again.");
 
-        static MilestoneResult Exists(Milestone duplicate) => MilestoneResult.Refuse(409, "milestone-exists",
-            $"Milestone {duplicate.Id} already stands for this {duplicate.SourceKind} and is {duplicate.State}.");
+        // The refusal carries the standing milestone, so an internal caller can reuse it; the endpoint answers with the error only.
+        static MilestoneResult Exists(Milestone duplicate) => new(duplicate, "milestone-exists",
+            $"Milestone {duplicate.Id} already stands for this {duplicate.SourceKind} and is {duplicate.State}.", 409);
+    }
+
+    /// <summary>
+    /// <see cref="Propose"/> at the project repository's current head, which the proposal
+    /// resolves to a commit ID; a reached goal milestone proposes its chronicle milestone this way.
+    /// </summary>
+    internal MilestoneResult ProposeAtHead(string projectName, MilestoneProposal body)
+    {
+        var head = ResolveProject(projectName) is { } project && git.ResolveRepoRootForProject(project) is { } repo
+            ? git.GetHeadShaCached(repo)
+            : null;
+        return Propose(projectName, body with { Commit = head ?? Head });
     }
 
     public MilestoneResult Confirm(HttpContext context, string projectName, string id, MilestoneDecisionRequest? body)

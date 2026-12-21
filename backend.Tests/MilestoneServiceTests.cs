@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using AgentStudio.DecisionRecords;
 using AgentStudio.Git;
+using AgentStudio.Goals;
 using AgentStudio.Milestones;
 using AgentStudio.Registry;
 using AgentStudio.Shared;
@@ -135,6 +136,31 @@ public sealed class MilestoneServiceTests : IDisposable
         // The first milestone of a project takes every screenshot up to its proposal.
         Assert.Equal("AGT-1", MilestoneComparison.SelectViews(shots, null, until)
             .Single(view => view.View == "progress-view").Before.CardKey);
+    }
+
+    // AGT-5279: a reached goal milestone proposes at the repository head, once per goal milestone.
+    [Fact, Trait("Category", "MachineBound")]
+    public void A_goal_chronicle_proposes_once_at_the_head_and_reuses_the_standing_proposal()
+    {
+        var (_, head) = FixtureRepository();
+        var (service, _, store) = Service();
+        IGoalChronicle chronicle = new MilestoneGoalChronicle(service);
+        var request = new GoalChronicleRequest("Review", "DEMO-G1/M1", "Goal DEMO-G1: milestone M1 reached.", "human:owner");
+
+        var first = chronicle.Propose("demo", request);
+        var repeated = chronicle.Propose("demo", request with { Name = "Review again" });
+
+        Assert.Equal(new GoalChronicleResult("MS-1"), first);
+        Assert.Equal(first, repeated);
+        var proposed = Assert.Single(store.List("demo"));
+        Assert.Equal((MilestoneSourceKinds.Goal, "DEMO-G1/M1", head, "Review", "human:owner", MilestoneStates.Proposed),
+            (proposed.SourceKind, proposed.SourceRef, proposed.Commit, proposed.Name, proposed.ProposedBy, proposed.State));
+        Assert.Equal("Goal DEMO-G1: milestone M1 reached.", proposed.Story);
+        // Another milestone of the goal is another source.
+        Assert.Equal("MS-2", chronicle.Propose("demo", request with { SourceRef = "DEMO-G1/M2" }).MilestoneId);
+        // A refusal comes back without an id.
+        var refused = chronicle.Propose("unknown", request);
+        Assert.Equal((null, "project-not-found"), (refused.MilestoneId, refused.Error));
     }
 
     // MachineBound: a fixture repository and card folders on disk, compared through the real git service.

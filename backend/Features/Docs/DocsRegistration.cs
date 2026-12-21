@@ -51,7 +51,9 @@ internal static class DocsRegistration
             sp.GetService<AgentStudio.TeamMembers.TeamMemberReportStore>(), sp.GetService<AgentStudio.TeamMembers.TeamMemberActivationStore>(),
             sp.GetService<AgentStudio.TeamMembers.TeamMemberGoalDecisionStore>(),
             sp.GetService<AgentStudio.DecisionRecords.StudioDecisionStore>(),
-            sp.GetService<ILogger<AgentStudio.Goals.GoalService>>()));
+            sp.GetService<ILogger<AgentStudio.Goals.GoalService>>(),
+            // AGT-5279: a reached goal milestone proposes its chronicle milestone.
+            sp.GetService<AgentStudio.Goals.IGoalChronicle>()));
         // AGT-5281: the paused-goal facts of the pickup paths.
         registrations.AddSingleton<AgentStudio.Goals.GoalPauseReader>();
         registrations.AddSingleton<WorkbenchGoalService>();
