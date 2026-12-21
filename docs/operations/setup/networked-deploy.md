@@ -1,5 +1,12 @@
 # Networked installation deploy
 
+After the first green promotion, the normal procedure for AGT-PROD is the
+[DEV-to-PROD promotion path](../agt-prod/cutover.md). Promote the exact
+qualified release through the Release manager gate. A direct develop deploy
+is the exception path, requiring an explicit Owner recovery or maintenance
+decision and the applicable target, evidence and serving-authority checks.
+The cutover runbook records the first staffed window and its readiness.
+
 `deploy/networked/deploy.sh` drives one server-first release window. It uses
 the approved API and web image digests and builds engine, agent-host, and gate-worker
 artifacts from the same full Git commit in parallel. It prepares the image digests

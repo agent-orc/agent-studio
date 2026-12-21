@@ -22,8 +22,11 @@ object at the old version and whose input the Studio stores:
 | team member run (`team-member:<workspace>:<key>`) | the kept assembled instructions (`prompt` `team-member-occurrence:<instance>`) and the grounds stored at the claim, checked against the receipt's grounds digest | instructions followed by the grounds JSON; notes are stored only as their digest, so both versions see the grounds without notes |
 | engine decision call (`engine:<occurrence>`) | the prompt of the job the receipt's call ran, with the receipt's grounds digest | the job prompt |
 
-Coding runs, review decision calls and brief checks keep no input that could
-be sent again. A change whose object is read only by such runs answers
+Coding runs with stored launch references are listed as `coding` cases with
+`replayable: false` and no estimated cost. An exclusively coding sample is
+unavailable for replay, and a mixed sample replays only the eligible cases.
+Older coding runs, review decision calls and brief checks keep no input.
+A change whose object is read only by such runs answers
 "This prompt is used only by coding runs, which keep no stored inputs." (or
 the kinds found). The new version's input is the stored one with the old
 version's text replaced by the new text; a run whose stored input does not

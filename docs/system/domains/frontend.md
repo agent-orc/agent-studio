@@ -1898,13 +1898,17 @@ header chip, and Result header agree on word and resolved colour, both themes).
 - Workspace-level CLI administration is not a separate sheet. Model and
   environment management, completion contracts, sessions, usage caps, and
   token spend belong to Workspace Settings under CLI Management.
-- The Orchestrator uses the standard `<cac-chat>` footer model control. In
-  GPT-only mode it renders every available model and reasoning level from the
-  live Codex catalogue, preserves the full selection across navigation context
-  changes, and sends the effective selection with every message. Its CLI row
-  still lists the complete Studio CLI vocabulary; non-Codex entries are
-  disabled with the GPT-only host-policy reason so they are not mistaken for a
-  quota or installation detection failure. Do not replace it with a
+- The Orchestrator uses the standard `<cac-chat>` footer model control. It
+  reads the backend chat model allow-list
+  (`GET /api/runner/orchestrator-chat/model-allow-list`, CH-10) and offers the
+  listed models of each CLI with the listed efforts, using the live CLI
+  catalogue for labels and reasoning ladders. It preserves the full selection
+  across navigation context changes and sends the effective `cliType`, `model`
+  and `thinkingLevel` with every message. Its CLI row still lists the complete
+  Studio CLI vocabulary; a CLI that is not on the list is disabled with the
+  reason "Not on the chat model allow-list" so it is not mistaken for a quota
+  or installation detection failure. A turn whose executed model differs from
+  its configured model shows both in its model label. Do not replace it with a
   routing-only badge, reduced host list, or Orchestrator-only picker.
 - The Orchestrator composer is at most three rows - context chips when present,
   the textarea, and the footer - with no toolbar row, no breadcrumb, no image

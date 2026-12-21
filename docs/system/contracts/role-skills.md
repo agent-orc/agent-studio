@@ -78,23 +78,46 @@ forecast ID identifies the dispatcher snapshot. Forecast fields are null when
 the dispatcher has no forecast. Each candidate contains `skillId`,
 `version`, `contentDigest`, `tokenCount` and `reason`. The digest is
 SHA-256 over the delivered UTF-8 text. Reasons are `included`,
-`excluded-trigger`, `excluded-mode`, `not-in-role`, `omitted-budget` and
-`source-missing`. Fields whose source is unavailable may be null. Receipts
-appear in the card's results and do not count as authored deliverables.
+`excluded-trigger`, `excluded-mode`, `not-in-role`, `omitted-budget`,
+`omitted-size` and `source-missing`. Fields whose source is unavailable may be null.
+Receipts appear in the card's results and do not count as authored deliverables.
+
+The sidecar kind determines priority. Area-best-practice and role-knowledge
+skills are required. Task-procedure and project-knowledge skills are optional.
+Selection and delivery rank required skills first, then by ascending estimated
+token count, then by ordinal skill id. The frozen role declaration carries the
+validated sidecar kind into retries and remote delivery. Older selections
+without that metadata treat candidates as required. The allowance is 6,000
+estimated tokens across initial selection and extensions. An optional matched
+skill above 5,000 estimated tokens records `omitted-size`. Any candidate
+that exceeds the remaining allowance records `omitted-budget`. Only required
+budget omissions fail admission or delivery with `skill-context-overflow`.
+
+`GET /api/tasks/{jobId}/details/skills?project=<project>` (AGT-5262) returns
+the card's receipts in the task detail resource envelope. `data.receipts` lists
+every `results/skill-selection-<attempt-hash>-r<n>.json` file ordered by
+attempt, then revision. The attempt hash carries no order, so attempts follow
+the earliest write time of their receipt files, and `attempt` numbers them from
+1. Each entry carries `attempt`, `file`, `writtenUtc` and the parsed `receipt`.
+`data.unreadable` names receipt files that could not be parsed. A card without
+receipts answers an empty `receipts` list. The card detail shows them in the
+Skills delivered panel: per attempt and revision, each skill with its version,
+the first 12 digest characters, estimated tokens and reason, delivered entries
+first. It reads "No skills delivered" when there is no receipt. Each skill links
+to `#/workspace/team/skills?skill=<id>`, which opens the Skill library on that
+skill.
 
 Before review, the runner compares changed repository paths with the same
-mode and triggers. A miss adds one turn in the original CLI session with
-the missing skills and an instruction to check the diff. The runner uses
-the captured provider session from the durable worker log when the result
+mode and triggers. Fitting missing skills add one turn in the original CLI
+session with an instruction to check the diff. Optional omissions alone
+write a revised receipt and allow delivery without a session extension. The runner
+uses the captured provider session from the durable worker log when the result
 stdout tail no longer contains it. If the session is unavailable, the
 `skill-extension-session-missing` detail names the raw facts, slot input
 session and captured session as the checked sources. A completed
 extension writes `results/skill-selection-<attempt-hash>-r2.json` with
-`extension` on each added entry. The 6,000 estimated-token allowance
-covers the initial selection and extension together. An omitted required
-skill fails admission or delivery with `skill-context-overflow`. Budget
-refusals still record the candidate as `omitted-budget`. A remote completion
-reports a delivery-check failure as `outcomeDecision.rawFacts.skillDeliveryFailure`.
+`extension` on each added entry. The revised receipt also records optional omissions.
+A remote completion reports a delivery-check failure as `outcomeDecision.rawFacts.skillDeliveryFailure`.
 The typed outcome blocks delivery even when the provider reported completion.
 Older completion records omit the field and retain their previous outcome.
 
@@ -128,6 +151,23 @@ entry per card whose coding or review runs recorded the skill in their
 `projectName`, `cardKey`, `title`, `state`, `lastUsedUtc`, `runs` and
 `versions`, the recorded semantic versions. Only projects of the workspace that
 the caller may read count. A card that no longer exists keeps its job id as
-`cardKey` with null `title` and `state`. Team member, engine and brief check
+`cardKey` with null `title` and `state`; the library links every other card
+row to `#/tasks/<cardKey>`. Team member, engine and brief check
 runs have no card and do not appear. The detail reads the newest 2,000 runs
 that recorded the skill. An empty `usage` shows as "Not used yet".
+
+## Live CLI probe
+
+From the repository root, run
+`RUN_ROLE_SKILL_PROBE=1 bash frontend/e2e/cli/role-skill-cli-probe.sh`
+to exercise the role skill prompt and delivery extension with installed CLI
+providers. This is a billable, coding-mode fixture claim against an isolated
+local Git origin and fixture task server. `SKIP_BILLABLE=1` disables it.
+The report, `role-skill-cli-matrix.json`, is written to `JOB_RESULTS_DIR`
+(or the test working directory if unset). Its four coding-mode rows report
+`pass`, `unsupported` with a reason, or `not-installed`. A passing row requires
+both assistant replies, matching provider session IDs, and the matching r1 and
+r2 receipts. The command exits unsuccessfully if no row passes. The remote
+runner maps Gemini execution to agy and currently has
+no Copilot adapter. The probe leaves provider permissions and configuration
+as supplied by the host. The fixture is excluded from routine test runs.

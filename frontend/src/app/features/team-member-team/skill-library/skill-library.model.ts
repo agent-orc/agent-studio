@@ -1,3 +1,6 @@
+import { taskPanePath } from '../../../core/navigation/task-detail-pane';
+import { withRouteSegment } from '../../../core/navigation/url-hash.util';
+
 /** One installed skill package; `error` carries the sidecar validator message (AGT-5076). */
 export interface SkillLibraryEntry {
   package: string;
@@ -12,7 +15,7 @@ export interface SkillLibraryEntry {
 }
 
 /** A card whose runs recorded the skill in their version set. */
-interface SkillUsageCard {
+export interface SkillUsageCard {
   projectId: string;
   projectName: string;
   cardKey: string;
@@ -33,6 +36,14 @@ export const skillLibraryPath = (workspaceId: string) => `/api/workspaces/${enco
 /** The detail route takes the two parts of `namespace/name` as separate segments. */
 export function skillDetailPath(workspaceId: string, skillId: string): string {
   return skillLibraryPath(workspaceId) + '/' + skillId.split('/').map(encodeURIComponent).join('/');
+}
+
+/**
+ * The card a usage row names, as a Studio task route (AGT-5262). A card that no longer
+ * exists keeps only its job id and a null title, so it has no card to open.
+ */
+export function skillUsageCardHref(card: Pick<SkillUsageCard, 'cardKey' | 'title'>, currentHash = ''): string | null {
+  return card.title === null ? null : withRouteSegment(currentHash, taskPanePath(card.cardKey, null));
 }
 
 const KIND_LABELS: Readonly<Record<string, string>> = {

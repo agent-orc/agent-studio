@@ -99,7 +99,8 @@ public class OrchestratorRunner
     {
         var cli = cliType.Trim().ToLowerInvariant();
         if (cli == CliTypes.Claude)
-            return await DecideAsync(prompt, model, workingDirectory, ct).ConfigureAwait(false);
+            return await InvokeAsync(prompt, model, workingDirectory, resumeSessionId: null, inlineImages: null, ct,
+                string.IsNullOrWhiteSpace(thinkingLevel) ? null : thinkingLevel.Trim()).ConfigureAwait(false);
         if (!CliTypes.IsValid(cli))
             throw new InvalidOperationException($"Unsupported orchestrator CLI '{cliType}'.");
         var oneShot = _oneShotRegistry?.Get(cli)
@@ -381,7 +382,8 @@ public class OrchestratorRunner
         string workingDirectory,
         string? resumeSessionId,
         IReadOnlyList<CliOneShotImage>? inlineImages,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? thinkingLevel = null)
     {
         var modelId = string.IsNullOrWhiteSpace(model) ? DefaultModel : model!.Trim();
 
@@ -399,6 +401,7 @@ public class OrchestratorRunner
             var r = await oneShot.RunAsync(new CliOneShotRequest(
                 CliType: "claude", Model: modelId, Prompt: prompt)
             {
+                ThinkingLevel = thinkingLevel,
                 WorkingDirectory = workingDirectory,
                 Timeout = DefaultTimeout,
                 ExtraArgs = extras,

@@ -8,7 +8,7 @@ using Xunit;
 
 namespace AgentRunner.Tests;
 
-public sealed class RemoteTaskRunnerRestartTests : IDisposable
+public sealed partial class RemoteTaskRunnerRestartTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "remote-runner-reattach", Guid.NewGuid().ToString("N"));
 
@@ -117,14 +117,15 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
     }
 
     [SkippableTheory]
-    [InlineData("claude", true, false)]
-    [InlineData("codex", false, false)]
-    [InlineData("claude", false, false)]
-    [InlineData("codex", false, true)]
+    [InlineData("claude", true, false, false)]
+    [InlineData("codex", false, false, false)]
+    [InlineData("claude", false, false, false)]
+    [InlineData("codex", false, true, false)]
+    [InlineData("codex", false, true, true)]
     [Trait("Category", "MachineBound")]
     [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
     public async Task Missed_stylesheet_skill_runs_one_extension_in_the_same_session_before_completion(
-        string cli, bool sessionInResult, bool missingSession)
+        string cli, bool sessionInResult, bool missingSession, bool optionalOverflow)
     {
         PlatformGate.LinuxOnly("the detached CLI is a shell stub");
         using var credential = ProviderAuthEnvironment.UseCandidateClaudeToken($"fixture-{Guid.NewGuid():N}");
@@ -149,10 +150,15 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
         var selection = new RunSkillSelection(
             new("selection-1", lease.TaskKey, slot.AttemptId, "coding", "developer", "revision-1",
                 "forecast-1", workspace.BaseSha, "cited", 1,
-                [new("studio/dotnet", "1.0.0", "dotnet-digest", 9, "included"),
-                 new("studio/design", "1.0.0", "design-digest", 9, "excluded-trigger")]),
+                [new("studio/dotnet", "1.0.0", "dotnet-digest", optionalOverflow ? 2000 : 9, "included"),
+                 new("studio/design", "1.0.0", "design-digest", optionalOverflow ? 4638 : 9, "excluded-trigger")]),
             [new("studio/dotnet", "Use the .NET conventions.", ["coding"], ["**/*.cs"]),
-             new("studio/design", "Apply the Studio design rules.", ["coding"], ["frontend/src/**/*.scss"])]);
+             new("studio/design", "Apply the Studio design rules.", ["coding"], ["frontend/src/**/*.scss"])])
+        {
+            RoleContent = optionalOverflow
+                ? """{"skills":[{"id":"studio/design","kind":"task-procedure"}]}"""
+                : null,
+        };
         slot = store.Save(slot with
         {
             BaseSha = workspace.BaseSha,
@@ -170,15 +176,25 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(slot.WorkerDirectory, "result.json"),
             JsonSerializer.Serialize(new DetachedJobResult(0, firstTurn, "", false, lease.AcquiredAt), json));
 
-        var server = new RunnerApiHandler(lease);
+        var server = new RunnerApiHandler(lease, taskPrompt: "Fixture skill delivery");
         using var http = new HttpClient(server) { BaseAddress = new Uri("http://task-server") };
         using var client = new TaskServerClient(http, options.RunnerId);
         var logs = new List<string>();
         var runner = new RemoteTaskRunner(options, client, logs.Add, store);
 
         var exitCode = await runner.ReattachAsync(slot, _deadline.Token);
-        Assert.True(exitCode == (missingSession ? 1 : 0), $"Runner exit {exitCode}\n{string.Join("\n", logs)}\n{server.LogBodies}");
+        Assert.True(exitCode == (missingSession && !optionalOverflow ? 1 : 0), $"Runner exit {exitCode}\n{string.Join("\n", logs)}\n{server.LogBodies}");
         var results = Path.Combine(work, "tasks", GitWorkspace.SafeSegment(lease.TaskKey), "results");
+        if (optionalOverflow)
+        {
+            Assert.False(File.Exists(Path.Combine(results, "extension-arguments.txt")));
+            var receiptPath = Assert.Single(Directory.GetFiles(results, "skill-selection-*-r2.json"));
+            var receipt = JsonSerializer.Deserialize<RunSkillReceipt>(await File.ReadAllTextAsync(receiptPath), json)!;
+            Assert.Equal(RunSkillSelection.OmittedBudget,
+                receipt.Candidates.Single(candidate => candidate.SkillId == "studio/design").Reason);
+            Assert.Single(server.Paths, path => path == "/api/runner/completion");
+            return;
+        }
         if (missingSession)
         {
             Assert.False(File.Exists(Path.Combine(results, "extension-arguments.txt")));
@@ -186,6 +202,7 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
             Assert.Equal("Blocked", completion.RootElement.GetProperty("outcome").GetString());
             Assert.Contains("skill-extension-session-missing", server.CompletionBodies.ToString());
             Assert.Contains("raw facts, slot input session, or captured session", server.CompletionBodies.ToString());
+            Assert.StartsWith("skill-extension-session-missing", server.SkillDeliveryFailure);
             return;
         }
         var arguments = await File.ReadAllTextAsync(Path.Combine(results, "extension-arguments.txt"));
@@ -631,7 +648,7 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
         Assert.Empty(store.LoadAll());
     }
 
-    private static RunnerOptions Options(string work, string stateRoot, string origin, bool useCarStub = false, string? customCli = null) => new()
+    private static RunnerOptions Options(string work, string stateRoot, string origin, bool useCarStub = false, string? customCli = null, bool liveProbe = false) => new()
     {
         ServerUrl = "http://task-server",
         RunnerId = "runner-restart-test",
@@ -643,13 +660,13 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
         WorkDir = work,
         StateDir = stateRoot,
         BaseBranch = "main",
-        ClaudeCliBin = customCli ?? (useCarStub
+        ClaudeCliBin = liveProbe ? "claude" : customCli ?? (useCarStub
             ? CarStubCli.Write(stateRoot, "sleep 1; printf 'reattached-output\\n[[TASK_DONE]]\\n'")
             : "claude-not-started"),
-        CodexCliBin = customCli ?? "codex-not-started",
-        TtlSeconds = 120,
+        CodexCliBin = liveProbe ? "codex" : customCli ?? "codex-not-started",
+        TtlSeconds = liveProbe ? 600 : 120,
         HeartbeatSeconds = 30,
-        RunTimeoutSeconds = 10,
+        RunTimeoutSeconds = liveProbe ? 180 : 10,
         HostMaxParallelism = 1,
         PollSeconds = 1,
     };
@@ -692,11 +709,16 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
     private sealed class RunnerApiHandler(
         RunLeaseInfoDto lease,
         string releaseOutcome = "Released",
-        bool unauthorizedOnCompletion = false) : HttpMessageHandler
+        bool unauthorizedOnCompletion = false,
+        string? taskPrompt = null) : HttpMessageHandler
     {
         private readonly object _gate = new();
         public List<string> Paths { get; } = [];
         public StringBuilder LogBodies { get; } = new();
+        public List<CliOutputLine> OutputLines { get; } = [];
+        public string? ReleaseOutcome { get; private set; }
+        public string? CompletionOutcome { get; private set; }
+        public string? SkillDeliveryFailure { get; private set; }
         public StringBuilder CompletionBodies { get; } = new();
         public StringBuilder ReleaseBodies { get; } = new();
         public List<ResultPushReceipt> ResultPushReceipts { get; } = [];
@@ -713,9 +735,35 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
             lock (_gate)
             {
                 Paths.Add(path);
-                if (path == "/api/runner/logs") LogBodies.Append(body);
-                if (path == "/api/runner/completion") CompletionBodies.Append(body);
-                if (path == "/api/runner/lease/release") ReleaseBodies.Append(body);
+                if (path == "/api/runner/logs")
+                {
+                    LogBodies.Append(body);
+                    if (taskPrompt is not null)
+                    {
+                        var ingest = JsonSerializer.Deserialize<LogIngestRequest>(body, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                        if (ingest is not null) OutputLines.AddRange(ingest.Lines);
+                    }
+                }
+                if (path == "/api/runner/completion")
+                {
+                    CompletionBodies.Append(body);
+                    if (taskPrompt is not null)
+                    {
+                        using var completion = JsonDocument.Parse(body);
+                        CompletionOutcome = completion.RootElement.GetProperty("outcome").GetString();
+                        if (completion.RootElement.TryGetProperty("outcomeDecision", out var decision)
+                            && decision.ValueKind == JsonValueKind.Object
+                            && decision.TryGetProperty("rawFacts", out var facts)
+                            && facts.ValueKind == JsonValueKind.Object
+                            && facts.TryGetProperty("skillDeliveryFailure", out var failure))
+                            SkillDeliveryFailure = failure.GetString();
+                    }
+                }
+                if (path == "/api/runner/lease/release")
+                {
+                    ReleaseBodies.Append(body);
+                    if (taskPrompt is not null) ReleaseOutcome = JsonSerializer.Deserialize<RunLeaseReleaseRequest>(body, new JsonSerializerOptions(JsonSerializerDefaults.Web))?.Outcome;
+                }
             }
 
             if (unauthorizedOnCompletion && path == "/api/runner/completion")
@@ -734,6 +782,8 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
 
             var json = path switch
             {
+                var promptPath when promptPath == $"/api/tasks/{lease.TaskKey}/files/prompt.md"
+                    && taskPrompt is not null => taskPrompt,
                 "/api/runner/artifacts/limits" => JsonSerializer.Serialize(new ArtifactTransferLimitsResponse(1_000_000, 1_000_000, 1_000_000),
                     new JsonSerializerOptions(JsonSerializerDefaults.Web)),
                 "/api/runner/lease/renew" => $$"""

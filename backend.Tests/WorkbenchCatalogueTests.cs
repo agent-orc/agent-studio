@@ -306,6 +306,70 @@ public sealed class WorkbenchCatalogueTests : IDisposable
         Assert.Equal("in-progress", item.LifecycleState);
     }
 
+    [Theory]
+    [InlineData("implementation")]
+    [InlineData("verified")]
+    [InlineData("concept")]
+    public void List_ReadsUnsupportedPhaseAsAbsentWithOneFinding(string storedPhase)
+    {
+        WriteWorkbench("watcher-phase", "Watcher phase", "active", "2026-08-03T04:00:00Z");
+        WriteWorkbench("no-phase", "No phase", "active", "2026-08-03T03:00:00Z");
+        SetDescriptorPhase("watcher-phase", storedPhase);
+        SetDescriptorPhase("no-phase", null);
+
+        var items = Service().List("Project")!.Items;
+        var item = Assert.Single(items, candidate => candidate.Id == "watcher-phase");
+        var absent = Assert.Single(items, candidate => candidate.Id == "no-phase");
+
+        Assert.True(item.Valid, item.Error);
+        Assert.Null(item.Error);
+        Assert.Null(item.Phase);
+        var finding = Assert.Single(item.Findings);
+        Assert.Equal(
+            $"Unsupported phase '{storedPhase}' reads as absent; allowed phases are informational, shaping, testing, decision-ready.",
+            finding);
+        Assert.Equal(absent.LifecycleState, item.LifecycleState);
+        Assert.Equal(absent.OpenDecisionCount, item.OpenDecisionCount);
+        Assert.Empty(absent.Findings);
+    }
+
+    [Fact]
+    public void List_KeepsAllowedPhaseWithoutFinding()
+    {
+        WriteWorkbench("allowed-phase", "Allowed phase", "active", "2026-08-03T04:00:00Z");
+
+        var item = Assert.Single(Service().List("Project")!.Items);
+
+        Assert.True(item.Valid, item.Error);
+        Assert.Equal("testing", item.Phase);
+        Assert.Empty(item.Findings);
+    }
+
+    [Fact]
+    public void HygieneProbe_DoesNotReportUnsupportedPhasesAsInvalidDescriptors()
+    {
+        foreach (var phase in new[] { "implementation", "verified", "concept" })
+        {
+            WriteWorkbench($"phase-{phase}", phase, "active", "2026-08-03T04:00:00Z");
+            SetDescriptorPhase($"phase-{phase}", phase);
+        }
+        WriteWorkbench("broken", "Broken", "unknown-status", "2026-08-03T04:00:00Z");
+        var service = Service();
+        // Key discovery rewrites descriptors first. An invalid row carries the
+        // descriptor file time, so pin it before the grace period afterwards.
+        Assert.NotNull(service.List("Project"));
+        foreach (var descriptor in Directory.GetFiles(
+                     Path.Combine(_root, "docs", "workbenches"), "workbench.json", SearchOption.AllDirectories))
+            File.SetLastWriteTimeUtc(descriptor, new DateTime(2026, 9, 1, 0, 0, 0, DateTimeKind.Utc));
+        var probe = new AgentStudio.Watcher.HygieneDescriptorProbe(
+            service, new ConfigurationBuilder().Build());
+
+        var observations = probe.Collect(_root, _clock.GetUtcNow().UtcDateTime);
+
+        var observation = Assert.Single(observations);
+        Assert.Equal("docs/workbenches/broken/workbench.json", observation.FingerprintKey);
+    }
+
     [Fact]
     public void List_ValidatesAndProjectsOptionalRelevanceReview()
     {
@@ -1003,6 +1067,15 @@ public sealed class WorkbenchCatalogueTests : IDisposable
         File.WriteAllText(Path.Combine(dir, "workbench.json"), $$"""
           {"schemaVersion":1,"id":"{{id}}","title":"{{title}}","summary":"Question", "entrypoint":"index.html","status":"{{status}}","phase":"testing","updatedAt":"{{updatedAt}}"{{patternProperty}}}
           """);
+    }
+
+    private void SetDescriptorPhase(string id, string? phase)
+    {
+        var path = Path.Combine(_root, "docs", "workbenches", id, "workbench.json");
+        var descriptor = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        if (phase == null) descriptor.Remove("phase");
+        else descriptor["phase"] = phase;
+        File.WriteAllText(path, descriptor.ToJsonString());
     }
 
     private void WriteSchemaTwoWorkbench(string id)

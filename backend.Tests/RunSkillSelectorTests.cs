@@ -14,7 +14,7 @@ public sealed class RunSkillSelectorTests : IDisposable
     private readonly string _folder = Directory.CreateTempSubdirectory("run-skill-selector-").FullName;
 
     [Theory]
-    [InlineData("coding", "frontend/src/app/x.component.scss|backend/Features/Tasks/Y.cs", "studio/angular|studio/dotnet|studio/design")]
+    [InlineData("coding", "frontend/src/app/x.component.scss|backend/Features/Tasks/Y.cs", "studio/dotnet|studio/angular|studio/design")]
     [InlineData("coding", "backend/Features/Tasks/Y.cs|Root.cs", "studio/dotnet")]
     [InlineData("concept", "frontend/**", "studio/design")]
     [InlineData("research", "frontend/src/app/x.component.scss|backend/Features/Tasks/Y.cs", "")]
@@ -78,20 +78,154 @@ public sealed class RunSkillSelectorTests : IDisposable
         Assert.Equal(first.Receipt.SelectionId, fix.Receipt.SelectionId);
         Assert.Equal("review-fix", fix.Receipt.AttemptId);
         Assert.Equal(first.PromptText, fix.PromptText);
-        Assert.Equal(new[] { "excluded-trigger", "included", "excluded-trigger" },
+        Assert.Equal(new[] { "included", "excluded-trigger", "excluded-trigger" },
             fix.Receipt.Candidates.Select(entry => entry.Reason));
+    }
+
+    [Fact]
+    public void Three_required_skills_fit_in_priority_order()
+    {
+        var selection = Selection(
+            ("angular", "area-best-practice", 979),
+            ("design", "role-knowledge", 1402),
+            ("dotnet", "area-best-practice", 813));
+        var candidates = RunSkillPolicy.ApplyBudget(selection);
+
+        Assert.Equal(new[] { "dotnet", "angular", "design" }, candidates.Select(entry => entry.SkillId));
+        Assert.All(candidates, entry => Assert.Equal(RunSkillSelection.Included, entry.Reason));
+        Assert.Null(AiOperatorDecisionGateway.AdmitSkillContext(selection, candidates));
+    }
+
+    [Theory]
+    [InlineData("task-procedure")]
+    [InlineData("project-knowledge")]
+    public void Optional_skill_over_budget_does_not_refuse_admission(string kind)
+    {
+        var selection = Selection(
+            ("procedure", kind, 4638),
+            ("angular", "area-best-practice", 979),
+            ("design", "role-knowledge", 1402));
+        var candidates = RunSkillPolicy.ApplyBudget(selection);
+
+        Assert.Equal(new[] { "angular", "design", "procedure" }, candidates.Select(entry => entry.SkillId));
+        Assert.All(candidates.Take(2), entry => Assert.Equal(RunSkillSelection.Included, entry.Reason));
+        Assert.Equal(RunSkillSelection.OmittedBudget, candidates[2].Reason);
+        Assert.Null(AiOperatorDecisionGateway.AdmitSkillContext(selection, candidates));
+    }
+
+    [Fact]
+    public void Required_skill_precedes_a_smaller_optional_skill()
+    {
+        var selection = Selection(
+            ("optional", "task-procedure", 1),
+            ("required", "role-knowledge", 6000));
+        var candidates = RunSkillPolicy.ApplyBudget(selection);
+        Assert.Equal("required", candidates[0].SkillId);
+        Assert.Equal(RunSkillSelection.Included, candidates[0].Reason);
+        Assert.Equal(RunSkillSelection.OmittedBudget, candidates[1].Reason);
+        Assert.Null(RunSkillPolicy.AdmissionFailure(selection, candidates));
     }
 
     [Fact]
     public void Required_skill_over_budget_is_refused_by_gateway()
     {
-        var candidates = RunSkillPolicy.ApplyBudget([
-            new("studio/angular", "1.0.0", "digest", 5999, RunSkillSelection.Included),
-            new("studio/dotnet", "1.0.0", "digest", 2, RunSkillSelection.Included),
-        ]);
-        Assert.Equal("omitted-budget", candidates[1].Reason);
-        Assert.Equal("skill-context-overflow", AiOperatorDecisionGateway.AdmitSkillContext(candidates));
+        var selection = Selection(
+            ("angular", "area-best-practice", 5999),
+            ("dotnet", "role-knowledge", 2));
+        var candidates = RunSkillPolicy.ApplyBudget(selection);
+
+        Assert.Equal("angular", candidates[1].SkillId);
+        Assert.Equal(RunSkillSelection.OmittedBudget, candidates[1].Reason);
+        Assert.Equal(RunSkillSelection.Overflow, AiOperatorDecisionGateway.AdmitSkillContext(selection, candidates));
     }
+
+    [Fact]
+    public void Optional_size_limit_and_tie_breaks_are_deterministic()
+    {
+        var selection = Selection(
+            ("oversize", "task-procedure", 5001),
+            ("b", "project-knowledge", 500),
+            ("a", "task-procedure", 500),
+            ("limit", "task-procedure", 5000));
+        var candidates = RunSkillPolicy.ApplyBudget(selection);
+
+        Assert.Equal(new[] { "a", "b", "limit", "oversize" }, candidates.Select(entry => entry.SkillId));
+        Assert.All(candidates.Take(3), entry => Assert.Equal(RunSkillSelection.Included, entry.Reason));
+        Assert.Equal(RunSkillSelection.OmittedSize, candidates[3].Reason);
+        Assert.Equal(candidates.ToArray(), RunSkillPolicy.ApplyBudget(selection).ToArray());
+        var reversed = selection with { Receipt = selection.Receipt with
+            { Candidates = selection.Receipt.Candidates.Reverse().ToArray() } };
+        Assert.Equal(candidates.ToArray(), RunSkillPolicy.ApplyBudget(reversed).ToArray());
+        Assert.Null(RunSkillPolicy.AdmissionFailure(selection, candidates));
+    }
+
+    [Fact]
+    public void Delivery_records_optional_omissions_and_only_renders_fitting_extensions()
+    {
+        var selection = Selection(
+            ("initial", "area-best-practice", 4000),
+            ("procedure", "task-procedure", 4638),
+            ("oversize", "project-knowledge", 5001),
+            ("small", "role-knowledge", 1000));
+        selection = selection with { Receipt = selection.Receipt with
+        {
+            Candidates = selection.Receipt.Candidates.Select(entry => entry.SkillId == "initial"
+                ? entry : entry with { Reason = "excluded-trigger" }).ToArray(),
+        } };
+
+        var entries = RunSkillPolicy.Delivery(selection, ["changed.cs"]);
+
+        Assert.Equal(new[] { "small", "procedure", "oversize" }, entries.Select(entry => entry.SkillId));
+        Assert.Equal(new[] { RunSkillSelection.Extension, RunSkillSelection.OmittedBudget, RunSkillSelection.OmittedSize },
+            entries.Select(entry => entry.Reason));
+        Assert.Null(RunSkillPolicy.AdmissionFailure(selection, entries));
+        Assert.Contains("small text", selection.ExtensionPrompt(entries));
+        Assert.DoesNotContain("procedure text", selection.ExtensionPrompt(entries));
+        Assert.DoesNotContain("oversize text", selection.ExtensionPrompt(entries));
+        var revised = selection.Revise(entries);
+        Assert.Equal(RunSkillSelection.OmittedBudget, revised.Candidates.Single(entry => entry.SkillId == "procedure").Reason);
+    }
+
+    [Fact]
+    public void Delivery_counts_completed_extensions_against_remaining_allowance()
+    {
+        var selection = Selection(
+            ("initial", "area-best-practice", 4000),
+            ("completed", "role-knowledge", 1500),
+            ("optional", "project-knowledge", 501));
+        selection = selection with { Receipt = selection.Receipt with
+        {
+            Candidates = [
+                selection.Receipt.Candidates[0],
+                selection.Receipt.Candidates[1] with { Reason = RunSkillSelection.Extension },
+                selection.Receipt.Candidates[2] with { Reason = "excluded-trigger" },
+            ],
+        } };
+        var entries = RunSkillPolicy.Delivery(selection, ["changed.cs"]);
+        Assert.Equal(RunSkillSelection.OmittedBudget, Assert.Single(entries).Reason);
+        Assert.Null(RunSkillPolicy.AdmissionFailure(selection, entries));
+    }
+
+    [Fact]
+    public void Legacy_selection_without_role_content_keeps_required_overflow()
+    {
+        var selection = Selection(("legacy", "task-procedure", 6001)) with { RoleContent = null };
+        var candidates = RunSkillPolicy.ApplyBudget(selection);
+        Assert.Equal(RunSkillSelection.OmittedBudget, Assert.Single(candidates).Reason);
+        Assert.Equal(RunSkillSelection.Overflow, RunSkillPolicy.AdmissionFailure(selection, candidates));
+    }
+
+    private static RunSkillSelection Selection(params (string Id, string Kind, int Tokens)[] skills) =>
+        new(new("selection", "task", "attempt", "coding", "developer", "revision", null, null, null, 1,
+                skills.Select(skill => new RunSkillCandidate(skill.Id, "1.0.0", "digest", skill.Tokens,
+                    RunSkillSelection.Included)).ToArray()),
+            skills.Select(skill => new RunSkillPackage(skill.Id, skill.Id + " text", ["coding"], ["**/*.cs"])).ToArray())
+        {
+            RoleContent = JsonSerializer.Serialize(new
+            {
+                skills = skills.Select(skill => new { id = skill.Id, kind = skill.Kind }),
+            }),
+        };
 
     private TaskInfo Card() => new()
     {
