@@ -11,15 +11,17 @@ public sealed class GateEnvironmentRetryHostedService : BackgroundService
     private readonly TaskScannerService _scanner;
     private readonly GateEnvironmentRetryService _retries;
     private readonly ILogger<GateEnvironmentRetryHostedService> _logger;
+    private readonly GateHostOutageMonitor? _hostHealth;
 
     public GateEnvironmentRetryHostedService(
         TaskScannerService scanner,
         GateEnvironmentRetryService retries,
-        ILogger<GateEnvironmentRetryHostedService> logger)
+        ILogger<GateEnvironmentRetryHostedService> logger, GateHostOutageMonitor? hostHealth = null)
     {
         _scanner = scanner;
         _retries = retries;
         _logger = logger;
+        _hostHealth = hostHealth;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -35,30 +37,37 @@ public sealed class GateEnvironmentRetryHostedService : BackgroundService
             return;
         }
 
-        using var timer = new PeriodicTimer(options.SweepInterval);
-        while (!stoppingToken.IsCancellationRequested)
+        // An outage ending wakes the same serialized sweep immediately. The
+        // periodic fallback also covers waits persisted during a restart.
+        var wake = System.Threading.Channels.Channel.CreateBounded<bool>(1);
+        void OnOutageEnded(GateHostOutageEnded _) => wake.Writer.TryWrite(true);
+        if (_hostHealth is not null) _hostHealth.Ended += OnOutageEnded;
+        try
         {
-            try
+            while (!stoppingToken.IsCancellationRequested)
             {
-                await _retries.RunOnceAsync(stoppingToken);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                break;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "gate-environment-retry sweep failed");
-            }
+                try
+                {
+                    await _retries.RunOnceAsync(stoppingToken);
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "gate-environment-retry sweep failed");
+                }
 
-            try
-            {
-                await timer.WaitForNextTickAsync(stoppingToken);
+                using var delay = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+                delay.CancelAfter(options.SweepInterval);
+                try { await wake.Reader.ReadAsync(delay.Token); }
+                catch (OperationCanceledException) when (delay.IsCancellationRequested) { continue; }
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                break;
-            }
+        }
+        finally
+        {
+            if (_hostHealth is not null) _hostHealth.Ended -= OnOutageEnded;
         }
     }
 }

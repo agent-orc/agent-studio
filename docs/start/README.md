@@ -126,6 +126,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Deploy without lost work: host drain, quiet point, server then hosts one by one, resume; review relaunch and gate refund across restarts (AGT-3647) | [operations/deploy-drain-procedure.md](../operations/deploy-drain-procedure.md) |
 | Commit-driven Docker deployment for the Studio installation | [operations/setup/studio-deploy.md](../operations/setup/studio-deploy.md) |
 | Deployment attempt history, chain reports and historical import | [operations/deploy-records.md](../operations/deploy-records.md) |
+| Deploy report member concept (AGT-5158) | [deploy-report-member/README.md](../deploy-report-member/README.md) |
 | Route usage counter: per-route call counts by caller class, audit-log seed, retention and the Owner report to read before a route removal card (AGT-4739) | [operations/route-usage.md](../operations/route-usage.md) |
 | Report Studio deploys to the Studio: deploy reporter token, `curl` recipe for start, steps and end, live release and "integrated, not live yet" in Bereitstellung (AGT-3879) | [operations/instance-deploy-records.md](../operations/instance-deploy-records.md) |
 | Studio website scheduled encrypted backups, off-host copy (rclone, SFTP, S3, mounted directory), Operations page state, root key escrow and rotation, restore onto a new host (AGT-3574), and the host-level timer (AGT-3365) | [operations/setup/studio-backup-restore.md](../operations/setup/studio-backup-restore.md) |
@@ -367,6 +368,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Installation recovery set: versioned manifest, off-host copy, empty-target restore, host fencing, resume gate, and measured drill (I07) | [operations/setup/installation-recovery.md](../operations/setup/installation-recovery.md) |
 | Co-located run-target host: separate identity, loopback edge, Cloudflare wildcard and operator setup (AGT-5187) | [operations/setup/run-target-host.md](../operations/setup/run-target-host.md) |
 | Standalone remote runner / agent host daemon (Linux), post-merge gate placement and run-host fallback | [operations/setup/linux-runner-host.md](../operations/setup/linux-runner-host.md) |
+| Gate host reverse SSH tunnel setup and stale session recovery | [operations/setup/gate-host-link.md](../operations/setup/gate-host-link.md) |
 | Offline host readiness, physical mapping and capacity baseline export (AGT-4396) | [operations/setup/host-readiness-baseline.md](../operations/setup/host-readiness-baseline.md) |
 | Zone network policy on Docker hosts: work-zone egress allowlist through resolver-filled ipsets, no inbound, run-zone denials, IPv6 drop, apply, verify and rollback script, `zone-policy` capability (AGT-3231, IP-2) | [operations/setup/zone-network-policy.md](../operations/setup/zone-network-policy.md) |
 | Workstation runner-host profile (Windows roots, tools, preview evidence, same Task Server authority) | [operations/setup/workstation-runner-host.md](../operations/setup/workstation-runner-host.md) |

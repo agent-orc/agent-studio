@@ -241,11 +241,11 @@ public class OrchestratorChat
     }
 
     /// <summary>
-    /// Persist a chat-composer image under
+    /// Persist a chat-composer attachment under
     /// <c>&lt;watchPath&gt;/.orchestrator/chat-attachments/&lt;id&gt;.&lt;ext&gt;</c>.
-    /// Mirrors the per-job <c>attachments/</c> conventions (10 MB cap,
-    /// PNG / JPG / GIF / WEBP only) so the user's chat drafts and task
-    /// drafts behave the same way.
+    /// <see cref="OrchestratorChatAttachmentPolicy"/> decides what is accepted
+    /// (CH-11): PNG, JPEG and WebP images up to 5 MB, and UTF-8 text files up to
+    /// 200 KB, which the composer then sends as explicit context sources.
     /// </summary>
     public (string? FileName, string? RelativePath, string? Error) SaveAttachment(
         string watchPath,
@@ -255,10 +255,12 @@ public class OrchestratorChat
     {
         if (string.IsNullOrWhiteSpace(watchPath)) return (null, null, "Missing watch path");
         if (content.Length == 0) return (null, null, "Empty file");
-        if (content.Length > 10 * 1024 * 1024) return (null, null, "File too large (max 10 MB)");
 
-        var ext = ResolveImageExtension(originalFileName, contentType);
-        if (ext == null) return (null, null, "Unsupported file type - only png, jpg, gif, webp allowed");
+        var classified = OrchestratorChatAttachmentPolicy.Classify(originalFileName, contentType, content.Length);
+        if (!classified.Accepted) return (null, null, classified.Error);
+        if (classified.Kind == OrchestratorChatAttachmentKind.Text
+            && OrchestratorChatAttachmentPolicy.ValidateText(originalFileName ?? "The file", content) is { } textError)
+            return (null, null, textError);
 
         var dir = Path.Combine(watchPath, ".orchestrator", "chat-attachments");
         Directory.CreateDirectory(dir);
@@ -267,7 +269,10 @@ public class OrchestratorChat
         string fullPath;
         do
         {
-            fileName = $"{Guid.NewGuid():N}"[..8] + ext;
+            var id = $"{Guid.NewGuid():N}"[..8];
+            fileName = classified.Kind == OrchestratorChatAttachmentKind.Text
+                ? OrchestratorChatAttachmentPolicy.StoredTextName(id, originalFileName, classified.Extension!)
+                : id + classified.Extension;
             fullPath = Path.Combine(dir, fileName);
         } while (File.Exists(fullPath));
 
@@ -297,27 +302,10 @@ public class OrchestratorChat
             ".jpg" or ".jpeg" => "image/jpeg",
             ".gif" => "image/gif",
             ".webp" => "image/webp",
+            var ext when OrchestratorChatAttachmentPolicy.TextExtensions.Contains(ext) => "text/plain; charset=utf-8",
             _ => "application/octet-stream"
         };
         return (full, ct);
-    }
-
-    private static string? ResolveImageExtension(string? originalFileName, string? contentType)
-    {
-        var ext = string.IsNullOrWhiteSpace(originalFileName)
-            ? null
-            : Path.GetExtension(originalFileName).ToLowerInvariant();
-
-        if (ext is ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp") return ext == ".jpeg" ? ".jpg" : ext;
-
-        return contentType?.ToLowerInvariant() switch
-        {
-            "image/png" => ".png",
-            "image/jpeg" or "image/jpg" => ".jpg",
-            "image/gif" => ".gif",
-            "image/webp" => ".webp",
-            _ => null
-        };
     }
 }
 
@@ -897,9 +885,9 @@ public class OrchestratorChatService
                                 requestedCli,
                                 requestedModel,
                                 quotaPlan?.IsFallback == true ? quotaPlan.Reason : null,
-                                invocation with { SelectionId = quotaPlan?.SelectionEventId }).ConfigureAwait(false);
+                                invocation with { SelectionId = quotaPlan?.SelectionEventId }, timing).ConfigureAwait(false);
                             remoteResult = remote;
-                            timing.RecordOutputTimes(remote.FirstEventAt, remote.FirstTextAt);
+                            timing.RecordOutputTimes(remote.FirstEventAt, remote.FirstTextAt, authoritative: true);
                             result = new OrchestratorDecisionResult(
                                 remote.Success,
                                 remote.ReplyText,
@@ -1820,8 +1808,47 @@ public class OrchestratorChatService
                 case OrchestratorContextReferenceKinds.Commit:
                     blocks.Add(ResolveCommit(projectName, reference.Reference));
                     break;
+                case OrchestratorContextReferenceKinds.ChatAttachment:
+                    blocks.Add(ResolveChatAttachmentText(projectName, watchPath, reference.Reference));
+                    break;
             }
         }
+    }
+
+    /// <summary>
+    /// A text file the composer uploaded (CH-11). The reference names a file
+    /// directly under <c>.orchestrator/chat-attachments/</c>; any other shape
+    /// is refused like a path that escapes the checkout.
+    /// </summary>
+    private static ResolvedContextBlock ResolveChatAttachmentText(string projectName, string watchPath, string reference)
+    {
+        const string prefix = "chat-attachments/";
+        var fileName = reference.StartsWith(prefix, StringComparison.Ordinal) ? reference[prefix.Length..] : "";
+        if (fileName.Length == 0 || fileName.Contains("..") || fileName.Contains('/') || fileName.Contains('\\'))
+            throw new OrchestratorContextEnvelopeException(
+                "context-path-traversal",
+                $"Context reference '{reference}' is not a chat attachment.");
+        var sourceId = $"chat-attachment:{projectName}/{fileName}";
+        var (path, contentType) = OrchestratorChat.ResolveAttachmentPath(watchPath, fileName);
+        if (path is null)
+            return ResolvedContextBlock.Unavailable(sourceId, OrchestratorContextReferenceKinds.ChatAttachment,
+                "unresolved", "The attached text file no longer exists.", isExplicit: true);
+        if (contentType?.StartsWith("text/", StringComparison.Ordinal) != true
+            || new FileInfo(path).Length > OrchestratorChatAttachmentPolicy.MaxTextBytes)
+            return ResolvedContextBlock.Unavailable(sourceId, OrchestratorContextReferenceKinds.ChatAttachment,
+                "blocked", "Only text attachments up to 200 KB are eligible for text context.", isExplicit: true);
+        string content;
+        try
+        {
+            content = File.ReadAllText(path, new UTF8Encoding(false, true));
+        }
+        catch (DecoderFallbackException)
+        {
+            return ResolvedContextBlock.Unavailable(sourceId, OrchestratorContextReferenceKinds.ChatAttachment,
+                "blocked", "The attached file is not UTF-8 text.", isExplicit: true);
+        }
+        return ResolvedContextBlock.Included(sourceId, OrchestratorContextReferenceKinds.ChatAttachment,
+            content, revision: null, freshness: "submitted", isExplicit: true);
     }
 
     private ResolvedContextBlock ResolveCommit(string projectName, string reference)
@@ -2543,6 +2570,39 @@ public class OrchestratorChatService
             projectName,
             repository.RepositoryUrl,
             repository.DefaultBranch);
+    }
+
+    /// <summary>
+    /// The turn's images for a CLI that takes image files (CH-11): inline bytes
+    /// as sent, and stored composer uploads read from
+    /// <c>.orchestrator/chat-attachments/</c>. Text attachments and files that
+    /// are gone are skipped; they reach the prompt as context instead.
+    /// </summary>
+    internal static IReadOnlyList<CliOneShotImage>? LoadAttachmentImages(
+        string watchPath, IEnumerable<OrchestratorChatAttachment>? attachments)
+    {
+        const string prefix = "chat-attachments/";
+        var images = new List<CliOneShotImage>();
+        foreach (var attachment in attachments ?? [])
+        {
+            if (ExtractInlineImages([attachment]) is [var inline])
+            {
+                images.Add(inline);
+                continue;
+            }
+            if (!attachment.RelativePath.StartsWith(prefix, StringComparison.Ordinal)) continue;
+            var (path, mime) = OrchestratorChat.ResolveAttachmentPath(watchPath, attachment.RelativePath[prefix.Length..]);
+            if (path is null || mime?.StartsWith("image/", StringComparison.Ordinal) != true) continue;
+            try
+            {
+                images.Add(new CliOneShotImage(Convert.ToBase64String(File.ReadAllBytes(path)), mime));
+            }
+            catch (IOException exception)
+            {
+                SilentCatch.Note(exception, "OrchestratorChat: chat attachment image vanished before the turn");
+            }
+        }
+        return images.Count == 0 ? null : images;
     }
 
     /// <summary>

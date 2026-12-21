@@ -164,11 +164,27 @@ public class OrchestratorRunner
     /// composer. Quota admission may select an equivalence-tier provider for
     /// this invocation without changing the operator's configured model.
     /// </summary>
-    public virtual async Task<OrchestratorDecisionResult> DecideCodexAsync(
+    public virtual Task<OrchestratorDecisionResult> DecideCodexAsync(
         string prompt,
         string model,
         string? thinkingLevel,
         string workingDirectory,
+        CancellationToken ct = default,
+        string? projectName = null,
+        string? watchPath = null)
+        => DecideCodexWithImagesAsync(prompt, model, thinkingLevel, workingDirectory, inlineImages: null,
+            ct, projectName, watchPath);
+
+    /// <summary>
+    /// <see cref="DecideCodexAsync"/> with the chat turn's images (CH-11), which
+    /// the Codex one-shot hands to <c>codex exec</c> as <c>--image</c> files.
+    /// </summary>
+    public virtual async Task<OrchestratorDecisionResult> DecideCodexWithImagesAsync(
+        string prompt,
+        string model,
+        string? thinkingLevel,
+        string workingDirectory,
+        IReadOnlyList<CliOneShotImage>? inlineImages,
         CancellationToken ct = default,
         string? projectName = null,
         string? watchPath = null)
@@ -188,6 +204,7 @@ public class OrchestratorRunner
                 ? ProjectNameFromWorkingDirectory(workingDirectory)
                 : projectName,
             WatchPath = watchPath,
+            InlineImages = inlineImages,
             RecordUsage = false,
             // A streamed chat turn (CH-1) receives each JSONL line as it arrives.
             OutputLineObserver = OrchestratorChatTurnStream.Current is { } stream ? stream.ObserveCodexLine : null,

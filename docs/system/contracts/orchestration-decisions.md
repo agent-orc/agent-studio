@@ -150,6 +150,15 @@ inventory of every hosted service and its owner is
 the engine, `GET /healthz/orchestration-engine` answers `ready` or
 `engine-not-live`.
 
+For a merge-gate transport wait (AGT-5300), `delivery-chain` carries the
+optional `gateHostWaitExpired` fact. Absent retains the legacy decision and
+subject identity. False holds an integrating Auto Review card, and true
+allows its existing escalation route. The host re-reads the exact gate
+receipt and the monitor's outage bound when submitting and applying the
+occurrence, so an expired wait gets a new decision subject even in Engine
+mode. The gate environment retry sweep reuses the saved review when the host
+answers, as it does for transport escalations.
+
 The `parked-review-recall` decider also accepts ancestry-based recall facts
 (AGT-5160). Its frozen subject includes the condition kind, park cause key,
 source state and task-file write fence. A cleared `git-ancestor` condition
@@ -237,6 +246,20 @@ once, and at most 25 % of Ready held. `lane-entry-v1` with the `Running`
 window equals the `LaneSortApplier` order and `ParallelSlotPolicy` admissions
 (`DispatchPlanPolicyEquivalenceTests`). DS-5 records shadow plans. DS-6 applies the leased live plan through
 `DispatchPickupPolicy` on both pickup paths.
+
+AGT-5281: `GoalPausePickupPolicy.Decide(GoalPickupFacts)` refuses a card in a
+pickup lane whose `goal.key` names a paused Outcome, with reason
+`goal-paused` and the `GoalPaused(goalKey, pausedAt, pausedUntil?)` fact that
+holds it. A card outside the pickup lane, a card without a goal link and a
+card of a goal that is not paused are admitted, so running cards finish.
+`pausedUntil` is the Owner's planned resume date and releases nothing. The
+host `GoalPauseReader` reads the paused Outcomes of a project through
+`GoalService` from the published data snapshot, which starts no Git, once per
+dispatch pass (five seconds). An unreadable or warming snapshot holds no card.
+It submits the facts
+through `MonolithTransitionAdapter.GoalPickup`; the local pickup, the remote
+claim, the board hold, the hold sweep and the starvation watchdog apply the
+same decision.
 
 ## Decision grounds, shadow receipts and active coding choice
 

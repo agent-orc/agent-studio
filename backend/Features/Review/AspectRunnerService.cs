@@ -463,9 +463,10 @@ public sealed partial class AspectRunnerService
                 model,
                 promptOverride,
                 pipelineStepId);
+            var reviewAttempt = inputs.ReviewAttemptId ?? Guid.NewGuid().ToString("N");
             if (def.Id == "visual-review")
             {
-                CaptureVisualReviewVersions(inputs.Project, inputs.JobId, inputs.ReviewAttemptId ?? Guid.NewGuid().ToString("N"),
+                CaptureVisualReviewVersions(inputs.Project, inputs.JobId, reviewAttempt,
                     inputs.RepositoryPath, "HEAD", cliBinary, model, thinkingLevel);
                 prompt += LocalVisualScreenshotEvidence.PromptSection(inputs.JobFolderPath, inputs.RepositoryPath);
                 if (inputs.ChangedPaths is not null)
@@ -474,6 +475,11 @@ public sealed partial class AspectRunnerService
                                   ? "No changed files."
                                   : string.Join("\n", inputs.ChangedPaths));
             }
+            var skillPrompt = IncludeReviewSkills(prompt, def.Id,
+                def.Id is "code-quality" or "visual-review" ? ReadReviewSkillReceipt(inputs.JobFolderPath) : null);
+            prompt = skillPrompt.Prompt;
+            CaptureReviewSkillVersions(inputs.Project, inputs.JobId, reviewAttempt,
+                def.Id, cliBinary, model, thinkingLevel, skillPrompt.Versions);
             string response;
             OrchestratorTokenUsage? callUsage = null;
             long durationMs = 0;
@@ -619,7 +625,8 @@ public sealed partial class AspectRunnerService
                 // (concept doc §5). Strictly additive: the Files tab prefers it
                 // and suppresses the markdown twin from the list, but the twin
                 // stays on disk for backend readers and older UIs.
-                var jsonBody = AspectVerdictParsing.RenderJson(verdict, resolvedModel, now);
+                var jsonBody = AspectVerdictParsing.RenderJson(verdict, resolvedModel, now,
+                    skillPrompt.Omission is { } omission ? new Dictionary<string, string> { ["skillOmission"] = omission } : null);
                 var jsonName = $"aspect-{def.Id}.json";
                 await File.WriteAllTextAsync(Path.Combine(inputs.JobFolderPath, jsonName), jsonBody, ct);
                 _fileGenerationIndex?.Upsert(inputs.JobFolderPath, genMeta with { File = jsonName });

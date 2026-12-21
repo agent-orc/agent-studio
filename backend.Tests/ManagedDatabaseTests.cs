@@ -195,6 +195,39 @@ public sealed class ManagedDatabaseTests : IDisposable
         Assert.Contains("not hosted in the run zone", production.Error);
     }
 
+    [Fact, Trait("Category", "MachineBound")]
+    public void Web_app_template_produces_a_run_target_job_with_a_managed_database()
+    {
+        var service = Build(Orders, suffix: "omgai.dev");
+        var template = Path.Combine(AgentStudio.TestSupport.RepositoryRoot.Find(), "project-templates", "web-app");
+        File.Copy(Path.Combine(template, ".agent-studio", "project.yml"),
+            Path.Combine(Repository, ".agent-studio", "project.yml"), overwrite: true);
+        foreach (var file in Directory.GetFiles(Path.Combine(template, "docs", "deployments", "environments")))
+            File.Copy(file, Path.Combine(Repository, "docs", "deployments", "environments", Path.GetFileName(file)), overwrite: true);
+        var declarations = service.DeclarationFiles("demo")!;
+        Assert.All(declarations, file => Assert.Null(file.Error));
+        Assert.Equal(["stage", "production"], declarations.Select(file => file.EnvironmentId));
+        Assert.All(declarations, file =>
+        {
+            var environment = Assert.IsType<EnvironmentDeclaration>(file.Declaration);
+            Assert.Equal(("container", "edge", 3000), (environment.Template, environment.Destination, environment.ContainerPort));
+            Assert.Empty(environment.SshSteps);
+            Assert.EndsWith("/readyz", environment.HealthUrl);
+            var database = Assert.Single(environment.Databases);
+            Assert.Equal(("postgres", "small", "DATABASE_URL"), (database.Engine, database.Size, database.Variable));
+        });
+        Assert.Equal(["web-app.omgai.dev"], declarations[0].Declaration!.Hosting!.Domains);
+        Assert.Equal(["web-app-v1.omgai.dev"], declarations[1].Declaration!.Hosting!.Domains);
+        var stage = declarations[0].Declaration!;
+        Queue(service, _artifact);
+        var desired = Assert.Single(service.DesiredState(stage.TargetHostId).Environments, item => item.EnvironmentId == "stage");
+        Assert.NotNull(desired.JobId);
+        Assert.Equal(["web-app.omgai.dev"], desired.Domains);
+        Assert.Equal("true", desired.Variables["TRUST_EDGE_PROXY"]);
+        Assert.Equal("/readyz", desired.HealthPath);
+        Assert.Equal("DATABASE_URL", Assert.Single(desired.Databases!).Variable);
+    }
+
     [Fact]
     public async Task DesiredState_SendsTheJobSnapshot_WithACredentialReference_AndTheGeneratedValueResolvesOnlyForThePlacedHost()
     {
@@ -444,7 +477,7 @@ public sealed class ManagedDatabaseTests : IDisposable
         File.WriteAllText(Path.Combine(Repository, ".agent-studio", "project.yml"), Head + databases);
     }
 
-    private ProjectEnvironmentService Build(string databases, AgentStudio.Registry.ProjectRegistry? registry = null)
+    private ProjectEnvironmentService Build(string databases, AgentStudio.Registry.ProjectRegistry? registry = null, string suffix = "example.com")
     {
         var watch = Path.Combine(_root, "workspace", "projects", "demo");
         Directory.CreateDirectory(watch);
@@ -475,7 +508,7 @@ public sealed class ManagedDatabaseTests : IDisposable
         var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance, summary, projectRegistry: registry);
         var git = new GitService(NullLogger<GitService>.Instance, scanner, config);
         var settings = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, config);
-        settings.SetRunTargetDomainSuffixes("demo", ["example.com"]);
+        settings.SetRunTargetDomainSuffixes("demo", [suffix]);
         return new(config, scanner, git, settings, _clock, secretKeys: registry is null ? null : new SecretProjectKeys(registry));
     }
 
