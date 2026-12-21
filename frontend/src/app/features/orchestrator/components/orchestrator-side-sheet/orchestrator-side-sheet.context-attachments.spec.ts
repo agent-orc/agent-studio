@@ -12,7 +12,7 @@ const PAGE_SOURCE_ID = 'page:demo-project:page:demo-project/concepts/context.md'
 /**
  * The composer's context contract after the coding-agent-chat 0.4.1 adoption:
  * chips (when present), textarea, footer. No host-owned picker row, no library
- * toolbar row, no breadcrumb, no image upload.
+ * toolbar row, no breadcrumb. The footer carries the attach button (CH-11).
  */
 describe('OrchestratorSideSheetComponent composer context chips', () => {
   beforeEach(() => sessionStorage.removeItem('atp.studio.orchestratorOpen.v1'));
@@ -57,7 +57,7 @@ describe('OrchestratorSideSheetComponent composer context chips', () => {
     expect(root.querySelector('[data-testid="orch-context-draft"]')).toBeNull();
   });
 
-  it('keeps the composer at chips, textarea and footer - no toolbar row, breadcrumb or attach', async () => {
+  it('keeps the composer at chips, textarea and footer with attach - no toolbar row or breadcrumb', async () => {
     const fixture = await makeFixture();
     const root = fixture.nativeElement as HTMLElement;
 
@@ -65,7 +65,7 @@ describe('OrchestratorSideSheetComponent composer context chips', () => {
     expect(root.querySelector('[data-testid="chat-input"]')).not.toBeNull();
     expect(root.querySelector('[data-testid="chat-toolbar"]')).toBeNull();
     expect(root.querySelector('[data-testid="chat-composer-context"]')).toBeNull();
-    expect(root.querySelector('[data-testid="chat-attach"]')).toBeNull();
+    expect(root.querySelector('[data-testid="chat-attach"]')).not.toBeNull();
   });
 
   it('drops the orchestrator wording from the placeholder but keeps the /bug hint', async () => {
