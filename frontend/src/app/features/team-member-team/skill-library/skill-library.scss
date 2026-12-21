@@ -148,6 +148,16 @@ code { font-family: var(--font-mono); font-size: var(--studio-font-size-sm); }
   strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
 }
 
+.usage-card--link {
+  width: fit-content;
+  color: inherit;
+  text-decoration: none;
+
+  strong { color: var(--studio-accent); }
+  &:hover strong { text-decoration: underline; }
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+}
+
 .usage-meta {
   display: flex;
   flex-wrap: wrap;

@@ -17,6 +17,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using AgentStudio.Review;
 using AgentStudio.Security;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Tokens;
 using Xunit;
 using Xunit.Abstractions;
@@ -571,6 +572,57 @@ public sealed class TaskCoreEndpointTests : IDisposable
         Assert.False(gitBody.RootElement.TryGetProperty("info", out _));
         Assert.NotNull(git.Headers.ETag);
         Assert.Equal(scans, index.Misses);
+    }
+
+    [Fact]
+    public async Task SkillsResource_ListsReceiptsByAttemptAndRevision()
+    {
+        // AGT-5262: the card detail lists each attempt's skill receipts, read from results.
+        Seed("AGT-core", TaskStates.Ready);
+        Seed("AGT-empty", TaskStates.Ready);
+        var results = Path.Combine(Jobs, TaskStates.Ready, "AGT-core", "results");
+        RunSkillCandidate Candidate(string id, string reason) => new(id, "1.0.0", new string('a', 64), 900, reason);
+        RunSkillSelection Selection(string attemptId) => new(new RunSkillReceipt("selection", "AGT-core", attemptId,
+            "coding", "developer", "rev", null, null, null, 1,
+            [Candidate("studio/angular", "included"), Candidate("studio/dotnet", "excluded-trigger")]), []);
+        var later = Selection("attempt-later");
+        var earlier = Selection("attempt-earlier");
+        earlier.WriteReceipt(results);
+        earlier.WriteReceipt(results, earlier.Revise([Candidate("studio/dotnet", "extension")]));
+        later.WriteReceipt(results);
+        foreach (var file in Directory.GetFiles(results))
+            File.SetLastWriteTimeUtc(file, File.ReadAllText(file).Contains("attempt-later")
+                ? new DateTime(2026, 12, 21, 10, 0, 0, DateTimeKind.Utc)
+                : new DateTime(2026, 12, 21, 9, file.EndsWith("-r2.json", StringComparison.Ordinal) ? 30 : 0, 0, DateTimeKind.Utc));
+        File.WriteAllText(Path.Combine(results, "skill-selection-" + new string('f', 24) + "-r1.json"), "{ not json");
+        File.WriteAllText(Path.Combine(results, "skill-selection-notes.json"), "{}");
+
+        await using var factory = Factory();
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
+        var project = factory.Services.GetRequiredService<ProjectRegistry>().FindByStorageLocation(Jobs)!;
+        await WarmIndexAsync(factory, "AGT-core");
+
+        using var response = await client.GetAsync($"/api/tasks/AGT-core/details/skills?project={project.Id}");
+        response.EnsureSuccessStatusCode();
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("skills", body.RootElement.GetProperty("resource").GetString());
+        var data = body.RootElement.GetProperty("data");
+        var receipts = data.GetProperty("receipts").EnumerateArray().ToArray();
+        Assert.Equal(["attempt-earlier:1:1", "attempt-earlier:1:2", "attempt-later:2:1"], receipts.Select(entry =>
+            $"{entry.GetProperty("receipt").GetProperty("attemptId").GetString()}:{entry.GetProperty("attempt").GetInt32()}:"
+            + entry.GetProperty("receipt").GetProperty("revision").GetInt32()));
+        var extended = receipts[1].GetProperty("receipt").GetProperty("candidates").EnumerateArray()
+            .Single(candidate => candidate.GetProperty("skillId").GetString() == "studio/dotnet");
+        Assert.Equal("extension", extended.GetProperty("reason").GetString());
+        Assert.Equal(900, extended.GetProperty("tokenCount").GetInt32());
+        Assert.Equal(["skill-selection-" + new string('f', 24) + "-r1.json"],
+            data.GetProperty("unreadable").EnumerateArray().Select(name => name.GetString()));
+
+        using var empty = await client.GetAsync($"/api/tasks/AGT-empty/details/skills?project={project.Id}");
+        empty.EnsureSuccessStatusCode();
+        using var emptyBody = JsonDocument.Parse(await empty.Content.ReadAsStringAsync());
+        Assert.Empty(emptyBody.RootElement.GetProperty("data").GetProperty("receipts").EnumerateArray());
     }
 
     [Fact]

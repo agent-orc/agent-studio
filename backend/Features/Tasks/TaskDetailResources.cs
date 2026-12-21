@@ -179,6 +179,18 @@ public static class TaskDetailResources
             return Reply(context, core, lookup.ProjectId!, runtime, "history", "ready", data, null,
                 Directory.Exists(core.FolderPath) ? Directory.GetLastWriteTimeUtc(core.FolderPath) : null);
         });
+
+        // AGT-5262: the Developer skill receipts of every attempt, read from the card's results.
+        group.MapGet("/{jobId}/details/skills", (string jobId, string? project, long? generation,
+            HttpContext context, ProjectRegistry projects, TaskIndexCache index, ITaskCoreRuntime runtime) =>
+        {
+            var lookup = Resolve(jobId, project, generation, context, projects, index);
+            if (lookup.Error is not null) return lookup.Error;
+            var core = lookup.Core!;
+            var data = TaskSkillReceiptReader.Read(core.FolderPath);
+            return Reply(context, core, lookup.ProjectId!, runtime, "skills", "ready", data, null,
+                data.Receipts.Count == 0 ? null : data.Receipts.Max(receipt => receipt.WrittenUtc));
+        });
     }
 
     /// <summary>
