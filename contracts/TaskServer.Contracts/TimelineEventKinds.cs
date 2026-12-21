@@ -447,6 +447,14 @@ public static class TimelineEventKinds
     /// </summary>
     public const string AcceptanceRailActed = "acceptance_rail_acted";
 
+    /// <summary>
+    /// AGT-5228: the card was accepted on a named acceptance evidence class
+    /// instead of build and test evidence. <see cref="TimelineEvent.Details"/>
+    /// carries <c>evidenceClass</c> (<c>docs-only</c>), <c>reviewId</c> and
+    /// <c>integrationSha</c>.
+    /// </summary>
+    public const string AcceptanceEvidenceRecorded = "acceptance_evidence_recorded";
+
     /// <summary>A corrective follow-up linked to the original acceptance receipt.</summary>
     public const string AcceptanceCorrectionRecorded = "acceptance_correction_recorded";
 
