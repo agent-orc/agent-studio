@@ -196,6 +196,8 @@ export function buildComposerLocationContext(
       return { project: null, surface: 'Structure' };
     case 'team':
       return { project: null, surface: 'Team', ...(tab.teamMemberId ? { detail: tab.teamMemberId, referenceKey: `team-member:${tab.teamMemberId}` } : {}) };
+    case 'goal':
+      return { project: tab.projectName, surface: 'Goal', detail: tab.goalKey };
     case 'welcome':
       return { project: null, surface: 'Welcome' };
   }

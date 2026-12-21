@@ -88,6 +88,8 @@
                             <span class="goals__meta"><span class="goals__key">{{ goal.key }}</span> · {{ goal.type === 'guardrail' ? 'Guardrail' : 'Outcome' }}</span>
                             <span>{{ goal.title }}</span>
                           </button>
+                          <a class="goals__page-link" [href]="goalPageHref(goal.key)" (click)="openGoalPage($event, goal.key)"
+                            [attr.data-testid]="'goal-page-link-' + goal.key" [attr.aria-label]="'Open page of ' + goal.key">Open page</a>
                         </th>
                         <td>{{ goal.ownerName || teamMemberLabel(goal.owner) }}</td>
                         <td class="goals__number"><ng-container *ngTemplateOutlet="count; context: { $implicit: related?.decisions?.length, partial: related?.partial }" /></td>

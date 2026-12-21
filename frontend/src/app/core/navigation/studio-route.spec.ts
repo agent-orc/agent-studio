@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { StudioTab } from './studio-tab';
 import {
+  goalHref,
   magazineHref,
   parseStudioRoute,
   navigateStudioRoute,
@@ -32,6 +33,15 @@ describe('team member team routes', () => {
     expect(parseStudioRoute(`#${focused}`)).toEqual(tab);
     expect(parseStudioRoute(`#${path}`)).toEqual({ kind: 'team', teamMemberId: 'goals:PROJ-002' });
     expect(parseStudioRoute(`#${path}?focus=%20`)).toEqual(parseStudioRoute(`#${path}`));
+  });
+
+  it('round-trips the page of one goal (AGT-5288)', () => {
+    const tab = { kind: 'goal', projectName: 'Demo Project', goalKey: 'AGT-G1' } as const;
+    expect(studioRouteForTab(tab)).toBe('/goals/Demo%20Project/AGT-G1');
+    expect(goalHref(tab)).toBe('#/goals/Demo%20Project/AGT-G1');
+    expect(parseStudioRoute(goalHref(tab))).toEqual(tab);
+    expect(parseStudioRoute('#/goals/PROJ-002')).toBeNull();
+    expect(parseStudioRoute('#/goals/PROJ-002/AGT-G1/extra')).toBeNull();
   });
 
   it('round-trips the skill a card opens in the Skill library', () => {
