@@ -150,6 +150,15 @@ inventory of every hosted service and its owner is
 the engine, `GET /healthz/orchestration-engine` answers `ready` or
 `engine-not-live`.
 
+For a merge-gate transport wait (AGT-5300), `delivery-chain` carries the
+optional `gateHostWaitExpired` fact. Absent retains the legacy decision and
+subject identity. False holds an integrating Auto Review card, and true
+allows its existing escalation route. The host re-reads the exact gate
+receipt and the monitor's outage bound when submitting and applying the
+occurrence, so an expired wait gets a new decision subject even in Engine
+mode. The gate environment retry sweep reuses the saved review when the host
+answers, as it does for transport escalations.
+
 The `parked-review-recall` decider also accepts ancestry-based recall facts
 (AGT-5160). Its frozen subject includes the condition kind, park cause key,
 source state and task-file write fence. A cleared `git-ancestor` condition
