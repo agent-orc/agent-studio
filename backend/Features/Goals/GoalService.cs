@@ -288,6 +288,8 @@ public sealed partial class GoalService
             var from = goal["state"]!.GetValue<string>();
             if (!GoalContracts.IsState(type, to))
                 return Refusal("validation", $"'{to}' is not a {type} state.");
+            if ((to == "paused" || from == "paused") && user?.Role != StudioRoles.Owner)
+                return Refusal("owner-required", "Owner role is required.");
             if (!GoalContracts.CanMove(type, from, to))
             {
                 var next = GoalContracts.NextStates(type, from);
@@ -295,7 +297,16 @@ public sealed partial class GoalService
                     ? $"{key} is {from}; that state is final."
                     : $"{key} is {from}; it can move to {string.Join(" or ", next)}.");
             }
+            if (body.PausedUntil is { } date)
+            {
+                if (to != "paused") return Refusal("validation", "pausedUntil is only allowed when pausing an Outcome.");
+                var today = _clock.GetUtcNow().ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+                if (!GoalContracts.IsDate(date) || string.CompareOrdinal(date, today) <= 0)
+                    return Refusal("validation", "pausedUntil must be a future date yyyy-MM-dd.");
+            }
             goal["state"] = to;
+            if (to == "paused" && body.PausedUntil != null) goal["pausedUntil"] = body.PausedUntil;
+            else goal.Remove("pausedUntil");
             if (type == GoalContracts.Outcome)
             {
                 if (to == "active") goal["health"] ??= "on-track";
@@ -713,7 +724,7 @@ public sealed partial class GoalService
     private static JsonObject Ordered(JsonObject source, string key, string state, string? createdAt)
     {
         string[] order = ["schemaVersion", "key", "type", "title", "state", "owner", "contributors",
-            "measure", "targetDate", "health", "heldAs",
+            "measure", "targetDate", "health", "pausedUntil", "heldAs",
             "rank", "hardLimit", "check", "threshold", "consequence", "reviewDate", "continuesOutcome",
             "createdAt", "history"];
         var copy = (JsonObject)source.DeepClone();
@@ -817,6 +828,7 @@ public sealed partial class GoalService
             Measure = Text(goal["measure"]),
             TargetDate = Text(goal["targetDate"]),
             Health = Text(goal["health"]),
+            PausedUntil = Text(goal["pausedUntil"]),
             HeldAs = Text(goal["heldAs"]),
             Check = check == null ? null : new GoalCheck(Text(check["what"]) ?? "", Text(check["frequency"]) ?? ""),
             Threshold = threshold == null ? null

@@ -119,8 +119,21 @@ Outcome:
 | From | To |
 |---|---|
 | `proposed` (start) | `active`, `dropped` |
-| `active` | `achieved`, `dropped` |
+| `active` | `achieved`, `paused`, `dropped` |
+| `paused` | `active`, `dropped` |
 | `achieved` | `closed` |
+
+The Owner lifecycle calls `proposed` draft (the adopted Outcome before work starts).
+The stored states `draft` and `rejected` still represent Team member proposals and
+rejections. The existing `closed` state remains supported.
+
+Owner decision E3 (21.12.2026, [Goal steering](../goal-steering/index.html#state))
+reserves entering and leaving `paused` for the Owner. Send `to: "paused"`,
+a reason, and optionally `pausedUntil` as a future calendar date in
+`yyyy-MM-dd` (after today in UTC) to the move route. Goal reads and writes
+return `pausedUntil` as the stored date or null. Resuming or dropping clears
+the date. The date does not trigger an automatic resume. Other callers
+get 403 with `errorCode: "owner-required"`.
 
 While an Outcome is `active` it also has a health: `on-track`, `at-risk` or
 `off-track`. In any other state the health is empty.
@@ -247,6 +260,7 @@ publication from measured team member evidence.
 |---|---|
 | Read goals | `project.read` |
 | Create, change goal fields, continue as Guardrail, review Drafts | The Owner only. Draft review requires a human Owner session. |
+| Enter or leave the Outcome state `paused` | The Owner only, with a reason. |
 | Move a regular goal or set the goals of a Dossier | The operator role: permission `project.cards.write`, operator catalogue operation `goal.change`, tier T1 |
 | Change the rank or hard limit of an existing Guardrail, confirm a threshold (governance route) | The Owner only. Other callers get 403. |
 
@@ -263,6 +277,7 @@ carries `errorCode` and an `error` sentence:
 | Status | `errorCode` | When |
 |---|---|---|
 | 400 | `validation` | A field, the reason or the actor is invalid, or the destination state is unknown for the goal's type. For the Dossier goals route, also an unknown or malformed goal key. |
+| 403 | `owner-required` | The move enters or leaves `paused` without the Owner role. |
 | 404 | `not-found` | The project, goal or Dossier is unknown, the goal file does not parse, or the project has no writable checkout. Reads answer the same way. |
 | 409 | `stale-revision` | See [Storage](#storage). |
 | 409 | `invalid-transition` | A move to a known state is not allowed from the current state, or the Outcome is not achieved or already continues as a Guardrail. |
