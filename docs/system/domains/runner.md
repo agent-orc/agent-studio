@@ -3177,8 +3177,9 @@ unreported claim expires with its lease and is queued again.
   lifecycle visibility, usage, and short summaries. Project contexts are
   permanent; archived task contexts are retained with `hiddenAt` and omitted
   from the current list. Local orchestrator chat JSONL is migration input only.
-- Project chat reference chips carry stable task, page, repository-file, or
-  project-qualified commit ids only. The backend resolves them on the selected
+- Project chat reference chips carry stable task, page, repository-file,
+  chat-attachment (a composer text file under `.orchestrator/chat-attachments/`,
+  CH-11), or project-qualified commit ids only. The backend resolves them on the selected
   execution checkout after route and project validation. The UI exposes the
   resulting Task Server receipt through the Used context inspector instead of
   trusting browser-supplied source bodies.
