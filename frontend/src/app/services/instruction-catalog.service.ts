@@ -11,7 +11,8 @@ export type InstructionOwnerSource =
   | 'owner-map'
   | 'type-default'
   | 'override'
-  | 'inherited';
+  | 'inherited'
+  | 'package';
 
 /** One commit that changed an instruction file; `release` is the first release tag containing it. */
 export interface InstructionCommit {
@@ -21,8 +22,8 @@ export interface InstructionCommit {
   release: string | null;
 }
 
-/** Where a version comes from: kept prompt number, Git commit count, charter revision or content digest (AGT-5118). */
-export type InstructionVersionSource = 'kept' | 'git' | 'revision' | 'digest';
+/** Where a version comes from: kept prompt number, Git commit count, charter revision, content digest or package version (AGT-5118). */
+export type InstructionVersionSource = 'kept' | 'git' | 'revision' | 'digest' | 'package';
 
 /** The version the Version column shows; `id` is the full digest, commit or revision. */
 interface InstructionVersion {

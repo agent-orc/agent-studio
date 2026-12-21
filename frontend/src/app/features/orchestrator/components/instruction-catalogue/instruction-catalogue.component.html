@@ -115,6 +115,7 @@
                   <td data-testid="instruction-version">
                     @if (versionLabel(item); as version) {
                       <code class="instructions__version" [title]="versionTitle(item)">{{ version }}</code>
+                      @if (item.version?.source === 'package') { <small>Package version</small> }
                     }
                   </td>
                 }

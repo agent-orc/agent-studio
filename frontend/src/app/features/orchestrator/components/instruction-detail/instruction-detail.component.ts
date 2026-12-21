@@ -1,9 +1,10 @@
-import { ChangeDetectionStrategy, Component, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, input } from '@angular/core';
 import {
   INSTRUCTION_TYPE_LABELS,
   InstructionDetail,
 } from '../../../../services/instruction-catalog.service';
 import { InstructionReleaseHistoryComponent } from '../instruction-release-history/instruction-release-history.component';
+import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 import { VersionHistoryComponent } from '../../../decision-records/version-history/version-history.component';
 
 /**
@@ -22,4 +23,9 @@ import { VersionHistoryComponent } from '../../../decision-records/version-histo
 export class InstructionDetailComponent {
   readonly detail = input.required<InstructionDetail>();
   readonly typeLabels = INSTRUCTION_TYPE_LABELS;
+  private readonly tabs = inject(StudioTabStateService);
+
+  openSkillLibrary(): void {
+    this.tabs.open({ kind: 'team', teamMemberId: 'skills' });
+  }
 }
