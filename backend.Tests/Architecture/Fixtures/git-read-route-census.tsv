@@ -78,6 +78,7 @@
 /api/cli/quota/changes/{id:guid}	free	-	-	-
 /api/cli/quota/history	free	-	-	-
 /api/cli/quota/model-routes	free	-	-	-
+/api/cli/quota/outlook	free	-	-	-
 /api/cli/quota/wait-policy	free	-	-	-
 /api/cli/types	free	-	-	-
 /api/cli/usage	free	-	-	-
@@ -457,6 +458,7 @@
 /api/runner/global/orchestrator-session	free	-	-	-
 /api/runner/integration-lease/{projectName}/{integrationBranch}	free	-	-	-
 /api/runner/lease/{taskKey}	free	-	-	-
+/api/runner/orchestrator-chat/model-allow-list	free	-	-	-
 /api/runner/orchestrator-feed	reachable	measured-zero	-	-
 /api/runner/post-merge/projects	free	-	-	-
 /api/runner/post-merge/projects/{project}	free	-	-	-

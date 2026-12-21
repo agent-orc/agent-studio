@@ -61,8 +61,8 @@ declare the same valid skill id, each has the error `duplicate-skill-id` and
 none can be selected.
 
 Developer candidates require both a declaration in the Developer role and
-`developer` in the package's `roles`. Candidates are ordered by id using
-ordinal comparison. Angular and .NET apply in
+`developer` in the package's `roles`. Packages enter selection in ordinal
+skill id order. The budget policy below determines receipt order. Angular and .NET apply in
 coding mode. Studio design applies in coding and concept modes for
 `frontend/**` and `docs/quality/design/**`. Planning and research receive
 none of these skills.
@@ -87,23 +87,32 @@ forecast ID identifies the dispatcher snapshot. Forecast fields are null when
 the dispatcher has no forecast. Each candidate contains `skillId`,
 `version`, `contentDigest`, `tokenCount` and `reason`. The digest is
 SHA-256 over the delivered UTF-8 text. Reasons are `included`,
-`excluded-trigger`, `excluded-mode`, `not-in-role`, `omitted-budget` and
-`source-missing`. Fields whose source is unavailable may be null. Receipts
-appear in the card's results and do not count as authored deliverables.
+`excluded-trigger`, `excluded-mode`, `not-in-role`, `omitted-budget`,
+`omitted-size` and `source-missing`. Fields whose source is unavailable may be null.
+Receipts appear in the card's results and do not count as authored deliverables.
+
+The sidecar kind determines priority. Area-best-practice and role-knowledge
+skills are required. Task-procedure and project-knowledge skills are optional.
+Selection and delivery rank required skills first, then by ascending estimated
+token count, then by ordinal skill id. The frozen role declaration carries the
+validated sidecar kind into retries and remote delivery. Older selections
+without that metadata treat candidates as required. The allowance is 6,000
+estimated tokens across initial selection and extensions. An optional matched
+skill above 5,000 estimated tokens records `omitted-size`. Any candidate
+that exceeds the remaining allowance records `omitted-budget`. Only required
+budget omissions fail admission or delivery with `skill-context-overflow`.
 
 Before review, the runner compares changed repository paths with the same
-mode and triggers. A miss adds one turn in the original CLI session with
-the missing skills and an instruction to check the diff. The runner uses
-the captured provider session from the durable worker log when the result
+mode and triggers. Fitting missing skills add one turn in the original CLI
+session with an instruction to check the diff. Optional omissions alone
+write a revised receipt and allow delivery without a session extension. The runner
+uses the captured provider session from the durable worker log when the result
 stdout tail no longer contains it. If the session is unavailable, the
 `skill-extension-session-missing` detail names the raw facts, slot input
 session and captured session as the checked sources. A completed
 extension writes `results/skill-selection-<attempt-hash>-r2.json` with
-`extension` on each added entry. The 6,000 estimated-token allowance
-covers the initial selection and extension together. An omitted required
-skill fails admission or delivery with `skill-context-overflow`. Budget
-refusals still record the candidate as `omitted-budget`. A remote completion
-reports a delivery-check failure as `outcomeDecision.rawFacts.skillDeliveryFailure`.
+`extension` on each added entry. The revised receipt also records optional omissions.
+A remote completion reports a delivery-check failure as `outcomeDecision.rawFacts.skillDeliveryFailure`.
 The typed outcome blocks delivery even when the provider reported completion.
 Older completion records omit the field and retain their previous outcome.
 

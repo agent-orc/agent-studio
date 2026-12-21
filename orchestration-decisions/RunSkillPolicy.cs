@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using AgentStudio.TaskServer.Contracts;
 
@@ -6,6 +7,7 @@ namespace AgentStudio.OrchestrationDecisions;
 public static class RunSkillPolicy
 {
     public const int DefaultBudget = 6000;
+    private const int OptionalSkillSizeLimit = 5000;
 
     public static bool Matches(RunSkillPackage package, string mode, IEnumerable<string> paths)
     {
@@ -54,15 +56,27 @@ public static class RunSkillPolicy
     }
 
     public static IReadOnlyList<RunSkillCandidate> ApplyBudget(
-        IEnumerable<RunSkillCandidate> candidates, int remaining = DefaultBudget)
+        RunSkillSelection selection, int remaining = DefaultBudget)
+        => ApplyBudget(selection.Receipt.Candidates, OptionalSkillIds(selection), remaining);
+
+    private static IReadOnlyList<RunSkillCandidate> ApplyBudget(
+        IEnumerable<RunSkillCandidate> candidates, IReadOnlySet<string> optionalIds, int remaining)
     {
         var result = new List<RunSkillCandidate>();
-        foreach (var candidate in candidates)
+        foreach (var candidate in candidates
+            .OrderBy(candidate => optionalIds.Contains(candidate.SkillId))
+            .ThenBy(candidate => candidate.TokenCount ?? int.MaxValue)
+            .ThenBy(candidate => candidate.SkillId, StringComparer.Ordinal))
         {
             if (candidate.Reason is not (RunSkillSelection.Included or RunSkillSelection.Extension)
                 || candidate.TokenCount is not { } tokens)
             {
                 result.Add(candidate);
+                continue;
+            }
+            if (optionalIds.Contains(candidate.SkillId) && tokens > OptionalSkillSizeLimit)
+            {
+                result.Add(candidate with { Reason = RunSkillSelection.OmittedSize });
                 continue;
             }
             if (tokens > remaining)
@@ -76,9 +90,30 @@ public static class RunSkillPolicy
         return result;
     }
 
-    public static string? AdmissionFailure(IEnumerable<RunSkillCandidate> candidates) =>
-        candidates.Any(candidate => candidate.Reason == RunSkillSelection.OmittedBudget)
-            ? RunSkillSelection.Overflow : null;
+    public static string? AdmissionFailure(RunSkillSelection selection, IEnumerable<RunSkillCandidate> candidates)
+    {
+        var optionalIds = OptionalSkillIds(selection);
+        return candidates.Any(candidate => candidate.Reason == RunSkillSelection.OmittedBudget
+            && !optionalIds.Contains(candidate.SkillId)) ? RunSkillSelection.Overflow : null;
+    }
+
+    // Selection validates the sidecar kind against the role declaration before
+    // including a skill. The frozen role content preserves that kind for retries
+    // and remote delivery without adding a field to the receipt.
+    private static IReadOnlySet<string> OptionalSkillIds(RunSkillSelection selection)
+    {
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        if (selection.RoleContent is null) return ids;
+        using var role = JsonDocument.Parse(selection.RoleContent);
+        if (!role.RootElement.TryGetProperty("skills", out var skills) || skills.ValueKind != JsonValueKind.Array)
+            return ids;
+        foreach (var skill in skills.EnumerateArray())
+        {
+            if (skill.GetProperty("kind").GetString() is "task-procedure" or "project-knowledge")
+                ids.Add(skill.GetProperty("id").GetString()!);
+        }
+        return ids;
+    }
 
     public static IReadOnlyList<RunSkillCandidate> Delivery(
         RunSkillSelection selection, IReadOnlyList<string> changedPaths)
@@ -88,8 +123,8 @@ public static class RunSkillPolicy
             && Matches(selection.Packages.Single(package => package.SkillId == candidate.SkillId),
                 selection.Receipt.Mode, changedPaths))
             .Select(candidate => candidate with { Reason = RunSkillSelection.Extension });
-        var used = candidates.Where(candidate => candidate.Reason == RunSkillSelection.Included)
+        var used = candidates.Where(candidate => candidate.Reason is RunSkillSelection.Included or RunSkillSelection.Extension)
             .Sum(candidate => candidate.TokenCount ?? 0);
-        return ApplyBudget(missing, DefaultBudget - used);
+        return ApplyBudget(missing, OptionalSkillIds(selection), DefaultBudget - used);
     }
 }
