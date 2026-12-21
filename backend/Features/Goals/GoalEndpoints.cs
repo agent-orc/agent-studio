@@ -38,6 +38,20 @@ public static class GoalEndpoints
                         record.Choice, record.EffectiveStep.Deciders.LastOrDefault()?.Kind, record.EffectiveStep.AtUtc)));
             }).RequirePermission(IamPermissions.ProjectRead);
 
+        // AGT-5284: the goal journal, newest first; nextBefore reads the next page.
+        app.MapGet("/api/projects/{projectName}/goals/{key}/journal",
+            (string projectName, string key, string? before, string? limit, GoalJournal journal,
+                ProjectRegistry projects, HttpContext context) =>
+            {
+                if (GoalJournal.ParseQuery(before, limit, out var cursor, out var count) is { } error)
+                    return Results.BadRequest(new { errorCode = "validation", error });
+                var page = journal.Read(projectName, key, cursor, count,
+                    record => StudioDecisionEndpoints.CanRead(context, record, projects));
+                return page is null
+                    ? Results.NotFound(new { errorCode = "not-found", error = $"Goal {key} was not found." })
+                    : Results.Ok(page);
+            }).RequirePermission(IamPermissions.ProjectRead);
+
         app.MapPost("/api/projects/{projectName}/goals",
             (string projectName, CreateGoalRequest body, GoalService goals, ProjectDocsService docs,
                 HttpContext context, AccessSecurityStore security) =>

@@ -54,6 +54,9 @@ internal static class DocsRegistration
             sp.GetService<ILogger<AgentStudio.Goals.GoalService>>()));
         // AGT-5281: the paused-goal facts of the pickup paths.
         registrations.AddSingleton<AgentStudio.Goals.GoalPauseReader>();
+        // AGT-5284: the goal journal over derived records and the stored authored entries.
+        registrations.AddSingleton<AgentStudio.Goals.GoalJournalStore>();
+        registrations.AddSingleton<AgentStudio.Goals.GoalJournal>();
         registrations.AddSingleton<WorkbenchGoalService>();
         registrations.AddSingleton<WorkbenchLifecycleService>();
         registrations.AddSingleton<DocumentStateService>();
