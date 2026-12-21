@@ -367,6 +367,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Installation recovery set: versioned manifest, off-host copy, empty-target restore, host fencing, resume gate, and measured drill (I07) | [operations/setup/installation-recovery.md](../operations/setup/installation-recovery.md) |
 | Co-located run-target host: separate identity, loopback edge, Cloudflare wildcard and operator setup (AGT-5187) | [operations/setup/run-target-host.md](../operations/setup/run-target-host.md) |
 | Standalone remote runner / agent host daemon (Linux), post-merge gate placement and run-host fallback | [operations/setup/linux-runner-host.md](../operations/setup/linux-runner-host.md) |
+| Gate host reverse SSH tunnel setup and stale session recovery | [operations/setup/gate-host-link.md](../operations/setup/gate-host-link.md) |
 | Offline host readiness, physical mapping and capacity baseline export (AGT-4396) | [operations/setup/host-readiness-baseline.md](../operations/setup/host-readiness-baseline.md) |
 | Zone network policy on Docker hosts: work-zone egress allowlist through resolver-filled ipsets, no inbound, run-zone denials, IPv6 drop, apply, verify and rollback script, `zone-policy` capability (AGT-3231, IP-2) | [operations/setup/zone-network-policy.md](../operations/setup/zone-network-policy.md) |
 | Workstation runner-host profile (Windows roots, tools, preview evidence, same Task Server authority) | [operations/setup/workstation-runner-host.md](../operations/setup/workstation-runner-host.md) |
