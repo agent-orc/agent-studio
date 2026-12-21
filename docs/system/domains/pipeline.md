@@ -3586,7 +3586,10 @@ comparison before Quality Studio's verdict contract can decide a review.
   the completed-test report check instead of falling back to raw `ng test`.
   The wrapper reads the smallest finite cgroup v2 `memory.max` from the
   process cgroup and its parents. Below 12 GiB it starts Angular with
-  `--optimize-for-size` and defaults the child environment to
+  `--optimize-for-size` and `--max-old-space-size` at 40% of the limit,
+  capped at 4096 MiB, unless `NODE_OPTIONS` already sets the heap size; the
+  V8 default of a quarter of the limit is too small for the type-check worker
+  of the whole application. It defaults the child environment to
   `GOMEMLIMIT=1GiB` and `GOGC=25`, preserving caller-provided values.
   At 12 GiB or above, or when no limit is detected, it uses the standard
   Angular invocation and inherited environment. The startup line records the
