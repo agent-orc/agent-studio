@@ -432,7 +432,8 @@ public sealed class WorkbenchDecisionService
                     snapshot.EntryRelPath, body.OperationId), projectName, $"Dossier gate for {snapshot.Item.Title}",
                 [new("feature-spawn", "Build the feature"), new("rework", "Request a revision"),
                     new("record-only", "Save answers"), new("archive", "Archive the Dossier")],
-                StudioDecisionWriter.DossierPlace(snapshot.EntryRelPath, body.OperationId, "gate", spawned),
+                StudioDecisionWriter.DossierPlace(snapshot.EntryRelPath, body.OperationId, "gate", spawned,
+                    WorkbenchGoalService.ReadDescriptorGoals(System.Text.Json.JsonSerializer.SerializeToElement(descriptor))),
                 StudioDecisionWriter.Step("dossier-gate", at, body.Outcome, body.Request ?? body.ArchiveReason ?? note,
                     actor, "owner"))], Save);
         if (!saved)

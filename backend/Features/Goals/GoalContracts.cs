@@ -198,6 +198,9 @@ public sealed record GoalDocumentLink(string Id, string? Key, string Title, stri
 
 public sealed record GoalReportView(DateTime AtUtc, string State, string Trend);
 
+public sealed record GoalDecisionResponse(string Id, string Question, string Status, string? Choice,
+    string? DecidedByKind, DateTime AtUtc);
+
 public sealed record GoalView
 {
     public string Key { get; init; } = "";

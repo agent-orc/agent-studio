@@ -84,13 +84,15 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
         }
         else if (operation is not null)
         {
+            AddGoalPlaces(connection, transaction, id, places.GoalKeys);
             AddStep(connection, transaction, id, operation, step, owner);
         }
         return id;
     }
 
     internal bool Append(string id, string operation, StudioDecisionStep step, Func<string, bool>? link = null,
-        string? linkedCard = null, IReadOnlyList<string>? teamMembers = null, BriefHoldReview? hold = null)
+        string? linkedCard = null, IReadOnlyList<string>? teamMembers = null, BriefHoldReview? hold = null,
+        IReadOnlyList<string>? goalKeys = null)
     {
         var owner = capture is null ? [] : OwnerVersions(step, StoredProject(id));
         using var writing = Writing();
@@ -106,12 +108,35 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
             card.ExecuteNonQuery();
         }
         AddMemberPlaces(connection, transaction, id, teamMembers ?? []);
+        AddGoalPlaces(connection, transaction, id, goalKeys ?? []);
         AddStep(connection, transaction, id, operation, step, owner);
         if (hold is not null) QueueBriefHold(connection, transaction, id, hold);
         if (link is not null && !link(id)) return false;
         transaction.Commit();
         return true;
     }
+
+    private static void AddGoalPlaces(SqliteConnection connection, SqliteTransaction transaction, string id,
+        IReadOnlyList<string> keys)
+    {
+        foreach (var key in keys)
+        {
+            using var command = Command(connection, transaction, """
+                UPDATE decisions SET places = json_set(places, '$.goalKeys',
+                    json_insert(COALESCE(json_extract(places, '$.goalKeys'), '[]'), '$[#]', $goal))
+                WHERE id = $id AND NOT EXISTS (
+                    SELECT 1 FROM json_each(places, '$.goalKeys') WHERE value = $goal)
+                """, ("$id", id), ("$goal", key));
+            command.ExecuteNonQuery();
+        }
+    }
+
+    public IReadOnlyList<StudioDecisionRecord> ListGoal(string project, string key) =>
+        ReadWhere("""
+            (d.project = $project OR d.project IS NULL)
+            AND EXISTS (SELECT 1 FROM json_each(d.places, '$.goalKeys') WHERE value = $key)
+            """, key, project: ProjectKey(project))
+            .OrderByDescending(record => record.EffectiveStep.AtUtc).ToArray();
 
     internal void ResolveOpen(string id, StudioDecisionStep step)
     {
@@ -196,12 +221,12 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
         if (filter.Contains("$entry", StringComparison.Ordinal))
         {
             command.Parameters.AddWithValue("$entry", (object?)entryId ?? DBNull.Value);
-            command.Parameters.AddWithValue("$project", (object?)project ?? DBNull.Value);
         }
+        if (filter.Contains("$project", StringComparison.Ordinal))
+            command.Parameters.AddWithValue("$project", (object?)project ?? DBNull.Value);
         if (sourceKind is not null)
         {
             command.Parameters.AddWithValue("$kind", sourceKind);
-            command.Parameters.AddWithValue("$project", project!);
         }
         if (excludedSourcePrefix is not null)
             command.Parameters.AddWithValue("$excludedSourcePrefix", excludedSourcePrefix);

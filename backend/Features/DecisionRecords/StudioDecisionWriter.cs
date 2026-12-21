@@ -30,11 +30,12 @@ internal static class StudioDecisionWriter
             new StudioDecisionPlaces { CardKeys = cardKey is { Length: > 0 } ? [cardKey] : [] }, step, link);
 
     internal static StudioDecisionPlaces DossierPlace(string path, string entryId, string kind,
-        IReadOnlyList<string>? cards = null) => new()
+        IReadOnlyList<string>? cards = null, IReadOnlyList<string>? goalKeys = null) => new()
     {
         DossierPaths = [path],
         DocumentPaths = [path],
         DossierEntries = [new(path, entryId, kind)],
         CardKeys = cards ?? [],
+        GoalKeys = goalKeys ?? [],
     };
 }

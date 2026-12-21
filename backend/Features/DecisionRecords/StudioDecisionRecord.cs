@@ -55,6 +55,7 @@ public sealed record StudioDossierDecisionPlace(string Path, string EntryId, str
 
 public sealed record StudioDecisionPlaces
 {
+    public IReadOnlyList<string> GoalKeys { get; init; } = [];
     public IReadOnlyList<string> CardKeys { get; init; } = [];
     public IReadOnlyList<string> DossierPaths { get; init; } = [];
     public IReadOnlyList<StudioDossierDecisionPlace> DossierEntries { get; init; } = [];
@@ -208,7 +209,7 @@ public sealed record StudioDecisionRecord(string Id, string? Project, string Que
             _ => 0,
         }).First());
 
-    private StudioDecisionStep EffectiveStep => Timeline.Last(step => !step.IsAdvisory);
+    internal StudioDecisionStep EffectiveStep => Timeline.Last(step => !step.IsAdvisory);
 
     public string Status => EffectiveStep.Status;
     public string? Choice => EffectiveStep.Choice;

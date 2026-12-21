@@ -111,6 +111,14 @@ public sealed partial class GoalService
         return new GoalList(projectName, Folder, items.Count, items, invalid);
     }
 
+    internal bool ValidDecisionGoals(string projectName, IReadOnlyList<string>? keys)
+    {
+        if (keys is null || keys.Count == 0) return true;
+        if (keys.Any(key => !GoalContracts.IsKey(key))) return false;
+        var available = ListForOrdering(projectName)?.Items;
+        return available is not null && keys.All(key => available.Any(goal => goal.Key == key));
+    }
+
     public GoalView? Get(string projectName, string key) =>
         GoalContracts.IsKey(key) ? List(projectName)?.Items.FirstOrDefault(goal => goal.Key == key) : null;
 

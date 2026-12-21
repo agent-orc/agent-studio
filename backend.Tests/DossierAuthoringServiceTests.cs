@@ -45,6 +45,7 @@ public sealed class DossierAuthoringServiceTests : IDisposable
     {
         WriteDossier("review", "PRO-W1", descriptor =>
         {
+            descriptor["goals"] = JsonNode.Parse("""["PRO-G1", "PRO-G2"]""");
             descriptor["openDecisions"] = JsonNode.Parse("""
                 [
                   {"id":"D1","title":"Retry","options":{"A":"Once","B":"Twice"},"recommended":"A"},
@@ -106,6 +107,7 @@ public sealed class DossierAuthoringServiceTests : IDisposable
         Assert.Equal(("open", "D1", null), (Entry("D5").Status, Entry("D5").Supersedes, Entry("D5").SelectedOption));
         var superseded = Assert.Single(records.List("dossier", Read().EntryPath, "D1", "Project"));
         Assert.Equal(original.Id, superseded.Id);
+        Assert.Equal(["PRO-G1", "PRO-G2"], superseded.Places.GoalKeys);
         Assert.Equal(StudioDecisionStatuses.Overridden, superseded.Status);
         Assert.Equal("B", superseded.Choice);
         Assert.Equal(StudioDecisionStatuses.Open, Assert.Single(records.List("dossier", Read().EntryPath, "D5")).Status);
