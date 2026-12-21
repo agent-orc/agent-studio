@@ -505,3 +505,10 @@ public sealed record DecideGoalDraftRequest
     public string? Consequence { get; init; }
     public int? Rank { get; init; }
 }
+
+public sealed record AddGoalMilestoneRequest(string? Title, string? Due, string?[]? Criteria, string? ExpectedRevision);
+public sealed record EditGoalMilestoneRequest(string? Title, string? Due, Dictionary<string, string?>? Criteria, string? ExpectedRevision);
+public sealed record CheckGoalMilestoneCriterionRequest(bool? Done, string? EvidenceRef, string? ExpectedRevision);
+public sealed record MoveGoalMilestoneRequest(string? ToDue, string? Reason, string? ExpectedRevision);
+public sealed record ReachGoalMilestoneRequest(string? ExpectedRevision);
+public sealed record MissGoalMilestoneRequest(string? Reason, string? ExpectedRevision);

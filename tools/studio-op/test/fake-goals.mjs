@@ -43,7 +43,7 @@ export function seedGoals() {
  */
 export function goalRoutes(state, method, path, body, send) {
   const list = path.match(/^\/api\/projects\/([^/]+)\/goals$/);
-  const one = path.match(/^\/api\/projects\/([^/]+)\/goals\/([^/]+)(\/move|\/continue-as-guardrail|\/governance)?$/);
+  const one = path.match(/^\/api\/projects\/([^/]+)\/goals\/([^/]+)(\/move|\/continue-as-guardrail|\/governance|\/milestones(?:\/[^/]+)*)?$/);
   const benches = path.match(/^\/api\/projects\/([^/]+)\/workbenches$/);
   const benchGoals = path.match(/^\/api\/projects\/([^/]+)\/workbenches\/([^/]+)\/goals$/);
   if (!list && !one && !benches && !benchGoals) return false;
@@ -91,6 +91,7 @@ export function goalRoutes(state, method, path, body, send) {
   if (method === 'GET' && rest === '') return send(200, view(goal)), true;
   if (body?.expectedRevision && body.expectedRevision !== `rev-${goal.revision}`)
     return refuse(409, 'stale-revision', `Revision ${body.expectedRevision} is stale; the goal is at rev-${goal.revision}.`), true;
+  if (rest.startsWith('/milestones')) { goal.revision += 1; return ok(goal), true; }
   if (method === 'PUT' && rest === '') {
     for (const field of ['title', 'owner', 'contributors', 'measure', 'targetDate', 'health', 'consequence', 'reviewDate'])
       if (body[field] !== undefined) goal[field] = body[field];

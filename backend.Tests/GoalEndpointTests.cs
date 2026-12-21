@@ -1,9 +1,9 @@
-using System.Net;
-using System.Net.Http.Json;
-using System.Net.Http.Headers;
 using System.Globalization;
-using AgentStudio.Goals;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Text.Json;
+using AgentStudio.Goals;
 using AgentStudio.Security;
 using AgentStudio.DecisionRecords;
 using AgentStudio.Operator;
@@ -269,13 +269,108 @@ public sealed class GoalEndpointTests : IDisposable
         Assert.Contains("/api/projects/{projectName}/goals", ownerRoutes);
         var writes = routes.Where(route => !ownerRoutes.Contains(route.RoutePattern.RawText)
             && !RoutePermissionCatalog.Methods(route).Contains("GET")).ToList();
-        Assert.Equal(2, writes.Count);
+        Assert.Equal(8, writes.Count);
         Assert.All(writes, route =>
         {
             Assert.Equal(StudioRoles.Operator, route.Metadata.GetMetadata<StudioRoleRequirement>()?.MinimumRole);
             Assert.Equal(IamPermissions.ProjectCardsWrite,
                 RoutePermissionCatalog.Resolve(route, RoutePermissionCatalog.Methods(route)[0])?.Permission);
         });
+    }
+
+    [Fact]
+    // clock-independent: calendar dates are stored and moved, with no assertion on today or display state.
+    public async Task Milestone_routes_record_history_and_refuse_invalid_changes()
+    {
+        using var factory = Factory();
+        using var client = await OwnerClient(factory);
+        using var created = await client.PostAsJsonAsync("/api/projects/Project/goals", new
+        {
+            type = "outcome", title = "Restore", owner = "product-manager",
+        });
+        created.EnsureSuccessStatusCode();
+        var goal = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("goal");
+        var key = goal.GetProperty("key").GetString()!;
+        var route = $"/api/projects/Project/goals/{key}/milestones";
+        var firstRevision = goal.GetProperty("revision").GetString();
+        using var anonymous = factory.CreateClient();
+        using var forbidden = await anonymous.PostAsJsonAsync(route, new { title = "No", due = "2027-01-01", criteria = Array.Empty<string>() });
+        Assert.Equal(HttpStatusCode.Unauthorized, forbidden.StatusCode);
+
+        async Task Write(string suffix, object fields, bool edit = false)
+        {
+            var body = JsonSerializer.SerializeToNode(fields)!.AsObject();
+            body["expectedRevision"] = goal.GetProperty("revision").GetString();
+            var length = goal.GetProperty("history").GetArrayLength();
+            using var response = edit
+                ? await client.PutAsJsonAsync(route + suffix, body)
+                : await client.PostAsJsonAsync(route + suffix, body);
+            Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+            var updated = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("goal");
+            Assert.NotEqual(goal.GetProperty("revision").GetString(), updated.GetProperty("revision").GetString());
+            Assert.Equal(length + 1, updated.GetProperty("history").GetArrayLength());
+            Assert.Equal("milestone", updated.GetProperty("history")[length].GetProperty("field").GetString());
+            goal = updated;
+        }
+
+        await Write("", new { title = "Review", due = "2027-01-01", criteria = new[] { "Proof" } });
+        var service = factory.Services.GetRequiredService<AgentStudio.Goals.GoalService>();
+        Assert.True(service.HoldsMilestone("Project", key, "M1"));
+        Assert.False(service.HoldsMilestone("Project", key, "M9"));
+        using var stale = await client.PostAsJsonAsync(route + "/M1/reach", new { expectedRevision = firstRevision });
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.Equal("stale-revision", (await stale.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString());
+        using var open = await client.PostAsJsonAsync(route + "/M1/reach", new { });
+        Assert.Equal(HttpStatusCode.Conflict, open.StatusCode);
+        Assert.Equal("criteria-open", (await open.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString());
+        await Write("/M1", new { title = "Review complete" }, edit: true);
+        await Write("/M1/criteria/C1", new { done = true, evidenceRef = "review:1" });
+        await Write("/M1/move", new { toDue = "2027-01-02", reason = "More time" });
+        await Write("/M1/reach", new { });
+        await Write("", new { title = "Second", due = "2027-01-03", criteria = Array.Empty<string>() });
+        await Write("/M2/miss", new { reason = "Missed target" });
+        foreach (var id in new[] { "M1", "M2" })
+        {
+            using var terminal = await client.PostAsJsonAsync(route + $"/{id}/move", new { toDue = "2027-01-04", reason = "Late" });
+            Assert.Equal(HttpStatusCode.Conflict, terminal.StatusCode);
+            Assert.Equal("invalid-transition", (await terminal.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task Milestone_routes_admit_project_operator_tokens_and_refuse_other_tokens()
+    {
+        using var factory = Factory(SecurityProfiles.Networked);
+        var security = factory.Services.GetRequiredService<AccessSecurityStore>();
+        var owner = security.Bootstrap(new BootstrapRequest("goal.owner", "fixture password for goals!", null));
+        var goals = factory.Services.GetRequiredService<GoalService>();
+        var created = goals.Create("Project", new CreateGoalRequest
+        {
+            Type = "outcome", Title = "Restore", Owner = "product-manager",
+        }, owner.User);
+        Assert.True(created.Success, created.Error);
+        var goal = created.Goal!;
+        var route = $"/api/projects/Project/goals/{goal.Key}/milestones";
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://studio.test"), HandleCookies = false,
+        });
+        var body = new { title = "Review", due = "2027-01-01", criteria = Array.Empty<string>(), expectedRevision = goal.Revision };
+
+        async Task WriteAs(string role, string project, HttpStatusCode expected)
+        {
+            var token = security.CreateApiToken(new CreateApiTokenRequest("milestone " + project, role, [project]), owner.User.Id);
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token.Secret);
+            using var response = await client.PostAsJsonAsync(route, body);
+            Assert.True(response.StatusCode == expected, await response.Content.ReadAsStringAsync());
+        }
+
+        await WriteAs(StudioRoles.Viewer, "Project", HttpStatusCode.Forbidden);
+        await WriteAs(StudioRoles.Operator, "other", HttpStatusCode.Forbidden);
+        await WriteAs(StudioRoles.Operator, "Project", HttpStatusCode.OK);
+        var updated = goals.Get("Project", goal.Key)!;
+        Assert.Single(updated.Milestones);
+        Assert.Equal(goal.History.Length + 1, updated.History.Length);
     }
 
     private static async Task<HttpClient> OwnerClient(WebApplicationFactory<Program> factory)

@@ -377,6 +377,12 @@ public static class OperatorOperationCatalog
         new("W", "/api/model-selection/policy/provider-preference", OperatorOperationIds.ProviderPreferenceSet),
         new("POST", "/api/operator/attention/dismiss", OperatorOperationIds.AttentionDismiss),
         new("POST", "/api/projects/{}/goals/{}/move", OperatorOperationIds.GoalChange),
+        new("POST", "/api/projects/{}/goals/{}/milestones", OperatorOperationIds.GoalChange),
+        new("PUT", "/api/projects/{}/goals/{}/milestones/{}", OperatorOperationIds.GoalChange),
+        new("POST", "/api/projects/{}/goals/{}/milestones/{}/criteria/{}", OperatorOperationIds.GoalChange),
+        new("POST", "/api/projects/{}/goals/{}/milestones/{}/move", OperatorOperationIds.GoalChange),
+        new("POST", "/api/projects/{}/goals/{}/milestones/{}/reach", OperatorOperationIds.GoalChange),
+        new("POST", "/api/projects/{}/goals/{}/milestones/{}/miss", OperatorOperationIds.GoalChange),
         new("PUT", "/api/projects/{}/workbenches/{}/goals", OperatorOperationIds.GoalChange),
         // AGT-4747: the desk's plain accept applies only a delivery its completion check admits: green acceptance.
         new("POST", "/api/operator/attention/{}/cards/{}/accept", OperatorOperationIds.CardAccept),
