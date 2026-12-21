@@ -362,12 +362,17 @@ answers `404`, so no turn from before a restart is ever reported as running.
 Host shutdown stops every running turn so no Codex process outlives the
 backend.
 
-Remote Runner turns stream no steps today: the Runner's chat completion
-returns only the final reply, so a remote turn emits only its terminal
-event. Stopping a remote turn before a Runner claims it removes the queued
-work; after the claim, the Runner finishes its CLI process and the result is
-discarded. When quota admission routes a turn to a CLI other than Codex, the
-turn likewise emits only its terminal event.
+Remote Runner turns publish steps and answer text while the CLI runs. Claude
+stream-json partial messages and agy print-mode text updates produce
+`text.delta`. Complete Claude assistant messages and Codex exec agent messages
+produce `text.completed`. The same turn event log and hub carry runner events
+with their stdout arrival timestamps. The completion still supplies the stored
+answer, usage and first-output timestamps. A lost progress connection or an
+older runner or server can leave the live view incomplete until the stored
+reply arrives. Stopping a remote turn before a Runner claims it removes the
+queued work. After the claim, the Runner finishes its CLI process and the
+result is discarded. Local turns routed to a CLI other than Codex still emit
+only their terminal event.
 
 ### Side sheet rendering (CH-3)
 
@@ -518,7 +523,19 @@ is absent for them. Remote Runner turns bypass the gate; a turn that falls
 back to the workstation because its Runner is unreachable passes it.
 
 Studio never reaches into a Runner over SSH. The Runner pulls an opaque chat
-work item through claim, renew, and fenced completion endpoints. Interactive
+work item through claim, renew, and fenced completion endpoints.
+`POST /api/runner/project-chat/progress` accepts the active work id, claim token,
+runner id, a positive increasing batch number, and an ordered array of up to
+1,024 events (`type`, UTC `at`, `label`, optional `stepId`, `kind`, `text`,
+and `failed`). Only step start/completion and text delta/completion are
+accepted. The runner lease scope and matching identity are required, malformed
+batches receive 400, and stale or completed claims receive 409. Repeated batch
+numbers within the same claim are acknowledged without repeating events.
+A replacement claim can finish normally. If the expired claim already delivered
+progress, its live events remain as history until the full reply arrives.
+The Runner sends batches at most once per 250 ms, gives progress a short
+deadline, and stops progress delivery on the first failure. Completion works
+independently of progress, which older Runners can omit. Interactive
 claims are polled independently of coding admission: a full coding host does
 not delay chat pickup. Several remote turns may run at once in separate
 checkouts. A turn that runs beyond 30 seconds, or consumes over 30% of one CPU
