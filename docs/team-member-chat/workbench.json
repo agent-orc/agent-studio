@@ -523,5 +523,14 @@
       "promptMarkdown": "# agy sessions through the Agent Client Protocol\n\nRead AGENTS.md and docs/team-member-chat/index.html first. Apply the Dossier recommendation of each decision named below unless a recorded owner decision selects another option, and record in results/status.md which option you implemented.\n\nDecisions TM-D8 and TM-D10 (option A).\n\n## Goal\n\u0060agy acp\u0060 runs chat turns as a persistent ACP session when the allow-list permits it.\n\n## Why\nAntigravity terms, item 6: running the unmodified harness \u0022wrapping it with a third-party user interface (e.g., via agent client protocol)\u0022 is permitted; using its credentials \u0022directly within third-party software, tools, or services outside the official Antigravity runtime\u0022 and repurposing it \u0022to act as a raw model proxy\u0022 are not. Antigravity CLI docs: \u0022Your editor launches \u0060agy acp\u0060 as a subprocess and talks to it with JSON-RPC over \u0060stdin\u0060 and \u0060stdout\u0060.\u0022 Card AGT-5013 installs and signs in agy on hosts.\n\n## Do\n1. Add an ACP implementation of the session runtime: start \u0060agy acp\u0060, \u0060initialize\u0060, \u0060session/new\u0060 with the working directory and the member\u0027s instructions, \u0060session/prompt\u0060 per turn, \u0060session/cancel\u0060 for Stop.\n2. Map \u0060session/update\u0060 notifications (message chunks, tool calls, plan) to the AGT-5004 events.\n3. Never read, copy or store agy credentials; the binary runs unmodified.\n4. Same idle close, open-session limit and allow-list check as TM-11.\n5. Measure with the evidence harness and report time to first text, final answer, stop time and memory.\n\n## Not in this card\n- Installing or signing in agy: AGT-5013.\n- Recording the provider-terms decision.\n\n## Acceptance\n- Tests with a fake ACP agent cover event mapping, cancel and process exit.\n- Measured times and memory are in results, with the host and version.\n- A review of the diff shows no code path that reads agy credential files.\n"
     }
   ],
-  "key": "AGT-W3499"
+  "key": "AGT-W3499",
+  "tags": [
+    "dossiers-and-documentation",
+    "task-and-board-ui",
+    "decision",
+    "evidence",
+    "architecture",
+    "performance"
+  ],
+  "taggingStatus": "tagged"
 }

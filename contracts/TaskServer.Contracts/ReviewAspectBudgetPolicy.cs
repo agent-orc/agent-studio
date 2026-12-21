@@ -28,6 +28,9 @@ public sealed record ReviewAspectBudget(
 /// </summary>
 public static class ReviewAspectBudgetDefaults
 {
+    // Authored prompt limits shared with the remote executor.
+    public const int MaximumContextCharacters = 120_000;
+
     public const int FloorSeconds = 60;
     public const int CeilingSeconds = 7200;
 

@@ -52,11 +52,12 @@ brace expansion, escaped separators and leading negation are unsupported.
 A trigger requires a listed mode and a repository-relative path that matches
 one of the globs in any path selector. An empty selector matches nothing.
 Validation rejects empty `anyOf`, empty `paths` clauses and empty `modes`.
-Validation checks metadata and syntax. The current Developer catalogue ships
-Angular, .NET and Studio design with the backend. Angular and .NET apply in
-coding mode. Studio design applies in coding and concept modes for
-`frontend/**` and `docs/quality/design/**`. Planning and research receive
-none of these skills.
+Validation checks metadata and syntax. The installed skill catalogue ships
+Angular, .NET, Studio design, operator and task-api with the backend. Operator
+and task-api are installed for listing and versioning and are declared by no role.
+Angular and .NET apply in coding mode. Studio design applies in coding and
+concept modes for `frontend/**` and `docs/quality/design/**`. Planning and
+research receive none of these skills.
 
 ## Run selection and receipts
 
@@ -108,11 +109,12 @@ to `#/workspace/team/skills?skill=<id>`, which opens the Skill library on that
 skill.
 
 Before review, the runner compares changed repository paths with the same
-mode and triggers. Fitting missing skills add one turn in the original CLI
-session with an instruction to check the diff. Optional omissions alone
-write a revised receipt and allow delivery without a session extension. The runner
-uses the captured provider session from the durable worker log when the result
-stdout tail no longer contains it. If the session is unavailable, the
+mode and triggers of skills declared by the role. Fitting missing skills add
+one turn in the original CLI session with an instruction to check the diff.
+Optional omissions alone write a revised receipt and allow delivery without a
+session extension. The runner uses the captured provider session from the
+durable worker log when the result stdout tail no longer contains it. If the
+session is unavailable, the
 `skill-extension-session-missing` detail names the raw facts, slot input
 session and captured session as the checked sources. A completed
 extension writes `results/skill-selection-<attempt-hash>-r2.json` with
@@ -216,6 +218,14 @@ counts and weights the fix-round mean by terminal cards. Any null project
 figure makes that total figure null, including a mean with no terminal cards.
 The window selects deliveries; outcomes use the current card and its available
 review history. Figures describe observed co-occurrence.
+
+The Skill library detail (AGT-5263) shows one table per version with a row per
+project and a total row. Each row adds the `delivered` count of the deliveries
+route for the same version, project and outcomes window; a version recorded as
+null cannot be filtered by version, so its deliveries read "Unknown", as does a
+failed count. The page recomputes each total from the visible rows by the rule
+above, so its project filter narrows the totals, and every null figure reads
+"Unknown".
 
 ## Live CLI probe
 

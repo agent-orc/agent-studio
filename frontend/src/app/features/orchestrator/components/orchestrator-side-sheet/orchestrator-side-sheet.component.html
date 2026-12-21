@@ -209,6 +209,8 @@
                While a turn runs, a message joins the server-side queue (CH-6) or steers the session (TM-12). -->
           <cac-chat
             class="sheet__composer" [appGraphMentions]="effectiveProject()" #referenceMentions="graphMentions"
+            [appChatAttachments]="effectiveProject()" #chatAttachments="chatAttachments"
+            [attachmentCli]="composerModel.effectiveSelection().cliType" [attachmentExecution]="executionContext()?.executionKind"
             variant="embedded"
             emptyState=""
             [pending]="sending()"
@@ -218,12 +220,13 @@
             [allowInputWhilePending]="true"
             [queuedFollowUps]="queuedFollowUps()"
             [followUpCapabilities]="followUpCapabilities()"
-            [allowAttachments]="false"
+            [allowAttachments]="chatAttachments.capability().allowed" [maxAttachmentBytes]="chatAttachments.maxImageBytes"
             [contextAttachments]="cacContextAttachments()"
             [placeholder]="composerPlaceholder()"
             [modelControl]="composerModel.control()"
             (contextAttachmentAddRequested)="requestContextAttachment()"
             (contextAttachmentRemoved)="onContextAttachmentRemoved($event)"
+            (textAttached)="addContextAttachment($event)"
             (submitMessage)="referenceMentions.reset(); onSubmit($event)"
             (stopRequested)="turnStream.stop(contextKey())"
             (followUpQueued)="referenceMentions.reset(); onFollowUp($event)"

@@ -211,6 +211,7 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
         var options = Options;
         if (!options.Enabled) return new GateEnvironmentRetrySweep(0, 0, 0, 0);
 
+        await ResumeHostWaitsAsync(ct).ConfigureAwait(false);
         var recoveredHosts = await ReconcileHostRepairsAsync(ct).ConfigureAwait(false);
         await ReturnTransportEscalationsAsync(ct).ConfigureAwait(false);
         // AGT-3792: a replay cannot reach an unreachable gate host; it would
@@ -603,6 +604,39 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
     }
 
     /// <summary>
+    /// Replays current transport waits in park order after the monitor confirms
+    /// reachability. Re-reading the receipt under the existing replay guard
+    /// keeps a settled or superseded delivery from being replayed again.
+    /// </summary>
+    private async Task<int> ResumeHostWaitsAsync(CancellationToken ct)
+    {
+        if (_hostHealth is null || _hostHealth.Current is not null) return 0;
+        var waiting = _scanner.ScanAllAutomationJobs()
+            .Where(job => job.State == TaskStates.AutoReview && job.PendingIntent is null)
+            .Select(job => (Job: job, Wait: GateFailureRouter.ReadHostWait(job, _integrationStatus.ReadLatestMergeStep(job))))
+            .Where(item => item.Wait is not null)
+            .OrderBy(item => item.Wait!.RoutedAt)
+            .ThenBy(item => item.Job.TaskKey, StringComparer.Ordinal)
+            .ToArray();
+        var resumed = 0;
+        foreach (var (job, wait) in waiting)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                if (!await _hostHealth.ConfirmReachableSinceAsync(wait!.Route!.GateHostOutageSinceUtc!.Value, ct)
+                        .ConfigureAwait(false)) break;
+                if (await ReplayTransportAsync(job, ct, wait).ConfigureAwait(false)) resumed++;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "gate-host-wait replay failed project={Project} job={JobId}", job.ProjectName, job.Id);
+            }
+        }
+        return resumed;
+    }
+
+    /// <summary>
     /// AGT-3792: a card the merge gate escalated as <c>gate-environment-exhausted</c>
     /// because of the gate transport asked for "repair the gate transport,
     /// then retry the gate". Once the gate host answered after the escalation,
@@ -628,7 +662,7 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
             if (!_hostHealth.ReturnsTransportEscalation(escalatedAt)) continue;
             try
             {
-                if (await ReturnTransportEscalationAsync(job, ct).ConfigureAwait(false)) returned++;
+                if (await ReplayTransportAsync(job, ct).ConfigureAwait(false)) returned++;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -652,13 +686,26 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
     private static readonly string TransportParkClass =
         $"Merge gate class {GateFailureClasses.Environment}/{GateEnvironmentKinds.Transport} ";
 
-    private async Task<bool> ReturnTransportEscalationAsync(TaskInfo job, CancellationToken ct)
+    private async Task<bool> ReplayTransportAsync(TaskInfo job, CancellationToken ct,
+        GateFailureTriageReceipt? wait = null)
     {
         if (!_inFlight.TryAdd(job.TaskKey, 0)) return false;
         GateEnvironmentRetryResult replay;
         try
         {
+            if (wait is not null)
+            {
+                var current = _scanner.FindJob(job.Id, job.WatchPath);
+                if (_hostHealth?.Current is not null || current is null || current.State != TaskStates.AutoReview
+                    || current.PendingIntent is not null || current.EnteredLaneAt != job.EnteredLaneAt
+                    || GateFailureRouter.ReadHostWait(current, _integrationStatus.ReadLatestMergeStep(current)) is not { } liveWait
+                    || liveWait.LogName != wait.LogName || liveWait.DeliverySha != wait.DeliverySha
+                    || liveWait.MergeCompletedAt != wait.MergeCompletedAt || liveWait.Route != wait.Route)
+                    return false;
+                job = current;
+            }
             var status = _integrationStatus.BuildLookup([job]).GetValueOrDefault(job.TaskKey);
+            if (wait is not null && !GateEnvironmentRetryFactsReader.IsTransportFailure(status)) return false;
             // Judged as the Auto Review card it returns as: the integrating phase
             // an escalated card keeps is no running acceptance. A merge that is
             // really running still holds the replay back through its gate journal.
@@ -668,7 +715,8 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
                 LogRefusal(job, evaluation, refusal);
                 return false;
             }
-            replay = await ReplayAsync(job, evaluation, GateEnvironmentRetrySources.TransportRecovered, ct)
+            var replayId = wait is null ? null : $"host-wait:{wait.RoutedAt.Ticks}:{wait.MergeCompletedAt?.Ticks}";
+            replay = await ReplayAsync(job, evaluation, GateEnvironmentRetrySources.TransportRecovered, ct, replayId)
                 .ConfigureAwait(false);
         }
         finally
@@ -676,8 +724,8 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
             _inFlight.TryRemove(job.TaskKey, out _);
         }
         return replay.Status == GateEnvironmentRetryStatus.Replayed
-            && await ReturnToLaneAsync(job, replay, GateEnvironmentRetrySources.TransportRecovered, ct)
-            .ConfigureAwait(false);
+            && (wait is not null || await ReturnToLaneAsync(job, replay, GateEnvironmentRetrySources.TransportRecovered, ct)
+            .ConfigureAwait(false));
     }
 
     /// <summary>

@@ -268,7 +268,13 @@ implemented in `ValidateRunWriteLocked`. HTTP mapping lives in
 Note the legacy lease facade returns HTTP 200 with `Granted = false` and an
 outcome string (`StaleToken`, `Expired`, `NotHeld`) rather than 409
 (`backend/Features/RunnerProtocol/RunLeaseService.cs`). Callers must inspect the body,
-not only the status code.
+not only the status code. `StaleToken` covers `StaleFence`, `AuthorityEpochMismatch`
+and `Superseded`, including an operator revoke. The runner therefore counts a lease
+release answered with `StaleToken` as settled and purges the dead slot. A coding
+finalization whose custody renewal answers `StaleToken` ends with
+`coding-finalization-displaced ... outcome=StaleToken` and releases its slot instead
+of retrying (AGT-5306). A release that fails with a transport error, a 5xx answer
+or a timeout still retains the slot fail-closed.
 
 Serialization has three layers:
 

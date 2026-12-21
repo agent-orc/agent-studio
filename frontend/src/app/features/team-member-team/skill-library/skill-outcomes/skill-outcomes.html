@@ -1,0 +1,57 @@
+<section class="outcomes" aria-labelledby="skill-outcomes-heading" data-testid="skill-outcomes" aria-live="polite">
+  <header class="outcomes-header">
+    <div class="outcomes-title">
+      <h2 id="skill-outcomes-heading">Outcomes of {{ skillId() }}</h2>
+      <p class="muted" data-testid="skill-outcomes-note">Observed on cards that received this skill; the figures do not measure its effect.</p>
+    </div>
+    @if (projectOptions().length) {
+      <app-filter-select label="Project" allLabel="All projects" testid="skill-outcomes-project-filter"
+                         [options]="projectOptions()" [value]="activeProject()" (valueChange)="project.set($event)" />
+    }
+  </header>
+
+  @if (loading()) {
+    <app-loading-surface kind="list" label="Loading outcome figures…" />
+  } @else if (error()) {
+    <p class="request-error" role="alert">{{ error() }}
+      <button type="button" class="btn btn--ghost" (click)="reload()">Reload</button>
+    </p>
+  } @else if (data()) {
+    @if (tables().length) {
+      <p class="muted outcomes-window">{{ windowLabel() }} · Totals sum the visible projects; the mean is weighted by terminal cards.</p>
+      @for (table of tables(); track table.key) {
+        <div class="outcome-version" [attr.data-testid]="'skill-outcomes-version-' + table.label">
+          <h3>{{ table.label }}</h3>
+          <app-data-grid [label]="'Outcomes of ' + table.label" [columns]="columns" [rows]="table.rows" [rowId]="rowId" [rowTestId]="rowTestId">
+            <ng-template appGridCell="label" [appGridCellOf]="table.rows" let-row>
+              <span class="grid-line" [class.total]="row.total">{{ row.label }}</span>
+            </ng-template>
+            <ng-template appGridCell="delivered" [appGridCellOf]="table.rows" let-row>
+              <span data-figure="delivered" [class.total]="row.total" [class.unknown]="row.delivered === null">{{ figure(row.delivered) }}</span>
+            </ng-template>
+            <ng-template appGridCell="cardsReached" [appGridCellOf]="table.rows" let-row>
+              <span data-figure="cardsReached" [class.total]="row.total">{{ figure(row.cardsReached) }}</span>
+            </ng-template>
+            <ng-template appGridCell="cardsOpen" [appGridCellOf]="table.rows" let-row>
+              <span data-figure="cardsOpen" [class.total]="row.total" [class.unknown]="row.cardsOpen === null">{{ figure(row.cardsOpen) }}</span>
+            </ng-template>
+            <ng-template appGridCell="terminalCards" [appGridCellOf]="table.rows" let-row>
+              <span data-figure="terminalCards" [class.total]="row.total" [class.unknown]="row.terminalCards === null">{{ figure(row.terminalCards) }}</span>
+            </ng-template>
+            <ng-template appGridCell="acceptedTerminalCards" [appGridCellOf]="table.rows" let-row>
+              <span data-figure="acceptedTerminalCards" [class.total]="row.total" [class.unknown]="row.acceptedTerminalCards === null">{{ figure(row.acceptedTerminalCards) }}</span>
+            </ng-template>
+            <ng-template appGridCell="meanFixRounds" [appGridCellOf]="table.rows" let-row>
+              <span data-figure="meanFixRounds" [class.total]="row.total" [class.unknown]="row.meanFixRounds === null">{{ figure(row.meanFixRounds, true) }}</span>
+            </ng-template>
+            <ng-template appGridCell="cardsWithFindings" [appGridCellOf]="table.rows" let-row>
+              <span data-figure="cardsWithFindings" [class.total]="row.total" [class.unknown]="row.cardsWithFindings === null">{{ figure(row.cardsWithFindings) }}</span>
+            </ng-template>
+          </app-data-grid>
+        </div>
+      }
+    } @else {
+      <p class="muted" data-testid="skill-outcomes-empty">No delivery of this skill is recorded yet. Figures appear here once a run receives it.</p>
+    }
+  }
+</section>

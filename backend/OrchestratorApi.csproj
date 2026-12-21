@@ -176,6 +176,10 @@
                       LogicalName="RoleSkills.studio-dotnet.%(RecursiveDir)%(Filename)%(Extension)" />
     <EmbeddedResource Include="../.agents/skills/studio-design/**/*"
                       LogicalName="RoleSkills.studio-design.%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../.agents/skills/operator/**/*"
+                      LogicalName="RoleSkills.operator.%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../.agents/skills/task-api/**/*"
+                      LogicalName="RoleSkills.task-api.%(RecursiveDir)%(Filename)%(Extension)" />
     <EmbeddedResource Include="../docs/quality/design/studio-design-rules.md" LogicalName="RoleSkills.DesignRules" />
     <EmbeddedResource Include="Policies/prompt-rules/*.md"
                       LogicalName="backend/Policies/prompt-rules/%(Filename)%(Extension)" />

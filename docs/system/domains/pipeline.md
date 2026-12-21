@@ -226,6 +226,23 @@ and does not start a clean repeat. For other parsed failures, a green baseline
 and a clean repeat of the failed tests establish the card finding even when
 fingerprint history is unavailable.
 
+A completed merge-gate command that fails again on the same candidate in a
+fresh checkout is a deterministic product failure. The gate runs or reuses
+the integration baseline for that command, using the pre-merge tip supplied
+with the delivery diff when an explicit integration ref is absent. A red
+comparison assigns `integration-branch`, a green comparison assigns `product`
+to the delivery, and an unavailable comparison assigns `undecidable` with the
+missing baseline evidence. These verdicts enter the product failure path and
+spend no gate host repair attempt, even if the command reports no named tests
+or compiler errors. A baseline cache hit must prove the same command ran
+successfully. Crash evidence takes precedence over a reproduced failure,
+including compiler exit 139, `System.ExecutionEngineException`, the CAC-18
+toolchain startup signatures, memory kills and stage stalls. Those retain the
+applicable environment kind and existing retry policy. When a command reports
+failed tests, crash text in test names or assertion messages alone does not
+establish a toolchain fault. Recorded process termination and a crash found by
+the clean diagnostic repeat retain precedence.
+
 ### Shared affected-suite selection (AGT-4031)
 
 AGT-4031 shipped the parser, schema and gate behavior as the first rollout
@@ -1697,6 +1714,10 @@ concurrent requests for the same key cannot both execute. `GateVerdictSource`
 marks `Executed` and `CacheHit` separately in the result and pipeline step;
 `gate_verdict_cache_hit` carries the original run ID, time, SHA, digest and
 evidence path in the task timeline. A cached step records zero execution time.
+For a cached red command, diagnosis compares its original process evidence
+against the current integration baseline and a fresh candidate repeat. The
+receipt carries the current attribution, including when a previously available
+baseline is unavailable.
 
 Operators can read `GET /api/projects/{projectName}/gate-result-cache` for the
 same-SHA re-test rate: repeated SHA executions divided by executions in the
@@ -3586,7 +3607,10 @@ comparison before Quality Studio's verdict contract can decide a review.
   the completed-test report check instead of falling back to raw `ng test`.
   The wrapper reads the smallest finite cgroup v2 `memory.max` from the
   process cgroup and its parents. Below 12 GiB it starts Angular with
-  `--optimize-for-size` and defaults the child environment to
+  `--optimize-for-size` and `--max-old-space-size` at 40% of the limit,
+  capped at 4096 MiB, unless `NODE_OPTIONS` already sets the heap size; the
+  V8 default of a quarter of the limit is too small for the type-check worker
+  of the whole application. It defaults the child environment to
   `GOMEMLIMIT=1GiB` and `GOGC=25`, preserving caller-provided values.
   At 12 GiB or above, or when no limit is detected, it uses the standard
   Angular invocation and inherited environment. The startup line records the

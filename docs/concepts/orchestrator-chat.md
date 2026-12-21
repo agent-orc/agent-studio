@@ -537,6 +537,55 @@ and follows `runningTurnId`, `startedTurnId` and the Send now `turnId`
 through the turn stream. Once such a turn reports its first event, the
 sheet reads the transcript again to show the question the backend stored.
 
+### Image and text-file attachments (CH-11)
+
+The side sheet composer takes images and text files. Pick (the composer's
+attach button), paste and drop all go through one rule,
+`OrchestratorChatAttachmentPolicy` in the backend and
+`chat-attachment-policy.ts` in the composer, which use the same limits and
+messages:
+
+- PNG, JPEG and WebP images up to 5 MB. GIF and every other image type are
+  refused.
+- UTF-8 text files up to 200 KB with the extensions `.txt`, `.md`, `.json`,
+  `.yaml`, `.yml`, `.csv`, `.log`, `.xml`, `.diff`, `.patch`, `.ts`, `.js`,
+  `.cs`, `.py`, `.sh` and `.sql`.
+- A refused file shows one line in the composer that names the file, the
+  reason and the allowed types or the limit, for example
+  `huge.png is larger than the 5 MB limit for images.`
+
+`POST /api/runner/{project}/orchestrator-chat/attachments` (multipart field
+`file`) stores an accepted file under
+`<watchPath>/.orchestrator/chat-attachments/` and answers
+`{ fileName, relativePath, url }`; a refused file answers `400 { error }`
+with the same message. Images keep the `<id>.<ext>` name; a text file is
+stored as `<id>-<readable stem>.<ext>` so the context receipt names it.
+`GET .../orchestrator-chat/attachments/{fileName}` serves text files as
+`text/plain; charset=utf-8`. GIF files stored before CH-11 are still served.
+
+Images are staged as composer drafts and uploaded on Send, after the send
+snapshot. Their `{ alt, relativePath }` entries go into the send body's
+`attachments` (also for a queued follow-up). If an upload fails, the local
+turn shows the error and nothing is sent. An images-only message is sent
+with the text `See the attached image.` A local Codex turn reads each stored
+image and passes it to `codex exec` as `--image` (one-shot route) or as a
+`localImage` input (app-server session). The user turn stores the
+attachment list, so the transcript shows the image after a reload. Images
+are offered only when the chat would run them: on a remote runner, or with
+a non-Codex model selected, a picked image is refused with that reason. The
+remote turn protocol carries no images yet.
+
+A text file is uploaded as soon as it is attached. It becomes an explicit
+context chip with its token estimate (four characters per token, the
+context budget's rule) and travels in the context envelope as
+`{ kind: "chat-attachment", reference: "chat-attachments/<fileName>" }`. The
+backend reads the file only from `.orchestrator/chat-attachments/`. Any other
+reference shape is refused with `context-path-traversal` before the user
+turn is stored. A file that is missing, not text, larger than 200 KB or not
+UTF-8 is receipted as unresolved or blocked. The explicit context budget
+applies, so a large file can be excerpted. The receipt names the source
+`chat-attachment:<project>/<fileName>`.
+
 ## Execution Location and Checkout Context
 
 ### Chat execution readiness

@@ -57,9 +57,16 @@ internal interface IChatTurnControl
 internal sealed class OneShotChatTurnRuntime(OrchestratorRunner runner) : IChatTurnRuntime
 {
     public Task<OrchestratorDecisionResult> RunAsync(ChatRuntimeTurn turn, CancellationToken ct)
-        => string.Equals(turn.CliType, CliTypes.Codex, StringComparison.OrdinalIgnoreCase)
+    {
+        if (!string.Equals(turn.CliType, CliTypes.Codex, StringComparison.OrdinalIgnoreCase))
+            return runner.DecideWithCliAsync(turn.CliType, turn.Prompt, turn.Model, turn.ThinkingLevel,
+                turn.WorkingDirectory, ct);
+        // CH-11: composer images reach Codex as `--image` files.
+        var images = OrchestratorChatService.LoadAttachmentImages(turn.WatchPath, turn.Attachments);
+        return images is null
             ? runner.DecideCodexAsync(turn.Prompt, turn.Model, turn.ThinkingLevel, turn.WorkingDirectory,
                 ct, turn.Project, turn.WatchPath)
-            : runner.DecideWithCliAsync(turn.CliType, turn.Prompt, turn.Model, turn.ThinkingLevel,
-                turn.WorkingDirectory, ct);
+            : runner.DecideCodexWithImagesAsync(turn.Prompt, turn.Model, turn.ThinkingLevel, turn.WorkingDirectory,
+                images, ct, turn.Project, turn.WatchPath);
+    }
 }

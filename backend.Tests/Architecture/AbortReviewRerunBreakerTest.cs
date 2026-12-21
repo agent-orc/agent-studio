@@ -1,7 +1,7 @@
 
 using Xunit;
 
-namespace AgentStudio.Tests;
+namespace AgentStudio.Tests.Architecture;
 
 /// <summary>
 /// Architecture-level lock for the loop-inventory entry

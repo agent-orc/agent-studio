@@ -34,7 +34,6 @@ public static partial class GoalContracts
 
     public static readonly IReadOnlyList<string> OutcomeStates = ["proposed", "active", "paused", "achieved", "closed", "dropped"];
     public static readonly IReadOnlyList<string> GuardrailStates = ["defined", "healthy", "at-risk", "breached"];
-    public static readonly IReadOnlyList<string> OutcomeHealth = ["on-track", "at-risk", "off-track"];
 
     /// <summary>Allowed state moves. Outcomes end in Closed or Dropped; a breached Guardrail returns to Healthy.</summary>
     private static readonly Dictionary<string, string[]> OutcomeMoves = new(StringComparer.Ordinal)
@@ -378,7 +377,14 @@ public sealed record GoalView
     public string? TeamLeadInstance { get; init; }
     public string? Measure { get; init; }
     public string? TargetDate { get; init; }
+    /// <summary>The stored hand-set health of older Outcomes; readable, no longer writable (owner decision E3).</summary>
     public string? Health { get; init; }
+    /// <summary>
+    /// The computed state of an active or paused Outcome in the goal list (AGT-5282): <c>running</c>,
+    /// <c>waiting-for-owner</c>, <c>at-risk</c>, <c>stalled</c> or <c>paused</c>; absent otherwise.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ComputedState { get; init; }
     public string? PausedUntil { get; init; }
     public string? HeldAs { get; init; }
     public GoalCheck? Check { get; init; }
@@ -400,6 +406,9 @@ public sealed record GoalView
 }
 
 public sealed record GoalFileError(string Path, string Error);
+
+/// <summary>AGT-5281: a paused Outcome as the goal file stores it; dates are the stored text.</summary>
+internal sealed record PausedOutcome(string Key, string? PausedAt, string? PausedUntil);
 
 public sealed record GoalList(string ProjectName, string Folder, int Count, List<GoalView> Items, List<GoalFileError> Invalid);
 
@@ -502,3 +511,10 @@ public sealed record DecideGoalDraftRequest
     public string? Consequence { get; init; }
     public int? Rank { get; init; }
 }
+
+public sealed record AddGoalMilestoneRequest(string? Title, string? Due, string?[]? Criteria, string? ExpectedRevision);
+public sealed record EditGoalMilestoneRequest(string? Title, string? Due, Dictionary<string, string?>? Criteria, string? ExpectedRevision);
+public sealed record CheckGoalMilestoneCriterionRequest(bool? Done, string? EvidenceRef, string? ExpectedRevision);
+public sealed record MoveGoalMilestoneRequest(string? ToDue, string? Reason, string? ExpectedRevision);
+public sealed record ReachGoalMilestoneRequest(string? ExpectedRevision);
+public sealed record MissGoalMilestoneRequest(string? Reason, string? ExpectedRevision);

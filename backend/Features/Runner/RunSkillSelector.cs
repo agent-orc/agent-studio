@@ -16,6 +16,8 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch)
         ("studio/angular", "studio-angular"),
         ("studio/dotnet", "studio-dotnet"),
         ("studio/design", "studio-design"),
+        ("studio/operator", "operator"),
+        ("studio/task-api", "task-api"),
     ];
 
     private static string PinPath(string folder, string mode) =>

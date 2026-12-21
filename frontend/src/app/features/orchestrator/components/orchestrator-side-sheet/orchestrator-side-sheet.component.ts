@@ -1,4 +1,6 @@
 import { GraphMentionsDirective } from '../../../focus-graph/references/graph-mention-picker/graph-mention-picker';
+import { OrchestratorChatAttachmentsDirective } from './orchestrator-side-sheet.attachments';
+import { chatMessageText } from '../../chat-attachment-policy';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -18,10 +20,7 @@ import { TASK_REFERENCE_CHAT_PROVIDER } from '../../../../services/task-referenc
 import { setVisibleInterval, clearVisibleInterval, VisibleIntervalHandle } from '../../../../utils/visible-interval';
 import type { WatchPathEntry } from '../../../../models/task.model';
 import type {
-  ChatExecutionContext,
-  ChatExecutionReadiness,
-  ComposerLocationContext,
-  OrchestratorChatTurn,
+  ChatExecutionContext, ChatExecutionReadiness, ComposerLocationContext, OrchestratorChatTurn,
   OrchestratorContextSourceOption,
 } from '../../../../features/orchestrator';
 import { AssignmentPanelComponent } from '../../../team-member-team';
@@ -31,11 +30,7 @@ import type { ChatSessionRow } from '../../state/chat-session-list';
 import { ChatComponent } from 'coding-agent-chat/composer';
 import { ConversationViewComponent } from 'coding-agent-chat/conversation';
 import {
-  ChatContextAttachment,
-  ChatEvent,
-  ChatModelSelection,
-  ChatQueuedFollowUp,
-  ChatSubmitEvent,
+  ChatContextAttachment, ChatDraftAttachment, ChatEvent, ChatModelSelection, ChatQueuedFollowUp, ChatSubmitEvent,
 } from 'coding-agent-chat/core';
 import { SidesheetComponent } from '@studio/ui/components/sidesheet/sidesheet.component';
 import { OrchestratorContextHeaderComponent } from '../orchestrator-context-header/orchestrator-context-header.component';
@@ -54,10 +49,8 @@ import { OrchestratorComposerModelService } from '../../state/orchestrator-compo
 import { OrchestratorChatTurnStreamStore, type LiveChatTurn } from '../../state/orchestrator-chat-turn-stream.store';
 import { OrchestratorChatFollowUpStore } from '../../state/orchestrator-chat-follow-ups.store';
 import {
-  buildOrchestratorConversationEvents,
-  contextFreshnessTone,
-  sameOrchestratorChatTurns,
-  settleLocalTurns,
+  buildOrchestratorConversationEvents, contextFreshnessTone, sameOrchestratorChatTurns, settleLocalTurns,
+  type OptimisticOrchestratorChatTurn,
 } from './orchestrator-side-sheet.util';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import {
@@ -87,7 +80,7 @@ import { ConversationScrollFocusDirective } from '../../../../directives/convers
 @Component({
   selector: 'app-orchestrator-side-sheet',
   standalone: true,
-  imports: [GraphMentionsDirective,
+  imports: [GraphMentionsDirective, OrchestratorChatAttachmentsDirective,
     ChatComponent, AssignmentPanelComponent,
     ConversationViewComponent,
     ConversationScrollFocusDirective,
@@ -393,6 +386,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
   readonly contextAttachments = signal<OrchestratorContextSourceOption[]>([]);
   private readonly assignments = viewChild(AssignmentPanelComponent);
   private readonly contextPicker = viewChild<OrchestratorContextPickerComponent>('contextPicker');
+  private readonly attachmentIntake = viewChild(OrchestratorChatAttachmentsDirective);
 
   private readonly chatLocation = computed<ComposerLocationContext | null>(() => {
     const thread = this.thread();
@@ -975,7 +969,8 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
       this.errorMsg.set('This chat context is unavailable. Return to a project or task, then try again.');
       return;
     }
-    const text = event.text.trim();
+    const images = event.attachments ?? [];
+    const text = chatMessageText(event.text, images.length);
     if (!text) return;
 
     if (/^\/(bug|grant|revoke)(?:\s|$)/.test(text)) {
@@ -993,30 +988,27 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
     // until the first step arrives: 20 turns measured on 6-7 December 2026 (studio-chat-claude-code-parity,
     // Measurements) answered after a median 9.1 s (3.3 to 35.7 s, up to 26.2 s of it queue; run median 6.3 s).
     const localId = `local:${Date.now()}`;
-    const localTurn: OrchestratorChatTurn & { pending?: boolean } = {
-      id: localId,
-      ts: new Date().toISOString(),
-      role: 'user',
-      text,
-      pending: true,
-    };
-    const send = this.composeSend(contextKey, text, answer);
+    const localTurn: OptimisticOrchestratorChatTurn = { id: localId, ts: new Date().toISOString(), role: 'user', text,
+      pending: true, localAttachments: images.map(({ alt, previewUrl }) => ({ alt, previewUrl })) };
+    const send = this.composeSend(contextKey, text, answer, images);
     this.timeline.updateTurns(contextKey, current => [...current, localTurn]);
     this.chatActivity.start(contextKey);
-    const { body, accepted: sendAccepted } = await send;
-
-    this.jobService.sendOrchestratorChatByContext(contextKey, body).subscribe({
+    const fail = (err: unknown, fallback: string) => {
+      this.chatActivity.finish(contextKey);
+      this.refreshContextSessions();
+      const message = orchestratorContextErrorMessage(err, fallback);
+      this.timeline.updateTurns(contextKey, turns =>
+        turns.map(turn => turn.id === localId ? { ...turn, pending: false, errorMessage: message } : turn));
+    };
+    // CH-11: a failed image upload fails the turn before anything is sent.
+    const sent = await send.catch((err: unknown) => fail(err, 'Failed to attach the images'));
+    if (!sent) return;
+    this.jobService.sendOrchestratorChatByContext(contextKey, sent.body).subscribe({
       next: (accepted) => {
-        sendAccepted();
+        sent.accepted();
         this.turnStream.begin(contextKey, accepted.turnId);
       },
-      error: (err) => {
-        this.chatActivity.finish(contextKey);
-        this.refreshContextSessions();
-        const message = orchestratorContextErrorMessage(err, 'Failed to send');
-        this.timeline.updateTurns(contextKey, turns =>
-          turns.map(turn => turn.id === localId ? { ...turn, pending: false, errorMessage: message } : turn));
-      }
+      error: (err) => fail(err, 'Failed to send'),
     });
   }
 
@@ -1024,16 +1016,18 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
    *  CLI session, with the same body a send carries. Commands and directives still run at once. */
   async onFollowUp(item: ChatQueuedFollowUp, steer = false, answer?: QuestionReply['answer']): Promise<void> {
     const contextKey = this.contextKey();
-    const text = item.text.trim();
+    const text = chatMessageText(item.text, item.attachments?.length ?? 0);
     if (!contextKey || !text) return;
     if (this.assignments()?.command(text)) return;
     if (/^\/(bug|grant|revoke)(?:\s|$)/.test(text)) {
       await this.onSubmit({ text, attachments: [] });
       return;
     }
-    const { body, accepted } = await this.composeSend(contextKey, text, answer);
-    this.followUps[steer ? 'steer' : 'queue'](contextKey, item, body);
-    accepted();
+    const sent = await this.composeSend(contextKey, text, answer, item.attachments).catch((err: unknown) =>
+      void this.errorMsg.set(orchestratorContextErrorMessage(err, 'Failed to attach the images')));
+    if (!sent) return;
+    this.followUps[steer ? 'steer' : 'queue'](contextKey, item, sent.body);
+    sent.accepted();
   }
 
   /**
@@ -1042,8 +1036,10 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
    * turn; project scope may leave it out once. `accepted` clears those
    * one-message choices once the body has gone out.
    */
-  private async composeSend(contextKey: string, text: string, answer?: QuestionReply['answer']) {
+  private async composeSend(contextKey: string, text: string, answer?: QuestionReply['answer'],
+    images: readonly ChatDraftAttachment[] = []) {
     const included = this.automaticContextIncluded();
+    const project = this.effectiveProject();
     const selection = this.composerModel.effectiveSelection();
     const snapshot = {
       contextKey, text, answer, capturedAt: new Date(),
@@ -1058,6 +1054,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
     };
     const resetsInclusion = this.contextKind() === 'project' && !included;
     const body = (await import('./orchestrator-side-sheet.lazy')).buildChatSendBody(snapshot);
+    if (images.length > 0 && project) body.attachments = await this.attachmentIntake()?.uploadImages(project, images);
     const accepted = () => {
       if (this.contextKey() === contextKey) {
         if (resetsInclusion) this.contextDismissed.set(false);

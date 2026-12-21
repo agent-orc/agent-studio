@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "id": "studio/task-api",
+  "version": "1.0.0",
+  "kind": "task-procedure",
+  "ownerRoleId": "queue-keeper",
+  "roles": [
+    "queue-keeper"
+  ],
+  "triggers": {
+    "anyOf": [
+      {
+        "paths": [
+          "backend/Features/Tasks/**",
+          "task-server/TaskServerEndpoints.cs",
+          "task-server/StudioTask*Endpoints.cs",
+          "docs/system/domains/tasks.md",
+          "docs/concepts/api-project-identity-and-watchpath.md",
+          "docs/system/contracts/card-writing-guide.md",
+          "docs/system/contracts/brief-check.md"
+        ]
+      }
+    ],
+    "modes": [
+      "coding",
+      "concept"
+    ]
+  },
+  "deliveryFiles": [
+    "references/endpoints.md",
+    "references/known-pitfalls.md",
+    "references/states.md"
+  ]
+}

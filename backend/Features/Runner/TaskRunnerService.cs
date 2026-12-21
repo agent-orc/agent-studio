@@ -34,6 +34,7 @@ public class TaskRunnerService : BackgroundService
     private readonly SummaryGenerationService _summaryService;
     private readonly RemoteResultFinalizationService? _resultFinalization;
     private readonly AgentStudio.DecisionRecords.StudioDecisionStore? _versions;
+    private readonly AgentStudio.Goals.GoalPauseReader? _goalPauses;
     private readonly RuntimePromptService _prompts;
     private readonly TaskTransitionService _transitions;
     private readonly ProjectSettingsService _projectSettings;
@@ -197,9 +198,11 @@ public class TaskRunnerService : BackgroundService
         OverlapDispatchGuard? overlapGuard = null,
         RemoteResultFinalizationService? resultFinalization = null,
         IntegrationConflictOwnership? conflictOwnership = null,
-        AgentStudio.DecisionRecords.StudioDecisionStore? versions = null)
+        AgentStudio.DecisionRecords.StudioDecisionStore? versions = null,
+        AgentStudio.Goals.GoalPauseReader? goalPauses = null)
     {
         _versions = versions;
+        _goalPauses = goalPauses;
         _config = config;
         _logger = logger;
         _scanner = scanner;
@@ -476,6 +479,7 @@ public class TaskRunnerService : BackgroundService
                 overlapGuard: _overlapGuard,
                 resultFinalization: _resultFinalization,
                 versions: _versions,
+                goalPauses: _goalPauses,
                 failureInterventions: _failureInterventions,
                 projectUrls: registryProject?.Urls,
                 projectUrlPortInspector: _projectUrlPortInspector,
@@ -1564,6 +1568,13 @@ public class TaskRunnerService : BackgroundService
     public bool AllowsLocalCoding => !DenyAllLocalRuns
         && _localCodingAdmission?.AllowsLocalCoding == true;
 
+    /// <summary>
+    /// AGT-5281: the decision library's goal-pause answer for a card, or null
+    /// when this host reads no goals. Shared by the board hold, the hold sweep
+    /// and the starvation watchdog, so they name the hold the pickup applies.
+    /// </summary>
+    public AgentStudio.OrchestrationDecisions.GoalPickupDecision? GoalPickup(TaskInfo job) => _goalPauses?.Decide(job);
+
     public string ResolvePlacement(string projectName)
         => ProjectExecutionPolicy.ResolveExecutionLocation(_projectSettings.Get(projectName));
 
@@ -2076,6 +2087,7 @@ public class TaskRunnerService : BackgroundService
             overlapGuard: _overlapGuard,
             resultFinalization: _resultFinalization,
             versions: _versions,
+            goalPauses: _goalPauses,
             loadThrottle: _loadThrottle,
             modelMigrationCatalog: _modelMigrationCatalog,
             promptEnrichment: _promptEnrichment,
