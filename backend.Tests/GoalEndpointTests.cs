@@ -1,4 +1,6 @@
 using System.Net;
+using System.Net.Http.Headers;
+using AgentStudio.Goals;
 using System.Net.Http.Json;
 using System.Text.Json;
 using AgentStudio.Security;
@@ -183,6 +185,42 @@ public sealed class GoalEndpointTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task Milestone_routes_admit_project_operator_tokens_and_refuse_other_tokens()
+    {
+        using var factory = Factory(networked: true);
+        var security = factory.Services.GetRequiredService<AccessSecurityStore>();
+        var owner = security.Bootstrap(new BootstrapRequest("goal.owner", "fixture password for goals!", null));
+        var goals = factory.Services.GetRequiredService<GoalService>();
+        var created = goals.Create("Project", new CreateGoalRequest
+        {
+            Type = "outcome", Title = "Restore", Owner = "product-manager",
+        }, owner.User);
+        Assert.True(created.Success, created.Error);
+        var goal = created.Goal!;
+        var route = $"/api/projects/Project/goals/{goal.Key}/milestones";
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://studio.test"), HandleCookies = false,
+        });
+        var body = new { title = "Review", due = "2027-01-01", criteria = Array.Empty<string>(), expectedRevision = goal.Revision };
+
+        async Task WriteAs(string role, string project, HttpStatusCode expected)
+        {
+            var token = security.CreateApiToken(new CreateApiTokenRequest("milestone " + project, role, [project]), owner.User.Id);
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token.Secret);
+            using var response = await client.PostAsJsonAsync(route, body);
+            Assert.True(response.StatusCode == expected, await response.Content.ReadAsStringAsync());
+        }
+
+        await WriteAs(StudioRoles.Viewer, "Project", HttpStatusCode.Forbidden);
+        await WriteAs(StudioRoles.Operator, "other", HttpStatusCode.Forbidden);
+        await WriteAs(StudioRoles.Operator, "Project", HttpStatusCode.OK);
+        var updated = goals.Get("Project", goal.Key)!;
+        Assert.Single(updated.Milestones);
+        Assert.Equal(goal.History.Length + 1, updated.History.Length);
+    }
+
     private static async Task<HttpClient> OwnerClient(WebApplicationFactory<Program> factory)
     {
         var password = string.Join(' ', "goal", "owner", "battery", "staple!");
@@ -194,7 +232,7 @@ public sealed class GoalEndpointTests : IDisposable
         return client;
     }
 
-    private WebApplicationFactory<Program> Factory()
+    private WebApplicationFactory<Program> Factory(bool networked = false)
     {
         var factory = new TestHostFactory().WithWebHostBuilder(builder =>
         {
@@ -202,7 +240,7 @@ public sealed class GoalEndpointTests : IDisposable
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["TaskRepository"] = _root,
-                ["Security:Profile"] = SecurityProfiles.Local,
+                ["Security:Profile"] = networked ? SecurityProfiles.Networked : SecurityProfiles.Local,
                 ["AllowedHosts"] = "*",
                 ["WatchPaths:0:Name"] = "Project",
                 ["WatchPaths:0:RootPath"] = _root,

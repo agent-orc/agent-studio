@@ -72,20 +72,23 @@ public sealed class GoalServiceTests : IDisposable
     }
 
     [Theory]
-    [InlineData(StudioRoles.Owner, false, null, true)]
-    [InlineData(StudioRoles.Operator, true, OperatorOperationIds.GoalChange, true)]
-    [InlineData(StudioRoles.Operator, false, OperatorOperationIds.GoalChange, false)]
-    [InlineData(StudioRoles.Operator, true, null, false)]
-    [InlineData(StudioRoles.Contributor, true, OperatorOperationIds.GoalChange, false)]
-    [InlineData(null, true, OperatorOperationIds.GoalChange, false)]
-    public void Milestone_write_authority(string? role, bool permission, string? operation, bool allowed)
+    [InlineData(StudioRoles.Owner, false, null, false, true)]
+    [InlineData(StudioRoles.Operator, true, OperatorOperationIds.GoalChange, false, true)]
+    [InlineData(StudioRoles.Operator, false, OperatorOperationIds.GoalChange, false, false)]
+    [InlineData(StudioRoles.Operator, true, null, false, false)]
+    [InlineData(StudioRoles.Contributor, true, OperatorOperationIds.GoalChange, false, false)]
+    [InlineData(null, true, OperatorOperationIds.GoalChange, false, false)]
+    [InlineData(null, true, OperatorOperationIds.GoalChange, true, true)]
+    [InlineData(null, false, OperatorOperationIds.GoalChange, true, false)]
+    [InlineData(null, true, null, true, false)]
+    public void Milestone_write_authority(string? role, bool permission, string? operation, bool isOperatorPrincipal, bool allowed)
     {
         var (goals, _, _) = Services();
         var user = role == null ? null : new StudioUser
         {
             Id = "actor", Username = "actor", DisplayName = "Actor", Role = role, PasswordHash = "",
         };
-        Assert.Equal(allowed, goals.CanWriteMilestones(user, "AGT-G1", permission, operation));
+        Assert.Equal(allowed, goals.CanWriteMilestones(user, "AGT-G1", permission, operation, isOperatorPrincipal));
     }
 
     private static JsonObject Milestone(string id = "M1", string due = "2026-12-08", string state = "planned")

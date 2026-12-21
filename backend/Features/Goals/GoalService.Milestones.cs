@@ -5,11 +5,12 @@ namespace AgentStudio.Goals;
 
 public sealed partial class GoalService
 {
-    public bool CanWriteMilestones(StudioUser? user, string goalKey, bool hasCardsWrite, string? operation)
+    public bool CanWriteMilestones(StudioUser? user, string goalKey, bool hasCardsWrite, string? operation,
+        bool isOperatorPrincipal = false)
     {
         // The resolved team lead's goal.pursue check follows with AGT-5286 (GS-15).
         return user?.Role == StudioRoles.Owner ||
-            (user?.Role == StudioRoles.Operator && hasCardsWrite && operation == OperatorOperationIds.GoalChange);
+            ((user?.Role == StudioRoles.Operator || isOperatorPrincipal) && hasCardsWrite && operation == OperatorOperationIds.GoalChange);
     }
 
     public bool HoldsMilestone(string projectName, string goalKey, string milestoneId) =>

@@ -130,9 +130,11 @@ public static class GoalEndpoints
         var operation = context.GetEndpoint() is RouteEndpoint endpoint
             ? OperatorOperationCatalog.ResolveWrite(context.Request.Method, RoutePermissionCatalog.Normalize(endpoint.RoutePattern))?.OperationId
             : null;
-        var hasCardsWrite = context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] is not ServiceAccountPrincipal { Origin: ServiceAccountOrigins.TeamMember }
+        var account = context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] as ServiceAccountPrincipal;
+        var hasCardsWrite = account?.Origin != ServiceAccountOrigins.TeamMember
             && access?.AllowsProject(IamPermissions.ProjectCardsWrite, projectName) == true;
-        if (!goals.CanWriteMilestones(user, key, hasCardsWrite, operation))
+        var isOperatorPrincipal = account != null && IamRoles.LegacyRole(access?.ProjectedRole) == StudioRoles.Operator;
+        if (!goals.CanWriteMilestones(user, key, hasCardsWrite, operation, isOperatorPrincipal))
             return Results.Json(new { error = "role-denied" }, statusCode: 403);
         return Written(write(user), projectName, docs);
     }
