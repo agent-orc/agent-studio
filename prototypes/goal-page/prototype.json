@@ -1,0 +1,16 @@
+{
+  "slug": "goal-page",
+  "title": "Goal page",
+  "goal": "One page per Outcome with the fixed core U1 to U7 (owner decision E8 of 21 December 2026): header with state and continues-when, milestone timeline, cards by milestone, problems and decisions, journal, team and cadence, costs. Source: Dossier docs/goal-steering/index.html (AGT-5234), section Goal page.",
+  "state": "in-review",
+  "acceptedVersion": null,
+  "versions": [
+    {
+      "number": 1,
+      "path": "v1/",
+      "card": "AGT-5287",
+      "state": "in-review"
+    }
+  ],
+  "reviews": {}
+}
