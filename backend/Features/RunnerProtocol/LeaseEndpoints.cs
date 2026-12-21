@@ -596,6 +596,18 @@ public static partial class LeaseEndpoints
                     : Results.Conflict(new { renewed = false, error = "stale project-chat claim" });
             }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
 
+        app.MapPost("/api/runner/project-chat/progress",
+            (RemoteChatWorkProgressRequest req, HttpContext context, RemoteChatWorkBroker broker) =>
+            {
+                if (!RunnerMatches(context, req.RunnerId))
+                    return Results.Unauthorized();
+                if (!RemoteChatWorkBroker.ValidProgress(req))
+                    return Results.BadRequest(new { error = "invalid project-chat progress" });
+                return broker.Progress(req)
+                    ? Results.Ok(new { accepted = true })
+                    : Results.Conflict(new { accepted = false, error = "stale project-chat claim" });
+            }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
+
         app.MapPost("/api/runner/project-chat/complete",
             (RemoteChatWorkCompletionRequest req, HttpContext context, RemoteChatWorkBroker broker) =>
             {

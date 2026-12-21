@@ -44,7 +44,8 @@ public sealed class RemoteChatWorkBroker
         string cliType = CliTypes.Codex,
         string? configuredCliType = null,
         string? configuredModel = null,
-        string? quotaFallbackReason = null, ModelInvocationContext? invocation = null)
+        string? quotaFallbackReason = null, ModelInvocationContext? invocation = null,
+        OrchestratorChatTurnStream? stream = null)
     {
         var pending = PendingRemoteChatWork.Create(
             RemoteChatWorkKinds.Turn,
@@ -56,6 +57,7 @@ public sealed class RemoteChatWorkBroker
             configuredCliType,
             configuredModel,
             quotaFallbackReason, invocation);
+        pending.Stream = stream;
         lock (_gate)
         {
             _work.Add(pending);
@@ -95,6 +97,7 @@ public sealed class RemoteChatWorkBroker
                 // CLI process.
                 if (pending.State == PendingRemoteChatWorkState.Pending)
                     _work.Remove(pending);
+                pending.Stream = null;
             }
             throw;
         }
@@ -284,6 +287,37 @@ public sealed class RemoteChatWorkBroker
         }
     }
 
+    internal static bool ValidProgress(RemoteChatWorkProgressRequest request)
+        => request is { Batch: > 0, Events.Count: > 0 and <= 1024 }
+           && request.Events.All(item => item is { Label.Length: > 0, At.Kind: DateTimeKind.Utc }
+               && (item.Type switch
+               {
+                   OrchestratorChatTurnEventTypes.TextDelta or OrchestratorChatTurnEventTypes.TextCompleted
+                       => !string.IsNullOrEmpty(item.Text),
+                   OrchestratorChatTurnEventTypes.StepStarted or OrchestratorChatTurnEventTypes.StepCompleted
+                       => !string.IsNullOrEmpty(item.StepId),
+                   _ => false,
+               }));
+
+    public bool Progress(RemoteChatWorkProgressRequest request)
+    {
+        if (!ValidProgress(request)) return false;
+        lock (_gate)
+        {
+            var item = FindClaimLocked(request.WorkId, request.ClaimToken, request.RunnerId);
+            if (item is null || item.Kind != RemoteChatWorkKinds.Turn || item.ClaimExpiresAt <= DateTime.UtcNow)
+                return false;
+            if (request.Batch <= item.LastProgressBatch) return true;
+            // A replacement claim may complete normally. Keep the prior attempt's
+            // live output as history rather than joining two answers in one draft.
+            if (!item.ProgressFromExpiredClaim)
+                foreach (var progress in request.Events)
+                    item.Stream?.ObserveRemoteProgress(progress);
+            item.LastProgressBatch = request.Batch;
+            return true;
+        }
+    }
+
     public bool Complete(RemoteChatWorkCompletionRequest request)
     {
         PendingRemoteChatWork? item;
@@ -370,6 +404,8 @@ public sealed class RemoteChatWorkBroker
             _logger.LogWarning(
                 "remote-chat-work-claim-expired workId={WorkId} project={Project} runner={Runner}",
                 item.Id, item.Route.ProjectName, item.ClaimedBy);
+            item.ProgressFromExpiredClaim |= item.LastProgressBatch > 0;
+            item.LastProgressBatch = 0;
             item.State = PendingRemoteChatWorkState.Pending;
             item.ClaimedBy = null;
             item.ClaimToken = null;
@@ -410,6 +446,9 @@ public sealed class RemoteChatWorkBroker
         public string? ClaimToken { get; set; }
         public DateTime? ClaimExpiresAt { get; set; }
         public DateTime? ClaimedAt { get; set; }
+        public OrchestratorChatTurnStream? Stream { get; set; }
+        public long LastProgressBatch { get; set; }
+        public bool ProgressFromExpiredClaim { get; set; }
         public bool Heavy { get; set; }
         public double? CpuPercent { get; set; }
 

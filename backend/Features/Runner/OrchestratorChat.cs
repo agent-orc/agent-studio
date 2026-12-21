@@ -862,9 +862,9 @@ public class OrchestratorChatService
                                 CliTypes.Codex,
                                 requestedModel,
                                 quotaPlan?.IsFallback == true ? quotaPlan.Reason : null,
-                                invocation with { SelectionId = quotaPlan?.SelectionEventId }).ConfigureAwait(false);
+                                invocation with { SelectionId = quotaPlan?.SelectionEventId }, timing).ConfigureAwait(false);
                             remoteResult = remote;
-                            timing.RecordOutputTimes(remote.FirstEventAt, remote.FirstTextAt);
+                            timing.RecordOutputTimes(remote.FirstEventAt, remote.FirstTextAt, authoritative: true);
                             result = new OrchestratorDecisionResult(
                                 remote.Success,
                                 remote.ReplyText,

@@ -107,12 +107,12 @@ public sealed class OrchestratorChatTurnStream
     public DateTime? FirstEventAt { get; private set; }
     public DateTime? FirstTextAt { get; private set; }
 
-    internal void RecordOutputTimes(DateTime? firstEventAt, DateTime? firstTextAt)
+    internal void RecordOutputTimes(DateTime? firstEventAt, DateTime? firstTextAt, bool authoritative = false)
     {
         lock (_gate)
         {
-            FirstEventAt ??= firstEventAt;
-            FirstTextAt ??= firstTextAt;
+            FirstEventAt = authoritative ? firstEventAt ?? FirstEventAt : FirstEventAt ?? firstEventAt;
+            FirstTextAt = authoritative ? firstTextAt ?? FirstTextAt : FirstTextAt ?? firstTextAt;
         }
     }
 
@@ -186,7 +186,7 @@ public sealed class OrchestratorChatTurnStream
         if (item is not null) ObserveCodexItem(item);
     }
 
-    internal void ObserveCodexDelta(string itemId, string text)
+    internal void ObserveCodexDelta(string itemId, string text, DateTime? at = null)
     {
         string? opening;
         lock (_gate)
@@ -201,10 +201,10 @@ public sealed class OrchestratorChatTurnStream
         // published after the complete message can be stripped.
         if (_memberTurn) return;
         Append(OrchestratorChatTurnEventTypes.TextDelta, "Answer", itemId, CodexItemKinds.AgentMessage, null,
-            opening is null ? text : $"{opening}\n\n{text}");
+            opening is null ? text : $"{opening}\n\n{text}", at);
     }
 
-    internal void ObserveCodexItem(CodexItem item)
+    internal void ObserveCodexItem(CodexItem item, DateTime? at = null)
     {
         if (item.Kind == CodexItemKinds.AgentMessage)
         {
@@ -220,7 +220,7 @@ public sealed class OrchestratorChatTurnStream
             {
                 if (Interlocked.Exchange(ref _replyOpening, null) is { } opening)
                     shown = $"{opening}\n\n{shown}";
-                Append(OrchestratorChatTurnEventTypes.TextCompleted, "Answer", item.Id, item.Kind, null, shown);
+                Append(OrchestratorChatTurnEventTypes.TextCompleted, "Answer", item.Id, item.Kind, null, shown, at);
             }
             return;
         }
@@ -229,13 +229,39 @@ public sealed class OrchestratorChatTurnStream
         {
             case "started":
                 Append(OrchestratorChatTurnEventTypes.StepStarted, item.StepLabel, item.Id, item.Kind,
-                    OrchestratorChatTurnStatus.Running, null);
+                    OrchestratorChatTurnStatus.Running, null, at);
                 break;
             case "completed":
                 Append(OrchestratorChatTurnEventTypes.StepCompleted, item.StepLabel, item.Id, item.Kind,
                     item.Failed ? OrchestratorChatTurnStatus.Failed : OrchestratorChatTurnStatus.Completed,
-                    !_memberTurn && item.Kind == CodexItemKinds.Reasoning ? item.Text : null);
+                    !_memberTurn && item.Kind == CodexItemKinds.Reasoning ? item.Text : null, at);
                 break;
+        }
+    }
+
+    internal void ObserveRemoteProgress(RemoteChatProgressEvent progress)
+    {
+        lock (_gate)
+        {
+            if (Status != OrchestratorChatTurnStatus.Running || StopRequested) return;
+            var id = progress.StepId ?? "answer";
+            switch (progress.Type)
+            {
+                case OrchestratorChatTurnEventTypes.TextDelta:
+                    ObserveCodexDelta(id, progress.Text!, progress.At);
+                    break;
+                case OrchestratorChatTurnEventTypes.TextCompleted:
+                    ObserveCodexItem(new CodexItem("completed", id, null, CodexItemKinds.AgentMessage,
+                        "Answer", "Answer", progress.Text, false), progress.At);
+                    break;
+                case OrchestratorChatTurnEventTypes.StepStarted:
+                case OrchestratorChatTurnEventTypes.StepCompleted:
+                    Append(progress.Type, progress.Label, id, progress.Kind,
+                        progress.Type == OrchestratorChatTurnEventTypes.StepStarted ? OrchestratorChatTurnStatus.Running
+                            : progress.Failed ? OrchestratorChatTurnStatus.Failed : OrchestratorChatTurnStatus.Completed,
+                        !_memberTurn && progress.Kind == CodexItemKinds.Reasoning ? progress.Text : null, progress.At);
+                    break;
+            }
         }
     }
 
@@ -305,12 +331,13 @@ public sealed class OrchestratorChatTurnStream
         }
     }
 
-    private void Append(string type, string label, string? stepId, string? kind, string? status, string? text)
+    private void Append(string type, string label, string? stepId, string? kind, string? status, string? text,
+        DateTime? observedAt = null)
     {
         lock (_gate)
         {
             if (Status != OrchestratorChatTurnStatus.Running) return;
-            var at = DateTime.UtcNow;
+            var at = observedAt ?? DateTime.UtcNow;
             FirstEventAt ??= at;
             if (type is OrchestratorChatTurnEventTypes.TextDelta or OrchestratorChatTurnEventTypes.TextCompleted
                 && !string.IsNullOrWhiteSpace(text))

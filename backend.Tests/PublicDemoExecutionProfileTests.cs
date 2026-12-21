@@ -267,7 +267,10 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
         // stays unmarked like reading turn events.
         // AGT-5170 adds benchmark provisioning on Start.
         // AGT-5171 adds deployed release checks on Start.
-        Assert.Equal(212, routes.Count);
+        // AGT-5164 adds fenced chat progress on Continue.
+        Assert.Equal(213, routes.Count);
+        Assert.Contains(routes, route => route.RoutePattern.RawText == "/api/runner/project-chat/progress"
+            && route.Metadata.GetMetadata<ExecutionRouteMetadata>()?.Path == ExecutionAdmissionPath.Continue);
         Assert.Contains(routes, route => route.RoutePattern.RawText == "/api/bench/runs/"
             && route.Metadata.GetMetadata<IHttpMethodMetadata>()!.HttpMethods.Contains("POST")
             && route.Metadata.GetMetadata<ExecutionRouteMetadata>()?.Path == ExecutionAdmissionPath.Start);
@@ -438,7 +441,7 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             {
                 [ExecutionAdmissionPath.Claim] = 15,
                 [ExecutionAdmissionPath.Start] = 51,
-                [ExecutionAdmissionPath.Continue] = 44,
+                [ExecutionAdmissionPath.Continue] = 45,
                 [ExecutionAdmissionPath.Review] = 11,
                 [ExecutionAdmissionPath.Chat] = 30,
                 [ExecutionAdmissionPath.Preview] = 34,

@@ -102,6 +102,7 @@ public sealed class RunnerLeaseRequestContractTests
     [InlineData(typeof(ArtifactTransferReportRequest), typeof(ArtifactTransferReportRequest))]
     [InlineData(typeof(RemoteChatWorkClaimRequest), typeof(RemoteChatWorkClaimRequest))]
     [InlineData(typeof(RemoteChatWorkRenewRequest), typeof(RemoteChatWorkRenewRequest))]
+    [InlineData(typeof(RemoteChatWorkProgressRequest), typeof(RemoteChatWorkProgressRequest))]
     [InlineData(typeof(RemoteChatWorkCompletionRequest), typeof(RemoteChatWorkCompletionRequest))]
     [InlineData(typeof(RunTargetObservedReport), typeof(RunTargetObservedReport))]
     [InlineData(typeof(Runner::AgentRunner.ClientRegisterRequest), typeof(RegisterClientRequest))]
