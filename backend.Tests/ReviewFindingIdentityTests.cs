@@ -52,6 +52,33 @@ public sealed class ReviewFindingIdentityTests
         Assert.DoesNotContain(omittedId, prompt);
     }
 
+    [Fact]
+    public void Skill_findings_are_read_for_every_aspect_and_leave_findings_without_skill_id_unchanged()
+    {
+        const string plain = """REVIEW_FINDING {"subject":"backend/X.cs Save","contract":"Writes are atomic","violation":"Torn write","evidence":"backend/X.cs:12"}""";
+        const string skill = """REVIEW_FINDING {"subject":"backend/X.cs Save","contract":"Writes are atomic","violation":"Skill advises direct writes","evidence":"backend/X.cs:12","skillId":"studio/dotnet","skillSection":" Durable writes "}""";
+        const string invalid = """REVIEW_FINDING {"subject":"s","contract":"c","violation":"v","evidence":"e","skillId":"Not A Skill"}""";
+        var verdict = new ReviewVerdictDto("code-quality", "block", "", "Blocked.", "backend/X.cs:12", "none");
+
+        var before = ReviewFindingIdentity.ReadReply(verdict, plain);
+        Assert.Null(before.SkillFindings);
+        var claim = Assert.Single(before.FindingClaims!);
+        Assert.Null(claim.SkillId);
+        Assert.DoesNotContain("skillId", System.Text.Json.JsonSerializer.Serialize(before));
+
+        var withSkill = ReviewFindingIdentity.ReadReply(verdict, string.Join('\n', plain, skill, invalid, skill));
+        Assert.Equal(4, withSkill.FindingClaims!.Count);
+        var found = Assert.Single(withSkill.SkillFindings!);
+        Assert.Equal(("studio/dotnet", "Durable writes", "Skill advises direct writes"),
+            (found.SkillId, found.SkillSection, found.Violation));
+
+        // Visual review has no finding claims, but its skill findings still reach the owner role.
+        var visual = ReviewFindingIdentity.ReadReply(verdict with { Aspect = "visual-review" }, skill);
+        Assert.Null(visual.FindingClaims);
+        Assert.Single(visual.SkillFindings!);
+        Assert.Null(ReviewFindingIdentity.ReadReply(verdict with { Aspect = "visual-review" }, plain).SkillFindings);
+    }
+
     [Theory]
     [InlineData("ProductFailure", "Parser still selects the wrong test.", false)]
     [InlineData("ProductFailure", Parser, false)]

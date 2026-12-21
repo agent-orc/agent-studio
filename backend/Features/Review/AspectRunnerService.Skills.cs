@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using AgentStudio.DecisionRecords;
+using AgentStudio.Shared;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Review;
@@ -47,6 +48,8 @@ public sealed partial class AspectRunnerService
             versions.Add(new(StudioVersionKinds.Skill, candidate.SkillId, digest) { Number = candidate.Version });
         }
 
+        block.Append(ReviewFindingIdentity.SkillFindingInstructions);
+
         // The remote executor reserves this complete block separately from its
         // bounded shared context and aspect instructions.
         var fits = prompt.Length + block.Length <= ReviewAspectBudgetDefaults.MaximumContextCharacters;
@@ -56,6 +59,22 @@ public sealed partial class AspectRunnerService
         {
             var note = $"Skills delivered to the implementation omitted: {reason}.";
             return new(prompt, note, []);
+        }
+    }
+
+    /// <summary>
+    /// AGT-5267: keeps the findings of one aspect reply that name a skill the aspect received.
+    /// The review result never depends on this index, so a failed write only logs.
+    /// </summary>
+    internal void RecordReviewSkillFindings(string project, string job, string taskKey, string attempt, string aspect,
+        IReadOnlyList<ReviewFindingClaim>? findings)
+    {
+        if (_versions is null || findings is not { Count: > 0 }) return;
+        try { _versions.RecordReviewSkillFindings(project, job, taskKey, attempt, aspect, findings, DateTimeOffset.UtcNow); }
+        catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException
+            or UnauthorizedAccessException)
+        {
+            SilentCatch.Warn(ex, "Review findings about skills could not be indexed.");
         }
     }
 

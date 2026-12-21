@@ -980,6 +980,16 @@ The sentinel still follows the [verdict citation contract](#verdict-citation-con
   `path/to/file.cs#L42-L45`, or `path/to/file.cs @@ -40,3 +41,5 @@`.
   Repeat the same `subject`, `contract`, and `violation` with a current location
   on the previously cited file to confirm an exact recurrence.
+- `REVIEW_FINDING` may carry `skillId` (a delivered skill id such as
+  `studio/dotnet`) and `skillSection` (the heading in that skill's `SKILL.md`)
+  when the finding concerns a skill (AGT-5267). Aspects that received the
+  "Skills delivered to the implementation" block are told to add them. Any
+  aspect's valid records with a `skillId` are also copied to the verdict's
+  `skillFindings`, which never take part in grading or finding rounds. After
+  an accepted remote report or a local aspect run they are indexed for the
+  [Skill library](../contracts/role-skills.md#skill-review-findings), keeping
+  only skills in that aspect's review run version set. Records without these
+  fields behave as before.
 - `REVIEW_FINDING_RECHECK` requires `id` (copied from the open findings supplied in
   the prompt), `disposition` (`still-present`, `addressed`, or `withdrawn`), and
   `evidence` (the observation supporting the disposition). For `still-present`,

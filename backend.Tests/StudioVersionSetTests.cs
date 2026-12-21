@@ -111,12 +111,20 @@ public sealed class StudioVersionSetTests : IDisposable
         aspects.CliRunner = (aspect, _, _, prompt, _, _) =>
         {
             lock (observed) observed.Add(aspect, prompt);
-            return Task.FromResult("[[ASPECT_VERDICT: status=pass; summary=Looks fine.]]");
+            // AGT-5267: a finding naming a delivered skill reaches the Skill library index.
+            return Task.FromResult(aspect == "code-quality"
+                ? """REVIEW_FINDING {"subject":"backend/X.cs","contract":"c","violation":"Skill text misleads","evidence":"backend/X.cs:1","skillId":"studio/dotnet","skillSection":"Errors"}"""
+                    + "\n[[ASPECT_VERDICT: status=concerns; summary=Skill text misleads.; evidence_checked=backend/X.cs:1; missing=none]]"
+                : "[[ASPECT_VERDICT: status=pass; summary=Looks fine.]]");
         };
         await aspects.RunAsync(inputs, ["code-quality", "requirement-fit", "visual-review"], "claude", "claude-sonnet-5",
             TimeSpan.FromSeconds(5), CancellationToken.None);
         Assert.Equal(baseline, observed["requirement-fit"]);
         Assert.Contains(original, observed["code-quality"]);
+        Assert.Contains(Contract.ReviewFindingIdentity.SkillFindingInstructions, observed["code-quality"]);
+        var skillFinding = Assert.Single(store.SkillReviewFindings("studio/dotnet"));
+        Assert.Equal(("1.0.0", digest, "local-review", "Errors"),
+            (skillFinding.Version, skillFinding.Digest, skillFinding.ReviewAttemptId, skillFinding.Section));
         Assert.Contains(digest, observed["code-quality"]);
         Assert.DoesNotContain("New guidance published after implementation.", observed["code-quality"]);
         Assert.Contains(design.ContentDigest!, observed["visual-review"]);
