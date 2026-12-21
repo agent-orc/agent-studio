@@ -33,6 +33,9 @@ Developer runs capture the selected skill bundle, with the semantic version in
 each skill entry's optional `number` field, and the pinned Developer role
 revision. The selected bundle content and run version set commit together.
 A repeated remote claim retains the first capture for that attempt.
+Model-backed team member sessions capture their delivered role skills the same
+way in the team member run's set (AGT-5256, see
+[role skills](role-skills.md#team-member-sessions)).
 When the design skill is delivered, the run also records the source
 revision of the Studio design rules. Visual review captures the rule source
 it reads. The version API retains the exact delivered skill text and its
