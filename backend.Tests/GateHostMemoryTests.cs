@@ -2,6 +2,7 @@ using System.Diagnostics;
 using AgentStudio.TaskServer.Contracts;
 using System.Globalization;
 using AgentStudio.Pipeline;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using AgentStudio.TestSupport;
 using Xunit;
@@ -293,6 +294,47 @@ public sealed class GateHostMemoryTests : IDisposable
     }
 
     [Fact]
+    public async Task An_oversized_measured_estimate_waits_for_exclusive_admission()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        const long gib = GateHostMemory.GiB;
+        var resources = new ProjectStageResources(12 * gib, MeasuredFloorBytes: 4 * gib, PeakMarginPercent: 25);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using (var cold = await Memory().AcquireAsync("project", "test", "revision", resources, deadline.Token))
+            await cold.RecordPeakAsync(28 * gib, deadline.Token);
+
+        var memory = Memory();
+        Assert.Null(memory.CheckDeclaration("project", "test", "revision", resources));
+        var impossible = resources with { MemoryBytes = 32 * gib };
+        Assert.Equal(32 * gib, memory.CheckDeclaration("project", "test", "revision", impossible)!.RequestedBytes);
+        var refusal = await Assert.ThrowsAsync<GateHostMemory.CapacityException>(() =>
+            memory.AcquireAsync("project", "test", "revision", impossible, deadline.Token));
+        Assert.Equal(32 * gib, refusal.RequestedBytes);
+
+        // An idle host already has some live memory usage.
+        Interlocked.Exchange(ref _currentBytes, 2 * gib);
+        using var competing = await Memory().AcquireAsync("project", "build", null, new(gib), deadline.Token);
+        var logger = new WarningLogger();
+        var waiting = memory.AcquireAsync("project", "test", "revision", resources, deadline.Token, logger: logger);
+        Assert.False(waiting.IsCompleted);
+        competing.Dispose();
+        using var exclusive = await waiting;
+        Assert.Equal(memory.CapacityBytes, exclusive.RequestedBytes);
+        Assert.Equal(memory.CapacityBytes, exclusive.ReservedBytes);
+        Assert.Equal("measured-clamped", exclusive.Source);
+        var warning = Assert.Single(logger.Warnings);
+        Assert.Contains("stage=test", warning);
+        Assert.Contains($"sample_bytes={28 * gib}", warning);
+        Assert.Contains($"capacity_bytes={memory.CapacityBytes}", warning);
+
+        var next = Memory().AcquireAsync("project", "lint", null, new(gib), deadline.Token);
+        Assert.False(next.IsCompleted);
+        exclusive.Dispose();
+        using var admitted = await next;
+        Assert.Equal(gib, admitted.ReservedBytes);
+    }
+
+    [Fact]
     public async Task Live_memory_pressure_queues_a_build_even_when_no_stage_holds_a_lease()
     {
         if (!OperatingSystem.IsLinux()) return;
@@ -372,6 +414,18 @@ public sealed class GateHostMemoryTests : IDisposable
             "/sys/fs/cgroup/gate/memory.events" when events is not null => File.ReadAllLines(events),
             _ => [],
         }, Path.Combine(_root, "memory"));
+
+    private sealed class WarningLogger : ILogger
+    {
+        public List<string> Warnings { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => logLevel == LogLevel.Warning;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (IsEnabled(logLevel)) Warnings.Add(formatter(state, exception));
+        }
+    }
 
     public void Dispose() => Directory.Delete(_root, recursive: true);
 }
