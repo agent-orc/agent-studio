@@ -363,6 +363,40 @@ public sealed class ModelSelectionPlannerTests
         Assert.Null(withoutDisplayError.RetryAt);
     }
 
+    [Fact]
+    public void Host_below_the_56_cli_floor_runs_the_55_sibling_at_the_same_effort_and_clears_the_floor()
+    {
+        var request = Request() with { Pins = new SelectionPins(CliTypes.Claude, ModelIds.ClaudeOpus56, "high") };
+        var floor = Registry.Policy.Tiers.Single(tier => tier.Id == "sol-high");
+        var facts = Facts(30) with
+        {
+            HostAccepts = (_, model) => model != ModelIds.ClaudeOpus56,
+            OlderReleaseSibling = Registry.OlderReleaseSibling,
+            Tiers = Registry.Policy.Tiers,
+            CorrectnessFloor = () => floor,
+        };
+
+        var result = ModelSelectionPlanner.Plan(request, facts);
+
+        Assert.Equal(SelectionOutcome.Fallback, result.Outcome);
+        Assert.Equal(new SelectionRoute(CliTypes.Claude, ModelIds.ClaudeOpus55, "high"), result.Route);
+        Assert.Equal(new SelectionRoute(CliTypes.Claude, ModelIds.ClaudeOpus56, "high"), result.Primary);
+        Assert.Equal(SelectionRules.HostCapability, result.Rule);
+        Assert.Equal("host-cli-release", result.Fallback?.Reason);
+
+        var hard = ModelSelectionPlanner.Plan(request with { Pins = request.Pins with { Mode = SelectionPinMode.Hard } }, facts);
+        Assert.False(hard.ShouldLaunch);
+
+        var accepted = ModelSelectionPlanner.Plan(request, facts with { HostAccepts = (_, _) => true });
+        Assert.Equal(new SelectionRoute(CliTypes.Claude, ModelIds.ClaudeOpus56, "high"), accepted.Route);
+
+        var siblingRejected = ModelSelectionPlanner.Plan(request, facts with
+        {
+            HostAccepts = (cli, model) => cli != CliTypes.Claude || model is not (ModelIds.ClaudeOpus56 or ModelIds.ClaudeOpus55),
+        });
+        Assert.NotEqual(ModelIds.ClaudeOpus55, siblingRejected.Route.Model);
+    }
+
     private static SelectionRequest Request() => new()
     {
         Consumer = SelectionConsumers.Coding,

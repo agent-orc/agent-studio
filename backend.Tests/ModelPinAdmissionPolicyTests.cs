@@ -113,6 +113,25 @@ public sealed class ModelPinAdmissionPolicyTests
     }
 
     [Theory]
+    [InlineData(ModelIds.ClaudeOpus56, "2.1.353 (Claude Code)", false)]
+    [InlineData(ModelIds.ClaudeOpus56, "2.1.354 (Claude Code)", true)]
+    [InlineData(ModelIds.ClaudeSonnet56, "2.1.332", false)]
+    [InlineData(ModelIds.ClaudeSonnet56, "2.1.354", true)]
+    public void Claude56_pin_is_admitted_only_from_claude_code_21354(string model, string installed, bool allowed)
+    {
+        var decision = ModelPinAdmissionPolicy.Evaluate(
+            CliTypes.Claude, model, explicitlyPinned: true,
+            installedCliVersion: installed, supportedModels: [model]);
+
+        Assert.Equal(allowed, decision.IsAllowed);
+        if (!allowed)
+        {
+            Assert.Equal(ModelPinAdmissionPolicy.RejectionCode, decision.Code);
+            Assert.Contains("(minimum 2.1.354)", decision.Reason);
+        }
+    }
+
+    [Theory]
     [InlineData("codex-cli 0.177.0", false)]
     [InlineData("codex-cli 0.177.1", true)]
     [InlineData("codex-cli 0.177.4", true)]

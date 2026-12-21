@@ -37,11 +37,11 @@ public sealed class ChatModelPolicyTests : IDisposable
         var list = Configured([]);
 
         Assert.Equal([CliTypes.Claude, CliTypes.Codex, CliTypes.Gemini], list.Entries.Select(entry => entry.CliType));
-        Assert.Equal(new ChatModelRoute(CliTypes.Claude, ModelIds.ClaudeOpus55, "low"), list.Default);
+        Assert.Equal(new ChatModelRoute(CliTypes.Claude, ModelIds.ClaudeOpus56, "low"), list.Default);
         Assert.Equal([ModelIds.Gpt62Sol, ModelIds.Gpt61Sol, ModelIds.Gpt6Astra, ModelIds.Gpt6Luna],
             list.Find(CliTypes.Codex)!.Models);
         Assert.Equal(["low", "medium", "high"], list.Find(CliTypes.Claude)!.ThinkingLevels);
-        Assert.Equal(new ChatModelRoute(CliTypes.Claude, ModelIds.ClaudeOpus55, "low"),
+        Assert.Equal(new ChatModelRoute(CliTypes.Claude, ModelIds.ClaudeOpus56, "low"),
             ChatModelPolicy.Resolve(list, null, null, null).Route);
     }
 
@@ -112,7 +112,7 @@ public sealed class ChatModelPolicyTests : IDisposable
             [$"{ChatModelAllowList.DefaultKey}:Model"] = "claude-opus-4-8",
         });
 
-        Assert.Equal(new ChatModelRoute(CliTypes.Claude, ModelIds.ClaudeOpus55, "low"), list.Default);
+        Assert.Equal(new ChatModelRoute(CliTypes.Claude, ModelIds.ClaudeOpus56, "low"), list.Default);
     }
 
     [Fact]
@@ -136,9 +136,9 @@ public sealed class ChatModelPolicyTests : IDisposable
             new SendOrchestratorChatRequest("Hi", Attachments: null), CancellationToken.None);
 
         Assert.Null(reply.ErrorMessage);
-        Assert.Equal((CliTypes.Claude, ModelIds.ClaudeOpus55, "low"), runner.LastCall);
+        Assert.Equal((CliTypes.Claude, ModelIds.ClaudeOpus56, "low"), runner.LastCall);
         Assert.Equal(CliTypes.Claude, reply.CliType);
-        Assert.Equal(ModelIds.ClaudeOpus55, reply.ConfiguredModel);
+        Assert.Equal(ModelIds.ClaudeOpus56, reply.ConfiguredModel);
         Assert.Null(runner.CodexModel);
     }
 
