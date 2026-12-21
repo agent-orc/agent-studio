@@ -137,6 +137,8 @@ public sealed record OrchestratorChatMetadataDto(
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? Status { get; init; }
+    public DateTime? FirstEventAt { get; init; }
+    public DateTime? FirstTextAt { get; init; }
 }
 
 public sealed record OrchestratorContextAttachmentDto(

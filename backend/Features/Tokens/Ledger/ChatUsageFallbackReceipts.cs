@@ -46,7 +46,8 @@ internal static class ChatUsageFallbackReceipts
                 UsageNormalization: usage.UsageNormalization,
                 PinnedModel: usage.PinnedModel,
                 ModelMismatch: usage.ModelMismatch,
-                CliType: usage.CliType, Host: usage.Host),
+                CliType: usage.CliType, Host: usage.Host,
+                FirstEventAt: usage.FirstEventAt, FirstTextAt: usage.FirstTextAt),
         };
         try
         {

@@ -1094,12 +1094,12 @@ project, the header applies the platform default (`true`) until that project's
 Assistant turns expose an optional `metadata` object on the existing
 `OrchestratorContextTurnDto` transcript response. Its JSON properties are
 `model`, `effort`, `providerThreadId`, `host`, `queuedAt`, `startedAt`,
-`finishedAt`, `inputTokens`, `cachedInputTokens`, `outputTokens`,
+`finishedAt`, `firstEventAt`, `firstTextAt`, `inputTokens`, `cachedInputTokens`, `outputTokens`,
 `reasoningTokens`, `cost`, `currency`, and `priceCatalogueVersion`. All fields
 are nullable. Times are UTC timestamps; token counts are integers; `cost` is
 a decimal amount in `currency` (currently `USD`); and
 `priceCatalogueVersion` identifies the TokenEconomy package used at capture.
-Absent provider data stays `null`. Cached input is reported separately from
+Absent provider data stays `null`. The output timestamps record the first local step or text event and the first visible answer text. Remote completions optionally provide the timestamps measured from the first CLI JSON event and assistant text on the runner. Older runners and transcripts leave missing times null. Failed turns without answer text leave `firstTextAt` null. Turn transcript responses, live event pages, and chat token-usage ledger records carry these timestamps. Cached input is reported separately from
 uncached input and is charged once. Existing turns without `metadata` remain
 valid. The chat header counts those turns in the session and labels token and
 cost totals incomplete when any assistant turn lacks the corresponding data.

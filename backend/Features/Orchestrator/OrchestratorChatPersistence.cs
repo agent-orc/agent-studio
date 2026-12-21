@@ -459,7 +459,12 @@ public sealed class TaskServerOrchestratorChatPersistence(
                     metadata.QueuedAt, metadata.StartedAt, metadata.FinishedAt,
                     metadata.InputTokens, metadata.CachedInputTokens, metadata.OutputTokens,
                     metadata.ReasoningTokens, metadata.Cost, metadata.Currency,
-                    metadata.PriceCatalogueVersion) { Status = metadata.Status }
+                    metadata.PriceCatalogueVersion)
+                {
+                    Status = metadata.Status,
+                    FirstEventAt = metadata.FirstEventAt,
+                    FirstTextAt = metadata.FirstTextAt,
+                }
                 : null)
         {
             MemberInstanceId = turn.MemberInstanceId,
@@ -534,6 +539,8 @@ public sealed class TaskServerOrchestratorChatPersistence(
                 item.Id, item.Mode, item.LeadHandle, item.Question)).ToArray(),
             Noted = turn.Noted is { } noted ? new(noted.WorkspaceId, noted.InstanceId, noted.NoteIds) : null,
             TokenUsage = usage,
+            FirstEventAt = turn.Metadata?.FirstEventAt,
+            FirstTextAt = turn.Metadata?.FirstTextAt,
             Metadata = turn.Metadata is { } metadata
                 ? new ChatTurnMetadata
                 {
@@ -544,6 +551,8 @@ public sealed class TaskServerOrchestratorChatPersistence(
                     QueuedAt = metadata.QueuedAt,
                     StartedAt = metadata.StartedAt,
                     FinishedAt = metadata.FinishedAt,
+                    FirstEventAt = metadata.FirstEventAt,
+                    FirstTextAt = metadata.FirstTextAt,
                     InputTokens = metadata.InputTokens,
                     CachedInputTokens = metadata.CachedInputTokens,
                     OutputTokens = metadata.OutputTokens,

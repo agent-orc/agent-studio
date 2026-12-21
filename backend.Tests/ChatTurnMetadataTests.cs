@@ -9,6 +9,20 @@ namespace AgentStudio.Tests;
 public sealed class ChatTurnMetadataTests
 {
     [Fact]
+    public void Legacy_transcript_omitting_output_times_loads()
+    {
+        var turn = JsonSerializer.Deserialize<OrchestratorChatTurn>(
+            """{"role":"orchestrator","text":"old answer","metadata":{"model":"codex"}}""",
+            new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.NotNull(turn);
+        Assert.Null(turn.FirstEventAt);
+        Assert.Null(turn.FirstTextAt);
+        Assert.NotNull(turn.Metadata);
+        Assert.Null(turn.Metadata.FirstEventAt);
+        Assert.Null(turn.Metadata.FirstTextAt);
+    }
+
+    [Fact]
     public void Prices_normalized_cached_input_once_and_preserves_timing()
     {
         var queued = new DateTime(2026, 9, 26, 9, 0, 0, DateTimeKind.Utc);

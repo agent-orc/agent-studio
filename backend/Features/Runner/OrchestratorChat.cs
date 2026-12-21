@@ -342,6 +342,8 @@ public record OrchestratorChatTurn
     public DateTime? QueuedAt { get; init; }
     public DateTime? StartedAt { get; init; }
     public DateTime? FinishedAt { get; init; }
+    public DateTime? FirstEventAt { get; init; }
+    public DateTime? FirstTextAt { get; init; }
     public string? ErrorMessage { get; init; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -734,7 +736,8 @@ public class OrchestratorChatService
             Attachments = req.Attachments
         };
         ValidateSend(projectName, req, context, userTurn.Ts);
-        using var streamScope = stream is null ? null : OrchestratorChatTurnStream.Attach(stream);
+        var timing = stream ?? new OrchestratorChatTurnStream(context?.Value ?? projectName, userTurn.Id, projectName);
+        using var streamScope = OrchestratorChatTurnStream.Attach(timing);
         // A stop that arrives after the model answered must not drop the
         // answer: streamed turns store their reply without the stop token.
         var persistCt = stream is null ? ct : CancellationToken.None;
@@ -788,7 +791,7 @@ public class OrchestratorChatService
                 TeamMember: recipient.Response.Recipient?.InstanceId);
             using var attribution = ModelInvocationPublisher.Attribute(invocation);
             await AppendTurnAsync(projectName, watchPath, context, userTurn, ct).ConfigureAwait(false);
-            stream?.SetReplyOpening(recipient.OpeningLine, member is not null);
+            timing.SetReplyOpening(recipient.OpeningLine, member is not null);
 
             void RecordSelectedModel(string cli, string model, string? thinking)
             {
@@ -861,6 +864,7 @@ public class OrchestratorChatService
                                 quotaPlan?.IsFallback == true ? quotaPlan.Reason : null,
                                 invocation with { SelectionId = quotaPlan?.SelectionEventId }).ConfigureAwait(false);
                             remoteResult = remote;
+                            timing.RecordOutputTimes(remote.FirstEventAt, remote.FirstTextAt);
                             result = new OrchestratorDecisionResult(
                                 remote.Success,
                                 remote.ReplyText,
@@ -974,13 +978,20 @@ public class OrchestratorChatService
                     ContextReceipt = contextReceipt
                 };
                 failure = recipient.Decorate(failure, runId);
+                failure = WithOutputTimes(failure, timing);
                 if (result is not null)
                     await RecordChatUsageAsync(projectName, result,
                         remoteResult is null ? TokenUsageHost.Local : remoteRoute?.RunnerId ?? TokenUsageHost.UnrecordedRemote,
-                        remoteResult?.ThinkingLevel ?? thinkingLevel, failure.FinishedAt ?? DateTime.UtcNow, failure.Id).ConfigureAwait(false);
+                        remoteResult?.ThinkingLevel ?? thinkingLevel, failure.FinishedAt ?? DateTime.UtcNow, failure).ConfigureAwait(false);
                 await AppendTurnAsync(projectName, watchPath, context, failure, persistCt).ConfigureAwait(false);
                 localOutcome = failure;
                 return failure;
+            }
+
+            if (remoteResult is null && !string.IsNullOrWhiteSpace(ChatActionParser.StripForDisplay(result.ReplyText, member is not null)))
+            {
+                var at = DateTime.UtcNow;
+                timing.RecordOutputTimes(at, at);
             }
 
             if (!result.Success && stream is not null && (stream.StopRequested || stream.RuntimeInterrupted))
@@ -1026,9 +1037,10 @@ public class OrchestratorChatService
                     ContextReceipt = contextReceipt
                 };
                 failure = recipient.Decorate(failure, runId);
+                failure = WithOutputTimes(failure, timing);
                 await RecordChatUsageAsync(projectName, result,
                     remoteResult is null ? TokenUsageHost.Local : remoteRoute?.RunnerId ?? TokenUsageHost.UnrecordedRemote,
-                    remoteResult?.ThinkingLevel ?? thinkingLevel, failure.FinishedAt ?? DateTime.UtcNow, failure.Id).ConfigureAwait(false);
+                    remoteResult?.ThinkingLevel ?? thinkingLevel, failure.FinishedAt ?? DateTime.UtcNow, failure).ConfigureAwait(false);
                 await AppendTurnAsync(projectName, watchPath, context, failure, persistCt).ConfigureAwait(false);
                 localOutcome = failure;
                 return failure;
@@ -1062,9 +1074,10 @@ public class OrchestratorChatService
                 ContextReceipt = contextReceipt
             };
             reply = recipient.Decorate(reply, runId);
+            reply = WithOutputTimes(reply, timing);
             await RecordChatUsageAsync(projectName, result,
                 remoteResult is null ? TokenUsageHost.Local : remoteRoute?.RunnerId ?? TokenUsageHost.UnrecordedRemote,
-                remoteResult?.ThinkingLevel ?? thinkingLevel, reply.FinishedAt ?? DateTime.UtcNow, reply.Id).ConfigureAwait(false);
+                remoteResult?.ThinkingLevel ?? thinkingLevel, reply.FinishedAt ?? DateTime.UtcNow, reply).ConfigureAwait(false);
             // Proposals are stored before the turn, so a visible reply always
             // has its proposals; a proposal of a turn that was never stored is
             // never shown and so can never be approved.
@@ -1156,7 +1169,7 @@ public class OrchestratorChatService
             FinishedAt = finishedAt,
             ContextReceipt = contextReceipt
         };
-        stopped = recipient.Decorate(stopped, runId);
+        stopped = WithOutputTimes(recipient.Decorate(stopped, runId), stream);
         await AppendTurnAsync(projectName, watchPath, context, stopped, CancellationToken.None).ConfigureAwait(false);
         stream.MarkStoppedReplyStored();
         return stopped;
@@ -1214,6 +1227,18 @@ public class OrchestratorChatService
         => new OneShotChatTurnRuntime(runner).RunAsync(new ChatRuntimeTurn(cliType, model, thinkingLevel,
             workingDirectory, projectName, watchPath, "", prompt, "", "", "", ""), ct);
 
+    private static OrchestratorChatTurn WithOutputTimes(OrchestratorChatTurn turn, OrchestratorChatTurnStream timing)
+        => turn with
+        {
+            FirstEventAt = timing.FirstEventAt,
+            FirstTextAt = timing.FirstTextAt,
+            Metadata = turn.Metadata is { } metadata ? metadata with
+            {
+                FirstEventAt = timing.FirstEventAt,
+                FirstTextAt = timing.FirstTextAt,
+            } : null,
+        };
+
     /// <summary>
     /// Writes the turn's usage into the project token ledger (AGT-2986). The
     /// chat store keeps the transcript; the ledger is what the workspace
@@ -1229,10 +1254,11 @@ public class OrchestratorChatService
         string host,
         string? thinkingLevel,
         DateTime finishedAt,
-        string turnId)
+        OrchestratorChatTurn turn)
     {
         var entry = BuildChatUsage(result, host, thinkingLevel);
         if (entry is null) return;
+        entry = entry with { FirstEventAt = turn.FirstEventAt, FirstTextAt = turn.FirstTextAt };
         var recorded = false;
         Exception? error = null;
         if (_bus is not null)
@@ -1263,7 +1289,7 @@ public class OrchestratorChatService
             try
             {
                 await ChatUsageFallbackReceipts.WriteAsync(
-                    _taskRepositoryRoot, projectName, turnId, finishedAt, entry).ConfigureAwait(false);
+                    _taskRepositoryRoot, projectName, turn.Id, finishedAt, entry).ConfigureAwait(false);
             }
             catch (Exception fallbackError)
             {

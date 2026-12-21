@@ -1157,6 +1157,8 @@ public sealed class AgentMessageBusBridge
             ModelMismatch: usage.ModelMismatch,
             CliType: usage.CliType,
             ReasoningOutput: usage.ReasoningTokens,
+            FirstEventAt: usage.FirstEventAt,
+            FirstTextAt: usage.FirstTextAt,
             // Producers on another host (remote chat turns) set Host; every
             // other caller runs in-process on the workstation (AGT-2986).
             Host: string.IsNullOrWhiteSpace(usage.Host) ? TokenUsageHost.Local : usage.Host);
