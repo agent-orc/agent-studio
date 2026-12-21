@@ -110,25 +110,28 @@ describe('SkillLibraryComponent', () => {
     expect(element.querySelector('[data-testid="skill-unused"]')?.textContent).toContain('Not used yet');
   });
 
-  it('shows an invalid sidecar as an error row and requests no detail for it', () => {
-    const { fixture, http, element } = setup();
-    http.expectOne(list).flush([skill('studio/angular'), broken]);
-    fixture.detectChanges();
-    expect(element.querySelector('h2')?.textContent).toContain('2 skill packages · 1 with an invalid sidecar');
-    expect(row(element, 'studio-broken').textContent).toContain('schemaVersion must be 1.');
+  it.each([broken, { ...broken, package: 'studio-duplicate', error: 'duplicate-skill-id' }])(
+    'shows a package error for $package and requests no detail for it', invalid => {
+      const { fixture, http, element } = setup();
+      http.expectOne(list).flush([skill('studio/angular'), invalid]);
+      fixture.detectChanges();
+      expect(element.querySelector('h2')?.textContent).toContain('2 skill packages · 1 with errors');
+      expect(row(element, invalid.package).textContent).toContain(invalid.error);
 
-    row(element, 'studio-broken').querySelector('button')!.click();
-    fixture.detectChanges();
+      row(element, invalid.package).querySelector('button')!.click();
+      fixture.detectChanges();
 
-    // Selecting the invalid row cancels the pending detail request and never leaves the panel loading.
-    expect(http.expectOne(list + '/studio/angular').cancelled).toBe(true);
-    // An invalid package has no outcome figures either (AGT-5263).
-    expect(http.expectOne(list + '/studio/angular/outcomes').cancelled).toBe(true);
-    http.expectNone(request => request.url.startsWith(list + '/'));
-    const panel = element.querySelector('[data-testid="skill-detail"]')!;
-    expect(panel.textContent).toContain('Invalid sidecar');
-    expect(panel.querySelector('app-loading-surface')).toBeNull();
-  });
+      // Selecting the error row cancels the pending detail request and never leaves the panel loading.
+      expect(http.expectOne(list + '/studio/angular').cancelled).toBe(true);
+      // An invalid package has no outcome figures either (AGT-5263).
+      expect(http.expectOne(list + '/studio/angular/outcomes').cancelled).toBe(true);
+      http.expectNone(request => request.url.startsWith(list + '/'));
+      const panel = element.querySelector('[data-testid="skill-detail"]')!;
+      expect(panel.textContent).toContain('Package error');
+      expect(panel.textContent).toContain(invalid.error);
+      expect(panel.textContent).toContain('cannot be selected by a run until its error is resolved');
+      expect(panel.querySelector('app-loading-surface')).toBeNull();
+    });
 
   it('reports a failed list read and reloads it', () => {
     const { fixture, http, element } = setup();

@@ -23,7 +23,7 @@
         <section class="skills" aria-labelledby="skill-list-heading">
           <h2 id="skill-list-heading" class="list-heading">
             {{ entries.length }} {{ entries.length === 1 ? 'skill package' : 'skill packages' }}
-            @if (errorCount()) { <span class="list-heading__errors">· {{ errorCount() }} with an invalid sidecar</span> }
+            @if (errorCount()) { <span class="list-heading__errors">· {{ errorCount() }} with errors</span> }
           </h2>
           <div class="skill-columns studio-label" aria-hidden="true">
             <span>Skill</span><span>Kind</span><span>Owner role</span><span>Loaded by</span><span>Triggers</span>
@@ -39,7 +39,7 @@
                 </button>
                 @if (entry.error) {
                   <span class="skill-error">
-                    <app-status-indicator tone="danger" label="Invalid sidecar" [compact]="true" />
+                    <app-status-indicator tone="danger" label="Package error" [compact]="true" />
                     <span>{{ entry.error }}</span>
                   </span>
                 } @else {
@@ -58,9 +58,9 @@
           <section class="skill-detail" aria-labelledby="skill-detail-heading" data-testid="skill-detail">
             <h2 id="skill-detail-heading" tabindex="-1" #detailHeading>{{ entry.id ?? entry.package }}</h2>
             @if (entry.error) {
-              <app-status-indicator tone="danger" label="Invalid sidecar" />
+              <app-status-indicator tone="danger" label="Package error" />
               <p class="detail-error">{{ entry.error }}</p>
-              <p class="muted">Package <code>{{ entry.package }}</code> ships a <code>skill.json</code> the validator rejects, so no run can select it until the sidecar is fixed.</p>
+              <p class="muted">Package <code>{{ entry.package }}</code> cannot be selected by a run until its error is resolved.</p>
             } @else {
               <dl class="facts">
                 <div><dt>Version</dt><dd>{{ entry.version }}</dd></div>

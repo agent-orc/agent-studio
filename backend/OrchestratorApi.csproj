@@ -164,16 +164,9 @@
     <Content Include="..\prompts\runtime\*.md" Link="prompts\runtime\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\prompts\runtime\*.md.meta.json" Link="prompts\runtime\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\build-manifest.json" Link="build-manifest.json" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\build-manifest.json')" />
-    <EmbeddedResource Include="../.agents/skills/studio-angular/**/*"
-                      LogicalName="RoleSkills.studio-angular.%(RecursiveDir)%(Filename)%(Extension)" />
-    <EmbeddedResource Include="../.agents/skills/studio-dotnet/**/*"
-                      LogicalName="RoleSkills.studio-dotnet.%(RecursiveDir)%(Filename)%(Extension)" />
-    <EmbeddedResource Include="../.agents/skills/studio-design/**/*"
-                      LogicalName="RoleSkills.studio-design.%(RecursiveDir)%(Filename)%(Extension)" />
-    <EmbeddedResource Include="../.agents/skills/operator/**/*"
-                      LogicalName="RoleSkills.operator.%(RecursiveDir)%(Filename)%(Extension)" />
-    <EmbeddedResource Include="../.agents/skills/task-api/**/*"
-                      LogicalName="RoleSkills.task-api.%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../.agents/skills/**/*"
+                      Exclude="../.agents/skills/**/scripts/**;../.agents/skills/**/tests/**"
+                      LogicalName="RoleSkills.%(RecursiveDir)%(Filename)%(Extension)" />
     <EmbeddedResource Include="../docs/quality/design/studio-design-rules.md" LogicalName="RoleSkills.DesignRules" />
     <EmbeddedResource Include="Policies/prompt-rules/*.md"
                       LogicalName="backend/Policies/prompt-rules/%(Filename)%(Extension)" />

@@ -155,6 +155,9 @@ internal static class CliRegistration
         registrations.AddSingleton<ModelRoutingDrill>();
         registrations.AddSingleton<CardMoveStore>();
         registrations.AddSingleton<CardMoveService>();
+        registrations.AddSingleton<DistributionFeed>();
+        registrations.AddSingleton<StepMoveService>();
+        registrations.AddSingleton<ResetTailAllowanceService>();
         // TaskScannerService depends on the one-shot registry, which itself uses selection.
         // Resolve card facts only when an actual coding selection needs them.
         registrations.AddSingleton<Func<CardMoveService>>(sp => () => sp.GetRequiredService<CardMoveService>());
