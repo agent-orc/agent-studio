@@ -170,10 +170,31 @@ public static partial class GoalContracts
         if (goal["rank"] is { } rankNode && (rankNode is not JsonValue rankValue || !rankValue.TryGetValue<int>(out _)))
             throw new InvalidDataException("rank must be a whole number.");
         if (goal["history"] is not (null or JsonArray)) throw new InvalidDataException("history must be an array.");
+        if (goal.ContainsKey("limits"))
+        {
+            if (type != Outcome) throw new InvalidDataException("Only Outcomes may have limits.");
+            if (goal["limits"] is not JsonObject limits)
+                throw new InvalidDataException("limits must be an object.");
+            ValidateActionList(limits, "ownerOnly");
+            ValidateActionList(limits, "forbidden");
+        }
         if (goal.ContainsKey("milestones"))
         {
             if (type != Outcome) throw new InvalidDataException("Only Outcomes may have milestones.");
             ValidateMilestones(goal["milestones"]);
+        }
+    }
+
+    private static void ValidateActionList(JsonObject limits, string field)
+    {
+        if (!limits.ContainsKey(field)) return;
+        if (limits[field] is not JsonArray actions)
+            throw new InvalidDataException($"limits.{field} must be an array.");
+        foreach (var action in actions)
+        {
+            ValidateLine(action, $"limits.{field} action");
+            if (Text(action) is { } id && id != id.Trim())
+                throw new InvalidDataException($"limits.{field} action must not have surrounding whitespace.");
         }
     }
 
@@ -313,6 +334,8 @@ public sealed record GoalMilestone(string Id, string Title, string Due, GoalMile
                 : Moves.Length > 0 ? "moved" : "planned";
 }
 
+public sealed record GoalLimits(string[] OwnerOnly, string[] Forbidden);
+
 public sealed record GoalCheck(string What, string Frequency);
 
 public sealed record GoalThreshold(string Value, string Status);
@@ -357,6 +380,7 @@ public sealed record GoalView
     public int? Rank { get; init; }
     public bool HardLimit { get; init; }
     public string? ContinuesOutcome { get; init; }
+    public GoalLimits? Limits { get; init; }
     public GoalMilestone[] Milestones { get; init; } = [];
     public GoalHistoryEntry[] History { get; init; } = [];
     public GoalHistoryEntry? LastStateChange { get; init; }

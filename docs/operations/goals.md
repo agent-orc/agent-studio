@@ -208,6 +208,41 @@ may mark it as a hard limit (`hardLimit`, default `false`). After creation
 only the Owner sets or clears `hardLimit`, through the governance route;
 `PUT .../goals/{key}` does not change it.
 
+## Outcome action limits
+
+Owner decision of 21 December 2026 ([goal steering, Team loop](../goal-steering/index.html#loop),
+GS-21) adds optional `limits` to schema version 1 Outcome files. When present
+it is an object containing optional `ownerOnly` and `forbidden` arrays of
+non-blank single-line action ids without surrounding whitespace. Guardrail
+files must omit `limits`. Both goal GET routes return `limits` as an object
+with both arrays when stored, or null when absent. Missing arrays are empty.
+Existing files need no migration.
+
+`GoalLimitPolicy.Classify` evaluates an intended team action by id, using
+the stored lists and whether any affected Guardrail has `hardLimit: true`.
+The defaults are:
+
+| Class | Action ids |
+|---|---|
+| Allowed | `create-card` (with goal key after the brief check), `order-ready`, `start-follow-up`, `request-owner-decision`, `move-milestone` (planned milestone, with reason), `write-journal` |
+| Owner needed | `change-budget`, `change-milestone-criteria`, `change-reached-or-missed-milestone-date`, `drop-goal`, `achieve-goal`, `pause-goal`, `production-deploy`, `user-data-restore` |
+| Forbidden | `firewall-change`, `network-policy-change`, `production-switch-over`, `purchase`, `paid-plan`, `credential-create`, `credential-rotate` |
+
+Action ids match case-insensitively. Any action outside the allowed list
+requires the Owner unless it is forbidden. Entries in either stored list
+can restrict an action further. Built-in and per-goal forbidden entries
+take precedence over all other classifications. An action touching a hard
+limit requires the Owner if it is otherwise permitted. Guardrail rank
+continues to order project Guardrails. Production deployment and user-data
+restoration require Owner authorization under the
+[hosting rules](setup/hosting-cluster.md) (K2).
+
+This read-only contract supports classification before action execution.
+The action caller supplies the affected Guardrail fact and satisfies the
+prerequisites, including milestone state, brief checks and card budget.
+Goal create and update requests have no limits field. The reader must be
+deployed to all hosts before per-goal limits are written.
+
 ## Thresholds
 
 A Guardrail has a threshold: the value that tells held from not held, for
