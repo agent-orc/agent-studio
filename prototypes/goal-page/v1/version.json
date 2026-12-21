@@ -1,0 +1,20 @@
+{
+  "number": 1,
+  "title": "Core page U1 to U7 for the Outcome MemoWikis migration",
+  "basedOn": null,
+  "createdBy": "AGT-5287",
+  "createdAt": "2026-12-21",
+  "screens": [
+    {
+      "file": "index.html",
+      "title": "Goal page, MemoWikis migration (example data as of 20 January 2027)",
+      "areas": ["U1", "U2", "U3", "U4", "U5", "U6", "U7"]
+    }
+  ],
+  "tokens": "tokens.css",
+  "changes": [
+    "First version from the Goal page wireframe (F3) and the page areas table (T7) of Dossier docs/goal-steering/index.html.",
+    "Desktop: U1 and U2 across the page, then U3 beside U4, then U5 beside U6 and U7. Phone: one column with U1, U4 and U2 first.",
+    "Clickable: milestone selection shows criteria, forecast and moves and marks the card group; journal filter; Pause and Resume show the paused state locally; theme switch Auto, Light, Dark."
+  ]
+}
