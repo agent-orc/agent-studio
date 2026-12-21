@@ -214,6 +214,14 @@ capacity, loss of the published board, or loss of fresh host capacity resets
 the observation; after a process restart the 20-minute observation starts anew.
 The board header renders the selected project or fleet count as one quiet line.
 
+The same fact source also publishes `chain-head.holding-ready` (AGT-5229). It
+raises one request for each escalated or parked card that has held at least one
+Ready card through a direct dependency for more than 24 hours. The event names
+the head, its blocker, the kind of step it needs and the held Ready cards in
+`cardKey`, `cards` and `reason`. `GET /api/operator/attention` also returns
+the kind of step as `stepCategory`. See
+[Chain heads that hold Ready cards](../system/domains/tasks.md#chain-heads-that-hold-ready-cards-agt-5229).
+
 ## Queue evidence
 
 `GET /api/watcher/queue-evidence?limit=50` reads Ready cards, current pending

@@ -34,6 +34,9 @@ public sealed record OperatorAttentionItem(
     /// <summary>AGT-5018: a Human review occurrence of a concept card waiting for its concept review.</summary>
     public bool ConceptReview { get; init; }
     public string? DecisionId { get; init; }
+    /// <summary>AGT-5229: the kind of step a held chain head needs; null for other types.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? StepCategory { get; init; }
 }
 
 /// <summary>
@@ -80,6 +83,7 @@ public static class OperatorAttention
             {
                 RequiresPersonalApproval = fact.RequiresPersonalApproval,
                 ConceptReview = board?.IsConceptReview(fact) == true,
+                StepCategory = fact.StepCategory,
             })
             .ToArray();
         return new OperatorAttentionResponse(items, items.Length);

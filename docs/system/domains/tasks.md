@@ -2332,6 +2332,44 @@ accept among those cards, and refreshes on the attention poll. An unavailable
 preview is labelled unavailable rather than ready. The background operator
 fact sweep does not run completion checks or Git.
 
+#### Chain heads that hold Ready cards (AGT-5229)
+
+Studio raises one `chain-head.holding-ready` request for each chain head that
+keeps Ready work waiting. A chain head is a card in Escalated, or a card with a
+parked blocker, that is a direct unfulfilled dependency of at least one Ready
+card. The request appears once that head has held a Ready card for more than 24
+hours (`ChainHeadRequests.HeldFor`). A Ready card counts as held from the later
+of two times: when it entered Ready, or when the head escalated or parked. The
+check reads the same dependency and park blocks as
+`GET /api/operator/coding-capacity`. Only direct dependencies count; a card
+further up the chain gets its own request when it holds a Ready card directly.
+
+There is one request per head, and it updates in place. Its occurrence key is
+`chain-head.holding-ready|<project>|<head>|<escalated or parked at>`, so held
+cards that come or go do not raise a second request. The decision stream
+publishes it once. Needs you and `GET /api/operator/attention` show the current
+details:
+
+- `cardKey` and `title`: the head and its title.
+- `cards`: the keys of all Ready cards that wait on the head directly.
+- `observedAt`: the start of the oldest hold, which gives the age.
+- `stepCategory`: the kind of step the head needs, taken from its blocker
+  text. The values are `credential-or-login`, `permission`, `decision`,
+  `export-or-data` and `other`. Permission words are checked first, so
+  "the GitHub App lacks the workflows permission" reads as `permission`, and
+  "needs host and issuer access" reads as `credential-or-login`. A decision
+  park whose text matches no category reads as `decision`.
+- `reason`: the blocker text, the category, the number and keys of the held
+  cards, and the hold in hours.
+
+The request resolves when the head leaves Escalated and its park, or when no
+Ready card depends on it any more. Needs you also hides a request once the live
+board shows the head is no longer escalated or parked. The request is a notice
+inside the existing attention and dismissal rules, and its action opens the
+blocking card. `studio-op watch --decisions` gets it from the decision stream as
+an `other` event. Studio does not act on the head itself. Follow-up rounds after
+a blocker clears belong to AGT-5160.
+
 #### Acceptance candidates (AGT-4290)
 
 Send `includeCandidates: true` to the same readiness POST for a scoped
