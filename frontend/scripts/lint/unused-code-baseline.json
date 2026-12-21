@@ -246,7 +246,6 @@
     "src/app/features/orchestrator/components/board-source-panel/board-source-panel.component.ts#mirrorSyncTone",
     "src/app/features/orchestrator/components/chat-sessions-panel/chat-sessions-panel.component.ts#chatLiveTone",
     "src/app/features/orchestrator/components/git-telemetry-panel/git-telemetry-panel.component.ts#repositoryRefreshState",
-    "src/app/features/orchestrator/components/instruction-catalogue/testing/instruction-fixtures.ts#instructionItem",
     "src/app/features/orchestrator/components/orchestrator-feed/orchestrator-feed.ts#WATCHER_DECISION_TOPIC",
     "src/app/features/orchestrator/components/orchestrator-panel-header/orchestrator-panel-header.component.ts#PANEL_EXECUTION_STATUS",
     "src/app/features/orchestrator/components/orchestrator-project-picker/orchestrator-project-picker.component.ts#OrchestratorProjectPickerComponent",

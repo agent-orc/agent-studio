@@ -2,7 +2,8 @@ import { teamHref } from '../../../../core/navigation/studio-route';
 import type { OrchestratorChatTurn } from '../../../../features/orchestrator';
 import type { ChatEvent, ConversationEvent, RawLineRange, ToolFamily } from 'coding-agent-chat/core';
 import type { LiveChatTurn, LiveChatTurnStep } from '../../state/orchestrator-chat-turn-stream.store';
-import { adaptChatTurnMetadata, chatMetadataLibraryEnabled } from '../../chat-turn-metadata.adapter';
+import { adaptChatTurnMetadata, chatMetadataLibraryEnabled, chatTurnModelLabel } from '../../chat-turn-metadata.adapter';
+import { questionOptionsEvent } from '../../chat-question';
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 
 /**
@@ -89,7 +90,9 @@ export function sameOrchestratorChatTurns(
       && sameAttachments(left.attachments, right.attachments)
       && JSON.stringify(left.proposals ?? null) === JSON.stringify(right.proposals ?? null)
       && JSON.stringify(left.decisions ?? null) === JSON.stringify(right.decisions ?? null)
-      && JSON.stringify(left.noted ?? null) === JSON.stringify(right.noted ?? null);
+      && JSON.stringify(left.noted ?? null) === JSON.stringify(right.noted ?? null)
+      && JSON.stringify(left.question ?? null) === JSON.stringify(right.question ?? null)
+      && JSON.stringify(left.answer ?? null) === JSON.stringify(right.answer ?? null);
   });
 }
 
@@ -148,7 +151,8 @@ function sameAttachments(
  * and persisted attachment URLs, and translates the legacy inline event-card
  * contract into the closest semantic `ConversationEvent` kind.
  *
- * Streamed turns (CH-3) add their step rows, the answer text while it
+ * A reply's structured question (CH-9) follows it as a `question.options`
+ * block. Streamed turns (CH-3) add their step rows, the answer text while it
  * streams, and a Stopped marker; see {@link placeLiveTurns}.
  */
 export function buildOrchestratorConversationEvents(
@@ -187,7 +191,7 @@ export function buildOrchestratorConversationEvents(
       noted.noteIds.map(id => `- \`${id}\``).join('\n'),
     ].filter(Boolean).join('\n\n') : text;
     const libraryMetadata = metadataEnabled && chatMetadataLibraryEnabled()
-      ? adaptChatTurnMetadata(turn.metadata) : null;
+      ? adaptChatTurnMetadata(turn.metadata, turn.configuredModel) : null;
 
     projected.push({
       inputIndex: index,
@@ -196,7 +200,7 @@ export function buildOrchestratorConversationEvents(
         kind: turn.role === 'user' ? 'message.user' : 'message.orchestrator',
         timestamp: turn.ts,
         severity: error ? 'error' : undefined,
-        model: turn.model ?? turn.tokenUsage?.model ?? null,
+        model: chatTurnModelLabel(turn.model ?? turn.tokenUsage?.model, turn.configuredModel),
         thinkingLevel: turn.tokenUsage?.thinkingLevel ?? null,
         rawRange: rangeFor(source, index),
         body,
@@ -224,6 +228,10 @@ export function buildOrchestratorConversationEvents(
         },
       });
     });
+
+    // CH-9: a structured question renders as option buttons below its reply.
+    const question = questionOptionsEvent(turn, turns.slice(index + 1), rangeFor(source, index));
+    if (question) projected.push({ inputIndex: index + 0.999, event: question });
   });
 
   inlineEvents.forEach((event, index) => {

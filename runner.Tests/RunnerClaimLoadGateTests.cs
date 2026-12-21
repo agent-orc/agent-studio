@@ -123,6 +123,66 @@ public sealed class RunnerClaimLoadGateTests
             => heartbeat.TryGetProperty("claimHold", out var hold) && hold.ValueKind != JsonValueKind.Null;
     }
 
+    [Fact]
+    public async Task Coding_heartbeat_names_a_post_merge_reservation_as_its_claim_hold()
+    {
+        // AGT-5237: the reservation closed coding claims for twelve hours while claimHold stayed null.
+        using var root = new AdmissionDirectory();
+        var options = root.Options("coding", hostMaxParallelism: 4, hostCodingSlots: 4, hostReviewSlots: 0);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 20, 15, 6, 0, TimeSpan.Zero));
+        var heartbeats = new List<JsonElement>();
+        var reports = new List<HostReportRequest>();
+        using var handler = new AdmissionTransport(async (request, ct) =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/capabilities", StringComparison.Ordinal))
+                heartbeats.Add((await request.Content!.ReadFromJsonAsync<JsonElement>(ct)).GetProperty("telemetry"));
+            if (path.EndsWith("/reports", StringComparison.Ordinal))
+            {
+                var report = (await request.Content!.ReadFromJsonAsync<HostReportRequest>(ct))!;
+                reports.Add(report);
+                stop.Cancel();
+                return Json(new HostReportResponse("accepted", report.Sequence,
+                    new HostContractRangeDto(HostOrchestratorContract.Current, HostOrchestratorContract.Current),
+                    1, "active", [], []));
+            }
+            return DefaultResponse(request, options);
+        });
+        using var http = new HttpClient(handler) { BaseAddress = new Uri(options.ServerUrl) };
+        using var client = new TaskServerClient(http, options.RunnerId, options: options,
+            usesDurableTaskServer: true, runnerInstanceId: "instance-admission", supportsHostOrchestrator: true)
+        { PostMergeCapacityReserved = true };
+        var daemon = new RemoteRunnerDaemon(options, client, _ => { },
+            telemetryProbe: (active, _) => Sample(clock.GetUtcNow().UtcDateTime, 0, active))
+        {
+            AdmissionClock = clock,
+            AdmissionRoleQuotaProbe = () => 12,
+            AdmissionDiskProbe = () => Disk(false),
+            AdmissionEnvelopeProbe = () => WorkerResourceEnvelope.Compute(12, 4, 0),
+        };
+
+        await daemon.RunAsync(stop.Token);
+
+        var hold = heartbeats[0].GetProperty("claimHold");
+        Assert.Equal("post-merge-reservation", hold.GetProperty("code").GetString());
+        Assert.Equal("Due post-merge window has reserved coding capacity.", hold.GetProperty("reason").GetString());
+        Assert.Equal(clock.GetUtcNow().UtcDateTime, hold.GetProperty("since").GetDateTime());
+        Assert.Equal(0, Assert.Single(reports).Capacity.Free);
+    }
+
+    [Fact]
+    public void Post_merge_reservation_holds_only_an_otherwise_admitting_host()
+    {
+        var open = new HostResourceAdmissionDecision(3, "load/core 0.10 is below 2.00", 0.1);
+        var held = HostAdmissionPolicy.ReservePostMergeCapacity(open, reserved: true);
+        Assert.Equal((0, "post-merge-reservation", "Due post-merge window has reserved coding capacity."),
+            (held.AvailableSlots, held.HoldCode, held.Reason));
+        Assert.Same(open, HostAdmissionPolicy.ReservePostMergeCapacity(open, reserved: false));
+        var loadGate = new HostResourceAdmissionDecision(0, "Sustained load gate closed", 3.1, HoldCode: "host-load-gate");
+        Assert.Same(loadGate, HostAdmissionPolicy.ReservePostMergeCapacity(loadGate, reserved: true));
+    }
+
     [Theory]
     [InlineData("load")]
     [InlineData("quota")]

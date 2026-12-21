@@ -1254,6 +1254,34 @@ test.describe('Project Deploy area (mocked)', () => {
     }
   });
 
+  test('shows the PROD promotion decision and durable owner hold in Delivery', async ({ page }) => {
+    await openDeploy(page, fullMocks());
+    await page.route(`**${DEPLOY}/instance`, route => answer(route, {
+      ...instanceDeployFixture(),
+      promotion: {
+        held: true, holdDecisionId: 'DEC-AGT-1', decisionId: 'DEC-AGT-2', releaseId: 'v0.9.6',
+        choice: 'promote', mode: 'team-member', reason: 'DEV soak and recovery evidence passed.',
+        canManageHold: true, expired: false,
+      },
+    }));
+    await refreshLater(page, 1);
+    const panel = page.getByTestId('prod-promotion');
+    await expect(panel).toContainText('Owner hold');
+    await expect(page.getByTestId('prod-promotion-decision')).toHaveAttribute('href', '#/decisions/DEC-AGT-2');
+    await expect(page.getByTestId('prod-promotion-hold')).toHaveAttribute('href', '#/decisions/DEC-AGT-1');
+    for (const width of [1280, 390] as const) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        await expect(panel).toBeVisible();
+        const overflow = await panel.evaluate(element => element.scrollWidth > element.clientWidth + 1);
+        expect(overflow).toBe(false);
+        fs.mkdirSync(results, { recursive: true });
+        await page.getByTestId('instance-deploy').screenshot({ path: path.join(results, `agt-5036-prod-promotion-${width}-${theme}.png`) });
+      }
+    }
+  });
+
   test('names the step a failed or stalled Studio deploy stopped at (AGT-3879)', async ({ page }) => {
     let run: 'failed' | 'stalled' = 'failed';
     await openDeploy(page, fullMocks());

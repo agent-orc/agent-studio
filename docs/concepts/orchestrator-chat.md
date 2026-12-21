@@ -216,7 +216,8 @@ idempotent migration source and imports it into the Task Server. The source
 file is retained. In local mode, that context-keyed file remains the active
 store.
 
-Side-sheet execution is GPT-only and stateless. The context key selects both
+Side-sheet execution is stateless and limited to the chat model allow-list
+(CH-10; see the runner domain for the list and its default). The context key selects both
 the authoritative thread and the ORCH-1 read digest for the turn, so a task thread
 gets its focused task facts and a project thread cannot receive facts from
 another project.
@@ -910,6 +911,59 @@ is a compact draft row with Create card and Dismiss, then Open and Undo.
 Every other proposal is an approval block that states the effect written by
 the Studio (not the model), the rationale, and Approve and Reject. The block
 is Studio-owned until `coding-agent-chat` ships its approval block (CH-5).
+
+### Structured questions (CH-9)
+
+Slice CH-9 of the [Studio chat parity Dossier](../studio-chat-claude-code-parity/index.html)
+follows decision CH-D7 option A (generic parts in `coding-agent-chat`,
+Studio-specific parts in the Studio), released by the owner on 13 December
+2026. The option block is the library's `question.options` event (0.6.0);
+the Studio parses, stores and delivers the answer.
+
+**Contract.** When the model needs a choice, it ends its answer with one
+fenced block:
+
+````text
+```studio-question
+{"id": "deploy-target", "question": "Where should it run?",
+ "options": [{"id": "staging", "label": "Staging", "detail": "Safe first stop.", "recommended": true},
+             {"id": "production", "label": "Production"}],
+ "allowOther": true}
+```
+````
+
+`ChatQuestionParser` reads the first block of the final agent message. A
+valid block has a non-empty `id` and `question`, 2 to 6 options with unique
+non-empty `id` and `label`, optional `detail` and `recommended` (only the
+first recommended option counts) and optional `allowOther` (default false).
+It leaves the displayed text and streamed `text.completed` events and is
+stored as `question` on the reply turn. A malformed block (invalid JSON, a
+missing field, fewer than 2 or more than 6 options, duplicate option ids)
+stays in the text as written and the turn completes normally. A stopped or
+failed turn hides a valid block and asks nothing. The scoped preamble
+describes the format and says the answer arrives as the next message.
+
+**Answer.** The send body of both `POST .../orchestrator-chat` and
+`POST .../orchestrator-chat/turns` (and a queued follow-up) takes an optional
+`answer: { questionId, optionId?, text? }` with exactly one of `optionId` or
+`text`; anything else is refused with `400 chat-question-answer-invalid`
+before a turn is stored. The answer is stored as `answer` on the user turn.
+The message text names the question id and the option id or the person's
+text, for example ``Answer to question `deploy-target`: Staging (option
+`staging`)``, so the model reads the choice. Combined queued follow-ups keep
+the latest answer.
+
+**Storage.** Local JSONL turns carry `question` and `answer` as optional
+fields. The Task Server keeps them in the turn's `member_turn_json` column
+(no schema change), outside the payload hash, with their own replay
+comparison; turns written before CH-9 load and replay unchanged.
+
+**Side sheet.** `buildOrchestratorConversationEvents` adds a
+`question.options` event (id `<replyTurnId>:question`) after its reply. Its
+`answer` is the first later user turn whose `answer.questionId` matches, so
+a reload shows the choice read-only. `(optionChosen)` on
+`<cac-conversation-view>` sends the answer as the next user message, or
+queues it as a follow-up while a turn runs (`chat-question.ts`).
 
 ### Team-member chat notes (AGT-5104)
 

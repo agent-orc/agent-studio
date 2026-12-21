@@ -203,7 +203,12 @@ export interface OrchestratorChatTurn {
   ts: string;
   role: 'user' | 'orchestrator';
   text: string;
+  /** The model that ran the turn. */
   model?: string | null;
+  /** The CLI that ran the turn. */
+  cliType?: string | null;
+  /** The model the turn was configured with; differs from `model` after a fallback (CH-10). */
+  configuredModel?: string | null;
   tokenUsage?: OrchestratorTokenUsage | null;
   metadata?: StudioChatTurnMetadata | null;
   errorMessage?: string | null;
@@ -213,6 +218,27 @@ export interface OrchestratorChatTurn {
   proposals?: ChatActionProposal[] | null;
   decisions?: ChatDecision[] | null;
   noted?: { workspaceId: string; instanceId: string; noteIds: string[] } | null;
+  /** Structured question of this reply from a fenced `studio-question` block (CH-9). */
+  question?: ChatQuestion | null;
+  /** The structured answer this user turn gave to an earlier question (CH-9). */
+  answer?: ChatQuestionAnswer | null;
+}
+
+/** A question with 2 to 6 option buttons (CH-9, backend `ChatQuestion`). */
+interface ChatQuestion {
+  /** The model's question id; the answer names it. */
+  id: string;
+  question: string;
+  options: { id: string; label: string; detail?: string | null; recommended: boolean }[];
+  /** Offer a free-text Other answer next to the options. */
+  allowOther: boolean;
+}
+
+/** The person's answer to a {@link ChatQuestion}: an option id or free text (backend `ChatQuestionAnswer`). */
+export interface ChatQuestionAnswer {
+  questionId: string;
+  optionId?: string | null;
+  text?: string | null;
 }
 
 export interface ChatDecision {
@@ -345,6 +371,21 @@ export interface OrchestratorChatTurnEventPage {
   lastSeq: number;
   droppedEvents: number;
   events: OrchestratorChatTurnStreamEvent[];
+}
+
+/** One CLI of the chat model allow-list (CH-10, backend `ChatModelAllowListEntry`). */
+export interface ChatModelAllowListEntry {
+  cliType: string;
+  /** Model ids; an entry ending in `*` allows every id with that prefix. */
+  models: string[];
+  /** Allowed efforts; empty when the CLI takes no effort choice. */
+  thinkingLevels: string[];
+}
+
+/** Answer of `GET /api/runner/orchestrator-chat/model-allow-list` (backend `ChatModelAllowList`). */
+export interface ChatModelAllowList {
+  entries: ChatModelAllowListEntry[];
+  default: { cliType: string; model: string; thinkingLevel: string | null };
 }
 
 export interface StudioChatTurnMetadata {

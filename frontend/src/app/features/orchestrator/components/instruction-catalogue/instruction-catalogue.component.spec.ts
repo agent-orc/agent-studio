@@ -106,6 +106,21 @@ describe('InstructionCatalogueComponent', () => {
     expect(host.textContent).not.toContain('No Git history');
   });
 
+  it('shows the installed package version and its source', async () => {
+    const catalogue: InstructionCatalogResponse = {
+      ...CATALOG,
+      items: CATALOG.items.map(item => item.type === 'skill' ? {
+        ...item, version: { label: '1.2.3', id: 'sha256:abc', source: 'package' },
+      } : item),
+    };
+    const fixture = await mount(catalogue, null, true);
+    const version = (fixture.nativeElement as HTMLElement).querySelector(
+      '[data-testid="instruction-row-skill:.agents/skills/visual-design/SKILL.md"] [data-testid="instruction-version"] code');
+    expect(version?.textContent?.trim()).toBe('1.2.3');
+    expect(version?.getAttribute('title')).toBe('Package version sha256:abc');
+    expect(version?.parentElement?.textContent).toContain('Package version');
+  });
+
   it('keeps the last change column and the history notice on the project prompts page', async () => {
     const withoutGit: InstructionCatalogResponse = {
       ...CATALOG,

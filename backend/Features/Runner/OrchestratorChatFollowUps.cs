@@ -152,7 +152,8 @@ internal static class OrchestratorChatFollowUpPrompt
     /// <summary>
     /// One send body for the queued messages, oldest first: the texts joined
     /// by blank lines, every attachment, and the latest message's model,
-    /// thinking level, navigation context and context envelope.
+    /// thinking level, navigation context and context envelope. The latest
+    /// question answer (CH-9) is kept, so a queued option click still records it.
     /// </summary>
     internal static SendOrchestratorChatRequest Combine(IReadOnlyList<OrchestratorChatFollowUp> items)
     {
@@ -161,6 +162,7 @@ internal static class OrchestratorChatFollowUpPrompt
         {
             Text = string.Join("\n\n", items.Select(item => item.Request.Text.Trim())),
             Attachments = CombinedAttachments(items),
+            Answer = LatestAnswer(items),
         };
     }
 
@@ -199,8 +201,16 @@ internal static class OrchestratorChatFollowUpPrompt
         lines.Add("New message:");
         lines.Add(sendNow.Request.Text.Trim());
         var all = otherQueued.Append(sendNow).ToList();
-        return sendNow.Request with { Text = string.Join("\n", lines), Attachments = CombinedAttachments(all) };
+        return sendNow.Request with
+        {
+            Text = string.Join("\n", lines),
+            Attachments = CombinedAttachments(all),
+            Answer = LatestAnswer(all),
+        };
     }
+
+    private static ChatQuestionAnswer? LatestAnswer(IReadOnlyList<OrchestratorChatFollowUp> items)
+        => items.Select(item => item.Request.Answer).LastOrDefault(answer => answer is not null);
 
     private static List<OrchestratorChatAttachment>? CombinedAttachments(IReadOnlyList<OrchestratorChatFollowUp> items)
     {

@@ -1,0 +1,902 @@
+<!doctype html>
+<html lang="en" data-document-pattern="concept">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guardrail thresholds and owners | Dossier</title>
+<style data-article-template="v3">
+    /* Dossier document style v3 (AGT-4770, decision E9). Copy this block
+       verbatim; add page-specific CSS in a second <style> block after it.
+       Every component is shown in article-document-v3-example.html. */
+    :root {
+      color-scheme: light dark;
+      --article-paper: light-dark(#ffffff, #0b1430);
+      --article-band-soft: light-dark(#e8edfb, #16214a);
+      --article-surface: light-dark(#f4f6fd, #111b3d);
+      --article-surface-strong: light-dark(#dce3f7, #22305f);
+      --article-ink: light-dark(#14161c, #eef1fa);
+      --article-muted: light-dark(#4a5068, #b8c1dd);
+      --article-faint: light-dark(#555b73, #a3acca);
+      --article-line: light-dark(#c9d1ea, #2c3a6b);
+      --article-link: light-dark(#2546b8, #a9bcff);
+      --article-link-soft: light-dark(#dfe6fb, #1c2a5e);
+      --article-good: light-dark(#18753a, #6fcf8a);
+      --article-good-soft: light-dark(#e3f3e8, #12301f);
+      --article-warn: light-dark(#8b5a00, #f0c060);
+      --article-warn-soft: light-dark(#fbf0d9, #33290f);
+      --article-bad: light-dark(#b72f2f, #ff8f8f);
+      --article-bad-soft: light-dark(#fbe7e7, #3a1a22);
+      /* Header band: solid royal blue in both themes, white text only. */
+      --article-band: #2c50d0;
+      --article-on-band: #ffffff;
+      --article-on-band-muted: #dfe6fb;
+      /* Categorical colours. One meaning per colour per page; the caption
+         or legend names it. --cat-N-ink is the text colour inside a fill. */
+      --cat-1: #257de0; --cat-1-ink: #000000;
+      --cat-2: #f47230; --cat-2-ink: #14161c;
+      --cat-3: #00b894; --cat-3-ink: #14161c;
+      --cat-4: #f2a600; --cat-4-ink: #14161c;
+      --cat-5: #ee7fac; --cat-5-ink: #14161c;
+      --cat-6: #008a17; --cat-6-ink: #ffffff;
+      --cat-7: #7b5cd6; --cat-7-ink: #ffffff;
+      --cat-8: #8a93a5; --cat-8-ink: #14161c;
+      --article-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+      --article-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+      --article-wide: 1120px;
+      --article-measure: 72ch;
+      --article-gutter: max(20px, calc((100% - var(--article-wide)) / 2));
+    }
+
+    * { box-sizing: border-box; }
+    html { background: var(--article-paper); scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 16.5px/1.65 var(--article-sans);
+      text-rendering: optimizeLegibility;
+    }
+    a { color: var(--article-link); text-underline-offset: 0.16em; }
+    :focus-visible { outline: 2px solid var(--article-link); outline-offset: 3px; border-radius: 3px; }
+    code {
+      padding: 0.08em 0.34em;
+      border-radius: 4px;
+      background: var(--article-surface-strong);
+      font: 0.86em/1.5 var(--article-mono);
+      overflow-wrap: anywhere;
+    }
+    pre {
+      overflow-x: auto;
+      margin: 20px 0;
+      padding: 14px 16px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    pre code { padding: 0; background: transparent; }
+
+    /* Header band: finding, proposal, date and sources, key figures, jump bar. */
+    .doc-band {
+      padding: 52px var(--article-gutter) 22px;
+      background: var(--article-band);
+      color: var(--article-on-band);
+      print-color-adjust: exact;
+    }
+    .doc-band :focus-visible { outline-color: var(--article-on-band); }
+    .doc-band a { color: var(--article-on-band); }
+    .doc-band h1 {
+      max-width: 34ch;
+      margin: 0 0 16px;
+      font-size: clamp(1.75rem, 4vw, 2.75rem);
+      font-weight: 750;
+      line-height: 1.14;
+      letter-spacing: -0.02em;
+      text-wrap: balance;
+    }
+    .doc-band .lede { max-width: 74ch; margin: 0 0 14px; font-size: 1.1rem; line-height: 1.6; }
+    .doc-band .meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 20px;
+      margin: 0;
+      color: var(--article-on-band-muted);
+      font-size: 0.85rem;
+    }
+    .doc-band .meta b { color: var(--article-on-band); font-weight: 650; }
+    .figures {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+      gap: 18px 28px;
+      margin: 34px 0 30px;
+      padding: 0;
+      list-style: none;
+    }
+    .figure { margin: 0; padding-top: 10px; border-top: 1px solid var(--article-on-band); }
+    .figure b {
+      display: block;
+      font-size: clamp(1.9rem, 3.4vw, 2.6rem);
+      font-weight: 750;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
+    }
+    .figure span { display: block; margin-top: 6px; color: var(--article-on-band-muted); font-size: 0.85rem; line-height: 1.4; }
+    .jump {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 16px;
+      border-top: 1px solid color-mix(in srgb, var(--article-on-band) 30%, var(--article-band));
+    }
+    .jump a {
+      padding: 5px 13px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--article-on-band) 10%, var(--article-band));
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .jump a:hover { background: color-mix(in srgb, var(--article-on-band) 16%, var(--article-band)); text-decoration: underline; }
+
+    /* Sections run full width and alternate white and light blue. Prose keeps
+       a bounded measure; tables, charts, and figures use the wide column. */
+    main > section { padding: 52px var(--article-gutter) 56px; scroll-margin-top: 8px; }
+    main > section:nth-of-type(even) { background: var(--article-band-soft); }
+    main > section > :is(p, ul, ol, h2, h3, h4, blockquote, dl, .callout, .box) { max-width: var(--article-measure); }
+    h2, h3, h4 { text-wrap: balance; }
+    h2 { margin: 0 0 12px; font-size: 1.6rem; line-height: 1.25; letter-spacing: -0.01em; }
+    h3 { margin: 30px 0 8px; font-size: 1.12rem; line-height: 1.35; }
+    h4 { margin: 0 0 6px; font-size: 0.96rem; }
+    p { margin: 0 0 16px; }
+    p:last-child { margin-bottom: 0; }
+    ul, ol { margin: 0 0 16px; padding-left: 22px; }
+    li + li { margin-top: 5px; }
+    .section-lede { color: var(--article-muted); font-size: 1.06rem; }
+    .dim { color: var(--article-muted); }
+    figure { margin: 26px 0; }
+    figcaption { margin-top: 10px; color: var(--article-muted); font-size: 0.84rem; line-height: 1.5; max-width: var(--article-measure); }
+    figcaption b { color: var(--article-ink); }
+
+    /* Tables: right-aligned tabular numbers, an ID column, stacked on phones. */
+    table {
+      width: 100%;
+      margin: 20px 0 8px;
+      border-collapse: collapse;
+      background: var(--article-paper);
+      font-size: 0.9rem;
+      line-height: 1.45;
+    }
+    th, td { padding: 9px 12px; border-bottom: 1px solid var(--article-line); text-align: left; vertical-align: top; }
+    thead th { background: var(--article-surface-strong); font-size: 0.8rem; font-weight: 700; white-space: nowrap; }
+    tbody th { font-weight: 650; }
+    tbody tr:hover > :not(.heat) { background: var(--article-surface); }
+    caption { padding: 0 0 8px; color: var(--article-muted); font-size: 0.84rem; text-align: left; caption-side: top; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .id { width: 1%; color: var(--article-faint); font: 0.8rem/1.6 var(--article-mono); white-space: nowrap; }
+    tfoot td, tfoot th { border-bottom: 0; border-top: 2px solid var(--article-line); font-weight: 700; }
+
+    /* Categorical colour classes, shared by bars, legends, diagram nodes. */
+    .c1 { --c: var(--cat-1); --c-ink: var(--cat-1-ink); }
+    .c2 { --c: var(--cat-2); --c-ink: var(--cat-2-ink); }
+    .c3 { --c: var(--cat-3); --c-ink: var(--cat-3-ink); }
+    .c4 { --c: var(--cat-4); --c-ink: var(--cat-4-ink); }
+    .c5 { --c: var(--cat-5); --c-ink: var(--cat-5-ink); }
+    .c6 { --c: var(--cat-6); --c-ink: var(--cat-6-ink); }
+    .c7 { --c: var(--cat-7); --c-ink: var(--cat-7-ink); }
+    .c8 { --c: var(--cat-8); --c-ink: var(--cat-8-ink); }
+    .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 14px; padding: 0; list-style: none; font-size: 0.86rem; }
+    .legend li { margin: 0; transition: opacity 0.15s; }
+    .legend li::before {
+      content: "";
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      margin-right: 7px;
+      border-radius: 3px;
+      background: var(--c);
+      vertical-align: -1px;
+    }
+
+    /* Stacked bars: one row per subject, one flex segment per category. */
+    .chart { margin: 26px 0; }
+    .stack-rows { display: grid; gap: 8px; }
+    .stack-row {
+      display: grid;
+      grid-template-columns: minmax(5.5rem, 10rem) minmax(0, 1fr) 3.5rem;
+      gap: 12px;
+      align-items: center;
+    }
+    .stack-label { color: var(--article-muted); font-size: 0.86rem; line-height: 1.3; }
+    .stack-total { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+    .stack { display: flex; gap: 2px; height: 30px; overflow: hidden; border-radius: 5px; }
+    .seg {
+      display: flex;
+      flex: var(--n, 1) 1 0;
+      align-items: center;
+      justify-content: center;
+      min-width: 3px;
+      overflow: hidden;
+      background: var(--c);
+      color: var(--c-ink);
+      font-size: 0.8rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      transition: opacity 0.15s;
+    }
+    .chart:has(.c1:hover) :is(.seg, .legend li):not(.c1),
+    .chart:has(.c2:hover) :is(.seg, .legend li):not(.c2),
+    .chart:has(.c3:hover) :is(.seg, .legend li):not(.c3),
+    .chart:has(.c4:hover) :is(.seg, .legend li):not(.c4),
+    .chart:has(.c5:hover) :is(.seg, .legend li):not(.c5),
+    .chart:has(.c6:hover) :is(.seg, .legend li):not(.c6),
+    .chart:has(.c7:hover) :is(.seg, .legend li):not(.c7),
+    .chart:has(.c8:hover) :is(.seg, .legend li):not(.c8) { opacity: 0.28; }
+
+    /* Matrix tables: cell background is a colour-mix by value (--v: 0% to 100%). */
+    .matrix { --matrix-hue: var(--cat-1); }
+    .matrix td.heat { background: color-mix(in srgb, var(--matrix-hue) calc(var(--v, 0%) * 0.5), var(--article-paper)); font-weight: 600; }
+    .matrix tbody tr:hover > * { box-shadow: inset 0 -2px 0 var(--article-link); }
+    .ramp { display: flex; align-items: center; gap: 8px; color: var(--article-muted); font-size: 0.8rem; }
+    .ramp i {
+      display: block;
+      width: 120px;
+      height: 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 3px;
+      background: linear-gradient(to right, var(--article-paper), color-mix(in srgb, var(--matrix-hue, var(--cat-1)) 50%, var(--article-paper)));
+    }
+
+    /* Inline SVG diagrams: boxes, labelled arrows, hover highlighting. */
+    .diagram-wrap {
+      margin: 26px 0 0;
+      padding: 14px;
+      overflow-x: auto;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    svg.diagram { display: block; width: 100%; min-width: 600px; height: auto; font-family: var(--article-sans); }
+    /* An uncoloured node is neutral; a .cN class gives it a categorical meaning. */
+    .diagram .node rect { fill: color-mix(in srgb, var(--c, var(--article-faint)) 14%, var(--article-paper)); stroke: var(--c, var(--article-faint)); stroke-width: 1.5; }
+    .diagram .node text { fill: var(--article-ink); font-size: 14px; font-weight: 650; }
+    .diagram .node text.sub { fill: var(--article-muted); font-size: 12px; font-weight: 400; }
+    .diagram .edge path { fill: none; stroke: var(--article-faint); stroke-width: 1.6; }
+    .diagram .edge text { fill: var(--article-muted); font-size: 12px; paint-order: stroke; stroke: var(--article-paper); stroke-width: 4px; stroke-linejoin: round; }
+    .diagram .arrowhead { fill: var(--article-faint); }
+    .diagram :is(.node, .edge) { transition: opacity 0.15s; }
+    .diagram .node { cursor: default; outline: none; }
+    .diagram .node:is(:hover, :focus-visible) rect { stroke-width: 3; }
+    .diagram[data-focus] :is(.node, .edge):not(.is-lit) { opacity: 0.22; }
+    .diagram .edge.is-lit path { stroke: var(--article-ink); }
+
+    /* Callouts and boxes: tinted surfaces, never a coloured left edge. */
+    .box,
+    .callout {
+      margin: 22px 0;
+      padding: 18px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-surface);
+    }
+    .callout > h3:first-child, .box > h3:first-child { margin-top: 0; }
+    .box.accent,
+    .callout[data-tone="accent"] { border-color: color-mix(in srgb, var(--article-link) 35%, var(--article-line)); background: var(--article-link-soft); }
+    .box.good,
+    .callout[data-tone="good"] { border-color: color-mix(in srgb, var(--article-good) 35%, var(--article-line)); background: var(--article-good-soft); }
+    .box.warn,
+    .callout[data-tone="warn"] { border-color: color-mix(in srgb, var(--article-warn) 35%, var(--article-line)); background: var(--article-warn-soft); }
+    .box.bad,
+    .callout[data-tone="bad"] { border-color: color-mix(in srgb, var(--article-bad) 35%, var(--article-line)); background: var(--article-bad-soft); }
+    .badge {
+      display: inline-block;
+      padding: 1px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.74rem;
+      font-weight: 700;
+      line-height: 1.6;
+      vertical-align: 0.1em;
+      white-space: nowrap;
+    }
+    .badge.good { background: var(--article-good-soft); color: var(--article-good); }
+    .badge.warn { background: var(--article-warn-soft); color: var(--article-warn); }
+    .badge.bad { background: var(--article-bad-soft); color: var(--article-bad); }
+    .badge.accent { background: var(--article-link-soft); color: var(--article-link); }
+
+    /* Alternatives and evidence, shared with the v2 contracts. */
+    .variant-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; margin: 22px 0; }
+    .variant {
+      min-width: 0;
+      padding: 18px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .variant h3 { margin: 0 0 8px; }
+    .variant img,
+    .variant svg { display: block; width: 100%; height: auto; margin-top: 12px; }
+    [data-document-pattern="ui"] .variant-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .evidence-list { display: grid; gap: 10px; margin: 22px 0; max-width: 860px; }
+    .evidence {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 10px 14px;
+      align-items: start;
+      padding: 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      text-decoration: none;
+    }
+    a.evidence:hover { border-color: var(--article-link); background: var(--article-link-soft); }
+    .evidence-class {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.72rem;
+      font-weight: 750;
+      white-space: nowrap;
+    }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="observed"] { background: var(--article-good-soft); color: var(--article-good); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="inferred"] { background: var(--article-warn-soft); color: var(--article-warn); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="proposed"] { background: var(--article-link-soft); color: var(--article-link); }
+    .evidence b { display: block; margin-bottom: 2px; font-size: 0.92rem; }
+    .evidence small { display: block; color: var(--article-muted); font-size: 0.82rem; line-height: 1.45; }
+
+    /* Screenshot evidence figures (contract: article-document-authoring.md). */
+    .breakout,
+    .media-breakout { width: 100%; }
+    .evidence-figure { margin: 32px 0; }
+    .evidence-captures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 12px; }
+    .evidence-capture {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    .evidence-capture > img { display: block; width: 100%; height: auto; }
+    .capture-theme,
+    .figure-annotation {
+      position: absolute;
+      z-index: 1;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-surface);
+      color: var(--article-muted);
+      font-size: 0.7rem;
+      font-weight: 750;
+      line-height: 1.35;
+    }
+    .capture-theme { top: 10px; left: 10px; padding: 3px 8px; }
+    .figure-annotation {
+      right: 12px;
+      bottom: 12px;
+      max-width: min(28ch, calc(100% - 24px));
+      padding: 5px 10px;
+      border-color: color-mix(in srgb, var(--article-link) 45%, var(--article-line));
+      background: var(--article-link-soft);
+      color: var(--article-link);
+    }
+    .figure-claim { display: block; color: var(--article-ink); font-size: 0.86rem; }
+    .figure-as-of { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; color: var(--article-faint); font-size: 0.76rem; }
+
+    /* Decision points: the Studio viewer enhances data-decision-* markup. */
+    .decision {
+      max-width: 880px;
+      margin: 22px 0;
+      padding: 20px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .decision > h3 { margin: 0 0 6px; }
+    .decision label[data-option-id] {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      margin-top: 10px;
+      padding: 12px 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    .decision label[data-option-id]:has(input:checked) {
+      border-color: color-mix(in srgb, var(--article-link) 55%, var(--article-line));
+      background: var(--article-link-soft);
+    }
+    .decision label[data-option-id] input { margin-top: 0.3em; accent-color: var(--article-band); }
+    .decision .d { display: block; color: var(--article-muted); font-size: 0.9rem; }
+    .decision [data-comment] { margin-top: 12px; }
+    .decision textarea {
+      width: 100%;
+      min-height: 3.2em;
+      padding: 8px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 8px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: inherit;
+      font-size: 0.9rem;
+    }
+    .decision .decision-record { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--article-line); font-size: 0.92rem; }
+
+    .implementation-log { max-width: var(--article-measure); }
+    .implementation-log li span { display: block; color: var(--article-muted); font-size: 0.92rem; }
+
+    /* Optional clickable references: blocks with data-ref and a selection bar. */
+    [data-ref] { position: relative; border-radius: 10px; }
+    [data-ref].is-ref-selected { outline: 2px solid var(--article-link); outline-offset: 8px; }
+    .ref-toggle {
+      position: absolute;
+      top: 0;
+      right: 0;
+      z-index: 2;
+      padding: 2px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-muted);
+      font: 650 0.74rem/1.6 var(--article-sans);
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    [data-ref]:is(:hover, :focus-within) > .ref-toggle,
+    .ref-toggle[aria-pressed="true"] { opacity: 1; }
+    .ref-toggle[aria-pressed="true"] { border-color: var(--article-link); background: var(--article-link-soft); color: var(--article-link); }
+    .ref-bar {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      z-index: 10;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      align-items: center;
+      width: max-content;
+      max-width: calc(100% - 24px);
+      padding: 8px 10px 8px 16px;
+      border-radius: 16px;
+      background: var(--article-ink);
+      color: var(--article-paper);
+      box-shadow: 0 8px 28px rgb(0 0 0 / 0.28);
+      font-size: 0.86rem;
+      transform: translateX(-50%);
+    }
+    .ref-bar[hidden] { display: none; }
+    .ref-bar output { min-width: 0; max-width: 60ch; overflow-wrap: anywhere; user-select: all; }
+    .ref-bar button {
+      padding: 4px 12px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 650 0.8rem/1.5 var(--article-sans);
+      cursor: pointer;
+    }
+
+    @media (hover: none) {
+      .ref-toggle { opacity: 1; }
+    }
+
+    @media (max-width: 640px) {
+      body { font-size: 16px; }
+      .doc-band { padding-top: 34px; }
+      main > section { padding-top: 38px; padding-bottom: 42px; }
+      h2 { font-size: 1.4rem; }
+      .stack-row { grid-template-columns: minmax(0, 1fr) 3rem; }
+      .stack-label { grid-column: 1 / -1; }
+      .evidence { grid-template-columns: 1fr; }
+      .evidence-captures,
+      [data-document-pattern="ui"] .variant-grid { grid-template-columns: 1fr; }
+      /* Phone tables: each row becomes a block, labels come from the header. */
+      table:not(.keep-grid),
+      table:not(.keep-grid) :is(caption, thead, tbody, tfoot, tr, th, td) { display: block; }
+      table:not(.keep-grid) { background: transparent; }
+      table:not(.keep-grid) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      table:not(.keep-grid) tr { margin: 0 0 10px; padding: 6px 0; border: 1px solid var(--article-line); border-radius: 10px; background: var(--article-paper); }
+      table:not(.keep-grid) :is(td, th) { border: 0; padding: 4px 14px; text-align: left; white-space: normal; width: auto; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id) { display: grid; grid-template-columns: minmax(7em, 42%) minmax(0, 1fr); gap: 12px; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id)::before { content: attr(data-label); color: var(--article-faint); font: 600 0.8rem/1.6 var(--article-sans); }
+      table:not(.keep-grid) th[scope="row"] { padding-top: 6px; font-size: 0.98rem; }
+      table:not(.keep-grid) .num { text-align: right; }
+      table:not(.keep-grid) td.id { display: block; padding-bottom: 0; }
+      table:not(.keep-grid) td.id::before { content: none; }
+      table:not(.keep-grid) td.id:empty { display: none; }
+      table:not(.keep-grid) .num::before { text-align: left; }
+      table.keep-grid { display: block; overflow-x: auto; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *,
+      *::before,
+      *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; }
+    }
+
+    @media print {
+      .jump, .ref-toggle, .ref-bar { display: none !important; }
+      main > section { break-inside: avoid-page; }
+    }
+  </style>
+<style>
+  .guardrails { table-layout: fixed; }
+  .guardrails th:first-child { width: 8%; }
+  .guardrails th:nth-child(2) { width: 21%; }
+  .guardrails th:nth-child(3) { width: 20%; }
+  .guardrails th:nth-child(4) { width: 18%; }
+  .guardrails th:nth-child(5) { width: 18%; }
+  .guardrails th:nth-child(6) { width: 15%; }
+  .guardrails td, .decisions td { overflow-wrap: anywhere; }
+  .guardrails td p, .decisions td p { margin: 8px 0; }
+  .flag { display: inline-block; font-size: .79rem; font-weight: 700; padding: 3px 7px; border-radius: 4px; }
+  .flag.unknown { background: var(--cat-8); color: var(--cat-8-ink); }
+  .flag.held { background: var(--cat-6); color: var(--cat-6-ink); }
+  .flag.breach { background: var(--cat-2); color: var(--cat-2-ink); }
+  .flag.hard { border: 1px solid var(--article-line); margin-top: 5px; }
+  .call { max-width: var(--article-measure); border-bottom: 1px solid var(--article-line); padding: 10px 0; }
+  .call summary { cursor: pointer; }
+  .call p { margin-top: 12px; margin-bottom: 4px; }
+  .call pre { margin-top: 5px; }
+  @media (max-width: 760px) { .guardrails { table-layout: auto; } .guardrails th:first-child { width: auto; } .guardrails td[data-label], .decisions td[data-label] { grid-template-columns: minmax(0, 1fr) !important; gap: 4px !important; } }
+</style>
+</head>
+<body>
+<header class="doc-band" id="top">
+  <h1>Eight Guardrails need one confirmation round, and documented drift already exceeds its limit.</h1>
+  <p class="lede">Confirm measurable thresholds and accountable owners in the Owner’s E11 round. Keep the two hard limits and require current evidence for them. The 21 December checkout passes blocking frontend lint, while a documentation finding first recorded in June remains open.</p>
+  <p class="meta"><span><b>As of</b> <time datetime="2026-12-21">21 December 2026</time></span><span><b>Sources</b> AGT-5235 live snapshot, checkout 5c36457fe9, retained reports and lint</span><span><b>Status</b> decision-pending</span></p>
+  <ul class="figures" aria-label="Key figures">
+    <li class="figure"><b>8</b><span>proposed thresholds, zero reported goals in supplied snapshot</span></li>
+    <li class="figure"><b>5</b><span>Guardrails currently assigned to absent role instances</span></li>
+    <li class="figure"><b>2</b><span>hard limits needing current proof</span></li>
+    <li class="figure"><b>182 d</b><span>age of one revalidated documentation finding</span></li>
+    <li class="figure"><b>0</b><span>blocking frontend lint findings at tested revision</span></li>
+  </ul>
+  <nav class="jump" aria-label="Sections"><a href="#recommendation">Recommendation</a><a href="#evidence">Evidence</a><a href="#alternatives">Alternatives</a><a href="#open-decisions">Open decisions</a><a href="#operator">Operator calls</a><a href="#implementation">Measurement slices</a></nav>
+</header>
+<main>
+<section id="recommendation" data-concept-section="recommendation">
+  <h2>Recommendation</h2>
+  <p class="section-lede">Select A in each decision, with the provider allocations recorded in D4 during the same round. Adopt the tighter measurement definitions and assign the reporting owners in the table. The thresholds stay proposed until the Owner applies governance.</p>
+  <p>The Owner’s E11 decision on 21 December is quoted in AGT-5235: <q>The operator proposes thresholds and owners; the owner confirms them in one round.</q> The supplied live snapshot for workspace <code>ws-test</code> says all eight Guardrails have been <code>defined</code> since 8 December, with proposed thresholds and no report. These records are the baseline for this proposal. AGT is the project short code.</p>
+  <figure class="chart" data-ref="F1 Evidence readiness">
+    <ul class="legend"><li class="c6">Held on tested checkout</li><li class="c2">Verified breach candidate</li><li class="c8">Current value unknown</li></ul>
+    <div class="stack-rows"><div class="stack-row"><span class="stack-label">Eight thresholds</span><div class="stack" role="img" aria-label="1 held, 1 breach candidate, 6 unknown"><span class="seg c6" style="--n:1">1</span><span class="seg c2" style="--n:1">1</span><span class="seg c8" style="--n:6">6</span></div><span class="stack-total">8</span></div></div>
+    <figcaption><b>F1 · Evidence at the proposed limits.</b> G7 passes on the checked revision, G8 has a verified age above the proposed threshold, and the other six need current operational or release evidence. Colour labels identify evidence states.</figcaption>
+  </figure>
+  <p><b>Priority for the round.</b> Read G1’s current finding inventory and G2’s current assurance receipt first. If either is over its limit, report the breach immediately after confirmation and apply its stated hard-limit consequence. The checkout has no current complete live receipt for either, so neither can be certified held or definitely breached. Owner decisions on conflicting work should use that evidence.</p>
+  <h3>Reporting ownership</h3>
+  <p>Four catalog roles cover the five formerly unstaffed Guardrails. Activate Security officer, Operations warden, Reliability engineer (owns G3 and G6), and Documentation editor for AGT in ws-test. Resolve their actual generated handles before any field PUT. Riley is proposed for G5 because the Review charter specifically owns rounds per card. Jordan contributes quality causes. Quinn’s active Cost controller instance owns G4 and Alex owns G7.</p>
+  <p>In the supplied snapshot, Casey and the workspace Cost controller are active. Riley, Jordan, Alex, Avery and the project Product manager remain in shadow until 23 December. Confirming ownership can be done in the round, with publication beginning when the relevant member is active and has <code>team-member.report.publish</code> and project scope. Morgan is object-only. The charters are under <a href="../../backend/Policies/team-members">backend/Policies/team-members/</a>.</p>
+  <p>Check frequencies are independent of occurrence cadence. The operator checks hourly G3 and event-driven G6/G7 when evidence arrives, and reviews daily G1/G2/G4 and weekly G5/G8, until active owners can publish at those cadences. Reliability's default report is daily; use its hourly standstill reading between reports. For any gap, the operator obtains the measurement and ensures that an active, scoped reporting member has measured evidence in its occurrence grounds.</p>
+</section>
+<section id="evidence" data-concept-section="evidence">
+  <h2>Evidence</h2>
+  <p class="section-lede">One row per Guardrail. The sources distinguish executable measurement paths, retained observations and missing coverage. The checkout contains neither the live goal revisions nor the authenticated installation store snapshot. Values from older rehearsals and tests retain their original scope.</p>
+  <table class="guardrails" data-ref="T1 Guardrail measurements and owners"><caption>Threshold, check, source, 21 December value, confirmation effect and reporting owner. Grey means unknown, green means held on the tested checkout, orange means a measured candidate for immediate breach.</caption>
+    <thead><tr><th scope="col">ID</th><th scope="col">Threshold and check</th><th scope="col">Measurement source</th><th scope="col">Today's value</th><th scope="col">Effect of confirmation</th><th scope="col">Owner and contributors</th></tr></thead><tbody><tr id="g1"><th scope="row" class="id">AGT-G1<br><a href="#d1">D1</a></th><td><div><strong>The software is secure</strong><br><span class="flag hard">Hard limit</span><p><b>No open High or Critical security finding older than 7 days.</b><br>Daily</p><p>Age in UTC of open High or Critical findings affecting AGT, from first verified detection; count those older than 7 days.</p></div></td><td><div>Partial. <a href="../../backend/Features/Security/Posture/SecurityPostureEndpoints.cs">GET /api/security/posture</a> returns IAM and installation findings. <a href="../../backend/Features/TeamMembers/Installation/InstallationOperationsSources.cs">SecurityBackupAsync</a> tracks first seen by hashed finding ID across observations. <a href="../../backend/Features/QualityStudio/QualityChangeReviewView.cs">Quality Studio change review</a> stores per-delivery rounds. No complete project-wide open code/dependency/security finding register with stable age and closure was found. T1 supplies the missing coverage.</div></td><td><div><span class="flag unknown">Unknown</span><p>Unknown. The <a href="../../docs/operations/security-audit-2026-08-recheck/index.html">August security audit recheck</a> records F6 fixed and M1 reclassified, but is historical. No current posture receipt or project security finding inventory is available here.</p></div></td><td><div>Hard limit. Check current findings and their ages immediately. Any verified finding over 7 days is an immediate breach: pause new feature work in AGT and escalate conflicting work to the Owner. Unknown coverage requires a current inventory before asserting health.</div></td><td><div><strong>Activate Security officer (<a href="../../backend/Policies/team-members/security-officer.team-member.json">charter</a>)</strong><p>@riley-agt, @avery-agt</p><p class="dim">Review security evidence and Developer remediation.</p></div></td></tr>
+<tr id="g2"><th scope="row" class="id">AGT-G2<br><a href="#d2">D2</a></th><td><div><strong>The installation is recoverable</strong><br><span class="flag hard">Hard limit</span><p><b>Last successful isolated restore test younger than 30 days.</b><br>Daily</p><p>Age of newest verified isolated installation restore with off-host checksum, recovered data and recovered keys, at the daily 09:00 Europe/Berlin cutoff.</p></div></td><td><div><a href="../../backend/Features/Management/Backups/BackupAssurance.cs">Backup:AssuranceReceipts inventory</a>; <a href="../../backend/Features/TeamMembers/Installation/InstallationOperationsSources.cs">LastProof (isolated-restore)</a> selects a qualifying proof. <a href="../../backend/Features/TeamMembers/Installation/InstallationDutyEndpoints.cs">GET /api/team-members/installation/duties/security-backup</a> returns the Owner-only receipt. <a href="../../backend/Features/Management/Backups/BackupEndpoints.cs">GET /api/operator/backups</a> exposes backup/verification status. The <a href="../../docs/operations/setup/studio-backup-restore.md">assurance runbook</a> specifies the receipt and daily cutoff.</div></td><td><div><span class="flag unknown">Unknown</span><p>Unknown for this installation. The <a href="../../docs/operations/setup/recovery-drill-report-2026-10-05.json">5 October rehearsal</a> succeeded 77 calendar days ago on a disposable host (11.44 s to completed canary). It does not establish a qualifying current installation receipt.</p></div></td><td><div>Hard limit. If a complete inventory contains no qualifying success or the latest is at least 30 days old, breach immediately and hold deploys until a green restore test. If evidence is incomplete, obtain the receipt before certifying recoverability and refer deploy conflicts to the Owner.</div></td><td><div><strong>Activate Operations warden (<a href="../../backend/Policies/team-members/operations-warden.team-member.json">charter</a>)</strong><p>@casey-agt, @avery-agt</p><p class="dim">Deployment/hosting recovery evidence and Developer recovery tooling.</p></div></td></tr>
+<tr id="g3"><th scope="row" class="id">AGT-G3<br><a href="#d3">D3</a></th><td><div><strong>Work flows</strong><p><b>No standstill longer than 2 hours while work is queued.</b><br>Hourly</p><p>Elapsed UTC time since the later of last forward lane change and start of the current nonempty Ready, Progress or Auto review queue interval.</p></div></td><td><div><a href="../../backend/Features/Tasks/TimelineLog.cs">Per-card logs/timeline.jsonl</a> with <a href="../../backend/Shared/Models/TimelineEvent.cs">lane-change events</a> and <a href="../../backend/Features/Tasks/TaskRunnerEndpoints.cs">GET /api/tasks/{jobId}/timeline</a>. Use the task scanner, including archive, for AGT lane membership and timestamps. No hourly aggregate was found. T2 exposes the measured standstill from these facts.</div></td><td><div><span class="flag unknown">Unknown</span><p>Unknown. Current queue membership, its continuous nonempty interval and the latest qualifying transition are in the live card store, absent from the checkout.</p></div></td><td><div>If the continuous queued interval without forward progress exceeds 120 min, breach on first observation and have the operator clear the cause first. An empty queue has no standstill.</div></td><td><div><strong>Activate Reliability engineer (<a href="../../backend/Policies/team-members/reliability-engineer.team-member.json">charter</a>)</strong><p>@quinn-agt, @avery-agt, @riley-agt</p><p class="dim">Product priority, coding and review queue context.</p></div></td></tr>
+<tr id="g4"><th scope="row" class="id">AGT-G4<br><a href="#d4">D4</a></th><td><div><strong>Cost stays in budget</strong><p><b>Each model provider stays at or below its Owner-approved weekly USD budget for AGT.</b><br>Daily</p><p>For each provider in AGT, sum priced current-week model-call USD (Monday 00:00 UTC to now), compare to its approved allocation, show unpriced and missing calls.</p></div></td><td><div><a href="../../task-server/ModelCalls/ModelCallEndpoints.cs">GET /api/v1/projects/{project}/model-calls/query</a> and <a href="../../docs/system/domains/tokens.md">model-calls.sqlite ledger</a> carry provider and cost facts. <a href="../../backend/Features/Quota/WorkspaceQuotaService.cs">QuotaLimits.WeeklyBudgetUsd</a> and <a href="../../backend/Features/Quota/WorkspaceQuotaEndpoints.cs">GET /api/workspaces/ws-test/projects/{projectId}/quota</a> cover project/workspace total budgets. No provider-level weekly USD allocation source found. T3 supplies a comparison against Owner-approved provider caps.</div></td><td><div><span class="flag unknown">Unknown</span><p>Unknown. Week starts 21 December 00:00 UTC. No live ledger, coverage result, or provider allocation values are in this checkout. Priced spend is a lower bound when calls are unpriced.</p></div></td><td><div>Confirming A requires the Owner to record a USD cap for each used provider in the same round. Once a split is available, any known spend above its cap breaches and the operator routes cheaper or waits. An absent cap or incomplete coverage below a cap stays unknown.</div></td><td><div><strong>@quinn-agent-orchestrator (active)</strong><p>@quinn-agt, @avery-agt</p><p class="dim">Product budget trade-offs and Developer call evidence.</p></div></td></tr>
+<tr id="g5"><th scope="row" class="id">AGT-G5<br><a href="#d5">D5</a></th><td><div><strong>Delivery is good</strong><p><b>At most 2 review rounds per delivered card on average over the trailing 7 days.</b><br>Weekly</p><p>Mean of distinct substantive local and remote review attempts up to delivery, per distinct AGT card first entering Completed in the trailing 7 days UTC.</p></div></td><td><div><a href="../../backend/Features/TeamMembers/DepartmentSources.cs">Review department measurements</a> already averages rounds per reviewed card in the occurrence window. <a href="../../backend/Features/Review/ReviewProjection.cs">ReviewProjectionReader</a> merges local/remote attempts. Combine with Completed transitions from <a href="../../backend/Features/Tasks/TimelineLog.cs">timeline</a></div></td><td><div><span class="flag unknown">Unknown</span><p>Unknown. No live delivered-card cohort or attempt counts were supplied. The existing department mean counts reviewed cards and is a different denominator.</p></div></td><td><div>A complete delivered-card cohort with mean greater than 2 triggers the rework-cause card before new features. No deliveries or missing review evidence gives unknown. T4 supplies the delivered-card measure for the Review owner.</div></td><td><div><strong>@riley-agt (Review, shadow until 23 Dec)</strong><p>@jordan-agt, @avery-agt</p><p class="dim">Quality causes, test gaps and rework evidence.</p></div></td></tr>
+<tr id="g6"><th scope="row" class="id">AGT-G6<br><a href="#d6">D6</a></th><td><div><strong>The Studio is fast</strong><p><b>Task switch paint p95 at most 100 ms per required workstation cohort (50 ms for cached cohorts); existing budget evaluator passes.</b><br>Every release</p><p>Actual input to complete core paint, p95 per cohort on the designated workstation for the release revision, both themes.</p></div></td><td><div><a href="../../docs/task-switch-performance/measurement.md">Workstation gate protocol</a>; <a href="../../frontend/e2e/perf/task-switch-budget.spec.ts">normal spec</a>, <a href="../../frontend/e2e/perf/task-switch-budget-isolated.spec.ts">isolated spec</a> and <a href="../../docs/task-switch-performance/evaluate-budget.mjs">budget evaluator</a>. Retained output is task-switch-budget-summary.json with the release revision and raw captures.</div></td><td><div><span class="flag unknown">Unknown</span><p>Unknown for the current release. <a href="../../docs/task-switch-performance/evidence/agt-2952-stable-proxy-summary.json">26 September proxy capture</a> had one 7,790.9 ms successful switch and one failed switch. It was a forwarded Linux browser, not the designated workstation. The current gate requires 100 samples after five warmups per cohort.</p></div></td><td><div>Hold the release if matching workstation evidence exceeds the bound, fails a required check or is absent (the existing gate fails closed). A measured threshold failure is a breach. Missing evidence is a release hold pending measurement.</div></td><td><div><strong>Activate Reliability engineer (<a href="../../backend/Policies/team-members/reliability-engineer.team-member.json">charter</a>)</strong><p>@alex-agt, @avery-agt</p><p class="dim">Design-visible paint and Developer performance work.</p></div></td></tr>
+<tr id="g7"><th scope="row" class="id">AGT-G7<br><a href="#d7">D7</a></th><td><div><strong>The UI is consistent</strong><p><b>Zero blocking hard style rule violations in frontend lint; existing shrink-only debt baselines must not grow.</b><br>Every delivery</p><p>Run canonical npm run lint for the exact delivery revision; count blocking hard style findings and baseline growth, retain lint result and raw debt counts.</p></div></td><td><div><a href="../../docs/quality/design/studio-design-rules.md">Hard rules and named lint checks</a>; <a href="../../frontend/package.json">npm run lint</a>; <a href="../../frontend/scripts/check-design-rules.mjs">design check</a>; <a href="../../frontend/scripts/design-rule-baseline.json">design debt baseline</a> and <a href="../../frontend/scripts/style-token-baseline.json">token debt baseline</a>.</div></td><td><div><span class="flag held">Held on checkout</span><p>0 blocking lint violations (PASS, 21 Dec, checkout 5c36457fe9). The design scan reports 988 baseline-covered occurrences: 17 left accent, 318 uppercase, 646 spacing and 7 reduced motion. Other hard rule check baselines can also contain debt.</p></div></td><td><div>No immediate breach under A for the tested checkout. Return any delivery with a blocking hard-rule finding or baseline growth. Literal zero across the entire frontend (B) would breach immediately: at least 988 occurrences today.</div></td><td><div><strong>@alex-agt (Design lead, shadow until 23 Dec)</strong><p>@jordan-agt, @avery-agt</p><p class="dim">Quality gate and Developer repair.</p></div></td></tr>
+<tr id="g8"><th scope="row" class="id">AGT-G8<br><a href="#d8">D8</a></th><td><div><strong>The docs are accurate</strong><p><b>No open documentation drift finding older than 14 days.</b><br>Weekly</p><p>Age from first recorded UTC date of each unresolved verified AGT documentation finding; revalidate dated historic findings and use oldest age.</p></div></td><td><div><a href="../../docs/.drift/system-architecture-bus-agent-message-bus-md.md">Dated drift note D1</a>; <a href="../../backend/Features/Drift/DriftReportEndpoints.cs">GET /api/drift/{project}/reports and report detail</a>; <a href="../../backend/Features/Drift/DriftReport.cs">DriftFinding status / FirstSeenAt (optional)</a>. The dated note supplies a known finding. The report schema supports age and state but no complete aged open-documentation-finding projection into measured grounds was found. T5 supplies that source.</div></td><td><div><span class="flag breach">Breach on confirmation</span><p>At least one open finding, first recorded 22 June 2026 (182 calendar days). D1 still cites missing backend/Services/Runner/OrchestratorChatLog.cs in <a href="../../docs/system/architecture/bus/agent-message-bus.md">the message bus contract</a>; <a href="../../backend/Features/Runner/OrchestratorChatLog.cs">actual file</a> exists. Overall count and oldest age across live reports are unknown.</p></div></td><td><div>Immediate measured breach candidate: 182 &gt; 14 days. The confirmed-threshold report should open the one Backlog breach card, then the operator directs it to the oldest verified drift (at least D1, or an older finding if the live report inventory has one).</div></td><td><div><strong>Activate Documentation editor (<a href="../../backend/Policies/team-members/documentation-editor.team-member.json">charter</a>)</strong><p>@quinn-agt, @avery-agt</p><p class="dim">Product intent and Developer verification of code paths.</p></div></td></tr>
+</tbody>
+  </table>
+  <h3>Frontend lint and the drift observation</h3>
+  <table data-ref="T2 Design and drift observations"><caption>Measured 21 December 2026 in AGT-5235. Design counts printed by check-design-rules.mjs during frontend lint. Drift age is calendar-day subtraction.</caption><thead><tr><th scope="col">ID</th><th scope="col">Evidence</th><th scope="col" class="num">Value</th><th scope="col">Interpretation</th></tr></thead><tbody>
+    <tr><td class="id">G7</td><th scope="row">Blocking frontend lint</th><td class="num">0</td><td><code>scripts/agent-check.sh frontend-lint</code> PASS (19.7 s). Exact checkout 5c36457fe9.</td></tr>
+    <tr><td class="id">G7</td><th scope="row">Left accent / uppercase / spacing / motion</th><td class="num">17 / 318 / 646 / 7</td><td>Current scan occurrences covered by the shrink-only design-rule baseline, 988 in total.</td></tr>
+    <tr><td class="id">G8</td><th scope="row">D1, first seen 22 June</th><td class="num">182 d</td><td>At present, the bus contract still links to the old <code>backend/Services/Runner/OrchestratorChatLog.cs</code> path and the actual source is under <code>backend/Features/Runner/</code>. First-recorded age exceeds 14 days by 168 days.</td></tr>
+    <tr><td class="id">G2</td><th scope="row">Disposable recovery rehearsal, 5 October</th><td class="num">77 d</td><td>Historical evidence only. No full current installation recovery assurance receipt was available.</td></tr>
+  </tbody></table>
+  <p>G1 and G2 require special attention. An incomplete feed is unknown even when zero rows are returned. A verified overdue open finding can establish breach despite incomplete coverage. G2 requires a complete inventory when claiming no qualifying success. The current Warden <code>LastProof</code> uses an overdue comparator of greater than 30 days, while the seeded text is strictly younger than 30 days. At exactly 30 days, use the timestamp and the proposed rule (age ≥ 30 days breaches). A current dated proof may still be read when the inventory is incomplete, but coverage must be stated.</p>
+  <p>G8 is dated from the recorded observation. The June note and current source-path check establish one still-present violation, even though no current live report ledger was available to establish every finding or the global maximum. The September performance capture and October restore rehearsal describe their historical environments only.</p>
+  <p>Source review covered the actual contracts, stores and reporting path. This task received the live goal and team-member snapshot in its brief. There was no authenticated Studio endpoint or current store export supplied to this runner. No claims about current visible screens are made.</p>
+</section>
+<section id="alternatives" data-concept-section="alternatives">
+  <h2>Alternatives</h2>
+  <p>Option A retains the seeded limits with operational definitions. G1 adds Critical severity, G6 follows the existing inclusive p95 evaluator with its cached cohort limit, and G7 follows the documented shrink-only baseline. G5 changes the accountable instance to the charter that measures reviews. D4 keeps provider-level caps, whose amounts must be supplied by the Owner in the round.</p>
+  <p>Option B per decision supplies a concrete alternate boundary. For G4 it uses total project spend, which has an existing configured cap; for G7 it demands zero raw debt, so it breaches immediately. The other B choices alter the interval or review/performance boundary and keep the proposed accountability. Option C records the decision as deferred and leaves the threshold proposed. Both hard limits retain their rank and hard-limit flag under every option.</p>
+  <p>The recommended round accepts that a confirmed threshold can have unknown current evidence. Approval establishes the criterion and ownership. Measurement, publication and the operational response then follow. G8's valid observation should be reported as soon as a scoped active member can cite measured evidence.</p>
+</section>
+<section id="open-decisions" data-concept-section="open-decisions">
+  <h2>Open decisions</h2>
+  <p class="section-lede">Eight choices, all open. The matching <a href="workbench.json">workbench.json</a> carries the same options and recommendations. A includes the row’s threshold, check and owner. B uses the stated alternate with the same contributors and cadence except where specified. C defers that Guardrail.</p>
+  <table class="decisions" data-ref="T3 Owner decisions"><thead><tr><th scope="col">ID</th><th scope="col">A · Confirm proposal</th><th scope="col">B · Alternative</th><th scope="col">C · Defer</th><th scope="col">Rationale</th></tr></thead><tbody><tr id="d1"><th scope="row" class="id">D1<br><a href="#g1">AGT-G1</a></th><td><div><strong>A · Recommended</strong><p>Confirm: No open High or Critical security finding older than 7 days. Check daily. Owner security-officer (activate catalog role first). Contributors @riley-agt, @avery-agt.</p></div></td><td><div>No open High or Critical security finding at all, checked daily, with the same owner and contributors.</div></td><td><div>Leave threshold proposed and retain the present governance and ownership for now. Record which evidence or owner assignment is pending.</div></td><td><div>Keep the seven-day limit. Include Critical findings in the same bound so greater severity cannot escape it. A full AGT code, dependency and access inventory is missing; existing installation figures cover only part of the scope. The Security officer charter explicitly covers all of those areas. A single current High or Critical finding would breach regardless of age.</div></td></tr>
+<tr id="d2"><th scope="row" class="id">D2<br><a href="#g2">AGT-G2</a></th><td><div><strong>A · Recommended</strong><p>Confirm: Last successful isolated restore test younger than 30 days. Check daily. Owner operations-warden (activate catalog role first). Contributors @casey-agt, @avery-agt.</p></div></td><td><div>Require a qualifying isolated restore younger than 14 days, checked daily, with the same owner and contributors.</div></td><td><div>Leave threshold proposed and retain the present governance and ownership for now. Record which evidence or owner assignment is pending.</div></td><td><div>Keep the 30-day limit and use the existing assurance proof definition. Daily staging verification is recorded separately and does not prove off-host retrieval and key recovery. The Operations warden charter uniquely covers installation-wide recovery; Casey covers AGT application environments. Tighter evidence renewal; a current proof aged 14 to 29 days would also breach.</div></td></tr>
+<tr id="d3"><th scope="row" class="id">D3<br><a href="#g3">AGT-G3</a></th><td><div><strong>A · Recommended</strong><p>Confirm: No standstill longer than 2 hours while work is queued. Check hourly. Owner reliability-engineer (activate catalog role first). Contributors @quinn-agt, @avery-agt, @riley-agt.</p></div></td><td><div>No standstill longer than 4 hours in the same queue and with the same owner and contributors.</div></td><td><div>Leave threshold proposed and retain the present governance and ownership for now. Record which evidence or owner assignment is pending.</div></td><td><div>Keep two hours. Count a forward move along Ready → Progress → Auto review → Human review → Completed, including skipped forward lanes. Exclude new backlog cards, reorder, send-back, escalation and archive. Start the clock anew when queued work resumes after an empty interval. A 2–4 hour standstill would not trigger the consequence.</div></td></tr>
+<tr id="d4"><th scope="row" class="id">D4<br><a href="#g4">AGT-G4</a></th><td><div><strong>A · Recommended</strong><p>Confirm: Each model provider stays at or below its Owner-approved weekly USD budget for AGT. Check daily. Owner @quinn-agent-orchestrator. Contributors @quinn-agt, @avery-agt. Record the explicit provider caps in USD during this confirmation round.</p></div></td><td><div>Total AGT priced model spend stays at or below the configured project WeeklyBudgetUsd, Monday 00:00 UTC to now, daily, same owner and contributors; incomplete coverage is unknown.</div></td><td><div>Leave threshold proposed and retain the present governance and ownership for now. Record which evidence or owner assignment is pending.</div></td><td><div>Keep the provider-level goal because aggregate spend can conceal an overrun on one route. Actual caps belong to the Owner, not a guessed allocation. The alternative uses the already supported project budget if the Owner prefers immediate aggregate measurement. Uses the existing quota denominator; a provider can overspend its intended share while the total stays within budget.</div></td></tr>
+<tr id="d5"><th scope="row" class="id">D5<br><a href="#g5">AGT-G5</a></th><td><div><strong>A · Recommended</strong><p>Confirm: At most 2 review rounds per delivered card on average over the trailing 7 days. Check weekly. Owner @riley-agt. Contributors @jordan-agt, @avery-agt.</p></div></td><td><div>At most 3 rounds per delivered card on the same trailing-week cohort, same owner and contributors.</div></td><td><div>Leave threshold proposed and retain the present governance and ownership for now. Record which evidence or owner assignment is pending.</div></td><td><div>Keep two rounds and specify a rolling seven-day delivery cohort, counting all substantive attempts through first completion, including earlier rounds. Move ownership from Quality to Review because Riley’s charter names rounds per card and Jordan’s charter covers bugs and tests. An average above 2 and at most 3 would be accepted.</div></td></tr>
+<tr id="d6"><th scope="row" class="id">D6<br><a href="#g6">AGT-G6</a></th><td><div><strong>A · Recommended</strong><p>Confirm: Task switch paint p95 at most 100 ms per required workstation cohort (50 ms for cached cohorts); existing budget evaluator passes. Check every release. Owner reliability-engineer (activate catalog role first). Contributors @alex-agt, @avery-agt.</p></div></td><td><div>Use p95 at most 80 ms for noncached cohorts and 50 ms cached, with the existing evaluator passing, same owner and contributors.</div></td><td><div>Leave threshold proposed and retain the present governance and ownership for now. Record which evidence or owner assignment is pending.</div></td><td><div>Use the established p95 gate and its inclusive 100 ms comparator, cached 50 ms target and completeness checks. This makes the seeded “under 100 ms” reproducible without creating another performance test. Tightens the operator’s release check: a noncached p95 above 80 ms would breach even when the existing evaluator passes.</div></td></tr>
+<tr id="d7"><th scope="row" class="id">D7<br><a href="#g7">AGT-G7</a></th><td><div><strong>A · Recommended</strong><p>Confirm: Zero blocking hard style rule violations in frontend lint; existing shrink-only debt baselines must not grow. Check every delivery. Owner @alex-agt. Contributors @jordan-agt, @avery-agt.</p></div></td><td><div>Zero raw hard style violations anywhere in the frontend, including existing baseline debt, same frequency, owner and contributors.</div></td><td><div>Leave threshold proposed and retain the present governance and ownership for now. Record which evidence or owner assignment is pending.</div></td><td><div>Clarify the seeded zero threshold in terms of the Owner-approved blocking rules. The recorded baseline is shrink-only and existing debt is measurable; requiring zero raw occurrences today would return every delivery while that debt remains. Immediate breach on this checkout: at least 988 raw design-check occurrences.</div></td></tr>
+<tr id="d8"><th scope="row" class="id">D8<br><a href="#g8">AGT-G8</a></th><td><div><strong>A · Recommended</strong><p>Confirm: No open documentation drift finding older than 14 days. Check weekly. Owner documentation-editor (activate catalog role first). Contributors @quinn-agt, @avery-agt.</p></div></td><td><div>No open documentation drift finding older than 30 days, weekly, same owner and contributors.</div></td><td><div>Leave threshold proposed and retain the present governance and ownership for now. Record which evidence or owner assignment is pending.</div></td><td><div>Keep 14 days. The 22 June observation still reproduces, so the existing bound identifies actionable drift today. A documentation editor is the catalog role explicitly charged with drift, links, index and stale topic pointers. The same 182-day finding still breaches; the longer interval permits additional drift.</div></td></tr>
+</tbody></table>
+</section>
+<section id="operator">
+  <h2>Operator calls after Owner confirmation</h2>
+  <p class="section-lede">Use the Owner-authorized session to apply the selected decisions. The endpoint enforces the Owner role for both field updates and governance. The operator prepares the requests from the recorded round.</p>
+  <ol>
+    <li>Read <code>GET /api/projects/AGT/goals</code> and <code>GET /api/workspaces/ws-test/team-members/instances</code> to reconcile the current owners, states and scope. For any selected A/B with a missing owner, activate the named catalog role through the team-member hiring/activation flow and resolve its actual handle. Confirm reporting grant and AGT project scope. For D4 A, record explicit provider USD caps and their scope in the Owner decision. If the Owner leaves those caps undecided, the provider check cannot establish health.</li>
+    <li>For each selected A or B, read <code>GET /api/projects/AGT/goals/AGT-Gn</code> for the current <code>revision</code>. Apply the field PUT below, replacing angle-bracket placeholders with actual handles and revision. If the existing fields already equal the selected values, skip that field PUT and use the read revision. For B substitute the chosen threshold and corresponding check text; resolve any changed owner as selected. C has no write.</li>
+    <li>Then submit the matching governance PUT, using the revision from the field response (or unchanged fresh read). Replace A in the reason with the recorded option if B is selected. If 409 <code>stale-revision</code>, read again and reconcile before repeating. The governance contract changes only rank, hard limit and confirmation. Leave ranks and hard-limit flags as read from the baseline (G1/G2 true, G3–G8 false). An edit to the threshold makes it proposed again, so the order is material.</li>
+    <li>Read each goal back and verify <code>threshold.status == "confirmed"</code>, selected fields, owner and contributors. Confirmed thresholds enable breach reports. Governance does not itself measure, transition from defined, or create a card. Active scoped members submit <code>goalReports</code> and observed <code>guardrailBreaches</code> with a measured <code>evidenceRef</code>. <code>TeamMemberGoals.ValidateSignals</code> checks the goal threshold and measured grounds, and <code>ApplyBreaches</code> records the breach from its current state and creates one Backlog card per incident. The named consequences are actions for the operator and Owner to apply.</li>
+  </ol>
+  <p>Exact field and governance request types and authorization are in <a href="../../backend/Features/Goals/GoalContracts.cs">GoalContracts.cs</a>, <a href="../../backend/Features/Goals/GoalEndpoints.cs">GoalEndpoints.cs</a>, <a href="../../backend/Features/Goals/GoalService.cs">GoalService.cs</a> and <a href="../../backend/Features/TeamMembers/TeamMemberGoals.cs">TeamMemberGoals.cs</a>. See <a href="../../docs/operations/goals.md">Goals guide</a>. The following are A request templates, with one pair per Guardrail. G4’s budget source slice is a prerequisite to calculating its provider comparison; the confirmed threshold itself is text.</p>
+  <details class="call"><summary><b>AGT-G1</b> The software is secure</summary><p><code>PUT /api/projects/AGT/goals/AGT-G1</code></p><pre><code>{
+  &quot;owner&quot;: &quot;&lt;activated security-officer handle&gt;&quot;,
+  &quot;contributors&quot;: [
+    &quot;@riley-agt&quot;,
+    &quot;@avery-agt&quot;
+  ],
+  &quot;checkWhat&quot;: &quot;Age in UTC of open High or Critical findings affecting AGT, from first verified detection; count those older than 7 days.&quot;,
+  &quot;checkFrequency&quot;: &quot;daily&quot;,
+  &quot;threshold&quot;: &quot;No open High or Critical security finding older than 7 days.&quot;,
+  &quot;consequence&quot;: &quot;Pause new feature work in the project.&quot;,
+  &quot;expectedRevision&quot;: &quot;&lt;revision from GET&gt;&quot;
+}</code></pre><p><code>PUT /api/projects/AGT/goals/AGT-G1/governance</code></p><pre><code>{
+  &quot;confirmThreshold&quot;: true,
+  &quot;reason&quot;: &quot;Owner confirms AGT-5235 D1 option A (AGT-G1).&quot;,
+  &quot;expectedRevision&quot;: &quot;&lt;revision from field PUT&gt;&quot;
+}</code></pre></details>
+<details class="call"><summary><b>AGT-G2</b> The installation is recoverable</summary><p><code>PUT /api/projects/AGT/goals/AGT-G2</code></p><pre><code>{
+  &quot;owner&quot;: &quot;&lt;activated operations-warden handle&gt;&quot;,
+  &quot;contributors&quot;: [
+    &quot;@casey-agt&quot;,
+    &quot;@avery-agt&quot;
+  ],
+  &quot;checkWhat&quot;: &quot;Age of newest verified isolated installation restore with off-host checksum, recovered data and recovered keys, at the daily 09:00 Europe/Berlin cutoff.&quot;,
+  &quot;checkFrequency&quot;: &quot;daily&quot;,
+  &quot;threshold&quot;: &quot;Last successful isolated restore test younger than 30 days.&quot;,
+  &quot;consequence&quot;: &quot;Deploys wait for a green restore test.&quot;,
+  &quot;expectedRevision&quot;: &quot;&lt;revision from GET&gt;&quot;
+}</code></pre><p><code>PUT /api/projects/AGT/goals/AGT-G2/governance</code></p><pre><code>{
+  &quot;confirmThreshold&quot;: true,
+  &quot;reason&quot;: &quot;Owner confirms AGT-5235 D2 option A (AGT-G2).&quot;,
+  &quot;expectedRevision&quot;: &quot;&lt;revision from field PUT&gt;&quot;
+}</code></pre></details>
+<details class="call"><summary><b>AGT-G3</b> Work flows</summary><p><code>PUT /api/projects/AGT/goals/AGT-G3</code></p><pre><code>{
+  &quot;owner&quot;: &quot;&lt;activated reliability-engineer handle&gt;&quot;,
+  &quot;contributors&quot;: [
+    &quot;@quinn-agt&quot;,
+    &quot;@avery-agt&quot;,
+    &quot;@riley-agt&quot;
+  ],
+  &quot;checkWhat&quot;: &quot;Elapsed UTC time since the later of last forward lane change and start of the current nonempty Ready, Progress or Auto review queue interval.&quot;,
+  &quot;checkFrequency&quot;: &quot;hourly&quot;,
+  &quot;threshold&quot;: &quot;No standstill longer than 2 hours while work is queued.&quot;,
+  &quot;consequence&quot;: &quot;The operator clears the cause first.&quot;,
+  &quot;expectedRevision&quot;: &quot;&lt;revision from GET&gt;&quot;
+}</code></pre><p><code>PUT /api/projects/AGT/goals/AGT-G3/governance</code></p><pre><code>{
+  &quot;confirmThreshold&quot;: true,
+  &quot;reason&quot;: &quot;Owner confirms AGT-5235 D3 option A (AGT-G3).&quot;,
+  &quot;expectedRevision&quot;: &quot;&lt;revision from field PUT&gt;&quot;
+}</code></pre></details>
+<details class="call"><summary><b>AGT-G4</b> Cost stays in budget</summary><p><code>PUT /api/projects/AGT/goals/AGT-G4</code></p><pre><code>{
+  &quot;owner&quot;: &quot;@quinn-agent-orchestrator&quot;,
+  &quot;contributors&quot;: [
+    &quot;@quinn-agt&quot;,
+    &quot;@avery-agt&quot;
+  ],
+  &quot;checkWhat&quot;: &quot;For each provider in AGT, sum priced current-week model-call USD (Monday 00:00 UTC to now), compare to its approved allocation, show unpriced and missing calls.&quot;,
+  &quot;checkFrequency&quot;: &quot;daily&quot;,
+  &quot;threshold&quot;: &quot;Each model provider stays at or below its Owner-approved weekly USD budget for AGT.&quot;,
+  &quot;consequence&quot;: &quot;Move runs to cheaper routes or wait.&quot;,
+  &quot;expectedRevision&quot;: &quot;&lt;revision from GET&gt;&quot;
+}</code></pre><p><code>PUT /api/projects/AGT/goals/AGT-G4/governance</code></p><pre><code>{
+  &quot;confirmThreshold&quot;: true,
+  &quot;reason&quot;: &quot;Owner confirms AGT-5235 D4 option A (AGT-G4).&quot;,
+  &quot;expectedRevision&quot;: &quot;&lt;revision from field PUT&gt;&quot;
+}</code></pre></details>
+<details class="call"><summary><b>AGT-G5</b> Delivery is good</summary><p><code>PUT /api/projects/AGT/goals/AGT-G5</code></p><pre><code>{
+  &quot;owner&quot;: &quot;@riley-agt&quot;,
+  &quot;contributors&quot;: [
+    &quot;@jordan-agt&quot;,
+    &quot;@avery-agt&quot;
+  ],
+  &quot;checkWhat&quot;: &quot;Mean of distinct substantive local and remote review attempts up to delivery, per distinct AGT card first entering Completed in the trailing 7 days UTC.&quot;,
+  &quot;checkFrequency&quot;: &quot;weekly&quot;,
+  &quot;threshold&quot;: &quot;At most 2 review rounds per delivered card on average over the trailing 7 days.&quot;,
+  &quot;consequence&quot;: &quot;Open a rework-cause card before new features.&quot;,
+  &quot;expectedRevision&quot;: &quot;&lt;revision from GET&gt;&quot;
+}</code></pre><p><code>PUT /api/projects/AGT/goals/AGT-G5/governance</code></p><pre><code>{
+  &quot;confirmThreshold&quot;: true,
+  &quot;reason&quot;: &quot;Owner confirms AGT-5235 D5 option A (AGT-G5).&quot;,
+  &quot;expectedRevision&quot;: &quot;&lt;revision from field PUT&gt;&quot;
+}</code></pre></details>
+<details class="call"><summary><b>AGT-G6</b> The Studio is fast</summary><p><code>PUT /api/projects/AGT/goals/AGT-G6</code></p><pre><code>{
+  &quot;owner&quot;: &quot;&lt;activated reliability-engineer handle&gt;&quot;,
+  &quot;contributors&quot;: [
+    &quot;@alex-agt&quot;,
+    &quot;@avery-agt&quot;
+  ],
+  &quot;checkWhat&quot;: &quot;Actual input to complete core paint, p95 per cohort on the designated workstation for the release revision, both themes.&quot;,
+  &quot;checkFrequency&quot;: &quot;every release&quot;,
+  &quot;threshold&quot;: &quot;Task switch paint p95 at most 100 ms per required workstation cohort (50 ms for cached cohorts); existing budget evaluator passes.&quot;,
+  &quot;consequence&quot;: &quot;Hold the release.&quot;,
+  &quot;expectedRevision&quot;: &quot;&lt;revision from GET&gt;&quot;
+}</code></pre><p><code>PUT /api/projects/AGT/goals/AGT-G6/governance</code></p><pre><code>{
+  &quot;confirmThreshold&quot;: true,
+  &quot;reason&quot;: &quot;Owner confirms AGT-5235 D6 option A (AGT-G6).&quot;,
+  &quot;expectedRevision&quot;: &quot;&lt;revision from field PUT&gt;&quot;
+}</code></pre></details>
+<details class="call"><summary><b>AGT-G7</b> The UI is consistent</summary><p><code>PUT /api/projects/AGT/goals/AGT-G7</code></p><pre><code>{
+  &quot;owner&quot;: &quot;@alex-agt&quot;,
+  &quot;contributors&quot;: [
+    &quot;@jordan-agt&quot;,
+    &quot;@avery-agt&quot;
+  ],
+  &quot;checkWhat&quot;: &quot;Run canonical npm run lint for the exact delivery revision; count blocking hard style findings and baseline growth, retain lint result and raw debt counts.&quot;,
+  &quot;checkFrequency&quot;: &quot;every delivery&quot;,
+  &quot;threshold&quot;: &quot;Zero blocking hard style rule violations in frontend lint; existing shrink-only debt baselines must not grow.&quot;,
+  &quot;consequence&quot;: &quot;Return the delivery.&quot;,
+  &quot;expectedRevision&quot;: &quot;&lt;revision from GET&gt;&quot;
+}</code></pre><p><code>PUT /api/projects/AGT/goals/AGT-G7/governance</code></p><pre><code>{
+  &quot;confirmThreshold&quot;: true,
+  &quot;reason&quot;: &quot;Owner confirms AGT-5235 D7 option A (AGT-G7).&quot;,
+  &quot;expectedRevision&quot;: &quot;&lt;revision from field PUT&gt;&quot;
+}</code></pre></details>
+<details class="call"><summary><b>AGT-G8</b> The docs are accurate</summary><p><code>PUT /api/projects/AGT/goals/AGT-G8</code></p><pre><code>{
+  &quot;owner&quot;: &quot;&lt;activated documentation-editor handle&gt;&quot;,
+  &quot;contributors&quot;: [
+    &quot;@quinn-agt&quot;,
+    &quot;@avery-agt&quot;
+  ],
+  &quot;checkWhat&quot;: &quot;Age from first recorded UTC date of each unresolved verified AGT documentation finding; revalidate dated historic findings and use oldest age.&quot;,
+  &quot;checkFrequency&quot;: &quot;weekly&quot;,
+  &quot;threshold&quot;: &quot;No open documentation drift finding older than 14 days.&quot;,
+  &quot;consequence&quot;: &quot;Open a card for the oldest drift.&quot;,
+  &quot;expectedRevision&quot;: &quot;&lt;revision from GET&gt;&quot;
+}</code></pre><p><code>PUT /api/projects/AGT/goals/AGT-G8/governance</code></p><pre><code>{
+  &quot;confirmThreshold&quot;: true,
+  &quot;reason&quot;: &quot;Owner confirms AGT-5235 D8 option A (AGT-G8).&quot;,
+  &quot;expectedRevision&quot;: &quot;&lt;revision from field PUT&gt;&quot;
+}</code></pre></details>
+
+  <h3>First reports</h3>
+  <p>For G8 cite a measured source containing the dated D1 observation plus the current recheck. An ordinary Dossier citation in occurrence grounds is marked unmeasured, so the operator must arrange a measured finding or source reference accepted by the existing validator. T5 supplies that measured open-age projection using existing drift reports and a verified legacy finding reference. Once available, the active Documentation editor can cite that source; the operator can already act on D1 after the Owner confirmation. For G1/G2 use current security/restore facts, never substitute historical fixtures for live measurements. If a hard limit conflicts with planned work, route the conflict to the Owner. Preserve the one-card-per-breach behavior rather than issuing a duplicate repair card.</p>
+</section>
+<section id="implementation">
+  <h2>Measurement slices</h2>
+  <p>Implementation is limited to missing measurement sources. G2 already has an assurance inventory and receipt, G6 an executable release gate, and G7 blocking lint. These can be checked with existing evidence paths. G8 has dated individual drift findings and report routes, but no complete open-age projection for the Documentation editor. The five slices below address missing complete metric inputs or derived sources. The owner activation and selected governance are operator work after the round.</p>
+  <table><thead><tr><th scope="col">ID</th><th scope="col">Slice</th><th scope="col" class="num">Hours</th><th scope="col">Missing measurement</th></tr></thead><tbody>
+  <tr><td class="id">T1</td><td>Project security finding age</td><td class="num">3</td><td>Stable project code/dependency finding age and coverage beyond IAM.</td></tr>
+  <tr><td class="id">T2</td><td>Queued standstill</td><td class="num">2</td><td>Continuous queue interval and forward-move elapsed metric from existing history.</td></tr>
+  <tr><td class="id">T3</td><td>Provider spend versus weekly allocation</td><td class="num">3</td><td>Provider caps and comparable spend, conditional on D4 A.</td></tr>
+  <tr><td class="id">T4</td><td>Review rounds per delivered card</td><td class="num">2</td><td>Delivery cohort aggregation instead of review occurrence cohort.</td></tr>
+  <tr><td class="id">T5</td><td>Open documentation drift age</td><td class="num">2</td><td>Current unresolved finding age and coverage from dated reports and legacy evidence.</td></tr>
+  </tbody></table>
+  <p>Each slice is independently promotable, has a complete implementation brief in the workbench, and changes only its measurement area. Outcome-goal redesign belongs to the planned separate concept “Outcome goals steer their team”.</p>
+</section>
+</main>
+<script data-article-template="v3">
+  // Dossier v3 behaviour. Inline only; it loads nothing and does nothing on a
+  // page without tables, diagrams, or data-ref blocks.
+  (function () {
+    var each = function (list, fn) { Array.prototype.forEach.call(list, fn); };
+
+    // Phone tables read their cell labels from the header row.
+    each(document.querySelectorAll('table'), function (table) {
+      var labels = [];
+      each(table.querySelectorAll('thead tr:last-child th'), function (th) {
+        for (var span = th.colSpan || 1; span > 0; span -= 1) labels.push(th.textContent.trim());
+      });
+      if (!labels.length) return;
+      each(table.querySelectorAll('tbody tr, tfoot tr'), function (row) {
+        var column = 0;
+        each(row.children, function (cell) {
+          if (!cell.hasAttribute('data-label') && labels[column]) cell.setAttribute('data-label', labels[column]);
+          column += cell.colSpan || 1;
+        });
+      });
+    });
+
+    // Diagrams light a hovered or focused node, its edges, and its neighbours.
+    each(document.querySelectorAll('svg.diagram'), function (svg) {
+      var nodes = svg.querySelectorAll('[data-node]');
+      var edges = svg.querySelectorAll('[data-edge]');
+      var clear = function () {
+        svg.removeAttribute('data-focus');
+        each(svg.querySelectorAll('.is-lit'), function (el) { el.classList.remove('is-lit'); });
+      };
+      var light = function (id) {
+        clear();
+        var lit = [id];
+        each(edges, function (edge) {
+          var ends = (edge.getAttribute('data-edge') || '').split(/\s+/);
+          if (ends.indexOf(id) < 0) return;
+          edge.classList.add('is-lit');
+          lit = lit.concat(ends);
+        });
+        each(nodes, function (node) {
+          if (lit.indexOf(node.getAttribute('data-node')) >= 0) node.classList.add('is-lit');
+        });
+        svg.setAttribute('data-focus', id);
+      };
+      each(nodes, function (node) {
+        var id = node.getAttribute('data-node');
+        node.addEventListener('pointerenter', function () { light(id); });
+        node.addEventListener('pointerleave', clear);
+        node.addEventListener('focus', function () { light(id); });
+        node.addEventListener('blur', clear);
+      });
+    });
+
+    // Optional references: select data-ref blocks, copy one reference line.
+    var refs = document.querySelectorAll('[data-ref]');
+    if (!refs.length) return;
+    var prefix = document.body.getAttribute('data-ref-prefix') || 'Regarding';
+    var documentName = document.title.split(' | ')[0];
+    var bar = document.createElement('div');
+    bar.className = 'ref-bar';
+    bar.setAttribute('role', 'region');
+    bar.setAttribute('aria-label', 'Selected references');
+    bar.hidden = true;
+    var text = document.createElement('output');
+    var copy = document.createElement('button');
+    var reset = document.createElement('button');
+    copy.type = reset.type = 'button';
+    copy.textContent = 'Copy';
+    reset.textContent = 'Clear';
+    bar.append(text, copy, reset);
+    document.body.append(bar);
+    var selected = [];
+    var render = function () {
+      bar.hidden = selected.length === 0;
+      text.value = prefix + ' ' + documentName + ': ' + selected.join('; ');
+      copy.textContent = 'Copy';
+    };
+    each(refs, function (block) {
+      var label = block.getAttribute('data-ref');
+      var toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'ref-toggle';
+      toggle.textContent = label.split(' ')[0];
+      toggle.setAttribute('aria-pressed', 'false');
+      toggle.setAttribute('aria-label', 'Select reference ' + label);
+      toggle.addEventListener('click', function () {
+        var on = selected.indexOf(label) < 0;
+        selected = on ? selected.concat([label]) : selected.filter(function (item) { return item !== label; });
+        toggle.setAttribute('aria-pressed', String(on));
+        block.classList.toggle('is-ref-selected', on);
+        render();
+      });
+      block.append(toggle);
+    });
+    var copied = function () { copy.textContent = 'Copied'; };
+    var fallback = function () {
+      var area = document.createElement('textarea');
+      area.value = text.value;
+      document.body.append(area);
+      area.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+      area.remove();
+      if (ok) copied(); else copy.textContent = 'Select the text to copy';
+    };
+    copy.addEventListener('click', function () {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text.value).then(copied, fallback);
+      else fallback();
+    });
+    reset.addEventListener('click', function () {
+      selected = [];
+      each(document.querySelectorAll('.ref-toggle'), function (toggle) { toggle.setAttribute('aria-pressed', 'false'); });
+      each(refs, function (block) { block.classList.remove('is-ref-selected'); });
+      render();
+    });
+  })();
+</script>
+</body>
+</html>

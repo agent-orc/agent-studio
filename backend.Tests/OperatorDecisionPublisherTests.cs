@@ -129,6 +129,7 @@ public sealed class OperatorDecisionPublisherTests : IDisposable
                 && type != OperatorDecisionTypes.PostMergeRedIncident
                 && type != OperatorDecisionTypes.IntegrationConflictHold
                 && type != OperatorDecisionTypes.CapacityUnderused
+                && type != OperatorDecisionTypes.ChainHeadHolding
                 && type != OperatorDecisionTypes.OverlapStarved
                 && type != OperatorDecisionTypes.BatchRunningWithoutGate)
             .ToArray();

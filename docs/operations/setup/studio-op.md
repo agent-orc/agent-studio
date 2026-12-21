@@ -852,9 +852,18 @@ every refusal reason. A missing card returns exit 5.
 | `not-in-human-review` | The card is not in `5-human-review`. |
 | `decision-card` | Decision cards stay with the Owner. |
 | `decision-open` | A park for a human decision, an agent question or an unanswered steer (the blocker types the acceptance rail holds), an escalation, an `escalate` or `pending` orchestrator verdict, or an unanswered steer. |
-| `evidence-missing` | No review attempt, or build and test evidence not proven. |
+| `evidence-missing` | No review attempt, or build and test evidence not proven and no `docs-only` evidence class for the latest review. |
 | `evidence-red` | The latest review is not `Pass`, build or tests failed, an aspect blocks, the delivery gate failed, or the verdict is reissue. |
 | `evidence-disputed` | The latest local review reports concerns. |
+
+A documentation-only delivery whose review plan had no applicable build/test
+gate can carry the `docs-only` evidence class instead of build and test
+evidence (AGT-5228). The CLI reads it from the projection's
+`acceptanceEvidence`; it counts only when it is satisfied and names the latest
+review attempt. The result's `evidence.evidenceClass` is then `docs-only`, and
+Studio writes the class to the card timeline when the move lands. The rule is
+described in the acceptance section of
+[docs/system/domains/tasks.md](../../system/domains/tasks.md).
 
 When the evidence is green, the CLI requests a move to `6-completed`. Studio
 enforces its completion checks, including integration proof. If Studio refuses

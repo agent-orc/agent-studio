@@ -7,10 +7,13 @@ import type { FollowUpSendBody } from '../../state/orchestrator-chat-follow-ups.
 export interface ChatSendSnapshot {
   contextKey: string;
   text: string;
+  /** CH-9: the structured answer to an earlier question, when the message is an option choice. */
+  answer?: FollowUpSendBody['answer'];
   capturedAt: Date;
   /** Null when project scope leaves the automatic context out once. */
   navigation: Omit<Parameters<typeof buildChatNavigationContext>[0], 'now'> | null;
   explicitReferences: OrchestratorContextReference[];
+  cliType: string | null;
   model: string | null;
   thinkingLevel: FollowUpSendBody['thinkingLevel'];
   selectionSource: FollowUpSendBody['selectionSource'];
@@ -29,8 +32,10 @@ export function buildChatSendBody(snapshot: ChatSendSnapshot): FollowUpSendBody 
     navigationContext,
     contextEnvelope: buildOrchestratorContextEnvelope(snapshot.contextKey, navigationContext,
       snapshot.explicitReferences, now),
+    cliType: snapshot.cliType,
     model: snapshot.model,
     thinkingLevel: snapshot.thinkingLevel,
     selectionSource: snapshot.selectionSource,
+    ...(snapshot.answer ? { answer: snapshot.answer } : {}),
   };
 }

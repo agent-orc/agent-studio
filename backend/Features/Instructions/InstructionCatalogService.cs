@@ -1,5 +1,8 @@
+using System.Security.Cryptography;
+using System.Text;
 using AgentStudio.DecisionRecords;
 using AgentStudio.Shared;
+using AgentStudio.Runner;
 using AgentStudio.TeamMembers;
 using Microsoft.Data.Sqlite;
 
@@ -243,8 +246,40 @@ public sealed class InstructionCatalogService
 
     private void AddSkills(List<CatalogEntry> entries, InstructionHistorySnapshot? history)
     {
+        var installedPaths = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var package in RunSkillSelector.InstalledPackages())
+        {
+            var metadata = SkillLibrary.Entry(package);
+            var content = RunSkillSelector.ReadResource($"{package.Package}.SKILL.md");
+            if (metadata.Error is not null || content is null) continue;
+
+            var path = $".agents/skills/{package.Package}/SKILL.md";
+            var id = InstructionIds.File(InstructionTypes.Skill, path);
+            var heading = InstructionHeading.Parse(content);
+            var owner = metadata.OwnerRoleId is { } role && _teamMembers.Find(role) is not null
+                ? new InstructionOwner(role, InstructionOwnerSources.Package)
+                : _owners.Resolve(id, InstructionTypes.Skill);
+            entries.Add(new CatalogEntry(new InstructionItem
+            {
+                Id = id,
+                Type = InstructionTypes.Skill,
+                Name = "SKILL.md",
+                Title = heading.Title ?? package.Package,
+                Description = heading.Description ?? "Portable specialist workflow for agents.",
+                Group = "Agent skills",
+                Path = path,
+                Owner = owner.TeamMember,
+                OwnerSource = owner.Source,
+                Version = new InstructionVersion(metadata.Version!, "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(content))),
+                    InstructionVersionSources.Package),
+                LastChange = history?.For(path).FirstOrDefault(),
+            }, () => content));
+            installedPaths.Add(path);
+        }
+
         foreach (var path in SkillPaths())
         {
+            if (installedPaths.Contains(path)) continue;
             var full = FullPath(path);
             var heading = InstructionHeading.Read(full);
             var isSkillFolder = path.EndsWith("/SKILL.md", StringComparison.Ordinal);
@@ -423,6 +458,20 @@ internal static class InstructionHeading
         string[] lines;
         try { lines = File.ReadLines(fullPath).Take(40).ToArray(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return (null, null); }
+        return ParseLines(lines);
+    }
+
+    public static (string? Title, string? Description) Parse(string content)
+    {
+        using var reader = new StringReader(content);
+        var lines = new List<string>();
+        while (lines.Count < 40 && reader.ReadLine() is { } line)
+            lines.Add(line);
+        return ParseLines(lines.ToArray());
+    }
+
+    private static (string? Title, string? Description) ParseLines(string[] lines)
+    {
         string? title = null, description = null;
         if (lines.Length > 0 && lines[0].Trim() == "---")
         {
@@ -451,6 +500,8 @@ public static class InstructionVersionSources
     public const string Revision = "revision";
     /// <summary>The first characters of the SHA-256 content digest, without a kept number or Git history.</summary>
     public const string Digest = "digest";
+    /// <summary>The semantic version of an installed skill package.</summary>
+    public const string Package = "package";
 }
 
 /// <summary>

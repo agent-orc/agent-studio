@@ -14,21 +14,24 @@ catalogue; this page is its contract.
 | `prompt` | `prompt:<name>` | `prompts/runtime/<name>.md`, see [runtime-prompts.md](runtime-prompts.md) |
 | `prompt` override, application-wide | `prompt-override:global:<name>` | `<override dir>/<name>.md` with its `<name>.meta.json` sidecar |
 | `prompt` override, project | `prompt-override:project:<project>:<step>` | `pipelineSteps[<step>].prompt` in the project settings |
-| `skill` | `skill:<path>` | `.agents/skills/*/SKILL.md` and `docs/system/cli/skills/*.md` (README indexes excluded) |
+| `skill` | `skill:<path>` | Installed packages (embedded `SKILL.md` and validated `skill.json`), plus checkout files `.agents/skills/*/SKILL.md` and `docs/system/cli/skills/*.md` (README indexes excluded) |
 | `agent-doc` | `agent-doc:<path>` | The files the Agent Docs rail lists (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md`, scoped `AGENTS.md`), by the same `ProjectSteeringDocsService` rule |
 | `charter` | `charter:<team member id>` | `backend/Policies/team-members/<id>.team-member.json` (embedded catalogue) |
 
 Paths are repository-relative with forward slashes. The repository is the
 product source checkout (`DriftRepoRootLocator`), or `Instructions:RepositoryRoot`
-when configured. A deployment without a checkout lists prompts and charters;
-skills and agent docs need the checkout.
+when configured. A deployment without a checkout lists prompts, charters and installed skill
+packages. Other skills and agent docs need the checkout. Installed packages use
+their embedded content even with a checkout, with a single item at
+`skill:.agents/skills/<folder>/SKILL.md`.
 
 ## Owners
 
 - A runtime prompt names its owner in the `owner` field of its review
   companion `prompts/runtime/<name>.md.meta.json`. A prompt review keeps the
   field (`PromptReviewService`).
-- Skills, agent docs and charters take their owner from
+- Installed skill packages use the sidecar’s `ownerRoleId` when it names a built-in
+  team member. Otherwise, skills, agent docs and charters take their owner from
   `backend/Policies/instructions/instruction-owners.v1.json`: an entry in
   `owners` keyed by instruction id, else the type default in `defaults`. The
   charter default `self` means the team member the charter belongs to.
@@ -40,7 +43,7 @@ skills and agent docs need the checkout.
   the shipped companions and the owner map.
 
 `ownerSource` names where an owner came from: `prompt-companion`, `owner-map`,
-`type-default`, `override` or `inherited`. An instruction without an owner has
+`type-default`, `override`, `inherited` or `package`. An instruction without an owner has
 `owner: null` and shows as unowned.
 
 ## History by release
@@ -88,7 +91,9 @@ keeps for this prompt content (`v3`, the numbering of the
 [version history](#studio)); `git` is the commit count of a repository file in
 the published history (`v12`, `id` the newest commit); `revision` is the
 charter descriptor revision; `digest` is the first seven characters of the
-SHA-256 content digest when neither a kept number nor Git history exists. `id`
+SHA-256 content digest when neither a kept number nor Git history exists;
+`package` is the installed skill’s `skill.json` version, with the SHA-256 digest
+of its embedded `SKILL.md` as `id`. `id`
 is the full digest (`sha256:<hex>`), commit or revision. `version` is `null`
 only when the content cannot be read.
 
@@ -122,7 +127,8 @@ a Studio source project.
   since …, not released".
 - A prompt row opens the prompt detail, which shows owner and release history
   above the existing editor. Other rows open a read-only detail with owner,
-  release history and content.
+  release history and content. Installed skill details link to the Team page’s
+  Skill library for usage per card.
 - The team member page lists the instructions a team member owns and the ones its runs
   read in its Charter tab, each with its product state badge, until the
   AGT-4778 team member panel takes the section over.

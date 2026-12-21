@@ -41,6 +41,8 @@ public static class OperatorDecisionTypes
     /// <summary>RT-1 (AGT-3988): a post-merge incident red for two hours waits for the owner's answer.</summary>
     public const string PostMergeRedIncident = "post-merge.red-incident";
     public const string CapacityUnderused = "capacity.underused";
+    /// <summary>AGT-5229: an escalated or parked card has held a Ready card through a dependency for over 24 hours.</summary>
+    public const string ChainHeadHolding = "chain-head.holding-ready";
     public const string OverlapStarved = "dispatch.overlap-starved";
     public const string DeployCompleted = "deploy.completed";
     public const string WardenHandoff = "operations-warden.handoff";
@@ -52,7 +54,7 @@ public static class OperatorDecisionTypes
         BatchRed, BatchIsolating, BatchRecordUnreadable, BatchRunningWithoutGate, PushPendingOverdue, PushBlocked, QuotaExhausted, QuotaFallbackActive,
         IntegrationConflictHold, GateHostUnreachable, OperatorApprovalPending, ElevationRateEnded, AuditAlert, HostModelUnavailable, HostDiskPressure, ReviewHostDrift, ReviewRetrySchedulerStalled, EnvironmentIncidentOpen, PostMergeRunsMissing,
         PostMergeRedIncident, ServerCheckoutBehind,
-        CapacityUnderused, OverlapStarved, DeployCompleted, WardenHandoff, WatcherHeartbeat,
+        CapacityUnderused, ChainHeadHolding, OverlapStarved, DeployCompleted, WardenHandoff, WatcherHeartbeat,
     ];
 
     /// <summary>The type a fact key names: every key starts with its type and a <c>|</c>.</summary>
@@ -122,6 +124,8 @@ public static class OperatorOperations
         // Revert, fix forward or strict are the owner's answers; the repair card is the evidence (RT-1).
         OperatorDecisionTypes.PostMergeRedIncident => [OwnerDecide, CardInspect],
         OperatorDecisionTypes.CapacityUnderused => [CapacityRead, CardInspect],
+        // Studio does not act on the head (AGT-5229); the owner takes the step the head needs.
+        OperatorDecisionTypes.ChainHeadHolding => [CardInspect, CapacityRead],
         OperatorDecisionTypes.OverlapStarved => [RunAnyway, CardInspect],
         OperatorDecisionTypes.DeployCompleted => [CardInspect],
         OperatorDecisionTypes.WatcherHeartbeat => [WatcherStatus],
@@ -155,6 +159,8 @@ public sealed record OperatorDecisionFact(
     internal IReadOnlyList<StudioDecisionOption>? DecisionOptions { get; init; }
     internal bool RequiresPersonalApproval { get; init; }
     public AcceptanceCandidate? AcceptanceCandidate { get; init; }
+    /// <summary>AGT-5229: the kind of step a held chain head needs (<see cref="ChainHeadStepCategories"/>).</summary>
+    public string? StepCategory { get; init; }
 }
 
 /// <summary>

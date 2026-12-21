@@ -560,6 +560,67 @@ public sealed class ConceptPipelineTests : IDisposable
     }
 
     [Fact]
+    public void Review_ReportsAStringAcceptanceScopeAsAFindingOfThatEntry()
+    {
+        var directory = ConceptWorkbenchContract.CreateScaffold(
+            _root, "string-scope", "String scope", "Two slices.", "AGT-2358");
+        WriteImplementationTasks(directory, [Slice("slice-1", "Build store"), Slice("slice-2", "Build API")]);
+        var path = Path.Combine(directory, "workbench.json");
+        var descriptor = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        descriptor["implementationTasks"]![1]!["acceptanceScope"] = "One sentence instead of a bounded slice.";
+        File.WriteAllText(path, descriptor.ToJsonString());
+
+        var review = ConceptWorkbenchContract.ReviewDirectory(_root, "docs/string-scope", "AGT-2358");
+
+        Assert.False(review.IsComplete);
+        Assert.NotNull(review.Descriptor);
+        Assert.Null(review.Descriptor!.ImplementationTasks[1].AcceptanceScope);
+        Assert.Equal("Build API", review.Descriptor.ImplementationTasks[1].Title);
+        var finding = Assert.Single(review.Findings);
+        Assert.Equal("implementationTasks[1].acceptanceScope has an unsupported string shape; "
+            + ConceptImplementationTaskReader.AcceptanceScopeFixHint + ".", finding);
+        Assert.DoesNotContain(review.Findings, text => text.Contains("workbench.json is invalid"));
+    }
+
+    [Theory]
+    [InlineData("\"a sentence\"", "string")]
+    [InlineData("42", "number")]
+    [InlineData("[\"a\"]", "array")]
+    [InlineData("{\"deliveryMode\":\"bounded-slice\",\"slice\":\"s\",\"criteria\":\"not a list\"}", "object")]
+    public void ImplementationTaskReader_LeavesAMalformedScopeNullAndRefusesPromotion(string scope, string shape)
+    {
+        using var entry = JsonDocument.Parse(
+            $"{{\"title\":\"Build API\",\"promptMarkdown\":\"Deliver it.\",\"acceptanceScope\":{scope}}}");
+
+        var item = ConceptImplementationTaskReader.Read(
+            entry.RootElement, 3, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+        Assert.Null(item.AcceptanceScope);
+        Assert.Equal("Deliver it.", item.PromptMarkdown);
+        Assert.StartsWith($"implementationTasks[3].acceptanceScope has an unsupported {shape} shape;", item.AcceptanceScopeFinding);
+        // Promotion must not fall back to the title/prompt boundary for a malformed scope.
+        var error = Assert.Throws<InvalidDataException>(
+            () => DossierImplementationCardPolicy.AcceptanceScopeFor(item));
+        Assert.Contains(ConceptImplementationTaskReader.AcceptanceScopeFixHint, error.Message);
+    }
+
+    [Fact]
+    public void ImplementationTaskReader_KeepsAValidObjectScopeUnchanged()
+    {
+        using var entry = JsonDocument.Parse(
+            "{\"title\":\"Build API\",\"promptMarkdown\":\"Deliver it.\",\"acceptanceScope\":"
+            + "{\"deliveryMode\":\"bounded-slice\",\"slice\":\"API\",\"criteria\":[\"Endpoint answers\"]}}");
+
+        var item = ConceptImplementationTaskReader.Read(
+            entry.RootElement, 0, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+        Assert.Null(item.AcceptanceScopeFinding);
+        Assert.Equal("API", item.AcceptanceScope!.Slice);
+        Assert.Equal(["Endpoint answers"], item.AcceptanceScope.Criteria);
+        Assert.Equal("API", DossierImplementationCardPolicy.AcceptanceScopeFor(item).Slice);
+    }
+
+    [Fact]
     public void Review_AcceptsSlicesThatDependOnEarlierSlices()
     {
         var directory = ConceptWorkbenchContract.CreateScaffold(

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the AGT-4032 Dossier contract without starting product services."""
+"""Check the portable skill library Dossier (AGT-4032, re-baselined by AGT-5233) without starting product services."""
 
 import hashlib
 import json
@@ -42,9 +42,9 @@ class Article(HTMLParser):
             if key:
                 assert key not in self.sections, f"Duplicate section: {key}"
                 self.sections[key] = ""
-            if attrs.get("data-decision-id"):
-                self.decisions[attrs["data-decision-id"]] = set()
-                self.current_decision = attrs["data-decision-id"]
+        if attrs.get("data-decision-id"):
+            self.decisions[attrs["data-decision-id"]] = set()
+            self.current_decision = attrs["data-decision-id"]
         if attrs.get("data-option-id"):
             self.decisions[self.current_decision].add(attrs["data-option-id"])
 
@@ -77,7 +77,7 @@ def verify(results_dir=None):
                 "phase", "updatedAt", "sourceTaskKeys", "implementationTasks"):
         assert key in workbench, f"Missing metadata: {key}"
     assert workbench["schemaVersion"] == 1
-    assert workbench["sourceTaskKeys"] == ["AGT-4032"]
+    assert {"AGT-4032", "AGT-5233"} <= set(workbench["sourceTaskKeys"])
     assert workbench["entrypoint"] == "index.html"
     assert workbench["status"] == "decision-pending"
     assert workbench["phase"] == "decision-ready"
@@ -104,35 +104,57 @@ def verify(results_dir=None):
         checked_links += 1
 
     tasks = workbench["implementationTasks"]
-    assert [t["id"] for t in tasks] == [f"SL-{i}" for i in range(1, 14)]
+    assert tasks, "No open implementation entries"
+    slices = {s["id"]: s for s in workbench["deliveredSlices"]}
+    assert list(slices) == [f"SL-{i}" for i in range(1, 14)], "Slice status list must cover SL-1 to SL-13 in order"
     earlier = set()
-    for i, task in enumerate(tasks):
+    for task in tasks:
         key = task["id"]
-        assert task["title"].strip() and task["promptMarkdown"].strip()
-        assert task.get("dependsOn") == ([] if i == 0 else [tasks[i - 1]["id"]])
+        assert re.fullmatch(r"[a-z][a-z0-9-]{2,40}", key) and key not in earlier, f"Bad or duplicate id: {key}"
+        assert task["title"].strip() and task["summary"].strip() and task["promptMarkdown"].strip()
+        assert isinstance(task.get("dependsOn"), list), f"dependsOn must be a list: {key}"
         assert set(task["dependsOn"]) <= earlier, f"Unordered dependency: {key}"
         prompt = task["promptMarkdown"]
         assert article.prompts.get(key) == prompt, f"HTML/JSON prompt mismatch: {key}"
-        for heading in ("## Scope", "## Deliver", "## Acceptance", "## Verification and result"):
-            assert heading in prompt, f"Incomplete prompt: {key} {heading}"
+        positions = [prompt.find(h) for h in ("## Goal", "## Why", "## Do", "## Not in this card", "## Acceptance")]
+        assert -1 not in positions and positions == sorted(positions), f"Brief sections missing or out of order: {key}"
+        assert 3 <= task["summary"].count(". ") + 1 <= 6, f"Summary should have three to five sentences: {key}"
         scope = task["acceptanceScope"]
         assert scope["slice"] == key and scope["deliveryMode"] == "bounded-slice"
-        assert scope["criteria"] and all(c in prompt and c in review_map for c in scope["criteria"])
-        assert f'id="{key}"' in html and f"## {key}:" in review_map
+        assert scope["criteria"] and all(f"- [ ] {c}" in prompt and c in review_map for c in scope["criteria"])
+        assert task["slices"] and set(task["slices"]) <= slices.keys(), f"Unknown slice: {key}"
+        assert any(slices[s]["status"] != "delivered" for s in task["slices"]), f"Entry repeats delivered work: {key}"
+        assert f'id="entry-{key}"' in html and f"### {key}\n" in review_map, f"Entry missing in HTML or map: {key}"
         earlier.add(key)
     assert set(article.prompts) == earlier, "HTML prompt inventory differs from JSON"
+    areas = {t["area"] for t in tasks}
+    assert {"registry", "ledger", "quality", "releases"} <= areas, "Registry, ledger, quality loop and releases need entries"
+    for key, item in slices.items():
+        assert item["status"] in ("delivered", "partly", "open"), f"Bad status: {key}"
+        assert item["evidence"] and item["delivered"].strip() and item["remaining"].strip()
+        assert item["status"] == "open" or item["cards"], f"Delivered work needs card keys: {key}"
+        assert set(item["openEntries"]) <= earlier, f"Unknown open entry for {key}"
+        assert item["status"] == "delivered" or item["openEntries"], f"Unfinished slice without entry: {key}"
+        assert re.search(rf'<tr id="{key}" data-slice-status="{item["status"]}">', html), f"HTML status mismatch: {key}"
+        label = {"delivered": "Delivered", "partly": "Partly", "open": "Open"}[item["status"]]
+        assert f"| {key} | {item['title']} | {label} |" in review_map, f"Review map status mismatch: {key}"
 
+    decided = [d for d in workbench["openDecisions"] if d["status"] == "decided"]
+    questions = [d for d in workbench["openDecisions"] if d["status"] == "open"]
+    assert [d["id"] for d in decided] == [f"SL-D{i}" for i in range(1, 11)], "SL-D1 to SL-D10 must stay decided"
+    assert questions, "Open questions expected while phase is decision-ready"
     for decision in workbench["openDecisions"]:
         key = decision["decisionId"]
-        assert set(decision["options"]) == article.decisions[key]
+        assert set(decision["options"]) == article.decisions[key], f"Options differ: {key}"
         assert decision["recommended"] in decision["options"]
-        assert decision["rationale"] in article.sections["open-decisions"]
-        assert decision["recommendation"].strip() and decision["status"] == "open"
-    assert len(workbench["openDecisions"]) == len(article.decisions) == 10
+        assert decision["recommendation"].strip()
+        if decision["status"] == "open":
+            assert decision["rationale"] in article.sections["open-decisions"], f"Rationale missing: {key}"
+    assert len(workbench["openDecisions"]) == len(article.decisions)
 
-    template = (root / "docs/app/templates/article-document-v2.html").read_text()
-    template_css = re.search(r"<style[^>]*>(.*?)</style>", template, re.S).group(1)
-    assert template_css in html, "Canonical article CSS changed"
+    template = (root / "docs/app/templates/article-document-v3.html").read_text()
+    for block in (r'<style data-article-template="v3">.*?</style>', r'<script data-article-template="v3">.*?</script>'):
+        assert re.search(block, template, re.S).group(0) in html, "Canonical v3 template block changed"
     for source in dossier.iterdir():
         if source.suffix in (".html", ".json", ".md", ".py"):
             assert "\u2014" not in source.read_text(), f"Em dash: {source.name}"
@@ -189,11 +211,13 @@ def verify(results_dir=None):
                 f"Individual dependency mismatch: {task['id']}"
         delivery_checks.append("All Dossier files copied byte-for-byte; all full prompts collected")
         delivery_checks.append("Complete HTML/text reports and verbatim required section extracts present")
-    return {"status": "pass", "sourceTaskKey": "AGT-4032", "requiredSections": sorted(required),
-            "implementationTasks": [{"id": t["id"], "dependsOn": t["dependsOn"],
+    return {"status": "pass", "sourceTaskKeys": workbench["sourceTaskKeys"], "requiredSections": sorted(required),
+            "sliceStatus": {k: v["status"] for k, v in slices.items()},
+            "openQuestions": [d["id"] for d in questions], "decidedDecisions": len(decided),
+            "implementationTasks": [{"id": t["id"], "area": t["area"], "dependsOn": t["dependsOn"],
                                      "acceptanceCriteria": len(t["acceptanceScope"]["criteria"])} for t in tasks],
             "openDecisionsWithRecommendations": len(article.decisions), "checkedLocalLinks": checked_links,
-            "costScenariosRecalculated": 3, "canonicalTemplateCss": "exact match",
+            "costScenariosRecalculated": 3, "canonicalTemplate": "v3 style and script blocks, exact match",
             "htmlPromptsMatchingJson": len(article.prompts), "deliveryChecks": delivery_checks,
             "entrypointOnlyProof": {
                 "requiredSectionCharacters": {k: len(article.sections[k].strip()) for k in sorted(required)},

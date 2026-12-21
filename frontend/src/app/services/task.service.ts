@@ -3353,6 +3353,12 @@ export class TaskService {
    * {@link getOrchestratorChatTurnEvents}; the reply is stored in the
    * context's own thread exactly as the synchronous route stores it.
    */
+  /** The CLIs, models and efforts the Orchestrator chat may use (CH-10). */
+  getOrchestratorChatModelAllowList() {
+    return this.http.get<import('../features/orchestrator').ChatModelAllowList>(
+      `${this.baseUrl}/runner/orchestrator-chat/model-allow-list`);
+  }
+
   sendOrchestratorChatByContext(
     contextKey: string,
     body: {
@@ -3365,9 +3371,13 @@ export class TaskService {
       }[];
       navigationContext?: import('../features/orchestrator').ChatNavigationContext | null;
       contextEnvelope?: import('../features/orchestrator').OrchestratorContextEnvelope | null;
+      /** CH-10: the CLI of the chosen model; the backend checks it against the chat model allow-list. */
+      cliType?: string | null;
       model?: string | null;
       thinkingLevel?: string | null;
       selectionSource?: 'explicit' | 'inherited';
+      /** CH-9: the structured answer to an earlier question this message carries. */
+      answer?: import('../features/orchestrator').ChatQuestionAnswer | null;
     },
   ) {
     return this.http.post<OrchestratorChatTurnAccepted>(

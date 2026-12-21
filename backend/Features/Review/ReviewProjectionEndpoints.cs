@@ -161,12 +161,28 @@ public static class ReviewProjectionEndpoints
              string? watchPath,
              AgentStudio.Tasks.TaskScannerService scanner,
              ReviewProjectionService projections,
+             AttemptAuthorityService authority,
+             AgentStudio.Tasks.TaskListGitProjectionCache gitSnapshots,
              AgentStudio.Registry.ProjectRegistry projectRegistry) =>
         {
             watchPath = ResolveWatchPath(projectRegistry, project, watchPath);
             var info = scanner.FindJob(jobId, watchPath);
             if (info == null) return Results.NotFound(new { error = $"No job '{jobId}'" });
-            return Results.Ok(projections.Read(info));
+            var projection = projections.Read(info);
+            // AGT-5228: studio-op accept reads the docs-only evidence class here.
+            // The read stays Git-free: the cached integration snapshot, and no
+            // page content, so a delivery with a documentation page is unknown.
+            if (info.State == TaskStates.HumanReview)
+            {
+                var docsOnly = AgentStudio.Tasks.DocsOnlyAcceptanceEvidenceReader.Read(info, authority,
+                    gitSnapshots.ReadCacheOnly([info]).Integration.GetValueOrDefault(info.TaskKey), readFile: null);
+                projection = projection with
+                {
+                    AcceptanceEvidence = new ReviewAcceptanceEvidenceView(docsOnly.EvidenceClass, docsOnly.Satisfied,
+                        docsOnly.Reason, docsOnly.ReviewId, docsOnly.IntegrationSha),
+                };
+            }
+            return Results.Ok(projection);
         });
     }
 }

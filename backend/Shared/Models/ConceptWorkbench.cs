@@ -44,6 +44,14 @@ public sealed record ConceptImplementationTask
     public TaskAcceptanceScope? AcceptanceScope { get; init; }
 
     /// <summary>
+    /// AGT-5236: the finding <see cref="ConceptImplementationTaskReader"/> records
+    /// when the stored <c>acceptanceScope</c> had an unsupported shape. The
+    /// scope then reads as null, and promotion refuses the entry. Never stored.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? AcceptanceScopeFinding { get; init; }
+
+    /// <summary>
     /// Optional single fork the Dossier surfaced. When present, promotion
     /// creates a decision card (kind <c>decision</c> with this options payload)
     /// instead of a coding card; the chosen option's requirements become the

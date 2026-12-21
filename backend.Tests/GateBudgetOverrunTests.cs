@@ -231,9 +231,13 @@ public sealed class GateBudgetProcessTests : IDisposable
             Assert.Equal(AgentStudio.TaskServer.Contracts.RunFailureClass.Product, failure!.FailureClass);
         }
         Assert.Equal("Product.Slow", Assert.Single(process.SlowTests).Name);
+        Assert.Equal("pss", process.Resources!.PeakMemoryMeasure);
+        Assert.Equal(process.Resources.PeakMemoryMeasure, process.Stage!.PeakMemoryMeasure);
+        Assert.Equal(process.Resources.PeakProcessTreeRssBytes, process.Stage.PeakRssBytes);
         IntegrationGateReceipts.Record(_root, "pre-develop-build-gate", result);
         var log = File.ReadAllText(Assert.Single(Directory.GetFiles(Path.Combine(_root, "post-steps"), "*.log")));
         Assert.Contains("ProcessTreeCpuMs", log);
+        Assert.Contains("\"PeakMemoryMeasure\": \"pss\"", log);
         Assert.Contains("slowest-tests.json", log);
         Assert.Contains("Product.Slow", log);
     }
@@ -309,7 +313,67 @@ public sealed class GateBudgetProcessTests : IDisposable
 
     private sealed class SaturatedResources : IGateProcessResources
     {
-        public GateResourceEvidence Sample() => GateContentionPolicyTests.Saturated;
+        public GateResourceEvidence Sample() => GateContentionPolicyTests.Saturated with
+        { PeakProcessTreeRssBytes = 10 * 1024, PeakMemoryMeasure = "pss" };
         public void Dispose() { }
     }
+}
+
+public sealed class GateProcessMemoryTests : IDisposable
+{
+    private readonly string _root = Directory.CreateTempSubdirectory("gate-process-memory-").FullName;
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Linux_sampler_sums_pss_and_falls_back_to_working_set_per_process()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var start = new System.Diagnostics.ProcessStartInfo(BashExecutable.Path)
+        {
+            ArgumentList = { "-c", "echo ready; read -r line" },
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            UseShellExecute = false,
+        };
+        using var child = System.Diagnostics.Process.Start(start)!;
+        try
+        {
+            Assert.Equal("ready", await child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5)));
+            var parentPid = Environment.ProcessId;
+            var parentDir = Directory.CreateDirectory(Path.Combine(_root, parentPid.ToString())).FullName;
+            var childDir = Directory.CreateDirectory(Path.Combine(_root, child.Id.ToString())).FullName;
+            File.WriteAllText(Path.Combine(childDir, "stat"), $"{child.Id} (child) S {parentPid}");
+            const string sharedPages = "Rss: 1000 kB\nPss: 10 kB\nPss_Anon: 5 kB\n";
+            var parentRollup = Path.Combine(parentDir, "smaps_rollup");
+            var childRollup = Path.Combine(childDir, "smaps_rollup");
+            File.WriteAllText(Path.Combine(parentDir, "stat"), $"{parentPid} (parent) S 1");
+            File.WriteAllText(parentRollup, sharedPages);
+            File.WriteAllText(childRollup, sharedPages);
+            var platform = new GateProcessResourcePlatform(GateResourceOperatingSystem.Linux,
+                () => null, () => [], processorCount: 1, procRoot: _root);
+            using var sampler = new GateProcessResources(parentPid, platform);
+            var proportional = sampler.Sample();
+            Assert.Equal(20 * 1024, proportional.PeakProcessTreeRssBytes);
+            Assert.Equal("pss", proportional.PeakMemoryMeasure);
+
+            File.Delete(childRollup);
+            child.Refresh();
+            var expected = child.WorkingSet64 + 10 * 1024;
+            var mixed = sampler.Sample();
+            Assert.Equal(expected, mixed.PeakProcessTreeRssBytes);
+            Assert.Equal("pss+rss", mixed.PeakMemoryMeasure);
+
+            File.WriteAllText(childRollup, sharedPages);
+            var later = sampler.Sample();
+            Assert.Equal(mixed.PeakProcessTreeRssBytes, later.PeakProcessTreeRssBytes);
+            Assert.Equal(mixed.PeakMemoryMeasure, later.PeakMemoryMeasure);
+        }
+        finally
+        {
+            child.StandardInput.Close();
+            await child.WaitForExitAsync();
+        }
+    }
+
+    public void Dispose() => Directory.Delete(_root, recursive: true);
 }

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "release-manager",
-  "revision": "2026.12.2",
+  "revision": "2026.12.3",
   "places": ["workspace", "project"],
   "maxPerPlace": 1,
   "projectPlacementScope": "destination",
@@ -9,7 +9,7 @@
   "aspect": "operations",
   "kind": "team-member",
   "startsActive": false,
-  "charter": "Deploy your project. Prepare the release, check its evidence, request the approval its class requires, start the deploy run through Studio and write the report. Document every deploy, also failed and rolled back ones, within 30 minutes after it ends. Follow the project's .agents/deploy/RELEASE.md: how to deploy, what to watch for, how to verify, how to roll back. Propose changes to your project's environment folder only through Studio. Never use a shell, cluster-admin rights or a database. Deployment and hosting operates the environments.",
+  "charter": "Deploy your project. Prepare the release, check its evidence, request the approval its class requires, start the deploy run through Studio and write the report. Document every deploy, also failed and rolled back ones, within 30 minutes after it ends. Follow the project's .agents/deploy/RELEASE.md: how to deploy, what to watch for, how to verify, how to roll back. Propose changes to your project's environment folder only through Studio. Never use a shell, cluster-admin rights or a database. Deployment and hosting operates the environments. Decide deploy.promote-prod when granted by your team.",
   "scope": {
     "projects": ["*"],
     "areas": ["deploy.history", "deploy.knowledge"]
