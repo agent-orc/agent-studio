@@ -216,7 +216,8 @@ idempotent migration source and imports it into the Task Server. The source
 file is retained. In local mode, that context-keyed file remains the active
 store.
 
-Side-sheet execution is GPT-only and stateless. The context key selects both
+Side-sheet execution is stateless and limited to the chat model allow-list
+(CH-10; see the runner domain for the list and its default). The context key selects both
 the authoritative thread and the ORCH-1 read digest for the turn, so a task thread
 gets its focused task facts and a project thread cannot receive facts from
 another project.
@@ -361,12 +362,17 @@ answers `404`, so no turn from before a restart is ever reported as running.
 Host shutdown stops every running turn so no Codex process outlives the
 backend.
 
-Remote Runner turns stream no steps today: the Runner's chat completion
-returns only the final reply, so a remote turn emits only its terminal
-event. Stopping a remote turn before a Runner claims it removes the queued
-work; after the claim, the Runner finishes its CLI process and the result is
-discarded. When quota admission routes a turn to a CLI other than Codex, the
-turn likewise emits only its terminal event.
+Remote Runner turns publish steps and answer text while the CLI runs. Claude
+stream-json partial messages and agy print-mode text updates produce
+`text.delta`. Complete Claude assistant messages and Codex exec agent messages
+produce `text.completed`. The same turn event log and hub carry runner events
+with their stdout arrival timestamps. The completion still supplies the stored
+answer, usage and first-output timestamps. A lost progress connection or an
+older runner or server can leave the live view incomplete until the stored
+reply arrives. Stopping a remote turn before a Runner claims it removes the
+queued work. After the claim, the Runner finishes its CLI process and the
+result is discarded. Local turns routed to a CLI other than Codex still emit
+only their terminal event.
 
 ### Side sheet rendering (CH-3)
 
@@ -480,6 +486,55 @@ and follows `runningTurnId`, `startedTurnId` and the Send now `turnId`
 through the turn stream. Once such a turn reports its first event, the
 sheet reads the transcript again to show the question the backend stored.
 
+### Image and text-file attachments (CH-11)
+
+The side sheet composer takes images and text files. Pick (the composer's
+attach button), paste and drop all go through one rule,
+`OrchestratorChatAttachmentPolicy` in the backend and
+`chat-attachment-policy.ts` in the composer, which use the same limits and
+messages:
+
+- PNG, JPEG and WebP images up to 5 MB. GIF and every other image type are
+  refused.
+- UTF-8 text files up to 200 KB with the extensions `.txt`, `.md`, `.json`,
+  `.yaml`, `.yml`, `.csv`, `.log`, `.xml`, `.diff`, `.patch`, `.ts`, `.js`,
+  `.cs`, `.py`, `.sh` and `.sql`.
+- A refused file shows one line in the composer that names the file, the
+  reason and the allowed types or the limit, for example
+  `huge.png is larger than the 5 MB limit for images.`
+
+`POST /api/runner/{project}/orchestrator-chat/attachments` (multipart field
+`file`) stores an accepted file under
+`<watchPath>/.orchestrator/chat-attachments/` and answers
+`{ fileName, relativePath, url }`; a refused file answers `400 { error }`
+with the same message. Images keep the `<id>.<ext>` name; a text file is
+stored as `<id>-<readable stem>.<ext>` so the context receipt names it.
+`GET .../orchestrator-chat/attachments/{fileName}` serves text files as
+`text/plain; charset=utf-8`. GIF files stored before CH-11 are still served.
+
+Images are staged as composer drafts and uploaded on Send, after the send
+snapshot. Their `{ alt, relativePath }` entries go into the send body's
+`attachments` (also for a queued follow-up). If an upload fails, the local
+turn shows the error and nothing is sent. An images-only message is sent
+with the text `See the attached image.` A local Codex turn reads each stored
+image and passes it to `codex exec` as `--image` (one-shot route) or as a
+`localImage` input (app-server session). The user turn stores the
+attachment list, so the transcript shows the image after a reload. Images
+are offered only when the chat would run them: on a remote runner, or with
+a non-Codex model selected, a picked image is refused with that reason. The
+remote turn protocol carries no images yet.
+
+A text file is uploaded as soon as it is attached. It becomes an explicit
+context chip with its token estimate (four characters per token, the
+context budget's rule) and travels in the context envelope as
+`{ kind: "chat-attachment", reference: "chat-attachments/<fileName>" }`. The
+backend reads the file only from `.orchestrator/chat-attachments/`. Any other
+reference shape is refused with `context-path-traversal` before the user
+turn is stored. A file that is missing, not text, larger than 200 KB or not
+UTF-8 is receipted as unresolved or blocked. The explicit context budget
+applies, so a large file can be excerpted. The receipt names the source
+`chat-attachment:<project>/<fileName>`.
+
 ## Execution Location and Checkout Context
 
 ### Chat execution readiness
@@ -517,7 +572,19 @@ is absent for them. Remote Runner turns bypass the gate; a turn that falls
 back to the workstation because its Runner is unreachable passes it.
 
 Studio never reaches into a Runner over SSH. The Runner pulls an opaque chat
-work item through claim, renew, and fenced completion endpoints. Interactive
+work item through claim, renew, and fenced completion endpoints.
+`POST /api/runner/project-chat/progress` accepts the active work id, claim token,
+runner id, a positive increasing batch number, and an ordered array of up to
+1,024 events (`type`, UTC `at`, `label`, optional `stepId`, `kind`, `text`,
+and `failed`). Only step start/completion and text delta/completion are
+accepted. The runner lease scope and matching identity are required, malformed
+batches receive 400, and stale or completed claims receive 409. Repeated batch
+numbers within the same claim are acknowledged without repeating events.
+A replacement claim can finish normally. If the expired claim already delivered
+progress, its live events remain as history until the full reply arrives.
+The Runner sends batches at most once per 250 ms, gives progress a short
+deadline, and stops progress delivery on the first failure. Completion works
+independently of progress, which older Runners can omit. Interactive
 claims are polled independently of coding admission: a full coding host does
 not delay chat pickup. Several remote turns may run at once in separate
 checkouts. A turn that runs beyond 30 seconds, or consumes over 30% of one CPU

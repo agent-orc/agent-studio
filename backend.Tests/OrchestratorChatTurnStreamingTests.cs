@@ -1,3 +1,5 @@
+extern alias Runner;
+
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
@@ -5,6 +7,9 @@ using System.Text.Json;
 using AgentStudio.Host;
 using AgentStudio.Orchestrator;
 using AgentStudio.Registry;
+using AgentStudio.Projects;
+using AgentStudio.Security;
+using RunnerApi = Runner::AgentRunner;
 using AgentStudio.Runner;
 using AgentStudio.TeamMembers;
 using Microsoft.AspNetCore.Hosting;
@@ -195,6 +200,115 @@ public sealed class OrchestratorChatTurnStreamingTests : IDisposable
             await File.WriteAllTextAsync(Path.Combine(results, "turn-timing.json"), turnJson);
         Assert.Equal(string.Join("\n", page.Events.Where(item => item.Type == "text.completed").Select(item => item.Text)),
             turns[^1].Text);
+    }
+
+    [SkippableFact]
+    public async Task Remote_claude_turn_replays_live_deltas_and_finishes_with_the_full_answer()
+    {
+        Skip.If(OperatingSystem.IsWindows(), "The fake Claude uses POSIX shell.");
+        var release = Path.Combine(_root, "release-claude");
+        var cli = WriteFakeCodex($$$$"""
+            if [ "$1" = "--version" ]; then echo "2.1.269 (Claude Code)"; exit 0; fi
+            case " $* " in *" --include-partial-messages "*) ;; *) exit 15 ;; esac
+            printf '%s\n' '{"type":"system","subtype":"init"}'
+            printf '%s\n' '{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg-1"}}}'
+            printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"tool_use","id":"tool-1","name":"Read"}}}'
+            printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tool-1"}]}}'
+            printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hello"}}}'
+            while [ ! -f '{{{{release}}}}' ]; do sleep 0.05; done
+            printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":" world"}}}'
+            printf '%s\n' '{"type":"assistant","message":{"id":"msg-1","content":[{"type":"text","text":"Hello world"}]}}'
+            printf '%s\n' '{"type":"result","result":"Hello world","is_error":false,"usage":{"input_tokens":7,"output_tokens":2}}'
+            """);
+        var origin = Path.Combine(_root, "origin");
+        Directory.CreateDirectory(origin);
+        foreach (var args in new[]
+        {
+            new[] { "init", "-b", "main" },
+            new[] { "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                "commit", "--allow-empty", "-m", "seed" },
+        })
+        {
+            var result = await RunnerApi.ProcessRunner.RunAsync("git", args, origin);
+            Assert.True(result.Success, result.StdErr);
+        }
+        using var factory = CreateFactory(cli);
+        using var client = CreateClient(factory);
+        var projects = factory.Services.GetRequiredService<ProjectRegistry>();
+        var project = projects.EnsureProjectForStorage(_watchPath, Project, "default");
+        projects.AddUrl(project.Id, "repo", "https://example.invalid/chat.git", actor: new StudioUser
+        {
+            Id = "usr_test_owner", Username = "test.owner", DisplayName = "Test Owner",
+            Role = StudioRoles.Owner, PasswordHash = "unused",
+        });
+        var settings = factory.Services.GetRequiredService<ProjectSettingsService>();
+        settings.SetExecutionRunner(Project, "runner-01", remoteExecutionEnabled: true);
+        settings.SetIntegrationBranch(Project, "main");
+        var broker = factory.Services.GetRequiredService<RemoteChatWorkBroker>();
+        var claimRequest = new RemoteChatWorkClaimRequest("runner-01", "runner-01", "fixture-host");
+        // Claim directly from the broker to isolate provider capability admission.
+        broker.TryClaim(claimRequest);
+        var turnId = await StartSessionTurnAsync(client, "Say hello.");
+        RemoteChatWorkItem? work = null;
+        await WaitForAsync(() => (work = broker.TryClaim(claimRequest).Work) is not null);
+        // Use the fixture repository and provider in the claimed execution;
+        // the HTTP progress and completion calls use the actual claim fence.
+        work = work! with { RepositoryUrl = origin, CliType = "claude", Model = "claude-opus-5" };
+        var options = new RunnerApi.RunnerOptions
+        {
+            ServerUrl = "http://localhost", RunnerId = "runner-01", RunnerName = "runner-01",
+            Hostname = "fixture-host", BackendName = "test", WorkDir = Path.Combine(_root, "runner"),
+            StateDir = Path.Combine(_root, "state"), BaseBranch = "main", RunTimeoutSeconds = 25,
+            ClaudeCliBin = cli,
+        };
+        using var runnerClient = new RunnerApi.TaskServerClient(CreateClient(factory), options.RunnerId, configuredClientId: "local-default");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var run = new RunnerApi.RemoteProjectChatRunner(options, runnerClient, _output.WriteLine)
+            .RunAsync(work, timeout.Token);
+        var eventsRoute = $"/api/runner/project:{Project}/orchestrator-chat/turns/{turnId}/events";
+        try
+        {
+            OrchestratorChatTurnEventPage? live = null;
+            do
+            {
+                live = await client.GetFromJsonAsync<OrchestratorChatTurnEventPage>(eventsRoute, timeout.Token);
+                Assert.Equal("running", live!.Status);
+                if (live.Events.Any(item => item.Type == "text.delta")) break;
+                await Task.Delay(20, timeout.Token);
+            } while (true);
+
+            Assert.Equal(new[] { "step.started", "step.completed", "text.delta" }, live.Events.Select(item => item.Type));
+            Assert.Equal("Hello", live.Events[^1].Text);
+            Assert.False(run.IsCompleted);
+
+            var stale = new RemoteChatWorkProgressRequest(work.WorkId, "stale", options.RunnerId,
+                2, [new("text.delta", CapturedAt, "Answer", Text: "unfenced")]);
+            using var refused = await client.PostAsJsonAsync("/api/runner/project-chat/progress", stale);
+            Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+            var replay = await client.GetFromJsonAsync<OrchestratorChatTurnEventPage>(eventsRoute + "?after=1", timeout.Token);
+            Assert.Equal(live.Events.Skip(1), replay!.Events);
+
+            File.WriteAllText(release, "");
+            Assert.Equal(0, await run);
+            var final = await WaitForTerminalAsync(client, turnId);
+            Assert.Equal("completed", final.Status);
+            Assert.Equal(new[] { "step.started", "step.completed", "text.delta", "text.delta", "text.completed", "turn.finished" },
+                final.Events.Select(item => item.Type));
+            Assert.Equal(Enumerable.Range(1, final.Events.Count).Select(i => (long)i), final.Events.Select(item => item.Seq));
+            var reply = await ReadReplyAsync(client, final.Events[^1].ReplyTurnId!);
+            Assert.Equal("Hello world", reply.GetProperty("text").GetString());
+            Assert.Equal(live.Events[^1].At, final.FirstTextAt);
+            Assert.True(final.FirstEventAt <= final.FirstTextAt);
+            var sequence = string.Join("\n", final.Events.Select(item => $"{item.At:O} {item.Seq} {item.Type} {item.Text ?? item.Label}"));
+            _output.WriteLine(sequence);
+            if (Environment.GetEnvironmentVariable("JOB_RESULTS_DIR") is { Length: > 0 } results)
+                await File.WriteAllTextAsync(Path.Combine(results, "fake-claude-event-sequence.txt"), sequence + "\n");
+        }
+        finally
+        {
+            File.WriteAllText(release, "");
+            await run;
+        }
     }
 
     [SkippableFact]
@@ -467,7 +581,7 @@ public sealed class OrchestratorChatTurnStreamingTests : IDisposable
     private (TeamMemberActivationV1 Developer, TeamMemberActivationV1 Reviewer) SeedChatMembers()
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(
-            new Dictionary<string, string?> { ["TaskRepository"] = _root }).Build();
+            new Dictionary<string, string?> { ["TaskRepository"] = _root }).AddInMemoryCollection(ChatModelTestSettings.GptOnly).Build();
         var workspace = new WorkspaceRegistry(config, NullLogger<WorkspaceRegistry>.Instance).EnsureDefaultWorkspace();
         var project = new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance)
             .EnsureProjectForStorage(_watchPath, Project, workspace.Id);
@@ -736,7 +850,7 @@ public sealed class OrchestratorChatTurnStreamingTests : IDisposable
                 ["WatchPaths:0:Path"] = _watchPath,
                 ["WatchPaths:0:RootPath"] = _watchPath,
             })
-            .Build();
+            .AddInMemoryCollection(ChatModelTestSettings.GptOnly).Build();
         var sessionStore = new GlobalOrchestratorSessionStore(config, NullLogger<GlobalOrchestratorSessionStore>.Instance);
         var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance,
             new AgentStudio.Review.SummaryGenerationService(

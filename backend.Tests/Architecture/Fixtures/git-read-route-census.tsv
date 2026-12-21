@@ -78,6 +78,7 @@
 /api/cli/quota/changes/{id:guid}	free	-	-	-
 /api/cli/quota/history	free	-	-	-
 /api/cli/quota/model-routes	free	-	-	-
+/api/cli/quota/outlook	free	-	-	-
 /api/cli/quota/wait-policy	free	-	-	-
 /api/cli/types	free	-	-	-
 /api/cli/usage	free	-	-	-
@@ -330,6 +331,7 @@
 /api/projects/{project}/dispatch/team-members	free	-	-	-
 /api/projects/{project}/dispatch/recuts	free	-	-	-
 /api/projects/{project}/dispatch/review	free	-	-	-
+/api/projects/{project}/distribution/fit	free	-	-	-
 /api/projects/{projectName}/environments	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/environments/health	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/environments/{environmentId}/databases/	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
@@ -345,6 +347,7 @@
 /api/projects/{projectName}/gate-result-cache	free	-	-	-
 /api/projects/{projectName}/goals	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{projectName}/goals/{key}	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
+/api/projects/{projectName}/goals/{key}/decisions	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{projectName}/graph	free	-	-	-
 /api/projects/{projectName}/incident-webhook	free	-	-	-
 /api/projects/{projectName}/lane-sort-strategies	free	-	-	-
@@ -457,6 +460,7 @@
 /api/runner/global/orchestrator-session	free	-	-	-
 /api/runner/integration-lease/{projectName}/{integrationBranch}	free	-	-	-
 /api/runner/lease/{taskKey}	free	-	-	-
+/api/runner/orchestrator-chat/model-allow-list	free	-	-	-
 /api/runner/orchestrator-feed	reachable	measured-zero	-	-
 /api/runner/post-merge/projects	free	-	-	-
 /api/runner/post-merge/projects/{project}	free	-	-	-
@@ -537,6 +541,7 @@
 /api/tasks/{jobId}/details/history	free	-	-	-
 /api/tasks/{jobId}/details/overview	free	-	-	-
 /api/tasks/{jobId}/details/review	free	-	-	-
+/api/tasks/{jobId}/details/skills	free	-	-	-
 /api/tasks/{jobId}/details/usage	free	-	-	-
 /api/tasks/{jobId}/failure/continue	free	-	-	-
 /api/tasks/{jobId}/files/{**path}	free	-	-	-
@@ -614,6 +619,7 @@
 /api/v1/runs/{runId}/result-handoff	free	-	-	-
 /api/v1/{**path}	free	-	-	-
 /api/versions/history/{kind}/{**id}	free	-	-	-
+/api/versions/runs/{**run}	free	-	-	-
 /api/versions/{kind}/{**rest}	free	-	-	-
 /api/watch-paths	free	-	-	-
 /api/watcher/cases	free	-	-	-
@@ -673,6 +679,8 @@
 /api/workspaces/{workspaceId}/quota/audit	free	-	-	-
 /api/workspaces/{workspaceId}/skills/	free	-	-	-
 /api/workspaces/{workspaceId}/skills/{skillNamespace}/{skillName}	free	-	-	-
+/api/workspaces/{workspaceId}/skills/{skillNamespace}/{skillName}/deliveries	free	-	-	-
+/api/workspaces/{workspaceId}/skills/{skillNamespace}/{skillName}/outcomes	free	-	-	-
 /git/{workspace}/{project}.git/info/refs	free	-	-	-
 /healthz	free	-	-	-
 /healthz/container	free	-	-	-

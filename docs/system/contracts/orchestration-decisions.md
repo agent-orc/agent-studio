@@ -150,6 +150,15 @@ inventory of every hosted service and its owner is
 the engine, `GET /healthz/orchestration-engine` answers `ready` or
 `engine-not-live`.
 
+For a merge-gate transport wait (AGT-5300), `delivery-chain` carries the
+optional `gateHostWaitExpired` fact. Absent retains the legacy decision and
+subject identity. False holds an integrating Auto Review card, and true
+allows its existing escalation route. The host re-reads the exact gate
+receipt and the monitor's outage bound when submitting and applying the
+occurrence, so an expired wait gets a new decision subject even in Engine
+mode. The gate environment retry sweep reuses the saved review when the host
+answers, as it does for transport escalations.
+
 The `parked-review-recall` decider also accepts ancestry-based recall facts
 (AGT-5160). Its frozen subject includes the condition kind, park cause key,
 source state and task-file write fence. A cleared `git-ancestor` condition
@@ -1012,7 +1021,15 @@ not acquire a lease or pass a rollout gate; DS-7 owns those gates.
 expiry, dependency edges and slot decisions. Hosts pass the remaining routable
 pickup candidates so a skipped head cannot reserve capacity. A resumed card
 never overlaps itself. Owner pins, urgent, existing dependencies and project
-capacity remain the planner's hard constraints. Edges stay in the plan with
+capacity remain the planner's hard constraints. Optional quota order hints
+place unpinned, non-urgent cards ahead of other cards in their priority class
+until the hint or provider window expires. Optional quota holds skip those
+cards during slot admission with reason `quota-near-limit` and a named
+provider window reset. Quota and forecast holds share the existing cap of
+25 percent of Ready, at most 24 hours per hold and one renewal. Quota holds
+end by the reset at the latest. Absent quota terms preserve the existing
+dispatch behavior. Applied distribution rounds will supply these terms in
+AGT-5246. Edges stay in the plan with
 the dispatcher origin; they never rewrite owner or Dossier edges. Exclusive
 marks survive reevaluation while their cards remain Ready or in flight.
 
@@ -1486,3 +1503,39 @@ windows of at least 24 hours with at least 20 comparable coding publications
 per arm. Counts and evidence references are Owner attestations. The
 standalone Task Server runtime-capacity authority returns an unsupported
 preview for this backend adapter.
+
+## Provider fit (AGT-5241, QD-D5 B)
+
+The embedded `backend/Policies/provider-fit.v1.json` table is loaded once at
+backend startup. Schema version 1 has a revision and ordered rules with unique
+IDs, a fit (`claude`, `codex` or `either`), and match criteria. A match is
+any case-insensitive module segment prefix, declared repository path glob
+(`*`, `?`, `**`), execution mode, or whole title word. Declared paths
+include prompt scope and explicit cited paths. The classifier considers all
+matching rules in table order. Mixed fits and unmatched cards yield `either`.
+An invalid table logs `provider-fit-table-invalid` and uses revision
+`unavailable` with no matches and fit `either`.
+
+`GET /api/projects/{project}/distribution/fit` requires project read access
+and returns an array for the project's Ready and Backlog cards (404 for an
+unknown project, 403 for denied access). Each row has `cardKey`, `lane`,
+`fit`, `ruleIds`, `tableRevision` and `evidence` (matched rule ID, field
+and value). The view has no routing or settings mutation. Table revisions
+change through recorded Owner decisions delivered as repository changes.
+
+### Quota distribution (AGT-5242)
+
+`QuotaDistributionPolicy.Decide(DistributionFacts)` computes the quota window
+states, bounded allowed actions, candidate refusals and a deterministic default
+plan. Callers supply account-specific outlooks, card fit, published equivalent
+routes with resolved tier and thinking ranks, fresh host acceptance, review
+steps, active moves, explicit move and cost limits, and the evaluation time.
+The policy implements QD-D2 B, QD-D3 A and QD-D4 B from the
+[quota distribution Dossier](../../quota-aware-distribution/index.html).
+Actions identify their account window and expire at its reset at the latest.
+The 98 percent weekly allowance is available only in the final six hours,
+with at least three projected points remaining and a fresh open five-hour
+window. The bounded plan reserves headroom and the move count for active
+actions. Metered targets also require an explicit Owner cost budget and an
+estimated cost within the remaining budget. Applying and restoring actions
+belongs to the subsequent applier slices.

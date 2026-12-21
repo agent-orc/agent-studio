@@ -112,6 +112,12 @@ public sealed class InstructionCatalogTests
             .Where(item => item.GetProperty("type").GetString() == "skill")
             .ToDictionary(item => item.GetProperty("id").GetString()!);
         Assert.Equal(packages.Count + (checkout ? 1 : 0), skills.Count);
+        foreach (var folder in new[] { "operator", "task-api" })
+        {
+            var version = skills[$"skill:.agents/skills/{folder}/SKILL.md"].GetProperty("version");
+            Assert.Equal("1.0.0", version.GetProperty("label").GetString());
+            Assert.Equal("package", version.GetProperty("source").GetString());
+        }
         foreach (var package in packages)
         {
             var metadata = SkillSidecarValidator.Parse(package.Sidecar!);

@@ -1,4 +1,6 @@
 using AgentStudio.Docs;
+using AgentStudio.DecisionRecords;
+using AgentStudio.Registry;
 using AgentStudio.Security;
 
 namespace AgentStudio.Goals;
@@ -23,6 +25,18 @@ public static class GoalEndpoints
                 ? Results.NotFound(new { errorCode = "not-found", error = $"Goal {key} was not found." })
                 : Results.Ok(goal);
         });
+
+        app.MapGet("/api/projects/{projectName}/goals/{key}/decisions",
+            (string projectName, string key, GoalService goals, StudioDecisionStore decisions,
+                ProjectRegistry projects, HttpContext context) =>
+            {
+                if (goals.Get(projectName, key) is null)
+                    return Results.NotFound(new { errorCode = "not-found", error = $"Goal {key} was not found." });
+                return Results.Ok(decisions.ListGoal(projectName, key)
+                    .Where(record => StudioDecisionEndpoints.CanRead(context, record, projects))
+                    .Select(record => new GoalDecisionResponse(record.Id, record.Question, record.Status,
+                        record.Choice, record.EffectiveStep.Deciders.LastOrDefault()?.Kind, record.EffectiveStep.AtUtc)));
+            }).RequirePermission(IamPermissions.ProjectRead);
 
         app.MapPost("/api/projects/{projectName}/goals",
             (string projectName, CreateGoalRequest body, GoalService goals, ProjectDocsService docs,
@@ -95,6 +109,7 @@ public static class GoalEndpoints
         {
             "not-found" => Results.NotFound(result),
             "validation" => Results.BadRequest(result),
+            "owner-required" => Results.Json(result, statusCode: StatusCodes.Status403Forbidden),
             _ => Results.Conflict(result),
         };
     }

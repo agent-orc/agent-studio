@@ -64,6 +64,7 @@ public static class OperatorOperationIds
     /// and threshold confirmation stay with the Owner.
     /// </summary>
     public const string GoalChange = "goal.change";
+    public const string GoalPursue = "goal.pursue";
     public const string GoalDraft = "goal.draft";
     public const string AttentionDismiss = "attention.dismiss";
     public const string OperatorArtifactRetry = "operator-artifact.retry";
@@ -213,7 +214,7 @@ public static class OperatorOperationCatalog
 
     /// <summary>Scoped team member operations with no generic operator route.</summary>
     internal static IReadOnlyList<string> ScopedTeamMemberOperations { get; } =
-        [.. SteeringPolicy.Operations, OperatorOperationIds.CardObject, OperatorOperationIds.GoalDraft, OperatorOperationIds.CardPlan,
+        [.. SteeringPolicy.Operations, OperatorOperationIds.CardObject, OperatorOperationIds.GoalDraft, OperatorOperationIds.GoalPursue, OperatorOperationIds.CardPlan,
             OperatorOperationIds.DesignRuleChange, OperatorOperationIds.DesignReviewUi, OperatorOperationIds.CardAcceptance];
 
     public static readonly IReadOnlyList<OperatorOperation> Operations =
@@ -250,6 +251,8 @@ public static class OperatorOperationCatalog
             "Prefer one provider for new and waiting cards, or end it"),
         new(OperatorOperationIds.CardPlan, OperatorTier.T1, OperatorScopeKinds.Project,
             "Plan cards from a project brief in a team member occurrence"),
+        new(OperatorOperationIds.GoalPursue, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Pursue one goal as its team lead"),
         new(OperatorOperationIds.GoalDraft, OperatorTier.T1, OperatorScopeKinds.Project,
             "Propose a Draft goal in a team member occurrence"),
         new(OperatorOperationIds.DesignRuleChange, OperatorTier.T1, OperatorScopeKinds.Project,

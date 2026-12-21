@@ -1,3 +1,8 @@
+using AgentStudio.Prompts;
+using AgentStudio.Review;
+using AgentStudio.Runner;
+using AgentStudio.Shared;
+using Contract = AgentStudio.TaskServer.Contracts;
 using AgentStudio.DecisionRecords;
 using AgentStudio.Registry;
 using AgentStudio.Runtime;
@@ -43,9 +48,17 @@ public sealed class StudioVersionSetTests : IDisposable
         var store = Store(out var capture);
         var selection = AgentStudio.Runner.RunSkillSelector.Select("T-1", "coding", null,
             ["frontend/src/app/x.component.scss", "backend/Features/Tasks/Y.cs"]);
-        capture.StartCodingRun("alpha", "T-1", "attempt", null, null, null, null, selection, At);
+        capture.StartCodingRun("alpha", "T-1", "attempt", null, "codex", "gpt-6-sol", "high", selection, At,
+            "brief-hash", "coding", new string('a', 40), "platform rules");
         var entries = store.RunVersions("coding:alpha:T-1:attempt");
         var skills = entries.Where(entry => entry.Kind == StudioVersionKinds.Skill).ToArray();
+        var input = Assert.IsType<StudioCodingInput>(store.CodingInput("coding:alpha:T-1:attempt"));
+        Assert.Equal(new string('a', 40), input.BaseCommit);
+        Assert.Equal("brief-hash", input.BriefVersion);
+        Assert.Equal("prompt.md", input.BriefPath);
+        Assert.Equal(selection.Receipt.SelectionId, input.SkillSelectionId);
+        Assert.Equal(skills, input.SkillDigests);
+        Assert.True(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(input).Length < 16 * 1024);
         Assert.Equal(3, skills.Length);
         Assert.All(skills, entry =>
         {
@@ -61,6 +74,85 @@ public sealed class StudioVersionSetTests : IDisposable
             new("review", At, StudioDecisionStatuses.Decided, "accept", null,
                 [new StudioDecisionDecider("engine", "review", "accept", At).WithRun("coding:alpha:T-1:attempt")]))!;
         Assert.Equal(entries, store.Read(id)!.Versions);
+    }
+
+    [Fact]
+    public async Task Local_and_remote_review_use_the_receipt_digest_after_package_changes()
+    {
+        var store = Store(out var capture);
+        var folder = Path.Combine(_root, "card");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "prompt.md"), "Change backend code.");
+        var selection = RunSkillSelector.Select("T-1", "coding", null, ["backend/X.cs"]);
+        selection = selection with { Receipt = selection.Receipt with { AttemptId = "attempt" } };
+        capture.StartCodingRun("alpha", "T-1", "attempt", null, null, null, null, selection, At);
+        selection.WriteReceipt(Path.Combine(folder, "results"));
+
+        // The later delivery check adds the frozen design package as an extension.
+        var design = selection.Receipt.Candidates.Single(entry => entry.SkillId == "studio/design")
+            with { Reason = Contract.RunSkillSelection.Extension };
+        selection.WriteReceipt(Path.Combine(folder, "results"), selection.Revise([design]));
+        var original = selection.Packages.Single(package => package.SkillId == "studio/dotnet").Text!;
+        var digest = "sha256:" + selection.Receipt.Candidates.Single(candidate => candidate.SkillId == "studio/dotnet").ContentDigest;
+        var changed = selection with
+        {
+            Packages = selection.Packages.Select(package => package.SkillId == "studio/dotnet"
+                ? package with { Text = "New guidance published after implementation." } : package).ToArray(),
+        };
+        capture.DeliveredSkills(changed, At.AddMinutes(1), watched: true);
+
+        var config = new ConfigurationBuilder().Build();
+        var prompts = new RuntimePromptService(config, NullLogger<RuntimePromptService>.Instance);
+        var aspects = new AspectRunnerService(prompts, NullLogger<AspectRunnerService>.Instance, versions: store);
+        var inputs = new AspectRunInputs("alpha", "T-1", "Change backend", folder, "Change backend code.", "", "", "")
+            { ReviewAttemptId = "local-review" };
+        var baseline = aspects.BuildAspectPrompt(AspectRunnerService.Catalogue["requirement-fit"], inputs, "claude-sonnet-5");
+        var observed = new Dictionary<string, string>();
+        aspects.CliRunner = (aspect, _, _, prompt, _, _) =>
+        {
+            lock (observed) observed.Add(aspect, prompt);
+            return Task.FromResult("[[ASPECT_VERDICT: status=pass; summary=Looks fine.]]");
+        };
+        await aspects.RunAsync(inputs, ["code-quality", "requirement-fit", "visual-review"], "claude", "claude-sonnet-5",
+            TimeSpan.FromSeconds(5), CancellationToken.None);
+        Assert.Equal(baseline, observed["requirement-fit"]);
+        Assert.Contains(original, observed["code-quality"]);
+        Assert.Contains(digest, observed["code-quality"]);
+        Assert.DoesNotContain("New guidance published after implementation.", observed["code-quality"]);
+        Assert.Contains(design.ContentDigest!, observed["visual-review"]);
+        Assert.DoesNotContain(digest, observed["visual-review"]);
+        Assert.Contains(store.RunVersions("review:alpha:T-1:local-review:code-quality"),
+            entry => entry.Kind == StudioVersionKinds.Skill && entry.Version == digest);
+        Assert.Contains(store.RunVersions("review:alpha:T-1:local-review:visual-review"),
+            entry => entry.Kind == StudioVersionKinds.Skill && entry.Id == "studio/design");
+
+        var task = new TaskInfo { Id = "T-1", TaskKey = "T-1", ProjectName = "alpha", FolderPath = folder,
+            Mode = TaskModes.Coding, TaskType = TaskTypes.Feature };
+        var sha = new string('a', 40);
+        var subject = new ReviewSubjectDto("subject", "repo", sha, "attempt", "requirements", "policy", [], At);
+        var review = new ReviewAttemptDto("remote-review", "T-1", "repo", "attempt", null, subject,
+            AttemptLifecycleState.Pending, null, 0, 0, At, null, null, null, null, null, []);
+        var plan = new RemoteReviewPlanBuilder(aspects, config).BuildForReviewAttempt(
+            review, task, null, null, "refs/heads/develop", ["backend/X.cs", "frontend/x.html"]);
+        var quality = Assert.Single(plan.Commands, command => command.Aspect == "code-quality");
+        Assert.Contains(original, quality.Prompt);
+        Assert.Contains(digest, quality.Prompt);
+        Assert.DoesNotContain("New guidance published after implementation.", quality.Prompt);
+        Assert.Null(quality.SkillOmission);
+        Assert.True(quality.ImplementationSkillBlockLength > 0);
+        Assert.Contains(store.RunVersions("review:alpha:T-1:remote-review:code-quality"),
+            entry => entry.Kind == StudioVersionKinds.Skill && entry.Version == digest);
+        var visual = Assert.Single(plan.Commands, command => command.Aspect == "visual-review");
+        Assert.Contains(design.ContentDigest!, visual.Prompt);
+        Assert.DoesNotContain(digest, visual.Prompt);
+        Assert.Contains(store.RunVersions("review:alpha:T-1:remote-review:visual-review"),
+            entry => entry.Kind == StudioVersionKinds.Skill && entry.Id == "studio/design");
+
+        var oversized = aspects.IncludeReviewSkills(new string('x', Contract.ReviewAspectBudgetDefaults.MaximumContextCharacters),
+            "code-quality", selection.Receipt);
+        Assert.Empty(oversized.Versions);
+        Assert.Contains("aspect prompt limit exceeded", oversized.Omission);
+        Assert.Equal(0, oversized.BlockLength);
     }
 
     [Fact]
@@ -82,22 +174,28 @@ public sealed class StudioVersionSetTests : IDisposable
         command.ExecuteNonQuery();
 
         Assert.Throws<Microsoft.Data.Sqlite.SqliteException>(() =>
-            capture.StartCodingRun("alpha", "T-1", "attempt", null, null, null, null, selection, At));
+            capture.StartCodingRun("alpha", "T-1", "attempt", null, null, null, null, selection, At, "brief"));
         Assert.Empty(store.RunVersions("coding:alpha:T-1:attempt"));
+        Assert.Null(store.CodingInput("coding:alpha:T-1:attempt"));
         Assert.Empty(store.KeptVersions(StudioVersionKinds.Skill, "studio/angular"));
         Assert.Empty(store.KeptVersions(StudioVersionKinds.AgentRole, "developer"));
 
         command.CommandText = "DROP TRIGGER reject_skill";
         command.ExecuteNonQuery();
-        capture.StartCodingRun("alpha", "T-1", "attempt", null, null, null, null, selection, At.AddMinutes(1));
+        capture.StartCodingRun("alpha", "T-1", "attempt", null, null, null, null, selection, At.AddMinutes(1), "brief");
         var entries = store.RunVersions("coding:alpha:T-1:attempt");
         Assert.Equal(3, entries.Count(entry => entry.Kind == StudioVersionKinds.Skill));
         Assert.All(entries.Where(entry => entry.Kind == StudioVersionKinds.Skill), entry =>
             Assert.NotNull(store.KeptVersion(entry.Kind, entry.Id, entry.Version)?.Content));
 
         var different = AgentStudio.Runner.RunSkillSelector.Select("T-1", "coding", null, ["backend/X.cs"]);
-        capture.StartCodingRun("alpha", "T-1", "attempt", null, null, null, null, different, At.AddMinutes(2));
+        capture.StartCodingRun("alpha", "T-1", "attempt", null, null, null, null, different, At.AddMinutes(2), "different");
         Assert.Equal(entries, store.RunVersions("coding:alpha:T-1:attempt"));
+        Assert.Equal("brief", store.CodingInput("coding:alpha:T-1:attempt")!.BriefVersion);
+        Assert.Null(store.CodingInput("coding:alpha:T-1:attempt")!.BaseCommit);
+        store.SetCodingBase("coding:alpha:T-1:attempt", new string('a', 40));
+        store.SetCodingBase("coding:alpha:T-1:attempt", new string('b', 40));
+        Assert.Equal(new string('a', 40), store.CodingInput("coding:alpha:T-1:attempt")!.BaseCommit);
     }
 
     [Fact]

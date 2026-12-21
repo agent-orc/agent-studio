@@ -31,6 +31,21 @@ workspace instance that covers the project. If the role has no instance there,
 the role id stays visible. Existing callers can still send role ids. Studio
 writes the current handle when it can resolve the instance.
 
+Outcomes may additionally carry `humanOwner` (Studio user id), `team`
+(`workspace` or `project`, selecting that scope's `team.json`) and
+`teamLeadRole` (catalogue role id). The Owner can set these on creation or
+field update. Omitted fields on update retain their values. A team lead role
+requires membership in the named team; an invalid assignment returns
+`400 validation`. These fields apply only to Outcomes. Existing files require
+no migration.
+
+When an instance of the lead role resolves in the named scope, Studio writes
+its current handle to `owner` on create and field update, and reads project it
+as the answering team member. The read field `teamLeadInstance` contains that
+handle. If no instance resolves, Studio retains the existing owner reference
+and returns `teamLeadInstance: null`. A create without a resolved lead still
+requires an owner.
+
 ## Team member drafts and Owner decisions
 
 The Owner sets goals. An active Team member with the scoped `goal.draft` operation
@@ -62,6 +77,25 @@ The proposal and Owner answer appear in the proposing instance's Decisions
 record. The answer includes the outcome, reason, actor and UTC time. The
 team member's next run reads them under the existing bounded decision grounds.
 Drafts and rejections do not participate in goal reports or Ready ordering.
+
+## Write decisions against goals
+
+Decision records carry `places.goalKeys`, an array of goal keys. Older
+records and writes without goal keys read as an empty array. Team member
+decision items copy their validated keys. Dossier entry and gate decisions
+copy the Dossier descriptor's `goals[]` when recorded.
+
+Owner and operator choices at `POST /api/tasks/{id}/decision` and journal
+decisions at `POST /api/operator/log` (kind `decided`) accept optional
+`goalKeys`. Each key must have the goal key format and exist in the decision's
+project. Invalid keys return 400 before a decision is written. Later
+decision steps can add goal keys to the record.
+
+`GET /api/projects/{p}/goals/{key}/decisions` requires `project.read` and
+returns an array of readable decisions naming that goal, newest effective
+decision time first. Each entry contains `id`, `question`, `status`, `choice`,
+`decidedByKind` and `atUtc`. Open decisions may have no choice or decider.
+An unknown project or goal returns 404.
 
 ## Storage
 
@@ -112,6 +146,31 @@ after the copy, or that fails the goal schema, is kept in the project and raises
 one installation Activity item; merge it into the data repository by hand and
 remove it from the project.
 
+## Milestones
+
+Owner decision E2 of 21 December 2026 (AGT-5024) places forward-looking
+milestones on an Outcome. Schema version 1 accepts an optional `milestones`
+array with up to 20 entries. Existing files without the field stay valid.
+Guardrail files must omit the field.
+
+| Field | Contract |
+|---|---|
+| `id` | `M<n>`, a positive decimal number without leading zeros, unique within the goal. |
+| `title` | A non-blank single line of 1 to 200 characters. |
+| `due` | Calendar date in `yyyy-MM-dd` format. |
+| `criteria` | Array of up to 20 checklist entries, each with a unique `C<n>` id (positive decimal number without leading zeros), non-blank single-line `text` of 1 to 300 characters, and boolean `done`. Optional `evidenceRef` and `checkedBy` are single lines, and `checkedAt` is an ISO 8601 timestamp. |
+| `state` | `planned`, `reached`, or `missed`. A reached milestone requires all criteria to be done and `reachedAt` to be present. |
+| `moves` | Array of date changes, each with ISO 8601 timestamp `at`, single-line `actor`, calendar dates `fromDue` and `toDue`, and a non-blank single-line `reason`. |
+| `reachedAt`, `reachedBy`, `chronicleMilestoneId` | Optional ISO 8601 timestamp, single-line actor, and single-line retrospective chronicle milestone reference respectively. |
+
+Both goal GET routes return `milestones` sorted by ascending `due`, or an empty
+array for a goal without milestones. Each returned milestone has a derived
+`displayState`. Reached and missed milestones retain their stored state.
+A planned milestone whose due date is earlier than today's UTC date is
+`overdue`. Otherwise it is `moved` if it has any moves, or `planned`.
+The due date itself is included in the planned period. The stored state
+remains independent of this derived display value.
+
 ## States
 
 Outcome:
@@ -119,8 +178,21 @@ Outcome:
 | From | To |
 |---|---|
 | `proposed` (start) | `active`, `dropped` |
-| `active` | `achieved`, `dropped` |
+| `active` | `achieved`, `paused`, `dropped` |
+| `paused` | `active`, `dropped` |
 | `achieved` | `closed` |
+
+The Owner lifecycle calls `proposed` draft (the adopted Outcome before work starts).
+The stored states `draft` and `rejected` still represent Team member proposals and
+rejections. The existing `closed` state remains supported.
+
+Owner decision E3 (21.12.2026, [Goal steering](../goal-steering/index.html#state))
+reserves entering and leaving `paused` for the Owner. Send `to: "paused"`,
+a reason, and optionally `pausedUntil` as a future calendar date in
+`yyyy-MM-dd` (after today in UTC) to the move route. Goal reads and writes
+return `pausedUntil` as the stored date or null. Resuming or dropping clears
+the date. The date does not trigger an automatic resume. Other callers
+get 403 with `errorCode: "owner-required"`.
 
 While an Outcome is `active` it also has a health: `on-track`, `at-risk` or
 `off-track`. In any other state the health is empty.
@@ -167,6 +239,41 @@ limit, the conflict goes to the Owner. The caller who creates a Guardrail
 may mark it as a hard limit (`hardLimit`, default `false`). After creation
 only the Owner sets or clears `hardLimit`, through the governance route;
 `PUT .../goals/{key}` does not change it.
+
+## Outcome action limits
+
+Owner decision of 21 December 2026 ([goal steering, Team loop](../goal-steering/index.html#loop),
+GS-21) adds optional `limits` to schema version 1 Outcome files. When present
+it is an object containing optional `ownerOnly` and `forbidden` arrays of
+non-blank single-line action ids without surrounding whitespace. Guardrail
+files must omit `limits`. Both goal GET routes return `limits` as an object
+with both arrays when stored, or null when absent. Missing arrays are empty.
+Existing files need no migration.
+
+`GoalLimitPolicy.Classify` evaluates an intended team action by id, using
+the stored lists and whether any affected Guardrail has `hardLimit: true`.
+The defaults are:
+
+| Class | Action ids |
+|---|---|
+| Allowed | `create-card` (with goal key after the brief check), `order-ready`, `start-follow-up`, `request-owner-decision`, `move-milestone` (planned milestone, with reason), `write-journal` |
+| Owner needed | `change-budget`, `change-milestone-criteria`, `change-reached-or-missed-milestone-date`, `drop-goal`, `achieve-goal`, `pause-goal`, `production-deploy`, `user-data-restore` |
+| Forbidden | `firewall-change`, `network-policy-change`, `production-switch-over`, `purchase`, `paid-plan`, `credential-create`, `credential-rotate` |
+
+Action ids match case-insensitively. Any action outside the allowed list
+requires the Owner unless it is forbidden. Entries in either stored list
+can restrict an action further. Built-in and per-goal forbidden entries
+take precedence over all other classifications. An action touching a hard
+limit requires the Owner if it is otherwise permitted. Guardrail rank
+continues to order project Guardrails. Production deployment and user-data
+restoration require Owner authorization under the
+[hosting rules](setup/hosting-cluster.md) (K2).
+
+This read-only contract supports classification before action execution.
+The action caller supplies the affected Guardrail fact and satisfies the
+prerequisites, including milestone state, brief checks and card budget.
+Goal create and update requests have no limits field. The reader must be
+deployed to all hosts before per-goal limits are written.
 
 ## Thresholds
 
@@ -247,7 +354,9 @@ publication from measured team member evidence.
 |---|---|
 | Read goals | `project.read` |
 | Create, change goal fields, continue as Guardrail, review Drafts | The Owner only. Draft review requires a human Owner session. |
+| Enter or leave the Outcome state `paused` | The Owner only, with a reason. |
 | Move a regular goal or set the goals of a Dossier | The operator role: permission `project.cards.write`, operator catalogue operation `goal.change`, tier T1 |
+| Pursue one Outcome as its team lead | Goal-specific `goal.pursue`, tier T1, project scope. `GoalService.HoldsPursue(goalKey, memberHandle)` checks the currently resolved lead handle for that goal. |
 | Change the rank or hard limit of an existing Guardrail, confirm a threshold (governance route) | The Owner only. Other callers get 403. |
 
 ## API
@@ -263,6 +372,7 @@ carries `errorCode` and an `error` sentence:
 | Status | `errorCode` | When |
 |---|---|---|
 | 400 | `validation` | A field, the reason or the actor is invalid, or the destination state is unknown for the goal's type. For the Dossier goals route, also an unknown or malformed goal key. |
+| 403 | `owner-required` | The move enters or leaves `paused` without the Owner role. |
 | 404 | `not-found` | The project, goal or Dossier is unknown, the goal file does not parse, or the project has no writable checkout. Reads answer the same way. |
 | 409 | `stale-revision` | See [Storage](#storage). |
 | 409 | `invalid-transition` | A move to a known state is not allowed from the current state, or the Outcome is not achieved or already continues as a Guardrail. |
@@ -279,8 +389,9 @@ no `errorCode`. A request body that is not JSON gets 400 without
 |---|---|---|
 | GET | `/api/projects/{p}/goals` | All goals: Guardrails by rank, then Outcomes by key number, and files that do not parse (`invalid`). |
 | GET | `/api/projects/{p}/goals/{key}` | One goal with history, `documents` and `revision`. |
+| GET | `/api/projects/{p}/goals/{key}/decisions` | Readable decision records naming the goal, newest first. |
 | POST | `/api/projects/{p}/goals` | Create a goal. An Outcome starts `proposed`, a Guardrail `defined`. |
-| PUT | `/api/projects/{p}/goals/{key}` | Change fields: title, owner, contributors, measure, target date, health, check, threshold, consequence, review date. |
+| PUT | `/api/projects/{p}/goals/{key}` | Change fields: title, owner, contributors, human owner, team, team lead role, measure, target date, health, check, threshold, consequence, review date. |
 | POST | `/api/projects/{p}/goals/{key}/move` | Change the state with a reason. |
 | POST | `/api/projects/{p}/goals/{key}/continue-as-guardrail` | An achieved Outcome continues as a new Guardrail. |
 | POST | `/api/projects/{p}/goals/{key}/draft-decision` | Adopt, change and adopt, or reject a Draft with a reason and revision. Human Owner only. |

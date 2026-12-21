@@ -1973,7 +1973,8 @@ public sealed partial class RemoteTaskRunner
         {
             var launchLease = await _client.RenewLeaseAsync(new RunLeaseHeartbeatRequest(
                 taskKey, lease.LeaseId, lease.FencingToken, lease.RunnerId, _options.TtlSeconds,
-                lease.AttemptId, lease.AuthorityEpoch, $"worker-launch:{slot.AttemptId}"), stopRun.Token);
+                lease.AttemptId, lease.AuthorityEpoch, $"worker-launch:{slot.AttemptId}",
+                CodingBaseCommit: slot.BaseSha), stopRun.Token);
             if (!launchLease.Granted || launchLease.StopRequest is not null)
                 throw new PrelaunchAuthorityException($"worker launch authority refused: {launchLease.Outcome} {launchLease.Message}");
         }
@@ -2203,6 +2204,7 @@ public sealed partial class RemoteTaskRunner
         Func<bool>? operatorStopRequested = null)
     {
         var process = DurableAgentProcess.Attach(slot);
+        slot.RunSpec?.SkillSelection?.WriteDeliveryEvidence(ResultsDir(slot.TaskKey), "delivered");
         var activeInvocation = CliSelection.Describe(_options, slot.RunSpec);
         var federatedAuth = slot.RunSpec?.FederatedProviderAuth == true;
         var modelGeneration = RunnerModelAcceptanceProbe.Shared.CredentialGeneration(activeInvocation.CliType);

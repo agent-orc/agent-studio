@@ -251,7 +251,7 @@ public static class RoutePermissionCatalog
         Add("POST", IamPermissions.RunnerService,
             "/api/runner/claim", "/api/runner/completion", "/api/runner/events", "/api/runner/logs",
             "/api/runner/orchestrator-decisions/**", "/api/runner/team-members/**", "/api/runner/project-chat/claim", "/api/runner/project-chat/renew",
-            "/api/runner/project-chat/complete", "/api/runner/model-calls/invocations", "/api/runner/replay/events",
+            "/api/runner/project-chat/progress", "/api/runner/project-chat/complete", "/api/runner/model-calls/invocations", "/api/runner/replay/events",
             "/api/runner/post-merge/projects/{}/runs",
             "/api/clients/{}/runner-git-capability", "/api/deploy/jobs/**", "/api/deploy/gate-releases");
         Add("GET", IamPermissions.RunnerService, "/api/runner/post-merge/projects", "/api/runner/post-merge/projects/{}");
@@ -481,7 +481,7 @@ public static class RoutePermissionCatalog
         // These return configuration or cached data without reading sessions.
         Add("R", IamPermissions.WorkspaceRead,
             "/api/cli/{}/models", "/api/cli/maintenance-model", "/api/cli/{}/effective-mode",
-            "/api/cli/quota", "/api/cli/quota/caps", "/api/cli/quota/wait-policy",
+            "/api/cli/quota", "/api/cli/quota/outlook", "/api/cli/quota/caps", "/api/cli/quota/wait-policy",
             "/api/cli/quota/model-routes");
         Add("R", IamPermissions.WorkspaceOperate, "/api/cli/**");
         // These collections expose installation-wide prompts, runner identity,
@@ -507,6 +507,7 @@ public static class RoutePermissionCatalog
             "/api/devtools/**", "/api/orchestration/rollout/**", "/api/cause-breakers/**",
             "/api/gate-economics", "/api/gate-economics/lane-hours", "/api/develop-states", "/api/watcher/**", "/api/crash-recovery/**", "/api/git/branch-sweep/**",
             "/api/git/cleanup/**", "/api/auto-review/**", "/api/runner/status", "/api/runner/orchestrator-feed",
+            "/api/runner/orchestrator-chat/model-allow-list",
             "/api/runner/token-summary-aggregate/**", "/api/runner/queue-starvation", "/api/runner/auto-review-queue",
             "/api/runner/auto-review-parallelism-recommendation", "/api/runner/coding-yield-recommendation",
             "/api/runner/project-chat/**", "/api/runner/global/**", "/api/attempts/health", "/api/pipeline/**",

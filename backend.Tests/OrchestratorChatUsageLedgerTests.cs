@@ -182,7 +182,7 @@ public sealed class OrchestratorChatUsageLedgerTests : IDisposable
                 ["WatchPaths:0:RootPath"] = repositoryPath,
                 ["WatchPaths:0:RepositoryPath"] = repositoryPath,
             })
-            .Build();
+            .AddInMemoryCollection(ChatModelTestSettings.GptOnly).Build();
         var settings = new ProjectSettingsService(
             NullLogger<ProjectSettingsService>.Instance, configuration);
         settings.SetExecutionRunner(ProjectName, RunnerId, remoteExecutionEnabled: true);

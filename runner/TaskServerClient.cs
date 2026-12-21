@@ -1720,6 +1720,9 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         }
     }
 
+    public Task ReportProjectChatProgressAsync(RemoteChatWorkProgressRequest request, CancellationToken ct)
+        => PostJsonWithoutResponseAsync("/api/runner/project-chat/progress", request, ct);
+
     public async Task<bool> CompleteProjectChatWorkAsync(
         RemoteChatWorkCompletionRequest request,
         CancellationToken ct)

@@ -144,6 +144,7 @@
         <span class="td-project__disk" aria-hidden="true">{{ identity().initial }}</span>{{ info().projectName }}
         <app-project-hygiene-badge [projectName]="info().projectName" />
       </span>
+      <app-task-goal-link [projectName]="info().projectName" [goal]="info().goal" />
       @if (modeBadge(); as badge) {
         <span class="td-chip" data-testid="detail-mode-badge" [attr.data-mode]="badge.mode">
           <span aria-hidden="true">{{ badge.icon }}</span> {{ badge.label }}

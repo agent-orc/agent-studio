@@ -13,8 +13,8 @@ internal sealed record ChangeComparisonInput(string Run, string Kind, DateTime A
 /// <summary>
 /// AGT-4979, Do step 1: finds recent runs that used the old version of a prompt or skill and whose
 /// inputs the Studio stores. Team member runs keep their assembled instructions and their grounds;
-/// engine decision calls keep the prompt of their job beside the receipt. Coding, review and brief
-/// check runs keep no input that could be sent again.
+/// engine decision calls keep the prompt of their job beside the receipt. Coding runs with launch
+/// references can be listed for comparison. Review and brief checks keep no stored inputs.
 /// </summary>
 internal sealed class ChangeComparisonCases(StudioDecisionStore decisions, TeamMemberSchedulingService scheduling,
     OrchestratorDecisionStore engine, IConfiguration configuration)
@@ -26,7 +26,7 @@ internal sealed class ChangeComparisonCases(StudioDecisionStore decisions, TeamM
 
     private static readonly Dictionary<string, string> RunKindLabels = new(StringComparer.Ordinal)
     {
-        ["coding"] = "coding runs", ["review"] = "review decision calls", ["brief-check"] = "brief checks",
+        [StudioComparisonCaseKinds.Coding] = "coding runs", ["review"] = "review decision calls", ["brief-check"] = "brief checks",
         [StudioComparisonCaseKinds.TeamMember] = "team member runs", [StudioComparisonCaseKinds.Engine] = "engine decision calls",
     };
 
@@ -46,16 +46,24 @@ internal sealed class ChangeComparisonCases(StudioDecisionStore decisions, TeamM
         var reads = decisions.Reads(change.ObjectKind, change.ObjectId, now - Window);
         if (reads.Count == 0) return ([], $"No run in the last 90 days used this {noun}.");
         var kinds = reads.Select(read => RunKind(read.Run)).Distinct(StringComparer.Ordinal).ToArray();
-        if (!kinds.Any(Replayable))
+        if (!kinds.Any(Replayable) && !reads.Any(read => RunKind(read.Run) == StudioComparisonCaseKinds.Coding
+                && decisions.CodingInput(read.Run) is not null))
             return ([], $"This {noun} is used only by {Join(kinds.Select(kind => RunKindLabels.GetValueOrDefault(kind, kind + " runs")))}, " +
                 "which keep no stored inputs.");
         var cases = new List<ChangeComparisonInput>();
         foreach (var read in reads)
         {
             if (cases.Count == limit) break;
-            if (!Replayable(RunKind(read.Run)) || !read.Versions.Any(entry => entry.Kind == change.ObjectKind
+            if (!read.Versions.Any(entry => entry.Kind == change.ObjectKind
                     && entry.Id == change.ObjectId && entry.Version == change.BeforeVersion)) continue;
-            if (Load(read) is not { } input) continue;
+            if (RunKind(read.Run) == StudioComparisonCaseKinds.Coding)
+            {
+                if (decisions.CodingInput(read.Run) is { } coding)
+                    cases.Add(new(read.Run, StudioComparisonCaseKinds.Coding, read.AtUtc, coding.Cli,
+                        coding.Model ?? "", coding.ThinkingLevel, "", "", "", 0));
+                continue;
+            }
+            if (!Replayable(RunKind(read.Run)) || Load(read) is not { } input) continue;
             var (oldPrompt, newPrompt) = (input.Prompt, Replace(input.Prompt, oldText, newText));
             if (newPrompt is null) continue;
             cases.Add(new(read.Run, RunKind(read.Run), read.AtUtc, input.Cli, input.Model, input.ThinkingLevel,

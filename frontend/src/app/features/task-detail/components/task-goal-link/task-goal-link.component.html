@@ -1,0 +1,15 @@
+@if (key(); as goalKey) {
+  <span class="task-goal" role="group" aria-label="Goal" data-testid="task-goal-link">
+    <span class="task-goal__label">Goal</span>
+    <a class="task-goal__key" data-testid="task-goal-key" [href]="href()"
+       [attr.aria-label]="'Open goal ' + goalKey + ' on the Goals page'">{{ goalKey }}</a>
+    @if (title(); as goalTitle) {
+      <span class="task-goal__title" data-testid="task-goal-title" [cacTooltip]="goalTitle">{{ goalTitle }}</span>
+    }
+    @if (milestone(); as milestoneId) {
+      <span class="task-goal__milestone" data-testid="task-goal-milestone">
+        <span class="visually-hidden">Milestone </span>{{ milestoneId }}
+      </span>
+    }
+  </span>
+}

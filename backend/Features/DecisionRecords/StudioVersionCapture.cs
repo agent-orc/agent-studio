@@ -53,13 +53,21 @@ public sealed class StudioVersionCapture(IServiceProvider services)
             Platform() is { } platform ? [platform] : null);
 
     internal void StartCodingRun(string project, string job, string attempt, string? template, string? cli,
-        string? model, string? thinking, RunSkillSelection? selection, DateTime at)
+        string? model, string? thinking, RunSkillSelection? selection, DateTime at,
+        string? briefVersion = null, string? mode = null, string? baseCommit = null, string? platformRules = null)
     {
         if (Store is not { } store) return;
         var materials = SkillMaterials(selection, watched: false);
+        var input = briefVersion is null ? null : new StudioCodingInput("prompt.md", briefVersion,
+            TaskModes.Normalize(mode), baseCommit, selection?.Receipt.SelectionId,
+            materials.Select(material => material.Entry).Where(entry => entry.Kind == StudioVersionKinds.Skill).ToArray(),
+            platformRules is null ? Platform()?.Version : "sha256:" + Convert.ToHexStringLower(
+                SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(platformRules))),
+            cli, model, thinking);
         store.StartRun(StudioRunIds.Coding(project, job, attempt),
             StudioVersionIdentity.Union(Run(project, template, cli, model, thinking, at),
-                materials.Select(material => material.Entry)), at, materials);
+                materials.Select(material => material.Entry)), at,
+            SkillMaterials(selection, watched: false, includeExtensionCandidates: true), input);
     }
 
     internal IReadOnlyList<StudioDecisionVersion> DeliveredSkills(RunSkillSelection? selection, DateTime at,
@@ -73,7 +81,8 @@ public sealed class StudioVersionCapture(IServiceProvider services)
         return StudioVersionIdentity.Union(materials.Select(material => material.Entry));
     }
 
-    private static IReadOnlyList<StudioVersionMaterial> SkillMaterials(RunSkillSelection? selection, bool watched)
+    private static IReadOnlyList<StudioVersionMaterial> SkillMaterials(RunSkillSelection? selection, bool watched,
+        bool includeExtensionCandidates = false)
     {
         if (selection is null) return [];
         var entries = new List<StudioVersionMaterial>();
@@ -82,13 +91,15 @@ public sealed class StudioVersionCapture(IServiceProvider services)
         entries.Add(new(role, selection.RoleContent));
         foreach (var candidate in receipt.Candidates)
         {
-            if (!watched && candidate.Reason is not (RunSkillSelection.Included or RunSkillSelection.Extension)) continue;
+            if (!watched && candidate.Reason is not (RunSkillSelection.Included or RunSkillSelection.Extension)
+                && !(includeExtensionCandidates && candidate.Reason == "excluded-trigger")) continue;
             var package = selection.Packages.Single(item => item.SkillId == candidate.SkillId);
             if (package.Text is null || candidate.Version is null) continue;
             var digest = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(package.Text)));
             var entry = new StudioDecisionVersion(StudioVersionKinds.Skill, candidate.SkillId, digest)
                 { Number = candidate.Version };
             entries.Add(new(entry, package.Text));
+            if (!watched && candidate.Reason == "excluded-trigger") continue;
             // Earlier selection pins did not carry provenance. Recover it only
             // when the pinned design skill is identical to the shipped bundle.
             var rulePackage = package;
@@ -453,6 +464,10 @@ internal sealed class StudioVersionFacts(StudioVersionCapture capture, IServiceP
                 }
                 // AGT-4976: new versions shipped by commit or deploy, then queued change records.
                 capture.KeepWatched();
+                if (services.GetService<StudioDecisionStore>() is { } deliveries
+                    && services.GetService<AgentStudio.Tasks.TaskScannerService>() is { } scanner)
+                    foreach (var task in scanner.ScanAllJobsWithArchiveForBackgroundIndex())
+                        deliveries.TryImportSkillReceipts(task);
                 services.GetService<StudioDecisionStore>()?.DrainChanges();
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or SqliteException

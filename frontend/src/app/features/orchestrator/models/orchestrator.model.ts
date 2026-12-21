@@ -203,7 +203,12 @@ export interface OrchestratorChatTurn {
   ts: string;
   role: 'user' | 'orchestrator';
   text: string;
+  /** The model that ran the turn. */
   model?: string | null;
+  /** The CLI that ran the turn. */
+  cliType?: string | null;
+  /** The model the turn was configured with; differs from `model` after a fallback (CH-10). */
+  configuredModel?: string | null;
   tokenUsage?: OrchestratorTokenUsage | null;
   metadata?: StudioChatTurnMetadata | null;
   errorMessage?: string | null;
@@ -368,6 +373,21 @@ export interface OrchestratorChatTurnEventPage {
   events: OrchestratorChatTurnStreamEvent[];
 }
 
+/** One CLI of the chat model allow-list (CH-10, backend `ChatModelAllowListEntry`). */
+export interface ChatModelAllowListEntry {
+  cliType: string;
+  /** Model ids; an entry ending in `*` allows every id with that prefix. */
+  models: string[];
+  /** Allowed efforts; empty when the CLI takes no effort choice. */
+  thinkingLevels: string[];
+}
+
+/** Answer of `GET /api/runner/orchestrator-chat/model-allow-list` (backend `ChatModelAllowList`). */
+export interface ChatModelAllowList {
+  entries: ChatModelAllowListEntry[];
+  default: { cliType: string; model: string; thinkingLevel: string | null };
+}
+
 export interface StudioChatTurnMetadata {
   model?: string | null;
   effort?: string | null;
@@ -435,7 +455,7 @@ export interface OrchestratorActiveSurface {
 }
 
 export interface OrchestratorContextReference {
-  kind: 'task' | 'page' | 'repository-file' | 'commit';
+  kind: 'task' | 'page' | 'repository-file' | 'commit' | 'chat-attachment';
   reference: string;
   projectId?: string | null;
   revision?: string | null;

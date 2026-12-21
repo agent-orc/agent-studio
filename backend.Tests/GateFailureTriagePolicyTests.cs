@@ -4,6 +4,8 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
+// clock-independent: all dated inputs exercise pure policy formatting with no current clock.
+
 /// <summary>
 /// AGT-3009: one test per gate-failure class, each fed a captured merge-gate
 /// evidence log (see <c>Fixtures/gate-failure-triage/README.md</c> for the two
@@ -448,6 +450,32 @@ public sealed class GateFailureRoutingPolicyTests
 
         Assert.Equal(expected, route.Action);
         Assert.Equal(category, route.Category);
+    }
+
+    [Theory]
+    [InlineData(GateEnvironmentKinds.Transport, true, false, GateFailureRouteAction.WaitForGateHost)]
+    [InlineData(GateEnvironmentKinds.Transport, true, true, GateFailureRouteAction.ParkExhausted)]
+    [InlineData(GateEnvironmentKinds.Transport, false, false, GateFailureRouteAction.ParkExhausted)]
+    [InlineData(GateEnvironmentKinds.Toolchain, true, false, GateFailureRouteAction.ReplayGate)]
+    public void Host_outage_changes_only_transport_routing(string kind, bool open, bool expired,
+        GateFailureRouteAction expected)
+    {
+        var since = new DateTimeOffset(2026, 12, 21, 7, 31, 0, TimeSpan.Zero);
+        var triage = Triage(GateFailureClasses.Environment) with { Kind = kind };
+        var route = GateFailureRoutingPolicy.Decide(triage, new GateFailureRoutingFacts(true, 0, 0, true,
+            GateHostOutageSinceUtc: open ? since : null, GateHostOutageExpired: expired));
+        Assert.Equal(expected, route.Action);
+        Assert.Equal(kind == GateEnvironmentKinds.Transport && open ? since : (DateTimeOffset?)null,
+            route.GateHostOutageSinceUtc);
+        if (expected == GateFailureRouteAction.WaitForGateHost)
+        {
+            Assert.False(route.Parks);
+            Assert.Equal("gate-host-reachable", route.Reason);
+            Assert.Contains("Waiting for the gate host since 2026-12-21 07:31Z",
+                GateFailureRoutingPolicy.ParkReason(triage, route));
+        }
+        if (expected == GateFailureRouteAction.ParkExhausted)
+            Assert.Equal("transport-gate-retry-spent", route.Reason);
     }
 
     [Fact]

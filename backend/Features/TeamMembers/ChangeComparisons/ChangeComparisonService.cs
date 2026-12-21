@@ -107,14 +107,19 @@ internal sealed class ChangeComparisonService(StudioDecisionStore decisions, Cha
         var (inputs, reason) = cases.Sample(change, oldText, newText, limit, now);
         if (reason is not null) return new(Unavailable(reason), []);
         var candidates = inputs.Select(input => Estimate(input, now)).ToArray();
-        return new(new(record.Id, change.ObjectKind, change.ObjectId, change.BeforeVersion, change.AfterVersion, true, null,
+        var replayable = inputs.Where(input => ChangeComparisonCases.Replayable(input.Kind)).ToArray();
+        var available = replayable.Length > 0;
+        return new(new(record.Id, change.ObjectKind, change.ObjectId, change.BeforeVersion, change.AfterVersion,
+            available, available ? null : "Coding cases have stored launch references. Coding replay is not yet supported.",
             limit, MaxLimit, candidates, candidates.Sum(candidate => candidate.EstimatedUsd),
-            candidates.All(candidate => candidate.Priced)), inputs);
+            candidates.Where(candidate => candidate.Replayable).All(candidate => candidate.Priced)), replayable);
     }
 
     /// <summary>Old run, new run and judge, on the case's own model, from the stored input's size.</summary>
     private StudioComparisonCandidate Estimate(ChangeComparisonInput input, DateTime now)
     {
+        if (!ChangeComparisonCases.Replayable(input.Kind))
+            return new(input.Run, input.Kind, input.AtUtc, input.Cli, input.Model, input.ThinkingLevel, 0, false, false);
         var output = input.OutputTokens > 0 ? input.OutputTokens : DefaultOutputTokens;
         var judgeInput = Tokens(prompts.RenderUnrecorded(JudgeTemplate, JudgeSlots(input, "", "")))
             + 2 * Math.Min(output, ResultExcerpt / 4);

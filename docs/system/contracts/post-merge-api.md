@@ -142,15 +142,19 @@ delivery has a separate two-minute settlement budget and a failed delivery stays
 in the journal for recovery. Grant release has a ten-second request limit and
 falls back to the existing lease expiry. A due window waiting for coding capacity
 requests placement and reserves the next local coding admission opportunity when
-placement returns `run`. After six hours, the pending observation includes the
-age and refusal. Coding share and memory admission continue to apply.
+placement returns `run` and no other project's post-merge run occupies the local
+lane. While another project's run is active, the waiting window releases any
+reservation it holds and reports `run of <project> active`, with one log entry
+per refusal. It can reserve capacity on its next poll after the active run ends.
+After six hours, the pending observation includes the age and refusal. Coding
+share and memory admission continue to apply.
 While the reservation holds coding slots, the coding runner reports the claim
 hold `post-merge-reservation` with the reason
 `Due post-merge window has reserved coding capacity.` (AGT-5237). A run
 releases its reservation when it starts executing and when it ends. An
 interrupted, failed or timed-out run always releases it. Each poll of a
-waiting window confirms the reservation. If no poll confirms it for three and
-a half hours (the window run limit plus 30 minutes), the runner releases it
+waiting window that can reserve confirms the reservation. If no poll confirms
+it for three and a half hours (the window run limit plus 30 minutes), the runner releases it
 and logs `post-merge project=<id>: coding reservation released`.
 
 The existing project coverage attention fact includes elapsed age and the latest

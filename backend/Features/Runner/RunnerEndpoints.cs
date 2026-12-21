@@ -420,6 +420,11 @@ public static class RunnerEndpoints
         // bidirectional dialogue between the user and the global orchestrator
         // session, scoped to one project tab. The Task Server centrally owns
         // the managed context, transcript, receipts, summary, and lifecycle.
+        // CH-10: the composer picker reads the same allow-list the send path
+        // enforces, so the two never disagree about a CLI, model or effort.
+        runnerGroup.MapGet("/orchestrator-chat/model-allow-list",
+            (OrchestratorChatService chatService) => Results.Ok(chatService.ChatModels()));
+
         runnerGroup.MapGet("/{projectName}/orchestrator-chat",
             async (string projectName, HttpContext ctx, TaskScannerService scanner, OrchestratorChatService chatService, CancellationToken ct) =>
             {
@@ -789,11 +794,13 @@ public static class RunnerEndpoints
         // reject and undo one proposal, and the composer's /bug directive.
         runnerGroup.MapOrchestratorChatActionEndpoints();
 
-        // Image upload + serving for the orchestrator chat composer.
+        // Attachment upload + serving for the orchestrator chat composer.
         // Files land under <watchPath>/.orchestrator/chat-attachments/.
         // The frontend uploads each pasted/dropped image first, then sends
         // the chat message with the relative paths so the orchestrator
         // sees them as proper file references rather than placeholders.
+        // Text files (CH-11) are uploaded when attached and travel as
+        // `chat-attachment` references in the context envelope.
         runnerGroup.MapPost("/{projectName}/orchestrator-chat/attachments",
             async (string projectName, HttpRequest request, TaskScannerService scanner, OrchestratorChat chat) =>
             {

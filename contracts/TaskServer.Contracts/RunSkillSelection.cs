@@ -7,7 +7,12 @@ public sealed record RunSkillCandidate(string SkillId, string? Version, string? 
 public sealed record RunSkillReceipt(
     string SelectionId, string TaskKey, string AttemptId, string Mode, string RoleId, string RoleRevision,
     string? ForecastId, string? ForecastBaseSha, string? ForecastConfidence,
-    int Revision, IReadOnlyList<RunSkillCandidate> Candidates);
+    int Revision, IReadOnlyList<RunSkillCandidate> Candidates)
+{
+    public DateTimeOffset? RecordedAt { get; init; }
+}
+
+public sealed record RunSkillDeliveryEvidence(RunSkillReceipt Receipt, string Event, string? Reason, DateTimeOffset At);
 
 public sealed record RunSkillPackage(
     string SkillId, string? Text, IReadOnlyList<string> Modes, IReadOnlyList<string> Paths)
@@ -24,6 +29,7 @@ public sealed record RunSkillSelection(RunSkillReceipt Receipt, IReadOnlyList<Ru
     public const string Included = "included";
     public const string Extension = "extension";
     public const string OmittedBudget = "omitted-budget";
+    public const string OmittedSize = "omitted-size";
     public const string SourceMissing = "source-missing";
     public const string Overflow = "skill-context-overflow";
 
@@ -42,7 +48,7 @@ public sealed record RunSkillSelection(RunSkillReceipt Receipt, IReadOnlyList<Ru
 
     public string ExtensionPrompt(IReadOnlyList<RunSkillCandidate> entries) =>
         "Check the current task diff against the following Developer skills. Make any corrections needed, "
-        + "verify the result, and finish with the task's required terminal sentinel.\n\n" + Render(entries);
+        + "verify the result, and finish with the task's required terminal sentinel.\n\n" + Render(entries.Where(entry => entry.Reason == Extension));
 
     public RunSkillReceipt Revise(IReadOnlyList<RunSkillCandidate> entries) =>
         Receipt with
@@ -65,7 +71,33 @@ public sealed record RunSkillSelection(RunSkillReceipt Receipt, IReadOnlyList<Ru
         receipt ??= Receipt;
         var attempt = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes(receipt.AttemptId)));
-        WriteAtomic(Path.Combine(resultsDirectory, $"skill-selection-{attempt[..24]}-r{receipt.Revision}.json"), receipt);
+        WriteAtomic(Path.Combine(resultsDirectory, $"skill-selection-{attempt[..24]}-r{receipt.Revision}.json"),
+            receipt with { RecordedAt = DateTimeOffset.UtcNow });
+    }
+
+    public void WriteDeliveryEvidence(string resultsDirectory, string kind, string? reason = null,
+        IReadOnlyList<RunSkillCandidate>? candidates = null)
+    {
+        var entries = candidates ?? Receipt.Candidates.Where(candidate => kind == "delivered"
+            ? candidate.Reason == Included
+            : reason == Overflow ? candidate.Reason == OmittedBudget
+            : candidate.Reason == "excluded-trigger").ToArray();
+        if (entries.Count == 0) return;
+        var attempt = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(Receipt.AttemptId)));
+        foreach (var candidate in entries)
+        {
+            var identity = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { candidate.SkillId, candidate.ContentDigest }, Json))));
+            var path = Path.Combine(resultsDirectory, $"skill-delivery-{attempt[..24]}-{identity[..24]}-{kind}.json");
+            if (File.Exists(path)) continue;
+            try
+            {
+                WriteAtomic(path, new RunSkillDeliveryEvidence(Receipt with { Candidates = [candidate] },
+                    kind, reason, DateTimeOffset.UtcNow), overwrite: false);
+            }
+            catch (IOException) when (File.Exists(path)) { }
+        }
     }
 
     public static void WriteAtomic<T>(string path, T value, bool overwrite = true)

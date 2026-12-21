@@ -43,4 +43,31 @@ describe('DossierGoalLinksComponent', () => {
     expect(host.querySelector('[data-testid="dossier-goal-AGT-G1"]')?.textContent?.trim()).toBe('AGT-G1');
     http.verify();
   });
+
+  it('reloads titles when a key without a title appears and not for known keys', async () => {
+    const { fixture, http, host } = setup(['AGT-G1']);
+    http.expectOne('/api/projects/Demo%20Project/goals').flush({ items: [{ key: 'AGT-G1', title: 'The software is secure' }] });
+    await fixture.whenStable();
+    fixture.componentRef.setInput('goals', ['AGT-G1', 'AGT-G9']);
+    await fixture.whenStable();
+    http.expectOne('/api/projects/Demo%20Project/goals').flush({ items: [
+      { key: 'AGT-G1', title: 'The software is secure' }, { key: 'AGT-G9', title: 'Deploys are boring' }] });
+    await fixture.whenStable();
+    expect(host.querySelector('[data-testid="dossier-goal-AGT-G9"]')?.textContent).toContain('Deploys are boring');
+    fixture.componentRef.setInput('goals', ['AGT-G9']);
+    await fixture.whenStable();
+    http.expectNone('/api/projects/Demo%20Project/goals');
+    http.verify();
+  });
+
+  it('asks once for a key the goal list does not contain', async () => {
+    const { fixture, http, host } = setup(['AGT-G1']);
+    http.expectOne('/api/projects/Demo%20Project/goals').flush({ items: [] });
+    await fixture.whenStable();
+    fixture.componentRef.setInput('goals', ['AGT-G1']);
+    await fixture.whenStable();
+    http.expectNone('/api/projects/Demo%20Project/goals');
+    expect(host.querySelector('[data-testid="dossier-goal-AGT-G1"]')?.textContent?.trim()).toBe('AGT-G1');
+    http.verify();
+  });
 });

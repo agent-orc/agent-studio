@@ -170,10 +170,15 @@
                       LogicalName="RoleSkills.studio-dotnet.%(RecursiveDir)%(Filename)%(Extension)" />
     <EmbeddedResource Include="../.agents/skills/studio-design/**/*"
                       LogicalName="RoleSkills.studio-design.%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../.agents/skills/operator/**/*"
+                      LogicalName="RoleSkills.operator.%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../.agents/skills/task-api/**/*"
+                      LogicalName="RoleSkills.task-api.%(RecursiveDir)%(Filename)%(Extension)" />
     <EmbeddedResource Include="../docs/quality/design/studio-design-rules.md" LogicalName="RoleSkills.DesignRules" />
     <EmbeddedResource Include="Policies/prompt-rules/*.md"
                       LogicalName="backend/Policies/prompt-rules/%(Filename)%(Extension)" />
     <EmbeddedResource Include="Policies\model-routing-policy.v1.json" />
+    <EmbeddedResource Include="Policies/provider-fit.v1.json" LogicalName="Policies.provider-fit.v1.json" />
     <EmbeddedResource Include="Policies\model-migration-catalog.v1.json" />
     <!-- AGT-4761: the one map of Dossier kinds, states and board columns. -->
     <EmbeddedResource Include="Policies\dossier-kinds.v1.json" LogicalName="Policies.dossier-kinds.v1.json" />

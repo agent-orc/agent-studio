@@ -66,6 +66,22 @@ describe('TaskCardComponent (smoke)', () => {
     expect(host.querySelector('[data-testid="task-card-summary"]')).toBeNull();
   });
 
+  it('shows the goal key in the meta line only when the card has a goal (AGT-5275)', async () => {
+    await TestBed.configureTestingModule({
+      imports: [TaskCardComponent],
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(TaskCardComponent);
+    fixture.componentRef.setInput('job', makeJob({ goal: { key: 'AGT-G12', milestone: 'M2' } }));
+    fixture.detectChanges();
+    const host = fixture.nativeElement as HTMLElement;
+    const goal = host.querySelector('.task-card__meta [data-testid="task-card-goal"]');
+    expect(goal?.textContent?.trim()).toBe('AGT-G12');
+    fixture.componentRef.setInput('job', makeJob());
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="task-card-goal"]')).toBeNull();
+  });
+
   it('shows creator display names to a signed-in viewer', async () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],

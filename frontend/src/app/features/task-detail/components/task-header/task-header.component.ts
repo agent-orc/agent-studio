@@ -22,6 +22,7 @@ import { ModelMigrationBadgeComponent } from '../../../../components/model-migra
 import { RemoteDispatchRejectionComponent } from '../../../../components/remote-dispatch-rejection/remote-dispatch-rejection.component';
 import { ProjectHygieneBadgeComponent } from '../hygiene-strip/project-hygiene-badge/project-hygiene-badge.component';
 import { AcceptanceRefusalComponent } from '../acceptance-refusal/acceptance-refusal.component';
+import { TaskGoalLinkComponent } from '../task-goal-link/task-goal-link.component';
 import { TASK_DETAIL_PRIMARY_SHORTCUT } from '../../task-detail-keyboard.util';
 import { taskPhoneLayout } from '../../state/phone-layout';
 import { runActivityTone, type TaskToolbar } from '../../state/task-toolbar.model';
@@ -51,6 +52,7 @@ export interface TaskRunControl {
     TooltipDirective, MenuComponent, PendingButtonDirective, StatusIndicatorComponent, CopyableTaskKeyComponent,
     DecisionFocusDirective, ExecutionLocationBadgeComponent, ModelLevelIndicatorComponent, ModelMigrationBadgeComponent,
     RemoteDispatchRejectionComponent, ProjectHygieneBadgeComponent, AcceptanceRefusalComponent, HoverInspectorDirective,
+    TaskGoalLinkComponent,
   ],
   templateUrl: './task-header.component.html',
   styleUrl: './task-header.component.scss',
