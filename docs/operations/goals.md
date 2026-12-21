@@ -137,6 +137,35 @@ A planned milestone whose due date is earlier than today's UTC date is
 The due date itself is included in the planned period. The stored state
 remains independent of this derived display value.
 
+### Milestone writes
+
+All six routes below take optional `expectedRevision` and return the standard
+goal write result with the new revision. Each successful request writes one
+data commit and appends one history entry with `field: "milestone"` and the
+milestone id in its reason. Owner and operators with `project.cards.write`
+and the T1 `goal.change` operation may write. Team-lead authorization follows
+AGT-5286.
+
+The route prefix is `/api/projects/{p}/goals/{key}/milestones`.
+
+| Method and suffix | Body fields |
+|---|---|
+| POST (prefix) | `title`, `due`, `criteria` (array of text strings, up to 20). Studio assigns the ids and initializes each criterion as open. |
+| PUT `/{id}` | Optional `title`, `due` before the first move, `criteria` (object mapping existing criterion ids to new text). Changing criterion text clears its check and evidence. |
+| POST `/{id}/criteria/{cid}` | Required boolean `done`, optional single-line `evidenceRef`. Studio records the checking actor and time. |
+| POST `/{id}/move` | `toDue`, single-line `reason` of 1 to 500 characters. Appends a move with the previous and new dates. |
+| POST `/{id}/reach` | All criteria must be done. Studio records the reaching actor and time. |
+| POST `/{id}/miss` | Single-line `reason` of 1 to 500 characters, recorded in history. |
+
+Dates and text follow the schema above. Reached and missed milestones are
+terminal. All changes to them return 409 `invalid-transition`, as does
+changing the date after a move through PUT. Open criteria prevent reaching
+with 409 `criteria-open`. Unknown milestone or criterion ids return 404
+`not-found`, invalid fields and adding to a Guardrail return 400
+`validation`, and authenticated callers without write authority receive 403.
+A stale revision
+returns 409 `stale-revision`.
+
 ## States
 
 Outcome:
@@ -167,7 +196,8 @@ state is refused with 409 `invalid-transition`.
 
 Every state change appends an entry to `history`: actor, time (UTC), reason,
 previous state and new state. The reason is one line of 1 to 500 characters;
-the actor defaults to `Operator`. A governance change (rank, hard limit,
+the actor defaults to `Operator`. Milestone history reasons prefix the
+milestone id to the supplied reason. A governance change (rank, hard limit,
 threshold confirmation) also appends an entry; it carries `field` with
 `rank`, `hardLimit` or `threshold`. A retirement handover that moves the goal
 to a successor or to the Owner appends an entry with `field: "owner"`; a goal
@@ -272,7 +302,7 @@ publication from measured team member evidence.
 |---|---|
 | Read goals | `project.read` |
 | Create, change goal fields, continue as Guardrail, review Drafts | The Owner only. Draft review requires a human Owner session. |
-| Move a regular goal or set the goals of a Dossier | The operator role: permission `project.cards.write`, operator catalogue operation `goal.change`, tier T1 |
+| Move a regular goal, maintain Outcome milestones or set the goals of a Dossier | The operator role: permission `project.cards.write`, operator catalogue operation `goal.change`, tier T1 |
 | Change the rank or hard limit of an existing Guardrail, confirm a threshold (governance route) | The Owner only. Other callers get 403. |
 
 ## API

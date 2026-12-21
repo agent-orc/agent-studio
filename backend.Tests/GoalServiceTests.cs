@@ -71,6 +71,23 @@ public sealed class GoalServiceTests : IDisposable
         Assert.Equal(["operations-warden", "quality-lead"], list.Items[0].Contributors);
     }
 
+    [Theory]
+    [InlineData(StudioRoles.Owner, false, null, true)]
+    [InlineData(StudioRoles.Operator, true, OperatorOperationIds.GoalChange, true)]
+    [InlineData(StudioRoles.Operator, false, OperatorOperationIds.GoalChange, false)]
+    [InlineData(StudioRoles.Operator, true, null, false)]
+    [InlineData(StudioRoles.Contributor, true, OperatorOperationIds.GoalChange, false)]
+    [InlineData(null, true, OperatorOperationIds.GoalChange, false)]
+    public void Milestone_write_authority(string? role, bool permission, string? operation, bool allowed)
+    {
+        var (goals, _, _) = Services();
+        var user = role == null ? null : new StudioUser
+        {
+            Id = "actor", Username = "actor", DisplayName = "Actor", Role = role, PasswordHash = "",
+        };
+        Assert.Equal(allowed, goals.CanWriteMilestones(user, "AGT-G1", permission, operation));
+    }
+
     private static JsonObject Milestone(string id = "M1", string due = "2026-12-08", string state = "planned")
     {
         return new JsonObject
@@ -642,6 +659,12 @@ public sealed class GoalServiceTests : IDisposable
         foreach (var (method, route) in new[]
                  {
                      ("POST", "/api/projects/{}/goals/{}/move"),
+                     ("POST", "/api/projects/{}/goals/{}/milestones"),
+                     ("PUT", "/api/projects/{}/goals/{}/milestones/{}"),
+                     ("POST", "/api/projects/{}/goals/{}/milestones/{}/criteria/{}"),
+                     ("POST", "/api/projects/{}/goals/{}/milestones/{}/move"),
+                     ("POST", "/api/projects/{}/goals/{}/milestones/{}/reach"),
+                     ("POST", "/api/projects/{}/goals/{}/milestones/{}/miss"),
                      ("PUT", "/api/projects/{}/workbenches/{}/goals"),
                  })
             Assert.Equal(OperatorOperationIds.GoalChange, OperatorOperationCatalog.ResolveWrite(method, route)?.OperationId);

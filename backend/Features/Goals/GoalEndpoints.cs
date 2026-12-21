@@ -66,6 +66,48 @@ public static class GoalEndpoints
             }))
             .RequireStudioRole(StudioRoles.Owner);
 
+        app.MapPost("/api/projects/{projectName}/goals/{key}/milestones",
+            (string projectName, string key, AddGoalMilestoneRequest body, GoalService goals, ProjectDocsService docs,
+                HttpContext context, AccessSecurityStore security) =>
+                MilestoneWrite(context, security, goals, projectName, key, docs,
+                    user => goals.AddMilestone(projectName, key, body, user)))
+            .RequireStudioRole(StudioRoles.Operator).RequirePermission(IamPermissions.ProjectCardsWrite);
+
+        app.MapPut("/api/projects/{projectName}/goals/{key}/milestones/{id}",
+            (string projectName, string key, string id, EditGoalMilestoneRequest body, GoalService goals, ProjectDocsService docs,
+                HttpContext context, AccessSecurityStore security) =>
+                MilestoneWrite(context, security, goals, projectName, key, docs,
+                    user => goals.EditMilestone(projectName, key, id, body, user)))
+            .RequireStudioRole(StudioRoles.Operator).RequirePermission(IamPermissions.ProjectCardsWrite);
+
+        app.MapPost("/api/projects/{projectName}/goals/{key}/milestones/{id}/criteria/{cid}",
+            (string projectName, string key, string id, string cid, CheckGoalMilestoneCriterionRequest body, GoalService goals, ProjectDocsService docs,
+                HttpContext context, AccessSecurityStore security) =>
+                MilestoneWrite(context, security, goals, projectName, key, docs,
+                    user => goals.CheckMilestoneCriterion(projectName, key, id, cid, body, user)))
+            .RequireStudioRole(StudioRoles.Operator).RequirePermission(IamPermissions.ProjectCardsWrite);
+
+        app.MapPost("/api/projects/{projectName}/goals/{key}/milestones/{id}/move",
+            (string projectName, string key, string id, MoveGoalMilestoneRequest body, GoalService goals, ProjectDocsService docs,
+                HttpContext context, AccessSecurityStore security) =>
+                MilestoneWrite(context, security, goals, projectName, key, docs,
+                    user => goals.MoveMilestone(projectName, key, id, body, user)))
+            .RequireStudioRole(StudioRoles.Operator).RequirePermission(IamPermissions.ProjectCardsWrite);
+
+        app.MapPost("/api/projects/{projectName}/goals/{key}/milestones/{id}/reach",
+            (string projectName, string key, string id, ReachGoalMilestoneRequest body, GoalService goals, ProjectDocsService docs,
+                HttpContext context, AccessSecurityStore security) =>
+                MilestoneWrite(context, security, goals, projectName, key, docs,
+                    user => goals.ReachMilestone(projectName, key, id, body, user)))
+            .RequireStudioRole(StudioRoles.Operator).RequirePermission(IamPermissions.ProjectCardsWrite);
+
+        app.MapPost("/api/projects/{projectName}/goals/{key}/milestones/{id}/miss",
+            (string projectName, string key, string id, MissGoalMilestoneRequest body, GoalService goals, ProjectDocsService docs,
+                HttpContext context, AccessSecurityStore security) =>
+                MilestoneWrite(context, security, goals, projectName, key, docs,
+                    user => goals.MissMilestone(projectName, key, id, body, user)))
+            .RequireStudioRole(StudioRoles.Operator).RequirePermission(IamPermissions.ProjectCardsWrite);
+
         // The Dossier side of the link: replace-all of workbench.json goals[].
         app.MapPut("/api/projects/{projectName}/workbenches/{id}/goals",
             (string projectName, string id, SetWorkbenchGoalsRequest body, WorkbenchGoalService links, ProjectDocsService docs) =>
@@ -78,6 +120,21 @@ public static class GoalEndpoints
                     : Results.BadRequest(result);
             })
             .RequireStudioRole(StudioRoles.Operator).RequirePermission(IamPermissions.ProjectCardsWrite);
+    }
+
+    private static IResult MilestoneWrite(HttpContext context, AccessSecurityStore security, GoalService goals,
+        string projectName, string key, ProjectDocsService docs, Func<StudioUser?, GoalWriteResult> write)
+    {
+        var user = Person(context, security);
+        var access = context.Items[AccessSecurityMiddleware.RequestAccessItem] as RequestAccess;
+        var operation = context.GetEndpoint() is RouteEndpoint endpoint
+            ? OperatorOperationCatalog.ResolveWrite(context.Request.Method, RoutePermissionCatalog.Normalize(endpoint.RoutePattern))?.OperationId
+            : null;
+        var hasCardsWrite = context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] is not ServiceAccountPrincipal { Origin: ServiceAccountOrigins.TeamMember }
+            && access?.AllowsProject(IamPermissions.ProjectCardsWrite, projectName) == true;
+        if (!goals.CanWriteMilestones(user, key, hasCardsWrite, operation))
+            return Results.Json(new { error = "role-denied" }, statusCode: 403);
+        return Written(write(user), projectName, docs);
     }
 
     /// <summary>The signed-in person, whose name a goal write commits under (AGT-4983); null for an API token.</summary>
