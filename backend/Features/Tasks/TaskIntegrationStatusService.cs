@@ -1662,6 +1662,11 @@ public sealed partial class TaskIntegrationStatusService
             var visibleReason = VisibleFailureReason(job, branchName, failure);
             var failedStep = failure.Code == AcceptedIntegrationFailureCodes.IntegrationPushBlocked
                 ? ReadLatestPushStep(job) : ReadLatestMergeStep(job);
+            var hostWait = failure.Code == AcceptedIntegrationFailureCodes.GateEnvironmentFailure
+                && job.State == TaskStates.AutoReview
+                ? GateFailureRouter.ReadHostWait(job, failedStep) : null;
+            if (hostWait?.ParkReason is { } waitingReason)
+                visibleReason = $"{waitingReason} {visibleReason}";
             var evidenceExcerpt = ReadFailureEvidence(job.FolderPath, failedStep);
             // CAC-18: a gate environment failure (toolchain/bundler crash before
             // test discovery) is never a product failure. It must not read as a
@@ -1695,12 +1700,12 @@ public sealed partial class TaskIntegrationStatusService
                     Status = IntegrationStatuses.Pending,
                     DeliveryRef = deliveryRef,
                     IntegrationBranch = branchName,
-                    Detail = $"{prefix}: {visibleReason}",
+                    Detail = hostWait is null ? $"{prefix}: {visibleReason}" : visibleReason,
                     Repositories = repositories ?? [],
                     Failure = new TaskIntegrationFailure
                     {
                         Code = failure.Code,
-                        Label = failure.Label,
+                        Label = hostWait is null ? failure.Label : "Waiting for the gate host",
                         Reason = visibleReason,
                         Stage = failedStep?.StepId,
                         EvidenceExcerpt = evidenceExcerpt,

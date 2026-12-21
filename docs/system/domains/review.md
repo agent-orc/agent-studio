@@ -2330,6 +2330,22 @@ sweep replays each card that a transport failure escalated as
 ladder). It then returns the card to the lane it was escalated from. A card
 escalated for any other gate failure stays where it is.
 
+AGT-5300: a per-card merge gate that exhausts transport attempts during an
+open host outage stays in Auto Review until the host answers. Its durable
+`post-steps/gate-triage.json` route `WaitForGateHost` (reason
+`gate-host-reachable`) records `gateHostOutageSinceUtc`, the reviewed delivery
+SHA, merge completion and gate log. The integration status remains `pending`
+with failure code `gate-environment-failure` and shows "Waiting for the gate
+host since ..." in its detail and failure reason. The gate retry sweep wakes
+on outage end and replays still-current waits oldest park first through the
+same review admission and integration path as Retry integration. A successful
+or superseded merge settles the wait. After a restart a confirmed host answer
+can resume a persisted wait. Once `RemoteGate:HostOutageEscalateMinutes`
+(default 60) elapses during an open outage, the delivery chain escalates the
+card with `gate-environment-exhausted` and the outage start. The existing
+transport escalation recovery continues to apply to those cards and to
+failures routed when no outage was open.
+
 A transport failure is a gate environment failure on every gate path
 (AGT-3792 follow-up). `RemoteBuildTestGateRunner` types an exhausted transport
 answer as `Environment`; the per-card merge gate and the pre-main full suite

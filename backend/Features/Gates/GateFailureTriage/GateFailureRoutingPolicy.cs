@@ -38,11 +38,15 @@ public enum GateFailureRouteAction
 
     /// <summary>An active replay owns this card until the merge record settles.</summary>
     WaitForGate,
+
+    /// <summary>Hold the reviewed delivery until the gate host answers or the outage bound passes.</summary>
+    WaitForGateHost,
 }
 
 /// <param name="Category">Park category when the route parks or waits; null for <see cref="GateFailureRouteAction.ReplayGate"/> and <see cref="GateFailureRouteAction.FixRound"/>.</param>
 /// <param name="Reason">Stable slug recorded on the route receipt.</param>
-public sealed record GateFailureRoute(GateFailureRouteAction Action, string? Category, string Reason)
+public sealed record GateFailureRoute(GateFailureRouteAction Action, string? Category, string Reason,
+    DateTimeOffset? GateHostOutageSinceUtc = null)
 {
     public bool Parks => Action is GateFailureRouteAction.ParkUndecidable
         or GateFailureRouteAction.ParkExhausted
@@ -65,7 +69,9 @@ public sealed record GateFailureRoutingFacts(
     int FixRoundsForDelivery,
     bool AutomaticRoundsEnabled,
     int FixRoundsForFingerprint = 0,
-    bool EvidenceRetryHasPassedReview = false);
+    bool EvidenceRetryHasPassedReview = false,
+    DateTimeOffset? GateHostOutageSinceUtc = null,
+    bool GateHostOutageExpired = false);
 
 /// <summary>
 /// Pure routing of a classified gate failure (AGT-3009). The human park is the
@@ -99,8 +105,13 @@ public static class GateFailureRoutingPolicy
         {
             case GateFailureClasses.Environment:
                 if (triage.Kind == GateEnvironmentKinds.Transport)
+                {
+                    if (facts.GateHostOutageSinceUtc is { } since && !facts.GateHostOutageExpired)
+                        return new(GateFailureRouteAction.WaitForGateHost, null, "gate-host-reachable", since);
                     return new(GateFailureRouteAction.ParkExhausted,
-                        GateFailureParkCategories.EnvironmentExhausted, "transport-gate-retry-spent");
+                        GateFailureParkCategories.EnvironmentExhausted, "transport-gate-retry-spent",
+                        facts.GateHostOutageSinceUtc);
+                }
                 return facts.ReplayBudgetLeft
                     ? new(GateFailureRouteAction.ReplayGate, null, "environment-replay")
                     : new(GateFailureRouteAction.ParkExhausted,
@@ -152,6 +163,10 @@ public static class GateFailureRoutingPolicy
     /// </summary>
     public static string ParkReason(GateFailureTriage triage, GateFailureRoute route, string? causeKey = null)
     {
+        if (route.Action == GateFailureRouteAction.WaitForGateHost)
+            return $"Waiting for the gate host since {route.GateHostOutageSinceUtc:yyyy-MM-dd HH:mm}Z. "
+                + "Integration resumes automatically with the retained review when the host answers.";
+
         var detail = route.Action switch
         {
             GateFailureRouteAction.AttachToCause => causeKey is null
@@ -176,6 +191,8 @@ public static class GateFailureRoutingPolicy
                 "The same preparation failure remains after two automatic fix rounds; correct the named rule before retrying.",
             _ => "The bounded fix round is spent and the gate is still red on the same delivery.",
         };
+        if (route.GateHostOutageSinceUtc is { } outageStart)
+            detail += $" The gate host has been unreachable since {outageStart:yyyy-MM-dd HH:mm}Z.";
         var kind = triage.Kind is null ? string.Empty : $"/{triage.Kind}";
         return HumanReviewEscalation.FormatReason(
             route.Category ?? GateFailureParkCategories.Undecidable,
