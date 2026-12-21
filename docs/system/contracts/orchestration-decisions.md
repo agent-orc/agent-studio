@@ -1012,7 +1012,15 @@ not acquire a lease or pass a rollout gate; DS-7 owns those gates.
 expiry, dependency edges and slot decisions. Hosts pass the remaining routable
 pickup candidates so a skipped head cannot reserve capacity. A resumed card
 never overlaps itself. Owner pins, urgent, existing dependencies and project
-capacity remain the planner's hard constraints. Edges stay in the plan with
+capacity remain the planner's hard constraints. Optional quota order hints
+place unpinned, non-urgent cards ahead of other cards in their priority class
+until the hint or provider window expires. Optional quota holds skip those
+cards during slot admission with reason `quota-near-limit` and a named
+provider window reset. Quota and forecast holds share the existing cap of
+25 percent of Ready, at most 24 hours per hold and one renewal. Quota holds
+end by the reset at the latest. Absent quota terms preserve the existing
+dispatch behavior. Applied distribution rounds will supply these terms in
+AGT-5246. Edges stay in the plan with
 the dispatcher origin; they never rewrite owner or Dossier edges. Exclusive
 marks survive reevaluation while their cards remain Ready or in flight.
 
