@@ -107,6 +107,8 @@ code { font-family: var(--font-mono); font-size: var(--studio-font-size-sm); }
   h2:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
 }
 
+.library-outcomes { grid-column: 1 / -1; min-width: 0; }
+
 .detail-error { color: var(--studio-error); }
 
 .facts {
