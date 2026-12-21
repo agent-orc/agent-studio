@@ -4,7 +4,7 @@ import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { ensureBrowserStorage, captureStorageKeys } from '../../../../testing/browser-storage';
 import { StudioTabStateService } from '../../../core/navigation/studio-tab-state.service';
 import { SkillLibraryComponent } from './skill-library';
-import type { SkillLibraryDetail, SkillLibraryEntry } from './skill-library.model';
+import type { SkillLibraryDetail, SkillLibraryEntry, SkillRevisionProposal } from './skill-library.model';
 
 const list = '/api/workspaces/ws-1/skills';
 
@@ -51,6 +51,7 @@ describe('SkillLibraryComponent', () => {
         { projectId: 'p', projectName: 'Demo', cardKey: 'DEMO-1', title: null, state: null,
           lastUsedUtc: '2026-12-10T10:00:00Z', runs: 1, versions: [] },
       ],
+      findings: [],
     };
     http.expectOne(list + '/studio/angular').flush(detail);
     fixture.detectChanges();
@@ -83,23 +84,88 @@ describe('SkillLibraryComponent', () => {
       fixture.detectChanges();
 
       expect(row(element, 'studio/dotnet').getAttribute('class')).toContain('selected');
-      http.expectOne(list + '/studio/dotnet').flush({ skill: skill('studio/dotnet'), usage: [] });
+      http.expectOne(list + '/studio/dotnet').flush({ skill: skill('studio/dotnet'), usage: [], findings: [] });
 
       // A later skill link replaces the open library tab; the list is not read again.
       tabs.open({ kind: 'team', teamMemberId: 'skills', skillId: 'studio/design' });
       fixture.detectChanges();
       expect(row(element, 'studio/design').getAttribute('class')).toContain('selected');
-      http.expectOne(list + '/studio/design').flush({ skill: skill('studio/design'), usage: [] });
+      http.expectOne(list + '/studio/design').flush({ skill: skill('studio/design'), usage: [], findings: [] });
     } finally {
       restore();
     }
+  });
+
+  it('lists findings per version and creates a previewed revision card through the task API', () => {
+    const { fixture, http, element } = setup();
+    http.expectOne(list).flush([skill('studio/dotnet')]);
+    fixture.detectChanges();
+    http.expectOne(list + '/studio/dotnet').flush({
+      skill: skill('studio/dotnet'), usage: [],
+      findings: [{ version: '1.0.0', digests: ['sha256:b'], findings: [{
+        projectId: 'p', projectName: 'Demo', cardKey: 'DEMO-7', aspect: 'code-quality', section: 'Durable writes',
+        subject: 'backend/X.cs', contract: 'Writes are atomic', violation: 'The skill advises direct writes',
+        evidence: 'backend/X.cs:12', atUtc: '2026-12-20T10:00:00Z',
+      }] }],
+    } satisfies SkillLibraryDetail);
+    fixture.detectChanges();
+
+    const group = element.querySelector<HTMLElement>('[data-testid="skill-findings-1.0.0"]')!;
+    expect(group.textContent).toContain('v1.0.0 · 1 finding');
+    expect(group.textContent).toContain('Durable writes');
+    expect(group.textContent).toContain('DEMO-7');
+
+    document.body.appendChild(element);
+    try {
+      element.querySelector<HTMLButtonElement>('[data-testid="skill-propose-revision-1.0.0"]')!.click();
+      const proposal: SkillRevisionProposal = {
+        skillId: 'studio/dotnet', version: '1.0.0', ownerRoleId: 'quality-lead', title: 'Revise skill studio/dotnet 1.0.0 for 1 review finding',
+        summary: 'Review findings name version 1.0.0.', promptMarkdown: '## Goal\n\nTriage the review findings.', findings: 1,
+        projects: [{ id: 'PROJ-001', name: 'Demo', findings: 1 }, { id: 'PROJ-002', name: 'Other', findings: 0 }],
+      };
+      http.expectOne(list + '/studio/dotnet/revision-proposal?version=1.0.0').flush(proposal);
+      fixture.detectChanges();
+
+      const preview = element.querySelector<HTMLElement>('[data-testid="skill-revision-preview"]')!;
+      expect(preview.textContent).toContain('quality-lead');
+      expect(document.activeElement?.id).toBe('skill-proposal-heading');
+      expect(preview.textContent).toContain(proposal.title);
+      http.expectNone('/api/tasks');
+
+      preview.querySelector<HTMLButtonElement>('[data-testid="skill-revision-confirm"]')!.click();
+      fixture.detectChanges();
+      expect(preview.querySelector('[data-testid="skill-revision-confirm"]')?.textContent).toContain('Creating…');
+      const create = http.expectOne('/api/tasks');
+      expect(create.request.method).toBe('POST');
+      expect(create.request.body).toMatchObject({
+        title: proposal.title, promptMarkdown: proposal.promptMarkdown, watchPath: 'PROJ-001', targetState: '0-backlog',
+      });
+      create.flush({ id: 'job-9' });
+      fixture.detectChanges();
+
+      expect(element.querySelector('[data-testid="skill-revision-preview"]')).toBeNull();
+      expect(element.querySelector('[data-testid="skill-revision-created"]')?.textContent).toContain('Revision card created in Backlog.');
+    } finally {
+      element.remove();
+    }
+  });
+
+  it('says when no review finding names the skill', () => {
+    const { fixture, http, element } = setup();
+    http.expectOne(list).flush([skill('studio/dotnet')]);
+    fixture.detectChanges();
+    http.expectOne(list + '/studio/dotnet').flush({ skill: skill('studio/dotnet'), usage: [], findings: [] });
+    fixture.detectChanges();
+
+    expect(element.querySelector('[data-testid="skill-no-findings"]')?.textContent).toContain('No review finding names this skill yet.');
+    expect(element.querySelector('[data-testid^="skill-propose-revision"]')).toBeNull();
   });
 
   it('says a skill without recorded runs is not used yet', () => {
     const { fixture, http, element } = setup();
     http.expectOne(list).flush([skill('studio/dotnet')]);
     fixture.detectChanges();
-    http.expectOne(list + '/studio/dotnet').flush({ skill: skill('studio/dotnet'), usage: [] });
+    http.expectOne(list + '/studio/dotnet').flush({ skill: skill('studio/dotnet'), usage: [], findings: [] });
     fixture.detectChanges();
 
     expect(element.querySelector('[data-testid="skill-unused"]')?.textContent).toContain('Not used yet');
@@ -143,7 +209,7 @@ describe('SkillLibraryComponent', () => {
     const { fixture, http, element } = setup();
     http.expectOne(list).flush([skill('studio/angular'), skill('studio/design'), skill('studio/dotnet')]);
     fixture.detectChanges();
-    http.expectOne(list + '/studio/angular').flush({ skill: skill('studio/angular'), usage: [] });
+    http.expectOne(list + '/studio/angular').flush({ skill: skill('studio/angular'), usage: [], findings: [] });
     document.body.appendChild(element);
     try {
       const first = row(element, 'studio/angular').querySelector('button')!;
@@ -153,7 +219,7 @@ describe('SkillLibraryComponent', () => {
 
       expect(row(element, 'studio/design').getAttribute('class')).toContain('selected');
       expect(document.activeElement).toBe(row(element, 'studio/design').querySelector('button'));
-      http.expectOne(list + '/studio/design').flush({ skill: skill('studio/design'), usage: [] });
+      http.expectOne(list + '/studio/design').flush({ skill: skill('studio/design'), usage: [], findings: [] });
     } finally {
       element.remove();
     }

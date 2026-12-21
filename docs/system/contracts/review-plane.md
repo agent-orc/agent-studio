@@ -102,6 +102,13 @@ reserves this entire suffix when fitting the augmented prompt to the review
 input budget. `skillOmission` records why the block was left out and is also
 reported as review input evidence. Both fields are optional for older plans.
 
+The skill block ends with the rule for naming a skill in a finding. A verdict
+can carry `skillFindings`, the `REVIEW_FINDING` records of the aspect reply that
+name a `skillId` and optional `skillSection` (AGT-5267). The field is optional
+and omitted when empty; it does not affect grading, finding rounds or the
+review outcome. After an accepted report the Studio API indexes these findings
+for the [Skill library](role-skills.md#skill-review-findings).
+
 For a concept delivery, `ReviewPlanDto.briefSha256` records the SHA-256 of the
 complete `prompt.md`; the frozen `aspect-concept-fit` prompt receives its bounded
 64,000-character brief excerpt. The

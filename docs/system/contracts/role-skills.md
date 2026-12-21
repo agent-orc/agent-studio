@@ -157,6 +157,40 @@ the caller may read count. A card that no longer exists keeps its job id as
 row to `#/tasks/<cardKey>`. Team member, engine and brief check
 runs have no card and do not appear. The detail reads the newest 2,000 runs
 that recorded the skill. An empty `usage` shows as "Not used yet".
+The detail also returns `findings`, described in
+[Skill review findings](#skill-review-findings).
+
+## Skill review findings
+
+A review finding can name the skill it concerns with `skillId` and
+`skillSection` (AGT-5267, [review findings](../domains/review.md)). After a
+remote review report is accepted, or after a local aspect run, the Studio API
+keeps these findings in `skill_review_findings` in the decision-records SQLite
+store. It keeps only findings that name a skill recorded in that aspect's
+review run [version set](decision-record-versions.md), with the semantic
+version and digest the aspect received. The review attempt, aspect, skill,
+subject, contract and violation form the unique key, so a replayed report adds
+nothing. A failed index write is logged and does not change the review.
+
+The skill detail's `findings` lists them per version, most recent activity
+first: `version` (null when unknown), `digests` and `findings`. Each finding
+has `projectId`, `projectName`, `cardKey`, `aspect`, `section`, `subject`,
+`contract`, `violation`, `evidence` and `atUtc`. Only projects of the
+workspace that the caller may read count.
+
+`GET /api/workspaces/{workspaceId}/skills/{namespace}/{name}/revision-proposal?version=<version>`
+requires `workspace.read` and changes nothing. It answers the preview of a
+revision card for the skill's owner role: `skillId`, `version`,
+`ownerRoleId`, `title`, `summary`, `promptMarkdown`, `findings` (the count)
+and `projects`, the readable projects of the workspace with their finding
+count on the version, most findings first. The brief names the skill, version,
+digest, owner role and package, and quotes the findings as data. An unknown or
+invalid skill answers 404 `unknown-skill`. A version without visible findings
+answers 404 `no-skill-findings`. After the operator confirms the preview,
+the Skill library creates the card in Backlog of the chosen project through
+`POST /api/tasks`, which applies its own project permission. The package files
+are never edited. The revision publishes a new skill version, which goes
+through the release status.
 
 ## Skill delivery events
 

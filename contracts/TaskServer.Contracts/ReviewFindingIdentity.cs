@@ -8,6 +8,14 @@ public sealed record ReviewFindingClaim(string Subject, string Contract, string 
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Id { get; init; }
+
+    /// <summary>AGT-5267: the delivered skill (<c>namespace/name</c>) this finding concerns, null for an ordinary finding.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SkillId { get; init; }
+
+    /// <summary>AGT-5267: the heading in that skill's <c>SKILL.md</c> the finding concerns.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SkillSection { get; init; }
 }
 
 public sealed record ReviewFindingRecheck(string Id, string Disposition, string? Evidence = null);
@@ -27,6 +35,8 @@ public static class ReviewFindingIdentity
 
     public static ReviewVerdictDto ReadReply(ReviewVerdictDto verdict, string output)
     {
+        var skillFindings = ReadSkillFindings(output);
+        if (skillFindings.Count > 0) verdict = verdict with { SkillFindings = skillFindings };
         if (!string.Equals(verdict.Aspect, Aspect, StringComparison.OrdinalIgnoreCase)) return verdict;
 
         var findings = ReadLines<ReviewFindingClaim>(output, FindingPrefix)
@@ -41,6 +51,41 @@ public static class ReviewFindingIdentity
             FindingRechecks = rechecks.Length == 0 ? null : rechecks,
         };
     }
+
+    /// <summary>
+    /// AGT-5267: the findings of any aspect reply that name a delivered skill. They are
+    /// feedback for the skill's owner role and never take part in grading or finding rounds.
+    /// </summary>
+    public static IReadOnlyList<ReviewFindingClaim> ReadSkillFindings(string output)
+        => ReadLines<ReviewFindingClaim>(output, FindingPrefix)
+            .Where(item => Valid(item) && IsSkillId(item!.SkillId)
+                && (item.SkillSection is null || ValidField(item.SkillSection)))
+            .Select(item => item with
+            {
+                Subject = item.Subject.Trim(), Contract = item.Contract.Trim(), Violation = item.Violation.Trim(),
+                Evidence = item.Evidence.Trim(), SkillId = item.SkillId!.Trim(),
+                SkillSection = string.IsNullOrWhiteSpace(item.SkillSection) ? null : item.SkillSection.Trim(),
+            })
+            .DistinctBy(item => (item.SkillId, item.SkillSection, item.Subject, item.Contract, item.Violation))
+            .Take(MaximumSkillFindings).ToArray();
+
+    /// <summary>The prompt rule for aspects that received skill texts (AGT-5267).</summary>
+    public const string SkillFindingInstructions = """
+
+        If a finding concerns one of the skills above, because its text is wrong, missing or misleading for this
+        change or the implementation followed it into a defect, record it on its own line before the final aspect
+        verdict. Start the line with REVIEW_FINDING followed by a space and one JSON object with the string fields
+        subject, contract, violation and evidence, plus skillId (the skill id exactly as in the heading above, such
+        as studio/dotnet) and skillSection (the heading in that skill text the finding concerns). Findings that do
+        not concern a skill keep their usual form without these two fields.
+        """;
+
+    private const int MaximumSkillFindings = 20;
+
+    private static bool IsSkillId(string? value)
+        => value is { Length: > 2 and <= 120 } && value.Trim() is var id && id.Count(c => c == '/') == 1
+            && id[0] != '/' && id[^1] != '/'
+            && id.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c is '-' or '/' or '.' or '_');
 
     public static string ReviewInstructions(IReadOnlyList<ReviewFindingClaim>? previous)
     {

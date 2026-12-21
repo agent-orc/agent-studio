@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from '../fixtures/dev-backend';
 import { setTheme } from '../helpers/theme';
-import type { SkillLibraryDetail, SkillLibraryEntry } from '../../src/app/features/team-member-team/skill-library/skill-library.model';
+import type { SkillLibraryDetail, SkillLibraryEntry, SkillRevisionProposal } from '../../src/app/features/team-member-team/skill-library/skill-library.model';
 
 /**
  * AGT-5076: the Skill library lists the skill packages the isolated backend delivers
@@ -14,7 +14,7 @@ import type { SkillLibraryDetail, SkillLibraryEntry } from '../../src/app/featur
  */
 const resultsDir = join(process.env.JOB_RESULTS_DIR ?? 'test-results', 'skill-library');
 
-async function capture(page: Page, library: Locator, name: string): Promise<void> {
+async function capture(page: Page, library: Locator, name: string, focus?: Locator): Promise<void> {
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
     for (const theme of ['light', 'dark'] as const) {
@@ -22,7 +22,8 @@ async function capture(page: Page, library: Locator, name: string): Promise<void
       await page.mouse.move(0, 0);
       expect(await library.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
       const detail = library.getByTestId('skill-detail');
-      if (width === 390) await detail.evaluate(element => element.scrollIntoView({ block: 'start' }));
+      if (focus) await focus.evaluate(element => element.scrollIntoView({ block: 'start' }));
+      else if (width === 390) await detail.evaluate(element => element.scrollIntoView({ block: 'start' }));
       else await library.evaluate(element => element.scrollIntoView({ block: 'start' }));
       await page.screenshot({ path: join(resultsDir, `skill-library-${name}-${width}-${theme}.png`), animations: 'disabled' });
     }
@@ -92,12 +93,78 @@ test('the Skill library lists the installed skills and opens one with its usage'
   const broken = library.getByTestId('skill-row-studio-broken');
   await expect(broken).toContainText('Invalid sidecar');
   await expect(broken).toContainText('schemaVersion must be 1.');
-  await expect(library.getByRole('heading', { name: /4 skill packages · 1 with an invalid sidecar/ })).toBeVisible();
+  await expect(library.getByRole('heading', { name: /6 skill packages · 1 with an invalid sidecar/ })).toBeVisible();
   await expect(detail.getByRole('heading', { name: 'studio/angular', exact: true })).toBeVisible();
   const usage = detail.getByTestId('skill-usage');
   await expect(usage.getByRole('listitem')).toHaveCount(2);
   await expect(usage.getByRole('listitem').first()).toContainText('DEMO-42');
   await capture(page, library, 'used');
+
+  expect(errors).toEqual([]);
+});
+
+/**
+ * AGT-5267: review findings that name a skill appear under their version, and "Propose revision"
+ * previews a card for the owner role. The detail and preview add one finding to the real answers;
+ * confirmation creates a real card through the isolated backend's task API.
+ */
+test('Skill library findings preview a revision card and create it through the task API', async ({ page, devBackend }) => {
+  test.setTimeout(120_000);
+  mkdirSync(resultsDir, { recursive: true });
+  const errors: string[] = [];
+  page.on('pageerror', failure => errors.push(failure.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+
+  const headers = { 'X-Client-Id': 'local-default' };
+  const [workspace] = await (await fetch(`${devBackend.baseUrl}/api/workspaces`, { headers })).json() as { id: string }[];
+  const projects = await (await fetch(`${devBackend.baseUrl}/api/projects`, { headers })).json() as { id: string; displayName: string; workspaceId: string }[];
+  const project = projects.find(entry => entry.workspaceId === workspace.id) ?? projects[0];
+  expect(project).toBeDefined();
+
+  await page.route(url => url.pathname.endsWith('/skills/studio/dotnet'), async route => {
+    const real = await route.fetch();
+    const body = await real.json() as SkillLibraryDetail;
+    body.findings = [{ version: '1.0.0', digests: ['sha256:' + 'b'.repeat(64)], findings: [{
+      projectId: project.id, projectName: project.displayName, cardKey: 'DEMO-51', aspect: 'code-quality',
+      section: 'Durable writes', subject: 'backend/Features/Tasks/TaskStore.cs Save', contract: 'State files are written atomically',
+      violation: 'The skill advises File.WriteAllText for task state, which tears on a crash.',
+      evidence: 'backend/Features/Tasks/TaskStore.cs:88', atUtc: '2026-12-20T09:40:00Z',
+    }] }];
+    await route.fulfill({ response: real, json: body });
+  });
+  await page.route(url => url.pathname.endsWith('/skills/studio/dotnet/revision-proposal'), route => route.fulfill({ json: {
+    skillId: 'studio/dotnet', version: '1.0.0', ownerRoleId: 'quality-lead',
+    title: 'Revise skill studio/dotnet 1.0.0 for 1 review finding',
+    summary: 'Review findings name version 1.0.0 of skill studio/dotnet.',
+    promptMarkdown: '## Goal\n\nTriage the review findings on version 1.0.0 of skill `studio/dotnet`.\n\n## Skill\n\n- Owner role: `quality-lead`',
+    findings: 1, projects: [{ id: project.id, name: project.displayName, findings: 1 }],
+  } satisfies SkillRevisionProposal }));
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/#/workspace/team?workspace=${encodeURIComponent(workspace.id)}`, { waitUntil: 'domcontentloaded' });
+  await page.getByRole('button', { name: 'Skill library', exact: true }).click();
+  const library = page.getByTestId('skill-library');
+  await library.getByTestId('skill-row-studio/dotnet').getByRole('button').click();
+  const detail = library.getByTestId('skill-detail');
+  const group = detail.getByTestId('skill-findings-1.0.0');
+  await expect(group).toContainText('v1.0.0 · 1 finding');
+  await expect(group).toContainText('Durable writes');
+  await expect(group).toContainText('DEMO-51');
+
+  await group.getByRole('button', { name: 'Propose revision' }).click();
+  const preview = detail.getByTestId('skill-revision-preview');
+  await expect(preview).toContainText('quality-lead');
+  await expect(preview).toContainText('Revise skill studio/dotnet 1.0.0 for 1 review finding');
+  await expect(preview.getByRole('heading', { name: 'Revision card preview' })).toBeFocused();
+  await capture(page, library, 'findings', detail.getByTestId('skill-findings'));
+  await capture(page, library, 'revision-preview', preview);
+
+  const created = page.waitForResponse(response => response.url().endsWith('/api/tasks') && response.request().method() === 'POST');
+  await preview.getByRole('button', { name: 'Create card' }).click();
+  const response = await created;
+  expect(response.ok()).toBe(true);
+  expect(response.request().postDataJSON()).toMatchObject({ watchPath: project.id, targetState: '0-backlog' });
+  await expect(detail.getByTestId('skill-revision-created')).toContainText('Revision card created in Backlog.');
 
   expect(errors).toEqual([]);
 });

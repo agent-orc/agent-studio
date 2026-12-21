@@ -5,13 +5,20 @@ import { StudioTabStateService } from '../../../core/navigation/studio-tab-state
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { laneName } from '../../../models/lane-presentation';
+import { TaskState } from '../../../models/task.model';
+import { TaskService } from '../../../services/task.service';
 import { editorMemberMessage } from '../team-editor.model';
-import { skillDetailPath, skillKindLabel, skillLibraryPath, skillUsageCardHref, type SkillLibraryDetail, type SkillLibraryEntry } from './skill-library.model';
+import {
+  skillDetailPath, skillKindLabel, skillLibraryPath, skillRevisionProposalPath, skillUsageCardHref,
+  type SkillLibraryDetail, type SkillLibraryEntry, type SkillRevisionProposal, type SkillVersionFindings,
+} from './skill-library.model';
 
 /**
  * AGT-5076: the Skill library. Lists every skill package the installation delivers and,
  * for the selected skill, the cards whose runs recorded it, newest first. A card's skill
  * link opens the library on that skill (AGT-5262), and each card row links back to its card.
+ * Review findings that name the skill are listed per version, and "Propose revision" previews a
+ * revision card for the owner role that is created through the task API after confirmation (AGT-5267).
  */
 @Component({
   selector: 'app-skill-library',
@@ -23,6 +30,7 @@ import { skillDetailPath, skillKindLabel, skillLibraryPath, skillUsageCardHref, 
 export class SkillLibraryComponent {
   private readonly http = inject(HttpClient);
   private readonly tabs = inject(StudioTabStateService);
+  private readonly tasks = inject(TaskService);
   readonly workspaceId = input.required<string>();
   readonly workspaceName = input.required<string>();
   readonly back = output<void>();
@@ -34,8 +42,14 @@ export class SkillLibraryComponent {
   protected readonly loadingDetail = signal(false);
   protected readonly error = signal('');
   protected readonly detailError = signal('');
+  protected readonly proposal = signal<SkillRevisionProposal | null>(null);
+  protected readonly proposalProject = signal('');
+  protected readonly proposalBusy = signal(false);
+  protected readonly proposalError = signal('');
+  protected readonly createdCard = signal<{ id: string; href: string | null } | null>(null);
   private readonly reloads = signal(0);
   private readonly detailHeading = viewChild<ElementRef<HTMLElement>>('detailHeading');
+  private readonly proposalHeading = viewChild<ElementRef<HTMLElement>>('proposalHeading');
 
   protected readonly selected = computed(() => this.skills()?.find(entry => entry.package === this.selectedPackage()) ?? null);
   protected readonly errorCount = computed(() => this.skills()?.filter(entry => entry.error).length ?? 0);
@@ -84,10 +98,15 @@ export class SkillLibraryComponent {
       this.appliedSkill = requested;
       this.selectedPackage.set(match.package);
     });
+    // An opened preview sits below the findings; focus brings it into view for keyboard and pointer users.
+    effect(() => this.proposalHeading()?.nativeElement.focus());
     effect(onCleanup => {
       const skill = this.selected();
       this.detail.set(null);
       this.detailError.set('');
+      this.proposal.set(null);
+      this.proposalError.set('');
+      this.createdCard.set(null);
       if (!skill?.id) return;
       this.loadingDetail.set(true);
       const request = this.http.get<SkillLibraryDetail>(skillDetailPath(this.workspaceId(), skill.id)).subscribe({
@@ -106,6 +125,61 @@ export class SkillLibraryComponent {
         this.loadingDetail.set(false);
       });
     });
+  }
+
+  /** Loads the revision card preview for one version's findings; nothing is created yet. */
+  protected proposeRevision(group: SkillVersionFindings): void {
+    const skillId = this.selected()?.id;
+    if (!skillId || this.proposalBusy()) return;
+    this.proposalBusy.set(true);
+    this.proposalError.set('');
+    this.createdCard.set(null);
+    this.http.get<SkillRevisionProposal>(skillRevisionProposalPath(this.workspaceId(), skillId, group.version)).subscribe({
+      next: proposal => {
+        this.proposal.set(proposal);
+        this.proposalProject.set(proposal.projects[0]?.id ?? '');
+        this.proposalBusy.set(false);
+      },
+      error: failure => {
+        this.proposalError.set(editorMemberMessage(failure, 'The revision card preview could not be loaded.'));
+        this.proposalBusy.set(false);
+      },
+    });
+  }
+
+  /** Creates the previewed card in the Backlog of the chosen project through the task API. */
+  protected confirmRevision(): void {
+    const proposal = this.proposal();
+    const project = this.proposalProject();
+    if (!proposal || !project || this.proposalBusy()) return;
+    this.proposalBusy.set(true);
+    this.proposalError.set('');
+    this.tasks.createJob({
+      title: proposal.title,
+      summary: proposal.summary,
+      promptMarkdown: proposal.promptMarkdown,
+      agent: 'claude',
+      watchPath: project,
+      targetState: TaskState.Backlog,
+      kind: 'task',
+      mode: 'coding',
+      taskType: 'chore',
+    }).subscribe({
+      next: created => {
+        this.createdCard.set({ id: created.id, href: this.cardHref({ cardKey: created.id, title: proposal.title }) });
+        this.proposal.set(null);
+        this.proposalBusy.set(false);
+      },
+      error: failure => {
+        this.proposalError.set(editorMemberMessage(failure, 'The revision card could not be created.'));
+        this.proposalBusy.set(false);
+      },
+    });
+  }
+
+  protected cancelRevision(): void {
+    this.proposal.set(null);
+    this.proposalError.set('');
   }
 
   protected reload(): void {
