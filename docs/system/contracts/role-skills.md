@@ -188,6 +188,35 @@ the filtered result, independent of pagination). Omitted and failed events
 contribute no deliveries. Estimated skill tokens are descriptive and are
 already included in input tokens; the token ledger requires no extra charge.
 
+## Skill outcomes
+
+`GET /api/workspaces/{workspaceId}/skills/{namespace}/{name}/outcomes` requires
+`workspace.read` and includes only readable projects in the workspace.
+Optional `projectId`, `from` and `to` filter the delivery events; the timestamps
+are inclusive ISO timestamps, and an omitted bound is unbounded. An inverted
+range returns 400 and an unknown workspace returns 404. The response includes
+`interpretation: "observed-co-occurrence"`, `from`, `to` and `versions`.
+Each version (null for an unknown recorded version) has `projects` containing
+`projectId` and `figures`, plus `total` with the same figure fields.
+
+- `cardsReached` counts unique cards with a delivered or extended event in the
+  window, regardless of the number of attempts. Other events contribute nothing.
+- `cardsOpen` and `terminalCards` describe current card state, with completed
+  and archived cards terminal. `acceptedTerminalCards` counts completed cards
+  and cards archived directly from completed; the terminal count is the
+  acceptance denominator. An archive with unknown prior state has unknown acceptance.
+- `meanFixRounds` divides observed returns from Auto Review or Human Review to
+  Ready or Progress by terminal cards, including terminal cards with zero such
+  returns. Review attempts and timeline history must be available.
+- `cardsWithFindings` counts cards with review evidence or a blocking or concerns
+  review verdict, including open cards. A missing review source yields null.
+
+A missing card leaves state-dependent figures unknown. A total sums project
+counts and weights the fix-round mean by terminal cards. Any null project
+figure makes that total figure null, including a mean with no terminal cards.
+The window selects deliveries; outcomes use the current card and its available
+review history. Figures describe observed co-occurrence.
+
 ## Live CLI probe
 
 From the repository root, run

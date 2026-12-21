@@ -9,6 +9,8 @@ internal sealed record SkillDeliveryEvent(string AttemptId, string TaskKey, stri
     string RoleId, string SkillId, string? Version, string? Digest, int? EstimatedTokens,
     string Event, string Reason, string Source, DateTimeOffset AtUtc);
 
+internal sealed record SkillDeliveredCard(string ProjectId, string TaskKey, string? Version);
+
 internal sealed record SkillDeliveryPage(IReadOnlyList<SkillDeliveryEvent> Events, int Page, int PageSize,
     long Total, long Delivered);
 
@@ -100,6 +102,27 @@ public sealed partial class StudioDecisionStore
         {
             SilentCatch.Warn(ex, "Skill delivery events could not be indexed; the background import retries.");
         }
+    }
+
+    internal IReadOnlyList<SkillDeliveredCard> SkillDeliveredCards(string skillId, IReadOnlyList<string> projectIds,
+        DateTimeOffset? from, DateTimeOffset? to)
+    {
+        if (projectIds.Count == 0 || _path is null || !File.Exists(_path)) return [];
+        using var connection = Open();
+        using var command = Command(connection, null, """
+            SELECT DISTINCT project_id, task_key, version
+            FROM skill_delivery_events
+            WHERE skill_id = $skill AND event IN ('delivered', 'extended')
+                AND project_id IN (SELECT value FROM json_each($projects))
+                AND ($from IS NULL OR at_utc >= $from)
+                AND ($to IS NULL OR at_utc <= $to)
+            """, ("$skill", skillId), ("$projects", Serialize(projectIds)),
+            ("$from", from?.UtcDateTime.ToString("O")), ("$to", to?.UtcDateTime.ToString("O")));
+        using var reader = command.ExecuteReader();
+        var cards = new List<SkillDeliveredCard>();
+        while (reader.Read())
+            cards.Add(new(reader.GetString(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2)));
+        return cards;
     }
 
     internal SkillDeliveryPage SkillDeliveries(string skillId, IReadOnlyList<string> projectIds,
