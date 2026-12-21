@@ -159,6 +159,13 @@ function card1(positionals, what = 'card') {
   return card;
 }
 
+/** How the accept receipt names the evidence: build and tests, or the docs-only class (AGT-5228). */
+function evidenceText(evidence) {
+  return evidence.evidenceClass === 'docs-only'
+    ? 'evidence class docs-only (no build/test gate applies)'
+    : `build and tests ${evidence.buildTests}`;
+}
+
 function lines(...parts) {
   return parts.flat().filter(part => part !== null && part !== undefined && part !== '').join('\n');
 }
@@ -426,14 +433,14 @@ export const COMMANDS = {
         logEntry = await ctx.client.request('POST', '/api/operator/log', { body: {
           project, kind: 'did', cardKeys: [subject.key ?? card], auditIds: [],
           text: checkedText(`Accepted ${subject.key ?? card} as the operator verdict (OA-D5): review ${evidence.attemptId} `
-            + `outcome ${evidence.outcome}, build and tests ${evidence.buildTests}, no open decision.`
+            + `outcome ${evidence.outcome}, ${evidenceText(evidence)}, no open decision.`
             + (options.reason ? ` ${options.reason}` : ''), 'reason') } });
       } catch (error) {
         logError = error.code;
         ctx.output.note(`Accepted, but the operator log entry failed (${error.code}). Append it with studio-op log append.`);
       }
       return { data: { card, accepted: true, evidence, answer, logEntry, logError, link },
-        text: `Accepted ${card} as the operator verdict: review ${evidence.attemptId} ${evidence.outcome}, build and tests ${evidence.buildTests}.`
+        text: `Accepted ${card} as the operator verdict: review ${evidence.attemptId} ${evidence.outcome}, ${evidenceText(evidence)}.`
           + (link ? ` ${link}` : '') };
     },
   },
