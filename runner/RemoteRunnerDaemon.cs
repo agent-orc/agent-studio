@@ -38,6 +38,9 @@ public sealed class RemoteRunnerDaemon
     // Test seams for the host-local admission facts. Production leaves them unset
     // and reads the host; telemetry uses the constructor's telemetryProbe.
     internal TimeProvider AdmissionClock { get; init; } = TimeProvider.System;
+
+    /// <summary>Clock of the startup authority-deadline watch over persisted coding slots.</summary>
+    internal TimeProvider AuthorityClock { get; init; } = TimeProvider.System;
     internal Func<double>? AdmissionRoleQuotaProbe { get; init; }
     internal Func<HostDiskPressureDecision>? AdmissionDiskProbe { get; init; }
     internal Func<WorkerResourceEnvelope>? AdmissionEnvelopeProbe { get; init; }
@@ -1464,9 +1467,9 @@ public sealed class RemoteRunnerDaemon
         var stopBefore = durable is null || persistedLeaseStopBefore > durable.StopBeforeUtc
             ? persistedLeaseStopBefore
             : durable.StopBeforeUtc;
-        var remaining = stopBefore - DateTime.UtcNow;
+        var remaining = stopBefore - AuthorityClock.GetUtcNow().UtcDateTime;
         if (remaining > TimeSpan.Zero)
-            await Task.Delay(remaining, adopted);
+            await Task.Delay(remaining, AuthorityClock, adopted);
         adopted.ThrowIfCancellationRequested();
 
         _log(

@@ -318,7 +318,7 @@ public sealed partial class RemoteTaskRunner
         }
         catch (TaskServerException ex) when (IsDisplacedCompletion(ex.ErrorCode))
         {
-            DiscardDisplacedFinalization(slot, ex.Message);
+            DiscardDisplacedFinalization(slot, ex.ErrorCode!, ex.Message);
             return 3;
         }
         catch (Exception ex) when (!shutdown.IsCancellationRequested)
@@ -340,15 +340,44 @@ public sealed partial class RemoteTaskRunner
         return _state.Save(slot with { CompletionAcknowledged = true });
     }
 
-    private void DiscardDisplacedFinalization(PersistedRunnerSlot slot, string reason)
+    private void DiscardDisplacedFinalization(PersistedRunnerSlot slot, string outcome, string reason)
     {
-        _log($"coding-finalization-displaced task={slot.TaskKey} attempt={slot.AttemptId} fence={slot.Lease.FencingToken} reason={reason}");
+        _log($"coding-finalization-displaced task={slot.TaskKey} attempt={slot.AttemptId} fence={slot.Lease.FencingToken} outcome={outcome} reason={OneLine(reason)}");
         RunnerPreparationCopies.Release(_options.WorkDir, slot, _log);
-        _state.Delete(slot);
+        // The server moved the authority on; the host permit of this attempt is settled too.
+        DeleteSettledSlot(slot);
     }
 
-    private static bool IsDisplacedCompletion(string? classification)
-        => classification is "Superseded" or "StaleFence" or "AuthorityEpochMismatch" or "SubjectMismatch";
+    /// <summary>
+    /// A completion or finalization custody the Task Server refused because the
+    /// attempt is no longer the current authority. <c>StaleToken</c> is the lease
+    /// endpoint's name for a stale fence, an authority epoch mismatch, or a
+    /// superseded (for example operator-revoked) attempt (AGT-5306).
+    /// </summary>
+    internal static bool IsDisplacedCompletion(string? classification)
+        => classification is "Superseded" or "StaleFence" or "AuthorityEpochMismatch" or "SubjectMismatch"
+            or StaleTokenOutcome;
+
+    /// <summary>
+    /// The lease endpoint maps <c>StaleFence</c>, <c>AuthorityEpochMismatch</c>
+    /// and <c>Superseded</c> to this outcome. The runner holds nothing left to
+    /// release or finalize for such an attempt.
+    /// </summary>
+    internal const string StaleTokenOutcome = "StaleToken";
+
+    /// <summary>
+    /// Lease release outcomes that leave this runner holding nothing for the
+    /// attempt. A transport failure, a 5xx answer or a timeout never reaches
+    /// this check: it throws and keeps the durable slot fail-closed.
+    /// </summary>
+    internal static bool IsSettledRelease(string? outcome)
+        => outcome is not null
+           && (string.Equals(outcome, "Released", StringComparison.OrdinalIgnoreCase)
+               || string.Equals(outcome, "NotHeld", StringComparison.OrdinalIgnoreCase)
+               || string.Equals(outcome, "Expired", StringComparison.OrdinalIgnoreCase)
+               || string.Equals(outcome, "NotFound", StringComparison.OrdinalIgnoreCase)
+               || string.Equals(outcome, "AlreadyReleased", StringComparison.OrdinalIgnoreCase)
+               || outcome is "Superseded" or "StaleFence" or StaleTokenOutcome);
 
     private void DeferFinalization(PersistedRunnerSlot slot, WorktreeTeardownResult? teardown, Exception ex)
     {
@@ -1267,7 +1296,7 @@ public sealed partial class RemoteTaskRunner
         catch (TaskServerException ex) when (outbox is null && IsDisplacedCompletion(ex.ErrorCode))
         {
             finalizationDeferred = true;
-            DiscardDisplacedFinalization(slot, ex.Message);
+            DiscardDisplacedFinalization(slot, ex.ErrorCode!, ex.Message);
             return 3;
         }
         catch (Exception ex) when (
@@ -3670,12 +3699,7 @@ public sealed partial class RemoteTaskRunner
                 handoff?.SalvageCommitSha,
                 detail ?? handoff?.Detail), ct);
             _log($"lease released: {resp.Outcome}");
-            return string.Equals(resp.Outcome, "Released", StringComparison.OrdinalIgnoreCase)
-                   || string.Equals(resp.Outcome, "NotHeld", StringComparison.OrdinalIgnoreCase)
-                   || string.Equals(resp.Outcome, "Expired", StringComparison.OrdinalIgnoreCase)
-                   || string.Equals(resp.Outcome, "NotFound", StringComparison.OrdinalIgnoreCase)
-                   || string.Equals(resp.Outcome, "AlreadyReleased", StringComparison.OrdinalIgnoreCase)
-                   || resp.Outcome is "Superseded" or "StaleFence";
+            return IsSettledRelease(resp.Outcome);
         }
         catch (Exception ex)
         {
