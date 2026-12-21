@@ -14,7 +14,7 @@ public sealed class RunSkillSelectorTests : IDisposable
     private readonly string _folder = Directory.CreateTempSubdirectory("run-skill-selector-").FullName;
 
     [Theory]
-    [InlineData("coding", "frontend/src/app/x.component.scss|backend/Features/Tasks/Y.cs", "studio/angular|studio/dotnet|studio/design")]
+    [InlineData("coding", "frontend/src/app/x.component.scss|backend/Features/Tasks/Y.cs", "studio/angular|studio/design|studio/dotnet")]
     [InlineData("coding", "backend/Features/Tasks/Y.cs|Root.cs", "studio/dotnet")]
     [InlineData("concept", "frontend/**", "studio/design")]
     [InlineData("research", "frontend/src/app/x.component.scss|backend/Features/Tasks/Y.cs", "")]
@@ -78,7 +78,7 @@ public sealed class RunSkillSelectorTests : IDisposable
         Assert.Equal(first.Receipt.SelectionId, fix.Receipt.SelectionId);
         Assert.Equal("review-fix", fix.Receipt.AttemptId);
         Assert.Equal(first.PromptText, fix.PromptText);
-        Assert.Equal(new[] { "excluded-trigger", "included", "excluded-trigger" },
+        Assert.Equal(new[] { "excluded-trigger", "excluded-trigger", "included" },
             fix.Receipt.Candidates.Select(entry => entry.Reason));
     }
 

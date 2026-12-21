@@ -114,10 +114,10 @@ public sealed class InstructionCatalogTests
         Assert.Equal(packages.Count + (checkout ? 1 : 0), skills.Count);
         foreach (var package in packages)
         {
-            var metadata = SkillSidecarValidator.Parse(package.Sidecar!);
+            var metadata = package.Sidecar!;
             var id = $"skill:.agents/skills/{package.Package}/SKILL.md";
             var item = skills[id];
-            var content = RunSkillSelector.ReadResource($"{package.Package}.SKILL.md")!;
+            var content = package.MainText!;
             var version = item.GetProperty("version");
             Assert.Equal(metadata.Version, version.GetProperty("label").GetString());
             Assert.Equal("package", version.GetProperty("source").GetString());
@@ -135,7 +135,7 @@ public sealed class InstructionCatalogTests
             Uri.EscapeDataString("skill:.agents/skills/studio-angular/SKILL.md"));
         detail.EnsureSuccessStatusCode();
         using var detailDoc = JsonDocument.Parse(await detail.Content.ReadAsStringAsync());
-        Assert.Equal(RunSkillSelector.ReadResource("studio-angular.SKILL.md"), detailDoc.RootElement.GetProperty("content").GetString());
+        Assert.Equal(packages.Single(package => package.Package == "studio-angular").MainText, detailDoc.RootElement.GetProperty("content").GetString());
     }
 
     [Fact]
@@ -257,7 +257,7 @@ public sealed class InstructionCatalogTests
         var quality = catalog.GetTeamMemberInstructions("quality-lead")!;
 
         var ownedPackages = RunSkillSelector.InstalledPackages()
-            .Where(package => SkillSidecarValidator.Parse(package.Sidecar!).OwnerRoleId == "quality-lead")
+            .Where(package => package.Sidecar!.OwnerRoleId == "quality-lead")
             .Select(package => $"skill:.agents/skills/{package.Package}/SKILL.md");
         Assert.Equal(ownedPackages.Concat(["charter:quality-lead", "prompt:code-review-step.md"]).Order(StringComparer.Ordinal),
             quality.Owned.Select(item => item.Id).Order(StringComparer.Ordinal));

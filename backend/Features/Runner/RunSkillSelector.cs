@@ -11,13 +11,6 @@ namespace AgentStudio.Runner;
 
 internal sealed partial class RunSkillSelector(DispatchStore? dispatch)
 {
-    private static readonly (string Id, string Folder)[] Sources =
-    [
-        ("studio/angular", "studio-angular"),
-        ("studio/dotnet", "studio-dotnet"),
-        ("studio/design", "studio-design"),
-    ];
-
     private static string PinPath(string folder, string mode) =>
         Path.Combine(folder, "intake", $"developer-skill-selection-{TaskModes.Normalize(mode)}.json");
 
@@ -38,30 +31,32 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch)
     }
 
     internal static RunSkillSelection Select(string taskKey, string mode, TouchForecastV1? forecast,
-        IEnumerable<string> briefPaths)
+        IEnumerable<string> briefPaths, IReadOnlyList<InstalledSkillPackage>? catalogue = null)
     {
         var role = AgentRoleDescriptorJson.ReadBuiltIn<DeveloperRoleDescriptorV1>("developer");
         var paths = (forecast?.ForecastFiles ?? []).Concat(forecast?.CitedFiles ?? []).Concat(briefPaths)
             .Distinct(StringComparer.Ordinal).ToArray();
         var packages = new List<RunSkillPackage>();
         var candidates = new List<RunSkillCandidate>();
-        foreach (var (id, folder) in Sources)
+        foreach (var installed in (catalogue ?? InstalledPackages()).OrderBy(package => package.Sidecar?.Id, StringComparer.Ordinal))
         {
-            var metadata = ReadResource(folder, "skill.json");
-            var sidecar = metadata is null ? null : SkillSidecarValidator.Parse(metadata);
-            var text = ReadBundle(folder, sidecar);
-            var package = new RunSkillPackage(id, text, sidecar?.Triggers.Modes ?? [],
-                sidecar?.Triggers.AnyOf.SelectMany(selector => selector.Paths).ToArray() ?? []);
-            if (sidecar?.GeneratedFrom == DesignReviewReferences.RulesPath)
+            if (installed.Sidecar is not { } sidecar || installed.Error == "duplicate-skill-id"
+                || !sidecar.Roles.Contains(role.Id)) continue;
+            var id = sidecar.Id;
+            var declaration = role.Skills?.SingleOrDefault(skill => skill.Id == id);
+            if (declaration is null) continue;
+            var text = installed.Bundle;
+            var package = new RunSkillPackage(id, text, sidecar.Triggers.Modes,
+                sidecar.Triggers.AnyOf.SelectMany(selector => selector.Paths).ToArray());
+            if (sidecar.GeneratedFrom == DesignReviewReferences.RulesPath)
                 package = package with
                 {
                     RuleVersion = DesignRulesRevision(),
-                    RuleContent = ReadResource("DesignRules"),
+                    RuleContent = SkillCatalogue.ReadDesignRules(),
                 };
             packages.Add(package);
-            var declaration = role.Skills?.SingleOrDefault(skill => skill.Id == id);
-            var reason = Reason(role.Id, declaration, id, package, sidecar, mode, paths);
-            candidates.Add(new(id, sidecar?.Version, text is null ? null : Digest(text),
+            var reason = Reason(declaration, package, sidecar, mode, paths);
+            candidates.Add(new(id, sidecar.Version, text is null ? null : Digest(text),
                 text is null ? null : IntakeRunner.EstimateTokens(text.Length), reason));
         }
 
@@ -77,11 +72,10 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch)
             { RoleContent = JsonSerializer.Serialize(role, new JsonSerializerOptions(JsonSerializerDefaults.Web)) };
     }
 
-    private static string Reason(string roleId, RoleSkillDeclaration? declaration, string id, RunSkillPackage package,
-        SkillSidecarV1? sidecar, string mode, IReadOnlyList<string> paths)
+    private static string Reason(RoleSkillDeclaration declaration, RunSkillPackage package,
+        SkillSidecarV1 sidecar, string mode, IReadOnlyList<string> paths)
     {
-        if (declaration is null || sidecar is not null && !sidecar.Roles.Contains(roleId)) return "not-in-role";
-        if (sidecar is null || string.IsNullOrWhiteSpace(package.Text) || sidecar.Id != id || sidecar.Kind != declaration.Kind)
+        if (string.IsNullOrWhiteSpace(package.Text) || sidecar.Kind != declaration.Kind)
             return RunSkillSelection.SourceMissing;
         if (mode is not ("coding" or "concept") || !package.Modes.Contains(mode)) return "excluded-mode";
         return MonolithTransitionAdapter.MatchesSkill(package, mode, paths) ? RunSkillSelection.Included : "excluded-trigger";
@@ -102,25 +96,9 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch)
         return bound;
     }
 
-    /// <summary>The skill packages this installation delivers, with each package's sidecar text (AGT-5076).</summary>
-    internal static IReadOnlyList<SkillPackageSource> InstalledPackages() =>
-        Sources.Select(source => new SkillPackageSource(source.Folder, ReadResource(source.Folder, "skill.json"))).ToArray();
+    internal static IReadOnlyList<InstalledSkillPackage> InstalledPackages() => SkillCatalogue.Installed;
 
     internal static RunSkillSelection? ReadPin(TaskInfo task) => RunSkillSelection.Read(PinPath(task.FolderPath, task.Mode));
-
-    private static string? ReadBundle(string folder, SkillSidecarV1? sidecar)
-    {
-        var main = ReadResource(folder, "SKILL.md");
-        if (main is null || sidecar is null) return main;
-        var bundle = new StringBuilder(main);
-        foreach (var path in sidecar.DeliveryFiles)
-        {
-            var reference = ReadResource(folder, path);
-            if (reference is null) return null;
-            bundle.Append("\n\n## ").Append(path).Append("\n\n").Append(reference);
-        }
-        return bundle.ToString();
-    }
 
     internal static string? DesignRulesRevision()
     {
@@ -128,17 +106,6 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch)
         var revision = assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
             .FirstOrDefault(attribute => attribute.Key == "StudioDesignRuleRevision")?.Value;
         return revision is { Length: 40 } && revision.All(Uri.IsHexDigit) ? revision : null;
-    }
-
-    private static string? ReadResource(string package, string file) =>
-        ReadResource($"{package}.{file.Replace('/', Path.DirectorySeparatorChar)}");
-
-    internal static string? ReadResource(string name)
-    {
-        using var stream = typeof(RunSkillSelector).Assembly.GetManifestResourceStream($"RoleSkills.{name}");
-        if (stream is null) return null;
-        using var reader = new StreamReader(stream);
-        return reader.ReadToEnd();
     }
 
     private static string Digest(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));

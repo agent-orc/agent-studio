@@ -52,8 +52,17 @@ brace expansion, escaped separators and leading negation are unsupported.
 A trigger requires a listed mode and a repository-relative path that matches
 one of the globs in any path selector. An empty selector matches nothing.
 Validation rejects empty `anyOf`, empty `paths` clauses and empty `modes`.
-Validation checks metadata and syntax. The current Developer catalogue ships
-Angular, .NET and Studio design with the backend. Angular and .NET apply in
+The installation embeds package folders under `.agents/skills/`, excluding
+`scripts/` and `tests/` subtrees. A folder containing `skill.json` is discovered
+automatically, with its `SKILL.md` and declared delivery files. A folder without
+a sidecar is absent from the catalogue. The catalogue validates each sidecar
+and reports missing delivery content as an error. When multiple packages
+declare the same valid skill id, each has the error `duplicate-skill-id` and
+none can be selected.
+
+Developer candidates require both a declaration in the Developer role and
+`developer` in the package's `roles`. Candidates are ordered by id using
+ordinal comparison. Angular and .NET apply in
 coding mode. Studio design applies in coding and concept modes for
 `frontend/**` and `docs/quality/design/**`. Planning and research receive
 none of these skills.
@@ -115,14 +124,14 @@ Team catalog. Both routes are read-only, declare `workspace.read` and answer
 package: `package`, `id`, `kind`, `version`, `ownerRoleId`, `roles`, `paths`,
 `modes` and `error`. `paths` lists the distinct globs of all `triggers.anyOf`
 selectors; a path matching any of them triggers the skill. Rows come from the
-package sidecar through the same validator that run selection uses. A missing
-or invalid sidecar answers a row with only `package` and the validator message
-in `error`; its other fields are null or empty. Valid rows come first, ordered
+same installed catalogue that run selection uses. An invalid sidecar, missing
+delivery content or duplicate id answers a row with only `package` and the
+error message in `error`; its other fields are null or empty. Folders without
+a sidecar have no row. Valid rows come first, ordered
 by `id`, then error rows by `package`.
 
 `GET /api/workspaces/{workspaceId}/skills/{namespace}/{name}` returns `skill`,
-the row of the skill id `<namespace>/<name>`, and `usage`. An id that no
-installed package declares answers 404 with `unknown-skill`. `usage` holds one
+the row of the skill id `<namespace>/<name>`, and `usage`. An id without a valid, unique installed package answers 404 with `unknown-skill`. `usage` holds one
 entry per card whose coding or review runs recorded the skill in their
 [version set](decision-record-versions.md), newest use first: `projectId`,
 `projectName`, `cardKey`, `title`, `state`, `lastUsedUtc`, `runs` and
