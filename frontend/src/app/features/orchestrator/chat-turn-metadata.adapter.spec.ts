@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { adaptChatTurnMetadata, chatMetadataLibraryEnabled } from './chat-turn-metadata.adapter';
+import { adaptChatTurnMetadata, chatMetadataLibraryEnabled, chatTurnModelLabel } from './chat-turn-metadata.adapter';
 
 describe('chat turn metadata adapter', () => {
   it('enables the library binding with the published 0.5.0 pin', () => {
@@ -10,6 +10,15 @@ describe('chat turn metadata adapter', () => {
 
   it('is open for the pinned coding-agent-chat dependency', () => {
     expect(chatMetadataLibraryEnabled()).toBe(true);
+  });
+
+  it('names the configured model beside the executed one only when they differ', () => {
+    expect(chatTurnModelLabel('claude-haiku-5-5', 'gpt-6.2-sol')).toBe('claude-haiku-5-5 (configured gpt-6.2-sol)');
+    expect(chatTurnModelLabel('gpt-6.2-sol', 'gpt-6.2-sol')).toBe('gpt-6.2-sol');
+    expect(chatTurnModelLabel('gpt-6.2-sol', null)).toBe('gpt-6.2-sol');
+    expect(chatTurnModelLabel(null, null)).toBeNull();
+    expect(adaptChatTurnMetadata({ model: 'claude-haiku-5-5' }, 'gpt-6.2-sol')?.metadata.model)
+      .toBe('claude-haiku-5-5 (configured gpt-6.2-sol)');
   });
 
   it('maps usage, price, provider identity and queue plus run durations', () => {

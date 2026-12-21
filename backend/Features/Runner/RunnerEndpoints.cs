@@ -420,6 +420,11 @@ public static class RunnerEndpoints
         // bidirectional dialogue between the user and the global orchestrator
         // session, scoped to one project tab. The Task Server centrally owns
         // the managed context, transcript, receipts, summary, and lifecycle.
+        // CH-10: the composer picker reads the same allow-list the send path
+        // enforces, so the two never disagree about a CLI, model or effort.
+        runnerGroup.MapGet("/orchestrator-chat/model-allow-list",
+            (OrchestratorChatService chatService) => Results.Ok(chatService.ChatModels()));
+
         runnerGroup.MapGet("/{projectName}/orchestrator-chat",
             async (string projectName, HttpContext ctx, TaskScannerService scanner, OrchestratorChatService chatService, CancellationToken ct) =>
             {
