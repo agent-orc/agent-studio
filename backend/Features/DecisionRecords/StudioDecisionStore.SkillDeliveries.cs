@@ -20,7 +20,8 @@ public sealed partial class StudioDecisionStore
         RecordSkillEvents(projectId, receipt, candidate => candidate.Reason switch
         {
             RunSkillSelection.Included => "selected",
-            RunSkillSelection.Extension when !receipt.Candidates.Any(entry => entry.Reason == RunSkillSelection.OmittedBudget) => "extended",
+            RunSkillSelection.Extension when source == "live"
+                || !receipt.Candidates.Any(entry => entry.Reason == RunSkillSelection.OmittedBudget) => "extended",
             _ => "omitted",
         }, null, source, receipt.RecordedAt ?? at);
     }

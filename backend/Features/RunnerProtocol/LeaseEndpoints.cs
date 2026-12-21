@@ -1749,7 +1749,7 @@ public static partial class LeaseEndpoints
                             Message: $"Prompt enrichment blocked dispatch: {ex.Message}"));
                     }
                     if (enrichmentPreparation?.Skills is { } preparedSkills
-                        && AiOperatorDecisionGateway.AdmitSkillContext(preparedSkills.Receipt.Candidates) is { } skillFailure)
+                        && AiOperatorDecisionGateway.AdmitSkillContext(preparedSkills, preparedSkills.Receipt.Candidates) is { } skillFailure)
                     {
                         RunSkillSelector.Bind(candidate, preparedSkills,
                             AiOperatorDecisionGateway.FactsSubjectKey(skillFailure, taskKey,

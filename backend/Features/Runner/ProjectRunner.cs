@@ -3152,7 +3152,7 @@ public partial class ProjectRunner
             }
             if (preparedPromptEnrichment?.Skills is { } skills)
             {
-                var failure = AiOperatorDecisionGateway.AdmitSkillContext(skills.Receipt.Candidates);
+                var failure = AiOperatorDecisionGateway.AdmitSkillContext(skills, skills.Receipt.Candidates);
                 var selection = RunSkillSelector.Bind(info, skills, skillAttemptId ?? Guid.NewGuid().ToString("N"),
                     pin: failure is null);
                 _versions?.TryImportSkillReceipts(info);

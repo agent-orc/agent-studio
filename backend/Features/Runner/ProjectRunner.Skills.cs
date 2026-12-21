@@ -55,7 +55,8 @@ public partial class ProjectRunner
             if (cli.GetCapturedSessionId(jobKey) is { } captured && captured != skillRun.Session)
             {
                 selection.WriteDeliveryEvidence(TaskPaths.ResultsDir(task.FolderPath), "failed",
-                    "skill-extension-session-changed", skillRun.Extension);
+                    "skill-extension-session-changed", skillRun.Extension!
+                        .Where(entry => entry.Reason == RunSkillSelection.Extension).ToArray());
                 return (false, "skill-extension-session-changed", execution);
             }
             var revision = selection.Revise(skillRun.Extension!);
@@ -77,18 +78,25 @@ public partial class ProjectRunner
         var entries = MonolithTransitionAdapter.CheckSkillDelivery(selection, paths);
         if (entries.Count == 0) return (false, null, execution);
 
-        var failure = AiOperatorDecisionGateway.AdmitSkillContext(entries);
+        var failure = AiOperatorDecisionGateway.AdmitSkillContext(selection, entries);
         if (failure is not null)
         {
-            if (!completingExtension) selection.WriteReceipt(TaskPaths.ResultsDir(task.FolderPath), selection.Revise(entries));
+            selection.WriteReceipt(TaskPaths.ResultsDir(task.FolderPath), selection.Revise(
+                entries.Where(entry => entry.Reason != RunSkillSelection.Extension).ToArray()));
             selection.WriteDeliveryEvidence(TaskPaths.ResultsDir(task.FolderPath), "failed", failure,
-                entries.Where(entry => entry.Reason == RunSkillSelection.OmittedBudget).ToArray());
+                entries.Where(entry => AiOperatorDecisionGateway.AdmitSkillContext(selection, [entry]) is not null).ToArray());
             return (false, failure, execution);
+        }
+        var extensions = entries.Where(entry => entry.Reason == RunSkillSelection.Extension).ToArray();
+        if (extensions.Length == 0)
+        {
+            selection.WriteReceipt(TaskPaths.ResultsDir(task.FolderPath), selection.Revise(entries));
+            return (false, null, execution);
         }
         if (completingExtension)
         {
             const string reason = "The skill extension changed paths requiring another skill.";
-            selection.WriteDeliveryEvidence(TaskPaths.ResultsDir(task.FolderPath), "failed", reason, entries);
+            selection.WriteDeliveryEvidence(TaskPaths.ResultsDir(task.FolderPath), "failed", reason, extensions);
             return (false, reason, execution);
         }
 
@@ -96,7 +104,7 @@ public partial class ProjectRunner
         if (!cli.IsCompatibleSessionName(session))
         {
             const string reason = "The skill extension requires the original CLI session.";
-            selection.WriteDeliveryEvidence(TaskPaths.ResultsDir(task.FolderPath), "failed", reason, entries);
+            selection.WriteDeliveryEvidence(TaskPaths.ResultsDir(task.FolderPath), "failed", reason, extensions);
             return (false, reason, execution);
         }
 
@@ -119,7 +127,7 @@ public partial class ProjectRunner
                 environment: run.Preparation?.Environment, ct: CancellationToken.None);
             if (started is not null) return (true, null, execution);
             var reason = $"Could not start the skill extension. {error}";
-            selection.WriteDeliveryEvidence(TaskPaths.ResultsDir(task.FolderPath), "failed", reason, entries);
+            selection.WriteDeliveryEvidence(TaskPaths.ResultsDir(task.FolderPath), "failed", reason, extensions);
             return (false, reason, execution);
         }
         finally { stopGate?.Release(); }
