@@ -105,6 +105,7 @@
         }
         @if (activePane() === 'relations') {
           <app-relations-pane [info]="detail().info" (changed)="fileSaved.emit()" />
+          <app-skill-receipts-panel [task]="detail().info" />
         }
       }
     </div>
@@ -156,6 +157,8 @@
         <div data-task-section="relations" tabindex="-1">
           <app-relations-pane [info]="detail().info" [versionPins]="versionPins()" (changed)="fileSaved.emit()" />
         </div>
+        <!-- AGT-5262: the skills each attempt received, from its receipts. -->
+        <app-skill-receipts-panel [task]="detail().info" />
       </aside>
     </div>
   }

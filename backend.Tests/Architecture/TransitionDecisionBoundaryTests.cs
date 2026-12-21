@@ -43,7 +43,7 @@ public sealed class TransitionDecisionBoundaryTests
         // AGT-3568: formation planner (repack, formation intents, intent recovery).
         "BatchFormationPolicy",
         // AGT-3993 (DS-3): dispatch plan of the dispatcher team members.
-        "DispatchPickupPolicy", "DispatchPlanPolicy", "DispatchConflictPolicy", "DispatchCompetitionPolicy", "DispatchRecutPolicy", "DispatchWavePolicy",
+        "DispatchPickupPolicy", "DispatchPlanPolicy", "ProviderFitPolicy", "DispatchConflictPolicy", "DispatchCompetitionPolicy", "DispatchRecutPolicy", "DispatchWavePolicy",
         // AGT-4656: red-develop repair priority in the integration lane.
         "IntegrationQueuePriorityPolicy",
         // AGT-4716 (GP-D8 B): Steering case-to-card and authorized-diff rules.

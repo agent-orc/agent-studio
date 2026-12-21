@@ -17,6 +17,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using AgentStudio.Review;
 using AgentStudio.Security;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Tokens;
 using Xunit;
 using Xunit.Abstractions;
@@ -30,6 +31,76 @@ public sealed class TaskCoreEndpointTests : IDisposable
     private string Jobs => Path.Combine(_root, "jobs");
 
     public TaskCoreEndpointTests(ITestOutputHelper output) => _output = output;
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("{\"key\":\"AGT-G12\"}")]
+    [InlineData("{\"key\":\"AGT-G12\",\"milestone\":\"M2\"}")]
+    public async Task GoalLink_RoundTripsAcrossMetadataRewriteAndLaneMove(string? goalJson)
+    {
+        const string id = "AGT-goal";
+        Seed(id, TaskStates.Backlog);
+        var originalPath = Path.Combine(Jobs, TaskStates.Backlog, id, "task.json");
+        var metadata = JsonNode.Parse(File.ReadAllText(originalPath))!;
+        if (goalJson is not null)
+        {
+            metadata["goal"] = JsonNode.Parse(goalJson);
+            File.WriteAllText(originalPath, metadata.ToJsonString());
+        }
+        Directory.CreateDirectory(Path.Combine(Jobs, TaskStates.Preparation));
+        await using var factory = Factory();
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
+        var project = factory.Services.GetRequiredService<ProjectRegistry>().FindByStorageLocation(Jobs)!;
+        await WarmIndexAsync(factory, id);
+        var index = factory.Services.GetRequiredService<TaskIndexCache>();
+        var expected = goalJson is null ? null : JsonSerializer.Deserialize<TaskGoalLink>(goalJson);
+        var url = $"/api/tasks/{id}";
+        var scope = $"?project={project.Id}";
+
+        async Task AssertReads()
+        {
+            Assert.Equal(expected, index.GetCore(id, Jobs).Record!.Goal);
+            using var detail = await client.GetAsync(url + scope);
+            detail.EnsureSuccessStatusCode();
+            using var body = JsonDocument.Parse(await detail.Content.ReadAsStringAsync());
+            AssertGoal(body.RootElement.GetProperty("info"));
+
+            using var core = await client.GetAsync(url + "/core" + scope);
+            core.EnsureSuccessStatusCode();
+            using var coreBody = JsonDocument.Parse(await core.Content.ReadAsStringAsync());
+            AssertGoal(coreBody.RootElement);
+
+            using var list = await client.GetAsync("/api/tasks" + scope);
+            list.EnsureSuccessStatusCode();
+            using var listBody = JsonDocument.Parse(await list.Content.ReadAsStringAsync());
+            AssertGoal(Assert.Single(listBody.RootElement.EnumerateArray(),
+                card => card.GetProperty("id").GetString() == id));
+        }
+
+        void AssertGoal(JsonElement card)
+        {
+            if (goalJson is null)
+                Assert.False(card.TryGetProperty("goal", out _));
+            else
+                Assert.True(JsonNode.DeepEquals(JsonNode.Parse(goalJson),
+                    JsonNode.Parse(card.GetProperty("goal").GetRawText())));
+        }
+
+        await AssertReads();
+        using (var edit = await client.PutAsJsonAsync(url + "/title" + scope, new { title = "Edited" }))
+            edit.EnsureSuccessStatusCode();
+        using (var rewritten = JsonDocument.Parse(File.ReadAllText(originalPath)))
+            AssertGoal(rewritten.RootElement);
+
+        using (var move = await client.PostAsJsonAsync(url + "/move" + scope,
+            new { targetState = TaskStates.Preparation }))
+            move.EnsureSuccessStatusCode();
+        var movedPath = Path.Combine(Jobs, TaskStates.Preparation, id, "task.json");
+        using (var moved = JsonDocument.Parse(File.ReadAllText(movedPath)))
+            AssertGoal(moved.RootElement);
+        await AssertReads();
+    }
 
     [Fact]
     public async Task LegacyDetail_UsesPublishedCardWhileOtherCardsAreDirty_WithoutTokenFold()
@@ -501,6 +572,57 @@ public sealed class TaskCoreEndpointTests : IDisposable
         Assert.False(gitBody.RootElement.TryGetProperty("info", out _));
         Assert.NotNull(git.Headers.ETag);
         Assert.Equal(scans, index.Misses);
+    }
+
+    [Fact]
+    public async Task SkillsResource_ListsReceiptsByAttemptAndRevision()
+    {
+        // AGT-5262: the card detail lists each attempt's skill receipts, read from results.
+        Seed("AGT-core", TaskStates.Ready);
+        Seed("AGT-empty", TaskStates.Ready);
+        var results = Path.Combine(Jobs, TaskStates.Ready, "AGT-core", "results");
+        RunSkillCandidate Candidate(string id, string reason) => new(id, "1.0.0", new string('a', 64), 900, reason);
+        RunSkillSelection Selection(string attemptId) => new(new RunSkillReceipt("selection", "AGT-core", attemptId,
+            "coding", "developer", "rev", null, null, null, 1,
+            [Candidate("studio/angular", "included"), Candidate("studio/dotnet", "excluded-trigger")]), []);
+        var later = Selection("attempt-later");
+        var earlier = Selection("attempt-earlier");
+        earlier.WriteReceipt(results);
+        earlier.WriteReceipt(results, earlier.Revise([Candidate("studio/dotnet", "extension")]));
+        later.WriteReceipt(results);
+        foreach (var file in Directory.GetFiles(results))
+            File.SetLastWriteTimeUtc(file, File.ReadAllText(file).Contains("attempt-later")
+                ? new DateTime(2026, 12, 21, 10, 0, 0, DateTimeKind.Utc)
+                : new DateTime(2026, 12, 21, 9, file.EndsWith("-r2.json", StringComparison.Ordinal) ? 30 : 0, 0, DateTimeKind.Utc));
+        File.WriteAllText(Path.Combine(results, "skill-selection-" + new string('f', 24) + "-r1.json"), "{ not json");
+        File.WriteAllText(Path.Combine(results, "skill-selection-notes.json"), "{}");
+
+        await using var factory = Factory();
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
+        var project = factory.Services.GetRequiredService<ProjectRegistry>().FindByStorageLocation(Jobs)!;
+        await WarmIndexAsync(factory, "AGT-core");
+
+        using var response = await client.GetAsync($"/api/tasks/AGT-core/details/skills?project={project.Id}");
+        response.EnsureSuccessStatusCode();
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("skills", body.RootElement.GetProperty("resource").GetString());
+        var data = body.RootElement.GetProperty("data");
+        var receipts = data.GetProperty("receipts").EnumerateArray().ToArray();
+        Assert.Equal(["attempt-earlier:1:1", "attempt-earlier:1:2", "attempt-later:2:1"], receipts.Select(entry =>
+            $"{entry.GetProperty("receipt").GetProperty("attemptId").GetString()}:{entry.GetProperty("attempt").GetInt32()}:"
+            + entry.GetProperty("receipt").GetProperty("revision").GetInt32()));
+        var extended = receipts[1].GetProperty("receipt").GetProperty("candidates").EnumerateArray()
+            .Single(candidate => candidate.GetProperty("skillId").GetString() == "studio/dotnet");
+        Assert.Equal("extension", extended.GetProperty("reason").GetString());
+        Assert.Equal(900, extended.GetProperty("tokenCount").GetInt32());
+        Assert.Equal(["skill-selection-" + new string('f', 24) + "-r1.json"],
+            data.GetProperty("unreadable").EnumerateArray().Select(name => name.GetString()));
+
+        using var empty = await client.GetAsync($"/api/tasks/AGT-empty/details/skills?project={project.Id}");
+        empty.EnsureSuccessStatusCode();
+        using var emptyBody = JsonDocument.Parse(await empty.Content.ReadAsStringAsync());
+        Assert.Empty(emptyBody.RootElement.GetProperty("data").GetProperty("receipts").EnumerateArray());
     }
 
     [Fact]

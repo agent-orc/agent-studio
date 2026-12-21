@@ -4697,8 +4697,12 @@ operator changes cause the step to fail before its writer runs.
   also report missing facts or no delivered work remain `NeedsInput`. Sight-review
   acceptance completes the source card; `POST /api/tasks/{id}/promote-concept`
   additionally creates selected coding cards from the published document. Each
-  promoted prompt lists the Dossier's recommended options as working assumptions;
-  choices recorded in its `decision.responses` block override those defaults.
+  coding slice with `## Goal`, `## Do` and `## Acceptance` headings keeps its
+  own brief. Recorded operator choices are added under `## Why` only for
+  decision ids named in that brief. Older briefs without those headings retain
+  the Dossier-wide working-assumption preamble. After creation, the prompt and
+  summary of each new coding card reference promoted siblings by card key
+  followed by the slice id in parentheses; unpromoted ids remain as written.
 - A `Deferred` step is fully implemented but is not executed by the ordinary
   local post-bracket. It is distinct from a `Stub`: a stub has no implementation
   and renders "planned", while a deferred step renders "pending" until a named

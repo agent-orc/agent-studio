@@ -2,6 +2,11 @@ using System.Text.Json.Serialization;
 
 namespace AgentStudio.Shared;
 
+public sealed record TaskGoalLink(
+    [property: JsonPropertyName("key")] string Key,
+    [property: JsonPropertyName("milestone"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Milestone = null);
+
 public record TaskInfo
 {
     [JsonIgnore] internal long TaskJsonLength { get; init; } = -1;
@@ -25,6 +30,9 @@ public record TaskInfo
     public string? Key { get; init; }
     public string Title { get; init; } = "";
     public string? Summary { get; init; }
+    [JsonPropertyName("goal")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TaskGoalLink? Goal { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public AgentStudio.TaskServer.Contracts.MagazineDeliverableDeclaration? MagazineDeliverable { get; init; }
     /// <summary>

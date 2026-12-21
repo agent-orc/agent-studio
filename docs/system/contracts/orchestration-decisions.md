@@ -1486,3 +1486,22 @@ windows of at least 24 hours with at least 20 comparable coding publications
 per arm. Counts and evidence references are Owner attestations. The
 standalone Task Server runtime-capacity authority returns an unsupported
 preview for this backend adapter.
+
+## Provider fit (AGT-5241, QD-D5 B)
+
+The embedded `backend/Policies/provider-fit.v1.json` table is loaded once at
+backend startup. Schema version 1 has a revision and ordered rules with unique
+IDs, a fit (`claude`, `codex` or `either`), and match criteria. A match is
+any case-insensitive module segment prefix, declared repository path glob
+(`*`, `?`, `**`), execution mode, or whole title word. Declared paths
+include prompt scope and explicit cited paths. The classifier considers all
+matching rules in table order. Mixed fits and unmatched cards yield `either`.
+An invalid table logs `provider-fit-table-invalid` and uses revision
+`unavailable` with no matches and fit `either`.
+
+`GET /api/projects/{project}/distribution/fit` requires project read access
+and returns an array for the project's Ready and Backlog cards (404 for an
+unknown project, 403 for denied access). Each row has `cardKey`, `lane`,
+`fit`, `ruleIds`, `tableRevision` and `evidence` (matched rule ID, field
+and value). The view has no routing or settings mutation. Table revisions
+change through recorded Owner decisions delivered as repository changes.

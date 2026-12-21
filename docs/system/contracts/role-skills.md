@@ -93,6 +93,20 @@ skill above 5,000 estimated tokens records `omitted-size`. Any candidate
 that exceeds the remaining allowance records `omitted-budget`. Only required
 budget omissions fail admission or delivery with `skill-context-overflow`.
 
+`GET /api/tasks/{jobId}/details/skills?project=<project>` (AGT-5262) returns
+the card's receipts in the task detail resource envelope. `data.receipts` lists
+every `results/skill-selection-<attempt-hash>-r<n>.json` file ordered by
+attempt, then revision. The attempt hash carries no order, so attempts follow
+the earliest write time of their receipt files, and `attempt` numbers them from
+1. Each entry carries `attempt`, `file`, `writtenUtc` and the parsed `receipt`.
+`data.unreadable` names receipt files that could not be parsed. A card without
+receipts answers an empty `receipts` list. The card detail shows them in the
+Skills delivered panel: per attempt and revision, each skill with its version,
+the first 12 digest characters, estimated tokens and reason, delivered entries
+first. It reads "No skills delivered" when there is no receipt. Each skill links
+to `#/workspace/team/skills?skill=<id>`, which opens the Skill library on that
+skill.
+
 Before review, the runner compares changed repository paths with the same
 mode and triggers. Fitting missing skills add one turn in the original CLI
 session with an instruction to check the diff. Optional omissions alone
@@ -137,6 +151,55 @@ entry per card whose coding or review runs recorded the skill in their
 `projectName`, `cardKey`, `title`, `state`, `lastUsedUtc`, `runs` and
 `versions`, the recorded semantic versions. Only projects of the workspace that
 the caller may read count. A card that no longer exists keeps its job id as
-`cardKey` with null `title` and `state`. Team member, engine and brief check
+`cardKey` with null `title` and `state`; the library links every other card
+row to `#/tasks/<cardKey>`. Team member, engine and brief check
 runs have no card and do not appear. The detail reads the newest 2,000 runs
 that recorded the skill. An empty `usage` shows as "Not used yet".
+
+## Skill delivery events
+
+The decision-records SQLite store keeps `skill_delivery_events` with the attempt
+ID, task key, project ID, mode, role ID, skill ID, semantic version, content
+digest, estimated tokens, event, reason, source and UTC time. The attempt,
+skill, digest and event form the unique key. A missing digest has a single
+empty key in storage and is returned as null.
+
+Revision 1 records `selected` for included candidates and `omitted` for the
+other candidates. A completed revision 2 adds `extended` for added skills.
+Confirmed worker launches record `delivered` for included candidates.
+Admission overflow and delivery-check failures record `failed` with the
+failure reason. A budget-refused revision 2 cannot establish an extension.
+Live receipts carry an optional `recordedAt` timestamp. Launch and failure
+evidence travels with the results as `skill-delivery-<attempt-hash>-<candidate-hash>-<event>.json`.
+The server indexes local evidence and remote artifact uploads; a background
+pass also indexes existing receipts including archived cards. Legacy receipts
+use their file modification time and source `imported`; their selection and
+extension facts are preserved without inferring an initial successful launch.
+Repeated imports and retries insert each fact only once.
+
+`GET /api/workspaces/{workspaceId}/skills/{namespace}/{name}/deliveries` requires
+`workspace.read`. It returns only events for projects in that workspace the
+caller may read. Optional query parameters are `projectId`, `version`, `mode`,
+`from` and `to` (inclusive ISO timestamps), `page` (default 1) and
+`pageSize` (default 50, maximum 200). Invalid ranges and page values return
+400. The response has `events` (newest first), `page`, `pageSize`, `total`
+and `delivered` (distinct attempts with delivered or extended events across
+the filtered result, independent of pagination). Omitted and failed events
+contribute no deliveries. Estimated skill tokens are descriptive and are
+already included in input tokens; the token ledger requires no extra charge.
+
+## Live CLI probe
+
+From the repository root, run
+`RUN_ROLE_SKILL_PROBE=1 bash frontend/e2e/cli/role-skill-cli-probe.sh`
+to exercise the role skill prompt and delivery extension with installed CLI
+providers. This is a billable, coding-mode fixture claim against an isolated
+local Git origin and fixture task server. `SKIP_BILLABLE=1` disables it.
+The report, `role-skill-cli-matrix.json`, is written to `JOB_RESULTS_DIR`
+(or the test working directory if unset). Its four coding-mode rows report
+`pass`, `unsupported` with a reason, or `not-installed`. A passing row requires
+both assistant replies, matching provider session IDs, and the matching r1 and
+r2 receipts. The command exits unsuccessfully if no row passes. The remote
+runner maps Gemini execution to agy and currently has
+no Copilot adapter. The probe leaves provider permissions and configuration
+as supplied by the host. The fixture is excluded from routine test runs.

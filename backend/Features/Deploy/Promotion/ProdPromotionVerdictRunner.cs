@@ -11,9 +11,9 @@ namespace AgentStudio.Deploy;
 
 /// <summary>A read-only model verdict. The coordinator owns decision rights and settlement.</summary>
 internal sealed class ProdPromotionVerdictRunner(CliOneShotRegistry calls, TeamMemberActivationStore activations,
-    AccessSecurityStore security, RuntimePromptService prompts, TimeProvider clock) : ITeamVerdictRunner
+    AccessSecurityStore security, TimeProvider clock, RuntimePromptService prompts) : ITeamVerdictRunner
 {
-    internal const string PromptTemplate = "prod-promotion-decision.md";
+    internal const string PromptTemplate = "prod-promotion-verdict.md";
 
     public TeamVerdictRun Start(TeamVerdictInput input, CancellationToken ct)
     {
@@ -80,9 +80,9 @@ internal sealed class ProdPromotionVerdictRunner(CliOneShotRegistry calls, TeamM
         TeamVerdictInput input, PromptCallContext? context = null) =>
         prompts.Render(PromptTemplate, new Dictionary<string, string?>
         {
-            ["member_title"] = member.Title,
-            ["member_charter"] = member.Charter,
-            ["grounds_json"] = JsonSerializer.Serialize(new { input.Request.Grounds, input.Verdicts }),
+            ["title"] = member.Title,
+            ["charter"] = member.Charter,
+            ["evidence_json"] = JsonSerializer.Serialize(new { input.Request.Grounds, input.Verdicts }),
         }, context).TrimEnd('\r', '\n');
 
     private sealed record Reply(string Outcome, string Reason, string Sensitivity);
