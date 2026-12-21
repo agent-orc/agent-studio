@@ -101,6 +101,12 @@ public sealed partial class TeamMemberEndpointsTests
         Assert.All(chat.Read(project.StorageLocation, context).Where(turn => turn.Role == OrchestratorChatRoles.User),
             turn => Assert.Null(turn.RunId));
 
+        // The member continues this conversation, but the Studio chat chosen in the composer answers instead.
+        var chosen = await chat.SendAsync("alpha", project.StorageLocation,
+            new("And the Studio view?", Attachments: null, Recipient: new(null)), "sender", context, default);
+        Assert.Null(chosen.MemberInstanceId);
+        Assert.Null(chosen.RunId);
+
         Assert.True(OrchestratorContextKey.TryParse("task:alpha/other-card", out var otherContext));
         var studio = await chat.SendAsync("alpha", project.StorageLocation,
             new("What is happening?", Attachments: null), "sender", otherContext, default);

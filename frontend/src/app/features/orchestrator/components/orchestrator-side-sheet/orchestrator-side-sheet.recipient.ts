@@ -1,0 +1,121 @@
+import { Directive, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
+import { catchError, debounceTime, map, of, switchMap } from 'rxjs';
+import { ChatComponent } from 'coding-agent-chat/composer';
+import { PublicDemoModeService } from '../../../../services/public-demo-mode.service';
+import { TaskService } from '../../../../services/task.service';
+import { draftMentions, recipientChip, recipientMentionCandidates } from '../../chat-recipient';
+import type { ChatRecipientResponse } from '../../models/orchestrator.model';
+
+/** Wait this long after the last keystroke before asking who would answer. */
+export const RECIPIENT_PREVIEW_DEBOUNCE_MS = 250;
+
+interface RecipientChoice {
+  /** Member instance id, or null for the Studio chat. */
+  participantId: string | null;
+  /** First `@handle` of the draft when the choice was made; typing another one hands routing back to the text. */
+  anchor: string | null;
+}
+
+/**
+ * TM-5: who answers the side sheet's `<cac-chat>` before the person sends.
+ * Asks the AGT-5098 recipient preview route when the draft or the context
+ * changes (debounced) and exposes the chip, its reason and the `@` list for
+ * the composer bindings. A recipient chosen in the chip, or a completed
+ * `@` mention, overrides the preview for the next send; the host puts
+ * {@link forSend} into the send body and calls {@link sent} once it is
+ * accepted.
+ */
+@Directive({
+  selector: 'cac-chat[appChatRecipient]',
+  exportAs: 'chatRecipient',
+  host: {
+    '(input)': 'draftEdited()',
+    '[class.is-recipient-warning]': 'warning()',
+  },
+})
+export class OrchestratorChatRecipientDirective {
+  /** Context key of the open chat; null while the sheet is closed. */
+  readonly contextKey = input.required<string | null>({ alias: 'appChatRecipient' });
+  readonly recipientContextKind = input<'task' | 'workbench' | 'project'>('project');
+  /** Transcript length: a stored member reply changes who continues the conversation. */
+  readonly recipientTranscript = input(0);
+
+  private readonly chat = inject(ChatComponent);
+  private readonly tasks = inject(TaskService);
+  private readonly publicDemo = inject(PublicDemoModeService);
+  private readonly draft = signal('');
+  private readonly choice = signal<RecipientChoice | null>(null);
+  private sending: RecipientChoice | null = null;
+  readonly preview = signal<ChatRecipientResponse | null>(null);
+
+  readonly candidates = computed(() => recipientMentionCandidates(this.preview(), this.recipientContextKind()));
+  private readonly chip = computed(() => recipientChip(this.preview(), this.recipientContextKind(), this.draft()));
+  readonly recipient = computed(() => {
+    const choice = this.choice();
+    if (!choice) return this.chip().recipient;
+    return choice.participantId ? this.candidates().find(candidate => candidate.id === choice.participantId) ?? null : null;
+  });
+  readonly reason = computed(() => this.choice() ? 'chosen for the next message' : this.chip().reason);
+  readonly warning = computed(() => !this.choice() && this.chip().warning);
+
+  constructor() {
+    this.chat.recipientChanged.subscribe(change => this.choose(change.participantId));
+    // A completed mention switches the recipient at once (decision TM-D2 option A).
+    this.chat.mentionInserted.subscribe(change => {
+      this.draft.set(this.chat.draftText);
+      this.choose(change.participantId);
+    });
+    this.chat.submitMessage.subscribe(() => this.draft.set(''));
+    this.chat.followUpQueued.subscribe(() => this.draft.set(''));
+
+    effect(() => {
+      this.contextKey();
+      untracked(() => {
+        this.choice.set(null);
+        this.preview.set(null);
+        this.draft.set(this.chat.draftText);
+      });
+    });
+
+    const request = computed(() => ({ key: this.contextKey(), draft: this.draft(), turns: this.recipientTranscript() }));
+    toObservable(request).pipe(
+      debounceTime(RECIPIENT_PREVIEW_DEBOUNCE_MS),
+      // The read-only public demo refuses every POST with a toast; it cannot send either.
+      switchMap(({ key }) => !key || !/^(project|task|workbench):/.test(key) || this.publicDemo.readOnly()
+        ? of({ key, preview: null }) :
+        this.tasks.previewOrchestratorChatRecipient(key, this.chat.draftText).pipe(
+          map(preview => ({ key, preview })),
+          // Without the preview the backend still resolves the recipient on send; the chip stays hidden.
+          catchError(() => of({ key, preview: null })),
+        )),
+      takeUntilDestroyed(),
+    ).subscribe(({ key, preview }) => {
+      if (key === this.contextKey()) this.preview.set(preview);
+    });
+  }
+
+  /** The person typed: a new first `@handle` replaces an earlier choice. */
+  draftEdited(): void {
+    const text = this.chat.draftText;
+    this.draft.set(text);
+    const choice = this.choice();
+    if (choice && (draftMentions(text)[0]?.toLowerCase() ?? null) !== choice.anchor) this.choice.set(null);
+  }
+
+  /** The send body's `recipient`: the chosen recipient, or undefined to let the backend resolve it. */
+  forSend(): { instanceId: string | null } | undefined {
+    this.sending = this.choice();
+    return this.sending ? { instanceId: this.sending.participantId } : undefined;
+  }
+
+  /** The message went out: its choice applied to that message only. */
+  sent(): void {
+    if (this.sending && this.choice() === this.sending) this.choice.set(null);
+    this.sending = null;
+  }
+
+  private choose(participantId: string | null): void {
+    this.choice.set({ participantId, anchor: draftMentions(this.chat.draftText)[0]?.toLowerCase() ?? null });
+  }
+}
