@@ -14,7 +14,7 @@ Milestones are event data. They live in the installation database at `<TaskRepos
 | `project` | The project name. |
 | `name` | A single line of at most 200 characters. |
 | `sourceKind` | `release`, `concept` or `goal`. |
-| `sourceRef` | The release version, the concept card key or the goal ID, as a single line of at most 300 characters. |
+| `sourceRef` | The release version, the concept card key or the goal ID, as a single line of at most 300 characters. A goal milestone proposes with `<goalKey>/<milestoneId>`, for example `AGT-G10/M1`; see [Reached goal milestones](#reached-goal-milestones). |
 | `category` | `ui`, `ops`, `governance`, `chat` or `other`, set by the proposer. It is `other` when the proposal leaves it out. |
 | `commit` | The full commit ID that the given commit ID resolves to in the project repository. |
 | `story` | Optional text from the proposer, at most 8,000 characters. |
@@ -116,6 +116,19 @@ The propose body is `{ name, sourceKind, sourceRef, commit, story?, proposedBy, 
 - 409 `project-repository-unavailable` for a project without a repository.
 - 409 `milestone-exists` when a proposed or confirmed milestone already stands for the same `sourceKind` and `sourceRef`. A rejected milestone does not block a new proposal.
 - 409 `milestone-base-changed` when milestones were confirmed three times while the proposal was being compared.
+
+### Reached goal milestones
+
+AGT-5279 applies owner decision E2 of 21 December 2026: a reached goal milestone creates its chronicle milestone. After `POST /api/projects/{p}/goals/{key}/milestones/{id}/reach` commits the reached state, Studio proposes a milestone in the same project with:
+
+- `name`: the goal milestone's title.
+- `sourceKind` `goal` and `sourceRef` `<goalKey>/<milestoneId>`. This is distinct from the Chronicler's `goal.reached` trigger, whose `sourceRef` is the goal key alone.
+- `commit`: the head of the project repository at the time of the proposal.
+- `story`: the goal, the milestone and one line per criterion with its `evidenceRef`, cut to 8,000 characters.
+- `proposedBy`: the `reachedBy` actor of the goal milestone.
+- `category` `other`.
+
+A second goal commit then stores the milestone ID in the goal milestone's `chronicleMilestoneId` (see [goals](../../operations/goals.md#milestone-writes)). The proposal follows the rules of [Propose](#propose). If a proposed or confirmed milestone already stands for the same `sourceRef`, it is reused and stored. If the proposal fails, the goal milestone stays reached and the goal history records the failure. A repeated reach of a reached milestone without `chronicleMilestoneId` proposes again. Confirmation follows the existing flow below.
 
 ### Confirm and reject
 

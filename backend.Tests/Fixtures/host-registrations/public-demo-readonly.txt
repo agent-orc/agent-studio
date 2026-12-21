@@ -251,6 +251,7 @@ AgentStudio.GitHubApp.ICredentialLifecycleNotifier | Singleton | AgentStudio.Git
 AgentStudio.Goals.GoalPauseReader | Singleton | AgentStudio.Goals.GoalPauseReader
 AgentStudio.Goals.GoalService | Singleton | factory -> AgentStudio.Goals.GoalService
 AgentStudio.Goals.GoalStateService | Singleton | factory -> AgentStudio.Goals.GoalStateService
+AgentStudio.Goals.IGoalChronicle | Singleton | AgentStudio.Milestones.MilestoneGoalChronicle
 AgentStudio.Host.GitStateHubBroadcaster | Singleton | AgentStudio.Host.GitStateHubBroadcaster
 AgentStudio.Host.OrchestratorContextHubBroadcaster | Singleton | AgentStudio.Host.OrchestratorContextHubBroadcaster
 AgentStudio.Host.StructureHubBroadcaster | Singleton | AgentStudio.Host.StructureHubBroadcaster

@@ -176,7 +176,8 @@ remains independent of this derived display value.
 All six routes below take optional `expectedRevision` and return the standard
 goal write result with the new revision. Each successful request writes one
 data commit and appends one history entry with `field: "milestone"` and the
-milestone id in its reason. Owner and operators with `project.cards.write`
+milestone id in its reason. Reach then writes the chronicle link as a second
+commit, described below. Owner and operators with `project.cards.write`
 and the T1 `goal.change` operation may write. Team-lead authorization follows
 AGT-5286.
 
@@ -188,7 +189,7 @@ The route prefix is `/api/projects/{p}/goals/{key}/milestones`.
 | PUT `/{id}` | Optional `title`, `due` before the first move, `criteria` (object mapping existing criterion ids to new text). Changing criterion text clears its check and evidence. |
 | POST `/{id}/criteria/{cid}` | Required boolean `done`, optional single-line `evidenceRef`. Studio records the checking actor and time. |
 | POST `/{id}/move` | `toDue`, single-line `reason` of 1 to 500 characters. Appends a move with the previous and new dates. |
-| POST `/{id}/reach` | All criteria must be done. Studio records the reaching actor and time. |
+| POST `/{id}/reach` | All criteria must be done. Studio records the reaching actor and time, then proposes the chronicle milestone (see below). |
 | POST `/{id}/miss` | Single-line `reason` of 1 to 500 characters, recorded in history. |
 
 Dates and text follow the schema above. Reached and missed milestones are
@@ -199,6 +200,20 @@ with 409 `criteria-open`. Unknown milestone or criterion ids return 404
 `validation`, and authenticated callers without write authority receive 403.
 A stale revision
 returns 409 `stale-revision`.
+
+After reach commits, Studio proposes a chronicle milestone with `sourceKind`
+`goal` and `sourceRef` `<goalKey>/<milestoneId>` (AGT-5279, owner decision E2;
+[milestones contract](../system/contracts/milestones.md#reached-goal-milestones)).
+A second data commit stores the returned `MS-<n>` id in `chronicleMilestoneId`
+and adds no history entry. If the proposal fails, the milestone stays reached
+and the second commit appends a `milestone` history entry from `reached` to
+`reached`, with the reason `M<n>: Chronicle milestone not proposed (<error>): <message>`.
+The reach response shows the goal after the second commit. If that commit
+cannot be written, the response shows the goal after the reach commit.
+A repeated reach of a reached milestone without `chronicleMilestoneId` runs
+the proposal again and reuses a proposal that already stands for the same
+`sourceRef`. A repeated reach of a linked milestone returns 409
+`invalid-transition` as before.
 
 ## States
 
