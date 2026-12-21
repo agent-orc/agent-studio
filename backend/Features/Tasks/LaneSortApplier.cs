@@ -1,4 +1,6 @@
 
+using AgentStudio.OrchestrationDecisions;
+
 namespace AgentStudio.Tasks;
 
 /// <summary>
@@ -75,25 +77,29 @@ public static class LaneSortApplier
     /// </summary>
     public static IReadOnlyList<TaskInfo> ReadyQueue(
         IEnumerable<TaskInfo> jobs,
-        Func<string, ProjectSettings> settingsResolver)
+        Func<string, ProjectSettings> settingsResolver,
+        IReadOnlyList<QuotaOrderHint>? quotaOrderHints = null,
+        IReadOnlyList<QuotaHold>? quotaHolds = null,
+        DateTimeOffset? now = null)
     {
         var ready = jobs.Where(job => job.State == TaskStates.Ready).ToList();
         return PickupOrder(ready, settingsResolver, project => settingsResolver(project).DispatchMode == "live"
-            ? PlannedOrder(project, ready.Where(job => string.Equals(job.ProjectName, project, StringComparison.OrdinalIgnoreCase)))
+            ? PlannedOrder(project, ready.Where(job => string.Equals(job.ProjectName, project, StringComparison.OrdinalIgnoreCase)),
+                quotaOrderHints, quotaHolds, now ?? DateTimeOffset.UtcNow)
             : null);
     }
 
-    private static AgentStudio.OrchestrationDecisions.DispatchPlan PlannedOrder(string project, IEnumerable<TaskInfo> ready)
+    private static DispatchPlan PlannedOrder(string project, IEnumerable<TaskInfo> ready,
+        IReadOnlyList<QuotaOrderHint>? quotaOrderHints, IReadOnlyList<QuotaHold>? quotaHolds, DateTimeOffset now)
     {
-        var order = ready
-            .Select(job => new AgentStudio.OrchestrationDecisions.DispatchReadyCard(job.Key ?? job.TaskKey, job.Order,
-                job.EnteredLaneAt, [], true, AgentStudio.OrchestrationDecisions.DispatchForecast.Unknown, [],
+        var cards = ready
+            .Select(job => new DispatchReadyCard(job.Key ?? job.TaskKey, job.Order,
+                job.EnteredLaneAt, [], true, DispatchForecast.Unknown, [],
                 Urgent: job.Tags.Contains("urgent", StringComparer.OrdinalIgnoreCase)))
-            .Order(Comparer<AgentStudio.OrchestrationDecisions.DispatchReadyCard>.Create(
-                AgentStudio.Runner.MonolithTransitionAdapter.DispatchOrder))
-            .Select((card, index) => new AgentStudio.OrchestrationDecisions.DispatchOrderEntry(index + 1, card.Key,
-                card.PriorityClass, card.Pinned, card.Urgent, AgentStudio.OrchestrationDecisions.DispatchCandidateState.Eligible))
             .ToArray();
-        return new AgentStudio.OrchestrationDecisions.DispatchPlan(project, "ready-queue-view", "", "", order, [], [], [], [], []);
+        var facts = new DispatchFacts(project, now, cards, [], 0, DispatchLedgerSummary.Empty, [],
+            QuotaOrderHints: quotaOrderHints, QuotaHolds: quotaHolds);
+        return AgentStudio.Runner.MonolithTransitionAdapter.DispatchPlan(facts,
+            DispatchStrategies.Starter(DispatchStrategies.LaneEntry));
     }
 }
