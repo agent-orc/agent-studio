@@ -347,6 +347,34 @@ held by the Owner has owner `owner` and `ownerName` `Owner`
 ([retirement with handover](../system/contracts/people-partner-review.md#retirement-with-handover)). `lastStateChange` is the newest entry
 without `field`.
 
+## Journal
+
+Each goal has a journal (owner's model and decision D3 of 21 December 2026,
+AGT-5284). `GET /api/projects/{p}/goals/{key}/journal?before=&limit=`
+requires `project.read` and returns `{ entries, nextBefore }`. Entries are
+newest first; each has `id`, `at` (UTC), `author`, `authorKind`, `kind`,
+`text` and `refs`. Entries that share a time are ordered by `id`, descending.
+
+| `kind` | Source | Stored |
+|---|---|---|
+| `state` | A goal `history` entry without `field`. | No, derived at read time. |
+| `milestone` | A goal `history` entry with `field: "milestone"` (`refs` holds the milestone id), or a [chronicle milestone](../system/contracts/milestones.md) with `sourceKind` `goal` and the goal key as `sourceRef`: one entry when proposed, one when confirmed or rejected. | No, derived at read time. |
+| `governance` | A goal `history` entry with any other `field` (`rank`, `hardLimit`, `threshold`, `owner`, `heldAs`, `fields`). | No, derived at read time. |
+| `decision` | A decision record that names the goal in `places.goalKeys` and that the caller may read, at its effective decision time. `refs` holds the record id. | No, derived at read time. |
+| `team-lead-report`, `operator` | Authored entries. | Yes, in `<TaskRepository>/.metadata/goals/journal.sqlite`, table `entries(id, project, goal_key, at, author, author_kind, kind, text, refs)`, next to the milestones file. |
+
+`authorKind` of a history entry is `owner` for a `human:` actor,
+`team-member` for a `@handle` and `operator` otherwise. A decision entry
+takes the kind of its last decider. Writing authored entries is not part of
+this route; it follows with AGT-5285.
+
+Paging: `limit` defaults to 50 and is capped at 200; a value below 1 or not
+a whole number returns 400 `validation`. `nextBefore` is null on the last
+page; otherwise pass it unchanged as `before` to read the next page without
+duplicates or gaps. `before` also accepts an ISO 8601 time and then returns
+entries strictly older than it. A malformed `before` returns 400
+`validation`. An unknown project or goal returns 404 `not-found`.
+
 ## Rank
 
 Each Guardrail has a fixed rank: 1 is the most important. Ranks are unique
@@ -516,6 +544,7 @@ no `errorCode`. A request body that is not JSON gets 400 without
 | GET | `/api/projects/{p}/goals/{key}` | One goal with history, `documents` and `revision`. |
 | GET | `/api/projects/{p}/goals/{key}/status` | The [computed state](#computed-state), permission `project.read`: `key`, `state` and `rule` (null for a goal that is not an `active` or `paused` Outcome), `reasons` (`rule`, `state`, `facts`), `forecast` (`milestoneId`, `title`, `due`, `openCards`, `medianLeadTimeHours`, `medianSource` `goal`, `project` or `none`, `acceptedGoalCards`, `forecastDate`, `late`; null without a planned milestone), `continuesWhen`, `lastTeamLeadRunAtUtc`, `spendShare`, `evaluatedAtUtc` and `problems` (`kind`, `ref`, `title`, `since`, `onIt`; see [Problems](#problems)). 404 `not-found` for an unknown project or goal. |
 | GET | `/api/projects/{p}/goals/{key}/decisions` | Readable decision records naming the goal, newest first. |
+| GET | `/api/projects/{p}/goals/{key}/journal` | The goal journal, newest first, paged with `before` and `limit`. See [Journal](#journal). |
 | POST | `/api/projects/{p}/goals` | Create a goal. An Outcome starts `proposed`, a Guardrail `defined`. |
 | PUT | `/api/projects/{p}/goals/{key}` | Change fields: title, owner, contributors, human owner, team, team lead role, measure, target date, check, threshold, consequence, review date. A `health` value is refused with 400 `validation` (`health is computed`). |
 | POST | `/api/projects/{p}/goals/{key}/move` | Change the state with a reason. |

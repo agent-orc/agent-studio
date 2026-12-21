@@ -248,6 +248,8 @@ AgentStudio.GitHubApp.GitHubAppHostCredentialReadiness | Singleton | AgentStudio
 AgentStudio.GitHubApp.GitHubAppHostKeys | Singleton | factory -> AgentStudio.GitHubApp.GitHubAppHostKeys
 AgentStudio.GitHubApp.GitHubOperationReceiptStore | Singleton | factory -> AgentStudio.GitHubApp.GitHubOperationReceiptStore
 AgentStudio.GitHubApp.ICredentialLifecycleNotifier | Singleton | AgentStudio.GitHubApp.CredentialLifecycleNotifier
+AgentStudio.Goals.GoalJournal | Singleton | AgentStudio.Goals.GoalJournal
+AgentStudio.Goals.GoalJournalStore | Singleton | AgentStudio.Goals.GoalJournalStore
 AgentStudio.Goals.GoalPauseReader | Singleton | AgentStudio.Goals.GoalPauseReader
 AgentStudio.Goals.GoalService | Singleton | factory -> AgentStudio.Goals.GoalService
 AgentStudio.Goals.GoalStateService | Singleton | factory -> AgentStudio.Goals.GoalStateService
