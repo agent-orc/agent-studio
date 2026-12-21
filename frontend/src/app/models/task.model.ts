@@ -2217,7 +2217,7 @@ export interface CreateRegistryProjectRequest {
     owner: string;
     name: string;
     visibility: 'public' | 'private';
-    template: 'static-web' | 'container-service';
+    template: 'static-web' | 'container-service' | 'web-app';
   };
   workspaceId: string;
   displayName: string;
