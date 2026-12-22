@@ -168,6 +168,7 @@
                       Exclude="../.agents/skills/**/scripts/**;../.agents/skills/**/tests/**"
                       LogicalName="RoleSkills.%(RecursiveDir)%(Filename)%(Extension)" />
     <EmbeddedResource Include="../docs/quality/design/studio-design-rules.md" LogicalName="RoleSkills.DesignRules" />
+    <EmbeddedResource Include="../docs/app/templates/work-app/work-app.v1.html" LogicalName="WorkApps.Template.v1" />
     <EmbeddedResource Include="Policies/prompt-rules/*.md"
                       LogicalName="backend/Policies/prompt-rules/%(Filename)%(Extension)" />
     <EmbeddedResource Include="Policies\model-routing-policy.v1.json" />

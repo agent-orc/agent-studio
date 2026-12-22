@@ -64,6 +64,11 @@ none can be selected.
 Operator and task-api are installed for listing and versioning and are declared
 by no role.
 
+`studio/work-app` (AGT-5177) is an optional `task-procedure` skill declared by
+the Product manager and the Chief of staff. It applies in `coding` and `concept`
+modes for `artifacts/**` and `**/*.html`, so their report sessions receive the
+[work app guide](../../guides/work-apps.md) rules.
+
 Developer candidates require both a declaration in the Developer role and
 `developer` in the package's `roles`. Packages enter selection in ordinal
 skill id order. The budget policy below determines receipt order. Angular and

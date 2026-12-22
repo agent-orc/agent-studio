@@ -132,6 +132,8 @@ import {
   openIsolatedHtmlExternalLink,
   resolveIsolatedHtmlNavigation,
 } from '../../../../services/sandboxed-html.util';
+import { ChatComposerHandoffService } from '../../../../services/chat-composer-handoff.service';
+import { readWorkAppReference } from '../../../../services/work-app-reference';
 
 const FILE_DRAG_TYPE = 'application/x-wiki-file';
 const FOLDER_DRAG_TYPE = 'application/x-wiki-folder';
@@ -233,6 +235,7 @@ export class ProjectWikiSectionComponent implements OnDestroy {
   private readonly notifications = inject(NotificationService);
   private readonly publicDemo = inject(PublicDemoModeService);
   private readonly confirmDialog = inject(ConfirmDialogService);
+  private readonly composerHandoff = inject(ChatComposerHandoffService);
   private readonly taskNavigation = inject(TaskReferenceNavigationService);
   private readonly metaPanelState = inject(WikiMetaPanelStateService);
   private readonly wikiLiveRefresh = inject(WikiLiveRefreshService);
@@ -427,6 +430,8 @@ export class ProjectWikiSectionComponent implements OnDestroy {
   @HostListener('window:message', ['$event'])
   onHtmlFrameMessage(event: MessageEvent): void {
     if (!this.htmlFrames().some(frame => event.source === frame.nativeElement.contentWindow)) return;
+    const reference = readWorkAppReference(event.data);
+    if (reference !== null) return void this.composerHandoff.deliver(reference);
     const message = event.data as {
       type?: unknown; href?: unknown; button?: unknown; ctrlKey?: unknown; metaKey?: unknown;
     } | null;
@@ -527,7 +532,8 @@ export class ProjectWikiSectionComponent implements OnDestroy {
   /** `allow-scripts` enables interaction; omitted same-origin isolates Studio state and APIs. */
   readonly trustedHtml = computed<SafeHtml>(() =>
     this.sanitizer.bypassSecurityTrustHtml(
-      buildIsolatedHtmlSrcdoc(this.displayContent(), { resolveAssetSrc: this.imageResolver() })));
+      buildIsolatedHtmlSrcdoc(this.displayContent(), { resolveAssetSrc: this.imageResolver(),
+        workAppPath: this.openedRel() ? `docs/${this.openedRel()}` : undefined })));
 
   readonly trustedReportHtml = computed<SafeHtml>(() =>
     this.sanitizer.bypassSecurityTrustHtml(this.reportHtmlForAnchor(

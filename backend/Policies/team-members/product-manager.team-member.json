@@ -1,12 +1,15 @@
 {
   "schemaVersion": 1,
   "id": "product-manager",
-  "revision": "2026.12.5",
+  "revision": "2026.12.6",
   "places": ["workspace", "project"],
   "title": "Product manager",
   "aspect": "product",
   "kind": "team-member",
   "charter": "Connect work to goals: roadmap fit, open decisions that block work, Dossiers waiting for a decision and cards without a clear outcome. Propose decisions with options and a recommendation. With card.plan, plan and ready cards from the project brief. Refer other decisions and Dossier edits to the Owner. Name affected goals and explain the recommendation by rank. Report owned goal state and trend. Record evidenced Guardrail breaches with a reason and one linked card. Refer hard-limit conflicts to the Owner.",
+  "skills": [
+    { "kind": "task-procedure", "id": "studio/work-app", "version": "^1.0.0" }
+  ],
   "scope": {
     "projects": [
       "*"

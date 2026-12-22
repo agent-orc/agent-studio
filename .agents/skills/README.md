@@ -22,6 +22,7 @@ add `scripts/`, `references/`, and `tests/` siblings.
 | **Studio Angular** (`studio/angular`) | Angular coding in Studio. Component structure, rendering, shared UI and focused frontend verification. | [`studio-angular/`](studio-angular/SKILL.md) |
 | **Studio .NET** (`studio/dotnet`) | C# and .NET coding in Studio. Feature ownership, policy and reliable mutation ordering. | [`studio-dotnet/`](studio-dotnet/SKILL.md) |
 | **Studio design** (`studio/design`) | Studio visual implementation and concept work. Hard lint rules, soft review rules and visual evidence. | [`studio-design/`](studio-design/SKILL.md) |
+| **Work app** (`studio/work-app`) | Write or update a work app or report for the owner: one HTML file with a JSON data block, tabs, stable reference ids and decisions the owner copies into the chat. Validate with `--work-app validate`. | [`work-app/`](work-app/SKILL.md) |
 
 The Studio and design-direction packages use the [role skills sidecar contract](../../docs/system/contracts/role-skills.md#package-sidecar).
 After an approved edit to the machine-readable design rules, run
