@@ -119,6 +119,7 @@ public class AgentSkillFrontmatterTests
     [InlineData("studio-design", "studio/design")]
     [InlineData("design-editorial", "design/editorial")]
     [InlineData("design-playful", "design/playful")]
+    [InlineData("work-app", "studio/work-app")]
     public void SkillPackage_HasAValidSidecarAndFitsTheTokenBudget(string slug, string expectedId)
     {
         var folder = Path.Combine(SkillsRoot(), slug);

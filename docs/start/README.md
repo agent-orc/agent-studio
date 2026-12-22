@@ -49,6 +49,7 @@ Use this page as the first stop when you need the right document quickly.
 | [execution-patterns/](../execution-patterns/index.html) | Single-run execution, cross-family critique and escalation experiments. |
 | [execution-platform/](../execution-platform/index.html) | Kubernetes and native execution options and their shared Task Server contract. |
 | [fluid-capacity/](../fluid-capacity/index.html) | Host resource allocation across coding, review, gates and post-processing. |
+| [guides/](../guides/work-apps.md) | Work apps and reports for the owner: one HTML file with a JSON data block, tabs, references, the engine template, the validator and the [example](../guides/work-apps/example-coding-chat.html) (AGT-5177). |
 | [frontend-layering/](../frontend-layering/index.html) | Frontend dependency layers, feature-owned clients and lazy entry points. |
 | [git-facts-architecture/](../git-facts-architecture/index.html) | Durable Git facts and publication outside the request path. |
 | [header-usage-cockpit/](../header-usage-cockpit/index.html) | Header designs and prototypes for quota and daily cost. |
@@ -93,6 +94,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Topic | Start here |
 |---|---|
 | Repository and frontend scripts | [Script index](../../scripts/README.md) |
+| Work apps and reports: format, data block schema, German field mapping, references copied into the chat, `--work-app validate` (Owner decision E6, AGT-5177) | [guides/work-apps.md](../guides/work-apps.md) · [schema](../app/schemas/work-app.schema.json) |
 | Studio release history, ancestry mapping, pending deliveries and card live state | [studio-releases.md](../system/contracts/studio-releases.md) |
 | Product state of cards, documents and files (planned, on develop, released, live since), `GET /api/product-state`, deploy release to product version mapping, the shared product-state badge (AGT-4785) | [product-state.md](../system/contracts/product-state.md) |
 | Card-writing guide: card format, platform default and project addition, delivery to authoring runs, system card builder and read endpoint (AGT-4726) | [system/contracts/card-writing-guide.md](../system/contracts/card-writing-guide.md) |
