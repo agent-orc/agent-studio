@@ -9,6 +9,7 @@ using AgentStudio.Projects;
 using AgentStudio.Registry;
 using AgentStudio.Runner;
 using AgentStudio.Security;
+using AgentStudio.StudioData;
 using AgentStudio.TeamMembers;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -501,6 +502,14 @@ public sealed class ChatSessionRuntimeTests : IDisposable
             }));
             builder.ConfigureTestServices(services =>
             {
+                // A turn that may write artifacts runs one-shot (AGT-5165, ChatArtifactTurnTests);
+                // these tests cover the session runtime, so the artifact store knows no project.
+                services.RemoveAll<ChatArtifactStore>();
+                services.AddSingleton(provider => new ChatArtifactStore(provider.GetRequiredService<StudioDataRepository>(),
+                    new ProjectRegistry(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+                    {
+                        ["TaskRepository"] = Path.Combine(_root, "no-artifact-projects"),
+                    }).Build(), NullLogger<ProjectRegistry>.Instance), NullLogger<ChatArtifactStore>.Instance));
                 services.RemoveAll<ChatSessionRuntime>();
                 services.AddSingleton(provider =>
                 {

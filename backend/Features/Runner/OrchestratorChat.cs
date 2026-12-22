@@ -1419,11 +1419,12 @@ public class OrchestratorChatService
         var turn = chatTurn ?? new ChatRuntimeTurn(cli, model, effort, workingDirectory,
             projectName, watchPath, "", prompt, "", "", "", "");
         var oneShot = new OneShotChatTurnRuntime(runner);
-        var runtime = sessions?.Select(oneShot, cli, model, sender, turn.Stream) ?? oneShot;
         // AGT-5165: only a one-shot Claude or Codex turn may write artifacts, because Studio can
-        // narrow its posture to the scratch folder. The session runtime and other CLIs stay
-        // read-only and are not told about the folder.
-        var writable = artifactScratch is not null && ChatArtifactSandbox.Supports(cli) && ReferenceEquals(runtime, oneShot);
+        // narrow its posture to the scratch folder; a session keeps the read-only posture it was
+        // opened with. A turn offered a scratch folder therefore runs one-shot, like on a Runner.
+        // Other CLIs stay read-only and are not told about the folder.
+        var writable = artifactScratch is not null && ChatArtifactSandbox.Supports(cli);
+        var runtime = writable ? oneShot : sessions?.Select(oneShot, cli, model, sender, turn.Stream) ?? oneShot;
         if (writable)
             turn = turn with { Prompt = turn.Prompt + "\n\n" + ChatArtifactRules.Instructions(artifactScratch!, turn.WorkingDirectory) };
         using var artifactScope = writable ? ChatArtifactScope.Enter(artifactScratch!) : null;
