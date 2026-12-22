@@ -1393,7 +1393,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         var confirmed = confirmedChecks.Count > 0;
         var failedCommand = DiagnosticRedCommand(original, workspaceRoot);
         var baselineSha = await ResolveDiagnosticBaselineAsync(
-            repositoryPath, request.ExpectedSha, request.IntegrationRef ?? request.DiffBaseSha,
+            repositoryPath, request.ExpectedSha, request.DiffBaseSha ?? request.IntegrationRef,
             infrastructureTimeout, ct).ConfigureAwait(false);
         // AGT-5317: both diagnosis sides share the run deadline. A side that
         // cannot start or finish before it is cut; the run's own verdict stands
@@ -1490,8 +1490,15 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         var crash = originalCrash ?? DiagnosticCrashKind(clean);
         var repeated = !confirmed && crash is null && failedCommand is not null
             && failedCommand == DiagnosticRedCommand(clean, clean?.Workspace);
+        var sameBaselineFailure = baseline is { Verdict: BuildTestGateVerdict.Fail }
+            && DiagnosticCrashKind(baseline) is null
+            && DiagnosticRedCommand(baseline, baseline.Workspace) is not null
+            && string.Equals(fingerprint, DiagnosticFingerprint(baseline, baseline.Workspace, _preparationCacheRoot),
+                StringComparison.Ordinal);
         var baselinePassed = repeated ? DiagnosticCommandPassed(baseline, failedCommand!)
             : baseline is null ? (bool?)null : baseline.Verdict == BuildTestGateVerdict.Ok;
+        if (repeated && baselinePassed == false && !sameBaselineFailure) baselinePassed = null;
+        var changedFileError = GateFailureTriagePolicy.HasChangedFileError(original.Output, changedFiles);
         var parsedRepeat = !confirmed && BatchGateProbeClassifier.RepeatedCardTestRed(original, baseline, clean);
         var cleanPassed = clean?.Verdict == BuildTestGateVerdict.Ok ? true
             : repeated || parsedRepeat || (crash is not null && clean?.Verdict == BuildTestGateVerdict.Fail) ? false : (bool?)null;
@@ -1519,6 +1526,9 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 false => GateFailureClasses.IntegrationBranch,
                 null => GateFailureClasses.Undecidable,
             }, 1, diagnosis.Evidence.Concat(["completed command failed again on clean candidate"]).ToArray());
+        if (!confirmed && !sameBaselineFailure && changedFileError && crash is null)
+            diagnosis = new(DeliveryFailureDiagnosis.Product, 1,
+                diagnosis.Evidence.Concat(["delivery-file-error=true"]).ToArray());
         if (crash is not null)
             diagnosis = new(DeliveryFailureDiagnosis.Environment, 1,
                 diagnosis.Evidence.Concat([$"diagnostic-crash={crash}"]).ToArray());
@@ -1529,6 +1539,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             Evidence = diagnosis.Evidence.Concat(
             [
                 $"baseline-sha={baselineSha ?? "unavailable"}",
+                $"baseline-same-failure={sameBaselineFailure.ToString().ToLowerInvariant()}",
                 $"baseline-source={(baseline is null ? "unavailable" : baseline.Output == "# baseline cache hit" ? "cache" : "fresh")}",
                 "clean-repeat-workspace=fresh; restored-dependency-cache=false",
             ]).ToArray(),
@@ -1650,6 +1661,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             if (names.Length == 0)
             {
                 evidence.Add("baseline=red");
+                evidence.Add("baseline-same-failure=true");
                 evidence.Add("diagnosed-failed-tests=" + string.Join(",", checks.SelectMany(check => check.Tests)
                     .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)));
                 return new(DeliveryFailureDiagnosis.Environment, 1, evidence);
