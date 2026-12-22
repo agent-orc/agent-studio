@@ -1,4 +1,5 @@
 import type { ConfirmDialogService } from '@studio/ui/services/confirm-dialog.service';
+import { isWorkAppHtml } from './work-app-reference';
 
 /**
  * `extraImgOrigin` lets the host's own origin serve `img-src` requests, so
@@ -71,6 +72,11 @@ export function buildIsolatedHtmlSrcdoc(
      * assets 404 because the frame's base is forced to `about:blank`.
      */
     resolveAssetSrc?: (src: string) => string;
+    /**
+     * Repository path of the document. A work app (AGT-5177) names it in the
+     * references it copies; the frame itself only sees `about:srcdoc`.
+     */
+    workAppPath?: string;
   } = {},
 ): string {
   if (!html) return '';
@@ -110,6 +116,9 @@ export function buildIsolatedHtmlSrcdoc(
   // without v2 template selectors is unaffected by this neutral data hook.
   wrapper.documentElement.setAttribute(
     'data-document-pattern', options.documentPattern === 'ui' ? 'ui' : 'concept');
+  if (options.workAppPath && isWorkAppHtml(html))
+    wrapper.documentElement.setAttribute('data-work-app-path', options.workAppPath);
+  else wrapper.documentElement.removeAttribute('data-work-app-path');
   copyAttributes(artifact.head, wrapper.head);
   copyAttributes(artifact.body, wrapper.body);
   for (const node of Array.from(artifact.head.childNodes))
